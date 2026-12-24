@@ -22,6 +22,14 @@ export function decodeCompactOutcome(tuple: CompactOutcome): GameOutcomeWire {
   }
 }
 
+export function resolveCaseName(
+  caseId: string,
+  caseNames?: ReadonlyMap<string, string> | null,
+): string {
+  const resolved = caseNames?.get(caseId)?.trim()
+  return resolved ? resolved : caseId || 'Unknown case'
+}
+
 export function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
     return false

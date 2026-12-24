@@ -299,6 +299,39 @@ describe('GamesCasesPage', () => {
     expect(overviewCalls).toBe(1)
   })
 
+  it('keeps typed event-tag input in URL state and applies only complete tags to the server query', async () => {
+    const user = userEvent.setup()
+    const seen: string[] = []
+    mockGamesApi({ onOverview: (url) => seen.push(url.search) })
+    renderCases()
+    await screen.findByText('Showing 100 of 100 cases')
+    const input = screen.getByLabelText('Event tag')
+
+    await user.type(input, 'w')
+    expect(input).toHaveValue('w')
+    expect(screen.getByTestId('location').textContent).toContain('event_tag=w')
+    expect(seen.some((search) => search.includes('event_tag='))).toBe(false)
+
+    await user.type(input, 'orld_event:')
+    expect(input).toHaveValue('world_event:')
+    expect(screen.getByTestId('location').textContent).toContain('event_tag=world_event%3A')
+    expect(seen.some((search) => search.includes('event_tag='))).toBe(false)
+
+    await user.type(input, 'major')
+    expect(input).toHaveValue('world_event:major')
+    expect(screen.getByTestId('location').textContent).toContain(
+      'event_tag=world_event%3Amajor',
+    )
+    await waitFor(() => {
+      expect(seen.some((search) => search.includes('event_tag=world_event%3Amajor'))).toBe(true)
+    })
+    expect(seen.some((search) => search.includes('event_tag=w&'))).toBe(false)
+    expect(seen.some((search) => search.endsWith('event_tag=w'))).toBe(false)
+    expect(
+      seen.some((search) => search.includes('event_tag=world_event%3A&')),
+    ).toBe(false)
+  })
+
   it('shows unavailable state when the games artifact is absent', async () => {
     vi.stubGlobal(
       'fetch',

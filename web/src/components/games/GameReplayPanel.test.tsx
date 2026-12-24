@@ -3,7 +3,16 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { errorResponse, jsonResponse, makeBattleRecord, makeCaseOpenRecord, makeUpgradeRecord } from '../../test/gamesFixtures'
+import {
+  envelope,
+  errorResponse,
+  jsonResponse,
+  makeBattleRecord,
+  makeCard,
+  makeCaseOpenRecord,
+  makeCasesOverview,
+  makeUpgradeRecord,
+} from '../../test/gamesFixtures'
 import { GameReplayPanel } from './GameReplayPanel'
 
 const originalMatchMedia = window.matchMedia
@@ -35,9 +44,25 @@ function setReducedMotion(matches: boolean) {
   })
 }
 
-function renderPanel(record: Parameters<typeof GameReplayPanel>[0]['record']) {
+function renderPanel(
+  record: Parameters<typeof GameReplayPanel>[0]['record'],
+  options: { overviewError?: boolean } = {},
+) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost')
+    if (url.pathname === '/api/games/overview' && (init?.method ?? 'GET') === 'GET') {
+      if (options.overviewError) {
+        return errorResponse('games_unavailable', 'overview unavailable', 503)
+      }
+      return jsonResponse(
+        envelope({
+          ...makeCasesOverview(),
+          cases: [makeCard({ id: 'gcase_0001', name: 'Standard Alpha Case' })],
+          case_count: 1,
+          case_of_day: 'gcase_0001',
+        }),
+      )
+    }
     if (url.pathname === '/api/catalog/lookup' && (init?.method ?? 'GET') === 'GET') {
       const skus = (url.searchParams.get('skus') ?? '').split(',').filter(Boolean)
       const known: Record<string, { name: string; image: string }> = {
@@ -113,6 +138,9 @@ describe('GameReplayPanel', () => {
     expect(screen.getByTestId('game-replay-panel')).toHaveTextContent('game_000007')
     expect(screen.getByTestId('game-replay-panel')).toHaveTextContent('serial 7')
     expect(screen.getByTestId('game-replay-panel')).toHaveTextContent('gcase_0001')
+    await waitFor(() => {
+      expect(screen.getByTestId('game-replay-panel')).toHaveTextContent('Standard Alpha Case')
+    })
     expect(screen.getByTestId('game-replay-panel')).toHaveTextContent('$26.00')
     await waitFor(() => {
       expect(screen.getAllByTestId('game-outcome')).toHaveLength(2)
@@ -163,6 +191,9 @@ describe('GameReplayPanel', () => {
     expect(panel).toHaveTextContent('Bot One')
     expect(panel).toHaveTextContent('-$5.00')
     await waitFor(() => {
+      expect(panel).toHaveTextContent('Cases: Standard Alpha Case')
+    })
+    await waitFor(() => {
       expect(screen.getAllByTestId('game-outcome')).toHaveLength(2)
       expect(screen.getAllByTestId('game-outcome')[0]).toHaveTextContent('AK-47 | Redline')
       expect(screen.getAllByTestId('game-outcome')[1]).toHaveTextContent('AK-47 | Target')
@@ -179,5 +210,15 @@ describe('GameReplayPanel', () => {
     await user.click(screen.getByRole('button', { name: /^Replay$/i }))
     expect(screen.queryByRole('button', { name: /Skip reveal/i })).not.toBeInTheDocument()
     expect(screen.getAllByTestId('game-outcome')).toHaveLength(2)
+  })
+
+  it('falls back to raw case ids when the games overview catalog is unavailable', async () => {
+    setReducedMotion(true)
+    renderPanel(makeCaseOpenRecord(), { overviewError: true })
+    await waitFor(() => {
+      expect(screen.getByTestId('game-replay-panel')).toHaveTextContent('2 × gcase_0001')
+      expect(screen.getAllByTestId('game-outcome')).toHaveLength(2)
+    })
+    expect(screen.getByTestId('game-replay-panel')).not.toHaveTextContent('Standard Alpha Case')
   })
 })

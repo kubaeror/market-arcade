@@ -121,9 +121,32 @@ function isValidSeason(value: string): boolean {
   return /^[a-z0-9_-]{1,64}$/i.test(value)
 }
 
-function isValidEventTag(value: string): boolean {
-  const match = /^(world_event|boom):([A-Za-z0-9_-]{1,64})$/.exec(value)
-  return match != null
+/** Complete server event-tag (`world_event:<kind>` / `boom:<kind>`). */
+export function isValidGameEventTag(value: string): boolean {
+  return /^(world_event|boom):[A-Za-z0-9_-]{1,64}$/.test(value)
+}
+
+/** Bounded partial draft accepted in URL/local state while typing (only
+ * complete tags are sent to the API as `event_tag`). */
+export function isGameEventTagDraft(value: string): boolean {
+  if (isValidGameEventTag(value)) {
+    return true
+  }
+  if (!value || value.length > 80) {
+    return false
+  }
+  for (const prefix of ['world_event:', 'boom:']) {
+    if (prefix.startsWith(value)) {
+      return true
+    }
+    if (value.startsWith(prefix)) {
+      const kind = value.slice(prefix.length)
+      if (kind.length <= 64 && /^[A-Za-z0-9_-]*$/.test(kind)) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 /** Parses URL search params; unknown/invalid values fall back to defaults. */
@@ -145,7 +168,7 @@ export function parseGameFilters(input: string | URLSearchParams): GameFilters {
     available: available === 'true' || available === 'false' ? available : '',
     rarity: RARITY_VALUES.has(rarity) ? (rarity as GameCaseRarity) : '',
     pool_type: POOL_VALUES.has(pool) ? (pool as PoolType) : '',
-    event_tag: isValidEventTag(eventTag) ? eventTag : '',
+    event_tag: isGameEventTagDraft(eventTag) ? eventTag : '',
     sort: SORT_VALUES.has(sort) ? (sort as GameCaseSort) : DEFAULT_GAME_FILTERS.sort,
     order: order === 'asc' || order === 'desc' ? order : DEFAULT_GAME_FILTERS.order,
     favorites: ['1', 'true'].includes(get('favorites')),
@@ -181,6 +204,6 @@ export function gameFiltersToApiParams(filters: GameFilters): GameCaseQueryParam
   if (filters.available === 'false') params.available = false
   if (filters.rarity) params.rarity = filters.rarity
   if (filters.pool_type) params.pool_type = filters.pool_type
-  if (filters.event_tag) params.event_tag = filters.event_tag
+  if (isValidGameEventTag(filters.event_tag)) params.event_tag = filters.event_tag
   return params
 }

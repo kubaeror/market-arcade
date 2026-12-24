@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { GamesPreferences } from '../../api/games'
+import { queryKeys } from '../../api/queryKeys'
 import { envelope, errorResponse, jsonResponse, makePreferences } from '../../test/gamesFixtures'
 import { GamePreferencesPanel } from './GamePreferencesPanel'
 
@@ -23,6 +24,7 @@ function renderPanel(fetchImpl: (url: URL, init?: RequestInit) => Promise<Respon
   })
   return {
     fetchMock,
+    client,
     ...render(
       <QueryClientProvider client={client}>
         <GamePreferencesPanel />
@@ -205,5 +207,65 @@ describe('GamePreferencesPanel', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/unknown favorite game case/)
     expect(screen.getByLabelText('Favorite case IDs')).toHaveValue('gcase_0001, gcase_0002')
     expect(patchCalls(fetchMock)[2].key).not.toBe(patchCalls(fetchMock)[1].key)
+  })
+
+  it('preserves dirty draft and pending key across live refetch with new revision/time', async () => {
+    let revision = 3
+    let worldTime = 1_766_210_000_000
+    let stored = makePreferences({
+      favorite_case_ids: ['gcase_0001'],
+      favorite_target_skus: [],
+      auto_sell_threshold_cents: null,
+    })
+    let patchAttempts = 0
+    const patchKeys: Array<string | null> = []
+    const { fetchMock, client } = renderPanel((url, init) => {
+      if (url.pathname === '/api/games/preferences' && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse({ revision, world_time_ms: worldTime, ...stored })
+      }
+      if (url.pathname === '/api/games/preferences' && init?.method === 'PATCH') {
+        patchAttempts += 1
+        const headers = (init.headers ?? {}) as Record<string, string>
+        patchKeys.push(headers['X-Idempotency-Key'] ?? null)
+        if (patchAttempts === 1) {
+          return Promise.reject(new TypeError('Failed to fetch'))
+        }
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        if (Array.isArray(body.favorite_case_ids)) {
+          stored = { ...stored, favorite_case_ids: body.favorite_case_ids as string[] }
+        }
+        revision += 1
+        worldTime += 1_000
+        return jsonResponse({ revision, world_time_ms: worldTime, ...stored })
+      }
+      return errorResponse('not_found', 'unmocked', 404)
+    })
+    const getPreferenceCalls = () =>
+      fetchMock.mock.calls.filter(([input, init]) => {
+        const path = new URL(String(input), 'http://localhost').pathname
+        return path === '/api/games/preferences' && ((init as RequestInit | undefined)?.method ?? 'GET') === 'GET'
+      })
+    await screen.findByLabelText('Favorite case IDs')
+    const user = userEvent.setup()
+    const cases = screen.getByLabelText('Favorite case IDs')
+    await user.clear(cases)
+    await user.type(cases, 'gcase_0001, gcase_0002')
+    await user.click(screen.getByRole('button', { name: 'Save preferences' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Cannot reach the VAULT730 server/i)
+
+    // Simulate a live tick/refetch: same preference fields, new envelope revision/time.
+    revision = 8
+    worldTime += 5_000
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: queryKeys.games.preferences })
+    })
+    await waitFor(() => expect(getPreferenceCalls()).toHaveLength(2))
+    expect(screen.getByLabelText('Favorite case IDs')).toHaveValue('gcase_0001, gcase_0002')
+
+    // Pending ambiguous request key also survived the live refetch.
+    await user.click(screen.getByRole('button', { name: 'Save preferences' }))
+    await waitFor(() => expect(patchKeys).toHaveLength(2))
+    expect(patchKeys[0]).toBeTruthy()
+    expect(patchKeys[1]).toBe(patchKeys[0])
   })
 })

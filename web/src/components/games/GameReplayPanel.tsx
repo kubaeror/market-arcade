@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 
 import type { GameRecord } from '../../api/games'
+import { useGameCaseNames } from '../../hooks/gamesQueries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { gameFamilyLabel, gamePoolLabel, gameRarityLabel } from '../../lib/gameFilters'
 import {
@@ -11,7 +12,11 @@ import {
   formatWorldTime,
   humanizeKey,
 } from '../../lib/format'
-import { decodeCompactOutcome, prefersReducedMotion } from '../../lib/gameReplay'
+import {
+  decodeCompactOutcome,
+  prefersReducedMotion,
+  resolveCaseName,
+} from '../../lib/gameReplay'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -67,6 +72,7 @@ export function GameReplayPanel({
 }) {
   const skus = useMemo(() => collectSkus(record), [record])
   const lookup = useSkuLookup(skus)
+  const caseNames = useGameCaseNames()
   const totalCompact = compactOutcomeCount(record)
   const chunk = Math.max(1, Math.ceil(totalCompact / 10))
   const [replaying, setReplaying] = useState(false)
@@ -137,13 +143,23 @@ export function GameReplayPanel({
       </header>
 
       {record.kind === 'case_open' && (
-        <CaseOpenReplay record={record} lookup={lookup} visibleCount={visibleCount} />
+        <CaseOpenReplay
+          record={record}
+          lookup={lookup}
+          caseNames={caseNames}
+          visibleCount={visibleCount}
+        />
       )}
       {record.kind === 'upgrade' && (
         <UpgradeReplay record={record} lookup={lookup} visibleCount={visibleCount} />
       )}
       {record.kind === 'battle' && (
-        <BattleReplay record={record} lookup={lookup} visibleCount={visibleCount} />
+        <BattleReplay
+          record={record}
+          lookup={lookup}
+          caseNames={caseNames}
+          visibleCount={visibleCount}
+        />
       )}
       <p className="sr-only">
         {skus.map((sku) => nameFor(sku)).join(', ')}
@@ -155,19 +171,23 @@ export function GameReplayPanel({
 function CaseOpenReplay({
   record,
   lookup,
+  caseNames,
   visibleCount,
 }: {
   record: Extract<GameRecord, { kind: 'case_open' }>
   lookup: OutcomeLookup
+  caseNames: ReadonlyMap<string, string>
   visibleCount: number
 }) {
   const outcomes = record.outcomes.map(decodeCompactOutcome)
+  const caseName = resolveCaseName(record.case_id, caseNames)
   return (
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center gap-1.5">
-        <Badge tone="outline">
-          {record.qty} × {record.case_id}
+        <Badge tone="outline" title={record.case_id}>
+          {record.qty} × {caseName}
         </Badge>
+        <span className="num text-[10px] text-text3">{record.case_id}</span>
         <Badge tone="lavender-dim">{gameRarityLabel(record.rarity)}</Badge>
         <Badge tone="neutral">{gameFamilyLabel(record.family)}</Badge>
         <Badge tone="neutral">{gamePoolLabel(record.pool_type)}</Badge>
@@ -316,12 +336,15 @@ function UpgradeReplay({
 function BattleReplay({
   record,
   lookup,
+  caseNames,
   visibleCount,
 }: {
   record: Extract<GameRecord, { kind: 'battle' }>
   lookup: OutcomeLookup
+  caseNames: ReadonlyMap<string, string>
   visibleCount: number
 }) {
+  const caseNamesList = record.case_ids.map((caseId) => resolveCaseName(caseId, caseNames))
   return (
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -332,7 +355,9 @@ function BattleReplay({
           Player net {formatSignedUsd(record.player_net_cents)}
         </Badge>
       </div>
-      <p className="text-[11px] text-text3">Cases: {record.case_ids.join(' · ')}</p>
+      <p className="text-[11px] text-text3" title={record.case_ids.join(' · ')}>
+        Cases: {caseNamesList.join(' · ')}
+      </p>
       {record.tie_break && (
         <p className="text-[11px] text-text3">
           Tie break: seats {record.tie_break.tied_seats.join(', ')} · roll{' '}

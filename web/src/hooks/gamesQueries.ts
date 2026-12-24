@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import {
@@ -29,6 +30,19 @@ export function useGameCase(caseId: string | undefined, enabled = true) {
     enabled: enabled && Boolean(caseId),
     staleTime: 2_000,
   })
+}
+
+/** Case id -> display name map from the public overview cache; empty when the
+ * games artifact is unavailable so callers can fall back to case ids. */
+export function useGameCaseNames(): Map<string, string> {
+  const overviewQuery = useGamesOverview()
+  return useMemo(() => {
+    const map = new Map<string, string>()
+    for (const card of overviewQuery.data?.cases ?? []) {
+      map.set(card.id, card.name)
+    }
+    return map
+  }, [overviewQuery.data?.cases])
 }
 
 export interface OpenGameCaseVariables {

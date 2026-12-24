@@ -50,6 +50,24 @@ describe('gameFilters URL codecs', () => {
     expect(parseGameFilters(gameFiltersToSearch(filters))).toEqual(filters)
   })
 
+  it('keeps partial event-tag drafts in URL state and sends only syntactically valid tags to the API', () => {
+    const partialPrefix = parseGameFilters('event_tag=world_event:')
+    expect(partialPrefix.event_tag).toBe('world_event:')
+    expect(gameFiltersToSearch(partialPrefix).get('event_tag')).toBe('world_event:')
+    expect(gameFiltersToApiParams(partialPrefix).event_tag).toBeUndefined()
+    expect(parseGameFilters('event_tag=boom:').event_tag).toBe('boom:')
+    expect(parseGameFilters('event_tag=w').event_tag).toBe('w')
+    expect(gameFiltersToApiParams(parseGameFilters('event_tag=w')).event_tag).toBeUndefined()
+
+    const typed = parseGameFilters('event_tag=world_event:ma')
+    expect(typed.event_tag).toBe('world_event:ma')
+    expect(gameFiltersToSearch(typed).get('event_tag')).toBe('world_event:ma')
+    const complete = parseGameFilters('event_tag=world_event:major')
+    expect(complete.event_tag).toBe('world_event:major')
+    expect(gameFiltersToApiParams(complete).event_tag).toBe('world_event:major')
+    expect(parseGameFilters('event_tag=flash:x').event_tag).toBe('')
+  })
+
   it('omits defaults from serialized URLs and API params', () => {
     const empty = gameFiltersToSearch(DEFAULT_GAME_FILTERS)
     expect(empty.toString()).toBe('')

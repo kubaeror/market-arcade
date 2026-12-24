@@ -4,7 +4,7 @@ import { ArrowLeft, History, RefreshCw } from 'lucide-react'
 
 import { isApiError } from '../../api/client'
 import type { GameHistoryPage as GameHistoryPageModel, GameRecord } from '../../api/games'
-import { useGameHistory, useGameStats } from '../../hooks/gamesQueries'
+import { useGameCaseNames, useGameHistory, useGameStats } from '../../hooks/gamesQueries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import {
   gameFamilyLabel,
@@ -17,7 +17,7 @@ import {
   formatUsd,
   formatWorldTime,
 } from '../../lib/format'
-import { decodeCompactOutcome } from '../../lib/gameReplay'
+import { decodeCompactOutcome, resolveCaseName } from '../../lib/gameReplay'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { GameFeedPanel } from '../../components/games/GameFeedPanel'
 import { GameReplayPanel } from '../../components/games/GameReplayPanel'
@@ -55,10 +55,12 @@ function collectRecordSkus(record: GameRecord): string[] {
 function RecordSummary({
   record,
   lookup,
+  caseNames,
   onReplay,
 }: {
   record: GameRecord
   lookup: ReadonlyMap<string, { name: string; image: string }>
+  caseNames: ReadonlyMap<string, string>
   onReplay: (record: GameRecord) => void
 }) {
   const nameFor = (sku: string) =>
@@ -95,8 +97,9 @@ function RecordSummary({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <span className="font-semibold text-text">
-              {record.qty} × {record.case_id}
+              {record.qty} × {resolveCaseName(record.case_id, caseNames)}
             </span>
+            <span className="num text-[10px] text-text3">{record.case_id}</span>
             <Badge tone="outline">{gameFamilyLabel(record.family)}</Badge>
             <Badge tone="neutral">{gameRarityLabel(record.rarity)}</Badge>
             <Badge tone="neutral">{gamePoolLabel(record.pool_type)}</Badge>
@@ -178,8 +181,9 @@ function RecordSummary({
               {formatSignedUsd(record.player_net_cents)}
             </span>
           </div>
-          <p className="text-[11px] text-text3">
-            Cases {record.case_ids.join(' · ')} · {record.seats.length} seats
+          <p className="text-[11px] text-text3" title={record.case_ids.join(' · ')}>
+            Cases {record.case_ids.map((caseId) => resolveCaseName(caseId, caseNames)).join(' · ')}{' '}
+            · {record.seats.length} seats
           </p>
           <p className="text-[11px] text-text2">
             {record.seats.map((seat) => `Seat ${seat.seat_index}: ${seat.actor_name}`).join(' · ')}
@@ -201,6 +205,7 @@ export function GamesHistoryPage() {
   const activeKey = activeCursor ?? '__first__'
   const historyQuery = useGameHistory({ cursor: activeCursor, limit: HISTORY_PAGE_SIZE })
   const statsQuery = useGameStats()
+  const caseNames = useGameCaseNames()
   const activePage = historyQuery.data ?? null
 
   const orderedKeys = useMemo(() => cursors.map((cursor) => cursor ?? '__first__'), [cursors])
@@ -344,6 +349,7 @@ export function GamesHistoryPage() {
                       key={record.id}
                       record={record}
                       lookup={lookup}
+                      caseNames={caseNames}
                       onReplay={setReplayRecord}
                     />
                   ))}

@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { makeCard } from '../../test/gamesFixtures'
 import { GameCaseCard } from './GameCaseCard'
@@ -77,5 +78,28 @@ describe('GameCaseCard', () => {
     renderCard({}, false)
     const card = screen.getByTestId('game-case-card')
     expect(card).toHaveAttribute('data-layout', 'grid')
+  })
+
+  it('renders the favorite toggle as a sibling outside the case link (no nested interactive controls)', async () => {
+    const user = userEvent.setup()
+    const onToggleFavorite = vi.fn()
+    render(
+      <MemoryRouter>
+        <GameCaseCard
+          card={makeCard()}
+          favorite={false}
+          onToggleFavorite={onToggleFavorite}
+        />
+      </MemoryRouter>,
+    )
+    const link = screen.getByRole('link', { name: /Standard Alpha Case/ })
+    const favorite = screen.getByRole('button', {
+      name: /Add Standard Alpha Case to favorites/i,
+    })
+    expect(link.contains(favorite)).toBe(false)
+    expect(favorite.closest('a')).toBeNull()
+    expect(link.querySelector('button')).toBeNull()
+    await user.click(favorite)
+    expect(onToggleFavorite).toHaveBeenCalledTimes(1)
   })
 })

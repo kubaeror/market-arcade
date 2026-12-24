@@ -42,11 +42,7 @@ export function GameCaseCard({
       }
       aria-pressed={favorite}
       disabled={favoritePending}
-      onClick={(event) => {
-        event.preventDefault()
-        event.stopPropagation()
-        onToggleFavorite()
-      }}
+      onClick={() => onToggleFavorite()}
       className={cn(
         'flex size-7 items-center justify-center rounded-md border bg-canvas/85 transition-colors disabled:opacity-50',
         favorite
@@ -83,6 +79,9 @@ export function GameCaseCard({
         !card.available && 'opacity-80',
       )}
     >
+      {favoriteControl && (
+        <div className="absolute top-2 right-2 z-20">{favoriteControl}</div>
+      )}
       <Link
         to={`/games/cases/${encodeURIComponent(card.id)}`}
         aria-label={`${card.name} case details`}
@@ -125,16 +124,13 @@ export function GameCaseCard({
         </div>
 
         <div className="min-w-0 flex-1 pt-2.5 sm:pt-0">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h3 className="line-clamp-2 font-display text-sm leading-snug font-semibold text-text">
-                {card.name}
-              </h3>
-              <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-text3">
-                {card.description}
-              </p>
-            </div>
-            <div className="relative z-10 shrink-0">{favoriteControl}</div>
+          <div className="min-w-0 pr-9">
+            <h3 className="line-clamp-2 font-display text-sm leading-snug font-semibold text-text">
+              {card.name}
+            </h3>
+            <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-text3">
+              {card.description}
+            </p>
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-1.5">

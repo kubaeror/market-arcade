@@ -52,6 +52,18 @@ function draftFromPreferences(preferences: GamesPreferences): PreferencesDraft {
   }
 }
 
+/** Stable signature of saved preference fields only — excludes envelope
+ * revision/world_time_ms so live SSE/poll refetches never wipe a dirty draft. */
+function preferencesSignature(preferences: GamesPreferences): string {
+  return JSON.stringify({
+    favorite_case_ids: preferences.favorite_case_ids,
+    favorite_target_skus: preferences.favorite_target_skus,
+    instant_resolve: preferences.instant_resolve,
+    default_battle_mode: preferences.default_battle_mode,
+    auto_sell_threshold_cents: preferences.auto_sell_threshold_cents,
+  })
+}
+
 interface BuildPatchResult {
   patch: GamePreferencesPatch
   errors: string[]
@@ -113,7 +125,7 @@ export function GamePreferencesPanel({ className }: { className?: string }) {
   const [requestError, setRequestError] = useState<unknown>(null)
 
   const loaded = preferencesQuery.data ?? null
-  const signature = loaded ? JSON.stringify(loaded) : ''
+  const signature = loaded ? preferencesSignature(loaded) : ''
   useResetOnChange(signature, () => {
     if (loaded) {
       setDraft(draftFromPreferences(loaded))

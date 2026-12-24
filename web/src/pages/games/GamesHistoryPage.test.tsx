@@ -10,7 +10,9 @@ import {
   errorResponse,
   jsonResponse,
   makeBattleRecord,
+  makeCard,
   makeCaseOpenRecord,
+  makeCasesOverview,
   makeFeedEntry,
   makeStats,
   makeUpgradeRecord,
@@ -97,6 +99,7 @@ function mockApi(options: {
   stats?: ReturnType<typeof makeStats> | null
   feedItems?: ReturnType<typeof makeFeedEntry>[]
   feedError?: () => Response | null
+  overviewError?: boolean
   catalogFails?: boolean
   onRequest?: (url: URL, init?: RequestInit) => void
 }) {
@@ -111,6 +114,19 @@ function mockApi(options: {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost')
     options.onRequest?.(url, init)
+    if (url.pathname === '/api/games/overview') {
+      if (options.overviewError) {
+        return errorResponse('games_unavailable', 'overview unavailable', 503)
+      }
+      return jsonResponse(
+        envelope({
+          ...makeCasesOverview(),
+          cases: [makeCard({ id: 'gcase_0001', name: 'Standard Alpha Case' })],
+          case_count: 1,
+          case_of_day: 'gcase_0001',
+        }),
+      )
+    }
     if (url.pathname === '/api/games/history') {
       historyCalls += 1
       const failure = options.historyError?.(historyCalls)
@@ -179,6 +195,10 @@ describe('GamesHistoryPage', () => {
     expect(records[0]).toHaveTextContent('gcase_0001')
     expect(records[0]).toHaveTextContent('serial 7')
     expect(records[0]).toHaveTextContent('$26.00')
+    await waitFor(() => {
+      expect(records[0]).toHaveTextContent('2 × Standard Alpha Case')
+      expect(records[2]).toHaveTextContent('Cases Standard Alpha Case')
+    })
     expect(records[1]).toHaveTextContent('Upgrader')
     expect(records[1]).toHaveTextContent('Won')
     expect(records[1]).toHaveTextContent('3958 bps')
@@ -255,6 +275,22 @@ describe('GamesHistoryPage', () => {
     expect(dialog).toHaveTextContent('game_000007')
     expect(within(dialog).getByTestId('game-replay-panel')).toBeInTheDocument()
     expect(requestsNoMutation()).toBe(true)
+  })
+
+  it('falls back to raw case ids when the overview catalog is unavailable', async () => {
+    mockApi({
+      overviewError: true,
+      historyPages: {
+        default: { items: [makeCaseOpenRecord()], next_cursor: null, total: 1 },
+      },
+      feedItems: [],
+    })
+    renderHistory()
+    const record = await screen.findByTestId('game-history-record')
+    await waitFor(() => {
+      expect(record).toHaveTextContent('2 × gcase_0001')
+    })
+    expect(record).not.toHaveTextContent('Standard Alpha Case')
   })
 
   it('shows a sign-in state when history is unauthorized', async () => {
