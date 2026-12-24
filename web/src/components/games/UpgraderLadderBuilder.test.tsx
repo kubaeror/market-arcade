@@ -122,6 +122,26 @@ describe('UpgraderLadderBuilder', () => {
     expect(screen.getByRole('button', { name: 'Add step' })).toBeDisabled()
   })
 
+  it('keeps the selected target name while preview is unavailable and humanizes fallback labels', () => {
+    render(
+      <Harness
+        initial={[
+          { ...step('s1', 'skin-awp-dragon-lore_fn_normal'), targetName: 'AWP | Dragon Lore' },
+          step('s2', 'skin-unknown-dragon_fn_normal'),
+          step('s3', '???'),
+        ]}
+      />,
+    )
+    const steps = screen.getAllByTestId('upgrader-ladder-step')
+    expect(steps[0]).toHaveTextContent('AWP | Dragon Lore')
+    expect(steps[0]).not.toHaveTextContent('skin-awp-dragon-lore_fn_normal')
+    expect(steps[0]).toHaveTextContent(/No valid preview yet/i)
+    expect(steps[1]).toHaveTextContent('Unknown Dragon (Factory New)')
+    expect(steps[1]).not.toHaveTextContent('skin-unknown-dragon_fn_normal')
+    expect(steps[2]).toHaveTextContent('Target item')
+    expect(steps[2]).not.toHaveTextContent('???')
+  })
+
   it('disables editing while a request is submitting', async () => {
     const user = userEvent.setup()
     const onStepsChange = vi.fn()

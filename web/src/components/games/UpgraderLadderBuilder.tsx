@@ -1,5 +1,6 @@
 import type { UpgradePreview } from '../../api/games'
 import { formatPercentBps, formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 
@@ -15,6 +16,25 @@ function createLadderStep(targetSku: string | null = null): UpgraderLadderStep {
 export interface UpgraderLadderStep {
   id: string
   targetSku: string | null
+  targetName?: string | null
+}
+
+function resolveTargetLabel(
+  targetSku: string | null,
+  targetName: string | null | undefined,
+  previewName: string | null | undefined,
+): string {
+  if (!targetSku) {
+    return 'Choose a target'
+  }
+  const resolved = itemDisplayName({
+    name: previewName?.trim() || targetName?.trim() || undefined,
+    sku: targetSku,
+  }).trim()
+  if (!resolved || resolved.toLowerCase() === targetSku.toLowerCase()) {
+    return 'Target item'
+  }
+  return resolved
 }
 
 export interface UpgraderLadderBuilderProps {
@@ -89,9 +109,11 @@ export function UpgraderLadderBuilder({
               (candidate) => candidate.target_sku === step.targetSku && candidate.step === index + 1,
             ) ?? preview?.steps.find((candidate) => candidate.target_sku === step.targetSku)
           const active = index === activeIndex
-          const targetLabel = step.targetSku
-            ? (previewStep?.target_name ?? step.targetSku)
-            : 'Choose a target'
+          const targetLabel = resolveTargetLabel(
+            step.targetSku,
+            step.targetName,
+            previewStep?.target_name,
+          )
           return (
             <li
               key={step.id}
@@ -115,7 +137,10 @@ export function UpgraderLadderBuilder({
                   {index + 1}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-semibold text-text">
+                  <span
+                    className="block truncate text-xs font-semibold text-text"
+                    title={step.targetSku ?? undefined}
+                  >
                     {targetLabel}
                   </span>
                   {previewStep ? (
@@ -130,7 +155,9 @@ export function UpgraderLadderBuilder({
                     </span>
                   ) : (
                     <span className="mt-0.5 block text-[10px] text-text3">
-                      {step.targetSku ? step.targetSku : 'Select this step, then choose a target below.'}
+                      {step.targetSku
+                        ? 'No valid preview yet — see preview panel.'
+                        : 'Select this step, then choose a target below.'}
                     </span>
                   )}
                 </span>

@@ -6,6 +6,7 @@ import type {
   GameRecordUpgrade,
   UpgradeRequest,
   UpgradeResultResponse,
+  UpgraderTargetView,
 } from '../../api/games'
 import type { InventoryItem } from '../../api/types'
 import { useExecuteUpgrade, useGamePreferences, useUpgraderPreview } from '../../hooks/gamesQueries'
@@ -244,10 +245,12 @@ export function GamesUpgraderPage() {
     setReplayOpen(false)
   }
 
-  const handleSelectTarget = (target: { sku: string }) => {
+  const handleSelectTarget = (target: UpgraderTargetView) => {
     setSteps((previous) =>
       previous.map((step, index) =>
-        index === activeIndex ? { ...step, targetSku: target.sku } : step,
+        index === activeIndex
+          ? { ...step, targetSku: target.sku, targetName: target.name }
+          : step,
       ),
     )
     setPending(null)

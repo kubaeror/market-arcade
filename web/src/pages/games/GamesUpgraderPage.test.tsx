@@ -725,6 +725,56 @@ describe('GamesUpgraderPage', () => {
     })
   })
 
+  it('ladderStepKeepsTargetNameWhilePreviewLoadsAndWhenPreviewIsInvalid', async () => {
+    const user = userEvent.setup()
+    const loadingTarget = makeUpgraderTarget({
+      sku: 'skin-loading_target_fn_normal',
+      name: 'Loading Target',
+    })
+    const invalidTarget = makeUpgraderTarget({
+      sku: 'skin-invalid_target_fn_normal',
+      name: 'Invalid Target',
+      expected_value_cents: 500,
+    })
+    const made = renderUpgrader({
+      targetItems: [loadingTarget, invalidTarget],
+      previewHandlers: [
+        () => new Promise<Response>(() => {}),
+        () =>
+          jsonResponse(
+            envelope({
+              valid: false,
+              errors: [
+                {
+                  code: 'upgrade_target_too_cheap',
+                  message: 'Target value must exceed stake',
+                },
+              ],
+              preview: null,
+            }),
+          ),
+      ],
+    })
+    await selectStake(user)
+    await selectTarget(user, /Use Loading Target as target/i)
+    await waitFor(() => expect(made.previewCalls).toHaveLength(1))
+    const loadingStep = screen.getByTestId('upgrader-ladder-step')
+    expect(loadingStep).toHaveTextContent('Loading Target')
+    expect(loadingStep).not.toHaveTextContent('skin-loading_target_fn_normal')
+    expect(loadingStep).toHaveTextContent(/No valid preview yet/i)
+
+    await selectTarget(user, /Use Invalid Target as target/i)
+    const panel = screen.getByTestId('upgrader-preview-panel')
+    await waitFor(() => {
+      expect(within(panel).getByText('upgrade_target_too_cheap')).toBeInTheDocument()
+    })
+    const invalidStep = screen.getByTestId('upgrader-ladder-step')
+    expect(invalidStep).toHaveTextContent('Invalid Target')
+    expect(invalidStep).not.toHaveTextContent('skin-invalid_target_fn_normal')
+    expect(invalidStep).toHaveTextContent(/No valid preview yet/i)
+    expect(within(panel).getByText('Target value must exceed stake')).toBeInTheDocument()
+  })
+
   it('preservesSelectionAfterValidationErrorAndUsesFreshKeyOnRetry', async () => {
     const user = userEvent.setup()
     const made = renderUpgrader({
