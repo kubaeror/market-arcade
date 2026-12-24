@@ -53,6 +53,21 @@ pub fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> 
     Ok(Some(value.to_string()))
 }
 
+/// Extracts a required `X-Idempotency-Key` header for game mutations.
+///
+/// # Errors
+///
+/// Returns `400 invalid_request` when the header is missing or fails
+/// [`idempotency_key`] validation.
+pub fn require_idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
+    idempotency_key(headers)?.ok_or_else(|| {
+        ApiError::bad_request(
+            "invalid_request",
+            "X-Idempotency-Key is required for this endpoint",
+        )
+    })
+}
+
 /// Deterministic 64-bit FNV-1a hash of a serialized request payload.
 ///
 /// # Errors

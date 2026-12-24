@@ -66,6 +66,22 @@ code, operator, SSE and media contracts anchor the route sections below.
   cached (all five wired endpoints mutate on success); a hypothetical no-op
   success is returned without cache insertion. Requests without the header
   keep the domain-guard retry behavior below.
+- **Required games idempotency keys:** every VAULT730 Games Arcade mutation
+  (`POST /api/games/cases/{case_id}/open`, `PATCH /api/games/preferences`,
+  `POST /api/games/result-actions/sell-to-vault`) requires
+  `X-Idempotency-Key`; missing or invalid headers return `400
+  invalid_request`. Scopes are `games.cases.open`,
+  `games.preferences.patch` and `games.result_actions.sell_to_vault`. Canonical
+  request hashes include the path case id and optional qty, the preference
+  patch fields (distinguishing an absent field from explicit `null`,
+  especially `auto_sell_threshold_cents`), and ordered result item refs
+  (`kind`, `item_id`, qty presence/value) plus threshold. Successful responses
+  replay the original body/revision after restart without recharging,
+  rerolling, duplicating items or double-crediting; validation failures are
+  never cached; same key with a different canonical body returns `409
+  idempotency_key_reused`. `POST
+  /api/games/result-actions/sell-to-vault/preview` is read-only and needs no
+  idempotency key.
 - Amounts are integer USD cents. Percentages are basis points. The frontend
   formats only (see `web/src/lib/format.ts`); the engine never uses floats in
   economic rules.
@@ -94,7 +110,11 @@ High-value read endpoints support strong, deterministic ETag revalidation via
 - `GET /api/collections` (viewer-scoped ownership progress),
 - `GET /api/collections/{id}` (collection id and viewer-scoped ownership),
 - `GET /api/hall-of-fame` (`limit` and optional viewer standing),
-- `GET /api/market/facets` (catalog-derived body hash).
+- `GET /api/market/facets` (catalog-derived body hash),
+- `GET /api/games/overview` and alias `GET /api/games/cases` (normalized
+  family/season/available/rarity/pool_type/event_tag/sort/order query),
+- `GET /api/games/cases/{case_id}` (case id),
+- `GET /api/games/feed` (`limit`).
 
 Except `/api/market/facets` (which hashes its catalog-derived response body),
 each `200 OK` carries a strong quoted `ETag` hashed from the route namespace,
@@ -463,6 +483,17 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/exchange/trade/favorites` | session cookie | `toggle_trade_favorite` |
 | `POST` | `/api/exchange/preview` | session cookie | `preview_offer` |
 | `GET` | `/api/float/{sku}` | public | `get_float` |
+| `GET` | `/api/games/overview` | public | `overview` |
+| `GET` | `/api/games/cases` | public | `overview` |
+| `GET` | `/api/games/cases/{case_id}` | public | `case_detail` |
+| `POST` | `/api/games/cases/{case_id}/open` | session cookie | `open_case` |
+| `GET` | `/api/games/history` | session cookie | `history` |
+| `GET` | `/api/games/stats` | session cookie | `stats` |
+| `GET` | `/api/games/preferences` | session cookie | `preferences` |
+| `PATCH` | `/api/games/preferences` | session cookie | `patch_preferences` |
+| `GET` | `/api/games/feed` | public | `feed` |
+| `POST` | `/api/games/result-actions/sell-to-vault/preview` | session cookie | `result_action_preview` |
+| `POST` | `/api/games/result-actions/sell-to-vault` | session cookie | `result_action_execute` |
 | `GET` | `/api/gazette` | public | `list_gazette` |
 | `GET` | `/api/gazette/{issue}` | public | `gazette_detail` |
 | `GET` | `/api/booms` | public | `routes::booms::booms` |
@@ -4053,6 +4084,116 @@ rejected; the daily cap resets per game day.
   `activated` entry and sets `activated_at_ms`/`backfilled` rather than
   fabricating per-instance history; all subsequent eligible events append
   normally.
+
+## VAULT730 Games Arcade
+
+Phase-B games endpoints expose the committed optional `data/games.json` artifact
+(100 cases, 4 seasons) with fail-closed pricing. All game math uses intrinsic
+value (stickers/provenance excluded); mutations debit/credit only
+`Wallet::Vault`. Missing-artifact worlds report `available: false` on public
+overview and still serve persisted history/stats/preferences reads; detail,
+open and result mutations fail closed with `503 games_unavailable`.
+
+### Public reads and cache contract
+
+- `GET /api/games/overview` (alias `GET /api/games/cases`) returns a
+  `RevisionEnvelope<GameCasesOverview>` (`revision`, `world_time_ms`,
+  `available`, `games_version`, `case_count`, `current_season`, `case_of_day`,
+  `cases`, `upgrader_rules`, `battle_rules`). Each case card includes `id`,
+  `name`, `description`, `family`, `rarity`, `pool_type`, `season_id`,
+  `event_tag`, `price_cents`, `top_chance_bps`, `theme`, `tags`, `available`,
+  `unavailable_reason`, `reference_ev_cents`, `reference_rtp_bps`,
+  `live_ev_cents`, `live_rtp_bps`, `drop_count` and `pricing_source`. Public
+  cached bodies never embed per-profile favorite/preference flags.
+  Query keys are strictly whitelisted (unknown keys, duplicate keys or invalid
+  values return `400 invalid_request`): `family=standard|seasonal|chance_1|chance_5|chance_10|coinflip_50_50|ultra_0_1`,
+  `season=<season id>` (known artifact season), `available=true|false`,
+  `rarity=common|uncommon|rare|epic|legendary|mythic`,
+  `pool_type=knife_only|glove_only|sticker_only|agent_only|charm_only|weapon_only|mixed`,
+  `event_tag=world_event:<kind>|boom:<kind>`, `sort=rarity|price|family|name|top_chance|season`
+  (default `rarity`) and `order=asc|desc` (default `asc`).
+- `GET /api/games/cases/{case_id}` returns a
+  `RevisionEnvelope<GameCaseDetail>` with the full case card and explicit
+  `drop_table` entries (`sku`, `name`, `image`, `category`, `rarity`,
+  `stackable`, `probability_bps`, `is_top_tier`,
+  `expected_intrinsic_value_cents`, `live_intrinsic_value_cents`; probabilities
+  sum to 10,000 bps). Unknown ids return `404 game_case_not_found`; absent
+  artifacts return `503 games_unavailable`.
+- `GET /api/games/feed?limit=1..50` (default 50) returns a
+  `RevisionEnvelope<GameFeedPage>` (`items`, `total`) newest-first public-safe
+  entries; invalid limits/keys return `400 invalid_request`.
+- Overview, detail and feed send strong deterministic quoted `ETag` values
+  (`Cache-Control: public, no-cache, must-revalidate`) hashed from route
+  namespace, world revision/time, catalog/content versions, games version, and
+  normalized query/case/limit inputs; matching `If-None-Match` returns `304
+  Not Modified` with headers and an empty body. Invalid queries/errors are
+  returned before conditional handling.
+
+### Session reads, preferences and case opening
+
+- `GET /api/games/history?cursor=o:<offset>&limit=1..50` returns
+  `RevisionEnvelope<GameHistoryPage>` (`items`, `next_cursor`, `total`) newest
+  first; default limit 20. `GET /api/games/stats` returns
+  `RevisionEnvelope<GameStatsView>` (`lifetime`, derived current `season`,
+  `history_limit`). `GET /api/games/preferences` returns
+  `RevisionEnvelope<GamesPreferences>` (`favorite_case_ids`,
+  `favorite_target_skus`, `instant_resolve`, `default_battle_mode`,
+  `auto_sell_threshold_cents`). These reads require the active session cookie
+  but remain available without a games artifact and never mutate world state.
+- `PATCH /api/games/preferences` requires `X-Idempotency-Key` (scope
+  `games.preferences.patch`) and accepts a bounded `GamePreferencesPatch`;
+  unknown fields return `422 invalid_request`, invalid favorites/thresholds
+  return `400 invalid_game_preferences`, and explicit `null` for
+  `auto_sell_threshold_cents` clears the threshold while an absent field leaves
+  it unchanged. Responses are `RevisionEnvelope<GamesPreferences>`.
+- `POST /api/games/cases/{case_id}/open` requires the session cookie and
+  `X-Idempotency-Key` (scope `games.cases.open`). Body is `{"qty":1..100}`
+  (omitted defaults to 1; unknown fields `422 invalid_request`). Execution is
+  atomic: validate funds/serial/price availability, debit `qty * price_cents`
+  once, roll independently with replacement from the case table, increment the
+  serial once per request, mint exact-SKU unlocked prizes and append one
+  bounded compact history record. Response is
+  `RevisionEnvelope<OpenGameCasesResult>` with compact outcomes whose qty=100
+  serialized body stays `<= 32768` bytes. Errors include `400
+  insufficient_funds`, `400 invalid_game_request`, `409
+  game_case_unavailable_season`, `409 game_case_unavailable_event`, `503
+  games_unavailable` and `404 game_case_not_found`. Validation failures are
+  not cached; replays return the original body/revision without recharging or
+  minting again.
+
+### Result actions: Sell below threshold to VAULT
+
+- `POST /api/games/result-actions/sell-to-vault/preview` requires the session
+  cookie and is read-only (no idempotency key, no ETag/cache headers, no
+  broadcast/mutation). Body is `GameResultSellRequest` (`items` 1..=100 of
+  `{kind:"instance"|"stack", item_id, qty?:1}`, optional `threshold_cents`
+  1..=`MAX_PRICE_CENTS`; unknown fields `422 invalid_request`). Selection uses
+  the strict comparator `current_intrinsic_value_cents < threshold_cents`. A
+  200 `RevisionEnvelope<GameResultSellPreview>` returns per-item `lines`
+  (`kind`, `item_id`, `sku`, `qty`, `current_intrinsic_value_cents`,
+  `selected`, `skip_reason`, `buyback_unit_cents`, `buyback_total_cents`,
+  `error`), `selected_count`, `total_proceeds_cents`, `wallet_vault_cents` and
+  `can_execute`. Business-invalid/unpriced lines are reported inside the 200
+  preview (`selected:false`, `error.code`, `can_execute:false`), including
+  `games_unavailable` for missing usable prices; an absent games artifact
+  returns top-level `503 games_unavailable`.
+- `POST /api/games/result-actions/sell-to-vault` requires the session cookie
+  and `X-Idempotency-Key` (scope `games.result_actions.sell_to_vault`).
+  Execution is all-or-nothing: validate every referenced game-origin item
+  (ownership, unlocked, non-promo, non-collateral/non-escrow, usable PriceBook
+  reference, buyback available/state), then delegate selected items to the
+  existing VAULT buyback with exact `stack_id` lot identity and half-up basis
+  handling. On success returns `RevisionEnvelope<GameResultSellResult>` (`sold`
+  lines with `proceeds_cents`/`ledger_entry_id`, `skipped` lines,
+  `total_proceeds_cents`, `wallet_vault_after_cents`). Any per-item validation
+  or buyback failure returns `400 game_result_action_failed` with the exact
+  extras `item_id` and `item_code` (plus `message`) and leaves the world
+  byte-identical (no partial sale); missing usable pricing returns `503
+  games_unavailable`; empty/oversized/invalid shape returns `400
+  invalid_game_request`; duplicate/unknown refs and authentication use existing
+  error contracts. Replays (including after restart) return the identical body
+  and revision without re-selling or double-crediting; same key with different
+  canonical body returns `409 idempotency_key_reused`.
 
 ## Server-Sent Events
 
