@@ -7,7 +7,7 @@ use crate::error::WorldError;
 use crate::market::OrderSide;
 use crate::market::requests::OrderRequest;
 use crate::util::fnv1a;
-use crate::vault::floats::draw_unique_float_attributes;
+use crate::vault::floats::draw_unique_float_attributes_with_fallback;
 
 impl crate::world::World {
     /// Seeds a small resting bid/ask around the reference price for the first
@@ -76,11 +76,15 @@ impl crate::world::World {
                     let min_float = meta.as_ref().and_then(|meta| meta.min_float_micro);
                     let max_float = meta.as_ref().and_then(|meta| meta.max_float_micro);
                     let wear = meta.as_ref().and_then(|meta| meta.wear.clone());
-                    let (float_micro, pattern_seed) = draw_unique_float_attributes(
+                    let (float_micro, pattern_seed) = draw_unique_float_attributes_with_fallback(
                         &mut rng,
                         min_float,
                         max_float,
                         wear.as_deref(),
+                        // Preserve the dev seed helper's legacy fixed 100 000
+                        // micro vanilla/no-float fallback.
+                        100_000,
+                        100_000,
                         |float, pattern| seen_attrs.contains(&(float, pattern)),
                     );
                     seen_attrs.insert((float_micro, pattern_seed));

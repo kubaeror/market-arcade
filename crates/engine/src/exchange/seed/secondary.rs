@@ -7,7 +7,7 @@ use domain::enums::ContactId;
 use domain::rng::StreamRng;
 
 use crate::error::WorldError;
-use crate::vault::floats::draw_unique_float_attributes;
+use crate::vault::floats::draw_unique_float_attributes_with_fallback;
 use crate::venues::{bot_actor, contact_actor};
 
 use super::data::{
@@ -98,17 +98,14 @@ pub fn seed_secondary_venues(world: &mut crate::world::World) -> Result<(), Worl
                 continue;
             };
             let count = if deep { 4 } else { 1 };
-            let fallback_min = meta.min_float_micro.unwrap_or(50_000).clamp(0, 1_000_000);
-            let fallback_max = meta
-                .max_float_micro
-                .unwrap_or(250_000)
-                .clamp(fallback_min, 1_000_000);
             for _ in 0..count {
-                let (float_micro, seed) = draw_unique_float_attributes(
+                let (float_micro, seed) = draw_unique_float_attributes_with_fallback(
                     &mut rng,
-                    Some(fallback_min),
-                    Some(fallback_max),
+                    meta.min_float_micro,
+                    meta.max_float_micro,
                     meta.wear.as_deref(),
+                    50_000,
+                    250_000,
                     |float, seed| seen_attrs.contains(&(sku.clone(), float, seed)),
                 );
                 seen_attrs.insert((sku.clone(), float_micro, seed));

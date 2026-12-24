@@ -33,8 +33,9 @@ pub use checkout::{
 };
 pub use floats::{
     FLOAT_MICRO_SCALE, FloatRarity, FloatTailWeights, draw_float_micro, draw_float_micro_in_range,
-    draw_float_micro_with_weights, draw_unique_float_attributes, float_percentile_bps,
-    float_rarity, float_rarity_for_bounds, resolve_float_bounds,
+    draw_float_micro_with_weights, draw_unique_float_attributes,
+    draw_unique_float_attributes_with_fallback, float_percentile_bps, float_rarity,
+    float_rarity_for_bounds, resolve_float_bounds,
 };
 pub use intake::{BuybackAvailability, CategoryCapStatus, IntakeTransition, QuotaSummary};
 pub use meta::ClearanceCandidate;

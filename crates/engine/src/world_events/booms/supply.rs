@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use super::super::state::BoomRuntime;
 use crate::mib::MibSignal;
 use crate::util::fnv1a;
-use crate::vault::floats::draw_unique_float_attributes;
+use crate::vault::floats::draw_unique_float_attributes_with_fallback;
 use crate::vault::state::HOUSE_RETAIL_ACTOR;
 use crate::world::World;
 
@@ -144,11 +144,16 @@ impl World {
                     "boom_supply_wave",
                     fnv1a(format!("{}:{sku}", boom.id).as_bytes()),
                 );
-                let (float_micro, pattern_seed) = draw_unique_float_attributes(
+                let (float_micro, pattern_seed) = draw_unique_float_attributes_with_fallback(
                     &mut rng,
                     meta.min_float_micro,
                     meta.max_float_micro,
                     meta.wear.as_deref(),
+                    // Legacy vanilla/no-float boom supply used the fixed
+                    // 100 000 micro fallback; authored ranges get weighted
+                    // tail draws.
+                    100_000,
+                    100_000,
                     |float, seed| seen_attrs.contains(&(float, seed)),
                 );
                 seen_attrs.insert((float_micro, pattern_seed));

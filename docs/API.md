@@ -2991,8 +2991,11 @@ include viewer-scoped fields.
   94.5% uniform within the resolved SKU/variant range and wear band plus an
   authored 5.5% low-float tail (4.5% top 1%, 0.8% top 0.1%, 0.15% top 0.01%,
   0.05% top 0.001%, with uniform overlap yielding ~6.45% top 1%, ~1.55% top
-  0.1%, ~0.34% top 0.01% and ~0.08% top 0.001% aggregate); vanilla/no-float
-  SKUs keep the legacy uniform fallback. Generated `(sku, float_micro,
+  0.1%, ~0.34% top 0.01% and ~0.08% top 0.001% aggregate). Container openings
+  draw over the target row's full variant range without a wear-band clamp and
+  derive wear/variant SKU from the float as before. Vanilla/no-float SKUs keep
+  their legacy untailed fallback (`uniform`/fixed per-path bounds).
+  Generated `(sku, float_micro,
   pattern_seed)` pairs dedupe within pools/active offers via deterministic
   rerolls and a bounded salt phase; trade-up outputs keep the normalized
   average float mapping unchanged.

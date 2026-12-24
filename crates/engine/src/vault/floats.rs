@@ -257,10 +257,59 @@ pub fn draw_unique_float_attributes_with_weights(
     is_taken: &mut impl FnMut(i64, u32) -> bool,
 ) -> (i64, u32) {
     let (lo, hi) = resolve_float_bounds(min_float_micro, max_float_micro, wear);
+    draw_unique_with_sampler(
+        rng,
+        lo,
+        hi,
+        |rng| draw_float_micro_with_weights(rng, min_float_micro, max_float_micro, wear, weights),
+        is_taken,
+    )
+}
+
+/// Draws a float + pattern seed pair preserving caller-specific legacy vanilla
+/// fallback bounds.
+///
+/// When neither catalog bound is authored (`min_float_micro` and
+/// `max_float_micro` are both `None`, i.e. a vanilla/no-float SKU), the draw
+/// stays a pure uniform draw over `[fallback_min_micro, fallback_max_micro]`
+/// with no tail weighting and no wear-band clamp, matching legacy seeder
+/// behavior for those call sites. Authored-range SKUs use the normal weighted
+/// tail helper with wear-band clamping.
+#[must_use]
+pub fn draw_unique_float_attributes_with_fallback(
+    rng: &mut StreamRng,
+    min_float_micro: Option<i64>,
+    max_float_micro: Option<i64>,
+    wear: Option<&str>,
+    fallback_min_micro: i64,
+    fallback_max_micro: i64,
+    mut is_taken: impl FnMut(i64, u32) -> bool,
+) -> (i64, u32) {
+    if min_float_micro.is_some() || max_float_micro.is_some() {
+        return draw_unique_float_attributes_with_weights(
+            rng,
+            min_float_micro,
+            max_float_micro,
+            wear,
+            FloatTailWeights::DEFAULT,
+            &mut is_taken,
+        );
+    }
+    let (lo, hi) = clamp_bounds(fallback_min_micro, fallback_max_micro);
+    draw_unique_with_sampler(rng, lo, hi, |rng| draw_uniform(rng, lo, hi), &mut is_taken)
+}
+
+fn draw_unique_with_sampler(
+    rng: &mut StreamRng,
+    lo: i64,
+    hi: i64,
+    mut sample_float: impl FnMut(&mut StreamRng) -> i64,
+    is_taken: &mut impl FnMut(i64, u32) -> bool,
+) -> (i64, u32) {
+    let (lo, hi) = clamp_bounds(lo, hi);
     let mut last = (lo, 0u32);
     for _ in 0..FLOAT_ATTRIBUTE_REROLL_ATTEMPTS {
-        let float_micro =
-            draw_float_micro_with_weights(rng, min_float_micro, max_float_micro, wear, weights);
+        let float_micro = sample_float(rng).clamp(lo, hi);
         let pattern_seed = rng.next_u32();
         if !is_taken(float_micro, pattern_seed) {
             return (float_micro, pattern_seed);
@@ -733,5 +782,89 @@ mod tests {
         assert_eq!(max_exact.percentile_bps, 10_000);
         assert_eq!(max_exact.tier, None);
         assert!(max_exact.badges.is_empty());
+    }
+
+    #[test]
+    fn fallback_helper_keeps_vanilla_uniform_and_authored_tail() {
+        // Vanilla (both bounds None) stays uniform in the caller fallback
+        // range without receiving the weighted low tail: 5% of [50k,250k]
+        // lies in [50k,60k], ~1 000 of 20 000 draws (tail bug ~2 000).
+        let draws = 20_000usize;
+        let mut rng = StreamRng::derive(20_261_224, "fallback_vanilla", 0);
+        let mut low = 0usize;
+        for _ in 0..draws {
+            let (value, _) = draw_unique_float_attributes_with_fallback(
+                &mut rng,
+                None,
+                None,
+                None,
+                50_000,
+                250_000,
+                |_, _| false,
+            );
+            assert!((50_000..=250_000).contains(&value), "vanilla {value}");
+            if value <= 60_000 {
+                low += 1;
+            }
+        }
+        assert!(
+            (850..=1_150).contains(&low),
+            "vanilla fallback low-band count must be ~1000 (uniform), got {low}"
+        );
+
+        // Legacy fixed fallback range for boom/dev-seed vanilla paths.
+        let mut fixed_rng = StreamRng::derive(11, "fallback_fixed", 0);
+        let fixed: Vec<(i64, u32)> = (0..8)
+            .map(|_| {
+                draw_unique_float_attributes_with_fallback(
+                    &mut fixed_rng,
+                    None,
+                    None,
+                    None,
+                    100_000,
+                    100_000,
+                    |_, _| false,
+                )
+            })
+            .collect();
+        assert!(fixed.iter().all(|(value, _)| *value == 100_000));
+        let mut fixed_rng_replay = StreamRng::derive(11, "fallback_fixed", 0);
+        let fixed_replay: Vec<(i64, u32)> = (0..8)
+            .map(|_| {
+                draw_unique_float_attributes_with_fallback(
+                    &mut fixed_rng_replay,
+                    None,
+                    None,
+                    None,
+                    100_000,
+                    100_000,
+                    |_, _| false,
+                )
+            })
+            .collect();
+        assert_eq!(fixed, fixed_replay);
+
+        // Authored ranges still take the normal weighted tail path.
+        let mut fallback_rng = StreamRng::derive(12, "fallback_authored", 0);
+        let mut direct_rng = StreamRng::derive(12, "fallback_authored", 0);
+        for _ in 0..32 {
+            let fallback = draw_unique_float_attributes_with_fallback(
+                &mut fallback_rng,
+                Some(0),
+                Some(1_000_000),
+                None,
+                50_000,
+                250_000,
+                |_, _| false,
+            );
+            let direct = draw_unique_float_attributes(
+                &mut direct_rng,
+                Some(0),
+                Some(1_000_000),
+                None,
+                |_, _| false,
+            );
+            assert_eq!(fallback, direct);
+        }
     }
 }

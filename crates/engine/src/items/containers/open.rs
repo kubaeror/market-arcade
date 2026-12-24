@@ -321,7 +321,10 @@ impl crate::world::World {
                     &mut rng,
                     meta.min_float_micro,
                     meta.max_float_micro,
-                    meta.wear.as_deref(),
+                    // Container outcomes derive their wear/variant from the
+                    // drawn float across the target row's full variant range;
+                    // do not clamp to the representative row's wear band.
+                    None,
                     |float, seed| {
                         let candidate_sku = resolve_sku_for_float(float);
                         opened_attrs.contains(&(candidate_sku.clone(), float, seed))
