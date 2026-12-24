@@ -8,15 +8,20 @@ use std::sync::OnceLock;
 
 use domain::catalog::{Catalog, parse_catalog};
 use domain::content::ContentBundle;
-use domain::enums::Difficulty;
+use domain::enums::{Difficulty, Wallet};
 use domain::games::{
     GAME_MIN_ALWAYS_PURCHASABLE, GAME_SEASON_DAYS, GameCaseDef, GameCaseFamily, GameCaseRarity,
-    GamesArtifact, PoolType, parse_games_artifact,
+    GameDropEntry, GamesArtifact, PoolType, parse_games_artifact,
 };
 use domain::pricebook::{PriceBook, parse_pricebook};
 use engine::WorldError;
-use engine::games::{GameCaseQuery, GameCaseSort, SortOrder};
+use engine::games::{
+    GameCaseQuery, GameCaseSort, OpenGameCasesRequest, OutcomeKind, SortOrder,
+    select_case_drop_entry,
+};
+use engine::ledger::LedgerKind;
 use engine::progression::time::{DAY_MS, day_index, day_start_ms};
+use engine::vault::unique::pattern_for_catalog;
 use engine::world::World;
 
 const T0: i64 = 10 * DAY_MS;
@@ -1004,4 +1009,485 @@ fn overview_without_artifact_reports_unavailable() {
         Err(WorldError::GamesUnavailable)
     ));
     assert_eq!(world.games_catalog.case_of_day(&world), None);
+}
+
+#[test]
+fn open_single_debits_vault_books_house_and_mints_exact_unlocked_sku_with_basis() {
+    let (mut world, profile) = full_world_at(5 * DAY_MS);
+    clear_events(&mut world);
+    let case = case_def(&world, "gcase_0001");
+    let balance_before = world.venue_balance(&profile, Wallet::Vault);
+    let fees_before = world.vault.house.treasury.fees_cents;
+    let ledger_before = world.ledger.len();
+    let serial_before = world.games.next_serial;
+    let revision_before = world.revision;
+    let mib_before = world.mib.total_emitted;
+    let notifications_before = world
+        .profile(&profile)
+        .expect("profile")
+        .notifications
+        .len();
+    let journal_before = world.profile(&profile).expect("profile").journal.len();
+    let now_ms = 123_456_789_i64;
+
+    let result = world
+        .open_game_cases(
+            &profile,
+            "gcase_0001",
+            &OpenGameCasesRequest { qty: None },
+            now_ms,
+        )
+        .expect("single open succeeds");
+    assert_eq!(result.serial, serial_before);
+    assert_eq!(result.record_id, format!("game_{serial_before:06}"));
+    assert_eq!(result.case_id, "gcase_0001");
+    assert_eq!(result.qty, 1);
+    assert_eq!(result.price_per_open_cents, case.price_cents);
+    assert_eq!(result.total_cost_cents, case.price_cents);
+    assert_eq!(result.outcomes.len(), 1);
+    assert_eq!(world.games.next_serial, serial_before + 1);
+    assert_eq!(world.revision, revision_before + 1);
+    assert_eq!(
+        world.venue_balance(&profile, Wallet::Vault),
+        balance_before - case.price_cents
+    );
+    assert_eq!(
+        world.vault.house.treasury.fees_cents,
+        fees_before + case.price_cents,
+        "house fee intake must equal player debit"
+    );
+    assert_eq!(world.ledger.len(), ledger_before + 1);
+    let entry = world.ledger.last().expect("ledger entry");
+    assert_eq!(entry.kind, LedgerKind::GameCaseOpen);
+    assert_eq!(entry.wallet, Wallet::Vault);
+    assert_eq!(entry.profile_id, profile);
+    assert_eq!(entry.amount_cents, -case.price_cents);
+    assert_eq!(entry.reference.as_deref(), Some(result.record_id.as_str()));
+    assert_eq!(entry.at_ms, now_ms);
+
+    let outcome = &result.outcomes[0];
+    assert_eq!(outcome.kind, OutcomeKind::Instance);
+    let selected = select_case_drop_entry(&case, outcome.roll_bps).expect("roll selects entry");
+    assert_eq!(selected.sku, outcome.sku);
+    let meta = world.catalog.sku(&outcome.sku).expect("meta");
+    assert!(!meta.stackable);
+    let instance = world
+        .inventory
+        .instances
+        .get(&outcome.item_id)
+        .expect("instance minted");
+    assert_eq!(instance.owner_id, profile);
+    assert_eq!(instance.sku, outcome.sku);
+    assert_eq!(instance.cost_basis_cents, case.price_cents);
+    assert_eq!(instance.source, "game_case");
+    assert!(!instance.promo_purchase);
+    assert_eq!(instance.lock_kind, None);
+    assert!(instance.unlock_at_ms.is_none());
+    assert!(instance.stickers.is_empty());
+    assert_eq!(
+        instance.float_micro,
+        outcome.float_micro.expect("unique float")
+    );
+    assert_eq!(instance.pattern_tier, outcome.pattern_tier);
+    assert_eq!(instance.pattern_seed, outcome.pattern_seed);
+    let seed = outcome.pattern_seed.expect("pattern seed");
+    let (expected_tier, _label) = pattern_for_catalog(&world.catalog, &outcome.sku, seed);
+    assert_eq!(outcome.pattern_tier, expected_tier);
+    assert_eq!(instance.pattern_tier, expected_tier);
+    if world.sku_is_provenance_eligible(&outcome.sku) {
+        assert!(
+            instance
+                .provenance
+                .entries
+                .iter()
+                .any(|entry| entry.kind == "game_case")
+        );
+    } else {
+        assert!(instance.provenance.entries.is_empty());
+    }
+    assert!(world.mib.total_emitted > mib_before);
+    let intrinsic = engine::games::world_intrinsic_instance_value_cents(&world, instance);
+    assert_eq!(outcome.estimated_value_cents, intrinsic);
+    assert_eq!(result.total_estimated_value_cents, intrinsic);
+    assert_eq!(result.best_value_cents, intrinsic);
+
+    let games_profile = world.games.profile(&profile).expect("games profile");
+    assert_eq!(games_profile.stats.cases_opened, 1);
+    assert_eq!(games_profile.stats.case_open_requests, 1);
+    assert_eq!(games_profile.stats.case_spend_cents, case.price_cents);
+    assert_eq!(games_profile.stats.case_prize_value_cents, intrinsic);
+    assert_eq!(games_profile.stats.knife_only_cases_opened, 1);
+    assert_eq!(
+        games_profile.stats.family_counts[GameCaseFamily::Standard.index()],
+        1
+    );
+    assert_eq!(
+        games_profile.stats.pool_type_counts[PoolType::KnifeOnly.index()],
+        1
+    );
+    assert_eq!(games_profile.season.cases_opened, 1);
+    assert_eq!(games_profile.season.knife_only_cases_opened, 1);
+    assert_eq!(games_profile.season.xp, 1);
+    assert_eq!(games_profile.season.xp_at_ms, world.world_time_ms);
+    assert_eq!(games_profile.history.len(), 1);
+    match &games_profile.history[0] {
+        engine::games::GameRecord::CaseOpen {
+            id,
+            serial,
+            at_ms,
+            world_time_ms,
+            case_id,
+            family,
+            rarity,
+            pool_type,
+            qty,
+            price_per_open_cents,
+            total_cost_cents,
+            outcomes,
+            total_estimated_value_cents,
+            best_value_cents,
+            big_pull_count,
+        } => {
+            assert_eq!(id, &result.record_id);
+            assert_eq!(*serial, result.serial);
+            assert_eq!(*at_ms, now_ms);
+            assert_eq!(*world_time_ms, world.world_time_ms);
+            assert_eq!(case_id, "gcase_0001");
+            assert_eq!(*family, case.family);
+            assert_eq!(*rarity, case.rarity);
+            assert_eq!(*pool_type, case.pool_type);
+            assert_eq!(*qty, 1);
+            assert_eq!(*price_per_open_cents, case.price_cents);
+            assert_eq!(*total_cost_cents, case.price_cents);
+            assert_eq!(outcomes.len(), 1);
+            assert_eq!(outcomes[0].to_wire(), *outcome);
+            assert_eq!(*total_estimated_value_cents, intrinsic);
+            assert_eq!(*best_value_cents, intrinsic);
+            assert_eq!(*big_pull_count, result.big_pull_count);
+        }
+        other => panic!("unexpected record {other:?}"),
+    }
+
+    let profile_obj = world.profile(&profile).expect("profile");
+    assert_eq!(profile_obj.notifications.len(), notifications_before + 1);
+    let notification = profile_obj.notifications.last().expect("notification");
+    assert_eq!(notification.kind, "game_case_open");
+    assert_eq!(notification.at_ms, now_ms);
+    assert_eq!(notification.world_time_ms, world.world_time_ms);
+    let text = format!("{} {}", notification.title, notification.message);
+    assert!(text.contains("gcase_0001"));
+    assert!(text.contains(&case.price_cents.to_string()));
+    assert_eq!(profile_obj.journal.len(), journal_before + 1);
+    let journal = profile_obj.journal.last().expect("journal");
+    assert_eq!(journal.kind, "game_case_open");
+    assert!(journal.text.contains("gcase_0001"));
+}
+
+#[test]
+fn insufficient_funds_qty_0_qty_101_unknown_and_locked_cases_leave_world_byte_identical() {
+    let (mut world, profile) = full_world_at(5 * DAY_MS);
+    clear_events(&mut world);
+    let case = case_def(&world, "gcase_0001");
+    let available = case.price_cents * 2 - 1;
+    world
+        .profile_mut(&profile)
+        .expect("profile")
+        .balances
+        .vault_cents = available;
+    let baseline = serde_json::to_value(&world).expect("baseline");
+    let serial_before = world.games.next_serial;
+    let revision_before = world.revision;
+
+    let err = world
+        .open_game_cases(
+            &profile,
+            "gcase_0001",
+            &OpenGameCasesRequest { qty: Some(2) },
+            999,
+        )
+        .expect_err("insufficient funds rejected");
+    match err {
+        WorldError::InsufficientFunds {
+            required_cents,
+            available_cents,
+        } => {
+            assert_eq!(required_cents, case.price_cents * 2);
+            assert_eq!(available_cents, available);
+        }
+        other => panic!("unexpected error {other:?}"),
+    }
+    assert_eq!(serde_json::to_value(&world).expect("after"), baseline);
+
+    for qty in [0_u32, 101] {
+        let err = world
+            .open_game_cases(
+                &profile,
+                "gcase_0001",
+                &OpenGameCasesRequest { qty: Some(qty) },
+                999,
+            )
+            .expect_err("qty bounds rejected");
+        assert!(matches!(err, WorldError::InvalidGameRequest(_)));
+        assert_eq!(serde_json::to_value(&world).expect("after"), baseline);
+    }
+
+    let err = world
+        .open_game_cases(
+            &profile,
+            "gcase_9999",
+            &OpenGameCasesRequest { qty: Some(1) },
+            999,
+        )
+        .expect_err("unknown case rejected");
+    assert!(matches!(err, WorldError::GameCaseNotFound(_)));
+    assert_eq!(serde_json::to_value(&world).expect("after"), baseline);
+
+    // Off-season seasonal case (winter in spring).
+    let balance = world
+        .profile_mut(&profile)
+        .expect("profile")
+        .balances
+        .vault_cents;
+    world
+        .profile_mut(&profile)
+        .expect("profile")
+        .balances
+        .vault_cents = balance.max(100_000_000);
+    let baseline_funded = serde_json::to_value(&world).expect("baseline funded");
+    let err = world
+        .open_game_cases(
+            &profile,
+            "gcase_0041",
+            &OpenGameCasesRequest { qty: Some(1) },
+            999,
+        )
+        .expect_err("off-season case rejected");
+    assert!(matches!(err, WorldError::GameCaseUnavailableSeason(_)));
+    assert_eq!(
+        serde_json::to_value(&world).expect("after"),
+        baseline_funded
+    );
+
+    // Event-gated in-season case without active matching event.
+    let err = world
+        .open_game_cases(
+            &profile,
+            "gcase_0029",
+            &OpenGameCasesRequest { qty: Some(1) },
+            999,
+        )
+        .expect_err("event-gated case rejected");
+    assert!(matches!(err, WorldError::GameCaseUnavailableEvent(_)));
+    assert_eq!(
+        serde_json::to_value(&world).expect("after"),
+        baseline_funded
+    );
+    assert_eq!(world.games.next_serial, serial_before);
+    assert_eq!(world.revision, revision_before);
+
+    // Availability uses world.world_time_ms, not the real now_ms argument.
+    world
+        .trigger_event_template("content_update", "test", world.world_time_ms)
+        .expect("event triggers");
+    let far_future_now = world.world_time_ms + 365 * DAY_MS;
+    let result = world
+        .open_game_cases(
+            &profile,
+            "gcase_0029",
+            &OpenGameCasesRequest { qty: Some(1) },
+            far_future_now,
+        )
+        .expect("active event case opens using world time");
+    assert_eq!(result.qty, 1);
+    assert_eq!(result.outcomes.len(), 1);
+    let entry = world.ledger.last().expect("ledger entry");
+    assert_eq!(entry.at_ms, far_future_now);
+    match &world
+        .games
+        .profile(&profile)
+        .expect("games profile")
+        .history[0]
+    {
+        engine::games::GameRecord::CaseOpen { world_time_ms, .. } => {
+            assert_eq!(*world_time_ms, world.world_time_ms);
+        }
+        other => panic!("unexpected record {other:?}"),
+    }
+
+    // Curated world without a games artifact fails closed unchanged.
+    let (mut curated, _catalog) = common::market_world(T0);
+    let curated_profile = curated
+        .create_profile("No Games", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    curated
+        .profile_mut(&curated_profile)
+        .expect("profile")
+        .balances
+        .vault_cents = 100_000_000;
+    let curated_before = serde_json::to_value(&curated).expect("curated baseline");
+    let err = curated
+        .open_game_cases(
+            &curated_profile,
+            "gcase_0001",
+            &OpenGameCasesRequest { qty: Some(1) },
+            T0,
+        )
+        .expect_err("games unavailable");
+    assert!(matches!(err, WorldError::GamesUnavailable));
+    assert_eq!(
+        serde_json::to_value(&curated).expect("curated after"),
+        curated_before
+    );
+}
+
+#[test]
+fn drop_roll_boundaries_map_to_first_cumulative_strictly_greater() {
+    let (world, _profile) = full_world_at(T0);
+    let mut temp = case_def(&world, "gcase_0021");
+    temp.drop_table = vec![
+        GameDropEntry {
+            sku: "first".to_string(),
+            probability_bps: 500,
+            is_top_tier: false,
+        },
+        GameDropEntry {
+            sku: "second".to_string(),
+            probability_bps: 9_500,
+            is_top_tier: true,
+        },
+    ];
+    assert_eq!(select_case_drop_entry(&temp, 0).expect("0").sku, "first");
+    assert_eq!(
+        select_case_drop_entry(&temp, 499).expect("499").sku,
+        "first"
+    );
+    assert_eq!(
+        select_case_drop_entry(&temp, 500).expect("500").sku,
+        "second"
+    );
+    assert_eq!(
+        select_case_drop_entry(&temp, 9_999).expect("9999").sku,
+        "second"
+    );
+    for roll in [-1, 10_000, 123_456] {
+        assert!(matches!(
+            select_case_drop_entry(&temp, roll),
+            Err(WorldError::InvalidGameRequest(_))
+        ));
+    }
+
+    // Empty, short and non-positive tables are invalid.
+    let mut empty = temp.clone();
+    empty.drop_table.clear();
+    assert!(matches!(
+        select_case_drop_entry(&empty, 0),
+        Err(WorldError::InvalidGameRequest(_))
+    ));
+    let mut short = temp.clone();
+    short.drop_table[1].probability_bps = 9_000;
+    assert!(matches!(
+        select_case_drop_entry(&short, 9_999),
+        Err(WorldError::InvalidGameRequest(_))
+    ));
+    let mut zero_prob = temp.clone();
+    zero_prob.drop_table[0].probability_bps = 0;
+    assert!(matches!(
+        select_case_drop_entry(&zero_prob, 0),
+        Err(WorldError::InvalidGameRequest(_))
+    ));
+    let mut negative = temp.clone();
+    negative.drop_table[0].probability_bps = -1;
+    assert!(matches!(
+        select_case_drop_entry(&negative, 0),
+        Err(WorldError::InvalidGameRequest(_))
+    ));
+
+    // Real table: every cumulative boundary maps to the first entry whose
+    // cumulative tail strictly exceeds the roll.
+    let real = case_def(&world, "gcase_0021");
+    let mut cumulative = 0_i64;
+    for (index, entry) in real.drop_table.iter().enumerate() {
+        cumulative += entry.probability_bps;
+        assert_eq!(
+            select_case_drop_entry(&real, cumulative - 1)
+                .expect("boundary hit")
+                .sku,
+            entry.sku,
+            "entry {index}"
+        );
+        if cumulative < 10_000 {
+            assert_eq!(
+                select_case_drop_entry(&real, cumulative).expect("next").sku,
+                real.drop_table[index + 1].sku,
+                "next entry after {index}"
+            );
+        }
+    }
+}
+
+#[test]
+fn profile_retired_blocks_open() {
+    let (mut world, profile) = full_world_at(5 * DAY_MS);
+    clear_events(&mut world);
+    let other = world
+        .create_profile("Other Player", Difficulty::Standard, None, 5 * DAY_MS)
+        .expect("second profile")
+        .id;
+    world
+        .retire_profile(&profile, 5 * DAY_MS + 1_000)
+        .expect("retire");
+    let before = serde_json::to_value(&world).expect("baseline");
+    let err = world
+        .open_game_cases(
+            &profile,
+            "gcase_0001",
+            &OpenGameCasesRequest { qty: Some(1) },
+            5 * DAY_MS + 2_000,
+        )
+        .expect_err("retired profile rejected");
+    assert!(matches!(err, WorldError::ProfileRetired));
+    assert_eq!(serde_json::to_value(&world).expect("after"), before);
+
+    let err = world
+        .open_game_cases(
+            "p_9999",
+            "gcase_0001",
+            &OpenGameCasesRequest { qty: Some(1) },
+            5 * DAY_MS + 2_000,
+        )
+        .expect_err("unknown profile rejected");
+    assert!(matches!(err, WorldError::ProfileNotFound));
+    assert_eq!(serde_json::to_value(&world).expect("after"), before);
+
+    // Active second profile still works.
+    let result = world
+        .open_game_cases(
+            &other,
+            "gcase_0001",
+            &OpenGameCasesRequest::default(),
+            5 * DAY_MS + 2_000,
+        )
+        .expect("active profile opens");
+    assert_eq!(result.qty, 1);
+}
+
+#[test]
+fn open_request_defaults_and_denies_unknown_fields() {
+    let default_request: OpenGameCasesRequest =
+        serde_json::from_str("{}").expect("empty request defaults");
+    assert_eq!(default_request.qty, None);
+    let null_qty: OpenGameCasesRequest =
+        serde_json::from_str(r#"{"qty":null}"#).expect("null qty defaults");
+    assert_eq!(null_qty.qty, None);
+    let qty: OpenGameCasesRequest = serde_json::from_str(r#"{"qty":7}"#).expect("qty parses");
+    assert_eq!(qty.qty, Some(7));
+    assert!(
+        serde_json::from_str::<OpenGameCasesRequest>(r#"{"qty":1,"extra":true}"#).is_err(),
+        "unknown fields must be rejected"
+    );
+    assert!(
+        serde_json::from_str::<OpenGameCasesRequest>(r#"{"qty":"1"}"#).is_err(),
+        "wrong qty type must be rejected"
+    );
 }

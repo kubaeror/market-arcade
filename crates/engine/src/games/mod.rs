@@ -7,6 +7,7 @@ pub mod prizes;
 pub mod state;
 pub mod value;
 
+pub use cases::{OpenGameCasesRequest, OpenGameCasesResult, select_case_drop_entry};
 pub use catalog::{
     BattleRulesView, CaseAvailability, CaseUnavailableReason, GameCaseCard, GameCaseDetail,
     GameCaseDropView, GameCaseLiveEconomics, GameCaseQuery, GameCaseSort, GameCasesOverview,

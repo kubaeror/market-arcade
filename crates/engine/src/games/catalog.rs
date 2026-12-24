@@ -30,10 +30,11 @@ type PremiumCacheValue = (i128, i128, i128, i128);
 type PremiumCache = Arc<RwLock<BTreeMap<PremiumCacheKey, PremiumCacheValue>>>;
 
 /// Supported case catalog sort keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GameCaseSort {
     /// Case rarity tier (`common` through `mythic`).
+    #[default]
     Rarity,
     /// Purchase price in cents.
     Price,
@@ -47,26 +48,15 @@ pub enum GameCaseSort {
     Season,
 }
 
-impl Default for GameCaseSort {
-    fn default() -> Self {
-        Self::Rarity
-    }
-}
-
 /// Sort direction for case catalog queries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SortOrder {
     /// Ascending primary key.
+    #[default]
     Asc,
     /// Descending primary key.
     Desc,
-}
-
-impl Default for SortOrder {
-    fn default() -> Self {
-        Self::Asc
-    }
 }
 
 /// Exact case catalog query contract shared by HTTP query parsing and the
@@ -651,8 +641,6 @@ impl GamesCatalog {
     }
 
     fn economics_from_values(
-        &self,
-        world: &World,
         case: &GameCaseDef,
         values: &[i64],
     ) -> Result<GameCaseLiveEconomics, WorldError> {
@@ -680,7 +668,6 @@ impl GamesCatalog {
                 / i128::from(case.price_cents),
         )
         .map_err(|_| WorldError::InvalidGameRequest("live case RTP overflow".to_string()))?;
-        let _ = world;
         Ok(GameCaseLiveEconomics {
             live_ev_cents,
             live_rtp_bps,
@@ -705,13 +692,12 @@ impl GamesCatalog {
         case: &GameCaseDef,
     ) -> Result<GameCaseLiveEconomics, WorldError> {
         let values = self.live_drop_values(world, case)?;
-        self.economics_from_values(world, case, &values)
+        Self::economics_from_values(case, &values)
     }
 
     fn card_from_parts(
-        &self,
         case: &GameCaseDef,
-        availability: CaseAvailability,
+        availability: &CaseAvailability,
         economics: GameCaseLiveEconomics,
     ) -> GameCaseCard {
         GameCaseCard {
@@ -746,7 +732,7 @@ impl GamesCatalog {
     pub fn case_card(&self, world: &World, case: &GameCaseDef) -> Result<GameCaseCard, WorldError> {
         let availability = self.case_availability(world, case);
         let economics = self.live_case_economics(world, case)?;
-        Ok(self.card_from_parts(case, availability, economics))
+        Ok(Self::card_from_parts(case, &availability, economics))
     }
 
     /// Builds full case detail with explicit drop-table values and labels.
@@ -761,8 +747,8 @@ impl GamesCatalog {
     ) -> Result<GameCaseDetail, WorldError> {
         let availability = self.case_availability(world, case);
         let values = self.live_drop_values(world, case)?;
-        let economics = self.economics_from_values(world, case, &values)?;
-        let card = self.card_from_parts(case, availability, economics);
+        let economics = Self::economics_from_values(case, &values)?;
+        let card = Self::card_from_parts(case, &availability, economics);
         let mut drop_table = Vec::with_capacity(case.drop_table.len());
         for (entry, value) in case.drop_table.iter().zip(values) {
             let meta = world
@@ -773,8 +759,7 @@ impl GamesCatalog {
                 world
                     .catalog
                     .base(&meta.base_id)
-                    .map(|base| base.name.clone())
-                    .unwrap_or_default()
+                    .map_or_default(|base| base.name.clone())
             } else {
                 meta.display_name.clone()
             };

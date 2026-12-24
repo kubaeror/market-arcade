@@ -11,8 +11,9 @@ use std::fmt;
 use domain::games::{
     BattleMode, GAME_ACHIEVEMENT_COUNT, GAME_BATTLE_MAX_CASES, GAME_CASE_BULK_MAX, GAME_FEED_LIMIT,
     GAME_HISTORY_LIMIT, GAME_HISTORY_RECORD_MAX_BYTES, GAME_MAX_TITLES, GAME_MISSIONS_PER_SEASON,
-    GAME_PASS_TIER_COUNT, GAME_PREFERENCES_MAX_FAVORITES, GAME_UPGRADER_MAX_STAKE_UNITS,
-    GAME_UPGRADER_MAX_STEPS, GameCaseFamily, GameCaseRarity, PoolType,
+    GAME_PASS_TIER_COUNT, GAME_PREFERENCES_MAX_FAVORITES, GAME_SEASON_DAYS,
+    GAME_UPGRADER_MAX_STAKE_UNITS, GAME_UPGRADER_MAX_STEPS, GameCaseFamily, GameCaseRarity,
+    PoolType,
 };
 use domain::pricebook::MAX_PRICE_CENTS;
 use serde::de::{self, SeqAccess, Visitor};
@@ -21,6 +22,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::error::WorldError;
 use crate::games::prizes::OutcomeKind;
+use crate::progression::time::day_index;
 use crate::sim::bots::BotsState;
 
 /// Maximum number of persisted bot battle-stat entries (bounded map).
@@ -532,6 +534,49 @@ pub struct ProfileGamesState {
     pub titles: BTreeMap<String, i64>,
 }
 
+impl ProfileGamesState {
+    /// Ensures the persisted current-season view matches `season_number`,
+    /// resetting season counters/claims only on mutating writes.
+    pub fn ensure_season(&mut self, season_number: u64) {
+        if self.season.season_number != season_number {
+            self.season.reset_for(season_number);
+        }
+    }
+
+    /// Updates lifetime stats and current-season counters for one case-open
+    /// request (all counters count bulk `qty`).
+    pub fn record_case_open(
+        &mut self,
+        family: GameCaseFamily,
+        pool_type: PoolType,
+        qty: u32,
+        total_cost_cents: i64,
+        outcome_values: &[i64],
+        world_time_ms: i64,
+    ) {
+        let season_number = day_index(world_time_ms) / GAME_SEASON_DAYS;
+        self.ensure_season(season_number);
+        let total_value_cents: i64 = outcome_values
+            .iter()
+            .fold(0_i64, |acc, value| acc.saturating_add(*value));
+        self.stats.record_case_open(
+            family,
+            pool_type,
+            qty,
+            total_cost_cents,
+            total_value_cents,
+            outcome_values,
+            world_time_ms,
+        );
+        self.season.record_case_open(
+            qty,
+            pool_type == PoolType::KnifeOnly,
+            outcome_values,
+            world_time_ms,
+        );
+    }
+}
+
 /// Fixed-size lifetime per-profile game stats.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ProfileGameStats {
@@ -619,6 +664,39 @@ pub struct ProfileGameStats {
 }
 
 impl ProfileGameStats {
+    /// Records one case-open request, updating lifetime counters and pulls.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_case_open(
+        &mut self,
+        family: GameCaseFamily,
+        pool_type: PoolType,
+        qty: u32,
+        total_cost_cents: i64,
+        total_value_cents: i64,
+        outcome_values: &[i64],
+        world_time_ms: i64,
+    ) {
+        let qty = u64::from(qty);
+        self.cases_opened = self.cases_opened.saturating_add(qty);
+        self.case_open_requests = self.case_open_requests.saturating_add(1);
+        self.case_spend_cents = self.case_spend_cents.saturating_add(total_cost_cents);
+        self.case_prize_value_cents = self
+            .case_prize_value_cents
+            .saturating_add(total_value_cents);
+        if let Some(slot) = self.family_counts.get_mut(family.index()) {
+            *slot = slot.saturating_add(qty);
+        }
+        if let Some(slot) = self.pool_type_counts.get_mut(pool_type.index()) {
+            *slot = slot.saturating_add(qty);
+        }
+        if pool_type == PoolType::KnifeOnly {
+            self.knife_only_cases_opened = self.knife_only_cases_opened.saturating_add(qty);
+        }
+        for &value in outcome_values {
+            self.record_pull(value, world_time_ms);
+        }
+    }
+
     /// Records a single pull value, keeping the earliest timestamp on ties.
     pub fn record_pull(&mut self, value_cents: i64, world_time_ms: i64) {
         if value_cents > self.largest_single_pull_value_cents {
@@ -715,6 +793,26 @@ pub struct SeasonProgress {
 }
 
 impl SeasonProgress {
+    /// Records one case-open request in this season: bulk qty counters, XP
+    /// (1 XP per opened case) and outcome pulls.
+    pub fn record_case_open(
+        &mut self,
+        qty: u32,
+        knife_only: bool,
+        outcome_values: &[i64],
+        world_time_ms: i64,
+    ) {
+        let qty = u64::from(qty);
+        self.cases_opened = self.cases_opened.saturating_add(qty);
+        if knife_only {
+            self.knife_only_cases_opened = self.knife_only_cases_opened.saturating_add(qty);
+        }
+        self.record_xp(qty, world_time_ms);
+        for &value in outcome_values {
+            self.record_pull(value, world_time_ms);
+        }
+    }
+
     /// Resets the season progress to zero for `season_number`.
     pub fn reset_for(&mut self, season_number: u64) {
         *self = Self {
