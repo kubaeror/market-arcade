@@ -28,7 +28,7 @@ pub struct BuybackLineRequest {
     #[serde(default)]
     pub qty: Option<u64>,
     /// Optional exact owned stack-lot id for internal game result batches.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", skip_deserializing)]
     pub stack_id: Option<String>,
 }
 

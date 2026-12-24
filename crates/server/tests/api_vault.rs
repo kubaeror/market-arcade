@@ -402,6 +402,49 @@ async fn vault_checkout_conflict_acceptance_promos_and_buyback_flow() {
 }
 
 #[tokio::test]
+async fn public_buyback_json_ignores_internal_stack_id_and_preserves_sku_selection() {
+    let (app, state) = test_app(914).await;
+    let alice = create_profile(&app, "Alice", "casual").await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+    let (older_stack, newer_stack) = {
+        let mut world = state.world.lock().await;
+        let now = world.world_time_ms;
+        world.vault.stock_units.insert(STICKER.to_string(), 0);
+        if let Some(sku_state) = world.vault.skus.get_mut(STICKER) {
+            sku_state.intake_state = engine::vault::IntakeState::Open;
+            sku_state.state_since_ms = now;
+        }
+        let _ = world.refresh_vault_category_state("stickers");
+        let older = world
+            .mint_stack(&alice, STICKER, 1, 50, "test", None, None)
+            .expect("older stack");
+        let newer = world
+            .mint_stack(&alice, STICKER, 1, 70, "test", None, None)
+            .expect("newer stack");
+        (older, newer)
+    };
+    let body = json!({
+        "items": [{ "sku": STICKER, "qty": 1, "stack_id": newer_stack }]
+    });
+    let preview = post(&app, "/api/vault/buyback/preview", &cookie, body.clone()).await;
+    assert_eq!(preview.status, StatusCode::OK, "{:?}", preview.json);
+    let payout = preview.json["total_cents"].as_i64().expect("payout");
+    assert!(payout > 0);
+    let result = post(&app, "/api/vault/buyback", &cookie, body).await;
+    assert_eq!(result.status, StatusCode::OK, "{:?}", result.json);
+    assert_eq!(result.json["total_cents"].as_i64(), Some(payout));
+    let world = state.world.lock().await;
+    assert!(
+        !world.inventory.stacks.contains_key(&older_stack),
+        "existing SKU/qty selection consumes the older lot first"
+    );
+    assert!(
+        world.inventory.stacks.contains_key(&newer_stack),
+        "public stack_id must not select the referenced newer lot"
+    );
+}
+
+#[tokio::test]
 async fn inventory_lockers_moves_rules_and_watchlist_http_flow() {
     let (app, state) = test_app(13).await;
     let alice = create_profile(&app, "Alice", "standard").await;

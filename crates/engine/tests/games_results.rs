@@ -469,6 +469,18 @@ fn batch_sell_exact_stack_lot_identity_with_preexisting_same_sku_and_multiple_ou
     let game2 = mint_game_stack(&mut world, &profile, STICKER, 1, 300, None);
     let older_before = world.inventory.stacks.get(&older).expect("older").clone();
 
+    // Public JSON deserialization cannot populate the internal stack_id field;
+    // existing buyback JSON shape remains accepted and exact-lot selection
+    // stays engine-internal only.
+    let parsed_line: BuybackLineRequest = serde_json::from_value(serde_json::json!({
+        "instance_id": null,
+        "sku": STICKER,
+        "qty": 1,
+        "stack_id": game1,
+    }))
+    .expect("existing public buyback line JSON shape remains accepted");
+    assert_eq!(parsed_line.stack_id, None);
+
     // Internal buyback extension: exact stack ids dedupe by stack_id, allowing
     // multiple lines of the same SKU and consuming only those exact lots.
     let exact_batch = BuybackRequest {
