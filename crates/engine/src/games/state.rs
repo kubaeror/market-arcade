@@ -219,10 +219,17 @@ impl GamesState {
     }
 
     /// Pushes a history record newest-first, trimming to the 50-record cap.
-    pub fn push_history(&mut self, profile_id: &str, record: GameRecord) {
+    ///
+    /// Returns `false` without inserting when the compact record exceeds the
+    /// 12 KiB serialized record budget.
+    pub fn push_history(&mut self, profile_id: &str, record: GameRecord) -> bool {
+        if record.serialized_len() > GAME_HISTORY_RECORD_MAX_BYTES {
+            return false;
+        }
         let profile = self.profile_mut_or_insert(profile_id);
         profile.history.insert(0, record);
         profile.history.truncate(GAME_HISTORY_LIMIT);
+        true
     }
 
     /// Pushes a global live-feed entry newest-first, trimming to the 50-entry cap.
