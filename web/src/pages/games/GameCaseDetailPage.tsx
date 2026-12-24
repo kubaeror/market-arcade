@@ -1,10 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, ExternalLink, Gamepad2, Package, RefreshCw, Sparkles } from 'lucide-react'
+import { ArrowLeft, ExternalLink, Gamepad2, Package, RefreshCw, Sparkles, Star } from 'lucide-react'
 
-import { isApiError } from '../../api/client'
+import { errorMessage, isApiError } from '../../api/client'
 import type { OpenCaseResponse } from '../../api/games'
-import { useGameCase, useGamePreferences, useOpenGameCase } from '../../hooks/gamesQueries'
+import {
+  useGameCase,
+  useGamePreferences,
+  useOpenGameCase,
+  useToggleFavoriteGameCase,
+} from '../../hooks/gamesQueries'
 import { useMe } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import {
@@ -25,10 +30,13 @@ import { GameCaseOddsTable } from '../../components/games/GameCaseOddsTable'
 import { GameCaseOpenPanel } from '../../components/games/GameCaseOpenPanel'
 import { GameEvCalculator } from '../../components/games/GameEvCalculator'
 import { GameOutcomeGrid } from '../../components/games/GameOutcomeGrid'
+import { GamePreferencesPanel } from '../../components/games/GamePreferencesPanel'
+import { GameResultActions } from '../../components/games/GameResultActions'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { ErrorState } from '../../components/ui/States'
+import { useToast } from '../../components/ui/ToastContext'
 
 /** Game case detail: explicit drop table, read-only EV/RTP calculator,
  * bounded bulk quantity picker and chunked/reduced-motion-safe reveal with
@@ -39,6 +47,8 @@ export function GameCaseDetailPage() {
   const preferencesQuery = useGamePreferences(true)
   const meQuery = useMe(true)
   const openCase = useOpenGameCase()
+  const toggleFavorite = useToggleFavoriteGameCase()
+  const toast = useToast()
 
   const [qty, setQty] = useState(1)
   const [pending, setPending] = useState<PendingGameRequest<{ qty: number }> | null>(null)
@@ -168,6 +178,27 @@ export function GameCaseDetailPage() {
   const totalCost = qty * card.price_cents
   const accent = card.theme.accent || '#806cf5'
   const firstOutcome = outcomes[0]
+  const favoriteIds = preferencesQuery.data?.favorite_case_ids ?? []
+  const isFavorite = favoriteIds.includes(card.id)
+  const toggleCaseFavorite = () => {
+    if (!preferencesQuery.data || toggleFavorite.isPending) {
+      return
+    }
+    if (!isFavorite && favoriteIds.length >= 50) {
+      toast.error('You can favorite at most 50 cases.', 'Favorites full')
+      return
+    }
+    toggleFavorite.mutate(
+      {
+        caseId: card.id,
+        favorite: !isFavorite,
+        currentFavoriteIds: favoriteIds,
+      },
+      {
+        onError: (error) => toast.error(errorMessage(error), 'Favorite update failed'),
+      },
+    )
+  }
 
   return (
     <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
@@ -198,9 +229,32 @@ export function GameCaseDetailPage() {
                 <Gamepad2 className="size-5" aria-hidden />
               </span>
               <div className="min-w-0">
-                <h1 className="font-display text-2xl font-extrabold tracking-tight text-white">
-                  {card.name}
-                </h1>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="font-display text-2xl font-extrabold tracking-tight text-white">
+                    {card.name}
+                  </h1>
+                  {preferencesQuery.data && (
+                    <button
+                      type="button"
+                      data-testid="game-detail-favorite"
+                      aria-pressed={isFavorite}
+                      aria-label={
+                        isFavorite
+                          ? `Remove ${card.name} from favorites`
+                          : `Add ${card.name} to favorites`
+                      }
+                      disabled={toggleFavorite.isPending}
+                      onClick={toggleCaseFavorite}
+                      className={`flex size-8 items-center justify-center rounded-lg border transition-colors disabled:opacity-50 ${
+                        isFavorite
+                          ? 'border-warn/55 bg-warn/10 text-warn'
+                          : 'border-line bg-black/20 text-text2 hover:border-warn/50 hover:text-warn'
+                      }`}
+                    >
+                      <Star className="size-4" fill={isFavorite ? 'currentColor' : 'none'} aria-hidden />
+                    </button>
+                  )}
+                </div>
                 <p className="num text-[11px] text-text3">{card.id}</p>
               </div>
             </div>
@@ -348,22 +402,34 @@ export function GameCaseDetailPage() {
 
               <div
                 data-testid="game-result-actions-slot"
-                className="flex flex-wrap items-center gap-2"
+                className="space-y-2.5"
               >
-                <Link
-                  to="/inventory"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
-                >
-                  <Package className="size-3.5" aria-hidden /> Open inventory
-                </Link>
-                {firstOutcome && (
+                <GameResultActions
+                  key={result.record_id}
+                  outcomes={result.outcomes.map((outcome) => ({
+                    kind: outcome.kind,
+                    item_id: outcome.item_id,
+                    sku: outcome.sku,
+                    estimated_value_cents: outcome.estimated_value_cents,
+                  }))}
+                  thresholdDefault={preferencesQuery.data?.auto_sell_threshold_cents ?? null}
+                />
+                <div className="flex flex-wrap items-center gap-2">
                   <Link
-                    to={`/market/${encodeURIComponent(firstOutcome.sku)}`}
+                    to="/inventory"
                     className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
                   >
-                    <ExternalLink className="size-3.5" aria-hidden /> Open on Market
+                    <Package className="size-3.5" aria-hidden /> Open inventory
                   </Link>
-                )}
+                  {firstOutcome && (
+                    <Link
+                      to={`/market/${encodeURIComponent(firstOutcome.sku)}`}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
+                    >
+                      <ExternalLink className="size-3.5" aria-hidden /> Open on Market
+                    </Link>
+                  )}
+                </div>
               </div>
             </section>
           )}
@@ -387,6 +453,8 @@ export function GameCaseDetailPage() {
           </p>
         </aside>
       </div>
+
+      <GamePreferencesPanel />
     </div>
   )
 }

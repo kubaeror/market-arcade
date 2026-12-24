@@ -231,6 +231,74 @@ describe('GamesCasesPage', () => {
     expect(screen.getAllByTestId('game-case-card')[0]).toHaveAttribute('data-favorite', 'false')
   })
 
+  it('toggles client-side favorite case via preferences patch with a fresh key per toggle', async () => {
+    const user = userEvent.setup()
+    const overview = makeCasesOverview({
+      cases: makeHundredCases(),
+      case_count: 100,
+      case_of_day: 'gcase_0001',
+    })
+    let storedPreferences = makePreferences({ favorite_case_ids: [] })
+    const patches: Array<{ key: string | null; body: Record<string, unknown> }> = []
+    let overviewCalls = 0
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/games/overview') {
+        overviewCalls += 1
+        return jsonResponse(envelope(overview))
+      }
+      if (url.pathname === '/api/games/preferences' && (init?.method ?? 'GET') === 'GET') {
+        return jsonResponse(envelope(storedPreferences))
+      }
+      if (url.pathname === '/api/games/preferences' && init?.method === 'PATCH') {
+        const headers = (init.headers ?? {}) as Record<string, string>
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        patches.push({ key: headers['X-Idempotency-Key'] ?? null, body })
+        if (Array.isArray(body.favorite_case_ids)) {
+          storedPreferences = {
+            ...storedPreferences,
+            favorite_case_ids: body.favorite_case_ids as string[],
+          }
+        }
+        return jsonResponse(envelope(storedPreferences))
+      }
+      return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderCases()
+    await waitFor(() => expect(screen.getAllByTestId('game-case-card')).toHaveLength(100))
+    const firstCard = () =>
+      screen
+        .getAllByTestId('game-case-card')
+        .find((node) => node.getAttribute('data-case-id') === 'gcase_0001')!
+    expect(firstCard()).toHaveAttribute('data-favorite', 'false')
+    await waitFor(() => {
+      expect(
+        within(firstCard()).getByRole('button', {
+          name: /Add Standard Alpha Case to favorites/i,
+        }),
+      ).toBeInTheDocument()
+    })
+    await user.click(within(firstCard()).getByRole('button', { name: /Add Standard Alpha Case to favorites/i }))
+    await waitFor(() => expect(patches).toHaveLength(1))
+    expect(patches[0].key).toBeTruthy()
+    expect(patches[0].body).toEqual({ favorite_case_ids: ['gcase_0001'] })
+    await waitFor(() => {
+      expect(firstCard()).toHaveAttribute('data-favorite', 'true')
+    })
+    await user.click(
+      within(firstCard()).getByRole('button', { name: /Remove Standard Alpha Case from favorites/i }),
+    )
+    await waitFor(() => expect(patches).toHaveLength(2))
+    expect(patches[1].key).toBeTruthy()
+    expect(patches[1].key).not.toBe(patches[0].key)
+    expect(patches[1].body).toEqual({ favorite_case_ids: [] })
+    await waitFor(() => {
+      expect(firstCard()).toHaveAttribute('data-favorite', 'false')
+    })
+    expect(overviewCalls).toBe(1)
+  })
+
   it('shows unavailable state when the games artifact is absent', async () => {
     vi.stubGlobal(
       'fetch',

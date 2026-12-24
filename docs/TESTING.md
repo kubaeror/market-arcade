@@ -111,24 +111,24 @@ size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
 Baseline and budgets on 2026-12-24 (Node 26, Vite production build; includes
-the Auto-Buy / Sniper rules drawer chunk):
+the Auto-Buy / Sniper rules drawer and VAULT730 Games Arcade route chunks):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (173 chunks) | 2,114,224 B | 2,160,000 B | 645,350 B | 665,000 B |
-| Total CSS (1 file) | 154,632 B | 165,000 B | 20,791 B | 22,500 B |
-| Largest JS chunk (`assets/index-*.js`) | 452,416 B | 600,000 B | 139,853 B | 175,000 B |
-| Entry JS (`assets/index-*.js`) | 452,416 B | 600,000 B | 139,853 B | 175,000 B |
-| Entry CSS (`assets/index-*.css`) | 154,632 B | 165,000 B | 20,791 B | 22,500 B |
+| Total JS (181 chunks) | 2,211,434 B | 2,260,000 B | 672,280 B | 686,000 B |
+| Total CSS (1 file) | 156,597 B | 165,000 B | 21,015 B | 22,500 B |
+| Largest JS chunk (`assets/index-*.js`) | 454,863 B | 600,000 B | 140,645 B | 175,000 B |
+| Entry JS (`assets/index-*.js`) | 454,863 B | 600,000 B | 140,645 B | 175,000 B |
+| Entry CSS (`assets/index-*.css`) | 156,597 B | 165,000 B | 21,015 B | 22,500 B |
 
 Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting
-reduces the entry payload substantially (`543→452 kB` raw) while aggregate
-gzip rises as chunks compress independently; the total-JS gzip budget was
-raised deliberately to 650,000 B for that trade-off. To update
-after an intentional size change: run the build and script, confirm the
-increase is expected/reviewed (e.g. a new dependency or route), then update
-`BUDGETS` in `web/scripts/check-bundle-size.mjs` and the table above in the
-same change.
+reduces the entry payload substantially (`543→454 kB` raw) while aggregate
+gzip rises as chunks compress independently; the total-JS raw/gzip budgets
+were raised deliberately to 2,260,000 B / 686,000 B for the Games Arcade route
+chunks. To update after an intentional size change: run the build and script,
+confirm the increase is expected/reviewed (e.g. a new dependency or route),
+then update `BUDGETS` in `web/scripts/check-bundle-size.mjs` and the table
+above in the same change.
 Chunk filenames are content-hashed, so the script identifies entries from
 `index.html` rather than hard-coding names.
 

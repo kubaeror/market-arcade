@@ -412,6 +412,19 @@ export interface GameResultItemRef {
   qty?: number
 }
 
+/** Result-screen reference to a delivered outcome item, merged client-side with
+ * optional lock/promo/availability flags for disabled action states. */
+export interface GameOutcomeRef {
+  kind: GameResultItemKind
+  item_id: string
+  sku: string
+  estimated_value_cents?: number
+  locked?: boolean
+  promo?: boolean
+  available?: boolean
+  unavailable_reason?: string | null
+}
+
 export interface GameResultSellRequest {
   items: GameResultItemRef[]
   threshold_cents?: number | null

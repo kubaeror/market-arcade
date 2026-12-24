@@ -2,7 +2,8 @@ import { useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Gamepad2, RotateCcw, SearchX } from 'lucide-react'
 
-import { useGamePreferences, useGamesOverview } from '../../hooks/gamesQueries'
+import { errorMessage } from '../../api/client'
+import { useGamePreferences, useGamesOverview, useToggleFavoriteGameCase } from '../../hooks/gamesQueries'
 import {
   DEFAULT_GAME_FILTERS,
   gameFiltersToApiParams,
@@ -15,6 +16,7 @@ import { GameCaseFilters } from '../../components/games/GameCaseFilters'
 import { Button } from '../../components/ui/Button'
 import { SkeletonCard } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
+import { useToast } from '../../components/ui/ToastContext'
 
 /** Public game cases browser backed by strict server filters/sort; favorites
  * merge client-side from preferences and never enter cached public payloads. */
@@ -24,6 +26,8 @@ export function GamesCasesPage() {
   const apiParams = useMemo(() => gameFiltersToApiParams(filters), [filters])
   const overviewQuery = useGamesOverview(apiParams)
   const preferencesQuery = useGamePreferences(true)
+  const toggleFavorite = useToggleFavoriteGameCase()
+  const toast = useToast()
 
   const overview = overviewQuery.data
   const cards = useMemo(() => overview?.cases ?? [], [overview?.cases])
@@ -62,6 +66,31 @@ export function GamesCasesPage() {
 
   const clearFilters = () => {
     setSearchParams(gameFiltersToSearch(DEFAULT_GAME_FILTERS), { replace: true })
+  }
+
+  const favoriteIds = useMemo(
+    () => preferencesQuery.data?.favorite_case_ids ?? [],
+    [preferencesQuery.data?.favorite_case_ids],
+  )
+
+  const toggleFavoriteCase = (caseId: string, currentlyFavorite: boolean) => {
+    if (toggleFavorite.isPending) {
+      return
+    }
+    if (!currentlyFavorite && favoriteIds.length >= 50) {
+      toast.error('You can favorite at most 50 cases.', 'Favorites full')
+      return
+    }
+    toggleFavorite.mutate(
+      {
+        caseId,
+        favorite: !currentlyFavorite,
+        currentFavoriteIds: favoriteIds,
+      },
+      {
+        onError: (error) => toast.error(errorMessage(error), 'Favorite update failed'),
+      },
+    )
   }
 
   return (
@@ -175,6 +204,12 @@ export function GamesCasesPage() {
                     key={card.id}
                     card={card}
                     favorite={favorites.has(card.id)}
+                    favoritePending={toggleFavorite.isPending}
+                    onToggleFavorite={
+                      preferencesQuery.data
+                        ? () => toggleFavoriteCase(card.id, favorites.has(card.id))
+                        : undefined
+                    }
                     layout={filters.view}
                   />
                 ))}

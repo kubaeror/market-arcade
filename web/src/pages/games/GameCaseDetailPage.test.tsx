@@ -15,6 +15,7 @@ import {
   makeOpenResult,
   makeOutcome,
   makePreferences,
+  makeSellPreview,
 } from '../../test/gamesFixtures'
 import { GameCaseDetailPage } from './GameCaseDetailPage'
 
@@ -103,6 +104,7 @@ function renderDetail(options: {
 } = {}) {
   const me = makeMe(options.me)
   const preferences = makePreferences(options.preferences)
+  const preferencePatches: Array<{ key: string | null; body: Record<string, unknown> }> = []
   const detail = makeCaseDetail()
   const openHandlers = [...(options.openHandlers ?? [])]
   const openCalls: Array<{ key: string | null; body: unknown }> = []
@@ -126,8 +128,18 @@ function renderDetail(options: {
     if (url.pathname === '/api/games/cases/gcase_0001') {
       return jsonResponse(envelope(detail))
     }
-    if (url.pathname === '/api/games/preferences') {
+    if (url.pathname === '/api/games/preferences' && (init?.method ?? 'GET') === 'GET') {
       return jsonResponse(envelope(preferences))
+    }
+    if (url.pathname === '/api/games/preferences' && init?.method === 'PATCH') {
+      const headers = (init.headers ?? {}) as Record<string, string>
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      preferencePatches.push({ key: headers['X-Idempotency-Key'] ?? null, body })
+      Object.assign(preferences, body)
+      return jsonResponse(envelope(preferences))
+    }
+    if (url.pathname === '/api/games/result-actions/sell-to-vault/preview') {
+      return jsonResponse(envelope(makeSellPreview({ lines: [], selected_count: 0, total_proceeds_cents: 0, can_execute: false })))
     }
     if (url.pathname === '/api/me') {
       return jsonResponse(me)
@@ -159,7 +171,7 @@ function renderDetail(options: {
       </QueryClientProvider>
     </MemoryRouter>,
   )
-  return { view, fetchMock, openCalls, preferences }
+  return { view, fetchMock, openCalls, preferences, preferencePatches }
 }
 
 describe('GameCaseDetailPage', () => {
@@ -363,5 +375,63 @@ describe('GameCaseDetailPage', () => {
       expect(screen.getByTestId('game-outcome')).toBeInTheDocument()
     })
     expect(screen.queryByRole('button', { name: /Skip reveal/i })).not.toBeInTheDocument()
+  })
+
+  it('toggles favorite status on the detail card with fresh idempotency keys', async () => {
+    setReducedMotion(true)
+    const made = renderDetail({ preferences: { favorite_case_ids: [] } })
+    await screen.findByTestId('game-odds-total')
+    const user = userEvent.setup()
+    const addButton = await screen.findByRole('button', {
+      name: /Add Standard Alpha Case to favorites/i,
+    })
+    await user.click(addButton)
+    await waitFor(() => expect(made.preferencePatches).toHaveLength(1))
+    expect(made.preferencePatches[0].key).toBeTruthy()
+    expect(made.preferencePatches[0].body).toEqual({ favorite_case_ids: ['gcase_0001'] })
+    const removeButton = await screen.findByRole('button', {
+      name: /Remove Standard Alpha Case from favorites/i,
+    })
+    await user.click(removeButton)
+    await waitFor(() => expect(made.preferencePatches).toHaveLength(2))
+    expect(made.preferencePatches[1].key).not.toBe(made.preferencePatches[0].key)
+    expect(made.preferencePatches[1].body).toEqual({ favorite_case_ids: [] })
+  })
+
+  it('wires result actions with preferences threshold and renders the preferences panel', async () => {
+    setReducedMotion(true)
+    const made = renderDetail({
+      preferences: { auto_sell_threshold_cents: 5_000, instant_resolve: true },
+      openHandlers: [
+        () => jsonResponse(envelope(makeOpenResult({ qty: 1, outcomes: [makeOutcome()] }))),
+      ],
+    })
+    await screen.findByTestId('game-odds-total')
+    expect(
+      await screen.findByRole('heading', { name: 'Game preferences' }),
+    ).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Open case/i }))
+    await screen.findByTestId('game-open-result')
+    expect(screen.getByRole('button', { name: 'Keep' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sell to VAULT' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'List on Market' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Sell all below $X' }))
+    const threshold = await screen.findByRole('textbox', { name: 'Threshold ($)' })
+    expect(threshold).toHaveValue('50.00')
+    await waitFor(() => {
+      const previewCall = made.fetchMock.mock.calls.find(([input]) =>
+        String(input).includes('/api/games/result-actions/sell-to-vault/preview'),
+      )
+      expect(previewCall).toBeDefined()
+      const body = JSON.parse(String((previewCall?.[1] as RequestInit | undefined)?.body))
+      expect(body).toMatchObject({ threshold_cents: 5_000 })
+    })
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    const executeCalls = made.fetchMock.mock.calls.filter(([input]) => {
+      const path = new URL(String(input), 'http://localhost').pathname
+      return path === '/api/games/result-actions/sell-to-vault'
+    })
+    expect(executeCalls).toHaveLength(0)
   })
 })

@@ -35,16 +35,21 @@ describe('route chunk prefetching', () => {
     expect(pageKeyForPath('/games/cases')).toBe('gamesCases')
     expect(pageKeyForPath('/games/cases/gcase_0001')).toBe('gamesCases')
     expect(pageKeyForPath('/games/cases/gcase_0001?foo=1')).toBe('gamesCases')
+    expect(pageKeyForPath('/games/history')).toBe('gamesHistory')
+    expect(pageKeyForPath('/games/history/')).toBe('gamesHistory')
     expect(pageKeyForPath('/does-not-exist')).toBeNull()
   })
 
-  it('prefetches the Games hub and cases route chunks', async () => {
+  it('prefetches the Games hub, cases and history route chunks', async () => {
     const hub = await loadRoutePage('gamesHub')
     expect(typeof hub.GamesHubPage).toBe('function')
     const cases = await loadRoutePage('gamesCases')
     expect(typeof cases.GamesCasesPage).toBe('function')
     expect(typeof cases.GameCaseDetailPage).toBe('function')
+    const history = await loadRoutePage('gamesHistory')
+    expect(typeof history.GamesHistoryPage).toBe('function')
     expect(PRIMARY_PREFETCH_PATHS).toContain('/games')
+    expect(PRIMARY_PREFETCH_PATHS).toContain('/games/history')
   })
 
   it('respects Save-Data and slow 2G connections', () => {

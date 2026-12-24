@@ -1,9 +1,14 @@
 import type {
+  CompactOutcome,
   GameCaseCard,
   GameCaseDetail,
   GameCaseDropView,
   GameCasesOverview,
+  GameFeedEntry,
   GameOutcomeWire,
+  GameRecord,
+  GameResultSellPreview,
+  GameResultSellResult,
   GamesPreferences,
   GameStatsView,
   OpenGameCasesResult,
@@ -309,3 +314,215 @@ export function envelope<T extends object>(data: T, revision = 3) {
 }
 
 export const gamesQueryKeys = queryKeys.games
+
+export function makeCaseOpenRecord(
+  overrides: Partial<Extract<GameRecord, { kind: 'case_open' }>> = {},
+): Extract<GameRecord, { kind: 'case_open' }> {
+  return {
+    kind: 'case_open',
+    id: 'game_000007',
+    serial: 7,
+    at_ms: GAME_NOW,
+    world_time_ms: GAME_NOW,
+    case_id: 'gcase_0001',
+    family: 'standard',
+    rarity: 'common',
+    pool_type: 'mixed',
+    qty: 2,
+    price_per_open_cents: 2_500,
+    total_cost_cents: 5_000,
+    outcomes: [
+      ['i', 'inst_1', 'skin-ak47-redline_ft_normal', 2_000, 4_200, 123_456, 'normal', 42],
+      ['s', 'stk_1', 'sticker-mystery', 600, 9_000, null, null, null],
+    ] as CompactOutcome[],
+    total_estimated_value_cents: 2_600,
+    best_value_cents: 2_000,
+    big_pull_count: 0,
+    ...overrides,
+  }
+}
+
+export function makeUpgradeRecord(
+  overrides: Partial<Extract<GameRecord, { kind: 'upgrade' }>> = {},
+): Extract<GameRecord, { kind: 'upgrade' }> {
+  return {
+    kind: 'upgrade',
+    id: 'game_000008',
+    serial: 8,
+    at_ms: GAME_NOW,
+    world_time_ms: GAME_NOW,
+    input_summaries: [
+      {
+        kind: 'instance',
+        item_id: 'inst_old',
+        sku: 'skin-input',
+        qty: 1,
+        total_intrinsic_value_cents: 1_000,
+        cost_basis_cents: 900,
+      },
+    ],
+    stake_value_cents: 1_000,
+    consumed_basis_cents: 900,
+    steps: [
+      {
+        step: 1,
+        target_sku: 'skin-target',
+        stake_value_cents: 1_000,
+        target_expected_value_cents: 2_400,
+        raw_chance_bps: 3_958,
+        chance_bps: 3_958,
+        roll_bps: 1_200,
+        won: true,
+      },
+    ],
+    won: true,
+    terminal_step: 1,
+    delivered: ['i', 'inst_new', 'skin-target', 5_000, 1_200, 222_222, 'doppler', 7],
+    delivered_expected_value_cents: 5_000,
+    delivered_actual_value_cents: 5_100,
+    ...overrides,
+  }
+}
+
+export function makeBattleRecord(
+  overrides: Partial<Extract<GameRecord, { kind: 'battle' }>> = {},
+): Extract<GameRecord, { kind: 'battle' }> {
+  return {
+    kind: 'battle',
+    id: 'game_000009',
+    serial: 9,
+    at_ms: GAME_NOW,
+    world_time_ms: GAME_NOW,
+    mode: 'underdog',
+    case_ids: ['gcase_0001'],
+    entry_fee_cents: 2_500,
+    seats: [
+      {
+        seat_index: 0,
+        actor_id: 'p_1',
+        actor_kind: 'profile',
+        actor_name: 'Alice',
+        outcome_value_cents: 2_000,
+        outcomes: [
+          {
+            case_index: 0,
+            roll_bps: 4_200,
+            outcome: ['i', 'inst_b1', 'skin-ak47-redline_ft_normal', 2_000, 4_200, null, null, null],
+          },
+        ],
+      },
+      {
+        seat_index: 1,
+        actor_id: 'bot_1',
+        actor_kind: 'bot',
+        actor_name: 'Bot One',
+        outcome_value_cents: 3_000,
+        outcomes: [
+          {
+            case_index: 0,
+            roll_bps: 5_000,
+            outcome: ['i', 'inst_b2', 'skin-target', 3_000, 5_000, null, null, null],
+          },
+        ],
+      },
+    ],
+    winner_seat: 0,
+    tie_break: null,
+    player_net_cents: -500,
+    player_outcome_value_cents: 2_000,
+    ...overrides,
+  }
+}
+
+export function makeFeedEntry(overrides: Partial<GameFeedEntry> = {}): GameFeedEntry {
+  return {
+    id: 'feed_1',
+    at_ms: GAME_NOW,
+    world_time_ms: GAME_NOW,
+    kind: 'battle_win',
+    actor_id: 'bot_1',
+    actor_kind: 'bot',
+    actor_name: 'Bot One',
+    case_id: 'gcase_0001',
+    case_rarity: 'common',
+    pool_type: 'mixed',
+    sku: 'skin-target',
+    value_cents: 3_000,
+    mode: 'underdog',
+    big_pull: true,
+    ...overrides,
+  }
+}
+
+export function makeSellPreview(
+  overrides: Partial<GameResultSellPreview> = {},
+): GameResultSellPreview {
+  return {
+    lines: [
+      {
+        kind: 'instance',
+        item_id: 'inst_1',
+        sku: 'skin-ak47-redline_ft_normal',
+        qty: 1,
+        current_intrinsic_value_cents: 2_000,
+        selected: true,
+        skip_reason: null,
+        buyback_unit_cents: 1_500,
+        buyback_total_cents: 1_500,
+        error: null,
+      },
+      {
+        kind: 'instance',
+        item_id: 'inst_2',
+        sku: 'skin-target',
+        qty: 1,
+        current_intrinsic_value_cents: 8_000,
+        selected: false,
+        skip_reason: 'threshold_not_met',
+        buyback_unit_cents: null,
+        buyback_total_cents: null,
+        error: null,
+      },
+    ],
+    selected_count: 1,
+    total_proceeds_cents: 1_500,
+    wallet_vault_cents: 100_000,
+    can_execute: true,
+    ...overrides,
+  }
+}
+
+export function makeSellResult(
+  overrides: Partial<GameResultSellResult> = {},
+): GameResultSellResult {
+  return {
+    sold: [
+      {
+        kind: 'instance',
+        item_id: 'inst_1',
+        sku: 'skin-ak47-redline_ft_normal',
+        qty: 1,
+        current_intrinsic_value_cents: 2_000,
+        proceeds_cents: 1_500,
+        ledger_entry_id: 77,
+      },
+    ],
+    skipped: [
+      {
+        kind: 'instance',
+        item_id: 'inst_2',
+        sku: 'skin-target',
+        qty: 1,
+        current_intrinsic_value_cents: 8_000,
+        selected: false,
+        skip_reason: 'threshold_not_met',
+        buyback_unit_cents: null,
+        buyback_total_cents: null,
+        error: null,
+      },
+    ],
+    total_proceeds_cents: 1_500,
+    wallet_vault_after_cents: 101_500,
+    ...overrides,
+  }
+}

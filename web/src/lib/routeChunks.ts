@@ -6,6 +6,7 @@ export type RoutePageKey =
   | 'market'
   | 'gamesHub'
   | 'gamesCases'
+  | 'gamesHistory'
   | 'marketDetail'
   | 'collections'
   | 'hallOfFame'
@@ -38,6 +39,7 @@ type PageLoader = () => Promise<PageModule>
 const pageLoaders: Record<RoutePageKey, PageLoader> = {
   gamesHub: () => import('../pages/games/GamesHubPage'),
   gamesCases: () => import('../pages/games/GamesCasesPage'),
+  gamesHistory: () => import('../pages/games/GamesHistoryPage'),
   profilePicker: () => import('../pages/profiles/ProfilePickerPage'),
   market: () => import('../pages/market/MarketPage'),
   marketDetail: () => import('../pages/market/MarketDetailPage'),

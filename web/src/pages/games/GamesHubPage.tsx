@@ -1,8 +1,9 @@
 import { Link } from 'react-router-dom'
-import { Clock3, Gamepad2, Layers, Sparkles } from 'lucide-react'
+import { Clock3, Gamepad2, History, Layers, Sparkles } from 'lucide-react'
 
 import { useGamesOverview } from '../../hooks/gamesQueries'
 import { formatCountdown, formatQty } from '../../lib/format'
+import { routePrefetchHandlers } from '../../lib/routePrefetch'
 import { GameCaseSpotlight } from '../../components/games/GameCaseCard'
 import { Badge } from '../../components/ui/Badge'
 import { Skeleton } from '../../components/ui/Skeleton'
@@ -121,9 +122,10 @@ export function GamesHubPage() {
         <>
           {caseOfDay && <GameCaseSpotlight card={caseOfDay} />}
 
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-3 md:grid-cols-3">
             <Link
               to="/games/cases"
+              {...routePrefetchHandlers('/games/cases')}
               className="group card-surface flex min-w-0 items-center gap-3 border-line p-4 transition-colors hover:border-lavender-dim/55"
             >
               <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-lavender/25 bg-lavender/10 text-lavender">
@@ -143,6 +145,7 @@ export function GamesHubPage() {
             </Link>
             <Link
               to="/games/cases?family=seasonal"
+              {...routePrefetchHandlers('/games/cases')}
               className="group card-surface flex min-w-0 items-center gap-3 border-line p-4 transition-colors hover:border-lavender-dim/55"
             >
               <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-line bg-raised text-text2">
@@ -154,6 +157,26 @@ export function GamesHubPage() {
                 </span>
                 <span className="mt-0.5 block text-xs text-text3">
                   See this season&apos;s cases and which event-gated cases are currently locked.
+                </span>
+              </span>
+              <span className="text-[11px] font-semibold text-lavender group-hover:underline">
+                Open
+              </span>
+            </Link>
+            <Link
+              to="/games/history"
+              {...routePrefetchHandlers('/games/history')}
+              className="group card-surface flex min-w-0 items-center gap-3 border-line p-4 transition-colors hover:border-lavender-dim/55"
+            >
+              <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-line bg-raised text-text2">
+                <History className="size-5" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-display text-sm font-semibold text-text">
+                  History, stats &amp; live feed
+                </span>
+                <span className="mt-0.5 block text-xs text-text3">
+                  Replay past opens, review lifetime/season counters and watch public drops.
                 </span>
               </span>
               <span className="text-[11px] font-semibold text-lavender group-hover:underline">

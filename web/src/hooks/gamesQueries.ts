@@ -4,10 +4,12 @@ import {
   gamesApi,
   type GameCaseQueryParams,
   type GamePreferencesPatch,
+  type GamePreferencesResponse,
   type GameResultSellRequest,
   type OpenGameCasesRequest,
 } from '../api/games'
 import { queryKeys } from '../api/queryKeys'
+import { newGameIdempotencyKey } from '../lib/gameRequests'
 import { invalidateGames } from '../lib/invalidation'
 
 export function useGamesOverview(params: GameCaseQueryParams = {}, enabled = true) {
@@ -117,5 +119,49 @@ export function useSellGameResults() {
     mutationFn: ({ body, idempotencyKey }: SellGameResultsVariables) =>
       gamesApi.sellResults(body, idempotencyKey),
     onSuccess: () => invalidateGames(queryClient),
+  })
+}
+
+export interface ToggleFavoriteCaseVariables {
+  caseId: string
+  favorite: boolean
+  currentFavoriteIds: string[]
+}
+
+/** Client-merged favorite toggle: optimistic preferences update with rollback
+ * on error, fresh idempotency key per toggle, public cached overview untouched. */
+export function useToggleFavoriteGameCase() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ caseId, favorite, currentFavoriteIds }: ToggleFavoriteCaseVariables) => {
+      const nextIds = favorite
+        ? [...currentFavoriteIds, caseId].filter((id, index, all) => all.indexOf(id) === index)
+        : currentFavoriteIds.filter((id) => id !== caseId)
+      return gamesApi.updatePreferences({ favorite_case_ids: nextIds }, newGameIdempotencyKey())
+    },
+    onMutate: async ({ caseId, favorite, currentFavoriteIds }) => {
+      await queryClient.cancelQueries({ queryKey: queryKeys.games.preferences })
+      const previous = queryClient.getQueryData<GamePreferencesResponse>(
+        queryKeys.games.preferences,
+      )
+      if (previous) {
+        const nextIds = favorite
+          ? [...currentFavoriteIds, caseId].filter((id, index, all) => all.indexOf(id) === index)
+          : currentFavoriteIds.filter((id) => id !== caseId)
+        queryClient.setQueryData<GamePreferencesResponse>(queryKeys.games.preferences, {
+          ...previous,
+          favorite_case_ids: nextIds,
+        })
+      }
+      return { previous }
+    },
+    onError: (_error, _variables, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(queryKeys.games.preferences, context.previous)
+      }
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(queryKeys.games.preferences, data)
+    },
   })
 }
