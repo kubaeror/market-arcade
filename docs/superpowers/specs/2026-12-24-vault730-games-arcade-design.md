@@ -1,0 +1,625 @@
+# VAULT730 Games Arcade — Design
+
+Date: 2026-12-24
+Status: Proposed (awaiting user approval)
+Scope: A games layer inside VAULT730: Upgrader, ~100 game cases, Case Battles against bots, and the directly related history/feed/season/progression surfaces.
+
+## 1. Intent
+
+VAULT730 is a single-player, deterministic CS2 skin-market simulation. Players already
+trade on an order-book Market, buy/sell from the VAULT730 storefront, open the 482
+Valve containers, and use Trade-Up contracts. The goal is to add the kind of games found
+on modern CS2 case sites, but as first-class citizens of the same simulated economy:
+
+- **Upgrader**: stake up to 20 inventory items for a single, more valuable target item,
+  with an explicit chance derived from server values, a 5% house edge, and an 80% cap.
+- **Game cases**: about 100 curated/seasonal cases across explicit odds families
+  (regular, 1%, 5%, 10%, 50/50, 0.1% ultra rare), bought from the house and opening into
+  the real inventory.
+- **Case Battles**: the player competes against 1–3 economy bots in a deterministic,
+  instantly resolved case-opening battle; the winner takes all opened items.
+- Related surfaces: seasonal case rotation, public live-drop feed, personal history and
+  deterministic audit details, game stats, and a small quest/objective integration.
+
+Everything is simulated. There is no real money, crypto, payments, Steam integration, or
+external service. A "house edge" is only an internal sink/EV parameter.
+
+## 2. Goals
+
+1. One economy: games use the existing **Vault wallet** (`Wallet::Vault`) and the existing
+   inventory (`ItemInstance` / `ItemStack`). Game outcomes are normal catalog items that
+   can be sold on the Market, Vault buyback, lockers, trade-ups, etc.
+2. Server-authoritative values and odds: chance, drop rolls, target values, entry fees,
+   and winners are computed in the Rust engine. The browser only renders server results.
+3. Determinism and persistence: every operation is seed/serial derived, atomic,
+   idempotent where exposed as HTTP mutations, survives snapshot save/restart/hydration,
+   and keeps old snapshots and golden fixtures valid when no games have been played.
+4. Transparent odds and economics: every case exposes its explicit drop table, price,
+   live estimated EV/RTP, and family; Upgrader shows stake value, target value, house
+   edge, computed chance, max 80% cap, and exact roll in history. No hidden or dynamic
+   odds.
+5. Fun and breadth: 100 authored/generated cases across the requested families, with
+   seasonal rotation tied to game time, and a playable bot battle format.
+6. No exploits: no free-money loop, no promo-laundering through games, no bypassing item
+   locks/escrow/collateral, no unfunded bot stakes, no unbounded snapshot growth.
+
+## 3. Non-goals and anti-goals
+
+- No real-money gambling, deposits, withdrawals, payment providers, KYC, or external APIs.
+- No second currency or second inventory. No "game coins" and no synthetic items outside
+  the catalog.
+- No modifying the 482 existing Valve containers or their drop tables; those remain in
+  Container Bay. Game cases are a separate game content artifact.
+- No human-vs-human networking, chat, matchmaking queues, or persistent pending battle
+  rooms in v1. Battles resolve atomically in one engine call; the client animates the
+  returned result.
+- No 2v2/team battles in v1. Supported battles are free-for-all: 1v1 (player + 1 bot),
+  3-player (player + 2 bots), 4-player (player + 3 bots).
+- No balance top-up in Upgrader in v1 (stake is inventory items only). Adding balance
+  later must reuse the same value/basis rules.
+- No autonomous bots playing game cases/upgrader/battles in v1. Bots participate only
+  as opponents in player-initiated Case Battles.
+- No borrowing/credit/promo eligibility for game purchases or stakes.
+- No fake live feed items: the feed contains only real recorded game results.
+- Anti-goals: creating cash or items from nothing, double-spending on retry/restart,
+  breaking Market/Vault pricing or promo buyback protections, or turning games into a
+  risk-free conversion path for promo-priced inventory.
+
+## 4. Constraints from the current system
+
+- `crates/domain` is pure vocabulary/schema; `crates/engine` is pure deterministic logic
+  over `World`; `crates/server` is thin HTTP/SSE; `crates/importer` owns offline artifacts.
+- All runtime randomness comes from `StreamRng::derive(world.seed, stream_label, serial)`
+  and serials persisted in the world. No wall-clock randomness in outcomes.
+- World time is virtual game time (`world_time_ms`); locks use game time. Mutations
+  receive `now_ms` for real timestamps/notifications.
+- Snapshot schema is `WORLD_SCHEMA_VERSION = 1`; compatibility relies on `serde(default)`
+  and `skip_serializing_if`. A `World` field that is skipped when empty keeps the golden
+  snapshot fixture unchanged until games are used.
+- Existing item lifecycle primitives must be reused: lock/escrow/collateral checks,
+  stack consumption with basis allocation, instance minting (`mint_instance` /
+  `mint_stack`), provenance, auto-file, MIB supply/attention signals, notifications,
+  journal, ledger/treasury helpers, and quest `ProgressEvent`s.
+- Existing API conventions: session cookie auth for player mutations, `X-Idempotency-Key`,
+  structured error envelopes and error-code index in `docs/API.md`, revision/tick SSE
+  invalidation, deterministic tests, web route-level code splitting and bundle budgets.
+- Test fixture `testdata/curated/` has only ~550 base items. Games definitions must not
+  break it: game data is loaded from a separate optional artifact, not added to the
+  required core content pack.
+
+## 5. Approaches considered
+
+### A. Layered Games module + separate offline `data/games.json` artifact (chosen)
+
+- New engine module `crates/engine/src/games/` with game content catalog, game state,
+  case opening, upgrader, battles, validation and read models.
+- `data/games.json` is a generated, committed, offline artifact (like the PriceBook
+  pattern) validated fail-closed by the server if present, produced and checked by importer
+  CLIs. Existing catalog/content/pricebook files are untouched.
+- New server routes `/api/games/*` and a new web `/games` hub. Existing containers, Vault,
+  Market, Trade-Up pages are untouched except navigation/links and shared components.
+- Trade-off: a new schema, generator, loader and engine module; in exchange, the real
+  catalog stays clean, curated tests remain isolated, seasonal/battle/EV metadata fits
+  naturally, and games can be regenerated/validated independently.
+
+### B. Extend the catalog's Container system with ~100 synthetic containers (rejected)
+
+- Add game cases as catalog containers and reuse `open_containers`.
+- Rejected because: (1) catalog is source-pinned to the real CS2 dataset and is validated
+  for provenance; synthetic cases would pollute it; (2) regenerating the 54 MB catalog
+  and fingerprints for non-Valve content is noisy; (3) containers lack seasonal windows,
+  EV/RTP disclosure, battle metadata, and direct-wallet purchase semantics; (4) upgrader
+  and battles still need a new engine module, so the saving is minimal.
+
+### C. Standalone game service with its own state (rejected)
+
+- Rejected because the requirement is explicitly that the games are part of VAULT730's
+  economy; a second wallet/inventory would duplicate the domain, snapshot and economy.
+
+## 6. Decisions and numeric rules
+
+These are fixed for implementation. Values that are implementation constants are listed
+here so content, docs, UI and tests agree.
+
+### 6.1 Wallet, pricing and cash accounting
+
+- Games debit and credit **only `Wallet::Vault`**; Market wallet is not used. Game
+  winnings are items, not cash; games never credit a wallet.
+- Case purchase / battle entry fees are debited from the player's Vault wallet and
+  booked as Vault house revenue through the existing house-treasury/ledger conventions
+  (new ledger reason strings or equivalent). No promo, credit or rakeback applies.
+- Game cash intake must not create or destroy money silently: the exact player/bot debit
+  equals the house treasury/ledger increase.
+- Stake/input valuation (what the player gives up) uses actual server fair values:
+  - unique instance: `vault::pricing::instance_value_cents` (attribute-aware FVM value);
+  - stack unit: `vault::pricing::stack_unit_value_cents` (= SKU FVM).
+- Prize/target valuation used for odds, pricing and EV disclosure (what a game
+  expects to deliver) uses a shared deterministic **expected prize value**:
+  - stackable SKU: `sku_fvm_cents(sku)`;
+  - unique SKU: `sku_fvm_cents(sku) * (10_000 + expected_float_premium_bps +
+    expected_pattern_premium_bps) / 10_000`, rounded with the existing half-up
+    money helper. The expected float premium integrates the authored weighted float
+    distribution over the SKU/variant bounds (and the variant's wear band when
+    fixed); the expected pattern premium uses the same `pattern_for` rules
+    (including source-authored phased skins and the deterministic Doppler/Fade/
+    Case Hardened/Crimson Web probabilities) and `crafting.unique_pricing` caps.
+  - This expectation is a pure function shared by engine and importer (live in a
+    pure domain/games helper taking catalog/config bounds), so generator EV/RTP,
+    runtime Upgrader chance, runtime case live EV, history stats and tests agree.
+  - Stickers and conditional provenance activation are excluded from expected value
+    (fresh game prizes have no stickers and provenance starts conditional/inactive);
+    any such later premium is disclosed player-side upside and covered by the
+    85–92% case RTP headroom. Actual delivered items remain valued with
+    `instance_value_cents` for inventory/Market/history payout reporting.
+- All arithmetic uses checked/saturating integer helpers (`i128` for products) and floors
+  unless stated otherwise. Bounded constants:
+  - Upgrader house edge: **500 bps (5%)** (fixed constant).
+  - Upgrader max chance: **8000 bps (80%)**; min eligible raw chance: **100 bps (1%)**.
+  - Upgrader max stake: **20 item units** per request.
+  - Case bulk open: 1..=10 units per request.
+  - Battle seats: 1..=4 (player + 1..=3 bots); rounds/cases: 1..=5.
+  - Max case drop-table entries: 24 per case; probabilities are integer bps summing to
+    10,000 exactly.
+  - Max per-profile history: 50 game records; max global live-feed entries: 50.
+  - Bounded display strings in records/DTOs (ids/names/skus/images) to prevent snapshot
+    bloat; reject oversized request arrays/strings.
+- New trade lock kind `LockKind::Game` (`"game"`, reward duration, added to `ALL` and UI
+  lock labels). All newly minted game items (case outcome, upgrader target, battle
+  outcome) are locked with `LockKind::Game` for the existing reward lock duration.
+  Existing snapshots without the variant remain valid.
+
+### 6.2 Upgrader
+
+**Inputs**
+- 1..=20 item units from the player's inventory: unique `instance_ids` and/or stack
+  withdrawals `{sku, qty}` (qty > 0). Duplicate instance ids are rejected; total units
+  = instance count + sum stack qty ≤ 20.
+- Every input must be owned by the profile and free of locks, Market/Vault/Exchange/
+  Quiet/Lot escrow, collateral, or any other reservation, using the existing availability
+  checks. Promo-purchased items (`promo_purchase == true`) are **blocked** from Upgrader
+  stakes to prevent converting a discounted promo basis into a clean target.
+- Stack requests `{sku, qty}` resolve against the profile's stack lots using the
+  deterministic sell-lot ordering (oldest then id) over **eligible** lots only: unlocked,
+  not escrowed, not collateral, not promo-purchased. Locked/promo lots are skipped and
+  left untouched; if eligible lots hold fewer units than requested, reject the whole
+  request (`upgrade_item_unavailable`) rather than partially consuming. Carried cost
+  basis is the sum of the exact consumed lot allocations (same proration as existing
+  stack consumption). Preview reports total eligible/requested units and the basis that
+  would be carried.
+- Preview is read-only and returns all input display data, total stake value, target
+  candidate data, raw/capped chance, cap/floor flags, and validation errors.
+
+**Target**
+- Exactly one target SKU from the explicit catalog category allowlist (15 categories:
+  `knives`, `gloves`, `rifles`, `pistols`, `smgs`, `heavy`, `equipment` (Zeus skins),
+  `stickers`, `charms`, `agents`, `music_kits`, `pins`, `patches`, `graffiti`,
+  `collectibles`). Only `cases_capsules` and `keys` are excluded. The SKU must resolve
+  in the catalog and have a positive FVM value.
+- Target value is the expected prize value for `target_sku` (see 6.1, expected
+  float/pattern premium included). Target must be strictly more valuable than the stake
+  value.
+- On a win, one target unit is delivered: unique SKUs mint a unique instance with the
+  shared deterministic unique attribute roller (float/wear/pattern), stackable SKUs mint
+  a stack of qty 1. The instance is delivered with `source = "upgrader"`, Game lock, and
+  cost basis = sum of the consumed inputs' cost bases (allocated across stack lots).
+  `auto_file_*` runs and provenance creation is recorded. If the target is a stackable
+  SKU, one stack lot of qty 1 is minted. The actual delivered item's estimated value
+  is `instance_value_cents` and may differ from expected target value due to rolled
+  float/pattern; history reports both expected target value and actual delivered value.
+
+**Chance formula**
+- Let `S = stake_value_cents` (actual attribute-aware input value), `T = expected
+  prize value` of the target SKU (6.1), `E = 500` bps.
+- `raw_bps = floor(S * (10_000 - E) / T)` (computed in `i128`; units work out directly to
+  bps, e.g. S=10,000, T=20,000 → 4,750 = 47.5%).
+- Require `T > S` and `raw_bps >= 100`; otherwise reject with a specific validation error
+  (`upgrade_target_too_cheap` / `upgrade_chance_too_low`). Do **not** clamp low chances
+  upward (that would give the player positive EV).
+- `chance_bps = min(raw_bps, 8000)`. Chances above 80% are capped (house-favorable).
+- The roll is `roll_bps = rng.below(10_000)` from
+  `StreamRng::derive(seed, "games_upgrade", serial)`. Win iff `roll_bps < chance_bps`.
+- Preview shows the same computed values; no hidden rounding. Internal chance is the
+  integer bps value; display may round but history stores exact bps.
+
+**Execution and results**
+- Atomic: validate everything (profile/inputs/availability/target/funds not relevant)
+  before mutating. Consume all stake inputs permanently (remove instances/stack units
+  with their basis; emit MIB supply signals and provenance/source accounting as
+  appropriate) and increment the games serial once.
+- On win, mint the target item as above. On loss, no item is minted; both outcomes consume
+  the stake.
+- Return input display summaries, target display data, stake/target values, `chance_bps`,
+  `roll_bps`, `won`, delivered item refs/value/basis, message, world_time_ms, revision.
+- Persist a history record with the roll audit data; notify/journal (`game_upgrade_win` /
+  `game_upgrade_loss` or existing journal pattern), emit progression event.
+
+### 6.3 Game cases
+
+**Artifact and families**
+- `data/games.json` (schema versioned) contains metadata, season definitions, upgrader
+  target policy constants are engine code, and exactly **100 case definitions**.
+- Family counts (exact, validated):
+  - `standard`: 44 cases — classic multi-tier tables; top-tier probability is explicit
+    (not fixed to a single family value).
+  - `seasonal`: 16 cases — 4 per season across 4 seasons.
+  - `chance_1`: 12 cases — entries flagged `is_top_tier` sum to exactly 100 bps (1%).
+  - `chance_5`: 10 cases — top tier sums to exactly 500 bps (5%).
+  - `chance_10`: 10 cases — top tier sums to exactly 1,000 bps (10%).
+  - `coinflip_50_50`: 4 cases — exactly 2 drop entries, each 5,000 bps; a 50/50 case.
+  - `ultra_0_1`: 4 cases — top tier sums to exactly 10 bps (0.1% ultra rare).
+- Total = 44 + 16 + 12 + 10 + 10 + 4 + 4 = **100 definitions**. With 4 seasonal cases
+  active at a time, 88 cases are purchasable while 12 seasonal cases are shown as
+  locked/archived for their off-season. Families are filterable; every case displays its
+  family and top-tier probability.
+
+**Case definition fields** (minimum): id (`gcase_...` stable), name, description, family,
+price_cents, season_id (seasonal only), theme palette/icon key, hero SKU id(s) for cover
+art (catalog item images; no new binary assets required), drop_table entries
+`{sku, probability_bps, is_top_tier}` (1..=24 entries), `target_rtp_bps`,
+`reference_ev_cents`, optional tags. Prices are fixed integers; drop entries sum to 10,000
+bps. Entry SKUs must resolve to catalog items in the 15-category prize allowlist from
+6.2 (`cases_capsules` and `keys` excluded).
+
+**Roll and delivery**
+- Opening one case costs `price_cents` from Vault wallet (house revenue booked), consumes
+  one unit per open. Bulk qty 1..=10 is atomic for the whole request: validate all funds
+  upfront, debit total `qty * price_cents`, roll sequentially from
+  `StreamRng::derive(seed, "games_case_open", serial)` (one `below(10_000)` per open plus
+  shared unique attribute generation where needed), and increment the serial once per
+  request (not per open) so retries/restarts cannot reissue rolls. Each open's roll and
+  chosen SKU are recorded.
+- Choose the first drop entry whose cumulative probability exceeds the roll.
+- Deliver each outcome as a normal inventory item: stackable → stack qty 1; unique →
+  unique instance via the shared unique roller with pattern metadata. Cost basis = that
+  single case's price for the corresponding open (so bulk opens allocate price per
+  outcome). Source `"game_case"`, Game lock, auto-file, provenance creation, MIB supply
+  signal, big-pull detection as per existing thresholds (emit AttentionSignal if large).
+- On insufficient funds/unknown/unavailable case (off-season, games unavailable), reject
+  before any mutation.
+- Return outcomes with display summary/value/rarity/float/pattern/edition/item ids,
+  total spent, total estimated value, per-open rolls, and messages. History records one
+  open or bulk record (bounded outcomes max 10); a bulk request may produce one history
+  record containing up to 10 outcomes.
+
+**Seasons**
+- Deterministic calendar: seasons are 30 game days long, anchored at game day 0
+  (world creation day index 0). Season cycle order is defined in `games.json` (4 seasons,
+  e.g. Spring/Summer/Autumn/Winter with display names/theme). `season_index =
+  game_day / 30`, `season_id = seasons[season_index % 4]`; day length follows existing
+  game-day conventions.
+- Seasonal case is available only when `case.season_id == current_season_id`. Off-season
+  cases are still returned by catalog/detail as `available: false` with rotation info, but
+  cannot be opened. No mutation is required at season boundaries (derived on read).
+
+**Economic transparency and generation**
+- Game cases are generated offline by an importer command from the committed catalog and
+  PriceBook/reference seeds plus a deterministic blueprint table of 100 case themes
+  (name/theme/family/season/price band/category mix). The generator writes explicit
+  sorted drop tables and deterministic ids. Rerunning with the same inputs is
+  byte-identical.
+- At generation, each case's reference EV is computed from reference prices and the
+  shared expected prize value helper (6.1): unique entries use the expected float/
+  pattern premium over the authored distribution/rules, stackables their reference
+  price; no speculative provenance/sticker premium. The price is set so target RTP is
+  in **8,500–9,200 bps (85–92%)** (house edge 8–15%; ensure
+  `price >= reference_ev`). The artifact stores `price_cents`, `reference_ev_cents`,
+  `target_rtp_bps`. Validation enforces these and all probability/SKU/family rules.
+- At runtime, case API compute live estimated EV and live RTP from current FVM values
+  using the same expected prize value helper (current SKU FVM × expected float/pattern
+  premium) so the player sees transparent expected odds. Live RTP is informational and
+  may drift with the Market after generation; the fixed price never changes mid-run.
+  Actual opened outcomes remain valued attribute-aware via `instance_value_cents` in
+  results/history.
+- No game case is itself an inventory item or Market-listed; only its prizes are items.
+
+### 6.4 Case Battles
+
+**Formats**
+- Request: selected case sequence `case_ids: [..]` length 1..=5 (repetition allowed),
+  `opponents: 1..=3`, optional seat preference not needed. Seats: seat 0 = player,
+  seats 1..N = deterministically selected bots. Free-for-all, "highest total value wins
+  all".
+- Each seat opens every case in the sequence once (rounds in order). Entry fee per seat =
+  sum of `price_cents` for the sequence. All seats pay exactly the same entry fee.
+- Client may preview a quote (entry fee, eligible bot names/count, cases, rules) before
+  executing; execution is one atomic request.
+
+**Bot opponents**
+- Eligible bots are existing active `BotFirm`s (`is_active()`, not retired/bankrupt) with
+  actor venue account, `venue_balance(actor_id, Wallet::Vault) >= entry_fee`, and
+  `firm.weekly_budget_remaining() >= entry_fee`. (Bots' real economy accounts are used;
+  no house subsidy or synthetic bot cash.)
+- Selection is deterministic: rank eligible bots by hash of
+  `(world.seed, battle_serial, actor_id)` (tiebreak actor_id), take the first N. If fewer
+  than `opponents` eligible, reject with `insufficient_battle_bots` before mutation and
+  do not partially fill the table.
+- Bot debit: Vault venue balance decreases by entry fee; `weekly_spent_cents` increases
+  by entry fee; booking matches player/house accounting. Bot statistics/history are not
+  added to player history, but their winnings are minted into their inventory (normal bot
+  owned items) and supply signals are emitted.
+
+**Execution and winner**
+- Validate player funds/inputs and select bots first; atomically debit all entry fees
+  (player + bots) into house revenue, then increment serial once.
+- For each seat in deterministic order (seat 0 player, then bots sorted by seat order),
+  for each case in sequence order, roll outcomes from the battle stream
+  (`StreamRng::derive(seed, "games_battle", serial)` with documented deterministic
+  ordering; record per-open roll values). Outcomes are valued with the same estimated
+  values as case openings at roll time.
+- Winner = seat with highest sum of outcome `estimated_value_cents`. Tie-break in order:
+  (1) highest single outcome value; (2) compare sorted descending outcome value vectors
+  lexicographically; (3) deterministic draw from the battle stream (documented, bounded).
+  No split pots.
+- All outcomes from all seats are minted directly to the winner's inventory after the
+  winner is known (final ownership = winner), with source `"game_battle"`, Game lock,
+  basis = the case price of the open that produced each outcome, auto-file, creation
+  provenance describing opener/case/winner, MIB supply signals, and big-pull attention.
+  This avoids duplicate minting/transfer and keeps ownership/provenance consistent. The
+  response/history still shows each seat's outcomes and total for the battle animation,
+  including total value and item display data (bounded to 4×5=20 outcomes).
+- Return seat-by-seat results, winner, player net (`outcome value - entry fee` informational),
+  entry fee, case sequence, rolls, messages, notifications/journal, progression events.
+- If player loses, their outcomes are still minted to the bot winner (normal bot inventory);
+  if the player wins, all outcomes (including bots' opened items) go to the player.
+
+### 6.5 Related surfaces
+
+- **Game history**: per-profile bounded list (50) with kind/id/time/case(s)/input summaries/
+  target/outcomes/values/chance/roll/won/opponents/winner/net informational; newest first;
+  detail/audit fields included in the same record (no hidden RNG). Store denormalized
+  display fields needed to render history even if catalog/artifact later changes, while
+  validating catalog refs during creation.
+- **Public live-drop feed**: last 50 real game events (case drops valued above a
+  configurable visibility floor, upgrader wins, battle winners; bot battle wins included
+  from player-initiated battles). Bounded, persisted, removed on profile retire/purge
+  where applicable. No fabricated entries. Public read cannot expose private data.
+- **Personal stats**: persisted lifetime counters per profile (fixed-size struct, updated
+  atomically with records, never truncated when the 50-record history window trims,
+  removed on retire/purge): case opens/bulk opens, case spend, actual estimated prize
+  value, upgrader attempts/wins/staked/target expected value/delivered value, battles
+  played/won, per-family counts. Estimated values are labelled estimated. `/api/games/stats`
+  reads these lifetime totals; history rows remain the retained last 50 events.
+- **Progression**: add three `ObjectiveKind` variants (`OpenGameCase`, `WinUpgrade`,
+  `WinCaseBattle`) to the domain vocabulary and ALL lists, emit `ProgressEvent`s from
+  successful operations (quantity 1 per opened case/upgrade win/battle win, value_cents
+  where sensible), and add a small deterministic Arcade quest chain to generated
+  `quests.json` content (no new contacts/trust required) using existing quest reward
+  primitives. Regenerate content fixture/golden metadata as required.
+- **Notifications/journal/SSE**: push profile notifications and journal entries for
+  outcomes/battle results; mutations bump world revision and existing tick/revision SSE
+  invalidation refreshes game queries. No new SSE frame types are required.
+- **Audit honesty**: the engine is deterministic and replayable; history exposes roll/
+  chance/serial/stream metadata as an audit trail. This is simulation determinism, not a
+  cryptographic provably-fair product claim; docs must say so.
+
+## 7. Architecture and data flow
+
+### 7.1 Domain and artifact
+
+- `crates/domain/src/games.rs` (or `games/`): serde models for `GamesArtifact`
+  (schema_version, games_version, generated_at, seasons, cases), `GameCaseDef`,
+  `GameDropEntry`, `SeasonDef`, family enums/validators, max constants for artifact
+  shape, and pure validation helpers (probability sums, family rules, id/name format,
+  season references, price/RTP bounds). No I/O.
+- `data/games.json` is generated by a new importer CLI (e.g. `gen-games`) from
+  `data/catalog.json`, `data/pricebook.json`/seeds and the deterministic blueprint table
+  in `crates/importer/src/games/`; `validate-games` validates schema/catalog references/
+  counts/odds/EV/RTP/season rules and fails loudly. Add docs generator output (e.g.
+  `docs/GAMES.md`) and wire validation into the project gates/tests.
+- Existing catalog/content/pricebook files are not regenerated except the quest content
+  needed for the new Arcade quest chain (if this changes golden fingerprints, update them
+  deterministically as previous batches did).
+- Bootstrap loads `data/games.json` if present, validates fail-closed (malformed/invalid
+  artifact aborts startup like PriceBook), attaches an immutable `Arc<GamesCatalog>` to
+  `World` (`#[serde(skip)]`, rebuilt on hydration). Absent artifact => games unavailable
+  (existing tests/fixtures without games keep working; full data includes it and full
+  tests assert availability). `/api/bootstrap` exposes games version/counts/availability.
+
+### 7.2 Engine state and operations
+
+- `crates/engine/src/games/`: `catalog.rs` (resolved runtime catalog with SKU metadata/
+  lookup), `state.rs` (`GamesState`: serial, per-profile history/stats, global feed,
+  bounded maps; `is_empty` + serde defaults/skip), `cases.rs`, `upgrader.rs`, `battles.rs`,
+  `unique.rs`/shared prize mint helper (reuse existing float/pattern logic; coordinate
+  with any shared unique-attrs helper), `validation.rs`, `tests/`.
+- `World` gains:
+  - `#[serde(skip, default)] pub games_catalog: Arc<GamesCatalog>` (immutable runtime
+    data);
+  - `#[serde(default, skip_serializing_if = "GamesState::is_empty")] pub games:
+    GamesState`.
+  Empty games state must leave serialized snapshots byte-shape identical for old/empty
+  worlds.
+- Public engine methods:
+  - read models: list/detail cases with availability/live EV/RTP, current season info,
+    season countdown/rotation, eligible bot quote, per-profile history/stats/feed,
+    upgrader preview/target search.
+  - mutations: `open_game_cases`, `execute_upgrade`, `execute_case_battle`, each taking
+    `profile_id`, request, `now_ms`; all validate preconditions before mutation and return
+    typed results/errors. Idempotency is handled at server middleware using the canonical
+    request scope + hash (include all path ids and fields).
+- Shared helpers: prize minting (stack vs unique with Game lock/basis/source/auto-file/
+  provenance/MIB), stake availability/basis consumption for instances/stacks, house
+  cash intake helper. Reuse existing inventory/container/trade-up primitives rather than
+  cloning divergent logic.
+- State updates:
+  - `GamesState.next_serial` increments once per successful executed mutation; rolls are
+    derived from pre-increment serial + stream label. No RNG consumption on preview/failure.
+  - History/stats/feed updates are bounded (trim oldest across the 50-record cap and feed
+    cap). IDs like `game_000001` monotonic via serial; records never reissued.
+  - Emit notifications/journal/MIB/progression events after successful settlement; failure
+    leaves the world byte-identical.
+  - Retirement/purge removes profile game state/history/stats and profile feed entries;
+    bot winner items follow normal bot lifecycle.
+- Validation/hydration: snapshot structural validation checks bounds/invariants;
+  catalog validation checks stored game SKUs/records against catalog where present;
+  artifact drift does not invalidate history (records are denormalized), but new
+  operations require the loaded artifact to contain the requested case/season config.
+  Missing artifact may read existing history (if any) but reject mutations with
+  `games_unavailable`.
+
+### 7.3 Server API and DTOs
+
+All reads return revision/world_time_ms as existing public/read endpoints do. Session
+mutations accept `X-Idempotency-Key` and use existing idempotency/revision/error
+envelopes. Add DTO modules/routes and document every route/error in `docs/API.md`.
+
+Proposed endpoints (names may be finalized in the plan; behavior is fixed):
+
+- `GET /api/games/overview` — public: current season/rotation countdown, 100 case cards
+  (availability/family/price/live RTP/top probability/theme/hero image), upgrader rules
+  summary (edge/caps/limits), battle formats/rules, games availability/version.
+- `GET /api/games/cases/{case_id}` — public: case detail, full explicit drop table with
+  display metadata/images and live values, EV/RTP, season status, open price, top-tier
+  disclosure.
+- `GET /api/games/upgrader/targets` — public/session-optional searchable target list
+  (`q`, `min_value_cents`, `max_value_cents`, `category`, cursor/limit bounded) returning
+  SKU display data and current server value; supports existing catalog image metadata.
+- `POST /api/games/upgrader/preview` — session; request `{instance_ids, stacks:
+  [{sku, qty}], target_sku}`; validates and returns stake/target values, raw/chance bps,
+  capped flag, validation errors as structured errors or preview validity.
+- `POST /api/games/upgrader/execute` — session + idempotency; executes `{instance_ids,
+  stacks, target_sku}`; returns result including roll/chance/won/delivered item data.
+- `POST /api/games/cases/{case_id}/open` — session + idempotency; `{qty: 1..=10}`
+  (default 1); returns outcomes, spend, rolls, messages.
+- `POST /api/games/battles/quote` — session; `{case_ids, opponents}`; returns entry fee,
+  selected/eligible bots preview, availability/errors (no mutation).
+- `POST /api/games/battles` — session + idempotency; same request; executes and returns
+  seats/outcomes/winner/rolls/entry fee.
+- `GET /api/games/history?cursor=&limit=` — session; bounded profile history.
+- `GET /api/games/stats` — session; personal game stats.
+- `GET /api/games/feed` — public; bounded live-drop feed with case/item/value/actor
+  display/season info.
+
+Error handling: reuse existing error codes (`insufficient_funds`, validation/auth/
+idempotency codes) where possible; add documented game-specific codes such as
+`games_unavailable`, `game_case_not_found`, `game_case_unavailable_season`,
+`invalid_game_request`, `upgrade_target_invalid`, `upgrade_target_too_cheap`,
+`upgrade_chance_too_low`, `upgrade_too_many_items`, `upgrade_item_unavailable`,
+`insufficient_battle_bots`; map to appropriate 400/404/409/503 envelopes. No panics on
+bad input.
+
+### 7.4 Web UI
+
+- New primary navigation entry **Games** (`/games`) with route-level code splitting;
+  subroutes `/games/cases`, `/games/upgrader`, `/games/battles`, `/games/history`
+  (or tabbed hub preserving deep links), using existing `AppShell`, theme, components
+  (`SkinCard`, image helpers, formatUsd, SkuLookup/search pickers, query hooks,
+  accessible dialogs/drawers).
+- **Cases**: grid/list with family/season/price/availability filters, seasonal banner and
+  countdown, case cards showing price/family/top chance, detail view with explicit
+  odds table, estimated EV/RTP disclosure, open qty 1/5/10, and animated reveal of
+  server-returned outcomes (respecting `prefers-reduced-motion`); outcome cards link to
+  items/inventory/Market detail.
+- **Upgrader**: inventory item picker (unique/stack units, count up to 20, disabled if
+  locked/escrowed/promo), selected stake list, searchable target picker with current
+  server value, live server-preview chance bar/wheel, clear 5% edge / 80% cap / 1% floor
+  disclosure, disabled states for invalid/too-cheap/too-low/funds, execute with result
+  animation and history entry; loading/error/empty states; accessible labels and keyboard
+  path.
+- **Case Battles**: case sequence builder (1–5), opponent count selector (1v1/3-way/4-way),
+  entry fee/cases summary, bot roster preview (names/capital status from quote), execute,
+  staged client reveal of rounds/seats/totals/winner, clear no-pending-room semantics; on
+  errors show structured messages; accessible.
+- **History & feed**: personal history with expandable audit details (values/chance/roll/
+  won/serial), stats cards; live drop feed; responsive 360–1680 px, no horizontal overflow.
+- Queries under a `games` query-key prefix invalidated on mutation success and existing
+  tick/revision SSE invalidation. Add Vitest component/lib/API tests; update route chunks,
+  nav tests, bundle budgets per documented procedure if the new lazy route chunk needs it;
+  E2E flows for cases/upgrader/battle/history (with test stack full fixture).
+
+## 8. Economy safety and invariants
+
+1. **Cash conservation**: every player/bot game cash debit increases house treasury/
+   ledger by exactly the same cents; no game flow credits wallets.
+2. **Item conservation/accounting**: game case outcomes and upgrader wins mint normal
+   catalog items with bounded serial ids and MIB supply signals; consumed stakes vanish
+   with MIB negative supply signals (matching Trade-Up consumption semantics). No
+   duplicate item ids, no minting on failed/dry-run/preview calls.
+3. **No promo arbitrage**: promo_purchase items cannot be upgrader stakes or spec stakes;
+   game outcomes are never marked promo_purchase (no discounted basis laundering).
+4. **No locked/escrowed collateral**: reuse unavailable-item checks; lock new outcomes
+   with Game lock (reward duration).
+5. **No free bot stakes/loops**: bots only participate if their real Vault balance and
+   weekly budget cover entry; their Vault balance is debited and weekly spend recorded;
+   no bot subsidy, no replenishment, no fake entries.
+6. **Atomic idempotency**: all validation before mutation; roll serial advances only on
+   committed mutation; server idempotency includes full request/case ids so retries do
+   not double-open/double-buy/double-roll.
+7. **Bounded memory/snapshot**: history 50/profile, feed 50 global, record outcomes
+   bounded (upgrades 20 inputs, cases 10 bulk, battles 20 outcomes), strings bounded;
+   retired/purged profiles cleaned.
+8. **Determinism**: identical seed/world/serial inputs produce identical results across
+   restart, hydration, catch-up and replay; preview never mutates.
+9. **Transparency**: odds/EV/RTP/family/price always shown from server data; audited
+   rolls stored; docs accurately call determinism an audit trail, not real-money fairness.
+
+## 9. Testing and verification expectations
+
+- Domain: parse/validate valid and invalid games artifacts; family/probability/EV/RTP/
+  season/SKU/count rules; serialization defaults/backward compatibility.
+- Importer: deterministic generation byte-identical rerun; 100 cases and exact family
+  counts; all SKUs resolve against full catalog; generated blueprint prices/EV/RTP bounds;
+  `validate-games` failure cases; content/quest generation updates and docs.
+- Engine: upgrader values/formula/cap/floor/20-unit limit/target allowlist/atomicity/
+  failed-validation byte-identical state/lock/promo/escrow rejection/basis carry/unique
+  attribute generation/history/stats/progression/snapshot roundtrip/hydration/replay;
+  case open probabilities/rolls/bulk/serial/delivery/locks/source/provenance/house cash
+  conservation/insufficient funds/off-season; battle bot eligibility/selection/funds/
+  weekly budget/debits/winner/tie-breaks/outcomes to winner/bot winner/insufficient bots/
+  replay/restart/history bounds; retirement/purge cleanup; empty snapshot shape unchanged
+  and golden fixture compatibility.
+- Server: auth, public reads, CRUD/open/upgrade/battle routes, validation/error
+  envelopes/codes, idempotency per route/path, revision envelopes, SSE invalidation,
+  history/stats/feed, unavailable games behavior, docs route/error index parity.
+- Web: component/API/hook tests for case hub/detail/open, upgrader picker/preview/
+  validation/result, battle quote/execute/reveal, history/audit/stats/feed, nav/route
+  tests, reduced motion/accessibility; Vitest/lint/typecheck/build/bundle check.
+- Integration/full data: full-catalog smoke with `data/catalog.json` + `data/games.json`
+  (100 cases, all available families/seasonal rotation), Playwright E2E happy paths and
+  error states; existing workspace tests/clippy/fmt/diff check/validators/golden fixtures
+  must pass.
+- Documentation: `docs/API.md`, `docs/GAMES.md`, `docs/ARCHITECTURE.md`/`docs/TESTING.md`
+  updates as needed; `validate-games`/docs generator wired into gates.
+
+## 10. Suggested delivery slices (for the implementation plan)
+
+1. Artifact + domain + importer generation/validation + engine catalog/state + skeleton
+   routes/UI availability. (No mutations yet; golden fixture stays valid.)
+2. Game cases: generation of all 100 cases, opening engine + API + UI + tests/feed/history.
+3. Upgrader: preview/execute + API + UI + tests/audit.
+4. Case Battles: bot selection/atomic resolution + API + UI + tests.
+5. Seasons, stats, progression events/quests, feed polish, docs; full verification and
+   final combined gate.
+
+## 11. What is explicitly left to the builder
+
+- Exact module/file splits, helper names, DTO field names not specified above, cursor
+  encoding, query parameter names beyond the described behavior, CSS/layout details
+  within the existing design system, deterministic blueprint case names/themes/category
+  mixes, exact tie-break stream details inside the documented deterministic order,
+  exact UI animation mechanics (as long as result is server-authoritative and reduced-
+  motion safe), and exact numeric integration/rounding internals of the expected
+  prize-value helper (as long as odds/pricing/EV all use the shared expected-value
+  function and match the documented float/pattern distributions). Any such choice must
+  preserve the numeric rules, bounds, invariants, transparency and backward
+  compatibility in this document.
+
+## 12. Designer calls from builder check (2026-12-24)
+
+These four questions were resolved by the designer after the builder check; they are
+part of the approved design, not open items:
+
+1. **Attribute premiums in odds/EV**: included via the shared expected prize value
+   helper for unique targets/outcomes (expected float + expected pattern premiums under
+   the authored distributions/rules); stake values remain actual attribute-aware values.
+   Stickers/conditional provenance are excluded, disclosed upside covered by RTP
+   headroom.
+2. **Mixed stack lots**: use deterministic sell-lot ordering over eligible (unlocked,
+   non-escrowed, non-collateral, non-promo) lots only; reject if eligible quantity is
+   insufficient; carry exact consumed basis; leave locked/promo lots untouched.
+3. **Stats**: persisted lifetime counters per profile, independent of the bounded
+   50-record history window; cleaned on retire/purge.
+4. **Category allowlist**: 15 eligible catalog categories (`knives`, `gloves`, `rifles`,
+   `pistols`, `smgs`, `heavy`, `equipment`, `stickers`, `charms`, `agents`, `music_kits`,
+   `pins`, `patches`, `graffiti`, `collectibles`); only `cases_capsules` and `keys` are
+   excluded from Upgrader targets and case drop tables.
