@@ -16,6 +16,7 @@ use engine::world::World;
 use crate::catalog_index::CatalogIndex;
 use crate::dto::market::{MarketItemSummary, MarketItemsResponse};
 use crate::error::ApiError;
+use crate::float_view::FloatViewFields;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::routes::market::{optional_viewer, query_bool, query_i64, query_u64};
 use crate::state::AppState;
@@ -84,6 +85,11 @@ pub(crate) fn summary_for(
         .and_then(|order| order.escrow.instance_ids.first())
         .and_then(|instance_id| world.inventory.instances.get(instance_id));
     let preview_float_micro = preview_instance.map(|instance| instance.float_micro);
+    let preview_float = FloatViewFields::optional(
+        preview_float_micro,
+        sku.min_float_micro,
+        sku.max_float_micro,
+    );
     let preview_wear = preview_instance
         .and_then(|instance| instance.wear.clone())
         .or_else(|| sku.wear.clone());
@@ -144,6 +150,9 @@ pub(crate) fn summary_for(
             })
         },
         preview_float_micro,
+        preview_float_percentile_bps: preview_float.percentile_bps,
+        preview_float_tier: preview_float.tier,
+        preview_float_badges: preview_float.badges,
         preview_wear,
         preview_edition,
         preview_stickers,

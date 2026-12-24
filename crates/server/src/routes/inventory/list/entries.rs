@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use crate::dto::inventory::{InventoryEntryDto, InventoryResponse};
+use crate::float_view::FloatViewFields;
 use crate::state::AppState;
 
 use super::query::InventoryQuery;
@@ -77,6 +78,11 @@ pub(super) fn build_entries(
             "available".to_string()
         };
         let effective_locker_id = item.locker_id.clone().or_else(|| main_locker_id.clone());
+        let float_view = FloatViewFields::optional(
+            Some(item.float_micro),
+            sku.min_float_micro,
+            sku.max_float_micro,
+        );
         entries.push(InventoryEntryDto {
             kind: "instance".to_string(),
             id: item.id.clone(),
@@ -96,6 +102,11 @@ pub(super) fn build_entries(
             collection_name,
             qty: 1,
             float_micro: Some(item.float_micro),
+            min_float_micro: sku.min_float_micro,
+            max_float_micro: sku.max_float_micro,
+            float_percentile_bps: float_view.percentile_bps,
+            float_tier: float_view.tier,
+            float_badges: float_view.badges,
             wear: item.wear.clone(),
             wear_name: sku.wear_name.clone(),
             edition: item.edition.clone(),
@@ -194,6 +205,11 @@ pub(super) fn build_entries(
             collection_name,
             qty: stack.qty,
             float_micro: None,
+            min_float_micro: None,
+            max_float_micro: None,
+            float_percentile_bps: None,
+            float_tier: None,
+            float_badges: Vec::new(),
             wear: None,
             wear_name: None,
             edition: None,

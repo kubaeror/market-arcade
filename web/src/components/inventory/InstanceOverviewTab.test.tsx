@@ -54,6 +54,11 @@ function makeInstance(overrides: Partial<InventoryItem> = {}): InventoryItem {
     collection_name: null,
     qty: 1,
     float_micro: 123_456,
+    min_float_micro: 100_000,
+    max_float_micro: 200_000,
+    float_percentile_bps: 2_345,
+    float_tier: 'top_1_pct',
+    float_badges: ['top_1_pct'],
     wear: 'ft',
     wear_name: 'Field-Tested',
     edition: 'normal',
@@ -244,6 +249,9 @@ describe('InstanceOverviewTab sticker scraping', () => {
   it('shows a scrape button only on filled sticker slots', () => {
     renderTab()
 
+    expect(screen.getByTestId('instance-float-badges')).toHaveAccessibleName(
+      'Rare float: Top 1% float',
+    )
     expect(
       screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' }),
     ).toBeInTheDocument()

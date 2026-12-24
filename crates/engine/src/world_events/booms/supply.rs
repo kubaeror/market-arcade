@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 
 use super::super::state::BoomRuntime;
 use crate::mib::MibSignal;
+use crate::util::fnv1a;
+use crate::vault::floats::draw_unique_float_attributes_with_fallback;
 use crate::vault::state::HOUSE_RETAIL_ACTOR;
 use crate::world::World;
 
@@ -125,22 +127,56 @@ impl World {
                     self.vault_adjust_stock(sku, i64::try_from(share).unwrap_or(0));
                     injected = share;
                 }
-            } else if self
-                .mint_instance(
+            } else {
+                let mut seen_attrs: BTreeSet<(i64, u32)> = self
+                    .inventory
+                    .instances
+                    .values()
+                    .filter(|instance| instance.sku == *sku)
+                    .filter_map(|instance| {
+                        instance
+                            .pattern_seed
+                            .map(|seed| (instance.float_micro, seed))
+                    })
+                    .collect();
+                let mut rng = domain::rng::StreamRng::derive(
+                    self.seed,
+                    "boom_supply_wave",
+                    fnv1a(format!("{}:{sku}", boom.id).as_bytes()),
+                );
+                let (float_micro, pattern_seed) = draw_unique_float_attributes_with_fallback(
+                    &mut rng,
+                    meta.min_float_micro,
+                    meta.max_float_micro,
+                    meta.wear.as_deref(),
+                    // Legacy vanilla/no-float boom supply used the fixed
+                    // 100 000 micro fallback; authored ranges get weighted
+                    // tail draws.
+                    100_000,
+                    100_000,
+                    |float, seed| seen_attrs.contains(&(float, seed)),
+                );
+                seen_attrs.insert((float_micro, pattern_seed));
+                if let Ok(id) = self.mint_instance(
                     HOUSE_RETAIL_ACTOR,
                     sku,
-                    meta.min_float_micro.unwrap_or(100_000).clamp(0, 1_000_000),
+                    float_micro,
                     meta.wear.clone(),
                     meta.edition.clone(),
                     seed_price,
                     "boom_supply_wave",
                     None,
                     None,
-                )
-                .is_ok()
-            {
-                self.vault_adjust_stock(sku, 1);
-                injected = 1;
+                ) {
+                    let (tier, label) = crate::vault::pricing::pattern_for(self, sku, pattern_seed);
+                    if let Some(instance) = self.inventory.instances.get_mut(&id) {
+                        instance.pattern_seed = Some(pattern_seed);
+                        instance.pattern_tier = tier;
+                        instance.pattern_label = label;
+                    }
+                    self.vault_adjust_stock(sku, 1);
+                    injected = 1;
+                }
             }
             if injected > 0 {
                 let _ = self.refresh_vault_intake_sku(sku, now_ms);

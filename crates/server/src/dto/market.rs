@@ -94,6 +94,16 @@ pub struct MarketItemSummary {
     pub demand: Value,
     /// Representative cheapest-ask instance float in micro-units, if any.
     pub preview_float_micro: Option<i64>,
+    /// Representative cheapest-ask float percentile within variant range in
+    /// bps (`0` = variant min, `10_000` = variant max, half-up).
+    pub preview_float_percentile_bps: Option<i64>,
+    /// Best rare-float tier key for the representative float (`min_float`,
+    /// `top_0_01_pct`, `top_0_1_pct`, `top_1_pct`, `top_5_pct`,
+    /// `top_10_pct`) when applicable.
+    pub preview_float_tier: Option<String>,
+    /// Deterministic rare-float achievement badges for the representative
+    /// float (`FloatRarity::badges` naming).
+    pub preview_float_badges: Vec<String>,
     /// Representative cheapest-ask wear code (falls back to SKU wear).
     pub preview_wear: Option<String>,
     /// Representative cheapest-ask edition code (falls back to SKU edition).

@@ -454,6 +454,7 @@ pub fn initialize_new_world_with_pricebook(
         credit: CreditState::default(),
         office: OfficeState::default(),
         trade_journal: crate::trade_journal::TradeJournalState::default(),
+        auto_buy: crate::auto_buy::AutoBuyState::default(),
         idempotency: crate::idempotency::IdempotencyState::default(),
         offline_reports: BTreeMap::new(),
         catchup_progress: None,

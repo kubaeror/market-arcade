@@ -8,6 +8,7 @@ import { certificateTierLabel } from '../../lib/vault'
 import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { FloatBadges } from '../ui/FloatBadges'
 import { ItemImage } from '../ui/ItemImage'
 
 export function VaultInstanceList({
@@ -85,6 +86,11 @@ export function VaultInstanceList({
                   </Badge>
                 )}
                 {instance.provenance.featured && <Badge tone="lavender">Featured</Badge>}
+                <FloatBadges
+                  badges={instance.float_badges}
+                  tier={instance.float_tier}
+                  testId="vault-instance-float-badges"
+                />
                 {cert && (
                   <Badge tone="profit">
                     {certificateTierLabel(cert.tier)} · {formatPercentBps(cert.premium_bps, { signed: true, decimals: 1 })}

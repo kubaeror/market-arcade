@@ -56,6 +56,9 @@ import type {
   WantedFulfillResult,
   WantedMatchesResponse,
 
+  AutoBuyRuleRequest,
+  AutoBuyRuleUpdate,
+  AutoBuyRulesResponse,
   AutoFileRule,
   AutoFileRuleInput,
   AutoFileRuleUpdate,
@@ -623,4 +626,19 @@ export const armoryApi = {
       `/armory/offers/${encodeURIComponent(offerId)}/redeem`,
       {},
     ),
+}
+
+export const autoBuyApi = {
+  list: () => api.get<AutoBuyRulesResponse>('/me/auto-buy-rules'),
+  create: (body: AutoBuyRuleRequest) =>
+    api.post<AutoBuyRulesResponse>('/me/auto-buy-rules', body),
+  update: (id: string, body: AutoBuyRuleUpdate) =>
+    api.patch<AutoBuyRulesResponse>(`/me/auto-buy-rules/${encodeURIComponent(id)}`, body),
+  toggle: (id: string, enabled?: boolean) =>
+    api.post<AutoBuyRulesResponse>(
+      `/me/auto-buy-rules/${encodeURIComponent(id)}/toggle`,
+      enabled === undefined ? {} : { enabled },
+    ),
+  remove: (id: string) =>
+    api.del<AutoBuyRulesResponse>(`/me/auto-buy-rules/${encodeURIComponent(id)}`),
 }

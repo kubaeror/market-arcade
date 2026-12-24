@@ -522,6 +522,7 @@ impl World {
             }
         }
         self.validate_profiles_and_session()?;
+        self.validate_auto_buy_invariants()?;
         self.validate_market_maker_invariants()
     }
 
@@ -700,6 +701,7 @@ impl World {
             }
         }
         self.validate_supply_tier_metadata()?;
+        self.validate_auto_buy_against_catalog()?;
         if self.market.seeds.len() != expected_seeds.len() {
             return Err(WorldError::Snapshot(format!(
                 "snapshot market seeds out of sync: snapshot has {} seeds, loaded catalog has {} SKUs",

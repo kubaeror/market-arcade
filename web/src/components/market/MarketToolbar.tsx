@@ -1,4 +1,4 @@
-import { LayoutGrid, List, ListOrdered, SlidersHorizontal, X } from 'lucide-react'
+import { Crosshair, LayoutGrid, List, ListOrdered, SlidersHorizontal, X } from 'lucide-react'
 
 import type { Category, MarketFacetsResponse } from '../../api/types'
 import { facetVocabularyFromApi } from '../../lib/catalogFacets'
@@ -23,6 +23,7 @@ export function MarketToolbar({
   onChange,
   onOpenFilters,
   onOpenOrders,
+  onOpenAutoBuy,
 }: {
   filters: MarketFilters
   categories: Category[]
@@ -36,6 +37,7 @@ export function MarketToolbar({
   onChange: (patch: Partial<MarketFilters>) => void
   onOpenFilters: () => void
   onOpenOrders: () => void
+  onOpenAutoBuy: () => void
 }) {
   return (
     <div className="space-y-3">
@@ -115,6 +117,15 @@ export function MarketToolbar({
                 {activeCount}
               </span>
             )}
+          </Button>
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onOpenAutoBuy}
+            leftIcon={<Crosshair className="size-3.5" />}
+          >
+            Auto-Buy
           </Button>
 
           <Button

@@ -83,6 +83,10 @@ pub struct HallFloatEntry {
     /// Normalized position within the variant range in bps (`0` = min float,
     /// `10_000` = max float; lower is better).
     pub float_percentile_bps: i64,
+    /// Best rare-float tier key derived from the percentile (`min_float`,
+    /// `top_0_01_pct`, `top_0_1_pct`, `top_1_pct`, `top_5_pct`,
+    /// `top_10_pct`) when applicable.
+    pub float_tier: Option<String>,
     /// Pattern label (phase/tier display label) when present.
     pub pattern_label: Option<String>,
     /// Pattern tier key when present.
@@ -93,8 +97,8 @@ pub struct HallFloatEntry {
     pub stickers: Vec<StickerPreview>,
     /// Fair display value of the instance in cents.
     pub display_value_cents: i64,
-    /// Deterministic float achievement badges (`min_float`, `top_0_1_pct`,
-    /// `top_1_pct`, `top_5_pct`, `top_10_pct`).
+    /// Deterministic float achievement badges (`min_float`, `top_0_01_pct`,
+    /// `top_0_1_pct`, `top_1_pct`, `top_5_pct`, `top_10_pct`).
     pub badges: Vec<String>,
     /// Public owner descriptor (never a retired or unknown actor).
     pub owner: HallOwner,

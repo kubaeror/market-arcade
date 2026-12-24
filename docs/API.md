@@ -49,9 +49,10 @@ code, operator, SSE and media contracts anchor the route sections below.
 - Mutations return at least `revision` plus their result. The returned
   `revision` is the revision actually persisted by the atomic commit/persist
   step (see **Idempotency, atomicity and optimistic concurrency**).
-- **Idempotency keys (opt-in):** creating mutations on `POST /api/market/orders`,
-  `POST /api/exchange/offers`, `POST /api/wanted`, `POST /api/codes/redeem` and
-  `POST /api/vault/checkout` accept an optional `X-Idempotency-Key: <1..=128
+- **Idempotency keys (opt-in):** mutating `POST /api/market/orders`,
+  `POST /api/exchange/offers`, `POST /api/wanted`, `POST/GET/PATCH/DELETE`
+  `/api/me/auto-buy-rules*`, `POST /api/codes/redeem` and `POST /api/vault/checkout`
+  accept an optional `X-Idempotency-Key: <1..=128
   visible ASCII characters (no spaces)>` header (leading/trailing whitespace is
   trimmed; internal whitespace is rejected). Retrying the same request body
   with the same key/profile/route replays the original HTTP status and JSON
@@ -310,8 +311,8 @@ parentheses; all validated at startup by the server):
   row upsert regardless of prior revision), so a failed reset leaves both the
   old stored snapshot and old in-memory world intact.
 - **Client idempotency keys:** supported on `POST /api/market/orders`,
-  `POST /api/exchange/offers`, `POST /api/wanted`, `POST /api/codes/redeem`
-  and `POST /api/vault/checkout` via the optional `X-Idempotency-Key` header
+  `POST /api/exchange/offers`, `POST /api/wanted`, `/api/me/auto-buy-rules`
+  mutations, `POST /api/codes/redeem` and `POST /api/vault/checkout` via the optional `X-Idempotency-Key` header
   (trimmed 1–128 visible non-space ASCII characters). Successful responses are cached in the persisted
   `World.idempotency` table (bounded to 256 entries, oldest evicted, keyed by
   profile + route scope + key) inside the same atomic snapshot save. A retry
@@ -519,6 +520,11 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/market/orders/preview` | session cookie | `orders::preview_order` |
 | `DELETE` | `/api/market/orders/{id}` | session cookie | `orders::cancel_order` |
 | `GET` | `/api/me` | session cookie | `routes::world::me` |
+| `GET` | `/api/me/auto-buy-rules` | session cookie | `auto_buy::list_rules` |
+| `POST` | `/api/me/auto-buy-rules` | session cookie | `auto_buy::create_rule` |
+| `PATCH` | `/api/me/auto-buy-rules/{id}` | session cookie | `auto_buy::update_rule` |
+| `DELETE` | `/api/me/auto-buy-rules/{id}` | session cookie | `auto_buy::delete_rule` |
+| `POST` | `/api/me/auto-buy-rules/{id}/toggle` | session cookie | `auto_buy::toggle_rule` |
 | `POST` | `/api/me/notifications/read` | session cookie | `routes::world::mark_notifications_read` |
 | `POST` | `/api/me/notifications/{id}/read` | session cookie | `routes::world::mark_notification_read` |
 | `GET` | `/api/metrics` | public | `routes::metrics::metrics` |
@@ -651,10 +657,10 @@ server-side.
 
 | HTTP | `error.code` values |
 | --- | --- |
-| 400 Bad Request | `confirmation_required`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `provenance_ineligible`, `self_match`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 400 Bad Request | `confirmation_required`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `provenance_ineligible`, `self_match`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
-| 404 Not Found | `armory_offer_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
+| 404 Not Found | `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
 | 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
@@ -1382,7 +1388,7 @@ SSE event `reason: "notifications_read"`). When `all: true` any supplied `ids`
 are ignored (no 100-id limit applies).
 Faza 4 notification kinds include `watchlist_target_alert` (price target
 above/below), `event_started`, `boom_started` / `boom_bust_started`,
-`promo_started`, `auction_ending_soon` / `liquidation_ending_soon`,
+`promo_started`, `auto_buy_fill`, `auction_ending_soon` / `liquidation_ending_soon`,
 `exchange_offer_received` and `daily_streak`; the web inbox classifies them
 under Alerts and deep-links to the owning page. Public SSE `notification`
 frames are **generic invalidation hints only**:
@@ -1403,6 +1409,79 @@ auth/persistence errors.
 Session-protected convenience route marking the single notification `id` read
 (id numeric). Same response/error contract as above; an unknown id returns
 `200` with `marked_read: 0`.
+
+## Auto-Buy (Sniper) rules
+
+Player-scoped persistent rules let a profile automatically buy resting Market
+asks that match its predicates and limits. Rules are stored in the world
+snapshot (`World.auto_buy`; the field is omitted when no rules exist so legacy
+snapshot shape is unchanged) and evaluated deterministically once per tick
+boundary after the Market Maker requote. Only executable Market sell limit
+orders (including supported bot/backed-MM asks) are eligible; own orders,
+Vault, auctions, Exchange and Wanted liquidity are never touched. Purchases
+settle through the normal Market matching pipeline: buyer Market balance is
+debited atomically, the seller pays the normal fee, items transfer into the
+buyer's inventory with the standard purchase lock and cost basis, and a Global
+Tape print plus buyer/seller notifications and journal entries are written. An
+additional `auto_buy_fill` profile notification and journal entry are emitted
+for each trigger. Insufficient funds, no qualifying ask, cooldown or price /
+discount limits never mutate state.
+
+**Rule fields** (`AutoBuyRule`, all amounts integer USD cents; game-time
+milliseconds):
+
+- `id` (`abr_000001`), `label` (1–80 printable chars), `enabled`,
+  `status` (derived: `active`, `paused`, `expired`, `filled`,
+  `budget_exhausted`), `target_name` (resolved display name).
+- Selector: exactly one of `sku` (exact SKU) or `base_id` (all variant SKUs of
+  the base item).
+- Predicates (all supplied predicates are ANDed): `wear` (`fn|mw|ft|ww|bs`),
+  `edition` (`normal|stattrak|souvenir`), `float_min_micro` /
+  `float_max_micro` (`0..=1000000`, min ≤ max),
+  `float_percentile_max_bps` (`1..=10000`; percentile is
+  `(float - sku_min) / (sku_max - sku_min) * 10000`, 0 is the lowest/best
+  float, e.g. top 1% ≤ 100), `pattern_tier` (`ruby|sapphire|black_pearl|
+  emerald|blue_gem|fade|crimson_web|gold`), `phase` (case-insensitive exact
+  pattern label e.g. `Ruby` or `Phase 2`), `min_stickers` / `max_stickers`
+  (`0..=4`, min ≤ max), `required_sticker_sku` (validated existing sticker
+  SKU), optional `required_sticker_slot` (`0..=3`), `certified_only`, `featured_only`, `crafted_only`. Unique-only
+  predicates never match stackable SKUs; stackable rules match by SKU.
+- Limits: `max_unit_price_cents` (1..=100000000000), optional
+  `min_discount_bps` (1..=9000 versus the effective SKU reference price),
+  `max_qty_per_fill` (1..=1000; must be 1 for unique SKUs),
+  `total_qty` (1..=1000000), `budget_cents` (1..=100000000000), `cooldown_ms`
+  (0..=7 game days), optional absolute `expires_at_ms` (future and within 30
+  game days of validation).
+- Runtime counters/history: `spent_cents`, `filled_qty`,
+  `last_trigger_at_ms`, `trigger_count`, bounded newest-last `triggers` (max
+  20) with `at_ms`, `tick_index`, `sku`, `qty`, `unit_price_cents`,
+  `gross_cents`, `order_id`, `maker_order_id`, `tape_id`, `trade_id`.
+  `remaining_budget_cents` and `remaining_qty` are derived in responses.
+  Max 20 rules per profile. Rules auto-disable when budget, quantity or expiry
+  is exhausted; re-enabling requires raising the relevant limit. Deleting the
+  last rule omits the subsystem from future snapshots. Replay of the same tick
+  is idempotent across snapshot hydration/restart (`last_tick_index` guard).
+
+**Endpoints** (all require an active session cookie; mutations accept an
+optional `X-Idempotency-Key` and return `{ revision, world_time_ms, total,
+items, rule?, removed? }`, broadcasting a `revision` SSE event with reason
+`auto_buy_rule_*`):
+
+- `GET /api/me/auto-buy-rules` — list current profile rules (sorted by id).
+- `POST /api/me/auto-buy-rules` — create from an `AutoBuyRuleRequest` body
+  with the configurable fields above (`label`, `enabled=true`, selector,
+  predicates, `max_unit_price_cents`, `max_qty_per_fill=1`, `total_qty=1`,
+  `budget_cents`, optional `min_discount_bps`, `cooldown_ms`,
+  `expires_at_ms`). Errors: `400 invalid_auto_buy_rule`, `400 invalid_price`,
+  `404 sku_not_found`, `400 invalid_auto_buy_rule` for limit overflow.
+- `PATCH /api/me/auto-buy-rules/{id}` — partial update; omitted fields keep
+  their value, nullable fields accept `null` to clear. Same validation;
+  `404 auto_buy_rule_not_found`.
+- `POST /api/me/auto-buy-rules/{id}/toggle` — body `{}` or
+  `{ "enabled": true|false }`; `400 invalid_auto_buy_rule` when enabling an
+  exhausted/expired rule, `404 auto_buy_rule_not_found`.
+- `DELETE /api/me/auto-buy-rules/{id}` — remove and return its final view
+  with `removed: true`; `404 auto_buy_rule_not_found`.
 
 ## Portfolio history
 
@@ -2060,6 +2139,9 @@ Public paginated SKU catalog + live market summary. Query parameters:
       "discount_vs_reference_bps": null,
       "demand": { "score_bps": 10000, "label": "steady" },
       "preview_float_micro": null,
+      "preview_float_percentile_bps": null,
+      "preview_float_tier": null,
+      "preview_float_badges": [],
       "preview_wear": null,
       "preview_edition": null,
       "preview_stickers": [],
@@ -2088,7 +2170,13 @@ enrichment is resolved from one per-request cheapest-ask pass.
 Card enrichment fields: `preview_float_micro`, `preview_wear`,
 `preview_edition` and `preview_stickers[]` come from the cheapest open ask's
 escrowed instance (falling back to SKU wear/edition when no instance is
-attached); `delivery_lock_ms` is the effective purchase lock applied to fills
+attached); `preview_float_percentile_bps` is the half-up normalized position
+within the SKU variant `[min_float_micro, max_float_micro]` range
+(`0..=10_000`), `preview_float_tier` is the best rare-float tier key and
+`preview_float_badges[]` carries the deterministic achievement badge ids
+(`min_float`, `top_0_01_pct`, `top_0_1_pct`, `top_1_pct`, `top_5_pct`,
+`top_10_pct`); all three are `null`/`[]` when no instance float is attached.
+`delivery_lock_ms` is the effective purchase lock applied to fills
 (`purchase_lock_ms × trade-lock multiplier`); `promo_purchase` is always
 `false` on Market cards (capped-buyback promo marker belongs to Vault
 purchases).
@@ -2912,12 +3000,17 @@ HallStats, "viewer": HallViewer | null, "revision", "world_time_ms" }`.
   better), then rarity tier descending, display value descending and instance
   id ascending. Each entry exposes instance/SKU/base names, image, category,
   rarity metadata, collection, wear/edition, `float_micro`, range bounds,
-  `float_percentile_bps`, pattern label/tier, bounded applied sticker previews
+  `float_percentile_bps`, `float_tier` (best tier key: `min_float` at exact
+  variant minimum / percentile `0`, else `top_0_01_pct` ≤ 1 bp,
+  `top_0_1_pct` ≤ 10, `top_1_pct` ≤ 100, `top_5_pct` ≤ 500,
+  `top_10_pct` ≤ 1 000, otherwise `null`), pattern label/tier, bounded
+  applied sticker previews
   (`slot`, `sticker_sku`, `name`, `image`, `value_cents`), `display_value_cents`
   (`instance_value_cents`), owner descriptor and deterministic `badges`:
-  `min_float` at percentile `0` plus the best threshold badge
-  (`top_0_1_pct` ≤ 10 bps, `top_1_pct` ≤ 100, `top_5_pct` ≤ 500,
-  `top_10_pct` ≤ 1_000).
+  `min_float` at exact variant minimum plus the best threshold badge
+  (`top_0_01_pct` ≤ 1 bp, `top_0_1_pct` ≤ 10 bps, `top_1_pct` ≤ 100,
+  `top_5_pct` ≤ 500, `top_10_pct` ≤ 1 000). Thresholds and rounding come from
+  the shared engine float helper used by all read DTOs.
 - **`top_crafts`** — concrete public instances with at least one applied
   sticker ranked by engine `sticker_uplift_cents` descending, sticker reference
   value sum descending, sticker count descending, display value descending and
@@ -2982,6 +3075,20 @@ include viewer-scoped fields.
   applied `PriceBook` supply tier when mapped (tier 0 finite 1 unit through tier
   5 deeper stock; tier 0 is never restocked by campaigns/events; unmapped SKUs
   keep the seed-range fallback). Curated worlds keep eager stock unchanged.
+  Generated unique floats (seeded stock, virtual offers, container opens,
+  seeded venue/partner/quiet/market-maker books, campaigns/booms and
+  rewards/trade-desk items) use the shared engine deterministic generator:
+  94.5% uniform within the resolved SKU/variant range and wear band plus an
+  authored 5.5% low-float tail (4.5% top 1%, 0.8% top 0.1%, 0.15% top 0.01%,
+  0.05% top 0.001%, with uniform overlap yielding ~6.45% top 1%, ~1.55% top
+  0.1%, ~0.34% top 0.01% and ~0.08% top 0.001% aggregate). Container openings
+  draw over the target row's full variant range without a wear-band clamp and
+  derive wear/variant SKU from the float as before. Vanilla/no-float SKUs keep
+  their legacy untailed fallback (`uniform`/fixed per-path bounds).
+  Generated `(sku, float_micro,
+  pattern_seed)` pairs dedupe within pools/active offers via deterministic
+  rerolls and a bounded salt phase; trade-up outputs keep the normalized
+  average float mapping unchanged.
 - **Difficulty pricing:** anonymous reads and unknown actors use Standard
   difficulty anchors; an authenticated viewer's profile difficulty selects
   `vault_base_markup_bps`, `vault_base_buyback_margin_bps`,
@@ -3143,6 +3250,9 @@ validated against the catalog — empty, blank-token or unknown categories retur
     "promo": null,
     "discount_vs_reference_bps": -1212,
     "preview_float_micro": null,
+    "preview_float_percentile_bps": null,
+    "preview_float_tier": null,
+    "preview_float_badges": [],
     "preview_wear": null,
     "preview_edition": null,
     "preview_stickers": [],
@@ -3164,7 +3274,10 @@ sort/filter modes use compact per-SKU pricing keys and still build full
 summaries only for the page. Card enrichment: `preview_float_micro`,
 `preview_wear`, `preview_edition` and `preview_stickers[]` come from a
 deterministic available house retail instance (lowest instance id not
-locked/escrowed) with SKU wear/edition fallback; `delivery_lock_ms` is the
+locked/escrowed) with SKU wear/edition fallback; `preview_float_percentile_bps`,
+`preview_float_tier` and `preview_float_badges[]` project the shared engine
+float rarity metadata for that preview float against the SKU variant range
+(`null`/`[]` without a preview float); `delivery_lock_ms` is the
 checkout purchase lock; `promo_purchase` is `true` when the current price comes
 from an active promo (so a purchase carries the R14 capped-buyback marker).
 
@@ -3179,9 +3292,10 @@ authenticated) before catalog filters/quoting work. Errors are never 304.
 Public SKU detail with summary fields flattened at top level, `description`,
 sibling `variants` (`sku`, `name`, `wear`, `edition`, `image`, `sale_cents`,
 `buyback_cents`, `stock_units`, `intake_state`), available house Retail Book
-`instances` (`id`, `float_micro`, `wear`, `edition`, `pattern_seed`,
-`pattern_label`, `pattern_tier`, `stickers`, `provenance`, `sale_cents`,
-`buyback_cents`, `promo_id`), full `quote` (`VaultSkuQuote` fields: caps,
+`instances` (`id`, `float_micro`, `min_float_micro`, `max_float_micro`,
+`float_percentile_bps`, `float_tier`, `float_badges`, `wear`, `edition`,
+`pattern_seed`, `pattern_label`, `pattern_tier`, `stickers`, `provenance`,
+`sale_cents`, `buyback_cents`, `promo_id`), full `quote` (`VaultSkuQuote` fields: caps,
 target, stock health, days of supply, demand, intake/category states, promo,
 `tier_multiplier_bps`, `reserve_multiplier_bps`, margins, `sale_cents`,
 `buyback_cents`, `normal_buyback_cents`, `buyback_suspended`), `quota` (viewer
@@ -3520,6 +3634,11 @@ excluded when set).
     "collection_name": null,
     "qty": 3,
     "float_micro": null,
+    "min_float_micro": null,
+    "max_float_micro": null,
+    "float_percentile_bps": null,
+    "float_tier": null,
+    "float_badges": [],
     "wear": null,
     "wear_name": null,
     "edition": null,
@@ -3575,7 +3694,9 @@ excluded when set).
 
 Stack entries calculate average unit cost, total/unit FVM value and P&L;
 unique instance entries include float/wear/pattern/stickers/provenance and
-certificate fields. `stickers` keeps the raw `AppliedSticker[]` contract
+certificate fields, plus variant range bounds and deterministic
+`float_percentile_bps`/`float_tier`/`float_badges` metadata computed by the
+shared engine float helper (stack entries carry `null`/`[]`). `stickers` keeps the raw `AppliedSticker[]` contract
 (`slot`, `sticker_sku`, `applied_at_ms`, `cost_basis_cents`) and
 `sticker_previews` adds display previews
 `[{ "slot": 0, "sticker_sku": "sticker-34_stack", "name": "Sticker | Banana", "image": "sticker-34.webp" }]`
@@ -3716,9 +3837,10 @@ emits `SupplyChange`/`AttentionSignal` (`big_pull`), records `unboxed`
 provenance (BIG PULL flag) for eligible instances and returns `revision`,
 `world_time_ms`, `sku`, `opened_qty`, `consumed_containers`, `consumed_keys`,
 `key_sku`, `results` (`sku`, `base_id`, `rarity`, `group`,
-`is_rare_special`, `instance_id`, `stack_id`, `float_micro`, `wear`,
-`edition`, `pattern_seed`, `pattern_label`, `stat_trak`,
-`estimated_value_cents`, `cost_basis_cents`, `big_pull`),
+`is_rare_special`, `instance_id`, `stack_id`, `float_micro`,
+`min_float_micro`, `max_float_micro`, `float_percentile_bps`, `float_tier`,
+`float_badges`, `wear`, `edition`, `pattern_seed`, `pattern_label`,
+`stat_trak`, `estimated_value_cents`, `cost_basis_cents`, `big_pull`),
 `total_estimated_value_cents`, `best_value_cents`, `big_pulls`,
 `lock_until_ms`, `message`.
 

@@ -6,6 +6,7 @@ use domain::enums::{ContactId, LockKind};
 use domain::rng::StreamRng;
 
 use crate::error::WorldError;
+use crate::vault::floats::draw_unique_float_attributes;
 use crate::venues::{bot_actor, contact_actor};
 
 use super::data::{
@@ -181,6 +182,7 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
         let offset =
             usize::try_from(rng.below(u64::try_from(u_len).unwrap_or(1).max(1))).unwrap_or(0);
         let mut seen_unique = BTreeSet::new();
+        let mut seen_attrs: BTreeSet<(String, i64, u32)> = BTreeSet::new();
         let mut instance_ids: Vec<String> = Vec::with_capacity(unique_count);
         for index in 0..unique_count {
             let raw = index.saturating_mul(u_len) / unique_count.max(1);
@@ -196,12 +198,14 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
             let Some(meta) = world.catalog.sku(&sku).cloned() else {
                 continue;
             };
-            let min = min_float.unwrap_or(0).clamp(0, 1_000_000);
-            let max = max_float.unwrap_or(1_000_000).clamp(min, 1_000_000);
-            let float_micro = rng
-                .range_i64(min, max.saturating_add(1))
-                .clamp(0, 1_000_000);
-            let pattern_seed = rng.next_u32();
+            let (float_micro, pattern_seed) = draw_unique_float_attributes(
+                &mut rng,
+                min_float,
+                max_float,
+                wear.as_deref(),
+                |float, seed| seen_attrs.contains(&(sku.clone(), float, seed)),
+            );
+            seen_attrs.insert((sku.clone(), float_micro, pattern_seed));
             let locked = index >= unique_count.saturating_sub(lock_count);
             let unlock_at_ms =
                 if locked {

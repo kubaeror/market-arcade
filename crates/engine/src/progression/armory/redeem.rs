@@ -1,5 +1,7 @@
 //! Armory offer redemption and reward minting (profiles and non-profile actors).
 
+use std::collections::BTreeSet;
+
 use domain::enums::LockKind;
 use domain::rng::StreamRng;
 
@@ -10,6 +12,7 @@ use super::offers::{ArmoryOffer, armory_offer_by_id};
 use super::views::ArmoryRedeemResult;
 use crate::error::WorldError;
 use crate::mib::MibSignal;
+use crate::vault::floats::draw_unique_float_attributes;
 use crate::world::World;
 
 fn fnv1a(bytes: &[u8]) -> u64 {
@@ -59,14 +62,25 @@ fn mint_offer_reward(
             .ok_or_else(|| WorldError::InvalidSku(offer.sku.clone()))?;
         let salt = fnv1a(format!("{actor_id}|{}|{redemption_serial}", offer.id).as_bytes());
         let mut rng = StreamRng::derive(world.seed, "armory_redeem", salt);
-        let min_float = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
-        let max_float = meta
-            .max_float_micro
-            .unwrap_or(1_000_000)
-            .clamp(min_float, 1_000_000);
-        let float_micro = rng
-            .range_i64(min_float, max_float.saturating_add(1))
-            .clamp(0, 1_000_000);
+        let mut seen_attrs: BTreeSet<(i64, u32)> = world
+            .inventory
+            .instances
+            .values()
+            .filter(|instance| instance.sku == offer.sku)
+            .filter_map(|instance| {
+                instance
+                    .pattern_seed
+                    .map(|seed| (instance.float_micro, seed))
+            })
+            .collect();
+        let (float_micro, pattern_seed) = draw_unique_float_attributes(
+            &mut rng,
+            meta.min_float_micro,
+            meta.max_float_micro,
+            meta.wear.as_deref(),
+            |float, seed| seen_attrs.contains(&(float, seed)),
+        );
+        seen_attrs.insert((float_micro, pattern_seed));
         let instance_id = world.mint_instance(
             actor_id,
             &offer.sku,
@@ -78,6 +92,12 @@ fn mint_offer_reward(
             Some(unlock_at_ms),
             Some(LockKind::Armory),
         )?;
+        let (tier, label) = crate::vault::pricing::pattern_for(world, &offer.sku, pattern_seed);
+        if let Some(instance) = world.inventory.instances.get_mut(&instance_id) {
+            instance.pattern_seed = Some(pattern_seed);
+            instance.pattern_tier = tier;
+            instance.pattern_label = label;
+        }
         let basis = world
             .inventory
             .instances

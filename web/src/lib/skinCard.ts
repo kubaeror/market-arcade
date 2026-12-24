@@ -27,6 +27,9 @@ export interface SkinCardData {
   wear_name?: string | null
   edition: string | null
   float_micro: number | null
+  float_percentile_bps?: number | null
+  float_tier?: string | null
+  float_badges?: string[]
   pattern_tier?: string | null
   pattern_label?: string | null
   pattern_seed?: number | null
@@ -75,6 +78,9 @@ export function cardFromMarketItem(item: MarketItemSummary): SkinCardData {
     wear_name: item.wear_name,
     edition: item.preview_edition ?? item.edition,
     float_micro: item.preview_float_micro ?? null,
+    float_percentile_bps: item.preview_float_percentile_bps ?? null,
+    float_tier: item.preview_float_tier ?? null,
+    float_badges: item.preview_float_badges ?? [],
     pattern_tier: null,
     pattern_label: null,
     pattern_seed: null,
@@ -111,6 +117,9 @@ export function cardFromVaultItem(item: VaultItemSummary): SkinCardData {
     wear_name: item.wear_name,
     edition: item.preview_edition ?? item.edition,
     float_micro: item.preview_float_micro ?? null,
+    float_percentile_bps: item.preview_float_percentile_bps ?? null,
+    float_tier: item.preview_float_tier ?? null,
+    float_badges: item.preview_float_badges ?? [],
     pattern_tier: null,
     pattern_label: null,
     pattern_seed: null,
@@ -157,6 +166,9 @@ export function cardFromInventoryEntry(
     wear_name: item.wear_name,
     edition: item.edition,
     float_micro: item.float_micro,
+    float_percentile_bps: item.float_percentile_bps ?? null,
+    float_tier: item.float_tier ?? null,
+    float_badges: item.float_badges ?? [],
     pattern_tier: item.pattern_tier,
     pattern_label: item.pattern_label,
     pattern_seed: null,
