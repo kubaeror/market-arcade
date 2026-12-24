@@ -7,10 +7,11 @@ import { lotsApi } from '../../api/endpoints'
 import type { LotView } from '../../api/types'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useMyLots } from '../../hooks/venueQueries'
+import { lotTitle, shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
 import { formatCountdown, formatUsd, formatWorldTime } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
-import { lotKindLabel, lotStatusLabel, lotStatusTone } from '../../lib/lots'
+import { lotBidStatusLabel, lotKindLabel, lotStatusLabel, lotStatusTone } from '../../lib/lots'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { SkeletonRows } from '../ui/Skeleton'
@@ -133,8 +134,10 @@ export function MyLotsPanel({
                 {bids.map((bid) => (
                   <TR key={bid.bid_id}>
                     <TD className="max-w-[220px]">
-                      <p className="truncate text-xs font-semibold text-text">{bid.title || bid.lot_id}</p>
-                      <p className="num text-[10px] text-text3">{bid.lot_id}</p>
+                      <p className="truncate text-xs font-semibold text-text">{bid.title || `Lot ${shortRef(bid.lot_id)}`}</p>
+                      <p className="num text-[10px] text-text3" title={bid.lot_id}>
+                        {shortRef(bid.lot_id)}
+                      </p>
                     </TD>
                     <TD className="text-[11px] text-text3">{lotKindLabel(bid.kind)}</TD>
                     <TD className="num text-right text-text">{formatUsd(bid.amount_cents)}</TD>
@@ -150,7 +153,7 @@ export function MyLotsPanel({
                                 : 'outline'
                         }
                       >
-                        {bid.status}
+                        {lotBidStatusLabel(bid.status)}
                       </Badge>
                     </TD>
                     <TD>
@@ -193,13 +196,13 @@ export function MyLotsPanel({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="truncate font-display text-xs font-semibold text-text">
-                        {lot.title || lot.id}
+                        {lotTitle(lot)}
                       </p>
                       <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
                       <Badge tone="outline">{lotKindLabel(lot.kind)}</Badge>
                     </div>
                     <p className="mt-0.5 text-[10px] text-text3">
-                      {lot.id} · {lot.bid_count} bid{lot.bid_count === 1 ? '' : 's'} · {lot.watcher_count} watching
+                      <span title={lot.id}>{shortRef(lot.id)}</span> · {lot.bid_count} bid{lot.bid_count === 1 ? '' : 's'} · {lot.watcher_count} watching
                     </p>
                   </div>
                   <p className="num shrink-0 text-sm font-semibold text-text">{lotPrice(lot)}</p>
@@ -252,13 +255,13 @@ function MyLotCard({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <p className="truncate font-display text-xs font-semibold text-text">{lot.title || lot.id}</p>
+            <p className="truncate font-display text-xs font-semibold text-text">{lotTitle(lot)}</p>
             <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
             <Badge tone="outline">{lotKindLabel(lot.kind)}</Badge>
           </div>
           <p className="mt-0.5 text-[10px] text-text3">
-            {lot.id} · {lot.item_count} positions · {lot.unit_count} units · {lot.bid_count} bid
-            {lot.bid_count === 1 ? '' : 's'}
+            <span title={lot.id}>{shortRef(lot.id)}</span> · {lot.item_count} positions ·{' '}
+            {lot.unit_count} units · {lot.bid_count} bid{lot.bid_count === 1 ? '' : 's'}
           </p>
         </div>
         <div className="shrink-0 text-right">

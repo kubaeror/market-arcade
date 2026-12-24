@@ -9,8 +9,9 @@ import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useLotDetail } from '../../hooks/venueQueries'
+import { lotTitle } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
-import { centsToInput, formatQty, formatUsd, parseUsdToCents } from '../../lib/format'
+import { centsToInput, formatQty, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { lotKindLabel, minNextBidCents } from '../../lib/lots'
 import { Button } from '../ui/Button'
@@ -90,7 +91,7 @@ export function LotDetailModal({
       setConfirm(null)
       setActionError(null)
       toast.success(
-        `${updated.title || updated.id} bought for ${formatUsd(updated.settlement?.hammer_cents ?? updated.current_price_cents)}. Items delivered with a 30-minute lock.`,
+        `${lotTitle(updated)} bought for ${formatUsd(updated.settlement?.hammer_cents ?? updated.current_price_cents)}. Items delivered with a 30-minute lock.`,
         'Lot purchased',
       )
     },
@@ -153,7 +154,7 @@ export function LotDetailModal({
             onClose()
           }
         }}
-        title={lot ? lot.title || `${lotKindLabel(lot.kind)} ${lot.id}` : 'Lot details'}
+        title={lot ? lotTitle(lot) : 'Lot details'}
         description={lot ? `${lot.id} · ${lotKindLabel(lot.kind)}` : undefined}
         size="xl"
         footer={
@@ -309,7 +310,7 @@ export function LotDetailModal({
       >
         {lot && (
           <div className="space-y-1.5 text-xs text-text2">
-            <p className="num text-[11px] text-text3">{lot.id}</p>
+            <p className="num text-[11px] text-text3" title={lot.id}>{lot.id}</p>
             {confirm === 'bid' && (
               <>
                 <Row label="Your bid" value={formatUsd(bidCents ?? 0)} />
@@ -354,7 +355,7 @@ export function LotDetailModal({
             )}
             {confirm === 'cancel' && (
               <p>
-                {lot.item_count} position(s), {formatQty(lot.unit_count)} units return to your inventory. Listing
+                {pluralize(lot.item_count, 'position')}, {formatQty(lot.unit_count)} units return to your inventory. Listing
                 fee {formatUsd(lot.listing_fee_cents)} is kept by the house.
               </p>
             )}

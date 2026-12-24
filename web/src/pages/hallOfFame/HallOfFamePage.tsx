@@ -24,6 +24,7 @@ import {
   ownerRoleLabel,
   type HallTab,
 } from '../../lib/hallOfFame'
+import { editionLabel, patternTierLabel } from '../../lib/enumLabels'
 import { formatFloatMicro, formatPercentBps, formatQty, formatUsd, humanizeKey } from '../../lib/format'
 import { Avatar } from '../../components/ui/Avatar'
 import { Badge, RarityPill, type BadgeTone } from '../../components/ui/Badge'
@@ -145,7 +146,7 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
             <Badge tone="neutral">{entry.category_name}</Badge>
             {entry.wear_name && <Badge tone="outline">{entry.wear_name}</Badge>}
             {entry.edition && entry.edition !== 'normal' && (
-              <Badge tone="info">{humanizeKey(entry.edition)}</Badge>
+              <Badge tone="info">{editionLabel(entry.edition)}</Badge>
             )}
             {entry.sticker_count > 0 && (
               <Badge tone="lavender-dim">
@@ -156,9 +157,9 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
           {(entry.pattern_label || entry.pattern_tier) && (
             <p className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-text2">
               <Sparkles className="size-3 text-lavender-dim" aria-hidden />
-              {entry.pattern_label ?? humanizeKey(entry.pattern_tier ?? '')}
+              {entry.pattern_label ?? patternTierLabel(entry.pattern_tier ?? '') ?? '—'}
               {entry.pattern_label && entry.pattern_tier && (
-                <span className="text-text3">· {humanizeKey(entry.pattern_tier)}</span>
+                <span className="text-text3">· {patternTierLabel(entry.pattern_tier)}</span>
               )}
             </p>
           )}
@@ -206,7 +207,7 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
             to={itemPath}
             className="inline-flex items-center gap-1 text-[11px] font-semibold text-lavender-dim transition-colors hover:text-lavender focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
           >
-            Inspect {entry.sku} on Market <ArrowUpRight className="size-3" aria-hidden />
+            Inspect on Market <ArrowUpRight className="size-3" aria-hidden />
           </Link>
         </div>
       </div>
@@ -287,7 +288,7 @@ function CraftCard({ entry }: { entry: HallCraftEntry }) {
           <p className="flex items-center gap-1 text-[11px] text-text2">
             <Sparkles className="size-3 text-lavender-dim" aria-hidden />
             {entry.pattern_label}
-            {entry.pattern_tier && <span className="text-text3">· {humanizeKey(entry.pattern_tier)}</span>}
+            {entry.pattern_tier && <span className="text-text3">· {patternTierLabel(entry.pattern_tier)}</span>}
           </p>
         )}
         <StickerStrip stickers={entry.stickers} />

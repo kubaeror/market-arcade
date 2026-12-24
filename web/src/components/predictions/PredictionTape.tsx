@@ -2,6 +2,8 @@ import { Link } from 'react-router-dom'
 import { Radio } from 'lucide-react'
 
 import type { PredictionTapeEntry } from '../../api/types'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
+import { shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
 import { formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
 import { formatPredictionCents, formatSharesMicro } from '../../lib/predictions'
@@ -38,10 +40,13 @@ function tapeDescription(entry: PredictionTapeEntry): string {
 export function PredictionTapeList({
   entries,
   compact = false,
+  marketQuestions,
 }: {
   entries: PredictionTapeEntry[]
   compact?: boolean
+  marketQuestions?: ReadonlyMap<string, string>
 }) {
+  const directory = useActorDirectory()
   if (entries.length === 0) {
     return (
       <p className="rounded-card border border-dashed border-line px-3 py-6 text-center text-xs text-text3">
@@ -61,8 +66,9 @@ export function PredictionTapeList({
             <Link
               to={`/predictions/${encodeURIComponent(entry.market_id)}`}
               className="truncate font-medium text-text hover:text-lavender-dim"
+              title={entry.market_id}
             >
-              {entry.market_id}
+              {marketQuestions?.get(entry.market_id) ?? `Prediction market ${shortRef(entry.market_id)}`}
             </Link>
             <span className="num shrink-0 text-[10px] text-text3">
               {formatWorldTime(entry.at_ms)}
@@ -71,7 +77,8 @@ export function PredictionTapeList({
           <p className={cn('mt-0.5', tapeTone(entry))}>{tapeDescription(entry)}</p>
           <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] text-text3">
             <span className="num truncate">
-              {entry.actor_id} · {humanizeKey(entry.kind)}
+              <span title={entry.actor_id}>{directory.label(entry.actor_id, 'Trader')}</span> ·{' '}
+              {humanizeKey(entry.kind)}
             </span>
             <span className="num flex items-center gap-1.5">
               {entry.amount_cents > 0 && <span>{formatUsd(entry.amount_cents)}</span>}
@@ -85,7 +92,13 @@ export function PredictionTapeList({
   )
 }
 
-export function PredictionTapePanel({ entries }: { entries: PredictionTapeEntry[] }) {
+export function PredictionTapePanel({
+  entries,
+  marketQuestions,
+}: {
+  entries: PredictionTapeEntry[]
+  marketQuestions?: ReadonlyMap<string, string>
+}) {
   return (
     <section className="panel-surface overflow-hidden">
       <header className="flex items-center gap-2 border-b border-line px-4 py-3">
@@ -100,7 +113,7 @@ export function PredictionTapePanel({ entries }: { entries: PredictionTapeEntry[
         </div>
       </header>
       <div className="max-h-[560px] overflow-y-auto p-3">
-        <PredictionTapeList entries={entries} compact />
+        <PredictionTapeList entries={entries} compact marketQuestions={marketQuestions} />
       </div>
     </section>
   )

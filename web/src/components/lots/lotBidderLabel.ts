@@ -1,14 +1,13 @@
-import { humanizeKey } from '../../lib/format'
+import { actorDisplayName, type ActorLabelOptions } from '../../lib/actorLabels'
 
-export function bidderLabel(bidderId: string, profileId: string): string {
-  if (bidderId === profileId) {
-    return 'You'
-  }
-  if (bidderId.startsWith('profile_')) {
-    return `Profile ${bidderId.slice(8)}`
-  }
-  if (bidderId.startsWith('bot_')) {
-    return humanizeKey(bidderId.slice(4))
-  }
-  return humanizeKey(bidderId)
+export function bidderLabel(
+  bidderId: string,
+  profileId: string,
+  options: Omit<ActorLabelOptions, 'meId'> = {},
+): string {
+  return actorDisplayName(bidderId, {
+    ...options,
+    meId: profileId,
+    fallback: 'Trader',
+  })
 }

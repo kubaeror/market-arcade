@@ -3,12 +3,14 @@ import { Eye } from 'lucide-react'
 
 import type { WhaleAlert } from '../../api/types'
 import { Panel } from '../ui/Card'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { formatPercentBps, formatUsd, formatWorldTime } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 
 export function NewsWhaleWatchPanel({ alerts }: { alerts: WhaleAlert[] }) {
   const lookup = useSkuLookup(alerts.map((alert) => alert.sku))
+  const directory = useActorDirectory()
   if (alerts.length === 0) {
     return null
   }
@@ -38,7 +40,8 @@ export function NewsWhaleWatchPanel({ alerts }: { alerts: WhaleAlert[] }) {
             </div>
             <p className="mt-1 text-[11px] text-text2">{alert.note}</p>
             <p className="num mt-1 text-[10px] text-text3">
-              {alert.actor_id} · net buy {alert.net_buy_units} units ·{' '}
+              <span title={alert.actor_id}>{directory.label(alert.actor_id, 'Trader')}</span> · net buy{' '}
+              {alert.net_buy_units} units ·{' '}
               {formatPercentBps(alert.float_share_bps, { signed: false, decimals: 1 })} of estimated float
             </p>
           </li>

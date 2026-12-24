@@ -13,9 +13,12 @@ import {
 } from 'lucide-react'
 
 import { itemSystemsApi, marketApi } from '../../api/endpoints'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
 import { queryKeys } from '../../api/queryKeys'
 import type { PedigreeEntry, TapeEntry } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { shortRef } from '../../lib/actorLabels'
+import { venueLabel } from '../../lib/enumLabels'
 import { formatRateBps, formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
 import { certificateTierLabel } from '../../lib/vault'
 import { Badge } from '../ui/Badge'
@@ -80,7 +83,7 @@ export function RecentTradesList({
             }
             className="px-1.5 py-0 text-[9px]"
           >
-            {humanizeKey(trade.venue)}
+            {venueLabel(trade.venue)}
           </Badge>
           <span className="num text-text2">
             {trade.qty} × {formatUsd(trade.unit_price_cents)}
@@ -117,6 +120,7 @@ export function PedigreePanel({
     staleTime: 5_000,
   })
   const view = pedigreeQuery.data
+  const directory = useActorDirectory()
 
   if (pedigreeQuery.isLoading && !view) {
     return (
@@ -210,7 +214,9 @@ export function PedigreePanel({
                     {certificateTierLabel(view.certificate.tier)}
                   </p>
                   {view.featured && <Badge tone="lavender">Featured</Badge>}
-                  <Badge tone="profit">Seal {view.certificate.id}</Badge>
+                  <Badge tone="profit" title={view.certificate.id}>
+                    Seal {shortRef(view.certificate.id)}
+                  </Badge>
                 </div>
                 <p className="mt-1 text-[11px] text-text2">
                   Curator score{' '}
@@ -270,7 +276,7 @@ export function PedigreePanel({
                         {entry.big_pull && <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">BIG PULL</Badge>}
                         {entry.venue && (
                           <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
-                            {humanizeKey(entry.venue)}
+                            {venueLabel(entry.venue)}
                           </Badge>
                         )}
                         {entry.price_cents != null && (
@@ -285,9 +291,17 @@ export function PedigreePanel({
                       <p className="mt-1 text-[11px] leading-snug text-text2">{entry.note}</p>
                       {(entry.buyer_id || entry.seller_id) && (
                         <p className="num mt-0.5 text-[10px] text-text3">
-                          {entry.seller_id ? `Seller ${entry.seller_id}` : ''}
+                          {entry.seller_id ? (
+                            <span title={entry.seller_id}>
+                              Seller {directory.label(entry.seller_id, 'Trader')}
+                            </span>
+                          ) : null}
                           {entry.seller_id && entry.buyer_id ? ' → ' : ''}
-                          {entry.buyer_id ? `Buyer ${entry.buyer_id}` : ''}
+                          {entry.buyer_id ? (
+                            <span title={entry.buyer_id}>
+                              Buyer {directory.label(entry.buyer_id, 'Trader')}
+                            </span>
+                          ) : null}
                         </p>
                       )}
                     </div>

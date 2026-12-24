@@ -2,8 +2,10 @@ import { Clock3, Eye, EyeOff, Gavel } from 'lucide-react'
 
 import type { LotView, MarketItemSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
+import { lotTitle, shortRef } from '../../lib/actorLabels'
 import { formatQty, formatUsd } from '../../lib/format'
-import { auctionTimeState, lotSellerLabel, minNextBidCents } from '../../lib/lots'
+import { auctionTimeState, lotSellerLabel, lotStatusLabel, minNextBidCents } from '../../lib/lots'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
@@ -29,6 +31,7 @@ export function AuctionCard({
   onOpenLot: (lotId: string) => void
 }) {
   const timeState = auctionTimeState(lot.end_at_ms, worldTimeMs)
+  const directory = useActorDirectory(profileId)
   const currentBid =
     lot.highest_bid_cents ?? (lot.bid_count > 0 ? lot.current_price_cents : lot.start_price_cents)
   const leading = lot.highest_bidder_id === profileId
@@ -38,10 +41,13 @@ export function AuctionCard({
     <header className="flex items-start justify-between gap-2">
       <div className="min-w-0">
         <h3 className="line-clamp-2 font-display text-sm leading-snug font-semibold text-text">
-          {lot.title || `Auction ${lot.id}`}
+          {lotTitle(lot)}
         </h3>
         <p className="mt-0.5 text-[10px] text-text3">
-          {lot.id} · Seller {lotSellerLabel(lot, profileId)}
+          <span className="num" title={lot.id}>
+            {shortRef(lot.id)}
+          </span>{' '}
+          · Seller {lotSellerLabel(lot, profileId, { names: directory.names })}
         </p>
       </div>
       <div className="flex shrink-0 items-center gap-1">
@@ -94,7 +100,8 @@ export function AuctionCard({
       </div>
       <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
         <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
-          <Clock3 className="size-2.5" aria-hidden /> Ends in
+          <Clock3 className="size-2.5" aria-hidden />{' '}
+          {lot.status === 'live' && !timeState.ended ? 'Ends in' : 'Status'}
         </p>
         <p
           className={cn(
@@ -102,7 +109,7 @@ export function AuctionCard({
             timeState.endingSoon ? 'text-warn' : 'text-text',
           )}
         >
-          {timeState.label}
+          {lot.status === 'live' && !timeState.ended ? timeState.label : lotStatusLabel(lot.status)}
         </p>
         <p className="text-[10px] text-text3">
           {lot.bid_count} bid{lot.bid_count === 1 ? '' : 's'} · {lot.watcher_count} watching

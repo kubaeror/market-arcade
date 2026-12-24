@@ -1,6 +1,8 @@
 import { Clock3, Flame, Layers, ShoppingBag } from 'lucide-react'
 
 import type { LotView, MarketItemSummary } from '../../api/types'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
+import { lotTitle, shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
 import { formatDiscountBps, formatDuration, formatPercentBps, formatQty, formatUsd } from '../../lib/format'
 import { lotDiscountBps, lotFvmTotalCents, lotStatusLabel, lotStatusTone, lotSellerLabel } from '../../lib/lots'
@@ -25,6 +27,7 @@ export function BundleLotCard({
   onOpen: () => void
   onBuy: () => void
 }) {
+  const directory = useActorDirectory(profileId)
   const price = lot.price_cents ?? lot.current_price_cents
   const fvmTotal = lotFvmTotalCents(lot.items)
   const discountBps = lotDiscountBps(price, fvmTotal)
@@ -44,13 +47,16 @@ export function BundleLotCard({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <h3 className="truncate font-display text-sm font-semibold text-text">
-              {lot.title || `Bundle lot ${lot.id}`}
+              {lotTitle(lot)}
             </h3>
             <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
             {own && <Badge tone="lavender">Your lot</Badge>}
           </div>
           <p className="mt-0.5 text-[10px] text-text3">
-            {lot.id} · Seller {lotSellerLabel(lot, profileId)} · listed {formatDuration(ageMs)} ago
+            <span className="num" title={lot.id}>
+              {shortRef(lot.id)}
+            </span>{' '}
+            · Seller {lotSellerLabel(lot, profileId, { names: directory.names })} · listed {formatDuration(ageMs)} ago
           </p>
         </div>
         <div className="shrink-0 text-right">
@@ -92,7 +98,7 @@ export function BundleLotCard({
           <Clock3 className="size-3.5" aria-hidden />
           {lot.status === 'live' ? (
             <>
-              Expires in <Countdown targetMs={lot.end_at_ms} nowMs={nowMs} className="text-text2" />
+              Ends in <Countdown targetMs={lot.end_at_ms} nowMs={nowMs} className="text-text2" />
             </>
           ) : (
             lotStatusLabel(lot.status)

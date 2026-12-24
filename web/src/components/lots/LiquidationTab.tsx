@@ -3,9 +3,11 @@ import { Link } from 'react-router-dom'
 import { Building2, Clock3, Gavel, History, Lock, RefreshCw, ShieldAlert } from 'lucide-react'
 
 import type { LotView } from '../../api/types'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useLots } from '../../hooks/venueQueries'
+import { lotTitle, shortRef } from '../../lib/actorLabels'
 import { formatCountdown, formatQty, formatUsd } from '../../lib/format'
 import { auctionTimeState, lotStatusLabel, lotStatusTone, lotSellerLabel, lotSourceFirmLabel } from '../../lib/lots'
 import { Badge } from '../ui/Badge'
@@ -25,6 +27,7 @@ export function LiquidationTab({
   onOpenLot: (lotId: string) => void
 }) {
   const worldTimeMs = useWorldNow()
+  const directory = useActorDirectory(profileId)
   const [view, setView] = useState<'live' | 'history'>('live')
   const lotsQuery = useLots({ kind: 'liquidation' })
   const lots = useMemo(() => lotsQuery.data?.items ?? [], [lotsQuery.data?.items])
@@ -125,19 +128,22 @@ export function LiquidationTab({
         <div className="panel-surface overflow-hidden">
           <ul className="divide-y divide-line/70">
             {visible.map((lot) => {
-              const firm = lotSourceFirmLabel(lot.source, lotSellerLabel(lot, profileId))
+              const firm = lotSourceFirmLabel(lot.source, lotSellerLabel(lot, profileId, { names: directory.names }))
               return (
                 <li key={lot.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="truncate font-display text-xs font-semibold text-text">
-                        {lot.title || lot.id}
+                        {lotTitle(lot)}
                       </p>
                       <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
                       <Badge tone="outline">{firm}</Badge>
                     </div>
                     <p className="mt-0.5 text-[10px] text-text3">
-                      {lot.id} · {lot.item_count} positions · {formatQty(lot.unit_count)} units ·{' '}
+                      <span className="num" title={lot.id}>
+                        {shortRef(lot.id)}
+                      </span>{' '}
+                      · {lot.item_count} positions · {formatQty(lot.unit_count)} units ·{' '}
                       {lot.bid_count} bid{lot.bid_count === 1 ? '' : 's'}
                       {lot.settlement
                         ? ` · Hammer ${formatUsd(lot.settlement.hammer_cents)}`
@@ -177,7 +183,8 @@ function LiquidationCard({
   nowMs: number
   onOpen: () => void
 }) {
-  const firm = lotSourceFirmLabel(lot.source, lotSellerLabel(lot, profileId))
+  const directory = useActorDirectory(profileId)
+  const firm = lotSourceFirmLabel(lot.source, lotSellerLabel(lot, profileId, { names: directory.names }))
   const timeState = auctionTimeState(lot.end_at_ms, nowMs)
   const current = lot.highest_bid_cents ?? (lot.bid_count > 0 ? lot.current_price_cents : lot.start_price_cents)
   const leading = lot.highest_bidder_id === profileId
@@ -195,10 +202,13 @@ function LiquidationCard({
             {leading && <Badge tone="profit">You lead</Badge>}
           </div>
           <h3 className="mt-1.5 line-clamp-2 font-display text-sm leading-snug font-semibold text-text">
-            {lot.title || `Liquidation ${lot.id}`}
+            {lotTitle(lot)}
           </h3>
           <p className="mt-0.5 text-[10px] text-text3">
-            {lot.id} · {lot.item_count} positions · {formatQty(lot.unit_count)} units
+            <span className="num" title={lot.id}>
+              {shortRef(lot.id)}
+            </span>{' '}
+            · {lot.item_count} positions · {formatQty(lot.unit_count)} units
           </p>
         </div>
         <div className="shrink-0 text-right">
@@ -254,10 +264,11 @@ function LiquidationCard({
       <div className="grid grid-cols-2 gap-2 text-[11px]">
         <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
           <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
-            <Clock3 className="size-2.5" aria-hidden /> Ends in
+            <Clock3 className="size-2.5" aria-hidden />{' '}
+            {lot.status === 'live' && !timeState.ended ? 'Ends in' : 'Status'}
           </p>
           <p className={timeState.endingSoon ? 'num mt-0.5 text-sm font-semibold text-warn' : 'num mt-0.5 text-sm font-semibold text-text'}>
-            {timeState.label}
+            {lot.status === 'live' && !timeState.ended ? timeState.label : lotStatusLabel(lot.status)}
           </p>
           <p className="text-[10px] text-text3">
             {lot.bid_count} bid{lot.bid_count === 1 ? '' : 's'} · {lot.watcher_count} watching
