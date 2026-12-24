@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 
 use domain::games::{GameCaseFamily, GameCaseRarity, PoolType};
 use engine::games::{
-    BattleQuote, BattleResult, GameCaseDetail, GameCaseQuery, GameCaseSort, GameCasesOverview,
-    GameFeedPage, GameHistoryPage, GameResultSellPreview, GameResultSellResult, GameStatsView,
-    GamesPreferences, OpenGameCasesResult, SortOrder, UpgradePreviewResult, UpgradeResult,
-    UpgraderTargetPage,
+    BattleQuote, BattleResult, ClaimGameProgressionResult, GameCaseDetail, GameCaseQuery,
+    GameCaseSort, GameCasesOverview, GameFeedPage, GameHistoryPage, GameLeaderboardBoard,
+    GameLeaderboardPage, GameLeaderboardQuery, GameLeaderboardScope, GameProgressionView,
+    GameResultSellPreview, GameResultSellResult, GameStatsView, GamesPreferences,
+    OpenGameCasesResult, SortOrder, UpgradePreviewResult, UpgradeResult, UpgraderTargetPage,
 };
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +19,8 @@ use crate::error::ApiError;
 pub const GAMES_PAGE_MAX_LIMIT: usize = 50;
 /// Default history page size when `limit` is omitted.
 pub const GAMES_HISTORY_DEFAULT_LIMIT: usize = 20;
+/// Fixed default and maximum leaderboard page size.
+pub const GAMES_LEADERBOARD_MAX_LIMIT: u32 = 20;
 /// Maximum length in characters of a season id query value.
 const GAMES_SEASON_ID_MAX_CHARS: usize = 64;
 /// Maximum length in characters of an event-tag kind component.
@@ -35,6 +38,9 @@ pub struct OpenCaseBody {
 /// Case Battle quote/execute request reuses the engine DTO
 /// (`#[serde(deny_unknown_fields)]`: ordered `case_ids`, `opponents`, `mode`).
 pub use engine::games::BattleRequest;
+/// Progression claim request reuses the engine DTO (`#[serde(deny_unknown_fields)]`:
+/// `season_index` plus internally tagged `pass_tier`/`mission` target).
+pub use engine::games::ClaimGameProgressionRequest;
 /// Bounded preferences patch reuses the canonical engine DTO distinguishing
 /// absent fields from explicit `null`.
 pub use engine::games::GamePreferencesPatch;
@@ -60,6 +66,12 @@ pub type GameStatsResponse = RevisionEnvelope<GameStatsView>;
 pub type GamePreferencesResponse = RevisionEnvelope<GamesPreferences>;
 /// Public live-feed page envelope.
 pub type GameFeedResponse = RevisionEnvelope<GameFeedPage>;
+/// Session progression view envelope.
+pub type GameProgressionResponse = RevisionEnvelope<GameProgressionView>;
+/// Session progression claim response envelope.
+pub type ClaimGameProgressionResponse = RevisionEnvelope<ClaimGameProgressionResult>;
+/// Public derived leaderboard page envelope.
+pub type GameLeaderboardResponse = RevisionEnvelope<GameLeaderboardPage>;
 /// Case-open mutation response envelope.
 pub type OpenCaseResponse = RevisionEnvelope<OpenGameCasesResult>;
 /// Result-action preview response envelope.
@@ -437,6 +449,101 @@ pub fn parse_feed_limit(query: &BTreeMap<String, String>) -> Result<usize, ApiEr
         Some(raw) => parse_bounded_limit(raw, "limit"),
         None => Ok(GAMES_PAGE_MAX_LIMIT),
     }
+}
+
+/// Normalized wire string for a leaderboard scope used in `ETag` inputs.
+#[must_use]
+pub const fn leaderboard_scope_wire(scope: GameLeaderboardScope) -> &'static str {
+    match scope {
+        GameLeaderboardScope::Lifetime => "lifetime",
+        GameLeaderboardScope::Season => "season",
+    }
+}
+
+/// Normalized wire string for a leaderboard board used in `ETag` inputs.
+#[must_use]
+pub const fn leaderboard_board_wire(board: GameLeaderboardBoard) -> &'static str {
+    match board {
+        GameLeaderboardBoard::LargestPull => "largest_pull",
+        GameLeaderboardBoard::UpgraderValue => "upgrader_value",
+        GameLeaderboardBoard::UpgraderMultiplier => "upgrader_multiplier",
+        GameLeaderboardBoard::BattleWins => "battle_wins",
+        GameLeaderboardBoard::UnderdogWins => "underdog_wins",
+        GameLeaderboardBoard::SeasonXp => "season_xp",
+    }
+}
+
+fn parse_leaderboard_scope(raw: &str) -> Result<GameLeaderboardScope, ApiError> {
+    match raw {
+        "lifetime" => Ok(GameLeaderboardScope::Lifetime),
+        "season" => Ok(GameLeaderboardScope::Season),
+        _ => Err(ApiError::bad_request(
+            "invalid_request",
+            format!("invalid `scope` value `{raw}`"),
+        )),
+    }
+}
+
+fn parse_leaderboard_board(raw: &str) -> Result<GameLeaderboardBoard, ApiError> {
+    match raw {
+        "largest_pull" => Ok(GameLeaderboardBoard::LargestPull),
+        "upgrader_value" => Ok(GameLeaderboardBoard::UpgraderValue),
+        "upgrader_multiplier" => Ok(GameLeaderboardBoard::UpgraderMultiplier),
+        "battle_wins" => Ok(GameLeaderboardBoard::BattleWins),
+        "underdog_wins" => Ok(GameLeaderboardBoard::UnderdogWins),
+        "season_xp" => Ok(GameLeaderboardBoard::SeasonXp),
+        _ => Err(ApiError::bad_request(
+            "invalid_request",
+            format!("invalid `board` value `{raw}`"),
+        )),
+    }
+}
+
+/// Parses and validates the strict public leaderboard query whitelist
+/// (`scope` and `board` required, optional `limit` in `1..=20`).
+///
+/// # Errors
+///
+/// Returns `400 invalid_request` for missing/unknown/duplicate keys, invalid
+/// scope/board values or out-of-range limits.
+pub fn parse_leaderboards_query(
+    query: &BTreeMap<String, String>,
+) -> Result<GameLeaderboardQuery, ApiError> {
+    ensure_query_keys(query, &["scope", "board", "limit"])?;
+    let scope_raw = query.get("scope").ok_or_else(|| {
+        ApiError::bad_request(
+            "invalid_request",
+            "missing required query parameter `scope`",
+        )
+    })?;
+    let board_raw = query.get("board").ok_or_else(|| {
+        ApiError::bad_request(
+            "invalid_request",
+            "missing required query parameter `board`",
+        )
+    })?;
+    let scope = parse_leaderboard_scope(scope_raw)?;
+    let board = parse_leaderboard_board(board_raw)?;
+    let limit = match query.get("limit") {
+        Some(raw) => {
+            let parsed = raw.parse::<u32>().map_err(|_| {
+                ApiError::bad_request("invalid_request", format!("invalid `limit` value `{raw}`"))
+            })?;
+            if !(1..=GAMES_LEADERBOARD_MAX_LIMIT).contains(&parsed) {
+                return Err(ApiError::bad_request(
+                    "invalid_request",
+                    format!("`limit` must be in 1..={GAMES_LEADERBOARD_MAX_LIMIT}, got {parsed}"),
+                ));
+            }
+            Some(parsed)
+        }
+        None => None,
+    };
+    Ok(GameLeaderboardQuery {
+        scope,
+        board,
+        limit,
+    })
 }
 
 /// Normalized wire string for a case sort key used in `ETag` inputs.

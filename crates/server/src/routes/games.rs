@@ -1,7 +1,8 @@
 //! VAULT730 Games Arcade phase-B HTTP routes: public case catalog/detail/feed,
-//! atomic case opening, session history/stats/preferences, Upgrader target
-//! search/preview/execute, Case Battle quote/execute and result-action
-//! preview/execute endpoints.
+//! atomic case opening, session history/stats/preferences, read-only
+//! progression and idempotent cosmetic claims, public derived leaderboards,
+//! Upgrader target search/preview/execute, Case Battle quote/execute and
+//! result-action preview/execute endpoints.
 
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -10,22 +11,26 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use engine::WorldError;
 use engine::games::{
-    BattleQuote, BattleRequest, BattleResult, GameCaseQuery, GameFeedPage, GameHistoryPage,
-    GamePreferencesPatch, GameResultSellPreview, GameResultSellRequest, GameResultSellResult,
-    GameStatsView, GamesPreferences, OpenGameCasesRequest, OpenGameCasesResult,
-    UpgradePreviewResult, UpgradeRequest, UpgradeResult, UpgraderTargetPage, UpgraderTargetRequest,
+    BattleQuote, BattleRequest, BattleResult, ClaimGameProgressionRequest,
+    ClaimGameProgressionResult, GameCaseQuery, GameFeedPage, GameHistoryPage, GameLeaderboardPage,
+    GamePreferencesPatch, GameProgressionView, GameResultSellPreview, GameResultSellRequest,
+    GameResultSellResult, GameStatsView, GamesPreferences, OpenGameCasesRequest,
+    OpenGameCasesResult, UpgradePreviewResult, UpgradeRequest, UpgradeResult, UpgraderTargetPage,
+    UpgraderTargetRequest,
 };
 use serde::Serialize;
 
 use crate::dto::RevisionEnvelope;
 use crate::dto::games::{
-    BattleQuoteResponse, GameCaseDetailResponse, GameFeedResponse, GameHistoryResponse,
-    GameOverviewResponse, GamePreferencesResponse, GameResultSellPreviewResponse,
-    GameStatsResponse, UpgradePreviewResponse, UpgraderTargetResponse,
+    BattleQuoteResponse, ClaimGameProgressionResponse, GameCaseDetailResponse, GameFeedResponse,
+    GameHistoryResponse, GameLeaderboardResponse, GameOverviewResponse, GamePreferencesResponse,
+    GameProgressionResponse, GameResultSellPreviewResponse, GameStatsResponse,
+    UpgradePreviewResponse, UpgraderTargetResponse,
 };
 use crate::dto::games::{
-    OpenCaseBody, case_sort_wire, parse_case_query, parse_feed_limit, parse_history_query,
-    parse_query_map, sort_order_wire,
+    OpenCaseBody, case_sort_wire, leaderboard_board_wire, leaderboard_scope_wire, parse_case_query,
+    parse_feed_limit, parse_history_query, parse_leaderboards_query, parse_query_map,
+    sort_order_wire,
 };
 use crate::error::ApiError;
 use crate::extract::ApiJson;
@@ -65,6 +70,9 @@ pub fn router() -> Router<AppState> {
             get(preferences).patch(patch_preferences),
         )
         .route("/games/feed", get(feed))
+        .route("/games/progression", get(progression))
+        .route("/games/progression/claim", post(progression_claim))
+        .route("/games/leaderboards", get(leaderboards))
         .route("/games/upgrader/targets", post(upgrader_targets))
         .route("/games/upgrader/preview", post(upgrader_preview))
         .route("/games/upgrader/execute", post(upgrader_execute))
@@ -154,6 +162,27 @@ fn feed_etag(state: &AppState, world: &engine::world::World, limit: usize) -> St
         )
         .field("world_revision", world.revision.to_string())
         .field("world_time_ms", world.world_time_ms.to_string())
+        .field("limit", limit.to_string())
+        .finish()
+}
+
+fn leaderboards_etag(
+    state: &AppState,
+    world: &engine::world::World,
+    query: &engine::games::GameLeaderboardQuery,
+    limit: u32,
+) -> String {
+    EtagBuilder::new("games.leaderboards")
+        .field("catalog_version", state.catalog.catalog_version.as_str())
+        .field("content_version", state.content.content_version.as_str())
+        .opt_field(
+            "games_version",
+            world.games_catalog.version().map(str::to_string),
+        )
+        .field("world_revision", world.revision.to_string())
+        .field("world_time_ms", world.world_time_ms.to_string())
+        .field("scope", leaderboard_scope_wire(query.scope))
+        .field("board", leaderboard_board_wire(query.board))
         .field("limit", limit.to_string())
         .finish()
 }
@@ -400,6 +429,97 @@ pub async fn feed(
     state.record_read_model_build();
     let page: GameFeedPage = world.game_feed(Some(limit)).map_err(ApiError::from)?;
     let body: GameFeedResponse = envelope(world.revision, world.world_time_ms, page);
+    Ok(with_cache_headers(Json(body).into_response(), &cache))
+}
+
+/// `GET /api/games/progression` — session-scoped read-only Arcade Pass,
+/// season missions, achievements and earned titles with an effective
+/// current-season view; never commits a mutation or resets stored state.
+///
+/// # Errors
+///
+/// Returns structured auth/profile errors or `503 games_unavailable` without
+/// an attached games artifact.
+pub async fn progression(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<GameProgressionResponse>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let world = state.world.lock().await;
+    let owner = verified_read_owner(&world, &claims)?;
+    let view: GameProgressionView = world.game_progression(&owner).map_err(ApiError::from)?;
+    Ok(Json(envelope(world.revision, world.world_time_ms, view)))
+}
+
+/// `POST /api/games/progression/claim` — session-scoped atomic cosmetic claim
+/// with a required idempotency key and persisted replay cache; canonical hash
+/// covers the decoded request including expected `season_index`.
+///
+/// # Errors
+///
+/// Returns structured auth/body/idempotency/claim errors (`409
+/// stale_season_claim`, `400 invalid_game_request`) or `503 games_unavailable`.
+pub async fn progression_claim(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<ClaimGameProgressionRequest>,
+) -> Result<Response, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let key = require_idempotency_key(&headers)?;
+    let hash = request_hash(&request)?;
+    let now = now_ms();
+    let commit = state
+        .commit_idempotent_mutation(
+            &claims.profile_id,
+            "games.progression.claim",
+            Some(&key),
+            hash,
+            StatusCode::OK,
+            |world| {
+                verified_owner(world, &claims)?;
+                Ok(())
+            },
+            |world| {
+                let owner = verified_owner(world, &claims)?;
+                world
+                    .claim_game_progression(&owner, &request, now)
+                    .map_err(ApiError::from)
+            },
+            |result: ClaimGameProgressionResult, revision, world_time_ms| {
+                let body: ClaimGameProgressionResponse = envelope(revision, world_time_ms, result);
+                response_value(&body)
+            },
+        )
+        .await?;
+    if !commit.replayed {
+        let world = state.world.lock().await;
+        broadcast_market_revision(&state, &world, "games_progression_claim");
+    }
+    Ok(into_http_response(commit))
+}
+
+/// `GET /api/games/leaderboards` — public derived leaderboard page with a
+/// strict whitelist query (`scope` and `board` required, optional `limit`
+/// `1..=20`), strong public ETag/304 revalidation and no private profile data.
+///
+/// # Errors
+///
+/// Returns `400 invalid_request` for missing/invalid/duplicate query
+/// parameters or `503 games_unavailable` without an attached games artifact.
+pub async fn leaderboards(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    RawQuery(raw): RawQuery,
+) -> Result<Response, ApiError> {
+    let query = parse_leaderboards_query(&parse_query(raw.as_deref())?)?;
+    let world = state.world.lock().await;
+    let page: GameLeaderboardPage = world.game_leaderboards(&query).map_err(ApiError::from)?;
+    let cache = CacheMeta::public(leaderboards_etag(&state, &world, &query, page.limit));
+    if let Some(response) = not_modified(&headers, &cache) {
+        return Ok(response);
+    }
+    state.record_read_model_build();
+    let body: GameLeaderboardResponse = envelope(world.revision, world.world_time_ms, page);
     Ok(with_cache_headers(Json(body).into_response(), &cache))
 }
 

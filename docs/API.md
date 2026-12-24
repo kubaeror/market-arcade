@@ -68,25 +68,27 @@ code, operator, SSE and media contracts anchor the route sections below.
   keep the domain-guard retry behavior below.
 - **Required games idempotency keys:** every VAULT730 Games Arcade mutation
   (`POST /api/games/cases/{case_id}/open`, `PATCH /api/games/preferences`,
-  `POST /api/games/upgrader/execute`, `POST /api/games/battles`,
-  `POST /api/games/result-actions/sell-to-vault`) requires
-  `X-Idempotency-Key`; missing or invalid headers return `400
+  `POST /api/games/progression/claim`, `POST /api/games/upgrader/execute`,
+  `POST /api/games/battles`, `POST /api/games/result-actions/sell-to-vault`)
+  requires `X-Idempotency-Key`; missing or invalid headers return `400
   invalid_request`. Scopes are `games.cases.open`,
-  `games.preferences.patch`, `games.upgrader.execute`,
-  `games.battles.execute` and `games.result_actions.sell_to_vault`. Canonical
-  request hashes include the
+  `games.preferences.patch`, `games.progression.claim`,
+  `games.upgrader.execute`, `games.battles.execute` and
+  `games.result_actions.sell_to_vault`. Canonical request hashes include the
   path case id and optional qty, the preference patch fields (distinguishing
   an absent field from explicit `null`, especially
-  `auto_sell_threshold_cents`), the decoded canonical `UpgradeRequest`
-  (`instance_ids`, ordered `stacks`, single `target_sku` or ordered `steps`),
-  the decoded canonical `BattleRequest` (ordered `case_ids`, `opponents`,
-  `mode`) and ordered result item refs (`kind`, `item_id`, qty
+  `auto_sell_threshold_cents`), the decoded canonical
+  `ClaimGameProgressionRequest` (`season_index` plus `target` kind
+  `pass_tier`/`tier` or `mission`/`mission_id`), the decoded canonical
+  `UpgradeRequest` (`instance_ids`, ordered `stacks`, single `target_sku` or
+  ordered `steps`), the decoded canonical `BattleRequest` (ordered `case_ids`,
+  `opponents`, `mode`) and ordered result item refs (`kind`, `item_id`, qty
   presence/value) plus threshold. Successful responses replay the original
   body/revision after
   restart without recharging, rerolling, double-consuming stake, duplicating
-  items or double-crediting; validation failures are never cached; same key
-  with a different canonical body returns `409 idempotency_key_reused`.
-  `POST /api/games/upgrader/targets`,
+  items, double-claiming or double-crediting; validation failures are never
+  cached; same key with a different canonical body returns
+  `409 idempotency_key_reused`. `POST /api/games/upgrader/targets`,
   `POST /api/games/upgrader/preview` and
   `POST /api/games/battles/quote` are read-only and need no idempotency
   key.
@@ -122,7 +124,9 @@ High-value read endpoints support strong, deterministic ETag revalidation via
 - `GET /api/games/overview` and alias `GET /api/games/cases` (normalized
   family/season/available/rarity/pool_type/event_tag/sort/order query),
 - `GET /api/games/cases/{case_id}` (case id),
-- `GET /api/games/feed` (`limit`).
+- `GET /api/games/feed` (`limit`),
+- `GET /api/games/leaderboards` (normalized `scope`, `board` and effective
+  `limit`).
 
 Except `/api/market/facets` (which hashes its catalog-derived response body),
 each `200 OK` carries a strong quoted `ETag` hashed from the route namespace,
@@ -500,6 +504,9 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/games/preferences` | session cookie | `preferences` |
 | `PATCH` | `/api/games/preferences` | session cookie | `patch_preferences` |
 | `GET` | `/api/games/feed` | public | `feed` |
+| `GET` | `/api/games/progression` | session cookie | `progression` |
+| `POST` | `/api/games/progression/claim` | session cookie | `progression_claim` |
+| `GET` | `/api/games/leaderboards` | public | `leaderboards` |
 | `POST` | `/api/games/upgrader/targets` | public (optional session) | `upgrader_targets` |
 | `POST` | `/api/games/upgrader/preview` | session cookie | `upgrader_preview` |
 | `POST` | `/api/games/upgrader/execute` | session cookie | `upgrader_execute` |
@@ -4173,6 +4180,53 @@ open and result mutations fail closed with `503 games_unavailable`.
   games_unavailable` and `404 game_case_not_found`. Validation failures are
   not cached; replays return the original body/revision without recharging or
   minting again.
+
+### Progression, claims and leaderboards
+
+- `GET /api/games/progression` requires the session cookie (`verified_read_owner`)
+  and returns `RevisionEnvelope<GameProgressionView>` (`season`, `xp`,
+  `current_tier`, `tiers` 10 entries, `missions` 5 current-season entries,
+  `achievements` 12 entries, `titles`, `forfeiting_unclaimed_tiers`,
+  `forfeiting_unclaimed_missions`, `forfeit_warning`). It is strictly read-only:
+  it derives the effective current-season view when stored state is stale,
+  never mutates/resets, never bumps the revision and exposes no favorite or
+  private preference flags. An absent games artifact returns `503
+  games_unavailable`.
+- `POST /api/games/progression/claim` requires the session cookie and
+  `X-Idempotency-Key` (scope `games.progression.claim`; canonical request hash
+  from the decoded request). The exact body is `ClaimGameProgressionRequest`
+  with `#[serde(deny_unknown_fields)]`:
+  `{"season_index":<u32>,"target":{"kind":"pass_tier","tier":<u8>}}` or
+  `{"season_index":<u32>,"target":{"kind":"mission","mission_id":"..."}}`;
+  unknown/missing fields return `422 invalid_request`, missing/invalid key
+  returns `400 invalid_request`. Success returns
+  `RevisionEnvelope<ClaimGameProgressionResult>` (`claimed`, `target`,
+  `season_index`, `title_id`, `xp_awarded`, `xp_total`) and broadcasts a
+  revision update (`games_progression_claim`); claims grant game-owned
+  cosmetic titles and mission XP only (no cash/items/EV, no serial/RNG use).
+  A mismatched `season_index` returns `409 stale_season_claim` even with a
+  fresh key; an already-claimed/incomplete/unknown target returns `400
+  invalid_game_request` with no mutation and is not cached. Replays with the
+  same key/canonical body (including after a shared-store restart) return the
+  identical body/revision without duplicate XP/title; same key with a
+  different body returns `409 idempotency_key_reused`; absent artifact returns
+  `503 games_unavailable`.
+- `GET /api/games/leaderboards?scope=lifetime|season&board=largest_pull|upgrader_value|upgrader_multiplier|battle_wins|underdog_wins|season_xp&limit=1..20`
+  is public and read-only. Both `scope` and `board` are required query
+  parameters; missing/invalid values, unknown/duplicate keys or `limit`
+  outside `1..=20` return `400 invalid_request` (default `limit` 20). It
+  returns `RevisionEnvelope<GameLeaderboardPage>` (`scope`, `board`, `limit`,
+  `season`, `entries` at most `limit`) with entries exposing only public
+  fields (`rank`, `actor_id`, `actor_kind`, `display_name`,
+  `avatar_initials`, `avatar_color`, `value`, `value_unit`,
+  `achieved_at_world_time_ms`, `season_index`), ranked value desc then
+  earliest world-time asc then `actor_id` asc; retired profiles and
+  inactive/former/bankrupt/analyst bots are excluded, and no private profile
+  data/balances/favorite flags are included. Responses send a strong public
+  `ETag` (`Cache-Control: public, no-cache, must-revalidate`) hashed from
+  world revision/time, games version and normalized query; matching
+  `If-None-Match` returns `304 Not Modified`. An absent games artifact returns
+  `503 games_unavailable`.
 
 ### Upgrader: target search, preview and execution
 
