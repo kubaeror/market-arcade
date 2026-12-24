@@ -14,6 +14,9 @@ function page(key: RoutePageKey, exportName: string) {
 const ProfilePickerPage = page('profilePicker', 'ProfilePickerPage')
 const MarketPage = page('market', 'MarketPage')
 const MarketDetailPage = page('marketDetail', 'MarketDetailPage')
+const GamesHubPage = page('gamesHub', 'GamesHubPage')
+const GamesCasesPage = page('gamesCases', 'GamesCasesPage')
+const GameCaseDetailPage = page('gamesCases', 'GameCaseDetailPage')
 const CollectionsPage = page('collections', 'CollectionsPage')
 const HallOfFamePage = page('hallOfFame', 'HallOfFamePage')
 const VaultPage = page('vault', 'VaultPage')
@@ -84,6 +87,9 @@ export function AppRoutes() {
         <Route element={<AppShell />}>
           <Route path="/market" element={<MarketPage />} />
           <Route path="/market/:sku" element={<MarketDetailPage />} />
+          <Route path="/games" element={<GamesHubPage />} />
+          <Route path="/games/cases" element={<GamesCasesPage />} />
+          <Route path="/games/cases/:caseId" element={<GameCaseDetailPage />} />
           <Route path="/collections" element={<CollectionsPage />} />
           <Route path="/hall-of-fame" element={<HallOfFamePage />} />
           <Route path="/vault" element={<VaultPage />} />

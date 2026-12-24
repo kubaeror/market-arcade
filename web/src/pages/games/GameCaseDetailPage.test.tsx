@@ -1,0 +1,367 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type { GamesPreferences } from '../../api/games'
+import type { MarketItemSummary, MeResponse } from '../../api/types'
+import {
+  envelope,
+  errorResponse,
+  jsonResponse,
+  makeCaseDetail,
+  makeMe,
+  makeOpenResult,
+  makeOutcome,
+  makePreferences,
+} from '../../test/gamesFixtures'
+import { GameCaseDetailPage } from './GameCaseDetailPage'
+
+const originalMatchMedia = window.matchMedia
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: originalMatchMedia,
+  })
+})
+
+function setReducedMotion(matches: boolean) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: vi.fn((query: string) => ({
+      matches: query.includes('reduce') ? matches : false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  })
+}
+
+function marketSummary(sku: string, name: string, image: string): MarketItemSummary {
+  return {
+    sku,
+    base_id: `base-${sku}`,
+    name,
+    base_name: name,
+    category: 'rifles',
+    category_name: 'Rifles',
+    rarity: 'rarity_legendary_weapon',
+    rarity_name: 'Classified',
+    rarity_color: '#d32ce6',
+    collection: null,
+    collection_name: null,
+    wear: 'ft',
+    wear_name: 'Field-Tested',
+    edition: 'normal',
+    kind: 'unique_skin_variant',
+    stackable: false,
+    image,
+    liquidity_tier: 'high',
+    tags: [],
+    provenance_class: 'none',
+    provenance_eligible: false,
+    min_float_micro: null,
+    max_float_micro: null,
+    seed_price_cents: 2_000,
+    reference_price_cents: 2_000,
+    fvm_cents: 2_000,
+    confidence_bps: 9_000,
+    last_price_cents: null,
+    best_bid_cents: null,
+    best_ask_cents: null,
+    mid_cents: null,
+    spread_bps: null,
+    change_24h_bps: null,
+    change_7d_bps: null,
+    volume_24h_qty: 0,
+    volume_24h_gross_cents: 0,
+    sparkline: [],
+    discount_vs_reference_bps: null,
+    demand: { score_bps: 10_000, label: 'steady' },
+  }
+}
+
+type OpenHandler = (
+  init: RequestInit,
+) => Promise<Response> | Response
+
+function renderDetail(options: {
+  me?: Partial<MeResponse>
+  preferences?: Partial<GamesPreferences>
+  openHandlers?: OpenHandler[]
+  lookup?: Record<string, { name: string; image: string }>
+} = {}) {
+  const me = makeMe(options.me)
+  const preferences = makePreferences(options.preferences)
+  const detail = makeCaseDetail()
+  const openHandlers = [...(options.openHandlers ?? [])]
+  const openCalls: Array<{ key: string | null; body: unknown }> = []
+  const lookup = options.lookup ?? {
+    'skin-ak47-redline_ft_normal': { name: 'AK-47 | Redline', image: 'redline.png' },
+  }
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname === '/api/games/cases/gcase_0001/open') {
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      openCalls.push({
+        key: headers['X-Idempotency-Key'] ?? null,
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      const handler = openHandlers.shift()
+      if (handler) {
+        return handler(init ?? {})
+      }
+      return jsonResponse(envelope(makeOpenResult()))
+    }
+    if (url.pathname === '/api/games/cases/gcase_0001') {
+      return jsonResponse(envelope(detail))
+    }
+    if (url.pathname === '/api/games/preferences') {
+      return jsonResponse(envelope(preferences))
+    }
+    if (url.pathname === '/api/me') {
+      return jsonResponse(me)
+    }
+    if (url.pathname === '/api/catalog/lookup') {
+      const skus = (url.searchParams.get('skus') ?? '').split(',').filter(Boolean)
+      const items = skus
+        .filter((sku) => lookup[sku])
+        .map((sku) => marketSummary(sku, lookup[sku].name, lookup[sku].image))
+      return jsonResponse({
+        items,
+        missing: skus.filter((sku) => !lookup[sku]),
+        revision: 3,
+        world_time_ms: 1_766_210_000_000,
+      })
+    }
+    return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const view = render(
+    <MemoryRouter initialEntries={['/games/cases/gcase_0001']}>
+      <QueryClientProvider client={client}>
+        <Routes>
+          <Route path="/games/cases/:caseId" element={<GameCaseDetailPage />} />
+        </Routes>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  )
+  return { view, fetchMock, openCalls, preferences }
+}
+
+describe('GameCaseDetailPage', () => {
+  it('renders drop table sum, reference/live EV labels, presets and funds gating', async () => {
+    setReducedMotion(false)
+    renderDetail()
+    expect(await screen.findByTestId('game-odds-total')).toHaveTextContent('100.00%')
+    expect(screen.getByText('AK-47 | Redline')).toBeInTheDocument()
+    expect(screen.getByText('Reference EV')).toBeInTheDocument()
+    expect(screen.getByText('Live EV')).toBeInTheDocument()
+    expect(screen.getByText('Reference RTP')).toBeInTheDocument()
+    expect(screen.getByText('Live RTP')).toBeInTheDocument()
+    expect(screen.getByTestId('game-case-detail-card')).toHaveTextContent('Standard Alpha Case')
+    for (const preset of ['1', '5', '10', '25', '50', '100']) {
+      expect(screen.getByRole('button', { name: preset })).toBeInTheDocument()
+    }
+    expect(screen.getByTestId('game-total-cost')).toHaveTextContent('$25.00')
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: '50' }))
+    expect(screen.getByTestId('game-total-cost')).toHaveTextContent('$1,250.00')
+    expect(screen.getByRole('button', { name: /Open case/i })).toBeDisabled()
+    expect(screen.getByText(/Insufficient Vault balance/i)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '5' }))
+    expect(screen.getByTestId('game-total-cost')).toHaveTextContent('$125.00')
+    expect(screen.getByRole('button', { name: /Open case/i })).toBeEnabled()
+
+    const input = screen.getByRole('textbox', { name: /Open quantity/i })
+    await user.clear(input)
+    await user.type(input, '999{Enter}')
+    expect(input).toHaveValue('100')
+    expect(screen.getByTestId('game-total-cost')).toHaveTextContent('$2,500.00')
+  })
+
+  it('opens with idempotency key, retries network errors with same key and uses fresh keys after success/repeat', async () => {
+    setReducedMotion(false)
+    const outcomes = [
+      makeOutcome(),
+      makeOutcome({
+        item_id: 'inst_2',
+        sku: 'skin-mystery_fn_normal',
+        estimated_value_cents: 9_999,
+        roll_bps: 9_900,
+        float_micro: null,
+        pattern_tier: null,
+        pattern_seed: null,
+      }),
+    ]
+    const made = renderDetail({
+      openHandlers: [
+        () => Promise.reject(new TypeError('Failed to fetch')),
+        () => jsonResponse(envelope(makeOpenResult({ qty: 2, outcomes }))),
+        () => jsonResponse(envelope(makeOpenResult({ record_id: 'game_000002', serial: 2, outcomes }))),
+        () => jsonResponse(envelope(makeOpenResult({ record_id: 'game_000003', serial: 3, outcomes }))),
+      ],
+    })
+    await screen.findByTestId('game-odds-total')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Open case/i }))
+    expect(await screen.findByRole('button', { name: /Retry/i })).toBeInTheDocument()
+    expect(made.openCalls).toHaveLength(1)
+    expect(made.openCalls[0].key).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: /Retry/i }))
+    await waitFor(() => expect(made.openCalls).toHaveLength(2))
+    expect(made.openCalls[1].key).toBe(made.openCalls[0].key)
+    expect(await screen.findByRole('button', { name: /Skip reveal/i })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Skip reveal/i }))
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId('game-outcome')).toHaveLength(2)
+    })
+    const outcomeCards = screen.getAllByTestId('game-outcome')
+    expect(outcomeCards[0]).toHaveTextContent('AK-47 | Redline')
+    expect(outcomeCards[1]).toHaveTextContent('Mystery (Factory New)')
+    expect(outcomeCards[1]).toHaveAttribute('data-sku', 'skin-mystery_fn_normal')
+
+    await user.click(screen.getByRole('button', { name: /Repeat last/i }))
+    await waitFor(() => expect(made.openCalls).toHaveLength(3))
+    expect(made.openCalls[2].key).not.toBe(made.openCalls[0].key)
+    await screen.findByRole('button', { name: /Skip reveal/i })
+    await user.click(screen.getByRole('button', { name: /Skip reveal/i }))
+
+    await user.click(screen.getByRole('button', { name: /Open again/i }))
+    await waitFor(() => expect(made.openCalls).toHaveLength(4))
+    expect(made.openCalls[3].key).not.toBe(made.openCalls[2].key)
+    expect(made.openCalls[3].key).not.toBe(made.openCalls[0].key)
+  })
+
+  it('uses a fresh key after a validation error and preserves selections when corrected', async () => {
+    setReducedMotion(true)
+    const made = renderDetail({
+      openHandlers: [
+        () => errorResponse('insufficient_funds', 'Not enough Vault Balance', 400),
+        () => jsonResponse(envelope(makeOpenResult({ qty: 5, outcomes: [makeOutcome()] }))),
+      ],
+    })
+    await screen.findByTestId('game-odds-total')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Open case/i }))
+    expect(await screen.findByText(/Not enough Vault Balance/)).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: /Open quantity/i })).toHaveValue('1')
+    expect(made.openCalls).toHaveLength(1)
+
+    await user.click(screen.getByRole('button', { name: '5' }))
+    await user.click(screen.getByRole('button', { name: /Open case/i }))
+    await waitFor(() => expect(made.openCalls).toHaveLength(2))
+    expect(made.openCalls[1].key).not.toBe(made.openCalls[0].key)
+    expect(made.openCalls[1].body).toEqual({ qty: 5 })
+    await waitFor(() => {
+      expect(screen.getByTestId('game-outcome')).toBeInTheDocument()
+    })
+  })
+
+  it('honors reduced motion and instant resolve preferences without skip controls', async () => {
+    setReducedMotion(true)
+    renderDetail()
+    await screen.findByTestId('game-odds-total')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Open case/i }))
+    await waitFor(() => {
+      expect(screen.getByTestId('game-outcome')).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: /Skip reveal/i })).not.toBeInTheDocument()
+  })
+
+  it('disables open on unavailable cases with the server reason', async () => {
+    const detail = makeCaseDetail({
+      card: {
+        ...makeCaseDetail().card,
+        available: false,
+        unavailable_reason: 'event',
+        event_tag: 'boom:sticker_boom',
+      },
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), 'http://localhost').pathname
+        if (path === '/api/games/cases/gcase_0001') {
+          return jsonResponse(envelope(detail))
+        }
+        if (path === '/api/games/preferences') {
+          return jsonResponse(envelope(makePreferences({ instant_resolve: true })))
+        }
+        if (path === '/api/me') {
+          return jsonResponse(makeMe())
+        }
+        return errorResponse('not_found', 'unmocked', 404)
+      }),
+    )
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <MemoryRouter initialEntries={['/games/cases/gcase_0001']}>
+        <QueryClientProvider client={client}>
+          <Routes>
+            <Route path="/games/cases/:caseId" element={<GameCaseDetailPage />} />
+          </Routes>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Locked · Event inactive')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Open case/i })).toBeDisabled()
+  })
+
+  it('reveals bulk outcomes in chunks and skip reveals the remaining tuples', async () => {
+    setReducedMotion(false)
+    const outcomes = [
+      ...Array.from({ length: 4 }, (_, index) =>
+        makeOutcome({
+          item_id: `inst_${index + 1}`,
+          sku: index % 2 === 0 ? 'skin-ak47-redline_ft_normal' : `skin-mystery-${index}_fn_normal`,
+          roll_bps: 100 + index,
+        }),
+      ),
+    ]
+    renderDetail({
+      openHandlers: [
+        () => jsonResponse(envelope(makeOpenResult({ qty: 4, outcomes }))),
+      ],
+    })
+    await screen.findByTestId('game-odds-total')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Open case/i }))
+    const skip = await screen.findByRole('button', { name: /Skip reveal/i })
+    expect(screen.getAllByTestId('game-outcome').length).toBeLessThan(4)
+    await user.click(skip)
+    await waitFor(() => {
+      expect(screen.getAllByTestId('game-outcome')).toHaveLength(4)
+    })
+  })
+
+  it('uses instant_resolve preference to render results immediately', async () => {
+    setReducedMotion(false)
+    renderDetail({ preferences: { instant_resolve: true } })
+    await screen.findByTestId('game-odds-total')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Open case/i }))
+    await waitFor(() => {
+      expect(screen.getByTestId('game-outcome')).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: /Skip reveal/i })).not.toBeInTheDocument()
+  })
+})

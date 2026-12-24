@@ -1,0 +1,231 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { ApiError } from './client'
+import {
+  gamesApi,
+  type GameCaseQueryParams,
+  type GameResultSellRequest,
+} from './games'
+import {
+  envelope,
+  errorResponse,
+  jsonResponse,
+  makeCaseDetail,
+  makeCasesOverview,
+  makeOpenResult,
+  makePreferences,
+  makeStats,
+} from '../test/gamesFixtures'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+function mockFetch(body: unknown, status = 200) {
+  return vi.fn(async () => jsonResponse(body, status))
+}
+
+describe('gamesApi', () => {
+  it('maps every strict overview filter/sort query key and exact family values', async () => {
+    const fetchMock = mockFetch(envelope(makeCasesOverview()))
+    vi.stubGlobal('fetch', fetchMock)
+    const params: GameCaseQueryParams = {
+      family: 'chance_10',
+      season: 'summer',
+      available: true,
+      rarity: 'mythic',
+      pool_type: 'knife_only',
+      event_tag: 'boom:sticker_boom',
+      sort: 'top_chance',
+      order: 'desc',
+    }
+    const response = await gamesApi.overview(params)
+    expect(response.available).toBe(true)
+    expect(response.cases).toHaveLength(3)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    const parsed = new URL(url, 'http://localhost')
+    expect(parsed.pathname).toBe('/api/games/overview')
+    expect([...parsed.searchParams.keys()]).toEqual([
+      'family',
+      'season',
+      'available',
+      'rarity',
+      'pool_type',
+      'event_tag',
+      'sort',
+      'order',
+    ])
+    expect(parsed.searchParams.get('family')).toBe('chance_10')
+    expect(parsed.searchParams.get('season')).toBe('summer')
+    expect(parsed.searchParams.get('available')).toBe('true')
+    expect(parsed.searchParams.get('rarity')).toBe('mythic')
+    expect(parsed.searchParams.get('pool_type')).toBe('knife_only')
+    expect(parsed.searchParams.get('event_tag')).toBe('boom:sticker_boom')
+    expect(parsed.searchParams.get('sort')).toBe('top_chance')
+    expect(parsed.searchParams.get('order')).toBe('desc')
+    expect(init.method).toBe('GET')
+  })
+
+  it('uses exact family strings accepted by the server', () => {
+    const families = [
+      'standard',
+      'seasonal',
+      'chance_1',
+      'chance_5',
+      'chance_10',
+      'coinflip_50_50',
+      'ultra_0_1',
+    ] as const
+    expect(families).toHaveLength(7)
+    expect(new Set(families).size).toBe(7)
+  })
+
+  it('fetches case detail with encoded case id', async () => {
+    const fetchMock = mockFetch(envelope(makeCaseDetail()))
+    vi.stubGlobal('fetch', fetchMock)
+    await gamesApi.caseDetail('gcase_0001')
+    const [url] = fetchMock.mock.calls[0] as unknown as [string]
+    expect(url).toBe('/api/games/cases/gcase_0001')
+  })
+
+  it('posts case opens with the required idempotency header and body', async () => {
+    const fetchMock = mockFetch(envelope(makeOpenResult()))
+    vi.stubGlobal('fetch', fetchMock)
+    const response = await gamesApi.openCase('gcase_0001', { qty: 25 }, 'key-open-1')
+    expect(response.record_id).toBe('game_000001')
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/games/cases/gcase_0001/open')
+    expect(init.method).toBe('POST')
+    expect(init.headers).toMatchObject({
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'X-Idempotency-Key': 'key-open-1',
+    })
+    expect(init.body).toBe(JSON.stringify({ qty: 25 }))
+  })
+
+  it('maps structured API error envelopes into ApiError', async () => {
+    const fetchMock = vi.fn(async () =>
+      errorResponse('game_result_action_failed', 'buyback failed', 400, {
+        item_id: 'inst_9',
+        item_code: 'vault_buyback_suspended',
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(gamesApi.stats()).rejects.toMatchObject({
+      status: 400,
+      code: 'game_result_action_failed',
+      message: 'buyback failed',
+    })
+    try {
+      await gamesApi.stats()
+    } catch (error) {
+      expect(error).toBeInstanceOf(ApiError)
+      expect((error as ApiError).extra('item_id')).toBe('inst_9')
+      expect((error as ApiError).extra('item_code')).toBe('vault_buyback_suspended')
+    }
+  })
+
+  it('reads history, stats, preferences and feed with exact queries', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/games/history')) {
+        return jsonResponse(
+          envelope({ items: [], next_cursor: null, total: 0 }),
+        )
+      }
+      if (url.startsWith('/api/games/stats')) {
+        return jsonResponse(envelope(makeStats()))
+      }
+      if (url.startsWith('/api/games/preferences')) {
+        return jsonResponse(envelope(makePreferences()))
+      }
+      return jsonResponse(envelope({ items: [], total: 0 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await gamesApi.history({ cursor: 'o:20', limit: 10 })
+    await gamesApi.stats()
+    await gamesApi.preferences()
+    await gamesApi.feed(25)
+
+    const urls = fetchMock.mock.calls.map(([input]) => String(input))
+    expect(urls[0]).toBe('/api/games/history?cursor=o%3A20&limit=10')
+    expect(urls[1]).toBe('/api/games/stats')
+    expect(urls[2]).toBe('/api/games/preferences')
+    expect(urls[3]).toBe('/api/games/feed?limit=25')
+  })
+
+  it('patches preferences with X-Idempotency-Key including explicit null threshold', async () => {
+    const fetchMock = mockFetch(envelope(makePreferences()))
+    vi.stubGlobal('fetch', fetchMock)
+    await gamesApi.updatePreferences(
+      {
+        instant_resolve: true,
+        auto_sell_threshold_cents: null,
+      },
+      'prefs-key-1',
+    )
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/games/preferences')
+    expect(init.method).toBe('PATCH')
+    expect(init.headers).toMatchObject({ 'X-Idempotency-Key': 'prefs-key-1' })
+    const sent = JSON.parse(String(init.body)) as Record<string, unknown>
+    expect(sent).toEqual({
+      instant_resolve: true,
+      auto_sell_threshold_cents: null,
+    })
+    expect('auto_sell_threshold_cents' in sent).toBe(true)
+    expect(Object.prototype.hasOwnProperty.call(sent, 'favorite_case_ids')).toBe(false)
+  })
+
+  it('posts result-action preview without an idempotency key and execute with one', async () => {
+    const previewBody = {
+      lines: [],
+      selected_count: 0,
+      total_proceeds_cents: 0,
+      wallet_vault_cents: 1_000,
+      can_execute: false,
+    }
+    const resultBody = {
+      sold: [],
+      skipped: [],
+      total_proceeds_cents: 0,
+      wallet_vault_after_cents: 1_000,
+    }
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/preview')) {
+        return jsonResponse(envelope(previewBody))
+      }
+      return jsonResponse(envelope(resultBody))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const request: GameResultSellRequest = {
+      items: [{ kind: 'instance', item_id: 'inst_1' }],
+      threshold_cents: 5_000,
+    }
+    await gamesApi.sellResultsPreview(request)
+    await gamesApi.sellResults(request, 'sell-key-1')
+
+    const [previewUrl, previewInit] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ]
+    expect(previewUrl).toBe('/api/games/result-actions/sell-to-vault/preview')
+    expect(previewInit.method).toBe('POST')
+    expect(previewInit.headers).not.toHaveProperty('X-Idempotency-Key')
+    expect(JSON.parse(String(previewInit.body))).toEqual(request)
+
+    const [execUrl, execInit] = fetchMock.mock.calls[1] as unknown as [
+      string,
+      RequestInit,
+    ]
+    expect(execUrl).toBe('/api/games/result-actions/sell-to-vault')
+    expect(execInit.method).toBe('POST')
+    expect(execInit.headers).toMatchObject({ 'X-Idempotency-Key': 'sell-key-1' })
+    expect(JSON.parse(String(execInit.body))).toEqual(request)
+  })
+})

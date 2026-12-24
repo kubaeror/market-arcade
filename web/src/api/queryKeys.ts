@@ -8,6 +8,7 @@ import type {
   VaultIntakeQuery,
   VaultItemsParams,
 } from './endpoints'
+import type { GameCaseQueryParams } from './games'
 
 export const queryKeys = {
   bootstrap: ['bootstrap'] as const,
@@ -40,6 +41,16 @@ export const queryKeys = {
     all: ['collections'] as const,
     list: ['collections', 'list'] as const,
     detail: (id: string) => ['collections', 'detail', id] as const,
+  },
+  games: {
+    all: ['games'] as const,
+    overview: (params: GameCaseQueryParams) => ['games', 'overview', params] as const,
+    case: (id: string) => ['games', 'case', id] as const,
+    history: (params: { cursor?: string; limit?: number } = {}) =>
+      ['games', 'history', params] as const,
+    stats: ['games', 'stats'] as const,
+    preferences: ['games', 'preferences'] as const,
+    feed: (limit?: number) => ['games', 'feed', limit] as const,
   },
   marketData: {
     all: ['market-data'] as const,

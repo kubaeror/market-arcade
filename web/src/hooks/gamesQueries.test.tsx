@@ -1,0 +1,173 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { renderHook, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { queryKeys } from '../api/queryKeys'
+import { envelope, jsonResponse, makeCasesOverview, makeOpenResult } from '../test/gamesFixtures'
+import { invalidateGames } from '../lib/invalidation'
+import {
+  useGameFeed,
+  useGameHistory,
+  useGamePreferences,
+  useGameStats,
+  useGamesOverview,
+  useGameCase,
+  useOpenGameCase,
+  useUpdateGamePreferences,
+} from './gamesQueries'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+function wrapperFor(client: QueryClient) {
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  }
+}
+
+describe('gamesQueryKeys', () => {
+  it('uses the games root and careful function key shapes', () => {
+    expect(queryKeys.games.all).toEqual(['games'])
+    expect(queryKeys.games.overview({ family: 'standard' })).toEqual([
+      'games',
+      'overview',
+      { family: 'standard' },
+    ])
+    expect(queryKeys.games.case('gcase_0001')).toEqual(['games', 'case', 'gcase_0001'])
+    expect(queryKeys.games.history({ cursor: 'o:20' })).toEqual([
+      'games',
+      'history',
+      { cursor: 'o:20' },
+    ])
+    expect(queryKeys.games.stats).toEqual(['games', 'stats'])
+    expect(queryKeys.games.preferences).toEqual(['games', 'preferences'])
+    expect(queryKeys.games.feed(10)).toEqual(['games', 'feed', 10])
+  })
+})
+
+describe('gamesQueries hooks', () => {
+  it('fetches overview, case detail, stats, history, feed and preferences', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/games/cases/')) {
+        return jsonResponse(envelope({ card: makeCasesOverview().cases[0], drop_table: [] }))
+      }
+      if (url.startsWith('/api/games/overview')) {
+        return jsonResponse(envelope(makeCasesOverview()))
+      }
+      if (url.startsWith('/api/games/history')) {
+        return jsonResponse(envelope({ items: [], next_cursor: null, total: 0 }))
+      }
+      if (url.startsWith('/api/games/stats')) {
+        return jsonResponse(envelope({ lifetime: {}, season: {}, history_limit: 50 }))
+      }
+      if (url.startsWith('/api/games/preferences')) {
+        return jsonResponse(envelope({ favorite_case_ids: [], favorite_target_skus: [], instant_resolve: false, default_battle_mode: 'highest', auto_sell_threshold_cents: null }))
+      }
+      return jsonResponse(envelope({ items: [], total: 0 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = wrapperFor(client)
+    const overview = renderHook(() => useGamesOverview({ sort: 'price', order: 'desc' }), { wrapper })
+    await waitFor(() => expect(overview.result.current.isSuccess).toBe(true))
+    expect(overview.result.current.data?.available).toBe(true)
+
+    const detail = renderHook(() => useGameCase('gcase_0001'), { wrapper })
+    await waitFor(() => expect(detail.result.current.isSuccess).toBe(true))
+    const stats = renderHook(() => useGameStats(), { wrapper })
+    await waitFor(() => expect(stats.result.current.isSuccess).toBe(true))
+    const history = renderHook(() => useGameHistory({ cursor: 'o:20', limit: 10 }), { wrapper })
+    await waitFor(() => expect(history.result.current.isSuccess).toBe(true))
+    const prefs = renderHook(() => useGamePreferences(), { wrapper })
+    await waitFor(() => expect(prefs.result.current.isSuccess).toBe(true))
+    const feed = renderHook(() => useGameFeed(5), { wrapper })
+    await waitFor(() => expect(feed.result.current.isSuccess).toBe(true))
+
+    const urls = fetchMock.mock.calls.map(([input]) => String(input))
+    expect(urls).toContain('/api/games/overview?sort=price&order=desc')
+    expect(urls).toContain('/api/games/cases/gcase_0001')
+    expect(urls).toContain('/api/games/history?cursor=o%3A20&limit=10')
+    expect(urls).toContain('/api/games/feed?limit=5')
+  })
+
+  it('opens a case with provided key and invalidates all related query roots', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(envelope(makeOpenResult())))
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+    const { result } = renderHook(() => useOpenGameCase(), { wrapper: wrapperFor(client) })
+    result.current.mutate({
+      caseId: 'gcase_0001',
+      body: { qty: 2 },
+      idempotencyKey: 'open-key-1',
+    })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/games/cases/gcase_0001/open')
+    expect(init.headers).toMatchObject({ 'X-Idempotency-Key': 'open-key-1' })
+    const invalidated = invalidateSpy.mock.calls.map(([filters]) => filters?.queryKey)
+    expect(invalidated).toEqual(
+      expect.arrayContaining([
+        ['games'],
+        queryKeys.inventoryRoot,
+        queryKeys.me,
+        queryKeys.vault.all,
+        queryKeys.market.all,
+        queryKeys.portfolioHistory,
+        queryKeys.status,
+        ['tape'],
+        ['wanted'],
+      ]),
+    )
+  })
+
+  it('updates preferences with provided idempotency key and exposes invalidateGames', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        envelope({
+          favorite_case_ids: ['gcase_0001'],
+          favorite_target_skus: [],
+          instant_resolve: true,
+          default_battle_mode: 'underdog',
+          auto_sell_threshold_cents: null,
+        }),
+      ),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { result } = renderHook(() => useUpdateGamePreferences(), {
+      wrapper: wrapperFor(client),
+    })
+    result.current.mutate({
+      body: { instant_resolve: true },
+      idempotencyKey: 'prefs-key-1',
+    })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(init.method).toBe('PATCH')
+    expect(init.headers).toMatchObject({ 'X-Idempotency-Key': 'prefs-key-1' })
+    expect(client.getQueryData(queryKeys.games.preferences)).toMatchObject({
+      instant_resolve: true,
+    })
+
+    const spy = vi.spyOn(client, 'invalidateQueries')
+    invalidateGames(client)
+    expect(spy.mock.calls.map(([filters]) => filters?.queryKey)).toEqual(
+      expect.arrayContaining([
+        ['games'],
+        queryKeys.inventoryRoot,
+        queryKeys.me,
+        queryKeys.vault.all,
+        queryKeys.market.all,
+        queryKeys.portfolioHistory,
+        queryKeys.status,
+        ['tape'],
+        ['wanted'],
+      ]),
+    )
+  })
+})
