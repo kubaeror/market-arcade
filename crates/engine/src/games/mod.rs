@@ -1,6 +1,7 @@
 //! VAULT730 Games Arcade engine primitives: shared intrinsic valuation,
 //! exact-SKU prize minting, runtime catalog and bounded persisted state.
 
+pub mod battles;
 pub mod cases;
 pub mod catalog;
 pub mod prizes;
@@ -11,6 +12,9 @@ pub mod upgrader;
 pub(crate) mod validation;
 pub mod value;
 
+pub use battles::{
+    BattleBotView, BattleCaseInfo, BattleQuote, BattleRequest,
+};
 pub use cases::{OpenGameCasesRequest, OpenGameCasesResult, select_case_drop_entry};
 pub use catalog::{
     BattleRulesView, CaseAvailability, CaseUnavailableReason, GameCaseCard, GameCaseDetail,
@@ -45,3 +49,5 @@ pub use value::{
     usable_pricebook_reference_cents, world_expected_sku_value_cents,
     world_intrinsic_instance_value_cents, world_usable_reference_price_cents,
 };
+
+pub use domain::games::BattleMode;
