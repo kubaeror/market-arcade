@@ -40,6 +40,7 @@ mod public_profile;
 mod retire;
 mod session;
 pub mod snapshot;
+mod tradability;
 
 pub use init::*;
 pub use public_profile::{PublicPrintView, PublicProfileView, PublicTitleView};
