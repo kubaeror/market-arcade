@@ -84,4 +84,14 @@ describe('TopBar', () => {
     await user.click(screen.getByRole('button', { name: /Instant Sell/i }))
     expect(props.onOpenInstantSell).toHaveBeenCalledTimes(1)
   })
+
+  it('keeps the command-palette search entry visible below the 2xl breakpoint', async () => {
+    const props = renderTopBar()
+    const user = userEvent.setup()
+    const search = screen.getByRole('button', { name: 'Open command palette' })
+    expect(search.className).toContain('inline-flex')
+    expect(search.className).not.toContain('hidden')
+    await user.click(search)
+    expect(props.onOpenPalette).toHaveBeenCalledTimes(1)
+  })
 })

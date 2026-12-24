@@ -146,6 +146,14 @@ export function ProfileMenu({
               <p className="num text-micro text-text3">
                 Net worth <span className="text-lavender-dim">{formatUsd(me.net_worth_cents)}</span>
               </p>
+              <p className="num text-micro text-text3">
+                Market Balance{' '}
+                <span className="text-lavender-dim">{formatUsd(me.balances.market_cents)}</span>
+              </p>
+              <p className="num text-micro text-text3">
+                Vault Balance{' '}
+                <span className="text-lavender-dim">{formatUsd(me.balances.vault_cents)}</span>
+              </p>
               {(me.login_streak_days ?? 0) > 0 && (
                 <p className="num text-micro text-text3">
                   {me.login_streak_days}-day check-in streak

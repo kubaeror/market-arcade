@@ -3,6 +3,7 @@ import { Lock, LogOut, Repeat, Search, ShieldCheck } from 'lucide-react'
 
 import type { BootstrapResponse, MeResponse, WorldStatusResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { formatUsd } from '../../lib/format'
 import { routePrefetchHandlers } from '../../lib/routePrefetch'
 import { PRIMARY_NAV, SECONDARY_NAV } from './nav'
 import { WorldClockSpeed } from './WorldClockSpeed'
@@ -128,6 +129,52 @@ export function MobileNavDrawer({
           })}
         </div>
       </div>
+
+      {me && (
+        <section
+          aria-label="Wallet balances"
+          data-testid="mobile-balances"
+          className="rounded-card border border-line bg-raised/50 p-3"
+        >
+          <p className="micro-label mb-2 text-text3">Wallet balances</p>
+          <dl className="grid grid-cols-2 gap-2">
+            <div
+              className="rounded-control border border-lavender-dim/25 bg-canvas/50 px-2.5 py-2"
+              aria-label={`Market Balance ${formatUsd(me.balances.market_cents)}`}
+            >
+              <dt className="flex items-center gap-1.5 text-micro tracking-wide text-text3 uppercase">
+                <span
+                  className="flex size-4 shrink-0 items-center justify-center rounded-full bg-lavender-dim/20 text-micro font-bold text-lavender-dim"
+                  aria-hidden
+                >
+                  M
+                </span>
+                Market Balance
+              </dt>
+              <dd className="num mt-1 text-xs font-semibold text-text">
+                {formatUsd(me.balances.market_cents)}
+              </dd>
+            </div>
+            <div
+              className="rounded-control border border-purple/30 bg-canvas/50 px-2.5 py-2"
+              aria-label={`Vault Balance ${formatUsd(me.balances.vault_cents)}`}
+            >
+              <dt className="flex items-center gap-1.5 text-micro tracking-wide text-text3 uppercase">
+                <span
+                  className="flex size-4 shrink-0 items-center justify-center rounded-full bg-purple/25 text-micro font-bold text-lavender"
+                  aria-hidden
+                >
+                  V
+                </span>
+                Vault Balance
+              </dt>
+              <dd className="num mt-1 text-xs font-semibold text-text">
+                {formatUsd(me.balances.vault_cents)}
+              </dd>
+            </div>
+          </dl>
+        </section>
+      )}
 
       {me && (
         <div className="rounded-card border border-line bg-raised/50 p-3">

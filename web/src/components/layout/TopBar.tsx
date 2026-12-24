@@ -116,7 +116,7 @@ export function TopBar({
             type="button"
             data-tour="search"
             onClick={onOpenPalette}
-            className="hidden size-8 items-center justify-center gap-2 rounded-full border border-line bg-raised/60 px-0 text-left text-[11px] text-text3 transition-colors hover:border-line-strong hover:text-text2 2xl:inline-flex 2xl:w-auto 2xl:justify-start 2xl:px-3"
+            className="inline-flex size-8 shrink-0 items-center justify-center gap-2 rounded-full border border-line bg-raised/60 px-0 text-left text-micro text-text3 transition-colors hover:border-line-strong hover:text-text2 2xl:w-auto 2xl:justify-start 2xl:px-3"
             aria-label="Open command palette"
           >
             <Search className="size-3.5 shrink-0" aria-hidden />
