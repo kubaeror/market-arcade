@@ -317,6 +317,30 @@ pub fn expected_intrinsic_sku_value_cents(
     let _ = unique_authored_bounds(meta)?;
     let float_expectation = expected_float_premium_bps_exact(catalog, crafting, sku)?;
     let pattern_expectation = expected_pattern_premium_bps_exact(catalog, crafting, sku)?;
+    expected_intrinsic_value_cents_from_premiums(
+        crafting,
+        reference_cents,
+        float_expectation,
+        pattern_expectation,
+    )
+}
+
+/// Shared closed-form intrinsic value for one unit given exact expected
+/// float/pattern premium rationals in bps.
+///
+/// Used by both direct valuation and the runtime catalog's bounded premium
+/// cache so there is a single valuation formula.
+pub(crate) fn expected_intrinsic_value_cents_from_premiums(
+    crafting: &CraftingConfig,
+    reference_cents: i64,
+    float_expectation: (i128, i128),
+    pattern_expectation: (i128, i128),
+) -> Result<i64, WorldError> {
+    if reference_cents <= 0 {
+        return Err(WorldError::InvalidGameRequest(
+            "usable reference price required".to_string(),
+        ));
+    }
     let (mut num, mut den) = add_fractions(float_expectation, pattern_expectation)?;
     if num < 0 {
         num = 0;
