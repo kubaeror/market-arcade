@@ -1,6 +1,7 @@
 //! VAULT730 Games Arcade phase-B HTTP routes: public case catalog/detail/feed,
 //! atomic case opening, session history/stats/preferences, Upgrader target
-//! search/preview/execute and result-action preview/execute endpoints.
+//! search/preview/execute, Case Battle quote/execute and result-action
+//! preview/execute endpoints.
 
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -9,18 +10,18 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use engine::WorldError;
 use engine::games::{
-    GameCaseQuery, GameFeedPage, GameHistoryPage, GamePreferencesPatch, GameResultSellPreview,
-    GameResultSellRequest, GameResultSellResult, GameStatsView, GamesPreferences,
-    OpenGameCasesRequest, OpenGameCasesResult, UpgradePreviewResult, UpgradeRequest, UpgradeResult,
-    UpgraderTargetPage, UpgraderTargetRequest,
+    BattleQuote, BattleRequest, BattleResult, GameCaseQuery, GameFeedPage, GameHistoryPage,
+    GamePreferencesPatch, GameResultSellPreview, GameResultSellRequest, GameResultSellResult,
+    GameStatsView, GamesPreferences, OpenGameCasesRequest, OpenGameCasesResult,
+    UpgradePreviewResult, UpgradeRequest, UpgradeResult, UpgraderTargetPage, UpgraderTargetRequest,
 };
 use serde::Serialize;
 
 use crate::dto::RevisionEnvelope;
 use crate::dto::games::{
-    GameCaseDetailResponse, GameFeedResponse, GameHistoryResponse, GameOverviewResponse,
-    GamePreferencesResponse, GameResultSellPreviewResponse, GameStatsResponse,
-    UpgradePreviewResponse, UpgraderTargetResponse,
+    BattleQuoteResponse, GameCaseDetailResponse, GameFeedResponse, GameHistoryResponse,
+    GameOverviewResponse, GamePreferencesResponse, GameResultSellPreviewResponse,
+    GameStatsResponse, UpgradePreviewResponse, UpgraderTargetResponse,
 };
 use crate::dto::games::{
     OpenCaseBody, case_sort_wire, parse_case_query, parse_feed_limit, parse_history_query,
@@ -67,6 +68,8 @@ pub fn router() -> Router<AppState> {
         .route("/games/upgrader/targets", post(upgrader_targets))
         .route("/games/upgrader/preview", post(upgrader_preview))
         .route("/games/upgrader/execute", post(upgrader_execute))
+        .route("/games/battles/quote", post(battle_quote))
+        .route("/games/battles", post(battle_execute))
         .route(
             "/games/result-actions/sell-to-vault/preview",
             post(result_action_preview),
@@ -492,6 +495,75 @@ pub async fn upgrader_execute(
     if !commit.replayed {
         let world = state.world.lock().await;
         broadcast_market_revision(&state, &world, "games_upgrader_execute");
+    }
+    Ok(into_http_response(commit))
+}
+
+/// `POST /api/games/battles/quote` — session-scoped read-only Case Battle
+/// quote. Business-invalid requests return HTTP 200 with `valid: false` and
+/// structured errors; never mutates, caches, consumes serial/RNG, broadcasts
+/// or embeds favorite flags.
+///
+/// # Errors
+///
+/// Returns structured auth/profile errors or `503 games_unavailable`.
+pub async fn battle_quote(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<BattleRequest>,
+) -> Result<Json<BattleQuoteResponse>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let world = state.world.lock().await;
+    let owner = verified_read_owner(&world, &claims)?;
+    let quote: BattleQuote = world
+        .battle_quote(&owner, &request)
+        .map_err(ApiError::from)?;
+    Ok(Json(envelope(world.revision, world.world_time_ms, quote)))
+}
+
+/// `POST /api/games/battles` — session-scoped atomic Case Battle execution
+/// with a required idempotency key and persisted replay cache; validation
+/// failures are structured and never cached.
+///
+/// # Errors
+///
+/// Returns structured auth/body/idempotency/battle errors or `503
+/// games_unavailable`.
+#[allow(clippy::too_many_lines)]
+pub async fn battle_execute(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<BattleRequest>,
+) -> Result<Response, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let key = require_idempotency_key(&headers)?;
+    let hash = request_hash(&request)?;
+    let now = now_ms();
+    let commit = state
+        .commit_idempotent_mutation(
+            &claims.profile_id,
+            "games.battles.execute",
+            Some(&key),
+            hash,
+            StatusCode::OK,
+            |world| {
+                verified_owner(world, &claims)?;
+                Ok(())
+            },
+            |world| {
+                let owner = verified_owner(world, &claims)?;
+                world
+                    .execute_case_battle(&owner, &request, now)
+                    .map_err(ApiError::from)
+            },
+            |result: BattleResult, revision, world_time_ms| {
+                response_value(&envelope::<BattleResult>(revision, world_time_ms, result))
+            },
+        )
+        .await?;
+    if !commit.replayed {
+        let world = state.world.lock().await;
+        broadcast_market_revision(&state, &world, "games_battle_execute");
     }
     Ok(into_http_response(commit))
 }

@@ -68,23 +68,27 @@ code, operator, SSE and media contracts anchor the route sections below.
   keep the domain-guard retry behavior below.
 - **Required games idempotency keys:** every VAULT730 Games Arcade mutation
   (`POST /api/games/cases/{case_id}/open`, `PATCH /api/games/preferences`,
-  `POST /api/games/upgrader/execute`,
+  `POST /api/games/upgrader/execute`, `POST /api/games/battles`,
   `POST /api/games/result-actions/sell-to-vault`) requires
   `X-Idempotency-Key`; missing or invalid headers return `400
   invalid_request`. Scopes are `games.cases.open`,
-  `games.preferences.patch`, `games.upgrader.execute` and
-  `games.result_actions.sell_to_vault`. Canonical request hashes include the
+  `games.preferences.patch`, `games.upgrader.execute`,
+  `games.battles.execute` and `games.result_actions.sell_to_vault`. Canonical
+  request hashes include the
   path case id and optional qty, the preference patch fields (distinguishing
   an absent field from explicit `null`, especially
   `auto_sell_threshold_cents`), the decoded canonical `UpgradeRequest`
-  (`instance_ids`, ordered `stacks`, single `target_sku` or ordered `steps`)
-  and ordered result item refs (`kind`, `item_id`, qty presence/value) plus
-  threshold. Successful responses replay the original body/revision after
+  (`instance_ids`, ordered `stacks`, single `target_sku` or ordered `steps`),
+  the decoded canonical `BattleRequest` (ordered `case_ids`, `opponents`,
+  `mode`) and ordered result item refs (`kind`, `item_id`, qty
+  presence/value) plus threshold. Successful responses replay the original
+  body/revision after
   restart without recharging, rerolling, double-consuming stake, duplicating
   items or double-crediting; validation failures are never cached; same key
   with a different canonical body returns `409 idempotency_key_reused`.
-  `POST /api/games/upgrader/targets` and
-  `POST /api/games/upgrader/preview` are read-only and need no idempotency
+  `POST /api/games/upgrader/targets`,
+  `POST /api/games/upgrader/preview` and
+  `POST /api/games/battles/quote` are read-only and need no idempotency
   key.
 - Amounts are integer USD cents. Percentages are basis points. The frontend
   formats only (see `web/src/lib/format.ts`); the engine never uses floats in
@@ -499,6 +503,8 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/games/upgrader/targets` | public (optional session) | `upgrader_targets` |
 | `POST` | `/api/games/upgrader/preview` | session cookie | `upgrader_preview` |
 | `POST` | `/api/games/upgrader/execute` | session cookie | `upgrader_execute` |
+| `POST` | `/api/games/battles/quote` | session cookie | `battle_quote` |
+| `POST` | `/api/games/battles` | session cookie | `battle_execute` |
 | `POST` | `/api/games/result-actions/sell-to-vault/preview` | session cookie | `result_action_preview` |
 | `POST` | `/api/games/result-actions/sell-to-vault` | session cookie | `result_action_execute` |
 | `GET` | `/api/gazette` | public | `list_gazette` |
@@ -4224,6 +4230,52 @@ open and result mutations fail closed with `503 games_unavailable`.
   after a shared-store restart) return the identical body/revision without
   double-consuming stake, rerolling or minting again; the same key with a
   different canonical body returns `409 idempotency_key_reused`.
+
+### Case Battles: quote and execution
+
+- `POST /api/games/battles/quote` requires the session cookie and is strictly
+  read-only (no idempotency key, no ETag/cache headers, no mutation, no
+  serial/RNG consumption and no revision broadcast). Body is `BattleRequest`
+  (`case_ids` ordered 1..=5 with repetition, `opponents` 1..=3 seats 1..=4,
+  optional `mode:"highest"|"underdog"` default `highest`;
+  `#[serde(deny_unknown_fields)]`). A 200
+  `RevisionEnvelope<BattleQuote>` returns `valid`, `errors`, `mode`,
+  `case_ids`, `case_cards`, `entry_fee_cents`, `opponents`, `eligible_bots`,
+  `selected_bots` and `can_execute`; case cards and bot views never embed
+  per-profile favorite/preference flags. Business validation failures
+  (`invalid_game_request` bounds, `game_case_not_found`,
+  `game_case_unavailable_season`, `game_case_unavailable_event`,
+  `insufficient_battle_bots`) return HTTP 200 with `valid: false`,
+  `can_execute: false` and structured `errors: [{code, message, field?}]`.
+  Missing/invalid session returns `401 unauthorized`, malformed JSON returns
+  `400 invalid_request`, invalid enum/unknown fields return `422
+  invalid_request`, and an absent games artifact or unusable pricing returns
+  `503 games_unavailable`.
+- `POST /api/games/battles` requires the session cookie and
+  `X-Idempotency-Key` (scope `games.battles.execute`; canonical request hash
+  computed from the decoded `BattleRequest`, independent of wire JSON field
+  order). Execution re-selects bots and revalidates player funds, case
+  availability and claims atomically without mutating on failure: all seats
+  pay the identical summed case entry fee (debited from `Wallet::Vault` and
+  recorded to the house treasury), the serial increments once, all seats open
+  every case from the deterministic `games_battle` stream, the winner receives
+  every minted unlocked outcome, and bounded history/feed/stats are updated.
+  Success returns `RevisionEnvelope<BattleResult>` (`record_id`, `serial`,
+  `mode`, `case_ids`, `case_cards`, `entry_fee_cents`, `seats` with compact
+  outcomes, `winner_seat`, `tie_break`, `player_net_cents`,
+  `player_outcome_value_cents`, `total_outcome_value_cents`, `message`) and
+  broadcasts a revision update (`games_battle_execute`). Structured errors
+  include `400 invalid_game_request`, `404 game_case_not_found`, `409
+  game_case_unavailable_season`, `409 game_case_unavailable_event`, `409
+  insufficient_battle_bots` with extras `requested` and `available`, `400
+  insufficient_funds` with extras `required_cents` and `available_cents`, `503
+  games_unavailable`, `422 invalid_request` for invalid mode/unknown fields,
+  and `400 invalid_request` for a missing/invalid idempotency key. Validation
+  failures are never cached; replays with the same key/canonical body
+  (including after a shared-store restart) return the identical body/revision
+  without double debit, bot budget charge, reroll or duplicate minting; the
+  same key with a different canonical body returns `409
+  idempotency_key_reused`.
 
 ### Result actions: Sell below threshold to VAULT
 

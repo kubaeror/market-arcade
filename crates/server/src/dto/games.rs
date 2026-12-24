@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use domain::games::{GameCaseFamily, GameCaseRarity, PoolType};
 use engine::games::{
-    GameCaseDetail, GameCaseQuery, GameCaseSort, GameCasesOverview, GameFeedPage, GameHistoryPage,
-    GameResultSellPreview, GameResultSellResult, GameStatsView, GamesPreferences,
-    OpenGameCasesResult, SortOrder, UpgradePreviewResult, UpgradeResult, UpgraderTargetPage,
+    BattleQuote, BattleResult, GameCaseDetail, GameCaseQuery, GameCaseSort, GameCasesOverview,
+    GameFeedPage, GameHistoryPage, GameResultSellPreview, GameResultSellResult, GameStatsView,
+    GamesPreferences, OpenGameCasesResult, SortOrder, UpgradePreviewResult, UpgradeResult,
+    UpgraderTargetPage,
 };
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,9 @@ pub struct OpenCaseBody {
     pub qty: Option<u32>,
 }
 
+/// Case Battle quote/execute request reuses the engine DTO
+/// (`#[serde(deny_unknown_fields)]`: ordered `case_ids`, `opponents`, `mode`).
+pub use engine::games::BattleRequest;
 /// Bounded preferences patch reuses the canonical engine DTO distinguishing
 /// absent fields from explicit `null`.
 pub use engine::games::GamePreferencesPatch;
@@ -68,6 +72,10 @@ pub type UpgraderTargetResponse = RevisionEnvelope<UpgraderTargetPage>;
 pub type UpgradePreviewResponse = RevisionEnvelope<UpgradePreviewResult>;
 /// Upgrader execute response envelope.
 pub type UpgradeResultResponse = RevisionEnvelope<UpgradeResult>;
+/// Case Battle quote response envelope.
+pub type BattleQuoteResponse = RevisionEnvelope<BattleQuote>;
+/// Case Battle execute response envelope.
+pub type BattleResultResponse = RevisionEnvelope<BattleResult>;
 
 /// Parsed history query parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
