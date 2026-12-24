@@ -3,6 +3,7 @@ import { Activity, BarChart3, Brain, CircleDollarSign, Gauge, ShieldCheck } from
 
 import type { ConsensusSnapshot, DemandSignal, MarketQuote, MarketItemSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { editionText } from '../../lib/enumLabels'
 import {
   formatPercentBps,
   formatQty,
@@ -219,7 +220,7 @@ export function MarketBadges({
       )}
       {item.wear_name && <Badge tone="outline">{item.wear_name}</Badge>}
       {item.edition && item.edition !== 'normal' && (
-        <Badge tone="outline">{item.edition === 'stattrak' ? 'StatTrak™' : humanizeKey(item.edition)}</Badge>
+        <Badge tone="outline">{editionText(item.edition)}</Badge>
       )}
       {item.stackable && <Badge tone="neutral">Stackable</Badge>}
       {item.demand && (

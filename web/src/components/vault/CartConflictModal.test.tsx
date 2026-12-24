@@ -65,6 +65,8 @@ describe('CartConflictModal', () => {
 
     expect(screen.getByText('Prices or stock changed')).toBeInTheDocument()
     expect(screen.getByText('Price for sticker-34_stack changed to $0.40')).toBeInTheDocument()
+    expect(screen.getByText('Price changed')).toBeInTheDocument()
+    expect(screen.queryByText('price changed')).not.toBeInTheDocument()
     expect(screen.getByText('$0.72')).toBeInTheDocument()
     expect(screen.getAllByText('$0.80').length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: /Confirm new total · \$0\.80/ })).toBeEnabled()

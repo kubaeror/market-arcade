@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { ArrowRight, Briefcase, CreditCard, Lock } from 'lucide-react'
 
 import type { InventoryItem } from '../../../api/types'
+import { shortRef } from '../../../lib/actorLabels'
 import { useCreditSummary } from '../../../hooks/creditQueries'
 import { formatLtvPercent } from '../../../lib/credit'
 import { formatPercentBps, formatUsd } from '../../../lib/format'
@@ -56,7 +57,8 @@ export function OverviewSidePanels({ items }: { items: InventoryItem[] }) {
                 </div>
                 {credit.loan ? (
                   <p className="rounded-card border border-warn/25 bg-warn/[0.05] px-3 py-2 text-[11px] text-warn">
-                    Active loan {credit.loan.id}: payoff {formatUsd(credit.loan.debt_cents)} · LTV{' '}
+                    Active loan <span title={credit.loan.id}>{shortRef(credit.loan.id)}</span>:{' '}
+                    payoff {formatUsd(credit.loan.debt_cents)} · LTV{' '}
                     {formatLtvPercent(credit.loan.ltv_bps)}
                     {credit.loan.grace_active ? ' · margin-call grace active' : ''}.
                   </p>

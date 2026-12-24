@@ -5,7 +5,8 @@ import { ArrowRight, ExternalLink } from 'lucide-react'
 import type { LeaderboardItem } from '../../../api/types'
 import { useRivalProfile } from '../../../hooks/portfolioQueries'
 import { cn } from '../../../lib/cn'
-import { formatSignedUsd, formatUsd, humanizeKey } from '../../../lib/format'
+import { difficultyLabel, venueLabel } from '../../../lib/enumLabels'
+import { formatSignedUsd, formatUsd, formatWorldTime, humanizeKey } from '../../../lib/format'
 import { Avatar } from '../../ui/Avatar'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
@@ -78,12 +79,11 @@ export function ProfilePreviewModal({
               <div className="flex flex-wrap items-center gap-1.5">
                 <h3 className="font-display text-lg font-bold text-text">{selected.name}</h3>
                 {selected.participant_type === 'profile' ? (
-                  <Badge tone="lavender-dim">{humanizeKey(selected.difficulty ?? 'profile')}</Badge>
+                  <Badge tone="lavender-dim">{difficultyLabel(selected.difficulty)}</Badge>
                 ) : (
                   <Badge tone="warn">{humanizeKey(selected.archetype ?? 'bot firm')}</Badge>
                 )}
               </div>
-              <p className="num text-[11px] text-text3">{selected.participant_id}</p>
               {rival?.firm && (
                 <p className="mt-1 text-[11px] text-text2">
                   {rival.firm.tagline} · Spokesperson {rival.firm.spokesperson}
@@ -156,14 +156,14 @@ export function ProfilePreviewModal({
                 <TBody>
                   {rival.recent_public_prints.slice(0, 6).map((print) => (
                     <TR key={print.id}>
-                      <TD className="num text-[10px] text-text3">{print.world_time_ms}</TD>
+                      <TD className="num text-[10px] text-text3">{formatWorldTime(print.world_time_ms)}</TD>
                       <TD
                         className="max-w-[180px] truncate text-[11px]"
                         title={`${itemDisplayName({ name: printLookup.get(print.sku)?.name, sku: print.sku })} · ${print.sku}`}
                       >
                         {itemDisplayName({ name: printLookup.get(print.sku)?.name, sku: print.sku })}
                       </TD>
-                      <TD className="text-[11px] capitalize">{print.venue.replace(/_/g, ' ')}</TD>
+                      <TD className="text-[11px]">{venueLabel(print.venue)}</TD>
                       <TD className="num text-right">{print.qty}</TD>
                       <TD className="num text-right">{formatUsd(print.unit_price_cents)}</TD>
                     </TR>

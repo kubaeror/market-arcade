@@ -10,6 +10,7 @@ import { Button } from '../ui/Button'
 import { Panel } from '../ui/Card'
 import { QuantityStepper } from '../ui/QuantityControls'
 import { ItemPicker } from '../venues/ItemPicker'
+import { pluralize } from '../../lib/format'
 
 /** Left column of the Quiet deal builder: what the profile gives. */
 export function QuietGivePanel({
@@ -82,8 +83,8 @@ export function QuietGivePanel({
                 </p>
                 <p className="mt-0.5 text-[11px] text-text3">
                   {indication.side === 'bid'
-                    ? `Counterparty bids ${quietPctLabel(indication.pct_bps)} · ${indication.qty_remaining} unit(s) left`
-                    : `Counterparty asks ${quietPctLabel(indication.pct_bps)} · ${indication.qty_remaining} unit(s) left`}
+                    ? `Counterparty bids ${quietPctLabel(indication.pct_bps)} · ${pluralize(indication.qty_remaining, 'unit')} left`
+                    : `Counterparty asks ${quietPctLabel(indication.pct_bps)} · ${pluralize(indication.qty_remaining, 'unit')} left`}
                 </p>
               </div>
               <Badge tone="lavender">{indication.side.toUpperCase()}</Badge>

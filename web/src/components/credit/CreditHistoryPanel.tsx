@@ -1,7 +1,8 @@
 import { History } from 'lucide-react'
 
 import type { CreditHistoryEntry } from '../../api/types'
-import { formatDateTime, formatUsd, humanizeKey } from '../../lib/format'
+import { shortRef } from '../../lib/actorLabels'
+import { formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
 import { formatLtvPercent } from '../../lib/credit'
 import { Badge, type BadgeTone } from '../ui/Badge'
 import { EmptyState } from '../ui/States'
@@ -71,7 +72,7 @@ export function CreditHistoryPanel({
           <TBody>
             {entries.map((entry) => (
               <TR key={entry.id}>
-                <TD className="num whitespace-nowrap text-text3">{formatDateTime(entry.at_ms)}</TD>
+                <TD className="num whitespace-nowrap text-text3">{formatWorldTime(entry.at_ms)}</TD>
                 <TD>
                   <Badge tone={kindTone(entry.kind)}>{humanizeKey(entry.kind)}</Badge>
                 </TD>
@@ -79,7 +80,9 @@ export function CreditHistoryPanel({
                   {formatUsd(entry.amount_cents)}
                 </TD>
                 <TD className="num text-right text-text2">{formatLtvPercent(entry.ltv_bps)}</TD>
-                <TD className="num text-[11px] text-text3">{entry.loan_id ?? '—'}</TD>
+                <TD className="num text-[11px] text-text3" title={entry.loan_id ?? undefined}>
+                  {entry.loan_id ? shortRef(entry.loan_id) : '—'}
+                </TD>
                 <TD className="max-w-[260px] text-[11px] text-text2">{entry.note || '—'}</TD>
               </TR>
             ))}

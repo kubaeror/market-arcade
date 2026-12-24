@@ -2,6 +2,7 @@ import { ArrowRight, Play, Plus } from 'lucide-react'
 
 import type { ProfileSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { difficultyLabel } from '../../lib/enumLabels'
 import { formatDateTime, formatUsd } from '../../lib/format'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -55,7 +56,9 @@ export function ProfileCard({
             {profile.name}
           </h3>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
-            <Badge tone={difficultyTone(profile.difficulty)}>{profile.difficulty}</Badge>
+            <Badge tone={difficultyTone(profile.difficulty)}>
+              {difficultyLabel(profile.difficulty)}
+            </Badge>
             {isActive && (
               <Badge tone="mint" dot>
                 Session live

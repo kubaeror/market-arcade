@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 
 import type { Contact, PathView } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { humanizeKey } from '../../lib/format'
 import {
   contactPathLink,
   contactServiceActions,
@@ -134,7 +135,7 @@ export function ContactCard({
         </p>
         {!locked && contact.active_features.length > 0 && (
           <p className="mt-1 text-[10px] text-text3">
-            Active features: {contact.active_features.slice(0, 3).map((tag) => tag.replace(/_/g, ' ')).join(' · ')}
+            Active features: {contact.active_features.slice(0, 3).map((tag) => humanizeKey(tag)).join(' · ')}
             {contact.active_features.length > 3 ? ` +${contact.active_features.length - 3}` : ''}
           </p>
         )}

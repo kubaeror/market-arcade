@@ -1,5 +1,6 @@
 import type { TapeEntry } from '../../api/types'
-import { formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
+import { venueLabel } from '../../lib/enumLabels'
+import { formatUsd, formatWorldTime } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
 
@@ -34,7 +35,7 @@ export function VaultRecentTradesPanel({ trades }: { trades: TapeEntry[] }) {
                         </td>
                         <td className="px-2 py-1.5">
                           <Badge tone={trade.venue === 'vault_retail' ? 'lavender' : trade.venue === 'vault_buyback' ? 'lavender-dim' : 'neutral'}>
-                            {humanizeKey(trade.venue)}
+                            {venueLabel(trade.venue)}
                           </Badge>
                         </td>
                         <td className="num px-2 py-1.5 text-right text-text2">{trade.qty}</td>

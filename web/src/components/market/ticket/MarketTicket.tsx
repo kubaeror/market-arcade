@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 
-import { formatQty, formatUsd } from '../../../lib/format'
+import { formatUsd, pluralize } from '../../../lib/format'
 import { Button } from '../../ui/Button'
 import { InlineError } from '../../ui/States'
 import { QuantityStepper } from '../../ui/QuantityControls'
@@ -133,7 +133,7 @@ export function MarketTicket({
       </div>
       {freshPreview && freshPreview.confirm_price_cents != null && (
         <p className="text-center text-[10px] text-text3">
-          Confirming up to {formatQty(freshPreview.immediate_fill_qty)} immediate unit(s) with a
+          Confirming up to {pluralize(freshPreview.immediate_fill_qty, 'immediate unit')} with a
           per-unit cap of {formatUsd(freshPreview.confirm_price_cents)}.
         </p>
       )}

@@ -2,13 +2,13 @@ import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Lock, Pencil, Plus, Trash2 } from 'lucide-react'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import { inventoryApi } from '../../api/endpoints'
 import type { InventoryLockerSummary } from '../../api/types'
 import { LOCKER_COLORS, LOCKER_ICON_OPTIONS } from '../../lib/lockerIconOptions'
 import { LockerIcon } from '../../lib/lockerIcons'
 import { cn } from '../../lib/cn'
-import { formatUsd } from '../../lib/format'
+import { formatUsd, pluralize } from '../../lib/format'
 import { invalidateInventoryState } from '../../lib/invalidation'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -94,7 +94,7 @@ export function LockerSidebar({
     } catch (error) {
       setDraftError(error)
       toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        formatApiError(error),
         'Could not save locker',
       )
     } finally {
@@ -110,7 +110,7 @@ export function LockerSidebar({
     try {
       const response = await inventoryApi.deleteLocker(deleteTarget.id)
       toast.success(
-        `Moved ${response.moved_instances} instance(s) and ${response.moved_stacks} stack(s) to Main Shelf${response.disabled_rules > 0 ? ` · disabled ${response.disabled_rules} rule(s)` : ''}.`,
+        `Moved ${pluralize(response.moved_instances, 'instance')} and ${pluralize(response.moved_stacks, 'stack')} to Main Shelf${response.disabled_rules > 0 ? ` · disabled ${pluralize(response.disabled_rules, 'rule')}` : ''}.`,
         'Locker deleted',
       )
       if (activeLockerId === deleteTarget.id) {
@@ -120,7 +120,7 @@ export function LockerSidebar({
       setDeleteTarget(null)
     } catch (error) {
       toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        formatApiError(error),
         'Could not delete locker',
       )
     } finally {

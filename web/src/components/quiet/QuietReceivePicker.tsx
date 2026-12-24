@@ -3,6 +3,7 @@ import { PackageOpen } from 'lucide-react'
 
 import type { QuietCounterpartyItem } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { wearText } from '../../lib/enumLabels'
 import { formatFloatMicro, formatQty, formatUsd } from '../../lib/format'
 import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
 import { itemDisplayName } from '../../lib/skuDisplay'
@@ -108,7 +109,7 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
                         <>
                           {item.wear && (
                             <Badge tone="outline" className="px-1.5 py-0 text-[9px]">
-                              {item.wear.toUpperCase()}
+                              {wearText(item.wear)}
                             </Badge>
                           )}
                           {item.float_micro != null && (

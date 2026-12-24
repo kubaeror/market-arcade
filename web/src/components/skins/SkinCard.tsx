@@ -4,12 +4,13 @@ import { Check, Lock, Maximize2, Star } from 'lucide-react'
 
 import type { StickerPreview } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { formatPercentBps, formatUsd } from '../../lib/format'
+import { formatPercentBps, formatUsd, formatWorldTime } from '../../lib/format'
 import type { SkinCardData } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatTradeLockRemaining, tradeVariantLine } from '../../lib/trade'
 import { FloatBadges } from '../ui/FloatBadges'
 import { ItemImage } from '../ui/ItemImage'
+import { patternTierLabel } from '../../lib/enumLabels'
 
 export type SkinCardMode = 'trade' | 'market' | 'vault' | 'inventory'
 
@@ -150,6 +151,17 @@ export function SkinCard({
     remainingLock ||
     (item.locked ? 'Locked' : item.status === 'listed' ? 'Listed' : '')
   const lockLabel = lockLabelOverride !== undefined ? lockLabelOverride : autoLockLabel
+  const listedStatus =
+    item.status === 'listed' || Boolean(lockLabel?.toLowerCase().includes('listed'))
+  const lockAriaLabel = lockLabel
+    ? listedStatus
+      ? 'Listed in open order'
+      : mode === 'trade' && item.locked
+        ? item.unlock_at_ms != null && item.unlock_at_ms > worldTimeMs
+          ? `Trade locked until ${formatWorldTime(item.unlock_at_ms)}`
+          : 'Trade locked'
+        : `Status: ${lockLabel}`
+    : undefined
   const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
   const variant =
     variantLineOverride ??
@@ -198,7 +210,7 @@ export function SkinCard({
         {lockLabel && (
           <span
             className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas/80 px-1.5 py-0.5 text-[10px] leading-none font-semibold text-text2"
-            aria-label={`Trade locked: ${lockLabel}`}
+            aria-label={lockAriaLabel}
           >
             <Lock className="size-2.5" aria-hidden /> {lockLabel}
           </span>
@@ -263,7 +275,7 @@ export function SkinCard({
       <p className="num mt-1 truncate text-[10px] font-medium tracking-wide text-text3 uppercase">
         {variant}
         {variantExtra ? ` · ${variantExtra}` : ''}
-        {item.pattern_tier ? ` · ${item.pattern_tier.replace(/_/g, ' ')}` : ''}
+        {item.pattern_tier ? ` · ${patternTierLabel(item.pattern_tier) ?? item.pattern_tier}` : ''}
       </p>
       <FloatBadges
         badges={item.float_badges}

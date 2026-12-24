@@ -89,7 +89,9 @@ export function ArmoryHistoryPanel() {
                           >
                             {itemDisplayName({ name: detail?.name, sku: redemption.sku })}
                           </p>
-                          <p className="num text-[10px] text-text3">{redemption.offer_id}</p>
+                          <p className="num text-[10px] text-text3" title={redemption.offer_id}>
+                            {redemption.offer_id.replace(/^arm_offer_?/, 'Offer #')}
+                          </p>
                         </TD>
                         <TD className="num text-right text-text">×{formatQty(redemption.qty)}</TD>
                         <TD className="num text-right font-semibold text-lavender">
@@ -97,11 +99,11 @@ export function ArmoryHistoryPanel() {
                         </TD>
                         <TD className="text-[11px] text-text2">
                           {redemption.instance_id ? (
-                            <span className="num" title={redemption.instance_id}>
+                            <span className="num" title={`Instance ID: ${redemption.instance_id}`}>
                               {instanceDisplayName(redemption.instance_id)}
                             </span>
                           ) : redemption.stack_id ? (
-                            <span className="num" title={redemption.stack_id}>
+                            <span className="num" title={`Stack ID: ${redemption.stack_id}`}>
                               {stackDisplayName(redemption.stack_id)}
                             </span>
                           ) : (

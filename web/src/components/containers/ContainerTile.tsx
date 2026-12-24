@@ -4,7 +4,7 @@ import { KeyRound, Package, Search, Sparkles } from 'lucide-react'
 
 import type { ContainerOpenRequest } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { formatQty, formatUsd } from '../../lib/format'
+import { formatQty, formatUsd, pluralize } from '../../lib/format'
 import {
   buildContainerOpenRequest,
   containerOpenMax,
@@ -91,7 +91,7 @@ export function ContainerTileCard({
   const keysHref = `/market?search=${encodeURIComponent(tile.keySku ?? keyLabel)}`
   const maxReason = !tile.requiresKey
     ? `No containers left in this stack.`
-    : `Need ${tile.requiresKey ? 'containers and matching keys' : 'containers'} to open — you have ${tile.qty} container(s) and ${tile.keysOwned} key(s).`
+    : `Need ${tile.requiresKey ? 'containers and matching keys' : 'containers'} to open — you have ${pluralize(tile.qty, 'container')} and ${pluralize(tile.keysOwned, 'key')}.`
   const keylessReason = tile.requiresKey
     ? `This container requires ${keyLabel}. Find keys on the Market.`
     : 'No containers left to open.'
@@ -261,7 +261,7 @@ export function ContainerTileCard({
             hint={
               !canOpenAny
                 ? maxReason
-                : `Open ${effectiveQty} container(s) bounded by ${maxOpens} per request (${tile.opensAvailable} openable now).`
+                : `Open ${pluralize(effectiveQty, 'container')} bounded by ${maxOpens} per request (${tile.opensAvailable} openable now).`
             }
             onClick={() =>
               onOpen(buildContainerOpenRequest(tile.sku, 'n', effectiveQty, maxOpens))

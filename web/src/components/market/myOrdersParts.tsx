@@ -2,8 +2,10 @@ import { Link } from 'react-router-dom'
 import { XCircle } from 'lucide-react'
 
 import type { IcebergView, LadderView, OrderView } from '../../api/types'
+import { shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
-import { formatQty, formatUsd, humanizeKey } from '../../lib/format'
+import { orderKindLabel, orderStatusLabel, sideLabel } from '../../lib/enumLabels'
+import { formatQty, formatUsd } from '../../lib/format'
 import { skuDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -37,20 +39,22 @@ export function OrdersTable({
           <TR key={order.id}>
             <TD>
               <div className="flex flex-col">
-                <span className="font-display text-[11px] font-semibold text-text">{order.id}</span>
                 <Link
                   to={`/market/${encodeURIComponent(order.sku)}`}
-                  className="max-w-[170px] truncate text-[10px] text-text3 hover:text-lavender-dim"
+                  className="max-w-[190px] truncate font-display text-[11px] font-semibold text-text hover:text-lavender-dim"
                   title={`${skuDisplayName(order.sku)} · ${order.sku}`}
                 >
                   {skuDisplayName(order.sku)}
                 </Link>
+                <span className="num text-[10px] text-text3" title={order.id}>
+                  Order {shortRef(order.id)}
+                </span>
               </div>
             </TD>
             <TD>
-              <Badge tone={order.side === 'buy' ? 'lavender-dim' : 'loss'}>{order.side.toUpperCase()}</Badge>
+              <Badge tone={order.side === 'buy' ? 'lavender-dim' : 'loss'}>{sideLabel(order.side)}</Badge>
             </TD>
-            <TD className="text-text2 capitalize">{order.kind}</TD>
+            <TD className="text-text2">{orderKindLabel(order.kind)}</TD>
             <TD className="num text-right text-text">
               {order.price_cents != null ? formatUsd(order.price_cents) : 'MKT'}
             </TD>
@@ -74,7 +78,7 @@ export function OrdersTable({
                         : 'neutral'
                 }
               >
-                {humanizeKey(order.status)}
+                {orderStatusLabel(order.status)}
               </Badge>
             </TD>
             <TD className="num text-[11px] text-text3">
@@ -118,7 +122,7 @@ export function LadderCard({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone={ladder.side === 'buy' ? 'lavender-dim' : 'loss'}>{ladder.side.toUpperCase()}</Badge>
+            <Badge tone={ladder.side === 'buy' ? 'lavender-dim' : 'loss'}>{sideLabel(ladder.side)}</Badge>
             <Link
               to={`/market/${encodeURIComponent(ladder.sku)}`}
               className="truncate text-xs font-semibold text-text hover:text-lavender-dim"
@@ -137,7 +141,7 @@ export function LadderCard({
                       : 'neutral'
               }
             >
-              {humanizeKey(ladder.status)}
+              {orderStatusLabel(ladder.status)}
             </Badge>
           </div>
           <p className="num mt-1.5 text-[11px] text-text2">
@@ -173,7 +177,7 @@ export function LadderCard({
                 ? 'border-purple/25 bg-purple/6 text-text2'
                 : 'border-line bg-white/4 text-text3',
             )}
-            title={`${child.order_id} · ${child.status}`}
+            title={`Order ID: ${child.order_id} · ${orderStatusLabel(child.status)}`}
           >
             {formatUsd(child.price_cents)} ×{formatQty(child.qty)}
             <span className="text-text3">
@@ -198,7 +202,7 @@ export function IcebergCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-2">
           <Badge tone={iceberg.side === 'buy' ? 'lavender-dim' : 'loss'}>
-            {iceberg.side.toUpperCase()}
+            {sideLabel(iceberg.side)}
           </Badge>
           <Link
             to={`/market/${encodeURIComponent(iceberg.sku)}`}
@@ -211,7 +215,7 @@ export function IcebergCard({
           <span className="num text-text2">@ {formatUsd(iceberg.price_cents)}</span>
         </span>
         <Badge tone={iceberg.status === 'open' ? 'profit' : 'neutral'}>
-          {humanizeKey(iceberg.status)}
+          {orderStatusLabel(iceberg.status)}
         </Badge>
       </div>
       <div className="num mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-text3">
@@ -220,7 +224,9 @@ export function IcebergCard({
         <span>Filled {formatQty(iceberg.filled_qty)}</span>
         <span>Hidden {formatQty(iceberg.hidden_qty)}</span>
         {iceberg.current_order_id && (
-          <span className="text-text3">Tip order {iceberg.current_order_id}</span>
+          <span className="text-text3" title={iceberg.current_order_id}>
+            Tip order {shortRef(iceberg.current_order_id)}
+          </span>
         )}
       </div>
     </div>

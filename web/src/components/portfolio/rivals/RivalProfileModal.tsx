@@ -8,6 +8,7 @@ import {
   capitalConditionTone,
   rivalryLabelTone,
 } from '../../../lib/league'
+import { venueLabel } from '../../../lib/enumLabels'
 import {
   formatSignedUsd,
   formatUsd,
@@ -137,7 +138,7 @@ export function RivalProfileModal({
                       >
                         {itemDisplayName({ name: printLookup.get(print.sku)?.name, sku: print.sku })}
                       </TD>
-                      <TD className="text-[11px] capitalize">{print.venue.replace(/_/g, ' ')}</TD>
+                      <TD className="text-[11px]">{venueLabel(print.venue)}</TD>
                       <TD className="num text-right">{print.qty}</TD>
                       <TD className="num text-right">{formatUsd(print.unit_price_cents)}</TD>
                       <TD className="num text-right font-medium">{formatUsd(print.gross_cents)}</TD>

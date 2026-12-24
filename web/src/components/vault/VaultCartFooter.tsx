@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import { AlertTriangle, Gift, RefreshCw } from 'lucide-react'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import type { CheckoutPreviewResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
@@ -49,9 +49,7 @@ export function VaultCartFooter({
           role="alert"
           className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
         >
-          {isApiError(checkoutError)
-            ? `${checkoutError.code}: ${checkoutError.message}`
-            : errorMessage(checkoutError)}
+          {formatApiError(checkoutError)}
         </p>
       )}
       <div className="space-y-2 rounded-card border border-line bg-canvas/60 px-3 py-3 text-xs">

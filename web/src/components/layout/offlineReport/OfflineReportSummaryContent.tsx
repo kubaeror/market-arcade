@@ -3,14 +3,7 @@ import { ArrowRight, Newspaper, TrendingDown, TrendingUp } from 'lucide-react'
 
 import type { OfflineReport, OfflineReportSummary } from '../../../api/types'
 import { cn } from '../../../lib/cn'
-import {
-  formatDuration,
-  formatIndexMicros,
-  formatQty,
-  formatSignedUsd,
-  formatUsd,
-  formatWorldTime,
-} from '../../../lib/format'
+import { formatDuration, formatIndexMicros, formatQty, formatSignedUsd, formatUsd, formatWorldTime, pluralize } from '../../../lib/format'
 import { Badge } from '../../ui/Badge'
 
 export function OfflineReportSummaryContent({
@@ -197,12 +190,12 @@ export function OfflineReportSummaryContent({
                 New Gazette #{issue} <ArrowRight className="size-2.5" aria-hidden />
               </Link>
             ))}
-            {leaks.length > 0 && <Badge tone="warn">{leaks.length} Quiet Desk leak(s)</Badge>}
+            {leaks.length > 0 && <Badge tone="warn">{pluralize(leaks.length, 'Quiet Desk leak')}</Badge>}
             {liquidations.length > 0 && (
-              <Badge tone="loss">{liquidations.length} liquidation event(s)</Badge>
+              <Badge tone="loss">{pluralize(liquidations.length, 'liquidation event')}</Badge>
             )}
             {marginEvents.length > 0 && (
-              <Badge tone="loss">{marginEvents.length} margin event(s)</Badge>
+              <Badge tone="loss">{pluralize(marginEvents.length, 'margin event')}</Badge>
             )}
             {report?.regime_changes.map((change, index) => (
               <Badge key={index} tone="info">
@@ -210,13 +203,13 @@ export function OfflineReportSummaryContent({
               </Badge>
             ))}
             {watchlistAlerts.length > 0 && (
-              <Badge tone="lavender-dim">{watchlistAlerts.length} watchlist alert(s)</Badge>
+              <Badge tone="lavender-dim">{pluralize(watchlistAlerts.length, 'watchlist alert')}</Badge>
             )}
-            {missedCount > 0 && <Badge tone="warn">{missedCount} missed item(s)</Badge>}
+            {missedCount > 0 && <Badge tone="warn">{pluralize(missedCount, 'missed item')}</Badge>}
             {autoFileEvents.length > 0 && (
-              <Badge tone="profit">{autoFileEvents.length} auto-file move(s)</Badge>
+              <Badge tone="profit">{pluralize(autoFileEvents.length, 'auto-file move')}</Badge>
             )}
-            {promos.length > 0 && <Badge tone="lavender">{promos.length} promo change(s)</Badge>}
+            {promos.length > 0 && <Badge tone="lavender">{pluralize(promos.length, 'promo change')}</Badge>}
           </div>
 
           {latestRecap && (

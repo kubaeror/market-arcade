@@ -3,6 +3,7 @@ import { Radio } from 'lucide-react'
 import type { TapeEntry } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd, formatWorldTime } from '../../lib/format'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
 import { VENUE_LABEL, VENUE_TONE } from '../../lib/news'
 import { skuDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
@@ -19,6 +20,7 @@ export function ReplayPrintsPanel({
   printsLoading: boolean
   snapshotPrints: TapeEntry[]
 }) {
+  const directory = useActorDirectory()
   return (
                     <Panel
                       title="Tape prints at or before cursor"
@@ -67,7 +69,8 @@ export function ReplayPrintsPanel({
                                 <TD className="num text-right">{formatUsd(entry.unit_price_cents)}</TD>
                                 <TD className="num text-right font-medium">{formatUsd(entry.gross_cents)}</TD>
                                 <TD className="num max-w-[150px] truncate text-[10px] text-text3">
-                                  {entry.buyer_id} → {entry.seller_id}
+                                  <span title={entry.buyer_id}>{directory.label(entry.buyer_id, 'Trader')}</span> →{' '}
+                                  <span title={entry.seller_id}>{directory.label(entry.seller_id, 'Trader')}</span>
                                 </TD>
                               </TR>
                             ))}

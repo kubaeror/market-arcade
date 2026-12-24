@@ -1,6 +1,8 @@
 import { AlertTriangle, CheckCircle2, ListChecks } from 'lucide-react'
 
+import { formatApiError } from '../../api/client'
 import type { BasketExecuteResponse, BasketPreviewResponse } from '../../api/types'
+import { basketLegKindLabel, basketLegStatusLabel } from '../../lib/enumLabels'
 import { cn } from '../../lib/cn'
 import { formatSignedUsd, formatUsd } from '../../lib/format'
 import { skuDisplayName } from '../../lib/skuDisplay'
@@ -76,7 +78,7 @@ export function BasketResultPanel({
                 {meta?.name ?? (leg.sku ? skuDisplayName(leg.sku) : leg.kind)}
               </span>
               <span className="num hidden text-[10px] text-lavender-dim sm:inline">
-                {meta?.description ?? leg.kind}
+                {meta?.description ?? basketLegKindLabel(leg.kind)}
               </span>
               <Badge
                 tone={
@@ -87,11 +89,11 @@ export function BasketResultPanel({
                       : 'loss'
                 }
               >
-                {leg.status}
+                {basketLegStatusLabel(leg.status)}
               </Badge>
               {leg.error && (
-                <span className="w-full text-[10px] text-loss">
-                  {leg.error.code}: {leg.error.message}
+                <span className="w-full text-[10px] text-loss" title={leg.error.code}>
+                  {formatApiError(leg.error)}
                 </span>
               )}
             </li>

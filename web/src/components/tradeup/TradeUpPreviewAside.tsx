@@ -1,6 +1,7 @@
 import { ShieldAlert, Sparkles } from 'lucide-react'
 
 import type { TradeUpPreviewResponse } from '../../api/types'
+import { rarityLabel } from '../../lib/enumLabels'
 import { formatUsd } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -40,7 +41,7 @@ export function TradeUpPreviewAside({
             </h2>
             <p className="mt-0.5 text-[10px] text-text3">
               {previewFresh
-                ? `Rarity ${preview?.rarity.replace(/_/g, ' ')} → ${preview?.output_rarity.replace(/_/g, ' ')}`
+                ? `Rarity ${rarityLabel(preview?.rarity ?? '')} → ${rarityLabel(preview?.output_rarity ?? '')}`
                 : 'Preview appears once all slots are filled'}
             </p>
           </div>

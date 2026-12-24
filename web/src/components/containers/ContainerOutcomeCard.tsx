@@ -2,10 +2,11 @@ import { Flame } from 'lucide-react'
 
 import type { ContainerOutcome } from '../../api/types'
 import { rarityColor, rarityLabel } from '../../lib/catalogFacets'
+import { editionText, wearText } from '../../lib/enumLabels'
 import { cn } from '../../lib/cn'
 import { formatFloatMicro, formatUsd, humanizeKey } from '../../lib/format'
 import { isHitOutcome } from '../../lib/containers'
-import { itemDisplayName } from '../../lib/skuDisplay'
+import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import { Badge, RarityPill } from '../ui/Badge'
 import { FloatBadges } from '../ui/FloatBadges'
 import { ItemImage } from '../ui/ItemImage'
@@ -38,9 +39,9 @@ export function ContainerOutcomeCard({
   })
   const color = rarityColor(outcome.rarity)
   const variant = [
-    outcome.wear,
-    outcome.edition && outcome.edition !== 'normal' ? outcome.edition : null,
-    outcome.stat_trak ? 'StatTrak' : null,
+    wearText(outcome.wear),
+    outcome.edition && outcome.edition !== 'normal' ? editionText(outcome.edition) : null,
+    outcome.stat_trak && outcome.edition !== 'stattrak' ? 'StatTrak™' : null,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -105,8 +106,8 @@ export function ContainerOutcomeCard({
               {outcome.big_pull ? ' · BIG PULL' : ''}
             </Badge>
           )}
-          {outcome.stat_trak && (
-            <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">StatTrak</Badge>
+          {outcome.stat_trak && outcome.edition !== 'stattrak' && (
+            <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">StatTrak™</Badge>
           )}
           {outcome.is_rare_special && (
             <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">Rare special</Badge>
@@ -121,8 +122,8 @@ export function ContainerOutcomeCard({
           />
         </div>
         {outcome.instance_id && (
-          <p className="num mt-1 truncate text-[9px] text-text3" title={outcome.instance_id}>
-            Instance #{outcome.instance_id.replace(/^inst_/, '').slice(0, 8)}
+          <p className="num mt-1 truncate text-[9px] text-text3" title={`Instance ID: ${outcome.instance_id}`}>
+            {instanceDisplayName(outcome.instance_id)}
           </p>
         )}
       </div>

@@ -9,7 +9,7 @@ import {
 } from '../../hooks/predictionsQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
-import { formatWorldTime } from '../../lib/format'
+import { formatSignedUsd, formatWorldTime } from '../../lib/format'
 import { MarketCard } from '../../components/predictions/MarketCard'
 import { PositionsPanel } from '../../components/predictions/PositionsPanel'
 import { PredictionTapePanel } from '../../components/predictions/PredictionTape'
@@ -81,6 +81,10 @@ export function PredictionsPage() {
   const openCount = countOpenPredictionMarkets(activeMarkets, worldNow)
   const config = marketsQuery.data?.config
   const tape = marketsQuery.data?.prediction_tape ?? []
+  const marketQuestions = useMemo(
+    () => new Map(items.map((item) => [item.market_id, item.question])),
+    [items],
+  )
   const vaultBalance = meQuery.data?.balances.vault_cents ?? 0
   const positionValue = positionsQuery.data?.total_value_cents ?? 0
   const openPositions = positions.filter((position) => position.status === 'open').length
@@ -188,12 +192,12 @@ export function PredictionsPage() {
                   <MarketCard key={item.market_id} item={item} worldNow={worldNow} />
                 ))}
               </div>
-              <PredictionTapePanel entries={tape} />
+              <PredictionTapePanel entries={tape} marketQuestions={marketQuestions} />
             </div>
           )}
           {activeMarkets.length > 0 && (
             <div className="xl:hidden">
-              <PredictionTapePanel entries={tape} />
+              <PredictionTapePanel entries={tape} marketQuestions={marketQuestions} />
             </div>
           )}
         </div>
@@ -217,14 +221,14 @@ export function PredictionsPage() {
                 markets; settled payouts are credited to Vault Balance automatically. Total
                 unrealized on open positions:{' '}
                 <span className={cn('num font-medium', unrealized >= 0 ? 'text-profit' : 'text-loss')}>
-                  {unrealized >= 0 ? '+' : '-'}${Math.abs(unrealized / 100).toFixed(2)}
+                  {formatSignedUsd(unrealized)}
                 </span>
                 .
               </p>
             )}
           </div>
           <div className="hidden xl:block">
-            <PredictionTapePanel entries={tape} />
+            <PredictionTapePanel entries={tape} marketQuestions={marketQuestions} />
           </div>
         </div>
       )}

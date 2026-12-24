@@ -3,7 +3,7 @@ import { Mail, MessageSquare, Shield } from 'lucide-react'
 
 import type { ContactDetail, ContactMessage, ExchangeOffer } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { formatUsd, formatWorldTime } from '../../lib/format'
+import { formatUsd, formatWorldTime, pluralize } from '../../lib/format'
 import { offerStatusMeta, partnerKindLabel } from '../../lib/exchange'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -102,7 +102,7 @@ export function ContactInboxTab({
                         <p className="rounded-xl border border-dashed border-line px-3 py-5 text-center text-[11px] text-text3">
                           No open Exchange offers with {contact.name} right now.
                           {contactOffers.length > 0
-                            ? ` ${contactOffers.length} closed offer(s) remain in your history.`
+                            ? ` ${pluralize(contactOffers.length, 'closed offer')} ${contactOffers.length === 1 ? 'remains' : 'remain'} in your history.`
                             : ' Build one in the Exchange trade builder.'}
                         </p>
                       ) : (

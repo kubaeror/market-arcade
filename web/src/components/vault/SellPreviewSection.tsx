@@ -1,8 +1,9 @@
 import { AlertTriangle, Bell, BellRing, ExternalLink, ShieldCheck } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import type { BuybackPreviewResponse } from '../../api/types'
+import { intakeStateLabel } from '../../lib/enumLabels'
 import { formatCountdown, formatPercentBps, formatUsd } from '../../lib/format'
 import type { SellCandidate } from '../../lib/sell'
 import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
@@ -138,7 +139,7 @@ export function SellPreviewSection({
               )}
               {previewBlockingError != null && (
                 <p className="text-[11px] text-text3">
-                  Server check: {previewBlockingError.code.replace(/_/g, ' ')} — adjust your
+                  Server check: {formatApiError(previewBlockingError)} — adjust your
                   selection or use an alternative above.
                 </p>
               )}
@@ -147,9 +148,7 @@ export function SellPreviewSection({
                   role="alert"
                   className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
                 >
-                  {isApiError(executeError)
-                    ? `${executeError.code}: ${executeError.message}`
-                    : errorMessage(executeError)}
+                  {formatApiError(executeError)}
                 </p>
               )}
 
@@ -198,7 +197,7 @@ export function SellPreviewSection({
                             >
                               {skuDisplayName(line.sku)}
                               <span className="ml-1.5 text-[9px] text-text3 uppercase">
-                                {line.intake_state}
+                                {intakeStateLabel(line.intake_state)}
                               </span>
                             </td>
                             <td className="num px-2 py-1.5 text-right text-text2">{line.qty}</td>

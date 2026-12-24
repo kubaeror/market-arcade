@@ -66,7 +66,7 @@ export function TradeUpPreviewSummary({
             {preview.instance_ids.length} / {preview.required_inputs}
           </p>
           <p className="text-[10px] text-text3 capitalize">
-            {preview.rarity.replace(/_/g, ' ')}
+            {rarityLabel(preview.rarity)}
           </p>
         </div>
         <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
