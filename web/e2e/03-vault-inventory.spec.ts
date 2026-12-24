@@ -110,6 +110,8 @@ test.describe('VAULT730, inventory and item systems', () => {
     const tileAfter = page
       .locator(`[data-testid="inventory-tile"][data-sku="${BANANA_SKU}"]`)
       .first()
+    // Wait for the post-buyback inventory refetch before reopening the drawer.
+    await expect(tileAfter.getByText('×7')).toBeVisible()
     await tileAfter.getByRole('button', { name: /Open Sticker \| Banana details/ }).click()
     const drawerAgain = page.getByRole('dialog', { name: /Sticker \| Banana/ })
     await expect(drawerAgain).toBeVisible()
