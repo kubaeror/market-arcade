@@ -40,7 +40,7 @@ export function ItemImage({
         : null
 
   return (
-    <div className={cn('relative flex items-center justify-center overflow-hidden', className)}>
+    <div className={cn('relative isolate z-0 flex items-center justify-center overflow-hidden', className)}>
       {glowColor && (
         <div
           aria-hidden

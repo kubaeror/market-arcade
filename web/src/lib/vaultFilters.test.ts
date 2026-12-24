@@ -41,6 +41,7 @@ describe('vault filters URL sync', () => {
   })
 
   it('falls back to defaults for unknown sort/intake and round-trips cleanly', () => {
+    expect(DEFAULT_VAULT_FILTERS.sort).toBe('price_to_steam_asc')
     const fallback = parseVaultFilters('sort=unknown&intake_state=weird&page=0')
     expect(fallback.sort).toBe(DEFAULT_VAULT_FILTERS.sort)
     expect(fallback.intakeState).toBe('')

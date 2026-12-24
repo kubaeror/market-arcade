@@ -242,7 +242,9 @@ fn expected_market_order(
                 return None;
             }
             let discount = quote_discount(quote);
-            if only_discounted && discount.is_none_or(|value| value <= 0) {
+            if (only_discounted || matches!(sort, "biggest_discount" | "below_steam"))
+                && discount.is_none_or(|value| value <= 0)
+            {
                 return None;
             }
             if only_with_orders && quote.best_bid_cents.is_none() && quote.best_ask_cents.is_none()
@@ -622,6 +624,13 @@ async fn market_and_vault_reads_match_direct_scans_across_mutations_and_ticks() 
             .filter(|sku| {
                 if sort_mode == "sale" {
                     vault_quotes[&sku.id].promo.is_some()
+                } else if sort_mode == "discount" {
+                    let reference = world_snapshot_quotes[&sku.id].reference_price_cents.max(1);
+                    engine::valuation::mul_div_sat(
+                        reference.saturating_sub(vault_quotes[&sku.id].sale_cents),
+                        10_000,
+                        reference,
+                    ) > 0
                 } else {
                     true
                 }

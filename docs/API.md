@@ -2087,10 +2087,12 @@ Public paginated SKU catalog + live market summary. Query parameters:
 - `only_with_orders` (best bid or ask exists),
 - `only_listed` / `has_ask` (`true/1`; only SKUs with a live resting ask),
 - `sort`: `best_price` (default, alias `price_asc`), `price_desc`,
-  `below_steam` (deepest discount vs Steam first),
+  `below_steam` (deepest discount vs Steam first; only rows with a positive
+  best-ask discount, excluding over-Steam/no-ask rows),
   `price_to_steam_asc` (smallest price/reference ratio first),
-  `biggest_discount`, `biggest_spread`, `newly_listed`, `top_volume`
-  (tie-break SKU ascending),
+  `biggest_discount` (deepest positive discount vs Steam first; only rows with
+  a positive best-ask discount, excluding over-Steam/no-ask rows),
+  `biggest_spread`, `newly_listed`, `top_volume` (tie-break SKU ascending),
 - `page` (1-based, default 1), `per_page` (default 24, max 100).
 
 **200 OK**
@@ -2824,7 +2826,9 @@ Query parameters:
   and `rarity_name` (applied after conditions, before pagination).
 - `sort`: same sort names as `/api/market/items`, default `top_volume`
   (`volume_24h_gross_cents` desc, `volume_24h_qty` desc, SKU ascending); all
-  sorts end with SKU ascending tie-break.
+  sorts end with SKU ascending tie-break. `biggest_discount` and `below_steam`
+  restrict rows to positive best-ask discounts (excluding over-Steam/no-ask
+  rows) before pagination, matching `/api/market/items`.
 - `screens`: optional JSON array of saved-screen query summaries (max 8
   entries, 32 KiB raw) `{id, logic?, conditions, include_skus?}`; ids must be
   unique and 1–64 chars, each screen accepts up to 32 conditions. Returns one
@@ -3204,7 +3208,9 @@ validated against the catalog — empty, blank-token or unknown categories retur
 `in_stock` (`true/1`), `intake_state` (`open|limited|full|reopening`), `sort`
 (`name`, `price_asc`, `price_desc`, `discount`, `promo`, `below_steam`,
 `price_to_steam_asc`, `demand`, `stock`, `buyback`), `page` (default 1),
-`per_page` (default 24, max 100).
+`per_page` (default 24, max 100). `sort=discount` and `sort=below_steam`
+return only rows with a positive discount vs Steam reference (excluding
+over-Steam/zero-discount rows); no other sort filters rows.
 
 **200 OK**
 

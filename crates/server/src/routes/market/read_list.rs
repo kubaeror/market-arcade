@@ -433,6 +433,11 @@ impl MarketListRow<'_> {
         if filters.only_discounted && self.discount_bps.is_none_or(|discount| discount <= 0) {
             return false;
         }
+        if matches!(filters.sort.as_str(), "biggest_discount" | "below_steam")
+            && self.discount_bps.is_none_or(|discount| discount <= 0)
+        {
+            return false;
+        }
         if filters.only_with_orders
             && self.best_bid_cents.is_none()
             && self.best_ask_cents.is_none()

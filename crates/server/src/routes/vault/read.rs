@@ -292,6 +292,8 @@ pub async fn list_items(
     let start = (filters.page - 1).saturating_mul(filters.per_page);
     let (page_items, total, total_pages) = if needs_quote {
         let mut rows: Vec<VaultListRow<'_>> = Vec::with_capacity(candidates.len());
+        let positive_discount_only =
+            filters.below_steam || matches!(filters.sort.as_str(), "discount" | "below_steam");
         for sku in candidates {
             let key = vault_list_key(&world, &sku.id, viewer.as_deref()).map_err(ApiError::from)?;
             if filters.only_sale && !key.has_promo {
@@ -300,7 +302,7 @@ pub async fn list_items(
             let reference = key.reference_price_cents.max(1);
             let discount_bps =
                 mul_div_sat(reference.saturating_sub(key.sale_cents), 10_000, reference);
-            if filters.below_steam && discount_bps <= 0 {
+            if positive_discount_only && discount_bps <= 0 {
                 continue;
             }
             if let Some(min_price) = filters.min_price

@@ -144,4 +144,46 @@ describe('storefront shared SkinCards', () => {
     expect(within(card).queryByText('Cases & Capsules · Cases & Capsules')).not.toBeInTheDocument()
     expect(within(card).getAllByText(/Cases & Capsules/).length).toBe(1)
   })
+
+  it('renders over-Steam market markup once at the price line, not as a duplicate top badge', () => {
+    renderWithProviders(
+      <MarketCard
+        item={{
+          ...marketStack,
+          best_ask_cents: 110,
+          discount_vs_reference_bps: -1_000,
+        }}
+        watched={false}
+        onToggleWatch={vi.fn()}
+      />,
+    )
+    const card = screen.getByTestId('market-card')
+    const badges = within(card).queryByTestId('skin-card-badges')
+    if (badges) {
+      expect(badges).not.toHaveTextContent(/over Steam/i)
+    }
+    expect(within(card).getAllByText(/over Steam/i)).toHaveLength(1)
+  })
+
+  it('renders over-Steam vault markup once at the price line, not as a duplicate top badge', () => {
+    renderWithProviders(
+      <VaultCard
+        item={{
+          ...vaultStack,
+          sale_cents: 330,
+          discount_vs_reference_bps: -1_000,
+        }}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+        onQuickBuy={vi.fn()}
+      />,
+    )
+    const card = screen.getByTestId('vault-card')
+    const badges = within(card).queryByTestId('skin-card-badges')
+    if (badges) {
+      expect(badges).not.toHaveTextContent(/over Steam/i)
+    }
+    expect(within(card).getAllByText(/over Steam/i)).toHaveLength(1)
+  })
 })

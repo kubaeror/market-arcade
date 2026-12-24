@@ -218,7 +218,7 @@ export function SkinCard({
   const imageBox = (
     <div
       className={cn(
-        'relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[6px]',
+        'relative isolate flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[6px]',
         layout === 'grid' && 'mt-1',
       )}
       style={{
@@ -228,14 +228,19 @@ export function SkinCard({
       {(promoBadge || topBadges) && (
         <span
           data-testid="skin-card-badges"
-          className="pointer-events-none absolute inset-x-1.5 top-1.5 z-10 flex flex-col items-start gap-1"
+          className="pointer-events-none absolute inset-x-1.5 top-1.5 z-20 flex flex-col items-start gap-1"
         >
           {promoBadge}
           {topBadges}
         </span>
       )}
       {imageTopRight && (
-        <span className="pointer-events-none absolute top-1.5 right-1.5 z-10">{imageTopRight}</span>
+        <span
+          data-testid="skin-card-top-right"
+          className="pointer-events-none absolute top-1.5 right-1.5 z-20"
+        >
+          {imageTopRight}
+        </span>
       )}
       <ItemImage
         image={item.image}
@@ -400,7 +405,10 @@ export function SkinCard({
       )}
 
       {(cornerActions || onInspect || onToggleFavorite) && (
-        <div className="absolute top-[30px] right-1 z-10 flex flex-col gap-1">
+        <div
+          data-testid="skin-card-corner-actions"
+          className="absolute top-[30px] right-1 z-20 flex flex-col gap-1"
+        >
           {cornerActions}
           {onInspect && (
             <button

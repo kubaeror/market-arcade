@@ -741,6 +741,12 @@ pub async fn query(
                 .is_none_or(|needle| row_matches_search(row, needle))
         })
         .collect();
+    if matches!(parsed.sort.as_str(), "biggest_discount" | "below_steam") {
+        matching.retain(|row| {
+            row.discount_vs_reference_bps
+                .is_some_and(|discount| discount > 0)
+        });
+    }
     if parsed.sort != TOP_VOLUME {
         matching.sort_by(|a, b| compare_rows(a, b, &parsed.sort));
     }

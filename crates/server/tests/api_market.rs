@@ -11,6 +11,7 @@ use server::state::AppState;
 
 const STACK: &str = "sticker-34_stack";
 const UNIQUE: &str = "skin-24736fc09703_fn_normal";
+const OVER_STACK: &str = "sticker-49_stack";
 
 async fn get(app: &Router, uri: &str) -> TestResponse {
     send_json(app, Method::GET, uri, &[], None).await
@@ -82,11 +83,21 @@ async fn public_market_catalog_reads_filters_and_errors() {
             .iter()
             .all(|item| item["best_ask_cents"].is_i64())
     );
-    for sort in ["below_steam", "price_to_steam_asc"] {
-        let sorted = get(&app, &format!("/api/market/items?sort={sort}&per_page=5")).await;
-        assert_eq!(sorted.status, StatusCode::OK, "sort {sort}");
-        assert_eq!(sorted.json["items"].as_array().map(Vec::len), Some(5));
-    }
+    let below_steam = get(&app, "/api/market/items?sort=below_steam&per_page=5").await;
+    assert_eq!(below_steam.status, StatusCode::OK);
+    assert!(
+        below_steam.json["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|item| item["discount_vs_reference_bps"]
+                .as_i64()
+                .is_some_and(|discount| discount > 0)),
+        "below_steam sort only returns positive-discount rows"
+    );
+    let ratio = get(&app, "/api/market/items?sort=price_to_steam_asc&per_page=5").await;
+    assert_eq!(ratio.status, StatusCode::OK);
+    assert_eq!(ratio.json["items"].as_array().map(Vec::len), Some(5));
 
     let filtered = get(
         &app,
@@ -282,13 +293,24 @@ async fn order_flow_preview_execute_book_tape_candles() {
     )
     .await;
     assert_eq!(below.status, StatusCode::OK);
-    assert_eq!(below.json["items"][0]["sku"], STACK);
+    assert!(
+        below.json["items"].as_array().expect("items").is_empty(),
+        "the over-Steam ask must be excluded from below_steam sort"
+    );
     let ratio = get(
         &app,
         "/api/market/items?sort=price_to_steam_asc&search=banana&per_page=5",
     )
     .await;
     assert_eq!(ratio.status, StatusCode::OK);
+    assert!(
+        ratio.json["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|item| item["sku"] == STACK),
+        "non-discount sorts still keep the over-Steam ask"
+    );
     let book = get(&app, &format!("/api/market/items/{STACK}/book")).await;
     assert_eq!(book.json["asks"][0]["price_cents"], 100);
     assert_eq!(book.json["asks"][0]["qty"], 2);
@@ -654,8 +676,12 @@ async fn market_only_listed_previews_and_sort_orderings_with_seeded_asks() {
             )
             .expect("mint unique")
     };
-    let (stack_ref, unique_ref) = {
-        let world = state.world.lock().await;
+    let (stack_ref, unique_ref, over_ref) = {
+        let mut world = state.world.lock().await;
+        let over_sku = OVER_STACK;
+        world
+            .mint_stack(&alice, over_sku, 1, 0, "test", None, None)
+            .expect("mint over stack");
         let stack_ref = world
             .quote(STACK, None)
             .expect("stack quote")
@@ -664,10 +690,15 @@ async fn market_only_listed_previews_and_sort_orderings_with_seeded_asks() {
             .quote(UNIQUE, None)
             .expect("unique quote")
             .reference_price_cents;
-        (stack_ref, unique_ref)
+        let over_ref = world
+            .quote(over_sku, None)
+            .expect("over quote")
+            .reference_price_cents;
+        (stack_ref, unique_ref, over_ref)
     };
     let stack_ask = (stack_ref * 85 / 100).max(1);
     let unique_ask = (unique_ref * 80 / 100).max(1);
+    let over_ask = (over_ref * 120 / 100).max(over_ref + 1);
     let stack_order = post_json(
         &app,
         "/api/market/orders",
@@ -701,6 +732,25 @@ async fn market_only_listed_previews_and_sort_orderings_with_seeded_asks() {
         StatusCode::OK,
         "{:?}",
         unique_order.json
+    );
+    let over_order = post_json(
+        &app,
+        "/api/market/orders",
+        &cookie,
+        json!({
+            "kind": "limit",
+            "side": "sell",
+            "sku": OVER_STACK,
+            "price_cents": over_ask,
+            "qty": 1,
+        }),
+    )
+    .await;
+    assert_eq!(
+        over_order.status,
+        StatusCode::OK,
+        "over order {:?}",
+        over_order.json
     );
 
     let listed = get(&app, "/api/market/items?only_listed=true&per_page=100").await;
@@ -747,6 +797,41 @@ async fn market_only_listed_previews_and_sort_orderings_with_seeded_asks() {
             .expect("below sku")
     };
     assert!(below_pos(UNIQUE) < below_pos(STACK));
+    assert!(
+        discounts.iter().all(|discount| *discount > 0),
+        "below_steam sort must exclude over-Steam asks: {discounts:?}"
+    );
+    assert!(
+        below_rows.iter().all(|item| item["sku"] != OVER_STACK),
+        "below_steam sort must not include the over-Steam SKU"
+    );
+    let biggest_discount = get(&app, "/api/market/items?sort=biggest_discount&per_page=100").await;
+    assert_eq!(biggest_discount.status, StatusCode::OK);
+    let biggest_rows = biggest_discount.json["items"].as_array().expect("rows");
+    assert!(!biggest_rows.is_empty());
+    assert!(
+        biggest_rows.iter().all(|item| {
+            item["discount_vs_reference_bps"]
+                .as_i64()
+                .is_some_and(|discount| discount > 0)
+                && item["sku"] != OVER_STACK
+        }),
+        "biggest_discount must exclude over-Steam asks"
+    );
+    let best_price = get(
+        &app,
+        "/api/market/items?sort=best_price&per_page=100&search=3DMAX",
+    )
+    .await;
+    assert_eq!(best_price.status, StatusCode::OK);
+    assert!(
+        best_price.json["items"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .any(|item| item["sku"] == OVER_STACK),
+        "non-discount sorts must still include over-Steam rows"
+    );
 
     let ratio = get(
         &app,
