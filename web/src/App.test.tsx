@@ -340,6 +340,18 @@ describe('VAULT730 app smoke', () => {
     expect(screen.getByRole('button', { name: /Instant Sell/i })).toBeInTheDocument()
   })
 
+  it('renders the Control Room at /operator without an active session', async () => {
+    window.history.pushState({}, '', '/operator')
+
+    render(<App />)
+
+    expect(
+      await screen.findByRole('heading', { name: /World control, voucher codes/i }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Unlock Control Room' })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/operator')
+  })
+
   it('renders the catalog metrics and attribution disclaimer', async () => {
     render(<App />)
 
