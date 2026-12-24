@@ -95,21 +95,22 @@ pub fn pattern_from_phase(phase: &str) -> Option<(Option<String>, Option<String>
     Some((tier.map(str::to_string), Some(label)))
 }
 
-/// Deterministic pattern family classification for a SKU base and seed.
+/// Deterministic pattern family classification for a SKU base and seed using
+/// the compact catalog index directly (no `World` needed).
 ///
 /// Phased skin bases honor their source-authored phase deterministically
 /// (`Ruby`, `Sapphire`, `Black Pearl`, `Emerald`, `Phase 1`–`Phase 4`).
 /// Unphased finish bases keep the paint-seed-derived roll behavior.
 #[must_use]
-pub fn pattern_for(
-    world: &crate::world::World,
+pub fn pattern_for_catalog(
+    catalog: &crate::catalog_index::CatalogIndex,
     sku: &str,
     seed: u32,
 ) -> (Option<String>, Option<String>) {
-    let Some(meta) = world.catalog.sku(sku) else {
+    let Some(meta) = catalog.sku(sku) else {
         return (None, None);
     };
-    let Some(base) = world.catalog.base(&meta.base_id) else {
+    let Some(base) = catalog.base(&meta.base_id) else {
         return (None, None);
     };
     if let Some(phase) = base.phase.as_deref().or(meta.phase.as_deref())
@@ -157,6 +158,20 @@ pub fn pattern_for(
         return (tier, Some(format!("Crimson Web {spiders} webs")));
     }
     (None, None)
+}
+
+/// Deterministic pattern family classification for a SKU base and seed.
+///
+/// Phased skin bases honor their source-authored phase deterministically
+/// (`Ruby`, `Sapphire`, `Black Pearl`, `Emerald`, `Phase 1`–`Phase 4`).
+/// Unphased finish bases keep the paint-seed-derived roll behavior.
+#[must_use]
+pub fn pattern_for(
+    world: &crate::world::World,
+    sku: &str,
+    seed: u32,
+) -> (Option<String>, Option<String>) {
+    pattern_for_catalog(&world.catalog, sku, seed)
 }
 
 /// Pattern tier premium in bps.

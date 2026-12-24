@@ -99,6 +99,12 @@ pub enum WorldError {
     /// Unknown SKU or market actor referenced by an order/query.
     #[error("unknown SKU `{0}`")]
     InvalidSku(String),
+    /// Malformed or invalid games request.
+    #[error("invalid game request: {0}")]
+    InvalidGameRequest(String),
+    /// Games artifact or usable pricing is unavailable.
+    #[error("games unavailable")]
+    GamesUnavailable,
     /// Order/limit price is zero, negative, overflowed or missing.
     #[error("invalid price: {0}")]
     InvalidPrice(String),
@@ -611,6 +617,8 @@ impl WorldError {
             Self::InvalidAmount(_) => "invalid_amount",
             Self::Snapshot(_) => "internal_error",
             Self::InvalidSku(_) => "sku_not_found",
+            Self::InvalidGameRequest(_) => "invalid_game_request",
+            Self::GamesUnavailable => "games_unavailable",
             Self::InvalidPrice(_) => "invalid_price",
             Self::InvalidQty(_) => "invalid_qty",
             Self::InvalidOrderKind(_) => "invalid_order_kind",

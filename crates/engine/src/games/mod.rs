@@ -1,0 +1,16 @@
+//! VAULT730 Games Arcade engine primitives: shared intrinsic valuation and
+//! exact-SKU prize minting.
+
+pub mod prizes;
+pub mod value;
+
+pub use prizes::{
+    GamePrizeOutcome, OutcomeKind, RolledPrizeAttrs, UniqueCollisionSet, mint_exact_sku_prize,
+    mint_exact_sku_prize_prepared, roll_exact_sku_prize_attrs,
+};
+pub use value::{
+    expected_float_premium_bps_exact, expected_intrinsic_sku_value_cents,
+    expected_pattern_premium_bps_exact, intrinsic_instance_value_cents, is_games_eligible_sku,
+    usable_pricebook_reference_cents, world_expected_sku_value_cents,
+    world_intrinsic_instance_value_cents, world_usable_reference_price_cents,
+};

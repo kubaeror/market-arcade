@@ -241,6 +241,7 @@ fn status_from_ident(ident: &str) -> u16 {
         "NOT_FOUND" => 404,
         "CONFLICT" => 409,
         "GONE" => 410,
+        "SERVICE_UNAVAILABLE" => 503,
         "INTERNAL_SERVER_ERROR" => 500,
         other => panic!("unexpected status identifier `{other}` in error mapping"),
     }

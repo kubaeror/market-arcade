@@ -17,6 +17,7 @@ const CONFLICT: StatusCode = StatusCode::CONFLICT;
 const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 const GONE: StatusCode = StatusCode::GONE;
 const NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
+const SERVICE_UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 
 /// Maps one `WorldError` variant to its status and optional JSON extras.
 ///
@@ -85,7 +86,8 @@ impl From<WorldError> for ApiError {
                 | WorldError::LotSelfBid | WorldError::InvalidLot(_)
                 | WorldError::InvalidPrediction(_) | WorldError::InvalidCollateral(_)
                 | WorldError::InvalidCreditAmount(_) | WorldError::InvalidOfficeLayout(_)
-                | WorldError::InvalidTradeJournal(_) => BAD_REQUEST;
+                | WorldError::InvalidTradeJournal(_)
+                | WorldError::InvalidGameRequest(_) => BAD_REQUEST;
             WorldError::InsufficientFunds { required_cents, available_cents } => BAD_REQUEST { "required_cents": required_cents, "available_cents": available_cents };
             WorldError::InsufficientItems { sku, requested, available } => BAD_REQUEST { "sku": sku, "requested": requested, "available": available };
             WorldError::ItemLocked { item_id, unlock_at_ms } => BAD_REQUEST { "item_id": item_id, "unlock_at_ms": unlock_at_ms };
@@ -156,6 +158,9 @@ impl From<WorldError> for ApiError {
 
             // 410 Gone
             WorldError::CodeExpired | WorldError::CodeRevoked | WorldError::ArmoryOfferExpired(_) => GONE;
+
+            // 503 Service Unavailable
+            WorldError::GamesUnavailable => SERVICE_UNAVAILABLE;
 
         )
     }
