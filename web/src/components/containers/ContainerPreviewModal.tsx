@@ -15,6 +15,7 @@ import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
 import { SkeletonRows } from '../ui/Skeleton'
 import { ErrorState, InlineError } from '../ui/States'
+import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 
 function previewReasonLabel(preview: ContainerPreviewResponse): string {
   switch (preview.reason) {
@@ -101,7 +102,7 @@ export function ContainerPreviewModal({
       }
     >
       {loading && !preview ? (
-        <SkeletonRows rows={8} />
+        <SkeletonRows rows={8} label="Loading…" />
       ) : error != null ? (
         <ErrorState error={error} title="Could not preview this opening" onRetry={onRetry} compact />
       ) : preview ? (
@@ -131,7 +132,7 @@ export function ContainerPreviewModal({
             <Stat label="Big pull threshold" value={formatUsd(preview.big_pull_threshold_cents)} />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 rounded-card border border-line bg-bg/40 px-3 py-2 text-[11px] text-text3">
+          <div className="flex flex-wrap items-center gap-2 rounded-card border border-line bg-bg/40 px-3 py-2 text-micro text-text3">
             <span className="num">
               Max per request: <span className="text-text2">{formatQty(preview.max_bulk_open)}</span>
             </span>
@@ -173,74 +174,75 @@ export function ContainerPreviewModal({
               <h3 className="micro-label text-text3">
                 Odds by rarity &amp; outcome · {odds.length} outcom{odds.length === 1 ? 'e' : 'es'}
               </h3>
-              <span className="text-[10px] text-text3">
+              <span className="text-micro text-text3">
                 Probabilities sum to 100% · values use current FVM (StatTrak chance included in EV)
               </span>
             </div>
-            <div className="max-h-[min(42vh,380px)] overflow-auto rounded-card border border-line">
-              <table className="w-full text-[11px]">
-                <thead className="sticky top-0 z-10 bg-raised/95 text-micro tracking-wide text-text3 uppercase backdrop-blur">
-                  <tr>
-                    <th className="px-2.5 py-2 text-left font-medium">Outcome</th>
-                    <th className="px-2.5 py-2 text-left font-medium">Group</th>
-                    <th className="px-2.5 py-2 text-right font-medium">Chance</th>
-                    <th className="px-2.5 py-2 text-right font-medium">Est. value</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line/70">
-                  {odds.map((row, index) => (
-                    <tr key={`${row.target_sku}-${index}`} className={row.is_rare_special ? 'bg-lavender/[0.035]' : ''}>
-                      <td className="px-2.5 py-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className="font-medium text-text"
-                            title={itemDisplayName({
-                              display_name: row.target_name,
-                              sku: row.target_sku,
-                              base_id: row.base_id,
-                            })}
-                          >
-                            {itemDisplayName({
-                              display_name: row.target_name,
-                              sku: row.target_sku,
-                              base_id: row.base_id,
-                            })}
-                          </span>
-                          {row.is_rare_special && (
-                            <Badge tone="lavender" className="px-1.5 py-0 text-micro">
-                              Rare special
-                            </Badge>
-                          )}
-                        </div>
-                        <span className="num block truncate text-micro text-text3" title={row.target_sku}>
-                          {row.target_sku}
+            <Table
+              wrapperClassName="max-h-[min(42vh,380px)] overflow-auto rounded-card border border-line"
+              className="text-micro"
+            >
+              <THead className="sticky top-0 z-10 bg-raised/95 backdrop-blur">
+                <TR>
+                  <TH className="px-2.5 py-2 font-medium">Outcome</TH>
+                  <TH className="px-2.5 py-2 font-medium">Group</TH>
+                  <TH className="px-2.5 py-2 text-right font-medium">Chance</TH>
+                  <TH className="px-2.5 py-2 text-right font-medium">Est. value</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {odds.map((row, index) => (
+                  <TR key={`${row.target_sku}-${index}`} className={row.is_rare_special ? 'bg-lavender/[0.035]' : ''}>
+                    <TD className="px-2.5 py-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className="font-medium text-text"
+                          title={itemDisplayName({
+                            display_name: row.target_name,
+                            sku: row.target_sku,
+                            base_id: row.base_id,
+                          })}
+                        >
+                          {itemDisplayName({
+                            display_name: row.target_name,
+                            sku: row.target_sku,
+                            base_id: row.base_id,
+                          })}
                         </span>
-                      </td>
-                      <td className="px-2.5 py-2 text-text2">
-                        {row.is_rare_special ? 'Knife / Glove' : humanizeKey(row.group)}
-                      </td>
-                      <td className="num px-2.5 py-2 text-right text-text">
-                        {formatPercentBps(row.probability_bps, { signed: false, decimals: 2 })}
-                      </td>
-                      <td className="px-2.5 py-2 text-right">
-                        <span className="num text-text">{formatUsd(row.estimated_value_cents)}</span>
-                        {row.stat_trak_chance_bps > 0 && (
-                          <span className="num block text-micro text-lavender-dim">
-                            ST {formatPercentBps(row.stat_trak_chance_bps, { signed: false, decimals: 1 })}
-                            {row.estimated_stat_trak_value_cents != null
-                              ? ` · ${formatUsd(row.estimated_stat_trak_value_cents)}`
-                              : ''}
-                          </span>
+                        {row.is_rare_special && (
+                          <Badge tone="lavender" className="px-1.5 py-0 text-micro">
+                            Rare special
+                          </Badge>
                         )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                      </div>
+                      <span className="num block truncate text-micro text-text3" title={row.target_sku}>
+                        {row.target_sku}
+                      </span>
+                    </TD>
+                    <TD className="px-2.5 py-2 text-text2">
+                      {row.is_rare_special ? 'Knife / Glove' : humanizeKey(row.group)}
+                    </TD>
+                    <TD className="num px-2.5 py-2 text-right text-text">
+                      {formatPercentBps(row.probability_bps, { signed: false, decimals: 2 })}
+                    </TD>
+                    <TD className="px-2.5 py-2 text-right">
+                      <span className="num text-text">{formatUsd(row.estimated_value_cents)}</span>
+                      {row.stat_trak_chance_bps > 0 && (
+                        <span className="num block text-micro text-lavender-dim">
+                          ST {formatPercentBps(row.stat_trak_chance_bps, { signed: false, decimals: 1 })}
+                          {row.estimated_stat_trak_value_cents != null
+                            ? ` · ${formatUsd(row.estimated_stat_trak_value_cents)}`
+                            : ''}
+                        </span>
+                      )}
+                    </TD>
+                  </TR>
+                ))}
+              </TBody>
+            </Table>
           </div>
 
-          <p className="text-[11px] leading-relaxed text-text3">
+          <p className="text-micro leading-relaxed text-text3">
             EV is estimated from current FVM and does not guarantee any single result. Outcomes are
             minted with a {formatDuration(preview.lock_ms)} lock and inherit cost basis from the
             consumed containers{preview.requires_key ? ' and keys' : ''}.

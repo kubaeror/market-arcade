@@ -13,7 +13,7 @@ export function SourceIcon({ source, className }: { source: string; className?: 
   const Icon = SOURCE_ICONS[source] ?? Tag
   return (
     <span
-      className={cn('inline-flex items-center gap-1 text-[10px] text-text3', className)}
+      className={cn('inline-flex items-center gap-1 text-micro text-text3', className)}
       title={`Source: ${sourceLabel(source)}`}
     >
       <Icon className="size-3" aria-hidden />
@@ -58,7 +58,7 @@ export function SelectCheckbox({
 export function StickerDots({ entry }: { entry: InventoryItem }) {
   const stickers = entry.stickers ?? []
   if (stickers.length === 0) {
-    return <span className="text-[10px] text-text3">No stickers</span>
+    return <span className="text-micro text-text3">No stickers</span>
   }
   return (
     <span className="inline-flex items-center gap-1">
@@ -73,7 +73,7 @@ export function StickerDots({ entry }: { entry: InventoryItem }) {
             {sticker.slot + 1}
           </span>
         ))}
-      <span className="num text-[10px] text-text3">{stickers.length}/4</span>
+      <span className="num text-micro text-text3">{stickers.length}/4</span>
     </span>
   )
 }
@@ -94,7 +94,7 @@ export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; 
       icon: ShieldCheck,
     })
   } else if (entry.provenance_eligible && entry.kind === 'instance') {
-    badges.push({ key: 'pedigree', tone: 'lavender-dim', label: 'Pedigree', icon: ShieldCheck })
+    badges.push({ key: 'pedigree', tone: 'info', label: 'Pedigree', icon: ShieldCheck })
   }
   if (entry.is_container) {
     const opens = entry.container_opens_available ?? 0

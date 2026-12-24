@@ -228,7 +228,7 @@ export function CuratorCertifyModal({
           )}
 
           {loading && !preview ? (
-            <SkeletonRows rows={6} />
+            <SkeletonRows rows={6} label="Loading…" />
           ) : previewError != null ? (
             <InlineError error={previewError} onRetry={() => setReloadNonce((value) => value + 1)} />
           ) : preview ? (

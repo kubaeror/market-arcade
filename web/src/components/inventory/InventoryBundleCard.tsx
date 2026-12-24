@@ -20,7 +20,7 @@ import type { InventoryTile } from '../../lib/inventory'
 import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import { certificateTierLabel } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
-import { ItemImage } from '../ui/ItemImage'
+import { ItemFrame } from '../ui/ItemFrame'
 import { RarityBar } from '../ui/RarityBar'
 import { SelectCheckbox, SourceIcon, StickerDots } from './InventoryTileParts'
 import { lockLabel, tileLockSummary } from './inventoryTileHelpers'
@@ -95,26 +95,19 @@ export function InventoryBundleCard({
             layout === 'grid' ? 'flex-col' : 'flex-col sm:flex-row sm:items-center',
           )}
         >
-          <div
+          <ItemFrame
+            image={first.image}
+            alt={firstName}
+            color={first.rarity_color}
             className={cn(
-              'relative shrink-0 overflow-hidden rounded-xl border border-line/80',
+              'relative shrink-0 rounded-card',
               layout === 'grid' ? 'aspect-[4/3] w-full' : 'h-24 w-full sm:w-32',
             )}
-            style={{
-              background: `radial-gradient(120% 100% at 50% 0%, ${first.rarity_color}24 0%, #16141d 68%)`,
-            }}
+            imageClassName={layout === 'grid' ? 'p-3 pt-5 pb-6' : 'p-2'}
           >
-            <div className={cn('absolute inset-0', layout === 'grid' ? 'p-3 pt-5 pb-6' : 'p-2')}>
-              <ItemImage
-                image={first.image}
-                alt={firstName}
-                className="size-full"
-                glowColor={first.rarity_color}
-              />
-            </div>
             <span
               className={cn(
-                'num pointer-events-none absolute z-20 rounded-md border border-lavender/50 bg-black/75 px-1.5 py-0.5 text-[11px] font-bold text-lavender shadow-sm',
+                'num pointer-events-none absolute z-20 rounded-md border border-lavender/50 bg-black/75 px-1.5 py-0.5 text-micro font-bold text-lavender shadow-sm',
                 selectMode ? 'top-9 right-2' : 'top-2 right-2',
               )}
             >
@@ -134,7 +127,7 @@ export function InventoryBundleCard({
               )}
             </div>
             <RarityBar color={first.rarity_color} className="absolute inset-x-0 bottom-0 z-20" />
-          </div>
+          </ItemFrame>
 
           <div className="min-w-0 flex-1">
             <div className="flex items-start justify-between gap-2">
@@ -144,11 +137,11 @@ export function InventoryBundleCard({
               >
                 {firstName}
               </h3>
-              <span className="num shrink-0 rounded border border-lavender/30 bg-lavender/10 px-1.5 py-0.5 text-[10px] font-semibold text-lavender">
+              <span className="num shrink-0 rounded border border-lavender/30 bg-lavender/10 px-1.5 py-0.5 text-micro font-semibold text-lavender">
                 ×{formatQty(tile.qty)}
               </span>
             </div>
-            <p className="mt-0.5 truncate text-[11px] text-text3">
+            <p className="mt-0.5 truncate text-micro text-text3">
               {[wearLabel(first.wear), editionLabel(first.edition), `${tile.qty} unique instances`]
                 .filter(Boolean)
                 .join(' · ')}
@@ -165,7 +158,7 @@ export function InventoryBundleCard({
                 </Badge>
               )}
               {first.provenance_eligible && certifiedCount === 0 && (
-                <Badge tone="lavender-dim" className="px-1.5 py-0 text-micro">
+                <Badge tone="info" className="px-1.5 py-0 text-micro">
                   <ShieldCheck className="size-2.5" aria-hidden /> Pedigree eligible
                 </Badge>
               )}
@@ -173,18 +166,18 @@ export function InventoryBundleCard({
 
             <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
               <div>
-                <p className="text-[10px] tracking-wide text-text3 uppercase">
+                <p className="text-micro tracking-wide text-text3 uppercase">
                   Unit FVM range / bundle value
                 </p>
                 <p className="num text-sm font-semibold text-text">
                   {rangeLabel}
-                  <span className="ml-1 text-[11px] font-normal text-text3">
+                  <span className="ml-1 text-micro font-normal text-text3">
                     / {formatUsd(tile.valueCents)}
                   </span>
                 </p>
                 <p
                   className={cn(
-                    'num mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium',
+                    'num mt-0.5 inline-flex items-center gap-1 text-micro font-medium',
                     pnlPositive ? 'text-profit' : pnlNegative ? 'text-loss' : 'text-text3',
                   )}
                 >
@@ -199,7 +192,7 @@ export function InventoryBundleCard({
                   type="button"
                   onClick={() => setExpanded((value) => !value)}
                   aria-expanded={expanded}
-                  className="relative z-20 inline-flex items-center gap-1 rounded-lg border border-line bg-raised/70 px-2 py-1 text-[11px] font-medium text-text2 transition-colors hover:border-lavender/40 hover:text-lavender"
+                  className="relative z-20 inline-flex items-center gap-1 rounded-lg border border-line bg-raised/70 px-2 py-1 text-micro font-medium text-text2 transition-colors hover:border-lavender/40 hover:text-lavender"
                 >
                   {expanded ? (
                     <>
@@ -229,7 +222,7 @@ export function InventoryBundleCard({
               <div
                 key={entry.id}
                 className={cn(
-                  'relative flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-2.5 py-2 text-[11px] transition-colors hover:border-lavender/35 hover:bg-white/[0.025]',
+                  'relative flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-2.5 py-2 text-micro transition-colors hover:border-lavender/35 hover:bg-white/[0.025]',
                   selected ? 'border-lavender/40 bg-lavender/[0.04]' : 'border-line/80 bg-bg/40',
                 )}
                 data-testid="bundle-instance-row"
@@ -263,20 +256,20 @@ export function InventoryBundleCard({
                   </Badge>
                 )}
                 {entry.provenance_eligible && !entry.certificate && (
-                  <Badge tone="lavender-dim" className="px-1.5 py-0 text-micro">Pedigree</Badge>
+                  <Badge tone="info" className="px-1.5 py-0 text-micro">Pedigree</Badge>
                 )}
                 <StickerDots entry={entry} />
                 <span className="num ml-auto text-text">{formatUsd(entry.value_cents)}</span>
                 <span
                   className={cn(
-                    'num text-[10px]',
+                    'num text-micro',
                     entryPnlPositive ? 'text-profit' : entryPnlNegative ? 'text-loss' : 'text-text3',
                   )}
                 >
                   {formatSignedUsd(entry.pnl_cents)}
                 </span>
                 {entryLock && (
-                  <span className="inline-flex items-center gap-1 text-[10px] text-warn">
+                  <span className="inline-flex items-center gap-1 text-micro text-warn">
                     <Clock3 className="size-2.5" aria-hidden /> {entryLock}
                   </span>
                 )}

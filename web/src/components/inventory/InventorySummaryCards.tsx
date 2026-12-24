@@ -31,7 +31,7 @@ export function InventorySummaryCards({ summary }: { summary: InventorySummaryDa
         <div className="min-w-0">
           <p className="micro-label text-text3">Total FVM value</p>
           <p className="num mt-0.5 text-lg font-bold text-text">{formatUsd(summary.totalValueCents)}</p>
-          <p className="num text-[10px] text-text3">{formatQty(summary.totalUnits)} units on book</p>
+          <p className="num text-micro text-text3">{formatQty(summary.totalUnits)} units on book</p>
         </div>
       </Card>
       <Card className="flex items-center gap-3 p-3">
@@ -61,7 +61,7 @@ export function InventorySummaryCards({ summary }: { summary: InventorySummaryDa
           >
             {formatSignedUsd(summary.totalPnlCents)}
           </p>
-          <p className="num text-[10px] text-text3">
+          <p className="num text-micro text-text3">
             {pnlPct != null ? `${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}% vs cost basis` : 'Mark-to-FVM'}
           </p>
         </div>
@@ -77,7 +77,7 @@ export function InventorySummaryCards({ summary }: { summary: InventorySummaryDa
             <span className="text-xs font-medium text-text3">locked</span> · {summary.listedCount}{' '}
             <span className="text-xs font-medium text-text3">listed</span>
           </p>
-          <p className="text-[10px] text-text3">Locked rows are blocked; listed rows sit in orders</p>
+          <p className="text-micro text-text3">Locked rows are blocked; listed rows sit in orders</p>
         </div>
       </Card>
       <Card className="flex items-center gap-3 p-3">
@@ -92,7 +92,7 @@ export function InventorySummaryCards({ summary }: { summary: InventorySummaryDa
             {formatQty(summary.instanceCount)}{' '}
             <span className="text-xs font-medium text-text3">instances</span>
           </p>
-          <p className="text-[10px] text-text3">Unique skins are tracked instance by instance</p>
+          <p className="text-micro text-text3">Unique skins are tracked instance by instance</p>
         </div>
       </Card>
     </div>

@@ -4,7 +4,7 @@ import type { CollectionSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatPercentBps, formatQty } from '../../lib/format'
 import { Badge } from '../ui/Badge'
-import { ItemImage } from '../ui/ItemImage'
+import { ItemFrame } from '../ui/ItemFrame'
 import { ProgressBar } from '../ui/ProgressBar'
 
 export interface CollectionCardProps {
@@ -34,34 +34,28 @@ export function CollectionCard({ collection, onOpen }: CollectionCardProps) {
           {previews.length > 0 ? (
             <div className="grid aspect-[16/9] grid-cols-2 gap-1.5 overflow-hidden rounded-card">
               {previews.map((item) => (
-                <div
+                <ItemFrame
                   key={item.base_id}
+                  image={item.image}
+                  alt=""
+                  color={item.rarity_color}
                   className={cn(
-                    'relative flex items-center justify-center overflow-hidden rounded-lg border border-line/70',
+                    'flex items-center justify-center rounded-inner',
                     previews.length === 1 && 'col-span-2',
                   )}
-                  style={{
-                    background: `radial-gradient(95% 95% at 50% 20%, ${item.rarity_color}30, #17151f 78%)`,
-                  }}
-                >
-                  <ItemImage
-                    image={item.image}
-                    alt=""
-                    className="size-full p-2"
-                    glowColor={item.rarity_color}
-                  />
-                </div>
+                  imageClassName="p-2"
+                />
               ))}
             </div>
           ) : (
             <div className="flex aspect-[16/9] flex-col items-center justify-center gap-1.5 rounded-card border border-dashed border-line-strong bg-bg/30 text-text3">
               <Layers className="size-7 opacity-60" aria-hidden />
-              <span className="text-[11px] font-medium">No catalog items mapped yet</span>
+              <span className="text-micro font-medium">No catalog items mapped yet</span>
             </div>
           )}
           <div className="absolute top-4 left-4 flex flex-wrap gap-1.5">
             {completed && (
-              <Badge tone="mint" className="shadow-sm">
+              <Badge tone="profit" className="shadow-sm">
                 <CheckCircle2 className="size-3" aria-hidden /> Completed
               </Badge>
             )}
@@ -78,7 +72,7 @@ export function CollectionCard({ collection, onOpen }: CollectionCardProps) {
             <h3 className="font-display text-sm leading-snug font-semibold tracking-tight text-text transition-colors group-hover:text-lavender">
               {collection.name}
             </h3>
-            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-text3">
+            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-micro text-text3">
               <span className="num inline-flex items-center gap-1">
                 <Layers className="size-3" aria-hidden /> {formatQty(collection.item_count)} items
               </span>
@@ -106,7 +100,7 @@ export function CollectionCard({ collection, onOpen }: CollectionCardProps) {
           <div className="mt-auto border-t border-line pt-2.5">
             {progress ? (
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center justify-between gap-2 text-micro">
                   <span className="num text-text2">
                     {formatQty(progress.owned_distinct)} / {formatQty(progress.total_distinct)}{' '}
                     owned
@@ -126,12 +120,12 @@ export function CollectionCard({ collection, onOpen }: CollectionCardProps) {
                   label={`${collection.name} completion`}
                   className="[&_span]:sr-only"
                 />
-                <p className="num text-[10px] text-text3">
+                <p className="num text-micro text-text3">
                   {formatQty(progress.owned_units)} total units owned
                 </p>
               </div>
             ) : (
-              <p className="text-[11px] leading-relaxed text-text3">
+              <p className="text-micro leading-relaxed text-text3">
                 Start a session to track owned items and completion.
               </p>
             )}

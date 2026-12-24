@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { KeyRound, Package, Search, Sparkles } from 'lucide-react'
 
 import type { ContainerOpenRequest } from '../../api/types'
@@ -14,7 +13,8 @@ import {
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
-import { ItemImage } from '../ui/ItemImage'
+import { ButtonLink } from '../ui/ButtonLink'
+import { ItemFrame } from '../ui/ItemFrame'
 import { QuantityStepper } from '../ui/QuantityControls'
 import { RarityBar } from '../ui/RarityBar'
 import { Tooltip } from '../ui/Tooltip'
@@ -102,21 +102,14 @@ export function ContainerTileCard({
       data-testid="container-tile"
       data-sku={tile.sku}
     >
-      <div
-        className="relative aspect-[4/3] overflow-hidden rounded-xl border border-line/80"
-        style={{
-          background: `radial-gradient(120% 100% at 50% 0%, ${tile.rarityColor}26 0%, #16141d 68%)`,
-        }}
+      <ItemFrame
+        image={tile.image}
+        alt={displayName}
+        color={tile.rarityColor}
+        className="relative aspect-[4/3] rounded-inner"
+        imageClassName="p-3 pt-6 pb-7"
       >
-        <div className="absolute inset-0 p-3 pt-6 pb-7">
-          <ItemImage
-            image={tile.image}
-            alt={displayName}
-            className="size-full"
-            glowColor={tile.rarityColor}
-          />
-        </div>
-        <span className="num pointer-events-none absolute top-2 left-2 z-20 rounded-md border border-lavender/45 bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-lavender backdrop-blur">
+        <span className="num pointer-events-none absolute top-2 left-2 z-20 rounded-chip border border-lavender/45 bg-black/70 px-1.5 py-0.5 text-micro font-bold text-lavender backdrop-blur">
           ×{formatQty(tile.qty)}
         </span>
         <div className="pointer-events-none absolute top-2 right-2 z-20">
@@ -131,22 +124,22 @@ export function ContainerTileCard({
             color={tile.rarityColor}
             className="max-w-[65%] truncate px-1.5 py-0 text-micro"
           />
-          <span className="rounded-md border border-line bg-black/55 px-1.5 py-0.5 text-micro text-text2 backdrop-blur">
+          <span className="rounded-chip border border-line bg-black/55 px-1.5 py-0.5 text-micro text-text2 backdrop-blur">
             {containerTypeLabel(tile.containerType)}
           </span>
         </div>
         <RarityBar color={tile.rarityColor} className="absolute inset-x-0 bottom-0 z-20" />
-      </div>
+      </ItemFrame>
 
       <div className="mt-2.5 flex min-h-0 flex-1 flex-col px-0.5">
-        <h3 className="line-clamp-2 font-display text-[13px] leading-snug font-semibold text-text" title={displayName}>
+        <h3 className="line-clamp-2 font-display text-body-lg leading-snug font-semibold text-text" title={displayName}>
           {displayName}
         </h3>
-        <p className="mt-0.5 truncate text-[10px] text-text3">
+        <p className="mt-0.5 truncate text-micro text-text3">
           Stackable container · {containerTypeLabel(tile.containerType)}
         </p>
 
-        <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-line/70 bg-bg/40 px-2.5 py-2 text-[10px]">
+        <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-inner border border-line/70 bg-bg/40 px-2.5 py-2 text-micro">
           <div>
             <p className="tracking-wide text-text3 uppercase">Containers</p>
             <p className="num mt-0.5 text-xs font-semibold text-text">{formatQty(tile.qty)}</p>
@@ -186,7 +179,7 @@ export function ContainerTileCard({
 
         {tile.requiresKey && (
           <div className="mt-2 space-y-1.5">
-            <p className="flex items-start gap-1.5 text-[11px] text-text2">
+            <p className="flex items-start gap-1.5 text-micro text-text2">
               <KeyRound className="mt-0.5 size-3.5 shrink-0 text-lavender" aria-hidden />
               {missingKeys ? (
                 <span>
@@ -207,18 +200,21 @@ export function ContainerTileCard({
               )}
             </p>
             {(missingKeys || partialKeys) && (
-              <Link
+              <ButtonLink
                 to={keysHref}
-                className="inline-flex h-8 items-center gap-1.5 rounded-card border border-lavender-dim/40 bg-lavender-dim/8 px-3 text-xs font-medium text-lavender-dim hover:bg-lavender-dim/12"
+                variant="secondary"
+                size="sm"
+                leftIcon={<Search className="size-3.5" aria-hidden />}
+                className="border-lavender-dim/40 text-lavender-dim"
               >
-                <Search className="size-3.5" aria-hidden /> Find keys on Market
-              </Link>
+                Find keys on Market
+              </ButtonLink>
             )}
           </div>
         )}
 
         {!tile.requiresKey && (
-          <p className="mt-2 flex items-start gap-1.5 text-[11px] text-text2">
+          <p className="mt-2 flex items-start gap-1.5 text-micro text-text2">
             <Sparkles className="mt-0.5 size-3.5 shrink-0 text-lavender-dim" aria-hidden />
             Keyless container — no key needed. Opens are bounded by owned quantity and bulk cap.
           </p>
@@ -227,8 +223,8 @@ export function ContainerTileCard({
         <div className="mt-3 flex-1" />
 
         {maxOpens > 1 && (
-          <div className="mb-2 space-y-1.5 rounded-lg border border-line bg-bg/40 p-2">
-            <div className="flex items-center justify-between text-[10px] text-text3">
+          <div className="mb-2 space-y-1.5 rounded-inner border border-line bg-bg/40 p-2">
+            <div className="flex items-center justify-between text-micro text-text3">
               <span>Open quantity (1–{maxOpens})</span>
               <span className="num">
                 {effectiveQty} of {formatQty(tile.opensAvailable)} possible
@@ -280,7 +276,7 @@ export function ContainerTileCard({
             onClick={() => onOpen(buildContainerOpenRequest(tile.sku, 'keyless', 1, maxOpens))}
           />
         </div>
-        <p className="mt-1.5 text-[10px] text-text3">
+        <p className="mt-1.5 text-micro text-text3">
           Opening is atomic · outcomes receive a lock · EV uses current FVM
         </p>
       </div>

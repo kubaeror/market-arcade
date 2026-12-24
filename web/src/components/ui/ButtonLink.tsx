@@ -16,6 +16,7 @@ interface ButtonLinkBaseProps {
   title?: string
   target?: string
   rel?: string
+  onClick?: () => void
 }
 
 export type ButtonLinkProps = ButtonLinkBaseProps &

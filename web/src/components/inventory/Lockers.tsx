@@ -138,12 +138,12 @@ export function LockerSidebar({
           <button
             type="button"
             onClick={openCreate}
-            className="inline-flex items-center gap-1 rounded-lg border border-lavender/30 px-2 py-1 text-[11px] font-semibold text-lavender transition-colors hover:bg-lavender/10"
+            className="inline-flex items-center gap-1 rounded-control border border-lavender/30 px-2 py-1 text-micro font-semibold text-lavender transition-colors hover:bg-lavender/10"
           >
             <Plus className="size-3" aria-hidden /> New
           </button>
         </div>
-        <p className="mb-2 text-[10px] leading-relaxed text-text3">
+        <p className="mb-2 text-micro leading-relaxed text-text3">
           Storage lockers organize inventory with live counts and value — they never block selling, listing or crafting.
         </p>
         <ul className="space-y-1">
@@ -159,12 +159,12 @@ export function LockerSidebar({
                   : 'border-transparent text-text2 hover:border-line hover:bg-white/4 hover:text-text',
               )}
             >
-              <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-line bg-raised">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-control border border-line bg-raised">
                 <Lock className="size-3.5" aria-hidden />
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-xs font-semibold">All Items</span>
-                <span className="num block text-[10px] text-text3">
+                <span className="num block text-micro text-text3">
                   {totalUnits} units · {formatUsd(totalValue)}
                 </span>
               </span>
@@ -192,7 +192,7 @@ export function LockerSidebar({
                     )}
                   >
                     <span
-                      className="flex size-7 shrink-0 items-center justify-center rounded-lg border"
+                      className="flex size-7 shrink-0 items-center justify-center rounded-control border"
                       style={{
                         borderColor: `${locker.color}66`,
                         backgroundColor: `${locker.color}22`,
@@ -210,7 +210,7 @@ export function LockerSidebar({
                           </span>
                         )}
                       </span>
-                      <span className="num block text-[10px] text-text3">
+                      <span className="num block text-micro text-text3">
                         {locker.total_units} units · {formatUsd(locker.total_value_cents)}
                       </span>
                     </span>
@@ -221,7 +221,7 @@ export function LockerSidebar({
                       onClick={() => openEdit(locker)}
                       aria-label={`Rename or recolor locker ${locker.name}`}
                       title="Edit locker"
-                      className="flex size-7 items-center justify-center rounded-lg text-text3 hover:bg-white/8 hover:text-text"
+                      className="flex size-7 items-center justify-center rounded-control text-text3 hover:bg-white/8 hover:text-text"
                     >
                       <Pencil className="size-3.5" />
                     </button>
@@ -231,7 +231,7 @@ export function LockerSidebar({
                         onClick={() => setDeleteTarget(locker)}
                         aria-label={`Delete locker ${locker.name}`}
                         title="Delete locker (items move to Main Shelf)"
-                        className="flex size-7 items-center justify-center rounded-lg text-text3 hover:bg-loss/12 hover:text-loss"
+                        className="flex size-7 items-center justify-center rounded-control text-text3 hover:bg-loss/12 hover:text-loss"
                       >
                         <Trash2 className="size-3.5" />
                       </button>
@@ -243,10 +243,10 @@ export function LockerSidebar({
           })}
         </ul>
         {lockers.length === 0 && (
-          <p className="text-[11px] text-text3">Loading lockers…</p>
+          <p className="text-micro text-text3">Loading lockers…</p>
         )}
         {mainLocker && (
-          <p className="mt-2 border-t border-line pt-2 text-[10px] text-text3">
+          <p className="mt-2 border-t border-line pt-2 text-micro text-text3">
             Main Shelf: <span className="text-text2">{mainLocker.name}</span>
           </p>
         )}
@@ -315,7 +315,7 @@ function LockerFormModal({
       <div className="space-y-4">
         {error != null && <InlineError error={error} />}
         <label className="block">
-          <span className="mb-1 block text-[11px] font-medium text-text2">Locker name</span>
+          <span className="mb-1 block text-micro font-medium text-text2">Locker name</span>
           <input
             type="text"
             value={draft.name}
@@ -328,7 +328,7 @@ function LockerFormModal({
         </label>
 
         <div>
-          <span className="mb-1.5 block text-[11px] font-medium text-text2">Icon</span>
+          <span className="mb-1.5 block text-micro font-medium text-text2">Icon</span>
           <div className="grid grid-cols-6 gap-1.5" role="group" aria-label="Locker icon">
             {LOCKER_ICON_OPTIONS.map((option) => {
               const active = draft.icon === option.value
@@ -355,7 +355,7 @@ function LockerFormModal({
         </div>
 
         <div>
-          <span className="mb-1.5 block text-[11px] font-medium text-text2">Accent color</span>
+          <span className="mb-1.5 block text-micro font-medium text-text2">Accent color</span>
           <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Locker color">
             {LOCKER_COLORS.map((color) => {
               const active = draft.color.toLowerCase() === color.toLowerCase()
@@ -374,7 +374,7 @@ function LockerFormModal({
                 />
               )
             })}
-            <label className="ml-1 inline-flex items-center gap-1.5 text-[10px] text-text3">
+            <label className="ml-1 inline-flex items-center gap-1.5 text-micro text-text3">
               <input
                 type="color"
                 value={draft.color}
@@ -389,7 +389,7 @@ function LockerFormModal({
 
         <div className="flex items-center gap-2 rounded-control border border-line bg-bg/40 px-3 py-2">
           <span
-            className="flex size-8 items-center justify-center rounded-lg border"
+            className="flex size-8 items-center justify-center rounded-control border"
             style={{
               borderColor: `${draft.color}66`,
               backgroundColor: `${draft.color}22`,

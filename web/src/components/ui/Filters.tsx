@@ -94,6 +94,14 @@ export function PriceField({
   )
 }
 
+function formatFloatMicro(micro: string): string {
+  if (!micro) {
+    return ''
+  }
+  const value = Number(micro) / 1_000_000
+  return Number.isFinite(value) ? String(value) : ''
+}
+
 export function FloatField({
   label,
   micro,
@@ -103,9 +111,9 @@ export function FloatField({
   micro: string
   onCommit: (micro: string) => void
 }) {
-  const [draft, setDraft] = useState(micro ? (Number(micro) / 1_000_000).toFixed(4) : '')
+  const [draft, setDraft] = useState(() => formatFloatMicro(micro))
   useResetOnChange(micro, () => {
-    setDraft(micro ? (Number(micro) / 1_000_000).toFixed(4) : '')
+    setDraft(formatFloatMicro(micro))
   })
 
   const commit = () => {
@@ -118,7 +126,7 @@ export function FloatField({
     if (Number.isFinite(value) && value >= 0 && value <= 1) {
       onCommit(String(Math.round(value * 1_000_000)))
     } else {
-      setDraft(micro ? (Number(micro) / 1_000_000).toFixed(4) : '')
+      setDraft(formatFloatMicro(micro))
     }
   }
 

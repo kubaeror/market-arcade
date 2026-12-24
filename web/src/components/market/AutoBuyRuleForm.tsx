@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { Search } from 'lucide-react'
 
 import { marketApi } from '../../api/endpoints'
@@ -16,55 +16,16 @@ import {
 } from '../../lib/autoBuy'
 import { formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { FilterField, ToggleRow } from '../ui/Filters'
+import { InlineEmpty } from '../ui/States'
 import { StickerSkuPicker } from '../ui/StickerSkuPicker'
 import { Button } from '../ui/Button'
 import { SearchInput } from '../ui/SearchInput'
 import { Select } from '../ui/Select'
+import { SegmentedControl } from '../ui/Tabs'
 
 const FIELD_CLASS =
   'h-8 w-full rounded-control border border-line bg-bg/70 px-2.5 text-xs text-text outline-none focus:border-lavender/50'
-
-function Field({
-  label,
-  hint,
-  children,
-}: {
-  label: string
-  hint?: string
-  children: ReactNode
-}) {
-  return (
-    <label className="block">
-      <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
-        {label}
-      </span>
-      {children}
-      {hint && <span className="mt-1 block text-[10px] text-text3">{hint}</span>}
-    </label>
-  )
-}
-
-function Toggle({
-  label,
-  checked,
-  onChange,
-}: {
-  label: string
-  checked: boolean
-  onChange: (value: boolean) => void
-}) {
-  return (
-    <label className="inline-flex items-center gap-1.5 text-[11px] text-text2">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="size-3.5 accent-lavender"
-      />
-      {label}
-    </label>
-  )
-}
 
 export function AutoBuyRuleForm({
   form,
@@ -150,7 +111,7 @@ export function AutoBuyRuleForm({
           <h3 className="font-display text-sm font-semibold text-text">
             {editing ? 'Edit sniper rule' : 'New sniper rule'}
           </h3>
-          <p className="mt-0.5 text-[11px] text-text3">
+          <p className="mt-0.5 text-micro text-text3">
             Rules buy the cheapest qualifying Market ask on each tick until paused, expired or out of budget.
           </p>
         </div>
@@ -158,7 +119,7 @@ export function AutoBuyRuleForm({
 
       <section className="space-y-2.5" aria-label="Target and label">
         <div className="grid gap-2.5 sm:grid-cols-2">
-          <Field label="Rule label">
+          <FilterField label="Rule label">
             <input
               type="text"
               value={form.label}
@@ -168,9 +129,9 @@ export function AutoBuyRuleForm({
               aria-label="Rule label"
               className={FIELD_CLASS}
             />
-          </Field>
+          </FilterField>
           <div className="flex items-end pb-1.5">
-            <Toggle
+            <ToggleRow
               label="Enabled (start buying)"
               checked={form.enabled}
               onChange={(enabled) => patch({ enabled })}
@@ -180,33 +141,26 @@ export function AutoBuyRuleForm({
 
         <div className="rounded-control border border-line bg-canvas/40 p-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[10px] tracking-wide text-text3 uppercase">Target</span>
-            <div role="group" aria-label="Target type" className="inline-flex rounded-control border border-line bg-bg/60 p-0.5">
-              {(['sku', 'base'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={form.selectorMode === mode}
-                  onClick={() => patch({ selectorMode: mode })}
-                  className={`rounded-md px-2 py-1 text-[11px] transition-colors ${
-                    form.selectorMode === mode
-                      ? 'bg-purple/25 text-lavender'
-                      : 'text-text3 hover:text-text'
-                  }`}
-                >
-                  {mode === 'sku' ? 'Exact SKU' : 'Base item (all variants)'}
-                </button>
-              ))}
-            </div>
+            <span className="text-micro tracking-wide text-text3 uppercase">Target</span>
+            <SegmentedControl
+              ariaLabel="Target type"
+              value={form.selectorMode}
+              onChange={(selectorMode) => patch({ selectorMode })}
+              items={[
+                { id: 'sku', label: 'Exact SKU' },
+                { id: 'base', label: 'Base item (all variants)' },
+              ]}
+              className="rounded-control border border-line bg-bg/60 p-0.5"
+            />
           </div>
           <p className="mt-2 text-xs font-medium text-text" aria-live="polite">
             {targetLabel ? targetLabel : 'No target selected yet'}
           </p>
           {form.selectorMode === 'sku' && form.sku && (
-            <p className="mt-0.5 text-[10px] text-text3">Exact variant match</p>
+            <p className="mt-0.5 text-micro text-text3">Exact variant match</p>
           )}
           {form.selectorMode === 'base' && form.baseId && (
-            <p className="mt-0.5 text-[10px] text-text3">Every wear/edition variant of this base</p>
+            <p className="mt-0.5 text-micro text-text3">Every wear/edition variant of this base</p>
           )}
           <div className="mt-2">
             <SearchInput
@@ -228,9 +182,9 @@ export function AutoBuyRuleForm({
           {debouncedSearch.length >= 2 && (
             <div className="mt-2 max-h-44 space-y-1 overflow-y-auto" role="listbox" aria-label="Target search results">
               {itemsQuery.isFetching && results.length === 0 ? (
-                <p className="px-1 py-1.5 text-[11px] text-text3">Searching…</p>
+                <InlineEmpty>Searching…</InlineEmpty>
               ) : results.length === 0 ? (
-                <p className="px-1 py-1.5 text-[11px] text-text3">No matching items.</p>
+                <InlineEmpty>No matching items.</InlineEmpty>
               ) : form.selectorMode === 'sku' ? (
                 results.map((item) => {
                   const name = itemDisplayName({
@@ -246,10 +200,10 @@ export function AutoBuyRuleForm({
                       role="option"
                       aria-selected={selected}
                       onClick={() => chooseSku(item)}
-                      className="flex w-full items-center justify-between gap-2 rounded-md border border-transparent px-2 py-1.5 text-left text-xs text-text2 hover:border-lavender/30 hover:bg-lavender/10"
+                      className="flex w-full items-center justify-between gap-2 rounded-control border border-transparent px-2 py-1.5 text-left text-xs text-text2 hover:border-lavender/30 hover:bg-lavender/10"
                     >
                       <span className="min-w-0 truncate">{name}</span>
-                      <span className="shrink-0 text-[10px] text-text3">
+                      <span className="shrink-0 text-micro text-text3">
                         {item.best_ask_cents != null ? `ask ${formatUsd(item.best_ask_cents)}` : 'no ask'}
                       </span>
                     </button>
@@ -263,10 +217,10 @@ export function AutoBuyRuleForm({
                     role="option"
                     aria-selected={form.baseId === baseId}
                     onClick={() => chooseBase(baseId, baseName)}
-                    className="flex w-full items-center justify-between gap-2 rounded-md border border-transparent px-2 py-1.5 text-left text-xs text-text2 hover:border-lavender/30 hover:bg-lavender/10"
+                    className="flex w-full items-center justify-between gap-2 rounded-control border border-transparent px-2 py-1.5 text-left text-xs text-text2 hover:border-lavender/30 hover:bg-lavender/10"
                   >
                     <span className="min-w-0 truncate">{baseName}</span>
-                    <span className="shrink-0 text-[10px] text-text3">all variants</span>
+                    <span className="shrink-0 text-micro text-text3">all variants</span>
                   </button>
                 ))
               )}
@@ -276,7 +230,7 @@ export function AutoBuyRuleForm({
       </section>
 
       <section className="grid gap-2.5 sm:grid-cols-2" aria-label="Price and limits">
-        <Field label="Max unit price (USD)" hint="Never pay above this ask price.">
+        <FilterField label="Max unit price (USD)" hint="Never pay above this ask price.">
           <input
             type="number"
             min="0"
@@ -288,8 +242,8 @@ export function AutoBuyRuleForm({
             aria-label="Max unit price in USD"
             className={FIELD_CLASS}
           />
-        </Field>
-        <Field label="Total budget (USD)" hint="Hard cap on total spent by this rule.">
+        </FilterField>
+        <FilterField label="Total budget (USD)" hint="Hard cap on total spent by this rule.">
           <input
             type="number"
             min="0"
@@ -301,8 +255,8 @@ export function AutoBuyRuleForm({
             aria-label="Total budget in USD"
             className={FIELD_CLASS}
           />
-        </Field>
-        <Field label="Min discount vs reference (%)" hint="Leave blank for no discount floor.">
+        </FilterField>
+        <FilterField label="Min discount vs reference (%)" hint="Leave blank for no discount floor.">
           <input
             type="number"
             min="0"
@@ -315,8 +269,8 @@ export function AutoBuyRuleForm({
             aria-label="Minimum discount percent"
             className={FIELD_CLASS}
           />
-        </Field>
-        <Field label="Max qty per fill" hint="Unique items always fill 1; stacks can buy more.">
+        </FilterField>
+        <FilterField label="Max qty per fill" hint="Unique items always fill 1; stacks can buy more.">
           <input
             type="number"
             min="1"
@@ -328,8 +282,8 @@ export function AutoBuyRuleForm({
             aria-label="Max quantity per fill"
             className={FIELD_CLASS}
           />
-        </Field>
-        <Field label="Total quantity">
+        </FilterField>
+        <FilterField label="Total quantity">
           <input
             type="number"
             min="1"
@@ -341,8 +295,8 @@ export function AutoBuyRuleForm({
             aria-label="Total quantity cap"
             className={FIELD_CLASS}
           />
-        </Field>
-        <Field label="Cooldown (minutes)" hint="Minimum game time between buys.">
+        </FilterField>
+        <FilterField label="Cooldown (minutes)" hint="Minimum game time between buys.">
           <input
             type="number"
             min="0"
@@ -354,8 +308,8 @@ export function AutoBuyRuleForm({
             aria-label="Cooldown in minutes"
             className={FIELD_CLASS}
           />
-        </Field>
-        <Field label="Expires in (hours)" hint={`Optional, max ${AUTO_BUY_MAX_EXPIRY_HOURS}h.`}>
+        </FilterField>
+        <FilterField label="Expires in (hours)" hint={`Optional, max ${AUTO_BUY_MAX_EXPIRY_HOURS}h.`}>
           <input
             type="number"
             min="0"
@@ -368,13 +322,13 @@ export function AutoBuyRuleForm({
             aria-label="Expires in hours"
             className={FIELD_CLASS}
           />
-        </Field>
+        </FilterField>
       </section>
 
       <section className="space-y-2.5" aria-label="Instance predicates">
-        <h4 className="text-[10px] tracking-wide text-text3 uppercase">Instance predicates (optional)</h4>
+        <h4 className="text-micro tracking-wide text-text3 uppercase">Instance predicates (optional)</h4>
         <div className="grid gap-2.5 sm:grid-cols-3">
-          <Field label="Wear">
+          <FilterField label="Wear">
             <Select
               aria-label="Required wear"
               size="sm"
@@ -385,8 +339,8 @@ export function AutoBuyRuleForm({
                 ...AUTO_BUY_WEARS.map((option) => ({ ...option })),
               ]}
             />
-          </Field>
-          <Field label="Edition">
+          </FilterField>
+          <FilterField label="Edition">
             <Select
               aria-label="Required edition"
               size="sm"
@@ -397,8 +351,8 @@ export function AutoBuyRuleForm({
                 ...AUTO_BUY_EDITIONS.map((option) => ({ ...option })),
               ]}
             />
-          </Field>
-          <Field label="Pattern tier">
+          </FilterField>
+          <FilterField label="Pattern tier">
             <Select
               aria-label="Required pattern tier"
               size="sm"
@@ -409,8 +363,8 @@ export function AutoBuyRuleForm({
                 ...AUTO_BUY_PATTERN_TIERS.map((option) => ({ ...option })),
               ]}
             />
-          </Field>
-          <Field label="Min float" hint="0–1 decimal, e.g. 0.01.">
+          </FilterField>
+          <FilterField label="Min float" hint="0–1 decimal, e.g. 0.01.">
             <input
               type="number"
               min="0"
@@ -422,8 +376,8 @@ export function AutoBuyRuleForm({
               aria-label="Minimum float"
               className={FIELD_CLASS}
             />
-          </Field>
-          <Field label="Max float">
+          </FilterField>
+          <FilterField label="Max float">
             <input
               type="number"
               min="0"
@@ -435,8 +389,8 @@ export function AutoBuyRuleForm({
               aria-label="Maximum float"
               className={FIELD_CLASS}
             />
-          </Field>
-          <Field label="Top float %" hint="e.g. 1 = lowest 1% float.">
+          </FilterField>
+          <FilterField label="Top float %" hint="e.g. 1 = lowest 1% float.">
             <input
               type="number"
               min="0"
@@ -448,8 +402,8 @@ export function AutoBuyRuleForm({
               aria-label="Float percentile maximum percent"
               className={FIELD_CLASS}
             />
-          </Field>
-          <Field label="Pattern phase / label">
+          </FilterField>
+          <FilterField label="Pattern phase / label">
             <input
               type="text"
               maxLength={40}
@@ -459,8 +413,8 @@ export function AutoBuyRuleForm({
               aria-label="Pattern phase label"
               className={FIELD_CLASS}
             />
-          </Field>
-          <Field label="Min stickers">
+          </FilterField>
+          <FilterField label="Min stickers">
             <input
               type="number"
               min="0"
@@ -472,8 +426,8 @@ export function AutoBuyRuleForm({
               aria-label="Minimum stickers"
               className={FIELD_CLASS}
             />
-          </Field>
-          <Field label="Max stickers">
+          </FilterField>
+          <FilterField label="Max stickers">
             <input
               type="number"
               min="0"
@@ -485,11 +439,11 @@ export function AutoBuyRuleForm({
               aria-label="Maximum stickers"
               className={FIELD_CLASS}
             />
-          </Field>
+          </FilterField>
         </div>
         <div className="grid gap-2.5 sm:grid-cols-[1fr_180px]">
           <div className="block">
-            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
+            <span className="mb-1 block text-micro tracking-wide text-text3 uppercase">
               Required sticker
             </span>
             <StickerSkuPicker
@@ -498,11 +452,11 @@ export function AutoBuyRuleForm({
               ariaLabel="Required sticker"
               placeholder="Search stickers by name…"
             />
-            <span className="mt-1 block text-[10px] text-text3">
+            <span className="mt-1 block text-micro text-text3">
               Sticker that must be applied to the instance.
             </span>
           </div>
-          <Field label="Required sticker slot" hint="Optional 0–3.">
+          <FilterField label="Required sticker slot" hint="Optional 0–3.">
             <input
               type="number"
               min="0"
@@ -514,20 +468,20 @@ export function AutoBuyRuleForm({
               aria-label="Required sticker slot"
               className={FIELD_CLASS}
             />
-          </Field>
+          </FilterField>
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-          <Toggle
+          <ToggleRow
             label="Certified only"
             checked={form.certifiedOnly}
             onChange={(certifiedOnly) => patch({ certifiedOnly })}
           />
-          <Toggle
+          <ToggleRow
             label="Featured only"
             checked={form.featuredOnly}
             onChange={(featuredOnly) => patch({ featuredOnly })}
           />
-          <Toggle
+          <ToggleRow
             label="Crafted only"
             checked={form.craftedOnly}
             onChange={(craftedOnly) => patch({ craftedOnly })}
@@ -536,7 +490,7 @@ export function AutoBuyRuleForm({
       </section>
 
       {formError && (
-        <p role="alert" className="rounded-control border border-loss/40 bg-loss/10 px-2.5 py-1.5 text-[11px] text-loss">
+        <p role="alert" className="rounded-control border border-loss/40 bg-loss/10 px-2.5 py-1.5 text-micro text-loss">
           {formError}
         </p>
       )}

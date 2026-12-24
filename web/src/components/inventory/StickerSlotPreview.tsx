@@ -30,7 +30,7 @@ export function StickerSlotPreview({
         <span
           className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
           style={{
-            background: `radial-gradient(100% 100% at 50% 0%, ${instance.rarity_color}30, #16141d 72%)`,
+            background: `radial-gradient(100% 100% at 50% 0%, ${instance.rarity_color}30, var(--color-hero-to) 72%)`,
           }}
         >
           <ItemImage
@@ -47,7 +47,7 @@ export function StickerSlotPreview({
           >
             {itemDisplayName({ name: instance.name, sku: instance.sku })}
           </p>
-          <p className="mt-0.5 text-[11px] text-text3">
+          <p className="mt-0.5 text-micro text-text3">
             {existingStickers.length}/{slotsTotal} slots used · {freeSlots} free
           </p>
           <div className="mt-1.5">
@@ -66,7 +66,7 @@ export function StickerSlotPreview({
             <div
               key={slot}
               className={cn(
-                'flex min-h-[72px] flex-col items-center justify-center rounded-lg border px-1.5 py-2 text-center text-[10px]',
+                'flex min-h-[72px] flex-col items-center justify-center rounded-lg border px-1.5 py-2 text-center text-micro',
                 existing
                   ? 'border-line bg-bg/45 text-text2'
                   : plannedSlot

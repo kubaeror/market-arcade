@@ -58,7 +58,7 @@ export function RecentTradesList({
   compact?: boolean
 }) {
   if (loading) {
-    return <SkeletonRows rows={3} />
+    return <SkeletonRows rows={3} label="Loading…" />
   }
   if (error) {
     return <p className="text-[11px] text-text3">Recent public trades could not be loaded.</p>
@@ -126,7 +126,7 @@ export function PedigreePanel({
     return (
       <div className="space-y-3">
         <Skeleton className="h-20 w-full rounded-card" />
-        <SkeletonRows rows={5} />
+        <SkeletonRows rows={5} label="Loading…" />
       </div>
     )
   }

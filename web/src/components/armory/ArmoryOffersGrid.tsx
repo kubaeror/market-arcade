@@ -14,9 +14,10 @@ import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
-import { ItemImage } from '../ui/ItemImage'
+import { ItemFrame } from '../ui/ItemFrame'
 import { Modal } from '../ui/Modal'
-import { InlineError } from '../ui/States'
+import { EmptyState, InlineError } from '../ui/States'
+import { SectionHeading } from '../ui/SectionHeading'
 import { useToast } from '../ui/ToastContext'
 
 export function ArmoryOffersGrid({
@@ -61,41 +62,41 @@ export function ArmoryOffersGrid({
 
   return (
     <section className="space-y-3" data-testid="armory-offers">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h2 className="flex items-center gap-2 font-display text-base font-semibold text-text">
-            <Gift className="size-4 text-lavender" aria-hidden /> Rotation offers
-            <Badge tone="lavender" className="num">
-              {offers.length}
+      <SectionHeading
+        title="Rotation offers"
+        icon={<Gift className="size-4" aria-hidden />}
+        count={offers.length}
+        subtitle={
+          previewLeadDays > 0
+            ? `Hana Sato’s EV scanner is active (preview lead ${previewLeadDays}d). Estimated FVM is shown per offer.`
+            : 'Redeem Armory Credits for themed items. Estimated FVM is shown per offer; minted items are reward-locked.'
+        }
+        action={
+          <div className="flex items-center gap-2">
+            <Badge tone="info" className="gap-1">
+              <Ticket className="size-3" aria-hidden /> {formatQty(credits)} credits available
             </Badge>
-          </h2>
-          <p className="mt-0.5 text-xs text-text2">
-            {previewLeadDays > 0
-              ? `Hana Sato’s EV scanner is active (preview lead ${previewLeadDays}d). Estimated FVM is shown per offer.`
-              : 'Redeem Armory Credits for themed items. Estimated FVM is shown per offer; minted items are reward-locked.'}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Badge tone="lavender-dim" className="gap-1">
-            <Ticket className="size-3" aria-hidden /> {formatQty(credits)} credits available
-          </Badge>
-          {onRefresh && (
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={<RefreshCw className="size-3.5" />}
-              onClick={onRefresh}
-              loading={refreshing}
-              aria-label="Refresh Armory offers"
-            />
-          )}
-        </div>
-      </div>
+            {onRefresh && (
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={<RefreshCw className="size-3.5" />}
+                onClick={onRefresh}
+                loading={refreshing}
+                aria-label="Refresh Armory offers"
+              />
+            )}
+          </div>
+        }
+        className="flex-wrap"
+      />
 
       {offers.length === 0 ? (
-        <div className="rounded-panel border border-dashed border-line-strong p-8 text-center text-xs text-text3">
-          No Armory offers are loaded for this rotation.
-        </div>
+        <EmptyState
+          icon={<Gift className="size-5" />}
+          title="No Armory offers in this rotation"
+          description="No Armory offers are loaded for this rotation."
+        />
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {offers.map((offer) => {
@@ -116,40 +117,40 @@ export function ArmoryOffersGrid({
                 data-testid="armory-offer-card"
                 data-offer={offer.id}
               >
-                <div
-                  className="relative aspect-[4/3] overflow-hidden rounded-xl border border-line/80"
-                  style={{
-                    background: `radial-gradient(120% 100% at 50% 0%, ${rarityColor}28 0%, #16141d 70%)`,
-                  }}
+                <ItemFrame
+                  image={detail?.image}
+                  alt={name}
+                  color={rarityColor}
+                  className="aspect-[4/3] rounded-inner"
+                  imageClassName="p-3"
                 >
-                  <ItemImage image={detail?.image} alt={name} className="size-full p-3" glowColor={rarityColor} />
                   <span className="absolute top-2 left-2">
-                    <Badge tone="lavender" className="gap-1 px-2 py-0.5 text-[10px]">
+                    <Badge tone="lavender" className="gap-1 px-2 py-0.5 text-micro">
                       <Sparkles className="size-3" aria-hidden /> {offer.theme}
                     </Badge>
                   </span>
-                  <span className="num absolute top-2 right-2 rounded-lg border border-lavender/45 bg-black/75 px-2 py-0.5 text-[11px] font-bold text-lavender">
+                  <span className="num absolute top-2 right-2 rounded-inner border border-lavender/45 bg-black/75 px-2 py-0.5 text-micro font-bold text-lavender">
                     {offer.cost_credits} cr
                   </span>
                   {offer.qty > 1 && (
-                    <span className="num absolute right-2 bottom-2 rounded-md border border-line-strong bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-text">
+                    <span className="num absolute right-2 bottom-2 rounded-chip border border-line-strong bg-black/75 px-1.5 py-0.5 text-micro font-bold text-text">
                       ×{formatQty(offer.qty)}
                     </span>
                   )}
                   {offer.stackable && (
-                    <span className="absolute bottom-2 left-2 rounded-md border border-line-strong bg-black/70 px-1.5 py-0.5 text-micro text-text2">
+                    <span className="absolute bottom-2 left-2 rounded-chip border border-line-strong bg-black/70 px-1.5 py-0.5 text-micro text-text2">
                       Stackable
                     </span>
                   )}
-                </div>
+                </ItemFrame>
 
                 <div className="mt-2.5 flex flex-1 flex-col gap-2 px-0.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <h3 className="line-clamp-2 font-display text-[13px] leading-snug font-semibold text-text">
+                      <h3 className="line-clamp-2 font-display text-body-lg leading-snug font-semibold text-text">
                         {name}
                       </h3>
-                      <p className="mt-0.5 truncate text-[10px] text-text3">
+                      <p className="mt-0.5 truncate text-micro text-text3">
                         {itemDisplayName({ name: detail?.base_name, sku: offer.base_id })} · {humanizeKey(offer.category)}
                       </p>
                     </div>
@@ -163,7 +164,7 @@ export function ArmoryOffersGrid({
                         {humanizeKey(offer.rarity)}
                       </Badge>
                     )}
-                    <Badge tone="lavender-dim" className="px-1.5 py-0 text-micro">
+                    <Badge tone="info" className="px-1.5 py-0 text-micro">
                       EV est. {formatUsd(offer.estimated_fvm_cents)}
                     </Badge>
                     {valuePerCredit != null && (
@@ -174,7 +175,7 @@ export function ArmoryOffersGrid({
                   </div>
 
                   <div className="mt-auto space-y-2 border-t border-line pt-2">
-                    <div className="flex items-center justify-between gap-2 text-[10px] text-text3">
+                    <div className="flex items-center justify-between gap-2 text-micro text-text3">
                       <span>{armoryOfferLimitLabel(offer)}</span>
                       {offer.redeemed > 0 && (
                         <Badge tone="profit" className="px-1.5 py-0 text-micro">
@@ -182,7 +183,7 @@ export function ArmoryOffersGrid({
                         </Badge>
                       )}
                     </div>
-                    <p className="text-[11px] text-text2">
+                    <p className="text-micro text-text2">
                       {limitReached
                         ? `Redemption limit reached (${formatQty(offer.profile_limit)} total).`
                         : offer.affordable
@@ -260,7 +261,7 @@ export function ArmoryOffersGrid({
               <span className="text-text3">Remaining limit</span>
               <span className="num text-text2">{formatQty(target.remaining_limit)}</span>
             </div>
-            <p className="rounded-control border border-line bg-bg/50 px-3 py-2 text-[11px] leading-relaxed text-text3">
+            <p className="rounded-control border border-line bg-bg/50 px-3 py-2 text-micro leading-relaxed text-text3">
               Minted items enter inventory with cost basis equal to FVM at receipt and a 6-game-hour reward lock
               (scaled by active trade-lock modifiers). Supply and attention signals affect market pricing on later
               ticks.
@@ -284,13 +285,13 @@ export function ArmoryOffersGrid({
       >
         {result && (
           <div className="space-y-3 text-xs">
-            <div className="flex items-start gap-2.5 rounded-xl border border-profit/30 bg-profit/8 p-3">
+            <div className="flex items-start gap-2.5 rounded-panel border border-profit/30 bg-profit/8 p-3">
               <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-profit" aria-hidden />
               <div>
                 <p className="font-display text-sm font-semibold text-text">
                   {itemDisplayName({ name: result.offer.name, sku: result.offer.sku })} ×{formatQty(result.redemption.qty)}
                 </p>
-                <p className="mt-0.5 text-[11px] text-text2">
+                <p className="mt-0.5 text-micro text-text2">
                   Cost {formatQty(result.redemption.cost_credits)} credits · {formatQty(result.credits_after)} credits
                   left
                 </p>
@@ -326,7 +327,7 @@ export function ArmoryOffersGrid({
                 </div>
               )}
             </div>
-            <p className="text-[10px] text-text3">
+            <p className="text-micro text-text3">
               Find the reward in Inventory. It is visible there with a reward lock until the unlock time; redemption
               history is recorded in Armory history.
             </p>

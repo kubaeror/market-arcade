@@ -13,6 +13,7 @@ import { CatalogToolbar } from './CatalogToolbar'
 import { DiscountField, FacetCheckboxGroup, FilterChips, FilterDrawer, FilterSection, FilterSidebar, PriceField, FloatField, FacetCheckbox } from './Filters'
 import { IconButton } from './IconButton'
 import { InstantSellButton } from './InstantSellButton'
+import { ItemFrame } from './ItemFrame'
 import { clampPage } from '../../lib/pagination'
 import { Pagination } from './Pagination'
 import { SectionHeading } from './SectionHeading'
@@ -52,6 +53,26 @@ describe('PageShell and headers', () => {
 
     const { container } = render(<StorefrontPageHeader title="VAULT730 Storefront" />)
     expect(container.querySelector('.hero-surface')).toBeTruthy()
+  })
+
+  it('renders PageHeader supporting children below the compact header', () => {
+    render(
+      <PageHeader hero title="Quests" subtitle="Progress">
+        <p>Hero stats</p>
+      </PageHeader>,
+    )
+    expect(screen.getByRole('heading', { level: 1, name: 'Quests' })).toBeInTheDocument()
+    expect(screen.getByText('Hero stats')).toBeInTheDocument()
+  })
+
+  it('ItemFrame renders a token-backed rarity frame with overlay children', () => {
+    render(
+      <ItemFrame image="skin.png" alt="AK-47 | Test" color="#ff0000" className="size-20">
+        <span>×3</span>
+      </ItemFrame>,
+    )
+    expect(screen.getByText('×3')).toBeInTheDocument()
+    expect(screen.getByAltText('AK-47 | Test')).toHaveAttribute('src', '/images/skin.png')
   })
 
   it('SectionHeading renders the shared scale, count and action', () => {

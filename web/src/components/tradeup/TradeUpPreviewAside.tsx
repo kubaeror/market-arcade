@@ -32,14 +32,14 @@ export function TradeUpPreviewAside({
   onSign: () => void
 }) {
   return (
-    <aside className="min-w-0 space-y-4 xl:sticky xl:top-[120px]">
+    <aside className="min-w-0 space-y-4 xl:sticky xl:top-[var(--shell-sticky-top)]">
       <section className="panel-surface p-3.5">
         <header className="mb-3 flex items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-sm font-semibold tracking-tight text-text">
               Server preview
             </h2>
-            <p className="mt-0.5 text-[10px] text-text3">
+            <p className="mt-0.5 text-micro text-text3">
               {previewFresh
                 ? `Rarity ${rarityLabel(preview?.rarity ?? '')} → ${rarityLabel(preview?.output_rarity ?? '')}`
                 : 'Preview appears once all slots are filled'}
@@ -54,10 +54,10 @@ export function TradeUpPreviewAside({
 
         <div className="mt-3 space-y-2 border-t border-line pt-3">
           {!previewFresh && selectedCount === requiredSlots && previewLoading && (
-            <p className="text-[11px] text-text3">Computing server preview…</p>
+            <p className="text-micro text-text3">Computing server preview…</p>
           )}
           {selectionComplete && previewError == null && !previewFresh && !previewLoading && (
-            <p className="text-[11px] text-text3">
+            <p className="text-micro text-text3">
               Waiting for deterministic server preview before the contract can be signed.
             </p>
           )}
@@ -72,14 +72,14 @@ export function TradeUpPreviewAside({
               </div>
             )}
           {selectedCount > 0 && selectedCount < requiredSlots && (
-            <p className="flex items-center gap-1.5 text-[11px] text-text3">
+            <p className="flex items-center gap-1.5 text-micro text-text3">
               <ShieldAlert className="size-3.5" aria-hidden />
               {requiredSlots - selectedCount} slot
               {requiredSlots - selectedCount === 1 ? '' : 's'} still empty.
             </p>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="num text-[11px] text-text3">
+            <span className="num text-micro text-text3">
               {previewFresh && preview ? (
                 <>
                   Expected EV{' '}

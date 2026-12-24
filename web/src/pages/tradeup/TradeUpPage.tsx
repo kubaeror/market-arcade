@@ -31,8 +31,11 @@ import { TradeUpContractSlotsPanel } from '../../components/tradeup/TradeUpContr
 import { TradeUpPreviewAside } from '../../components/tradeup/TradeUpPreviewAside'
 import { TradeUpPreviewSummary } from '../../components/tradeup/TradeUpPreviewSummary'
 import { TradeUpRevealModal } from '../../components/tradeup/TradeUpRevealModal'
+import { PageHeader } from '../../components/layout/PageHeader'
+import { PageShell } from '../../components/layout/PageShell'
+import { Badge } from '../../components/ui/Badge'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
-import { Tabs } from '../../components/ui/Tabs'
+import { SegmentedControl } from '../../components/ui/Tabs'
 import { useToast } from '../../components/ui/ToastContext'
 import { rarityLabel } from '../../lib/enumLabels'
 
@@ -212,8 +215,8 @@ export function TradeUpPage() {
       : `Standard contracts take ${TRADE_UP_STANDARD_INPUTS} same-rarity inputs → 1 skin one rarity higher`
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
-      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
+    <PageShell width="wide">
+      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-micro text-text3">
         <Link to="/inventory" className="inline-flex items-center gap-1 text-text2 hover:text-lavender">
           <ArrowLeft className="size-3.5" aria-hidden /> Inventory
         </Link>
@@ -221,44 +224,40 @@ export function TradeUpPage() {
         <span className="text-text2">Trade-Up Contract</span>
       </nav>
 
-      <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="flex items-center gap-2 font-display text-2xl font-bold tracking-tight text-text">
-              <Sparkles className="size-6 text-lavender" aria-hidden /> Trade-Up Contract
-            </h1>
-            <span className="rounded-full border border-lavender/30 bg-lavender/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-lavender uppercase">
-              {mode === 'covert' ? `${TRADE_UP_COVERT_INPUTS} → 1 · knife / glove` : `${TRADE_UP_STANDARD_INPUTS} → 1 · next rarity`}
-            </span>
+      <PageHeader
+        icon={<Sparkles className="size-5" aria-hidden />}
+        eyebrow="Inventory · Trade-Up builder"
+        title="Trade-Up Contract"
+        badges={
+          <Badge tone="lavender">
+            {mode === 'covert'
+              ? `${TRADE_UP_COVERT_INPUTS} → 1 · knife / glove`
+              : `${TRADE_UP_STANDARD_INPUTS} → 1 · next rarity`}
+          </Badge>
+        }
+        subtitle="Combine unlocked unique skins of one rarity and edition into a deterministic server-rolled contract. Preview collection shares, float mapping, outcomes and EV before signing."
+        actions={
+          <div className="space-y-1.5">
+            <SegmentedControl
+              ariaLabel="Trade-Up contract mode"
+              value={mode}
+              onChange={(value) => changeMode(value)}
+              items={[
+                {
+                  id: 'standard',
+                  label: `Standard · ${TRADE_UP_STANDARD_INPUTS} slots`,
+                },
+                {
+                  id: 'covert',
+                  label: `Covert · ${TRADE_UP_COVERT_INPUTS} slots`,
+                },
+              ]}
+              className="rounded-control border border-line bg-bg/60 p-0.5"
+            />
+            <p className="text-right text-micro text-text3">{modeDefaults}</p>
           </div>
-          <p className="mt-1 text-xs text-text2">
-            Combine unlocked unique skins of one rarity and edition into a deterministic server-rolled
-            contract. Preview collection shares, float mapping, outcomes and EV before signing.
-          </p>
-        </div>
-
-        <div className="space-y-1.5">
-          <Tabs
-            ariaLabel="Trade-Up contract mode"
-            variant="segment"
-            size="sm"
-            value={mode}
-            onChange={(value) => changeMode(value as TradeUpMode)}
-            items={[
-              {
-                id: 'standard',
-                label: `Standard · ${TRADE_UP_STANDARD_INPUTS} slots`,
-              },
-              {
-                id: 'covert',
-                label: `Covert · ${TRADE_UP_COVERT_INPUTS} slots`,
-              },
-            ]}
-            className="rounded-control border border-line bg-bg/60 p-1"
-          />
-          <p className="text-right text-[10px] text-text3">{modeDefaults}</p>
-        </div>
-      </div>
+        }
+      />
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,320px)_minmax(0,1fr)_minmax(0,400px)]">
         <TradeUpCandidatePanel
@@ -328,23 +327,23 @@ export function TradeUpPage() {
           <div className="space-y-2 text-xs">
             <div className="grid grid-cols-2 gap-2 rounded-card border border-line bg-bg/50 p-3">
               <div>
-                <p className="text-[10px] tracking-wide text-text3 uppercase">Expected EV</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Expected EV</p>
                 <p className="num mt-0.5 font-semibold text-lavender">{formatUsd(preview.ev_cents)}</p>
               </div>
               <div>
-                <p className="text-[10px] tracking-wide text-text3 uppercase">Input cost basis</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Input cost basis</p>
                 <p className="num mt-0.5 text-text2">{formatUsd(preview.input_cost_basis_cents)}</p>
               </div>
               <div>
-                <p className="text-[10px] tracking-wide text-text3 uppercase">Possible outputs</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Possible outputs</p>
                 <p className="num mt-0.5 text-text2">{preview.possible_outputs.length}</p>
               </div>
               <div>
-                <p className="text-[10px] tracking-wide text-text3 uppercase">Output lock</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Output lock</p>
                 <p className="num mt-0.5 text-warn">Reward lock applied</p>
               </div>
             </div>
-            <ul className="max-h-36 space-y-1 overflow-y-auto rounded-card border border-line/70 bg-bg/40 p-2 text-[11px]">
+            <ul className="max-h-36 space-y-1 overflow-y-auto rounded-card border border-line/70 bg-bg/40 p-2 text-micro">
               {selectedItems.map((item) => (
                 <li key={itemKeyOf(item)} className="flex items-center justify-between gap-2">
                   <span className="truncate text-text2">
@@ -363,6 +362,6 @@ export function TradeUpPage() {
         result={result}
         onClose={() => setResultOpen(false)}
       />
-    </div>
+    </PageShell>
   )
 }

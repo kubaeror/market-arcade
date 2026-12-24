@@ -7,7 +7,8 @@ import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import { formatFloatMicro, formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { RarityPill } from '../ui/Badge'
-import { ItemImage } from '../ui/ItemImage'
+import { IconButton } from '../ui/IconButton'
+import { ItemFrame } from '../ui/ItemFrame'
 
 /**
  * Presentational contract slot grid: 10 slots for standard contracts or 5
@@ -51,7 +52,7 @@ export function TradeUpSlots({
                 <Plus className="size-3.5" aria-hidden />
               </span>
               <span className="micro-label mt-2 text-micro text-text3">Slot {index + 1}</span>
-              <span className="mt-0.5 text-[10px] text-text3">Pick an input</span>
+              <span className="mt-0.5 text-micro text-text3">Pick an input</span>
             </div>
           )
         }
@@ -66,30 +67,32 @@ export function TradeUpSlots({
             className="group relative flex min-h-[112px] flex-col overflow-hidden rounded-card border border-lavender/40 bg-lavender/[0.04] p-1.5"
             title={displayName}
           >
-            <div
-              className="relative flex h-14 items-center justify-center overflow-hidden rounded-lg border border-line/80"
-              style={{
-                background: `radial-gradient(100% 100% at 50% 0%, ${item.rarity_color}28, #16141d 72%)`,
-              }}
+            <ItemFrame
+              image={item.image}
+              alt={displayName}
+              color={item.rarity_color}
+              className="relative flex h-14 items-center justify-center rounded-inner"
+              imageClassName="p-1"
             >
               <Link
                 to={`/inventory?search=${encodeURIComponent(item.sku)}`}
                 className="absolute inset-0 z-10"
                 aria-label={`Open ${displayName} in inventory`}
               />
-              <ItemImage image={item.image} alt={displayName} className="size-full p-1" glowColor={item.rarity_color} />
-            </div>
+            </ItemFrame>
             {!disabled && (
-              <button
-                type="button"
+              <IconButton
+                label={`Remove ${displayName} from slot ${index + 1}`}
+                size="xs"
+                shape="round"
+                tone="danger"
                 onClick={() => onRemove(index)}
-                aria-label={`Remove ${displayName} from slot ${index + 1}`}
-                className="absolute top-1 right-1 z-20 flex size-6 items-center justify-center rounded-full border border-line bg-black/70 text-text2 transition-colors hover:border-loss/50 hover:text-loss"
+                className="absolute top-1 right-1 z-20 border border-line bg-black/70"
               >
                 <X className="size-3" />
-              </button>
+              </IconButton>
             )}
-            <p className="mt-1 line-clamp-1 text-[10px] leading-tight font-semibold text-text" title={displayName}>{displayName}</p>
+            <p className="mt-1 line-clamp-1 text-micro leading-tight font-semibold text-text" title={displayName}>{displayName}</p>
             <div className="mt-0.5 flex items-center justify-between gap-1">
               <span className="num text-micro text-text3">
                 {formatFloatMicro(item.float_micro)}

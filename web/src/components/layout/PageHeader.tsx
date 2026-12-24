@@ -12,6 +12,8 @@ export interface PageHeaderProps {
   headingLevel?: 'h1' | 'h2'
   /** Use the subtle shared hero surface for storefront landing headers. */
   hero?: boolean
+  /** Optional supporting content rendered under the header row (hero stats etc.). */
+  children?: ReactNode
   className?: string
   testId?: string
 }
@@ -31,6 +33,7 @@ export function PageHeader({
   actions,
   headingLevel = 'h1',
   hero = false,
+  children,
   className,
   testId,
 }: PageHeaderProps) {
@@ -73,6 +76,7 @@ export function PageHeader({
           <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
         )}
       </div>
+      {children && <div className="relative px-4 pb-4 lg:px-4">{children}</div>}
     </section>
   )
 }
