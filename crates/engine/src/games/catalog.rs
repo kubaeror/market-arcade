@@ -7,6 +7,7 @@
 //! the world field) and bounded by the attached catalog's SKU count.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use domain::content::config::CraftingConfig;
@@ -320,6 +321,7 @@ pub struct GamesCatalog {
     season_index: BTreeMap<String, usize>,
     catalog: Arc<RwLock<Option<Arc<CatalogIndex>>>>,
     expected_premium_cache: PremiumCache,
+    expected_premium_computes: Arc<AtomicU64>,
 }
 
 impl PartialEq for GamesCatalog {
@@ -360,6 +362,7 @@ impl GamesCatalog {
             season_index,
             catalog: Arc::new(RwLock::new(None)),
             expected_premium_cache: Arc::new(RwLock::new(BTreeMap::new())),
+            expected_premium_computes: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -486,6 +489,8 @@ impl GamesCatalog {
             .ok_or(WorldError::GamesUnavailable)?;
         let float = expected_float_premium_bps_exact(&catalog, crafting, sku)?;
         let pattern = expected_pattern_premium_bps_exact(&catalog, crafting, sku)?;
+        self.expected_premium_computes
+            .fetch_add(1, Ordering::Relaxed);
         let value = (float.0, float.1, pattern.0, pattern.1);
         let max_entries = catalog.skus.len();
         let mut cache = self
@@ -496,6 +501,25 @@ impl GamesCatalog {
             cache.insert(key, value);
         }
         Ok(value)
+    }
+
+    /// Number of cached expected-premium entries (diagnostics for bounded
+    /// cache tests; the cache is transient and omitted from snapshots).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn expected_premium_cache_len(&self) -> usize {
+        self.expected_premium_cache
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    /// Number of closed-form expected-premium computations performed by this
+    /// shared catalog's bounded cache (diagnostics for cache tests).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn expected_premium_cache_computes(&self) -> u64 {
+        self.expected_premium_computes.load(Ordering::Relaxed)
     }
 
     /// Current 30-game-day season calendar view at `world_time_ms`.

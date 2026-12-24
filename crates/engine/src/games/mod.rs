@@ -7,6 +7,8 @@ pub mod prizes;
 pub mod read_models;
 pub mod results;
 pub mod state;
+pub mod upgrader;
+pub(crate) mod validation;
 pub mod value;
 
 pub use cases::{OpenGameCasesRequest, OpenGameCasesResult, select_case_drop_entry};
@@ -31,6 +33,11 @@ pub use state::{
     GameFeedEntry, GameOutcomeWire, GamePreferencesPatch, GameRecord, GameValidationIssue,
     GamesPreferences, GamesState, ProfileGameStats, ProfileGamesState, SeasonProgress,
     UpgradeInputRecord, UpgradeStepRecord, validate_preferences_shape,
+};
+pub use upgrader::{
+    UpgradeInputSummary, UpgradePreset, UpgradePreview, UpgradePreviewResult, UpgradeRequest,
+    UpgradeStackInput, UpgradeStepPreview, UpgradeStepRequest, UpgraderTargetPage,
+    UpgraderTargetRequest, UpgraderTargetView,
 };
 pub use value::{
     expected_float_premium_bps_exact, expected_intrinsic_sku_value_cents,
