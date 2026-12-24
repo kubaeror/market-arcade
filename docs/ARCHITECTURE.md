@@ -242,8 +242,8 @@ derived catalog/seeds and legacy market anchors/content definitions.
   rational expected float/pattern premiums keyed by `(sku, float_cap,
   pattern_cap, total_cap)` in a transient `RwLock<BTreeMap>` bounded by the
   bound `CatalogIndex` SKU count; `bind_catalog` clears it when a different
-  catalog index is attached, and `expected_premium_computes` exposes
-  diagnostics for bounded-cache tests.
+  catalog index is attached, and `expected_premium_cache_computes` (with
+  `expected_premium_cache_len`) exposes diagnostics for bounded-cache tests.
 - **State and snapshot compatibility:** `World.games: GamesState` is
   `#[serde(default, skip_serializing_if = "GamesState::is_empty")]` and holds
   `next_serial` (starts at 1), bounded `profiles` (history `<= 50` records per

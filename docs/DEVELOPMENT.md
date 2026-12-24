@@ -242,11 +242,14 @@ What runs when:
   `make e2e` (CI runs it in its own `e2e` job as part of the workflow, not an
   optional/continue-on-error job).
 - **Long-running manual commands:** `make harness-long` and `make perf` are
-  not part of `make test`/`make check`, and there is no scheduled/nightly
-  workflow yet. Run them manually on a beefy host before merging balance/engine
-  or persistence/snapshot changes (for example `make harness-long && make
-  perf`). `make gen-content-check` is in `make check` and CI; `make build` is
-  covered by `make test` for web and by release builds for containers.
+  not part of `make test`/`make check`; `.github/workflows/nightly.yml`
+  (Nightly, daily `03:17 UTC` plus `workflow_dispatch`) runs them alongside the
+  ignored PostgreSQL and 30-day catch-up checks and uploads logs. Run them
+  manually on a beefy host before merging balance/engine or persistence/
+  snapshot changes (for example `make harness-long && make perf`).
+  `make gen-content-check` and `make gen-games-check` are in `make check` and
+  CI; `make build` is covered by `make test` for web and by release builds for
+  containers.
 
 ## 5. Seed, reset and teardown
 

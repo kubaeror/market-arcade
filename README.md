@@ -44,9 +44,10 @@ controller performs the external GitHub push and Coolify deployment at
   excluded) and debits/credits only `Wallet::Vault`; games are simulated
   items-only outcomes with deterministic audit trails (not provably-fair
   real-money claims), and reference EV is disclosed against real buyback/fee
-  realization. Generated artifact `data/games.json` and `docs/GAMES.md` are
-  optional at bootstrap (absent fails closed with `games_unavailable`; curated
-  tests never require the artifact).
+  realization. Committed artifact `data/games.json` is optional at bootstrap
+  (absent fails closed with `games_unavailable`; curated tests never require
+  it), while `docs/GAMES.md` is generated documentation of the artifact's
+  odds, valuation and progression rules and is never read at runtime.
 - **VAULT730 Faza 2 (shared SkinCard + 1:1 storefront):** every Trade,
   Market, VAULT730 and Inventory grid uses one CS.MONEY-style `SkinCard`
   (`#282633` surface, 9px radius, 4:3 image, 2-line name, `ST / FN / float` or

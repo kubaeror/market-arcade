@@ -4557,13 +4557,18 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   ```
 
   and leaves the world byte-identical (no partial sale); any missing usable
-  pricing reference returns `503 games_unavailable` (never 0); no selected
-  items or empty/oversized/invalid shape returns `400 invalid_game_request`;
-  unknown fields return `422 invalid_request`; duplicate/unknown refs and
-  authentication use existing error contracts (`instance_not_found`,
-  `insufficient_items`, etc.). Replays (including after restart) return the
-  identical body and revision without re-selling or double-crediting; same
-  key with a different canonical body returns `409 idempotency_key_reused`.
+  pricing reference returns `503 games_unavailable` (never 0). No selected
+  items, empty/oversized/invalid shape, invalid `qty`/item ids and duplicate
+  `(kind, item_id)` refs return `400 invalid_game_request`; unknown fields
+  return `422 invalid_request`. Unknown/foreign refs are surfaced as `400
+  game_result_action_failed` with `item_id` and `item_code` carrying the
+  underlying code (`instance_not_found` for unknown/foreign instances,
+  `insufficient_items` for unknown/foreign stacks, `invalid_game_request` for
+  non-game-origin/promo/escrowed refs); missing/invalid authentication uses
+  the existing session auth contract (`401 unauthorized`/session errors).
+  Replays (including after restart) return the identical body and revision
+  without re-selling or double-crediting; same key with a different canonical
+  body returns `409 idempotency_key_reused`.
 
 ## Server-Sent Events
 

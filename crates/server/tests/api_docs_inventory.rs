@@ -241,6 +241,9 @@ fn games_docs_cover_routes_contracts_and_architecture_links() {
     let games_doc = fs::read_to_string(root.join("docs/GAMES.md")).expect("docs/GAMES.md");
     let architecture =
         fs::read_to_string(root.join("docs/ARCHITECTURE.md")).expect("docs/ARCHITECTURE.md");
+    let readme = fs::read_to_string(root.join("README.md")).expect("README.md");
+    let development =
+        fs::read_to_string(root.join("docs/DEVELOPMENT.md")).expect("docs/DEVELOPMENT.md");
 
     // Every games route row is present with its documented auth class,
     // including both result-action routes and the PATCH preferences route.
@@ -297,6 +300,10 @@ fn games_docs_cover_routes_contracts_and_architecture_links() {
         "game_result_action_failed",
         "item_code",
         "stack_id",
+        "Unknown/foreign refs",
+        "instance_not_found",
+        "insufficient_items",
+        "`(kind, item_id)` refs",
         "strictly `< threshold_cents`",
         "`valid: false`",
         "HTTP 200",
@@ -325,6 +332,8 @@ fn games_docs_cover_routes_contracts_and_architecture_links() {
     for needle in [
         "crates/engine/src/games/",
         "cached_expected_premiums_bps_exact",
+        "expected_premium_cache_computes",
+        "expected_premium_cache_len",
         "FloatTailWeights::DEFAULT",
         "validate_stored_game_refs",
         "validate_invariants",
@@ -366,4 +375,18 @@ fn games_docs_cover_routes_contracts_and_architecture_links() {
             "docs/GAMES.md missing `{needle}`"
         );
     }
+    assert!(
+        !api.contains("duplicate/unknown refs and authentication use existing error contracts"),
+        "docs/API.md must keep the result-action error contract accurate"
+    );
+    assert!(
+        readme.contains("`docs/GAMES.md` is generated documentation")
+            && readme.contains("never read at runtime"),
+        "README.md must scope games bootstrap optionality to data/games.json"
+    );
+    assert!(
+        !development.contains("there is no scheduled/nightly workflow yet")
+            && development.contains(".github/workflows/nightly.yml"),
+        "docs/DEVELOPMENT.md must reflect the existing Nightly workflow"
+    );
 }
