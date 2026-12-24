@@ -201,6 +201,33 @@ describe('shared SkinCard', () => {
     expect(children[1]).toHaveTextContent('Pedigree')
   })
 
+  it('keeps promo/top badges, top-right markers and corner actions above the skin image', () => {
+    render(
+      <MemoryRouter>
+        <SkinCard
+          mode="market"
+          item={cardFromMarketItem(marketItem)}
+          href="/market/skin-x_fn_stattrak"
+          promoBadge={<span>-5%</span>}
+          topBadges={<span>Pedigree</span>}
+          imageTopRight={<span>×2</span>}
+          cornerActions={<button type="button">Watch</button>}
+        />
+      </MemoryRouter>,
+    )
+    const badges = screen.getByTestId('skin-card-badges')
+    expect(badges.className).toContain('z-20')
+    const topRight = screen.getByTestId('skin-card-top-right')
+    expect(topRight.className).toContain('z-20')
+    const actions = screen.getByTestId('skin-card-corner-actions')
+    expect(actions.className).toContain('z-20')
+    const image = screen.getByRole('img', { name: /AK-47 \| Test Skin/ })
+    expect(image.className).toContain('z-10')
+    expect(image.className).not.toContain('z-20')
+    expect(image.parentElement?.className).toContain('isolate')
+    expect(image.parentElement?.className).toContain('z-0')
+  })
+
   it('uses the server promo_purchase flag for Vault cards with promo fallback', () => {
     expect(
       cardFromVaultItem({ ...vaultItem, promo_purchase: false, promo: vaultItem.promo }).promo_purchase,

@@ -6,7 +6,6 @@ import { useVaultCart } from '../../context/vaultCart'
 import { cn } from '../../lib/cn'
 import {
   formatDiscountBps,
-  formatPercentBps,
   formatQty,
   formatUsd,
   humanizeKey,
@@ -110,10 +109,6 @@ export function VaultCard({
           ) : discount > 0 ? (
             <span className="num rounded-md bg-mint px-1.5 py-0.5 text-[11px] leading-none font-extrabold text-[#06170e] shadow-sm">
               {formatDiscountBps(discount)}
-            </span>
-          ) : discount < 0 ? (
-            <span className="num rounded-md border border-line-strong bg-canvas/70 px-1.5 py-0.5 text-[10px] font-semibold text-text2 backdrop-blur">
-              +{formatPercentBps(Math.abs(discount), { signed: false, decimals: 1 })} over Steam
             </span>
           ) : null}
           {item.provenance_eligible && (

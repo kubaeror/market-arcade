@@ -664,3 +664,37 @@ async fn inventory_lockers_moves_rules_and_watchlist_http_flow() {
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
     assert_eq!(unknown.json["error"]["code"], "sku_not_found");
 }
+
+#[tokio::test]
+async fn discount_sorts_exclude_over_steam_rows() {
+    let (app, _state) = test_app(11).await;
+    let all = get(&app, "/api/vault/items?sort=name&per_page=1").await;
+    assert_eq!(all.status, StatusCode::OK);
+    let all_total = all.json["total"].as_u64().expect("total");
+    for sort in ["discount", "below_steam"] {
+        let response = get(&app, &format!("/api/vault/items?sort={sort}&per_page=100")).await;
+        assert_eq!(response.status, StatusCode::OK, "sort={sort}");
+        let items = response.json["items"].as_array().expect("items");
+        assert!(!items.is_empty(), "sort={sort} must keep discounted rows");
+        let discounts: Vec<i64> = items
+            .iter()
+            .map(|item| {
+                item["discount_vs_reference_bps"]
+                    .as_i64()
+                    .expect("discount")
+            })
+            .collect();
+        assert!(
+            discounts.iter().all(|discount| *discount > 0),
+            "sort={sort} must exclude over-Steam rows: {discounts:?}"
+        );
+        assert!(
+            discounts.windows(2).all(|pair| pair[0] >= pair[1]),
+            "sort={sort} must be ordered by discount desc"
+        );
+        assert!(
+            response.json["total"].as_u64().unwrap_or(u64::MAX) < all_total,
+            "sort={sort} must filter the over-Steam remainder out of total"
+        );
+    }
+}

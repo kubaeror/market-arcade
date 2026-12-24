@@ -72,7 +72,7 @@ export const DEFAULT_VAULT_FILTERS: VaultFilters = {
   intakeState: '',
   campaign: '',
   campaignApplied: false,
-  sort: 'discount',
+  sort: 'price_to_steam_asc',
   page: 1,
   view: 'grid',
   perPage: 24,
