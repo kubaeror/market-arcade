@@ -91,28 +91,31 @@ suite in its dedicated `e2e` CI job (see `.github/workflows/ci.yml`).
   hand-maintained contracts (`types.ts`) mirroring `docs/API.md`.
 - `src/hooks/` — query/mutation hooks, heartbeat, debounce, world clock
   interpolation and SSE connection state.
-- `src/components/ui/` — design-system primitives: Button/ButtonLink,
-  InstantSellButton, IconButton (xs/sm/md + round/control shapes),
-  Card/Panel, Badge/StatusBadge/DecisionBadge/RarityPill, Tabs/PageTabs/
+- `src/components/ui/` — design-system primitives: Button/ButtonLink
+  (including the semantic `active` toggle tone), InstantSellButton, IconButton
+  (xs/sm/md + round/control shapes), Card/Panel (compact + `feature` intro
+  header variants), ItemRow (shared compact Exchange/Quiet/Inventory picker
+  row), Badge/StatusBadge/DecisionBadge/RarityPill, Tabs/PageTabs/
   SegmentedControl/PageNav, SectionHeading, Pagination, ViewToggle,
   CatalogToolbar, filters (`Filters.tsx`: FilterSection/FilterField/
   FilterControls/FacetCheckbox/FilterChips/FilterDrawer/FilterSidebar), Table,
   Modal, Drawer, Tooltip, QuantityStepper/QuantityModal, ToastProvider,
-  Skeleton/SkeletonGrid/SkeletonCard (default + skin geometry), Empty/Error/
-  PageLoading/InlineEmpty states, SearchInput, Countdown, Select, ProgressBar,
-  Sparkline, CandleChart, ItemImage, RarityBar, USD/Change helpers,
-  ConfirmDialog. Modal/Drawer share a focus trap + Escape hook (`useDialog`).
+  Skeleton/SkeletonGrid/SkeletonRows/SkeletonCard (default + skin geometry),
+  Empty/Error/PageLoading/InlineEmpty states, SearchInput, Countdown, Select,
+  ProgressBar, Sparkline, CandleChart, ItemImage, RarityBar, USD/Change
+  helpers, ConfirmDialog. Modal/Drawer share a focus trap + Escape hook
+  (`useDialog`).
 - `src/components/layout/` — `PageShell` owns the three approved page widths
   (`wide` 1720 for Market/Vault/Trade/Exchange/Inventory/secondary trading
   screens, `reading` 1320, `public` 1200), responsive gutters and vertical
-  rhythm; `PageHeader`/`StorefrontPageHeader` provide the compact page header;
-  the shared sticky offset is the CSS variable `--shell-sticky-top`. Also
-  hosts `AppShell`, shell chrome, command palette, notifications drawer,
-  redeem-code modal, basket drawer, onboarding, catch-up overlay and offline
-  report modal.
-- `src/components/layout/` — also hosts the SSE `LiveEventsProvider`
-  (`/api/events` with reconnect + throttled invalidation and `/api/world/status`
-  polling fallback), `AppShell`, `TopBar`, `CategoryRail`, `TickerStrip`.
+  rhythm; `PageHeader`/`StorefrontPageHeader` provide the compact page header
+  (Market and Vault use `StorefrontPageHeader`); the shared sticky offset is
+  the CSS variable `--shell-sticky-top`. Also hosts the SSE
+  `LiveEventsProvider` (`/api/events` with reconnect + throttled invalidation
+  and `/api/world/status` polling fallback), `AppShell`, shell chrome,
+  `TopBar`, `CategoryRail`, `TickerStrip`, command palette, notifications
+  drawer, redeem-code modal, basket drawer, onboarding, catch-up overlay and
+  offline report modal.
 - `src/components/market/` — catalog cards/list rows (shared SkinCard), pulse
   strip, shared dense filters/saved views, order book, chart panel, trades,
   My orders drawer and the mode-split order ticket (`ticket/LimitTicket`,
@@ -173,16 +176,23 @@ suite in its dedicated `e2e` CI job (see `.github/workflows/ci.yml`).
   `--shell-sticky-top` drive sticky offsets. Fonts: Inter throughout (tabular
   numerals for prices/floats/percentages) via `@fontsource-variable/inter`.
 - Design-system guards (`src/lib/designSystemGuards.test.ts`) fail new
-  sub-10px text, raw hex utility classes, arbitrary radii or page-root
-  max-widths outside documented migration allowlists; component tests for the
-  shared primitives live in `src/components/ui/primitives.test.tsx` and
+  sub-10px text, raw hex utility classes or literal inline-style hex colors,
+  arbitrary radii, page-root max-widths or hand-rolled `role="tablist"` outside
+  the documented migration allowlists; component tests for the shared
+  primitives live in `src/components/ui/primitives.test.tsx`,
+  `src/components/ui/ItemRow.test.tsx` and
   `src/components/skins/CardParts.test.tsx`.
 - Shared storefront UI: `components/storefront/` holds the campaign hero
   carousel and horizontal deal rows used by the public landing and VAULT730
-  storefront; `MarketHero` was replaced by the compact `StorefrontPageHeader`.
-  Market/VAULT730 show catalog + filter rail first, with promo/status/deal
-  shelves below the catalog and the carousel compact on Vault. The shell header
-  exposes the mint `InstantSellButton` flow (shared sell-to-VAULT730 modal).
+  storefront; `MarketHero` was replaced by the compact `StorefrontPageHeader`
+  (also used by the Vault catalog). Market/VAULT730 show catalog + filter rail
+  first, with promo/status/deal shelves below the catalog and the carousel
+  compact on Vault. The shell header exposes the mint `InstantSellButton` flow
+  (shared sell-to-VAULT730 modal). `/trade` uses the shared `PageShell`/
+  `PageHeader`, `FilterSection`/`FacetCheckboxGroup`/`FilterChips`/`FilterDrawer`
+  primitives and keeps its dense three-column workspace with a collapsible
+  mobile offer bar (`TradeOfferBar`); Exchange/Quiet/Lots use `PageShell`,
+  compact `PageHeader`, shared `Panel` intro headers and `ItemRow` pickers.
 - Campaign/deals wiring: `/api/vault/campaigns` drives the hero carousel and
   `/api/vault/deals` drives the storefront rows; `/vault?campaign=...&promo_only=true`
   CTA links translate to `only_sale=true` plus campaign filter metadata.
