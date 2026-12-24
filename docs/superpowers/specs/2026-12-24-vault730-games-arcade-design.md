@@ -332,6 +332,18 @@ case's `pool_type` category restriction.
   increment the serial once per request (not per open) so retries/restarts cannot
   reissue rolls. Each open's roll and chosen SKU are returned and compactly audited.
 - Choose the first drop entry whose cumulative probability exceeds the roll.
+- **Mathematical randomness for every case open**: each opening (single or each of the
+  up to 100 bulk opens) is an independent draw with replacement from the case's explicit
+  integer `probability_bps` table (sum exactly 10,000). There is no pity timer, no
+  guaranteed/forced drop, no escalating or history-dependent odds, no profile/time/bot/
+  wallet/seed-bias, no deduplication or anti-repeat weighting, no hidden weights, and the
+  roll never depends on which outcome is rare or on prior results. Two openings of the
+  same case can repeat the same SKU freely; each bulk roll uses the same fixed
+  probabilities. Artifact version fixes probabilities for the whole run (season/event/
+  Case of the Day/pool_type/rarity never change probabilities); only Market-driven
+  live value/RTP display may drift, never the odds. Randomness is deterministic from
+  `(seed, stream, serial)` for replay/persistence only, and tests verify frequency
+  bounds and exact boundary mapping.
 - Deliver each outcome as a normal unlocked inventory item: stackable → stack qty 1;
   unique → unique instance via the shared unique roller with pattern metadata. Cost
   basis = that single case's price for the corresponding open (so bulk opens allocate
@@ -945,3 +957,9 @@ incorporates:
    awards all outcome items to the seat with the **lowest** total value (documented
    tie-breaks); both modes have identical entry cost and identical random outcome
    probabilities. `highest` remains the default.
+8. **Cases are mathematically random too**: every case open (single, bulk up to 100, or
+   inside a battle) is an independent draw with replacement from the case's explicit
+   integer probability table; no pity/guarantee/escalating odds, no history/profile/time/
+   seed bias, no hidden weights and no mode/rarity/pool/season changes to probabilities.
+   Deterministic streams exist only for persistence/replay; tests verify distribution
+   frequencies and exact boundaries.
