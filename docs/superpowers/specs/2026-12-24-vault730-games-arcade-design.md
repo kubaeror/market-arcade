@@ -164,6 +164,13 @@ here so content, docs, UI and tests agree.
   - Case rarity tiers (ordered `common < uncommon < rare < epic < legendary < mythic`):
     explicit generated field `rarity` on each case definition, validated and exposed in
     every case card/detail/battle/feed DTO.
+  - Case pool-type focus (explicit field `pool_type`, validated against every drop
+    entry's catalog category): `knife_only` (only `knives`), `glove_only` (only `gloves`),
+    `sticker_only` (only `stickers`), `agent_only` (only `agents`), `charm_only` (only
+    `charms`), `weapon_only` (only `rifles`/`pistols`/`smgs`/`heavy`/`equipment`),
+    `mixed` (any of the 15 eligible categories). Standard cases must use the exact
+    distribution below; other families may set explicit focused types or `mixed`, always
+    validated against their drop tables.
   - Bounded display strings in records/DTOs (ids/names/skus/images) to prevent snapshot
     bloat; reject oversized request arrays/strings.
 - New trade lock kind `LockKind::Game` (`"game"`, reward duration, added to `ALL` and UI
@@ -243,7 +250,11 @@ here so content, docs, UI and tests agree.
   target policy constants are engine code, and exactly **100 case definitions**.
 - Family counts (exact, validated; percentage-based families intentionally dominate):
   - `standard`: 24 cases — classic multi-tier tables; top-tier probability is explicit
-    (not fixed to a single family value).
+    (not fixed to a single family value). Standard cases must cover **all 6 case rarity
+    tiers exactly 4 times each** (24 total) and the exact `pool_type` mix:
+    **4 `knife_only`, 3 `glove_only`, 3 `sticker_only`, 2 `agent_only`, 1 `charm_only`,
+    6 `weapon_only`, 5 `mixed`**. Drop tables in every focused type contain only SKUs
+    from that type's allowed categories (e.g. a knife-only case drops knives only).
   - `seasonal`: 20 cases — 5 per season across 4 seasons.
   - `chance_1`: 14 cases — entries flagged `is_top_tier` sum to exactly 100 bps (1%).
   - `chance_5`: 12 cases — top tier sums to exactly 500 bps (5%).
@@ -258,12 +269,14 @@ here so content, docs, UI and tests agree.
 
 **Case definition fields** (minimum): id (`gcase_...` stable), name, description, family,
 `rarity` (one of the 6 ordered tiers; deterministic generator assignment validated
-against blueprint), price_cents, season_id (seasonal only), theme palette/icon key, hero
-SKU id(s) for cover art (catalog item images; no new binary assets required), drop_table
-entries `{sku, probability_bps, is_top_tier}` (1..=24 entries), `target_rtp_bps`,
-`reference_ev_cents`, optional tags. Prices are fixed integers; drop entries sum to 10,000
-bps. Entry SKUs must resolve to catalog items in the 15-category prize allowlist from
-6.2 (`cases_capsules` and `keys` excluded).
+against blueprint), `pool_type` (category focus from 6.1, validated against drop-table
+categories and standard exact mix/rarity coverage), price_cents, season_id (seasonal
+only), theme palette/icon key, hero SKU id(s) for cover art (catalog item images; no new
+binary assets required), drop_table entries `{sku, probability_bps, is_top_tier}`
+(1..=24 entries), `target_rtp_bps`, `reference_ev_cents`, optional tags. Prices are fixed
+integers; drop entries sum to 10,000 bps. Entry SKUs must resolve to catalog items in the
+15-category prize allowlist from 6.2 (`cases_capsules` and `keys` excluded) and obey the
+case's `pool_type` category restriction.
 
 **Roll and delivery**
 - Opening one case costs `price_cents` from Vault wallet (house revenue booked), consumes
@@ -481,11 +494,11 @@ envelopes. Add DTO modules/routes and document every route/error in `docs/API.md
 Proposed endpoints (names may be finalized in the plan; behavior is fixed):
 
 - `GET /api/games/overview` — public: current season/rotation countdown, 100 case cards
-  (availability/family/rarity/price/live RTP/top probability/theme/hero image), sorted
-  server-side via `sort=rarity|price|family|name|top_chance|season` and
-  `order=asc|desc` plus optional family/season/availability filters (stable id tie-break),
-  upgrader rules summary (edge/caps/limits), battle formats/rules, games availability/
-  version.
+  (availability/family/rarity/pool_type/price/live RTP/top probability/theme/hero image),
+  sorted server-side via `sort=rarity|price|family|name|top_chance|season` and
+  `order=asc|desc` plus optional family/season/availability/rarity/pool_type filters
+  (stable id tie-break), upgrader rules summary (edge/caps/limits), battle formats/rules,
+  games availability/version.
 - `GET /api/games/cases/{case_id}` — public: case detail, full explicit drop table with
   display metadata/images and live values, EV/RTP, season status, rarity, open price,
   top-tier disclosure.
@@ -525,11 +538,12 @@ bad input.
   (or tabbed hub preserving deep links), using existing `AppShell`, theme, components
   (`SkinCard`, image helpers, formatUsd, SkuLookup/search pickers, query hooks,
   accessible dialogs/drawers).
-- **Cases**: grid/list with family/season/price/availability filters **and shared
-  sorting controls including case rarity (`common`…`mythic`, asc/desc)**, price, family,
-  name and top chance; seasonal banner and countdown; case cards with rarity badge
-  showing price/family/rarity/top chance; detail view with explicit odds table,
-  estimated EV/RTP disclosure; quantity picker up to **100** (quick presets
+- **Cases**: grid/list with family/season/price/availability/**rarity/pool_type** filters
+  **and shared sorting controls including case rarity (`common`…`mythic`, asc/desc)**,
+  price, family, name and top chance; seasonal banner and countdown; case cards with
+  rarity badge showing price/family/rarity/pool_type/top chance (knife-only/glove-only/
+  sticker-only/agent-only/charm-only/weapon-only badges); detail view with explicit odds
+  table, estimated EV/RTP disclosure; quantity picker up to **100** (quick presets
   1/5/10/25/50/100 plus bounded numeric input, live total cost, disabled if funds
   insufficient), and animated reveal of server-returned outcomes (respecting
   `prefers-reduced-motion`, chunked/skippable reveal for large bulk opens); outcome
@@ -548,12 +562,12 @@ bad input.
   disclosure, disabled states for invalid/too-cheap/too-low/funds, execute with result
   animation and history entry; loading/error/empty states; accessible labels and keyboard
   path.
-- **Case Battles**: case sequence builder (1–5) using the **same case picker, rarity
-  badges and rarity/family/price/name sorting controls as the Cases browser**, opponent
-  count selector (1v1/3-way/4-way), entry fee/cases summary, bot roster preview
-  (names/capital status from quote), execute, staged client reveal of rounds/seats/
-  totals/winner, clear no-pending-room semantics; on errors show structured messages;
-  accessible.
+- **Case Battles**: case sequence builder (1–5) using the **same case picker, rarity/
+  pool-type badges and rarity/pool_type/family/price/name sorting and filter controls as
+  the Cases browser**, opponent count selector (1v1/3-way/4-way), entry fee/cases summary,
+  bot roster preview (names/capital status from quote), execute, staged client reveal of
+  rounds/seats/totals/winner, clear no-pending-room semantics; on errors show structured
+  messages; accessible.
 - **History & feed**: personal history with expandable audit details (values/chance/roll/
   won/serial; compact bulk aggregate/top outcomes/rolls), stats cards; live drop feed
   with case rarity; responsive 360–1680 px, no horizontal overflow.
@@ -592,12 +606,15 @@ bad input.
 ## 9. Testing and verification expectations
 
 - Domain: parse/validate valid and invalid games artifacts; family/probability/EV/RTP/
-  season/SKU/rarity-tier/order/count rules; case sort/filter parameter contract;
+  season/SKU/rarity-tier/order/pool_type/category-restriction/count rules (including
+  standard 4-per-rarity-tier and exact pool_type mix); case sort/filter parameter contract;
   serialization defaults/backward compatibility.
 - Importer: deterministic generation byte-identical rerun; 100 cases and exact family
-  counts (24/20/14/12/12/8/10, 56 percentage-based), rarity assignment/order; all SKUs
-  resolve against full catalog; generated blueprint prices/EV/RTP bounds; `validate-games`
-  failure cases; content/quest generation updates and docs.
+  counts (24/20/14/12/12/8/10, 56 percentage-based), rarity coverage (standard 4 per tier),
+  pool_type mix and every focused case's drop categories restricted correctly (knife-only
+  drops only knives, etc.); all SKUs resolve against full catalog; generated blueprint
+  prices/EV/RTP bounds; `validate-games` failure cases; content/quest generation updates
+  and docs.
 - Engine: upgrader values/formula/cap/floor/20-unit limit/target allowlist/atomicity/
   failed-validation byte-identical state/lock/promo/escrow rejection/basis carry/unique
   attribute generation/history/stats/progression/snapshot roundtrip/hydration/replay;
@@ -612,12 +629,12 @@ bad input.
   idempotency per route/path including replay of a 100-outcome bulk open and retry-after-
   failure semantics, revision envelopes, SSE invalidation, history/stats/feed/unavailable
   games behavior, docs route/error index parity.
-- Web: component/API/hook tests for case hub/detail/open, rarity badges and sorting in
-  both Cases browser and Case Battle case picker, quantity picker up to 100/live cost/
-  disabled states, retry/repeat/rematch/replay actions and preserved idempotency key on
-  transport retry, upgrader picker/preview/validation/result/new-upgrade-with-target,
-  battle quote/execute/reveal, history/compact bulk audit/stats/feed, nav/route tests,
-  reduced motion/accessibility; Vitest/lint/typecheck/build/bundle check.
+- Web: component/API/hook tests for case hub/detail/open, rarity/pool_type badges and
+  sorting/filtering in both Cases browser and Case Battle case picker, quantity picker
+  up to 100/live cost/disabled states, retry/repeat/rematch/replay actions and preserved
+  idempotency key on transport retry, upgrader picker/preview/validation/result/new-
+  upgrade-with-target, battle quote/execute/reveal, history/compact bulk audit/stats/feed,
+  nav/route tests, reduced motion/accessibility; Vitest/lint/typecheck/build/bundle check.
 - Integration/full data: full-catalog smoke with `data/catalog.json` + `data/games.json`
   (100 cases, all available families/seasonal rotation/rarities/sorting, bulk 100,
   retry/rematch), Playwright E2E happy paths and error states; existing workspace tests/
@@ -692,3 +709,8 @@ incorporates:
    quick actions after results — Open again / Repeat last for cases, Rematch / Replay
    reveal for battles (fresh quote), Replay / New upgrade with same target for Upgrader;
    fresh keys for intentional repeats and corrected inputs.
+5. **Standard rarity coverage and focused pool types**: standard cases cover all 6 case
+   rarity tiers (exactly 4 each) and include focused pools with validated category
+   restrictions — `knife_only`, `glove_only`, `sticker_only`, `agent_only`, `charm_only`,
+   `weapon_only`, `mixed` (exact mix 4/3/3/2/1/6/5 across the 24 standard cases); badges,
+   filters and shared sorting in Cases and Case Battle pickers.
