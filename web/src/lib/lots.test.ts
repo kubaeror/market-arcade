@@ -29,13 +29,23 @@ describe('lot grouping and seller labels', () => {
 
   it('labels profile, bot, contact and liquidation sellers consistently', () => {
     expect(lotSellerLabel({ owner_id: 'x', owner_profile_id: 'p_1' }, 'p_1')).toBe('You')
-    expect(lotSellerLabel({ owner_id: 'x', owner_profile_id: 'p_2' }, 'p_1')).toBe('Profile p_2')
+    expect(lotSellerLabel({ owner_id: 'x', owner_profile_id: 'p_2' }, 'p_1')).toBe('Trader')
+    expect(
+      lotSellerLabel({ owner_id: 'x', owner_profile_id: 'p_2' }, 'p_1', {
+        names: new Map([['p_2', 'Bob']]),
+      }),
+    ).toBe('Bob')
     expect(lotSellerLabel({ owner_id: 'bot_elias_ward', owner_profile_id: null }, 'p_1')).toBe(
-      'Elias ward',
+      'Firm desk',
     )
     expect(lotSellerLabel({ owner_id: 'contact_iris_chen', owner_profile_id: null }, 'p_1')).toBe(
-      'Iris chen',
+      'Contact',
     )
+    expect(
+      lotSellerLabel({ owner_id: 'bot_elias_ward', owner_profile_id: null }, 'p_1', {
+        names: new Map([['bot_elias_ward', 'Elias Ward Capital']]),
+      }),
+    ).toBe('Elias Ward Capital')
     expect(lotSourceFirmLabel('', 'Owner')).toBe('Owner')
     expect(lotSourceFirmLabel('liquidation:bot_bank_firm', 'Owner')).toBe('Bank firm')
     expect(lotSourceFirmLabel('liquidation', 'Owner')).toBe('Owner')

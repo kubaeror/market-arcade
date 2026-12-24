@@ -9,7 +9,9 @@ import { useContacts, useMe } from '../../hooks/queries'
 import { useMyWantedAds, useWantedAds } from '../../hooks/venueQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { invalidateVenues } from '../../lib/invalidation'
+import { shortRef } from '../../lib/actorLabels'
 import { formatUsd } from '../../lib/format'
+import { wantedAdTitle } from '../../lib/wanted'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { SearchInput } from '../ui/SearchInput'
@@ -92,7 +94,7 @@ export function WantedBoard() {
       setBusyId(null)
       setCancelTarget(null)
       toast.info(
-        `${ad.id} cancelled — remaining escrow returned to your Vault Balance.`,
+        `${wantedAdTitle(ad)} (${shortRef(ad.id)}) cancelled — remaining escrow returned to your Vault Balance.`,
         'Wanted ad cancelled',
       )
     },
@@ -266,7 +268,9 @@ export function WantedBoard() {
       >
         {cancelTarget && (
           <div className="space-y-1 text-xs text-text2">
-            <p className="num text-text3">{cancelTarget.id}</p>
+            <p className="num text-text3" title={cancelTarget.id}>
+              {wantedAdTitle(cancelTarget)} · {shortRef(cancelTarget.id)}
+            </p>
             <p>
               Remaining units: <span className="num text-text">{cancelTarget.remaining}</span>
             </p>

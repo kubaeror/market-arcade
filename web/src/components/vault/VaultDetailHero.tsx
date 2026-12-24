@@ -21,6 +21,7 @@ import {
   humanizeKey,
 } from '../../lib/format'
 import { editionLabel } from '../../lib/catalogFacets'
+import { wearText } from '../../lib/enumLabels'
 import { intakeMeta } from '../../lib/vault'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge, RarityPill } from '../ui/Badge'
@@ -153,7 +154,7 @@ export function VaultDetailHero({
               <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-text3">
                 {(detail.preview_wear ?? detail.wear) && (
                   <span className="rounded-md border border-line bg-canvas/60 px-1.5 py-0.5">
-                    Wear <span className="text-text2">{(detail.preview_wear ?? detail.wear)?.toUpperCase()}</span>
+                    Wear <span className="text-text2">{wearText(detail.preview_wear ?? detail.wear) ?? '—'}</span>
                   </span>
                 )}
                 {detail.preview_float_micro != null && (
@@ -466,8 +467,10 @@ export function VaultDetailHero({
             {detail.variants.map((variant) => {
               const active = variant.sku === detail.sku
               const label = [
-                variant.wear,
-                variant.edition && variant.edition !== 'normal' ? variant.edition : null,
+                wearText(variant.wear),
+                editionLabel(variant.edition ?? null) && variant.edition !== 'normal'
+                  ? editionLabel(variant.edition ?? null)
+                  : null,
               ]
                 .filter(Boolean)
                 .join(' · ')

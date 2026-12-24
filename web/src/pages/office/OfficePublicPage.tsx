@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, Briefcase, Edit3, ExternalLink, Users } from 'lucide-react'
 
 import { errorMessage } from '../../api/client'
+import { difficultyLabel, printRoleLabel, venueLabel } from '../../lib/enumLabels'
+import { formatUsd } from '../../lib/format'
 import type { OfficeCatalogView, OfficeLayout } from '../../api/types'
 import { useOffice, useOfficePublic, useVisitOffice } from '../../hooks/officeQueries'
 import { usePublicProfile, useWorldStatus } from '../../hooks/queries'
@@ -186,7 +188,7 @@ export function OfficePublicPage() {
               </div>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              <Badge tone="lavender-dim">{publicProfile.difficulty}</Badge>
+              <Badge tone="lavender-dim">{difficultyLabel(publicProfile.difficulty)}</Badge>
               {publicProfile.division_name && (
                 <Badge tone="neutral">{publicProfile.division_name}</Badge>
               )}
@@ -200,19 +202,13 @@ export function OfficePublicPage() {
             <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
               <p className="text-[10px] tracking-wide text-text3 uppercase">Net worth</p>
               <p className="num mt-0.5 text-sm font-semibold text-text">
-                {new Intl.NumberFormat('en-US', {
-                  style: 'currency',
-                  currency: 'USD',
-                }).format(publicProfile.net_worth_cents / 100)}
+                {formatUsd(publicProfile.net_worth_cents)}
               </p>
             </div>
             <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
-              <p className="text-[10px] tracking-wide text-text3 uppercase">Realized P/L</p>
+              <p className="text-[10px] tracking-wide text-text3 uppercase">Realized P&amp;L</p>
               <p className="num mt-0.5 text-sm font-semibold text-text">
-                {new Intl.NumberFormat('en-US', {
-                  style: 'currency',
-                  currency: 'USD',
-                }).format(publicProfile.realized_profit_cents / 100)}
+                {formatUsd(publicProfile.realized_profit_cents)}
               </p>
             </div>
             <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
@@ -240,15 +236,12 @@ export function OfficePublicPage() {
                     <span className="min-w-0 truncate text-text2">
                       <span className="font-medium text-text">{print.item_name}</span>
                       <span className="ml-1.5 text-text3">
-                        {print.role} · {print.venue.replace(/_/g, ' ')}
+                        {printRoleLabel(print.role)} · {venueLabel(print.venue)}
                       </span>
                     </span>
                     <span className="num text-text3">
                       {print.qty} ×{' '}
-                      {new Intl.NumberFormat('en-US', {
-                        style: 'currency',
-                        currency: 'USD',
-                      }).format(print.unit_price_cents / 100)}
+                      {formatUsd(print.unit_price_cents)}
                     </span>
                   </li>
                 ))}

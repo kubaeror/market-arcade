@@ -26,6 +26,7 @@ describe('live query invalidation scope', () => {
     expect(shouldInvalidateQuery('tick', ['screener'])).toBe(false)
     expect(shouldInvalidateQuery('tick', ['operator', 'world'])).toBe(false)
     expect(shouldInvalidateQuery('tick', ['trade-journal'])).toBe(false)
+    expect(shouldInvalidateQuery('tick', queryKeys.actors)).toBe(false)
     expect(shouldInvalidateQuery('tick', ['quests'])).toBe(false)
     expect(shouldInvalidateQuery('tick', ['profiles'])).toBe(false)
     expect(shouldInvalidateQuery('tick', ['collections', 'list'])).toBe(false)
@@ -43,9 +44,12 @@ describe('live query invalidation scope', () => {
     expect(shouldInvalidateQuery('revision', ['bootstrap'])).toBe(false)
     expect(shouldInvalidateQuery('revision', ['screener'])).toBe(false)
     expect(shouldInvalidateQuery('revision', ['operator', 'world'])).toBe(false)
+    expect(shouldInvalidateQuery('revision', queryKeys.actors)).toBe(false)
     expect(shouldInvalidateQuery('revision', ['world', 'status'])).toBe(false)
     expect(shouldInvalidateQuery('session', ['bootstrap'])).toBe(true)
     expect(shouldInvalidateQuery('session', ['world', 'status'])).toBe(true)
+    expect(shouldInvalidateQuery('session', queryKeys.actors)).toBe(true)
+    expect(shouldInvalidateQuery('all', queryKeys.actors)).toBe(true)
     expect(shouldInvalidateQuery('all', ['bootstrap'])).toBe(true)
   })
 
@@ -109,6 +113,7 @@ describe('LiveInvalidationScheduler', () => {
     }) => boolean
     expect(revisionPredicate({ queryKey: ['quests'] })).toBe(true)
     expect(revisionPredicate({ queryKey: ['bootstrap'] })).toBe(false)
+    expect(revisionPredicate({ queryKey: ['actors'] })).toBe(false)
 
     scheduler.schedule('session')
     vi.advanceTimersByTime(LIVE_INVALIDATION_DELAYS_MS.session)

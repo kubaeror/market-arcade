@@ -2,6 +2,7 @@ import { AlertTriangle, ArrowRight } from 'lucide-react'
 
 import type { CheckoutPreviewResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { checkoutReasonLabel } from '../../lib/enumLabels'
 import { formatUsd } from '../../lib/format'
 import { skuDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
@@ -70,7 +71,7 @@ export function CartConflictModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium text-text">{change.message}</span>
                   <Badge tone={change.reason === 'price_changed' ? 'warn' : 'loss'}>
-                    {change.reason.replace(/_/g, ' ')}
+                    {checkoutReasonLabel(change.reason)}
                   </Badge>
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text3">

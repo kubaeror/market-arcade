@@ -12,7 +12,7 @@ import {
   formatUsd,
   humanizeKey,
 } from '../../lib/format'
-import { editionLabel } from '../../lib/catalogFacets'
+import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import { cardFromMarketItem } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { tradeVariantLine } from '../../lib/trade'
@@ -40,10 +40,6 @@ function priceLabel(item: MarketItemSummary): { primary: number; isAsk: boolean 
     return { primary: item.best_ask_cents, isAsk: true }
   }
   return { primary: item.reference_price_cents, isAsk: false }
-}
-
-function shortWear(wear: string | null): string | null {
-  return wear ? wear.toUpperCase() : null
 }
 
 export const MarketCard = memo(function MarketCard({
@@ -151,7 +147,7 @@ export const MarketListRow = memo(function MarketListRow({
 }: MarketCardProps) {
   const price = priceLabel(item)
   const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
-  const variantLine = [shortWear(item.wear), editionLabel(item.edition), item.category_name]
+  const variantLine = [wearLabel(item.wear), editionLabel(item.edition), item.category_name]
     .filter(Boolean)
     .join(' · ')
   const detailPath = `/market/${encodeURIComponent(item.sku)}`

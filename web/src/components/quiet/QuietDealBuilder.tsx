@@ -19,7 +19,7 @@ import { formatUsd } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { clearSelection, normalizeSelectableInventory, type ItemSelection } from '../../lib/items'
 import { bpsToInput, parsePct, parseTopup, selectionUnitCount } from '../../lib/quietDealForm'
-import { quietPctLabel } from '../../lib/quiet'
+import { quietPctLabel, quietDealStatusLabel } from '../../lib/quiet'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Panel } from '../ui/Card'
 import { useToast } from '../ui/ToastContext'
@@ -235,7 +235,7 @@ export function QuietDealBuilder({
       } else if (deal.status === 'declined') {
         toast.warning(deal.decline_reason ?? 'The counterparty declined these terms.', 'Quiet deal declined')
       } else {
-        toast.info(`${deal.label} · ${deal.status.replace(/_/g, ' ')}.`, 'Quiet offer updated')
+        toast.info(`${deal.label} · ${quietDealStatusLabel(deal.status)}.`, 'Quiet offer updated')
       }
       onDone(deal)
     },

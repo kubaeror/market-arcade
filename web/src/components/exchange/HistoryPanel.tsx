@@ -2,12 +2,14 @@ import { useMemo } from 'react'
 import { ArrowLeftRight, EyeOff, Gavel, History, Target } from 'lucide-react'
 
 import type { ExchangeOffer } from '../../api/types'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
+import { shortRef } from '../../lib/actorLabels'
 import { useMyWantedAds, useExchangeOffers, useExchangePartners } from '../../hooks/venueQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import { offerStatusMeta, isIncomingOffer, partnerKindLabel } from '../../lib/exchange'
 import { formatQty, formatSignedUsd, formatUsd, formatWorldTime } from '../../lib/format'
-import { formatWantedCriteria } from '../../lib/wanted'
+import { formatWantedCriteria, wantedAdTitle, wantedStatusLabel } from '../../lib/wanted'
 import { Button } from '../ui/Button'
 import { Panel } from '../ui/Card'
 import { SkeletonRows } from '../ui/Skeleton'
@@ -24,6 +26,7 @@ export function HistoryPanel({
   onOpenTab,
 }: HistoryPanelProps) {
   const worldTimeMs = useWorldNow()
+  const directory = useActorDirectory(profileId)
   const offersQuery = useExchangeOffers('all')
   const partnersQuery = useExchangePartners()
   const myAdsQuery = useMyWantedAds({})
@@ -146,16 +149,26 @@ export function HistoryPanel({
               </TR>
             </THead>
             <TBody>
-              {closedOffers.map((offer) => (
-                <ClosedOfferRow
-                  key={offer.id}
-                  offer={offer}
-                  profileId={profileId}
-                  partnerName={partners.get(offer.partner_id)?.name}
-                  partnerKind={partners.get(offer.partner_id) ? partnerKindLabel(partners.get(offer.partner_id)!.kind) : 'Partner'}
-                  worldTimeMs={worldTimeMs}
-                />
-              ))}
+              {closedOffers.map((offer) => {
+                const swapped =
+                  offer.partner_id === `profile_${profileId}` && offer.profile_id !== profileId
+                const partnerKey = swapped ? `profile_${offer.profile_id}` : offer.partner_id
+                const partner = partners.get(partnerKey)
+                return (
+                  <ClosedOfferRow
+                    key={offer.id}
+                    offer={offer}
+                    profileId={profileId}
+                    partnerName={partner?.name}
+                    partnerKind={partner ? partnerKindLabel(partner.kind) : swapped ? 'Local profile' : 'Partner'}
+                    partnerFallback={directory.label(
+                      swapped ? offer.profile_id : offer.partner_id,
+                      'Trader',
+                    )}
+                    worldTimeMs={worldTimeMs}
+                  />
+                )
+              })}
             </TBody>
           </Table>
         )}
@@ -194,7 +207,7 @@ export function HistoryPanel({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="font-display text-xs font-semibold text-text">{ad.title || ad.id}</p>
+                      <p className="font-display text-xs font-semibold text-text">{wantedAdTitle(ad)}</p>
                       <span className={cn('inline-flex')}>
                         <WantedStatusBadge status={ad.status} />
                       </span>
@@ -229,8 +242,12 @@ export function HistoryPanel({
                       <TBody>
                         {ad.fills.map((fill) => (
                           <TR key={fill.id}>
-                            <TD className="num text-[10px] text-text3">{fill.id}</TD>
-                            <TD className="text-[11px] text-text2">{fill.seller_id}</TD>
+                            <TD className="num text-[10px] text-text3" title={fill.id}>
+                              {shortRef(fill.id)}
+                            </TD>
+                            <TD className="text-[11px] text-text2" title={fill.seller_id}>
+                              {directory.label(fill.seller_id, 'Trader')}
+                            </TD>
                             <TD className="num text-right text-text">{fill.qty}</TD>
                             <TD className="num text-right text-lavender">{formatUsd(fill.total_cents)}</TD>
                             <TD className="text-[11px] text-text3">{formatWorldTime(fill.at_ms)}</TD>
@@ -257,7 +274,7 @@ function WantedStatusBadge({ status }: { status: string }) {
         status === 'open' || status === 'filled' ? 'border-profit/30 text-profit' : 'border-line text-text3',
       )}
     >
-      {status}
+      {wantedStatusLabel(status)}
     </span>
   )
 }
@@ -267,23 +284,28 @@ function ClosedOfferRow({
   profileId,
   partnerName,
   partnerKind,
+  partnerFallback,
   worldTimeMs,
 }: {
   offer: ExchangeOffer
   profileId: string
   partnerName: string | undefined
   partnerKind: string
+  partnerFallback: string
   worldTimeMs: number
 }) {
   const status = offerStatusMeta(offer.status)
   const incoming = isIncomingOffer(offer, profileId)
-  const name = partnerName ?? offer.partner_id.replace(/_/g, ' ')
+  const swapped = offer.partner_id === `profile_${profileId}` && offer.profile_id !== profileId
+  const name = partnerName ?? partnerFallback
+  const giveValue = swapped ? offer.partner_gives_value_cents : offer.profile_gives_value_cents
+  const receiveValue = swapped ? offer.profile_gives_value_cents : offer.partner_gives_value_cents
   return (
     <TR>
       <TD>
         <p className="text-xs font-semibold text-text">{name}</p>
         <p className="num text-[10px] text-text3">
-          {offer.id} · {partnerKind}
+          <span title={offer.id}>{shortRef(offer.id)}</span> · {partnerKind}
         </p>
       </TD>
       <TD>
@@ -309,7 +331,7 @@ function ClosedOfferRow({
         )}
       </TD>
       <TD className="num text-right text-[11px] text-text2">
-        {formatUsd(offer.profile_gives_value_cents)} → {formatUsd(offer.partner_gives_value_cents)}
+        {formatUsd(giveValue)} → {formatUsd(receiveValue)}
       </TD>
       <TD className="num text-right text-[11px] text-text2">{formatUsd(offer.commission_cents)}</TD>
       <TD className="num text-right text-[11px]">

@@ -1,4 +1,4 @@
-import { centsToInput, parseUsdToCents } from './format'
+import { centsToInput, humanizeKey, parseUsdToCents } from './format'
 import type { AutoBuyRule, AutoBuyRuleRequest } from '../api/types'
 
 export const AUTO_BUY_PATTERN_TIERS = [
@@ -337,6 +337,6 @@ export function autoBuyStatusLabel(status: string): string {
     case 'budget_exhausted':
       return 'Budget spent'
     default:
-      return status.replace(/_/g, ' ')
+      return humanizeKey(status)
   }
 }

@@ -156,12 +156,27 @@ export function InstanceOverviewTab({
           <h3 className="micro-label mb-2 text-text3">Metadata</h3>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] sm:grid-cols-3">
             <div>
-              <dt className="text-[10px] tracking-wide text-text3 uppercase">SKU</dt>
-              <dd className="num mt-0.5 break-all text-text2">{entry.sku}</dd>
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">Item</dt>
+              <dd className="mt-0.5 truncate text-text2" title={entry.sku}>
+                {itemDisplayName({
+                  name: entry.name,
+                  base_name: entry.base_name,
+                  sku: entry.sku,
+                  base_id: entry.base_id,
+                })}
+              </dd>
             </div>
             <div>
               <dt className="text-[10px] tracking-wide text-text3 uppercase">Base item</dt>
-              <dd className="num mt-0.5 break-all text-text2">{entry.base_id}</dd>
+              <dd className="mt-0.5 truncate text-text2" title={entry.base_id}>
+                {entry.base_name || entry.name}
+              </dd>
+            </div>
+            <div className="sm:col-span-3">
+              <dt className="text-[10px] tracking-wide text-text3 uppercase">Identifiers</dt>
+              <dd className="num mt-0.5 break-all text-[10px] text-text3" title={`${entry.sku} · ${entry.base_id}`}>
+                SKU {entry.sku} · Base {entry.base_id}
+              </dd>
             </div>
             <div>
               <dt className="text-[10px] tracking-wide text-text3 uppercase">Category</dt>

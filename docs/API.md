@@ -405,6 +405,7 @@ variable (otherwise `404 not_found`).
 
 | Method | Path | Auth | Handler |
 | --- | --- | --- | --- |
+| `GET` | `/api/actors` | public | `routes::actors::list_actors` |
 | `GET` | `/api/analyst/consensus` | public | `consensus` |
 | `GET` | `/api/analyst/sentiment` | public | `sentiment` |
 | `GET` | `/api/armory` | optional cookie | `status` |
@@ -1081,6 +1082,34 @@ target_real_ms}` (or `null` when idle). Task 11 also adds `regime`,
 `regime_probabilities_bps` and `index_summary`.
 
 ## Profiles
+
+### `GET /api/actors`
+
+Public actor display-name directory used by frontend feeds (Global Tape, Whale
+Watch, Prediction Tape, Pedigree, Wanted/Exchange history) so raw actor ids
+never need to be rendered as primary copy. No auth. Lists non-retired profiles,
+named bot firms, contacts (`contact_*`), house desks (`vault_trade_desk` /
+`trade_desk`, `vault_retail`, `vault_buyback`, `vault_treasury`,
+`vault_liquidation_desk`), the backed market maker (when seeded) and the legacy
+venue bots. Retired profiles and unknown actors are never included. Entries are
+sorted by id. Responses carry a strong `ETag` with
+`Cache-Control: public, no-cache, must-revalidate` and honor `If-None-Match`
+with `304 Not Modified` (no viewer-specific fields, no `Vary: Cookie`).
+
+**200 OK**
+
+```json
+{
+  "items": [
+    { "id": "contact_mara_voss", "name": "Mara Voss", "kind": "contact" },
+    { "id": "p_0001", "name": "Alice", "kind": "profile" },
+    { "id": "vault_retail", "name": "VAULT730 Store", "kind": "venue" }
+  ],
+  "total": 3,
+  "revision": 2,
+  "world_time_ms": 1766210000000
+}
+```
 
 ### `GET /api/profiles`
 

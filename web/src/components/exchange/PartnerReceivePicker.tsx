@@ -6,6 +6,7 @@ import { cn } from '../../lib/cn'
 import { formatFloatMicro, formatQty, formatUsd } from '../../lib/format'
 import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
+import { patternTierLabel, wearText } from '../../lib/enumLabels'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
@@ -156,14 +157,16 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
                         <>
                           {item.wear && (
                             <Badge tone="outline" className="px-1.5 py-0 text-[9px]">
-                              {item.wear.toUpperCase()}
+                              {wearText(item.wear)}
                             </Badge>
                           )}
                           {item.float_micro != null && (
                             <span className="num text-[10px] text-text3">{formatFloatMicro(item.float_micro)}</span>
                           )}
                           {item.pattern_tier && (
-                            <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">{item.pattern_tier}</Badge>
+                            <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
+                              {patternTierLabel(item.pattern_tier) ?? item.pattern_tier}
+                            </Badge>
                           )}
                         </>
                       ) : (

@@ -106,4 +106,26 @@ describe('WantedAdCard', () => {
     expect(screen.getByRole('button', { name: 'View matches' })).toBeInTheDocument()
     expect(screen.getByText(/No matching inventory/i)).toBeInTheDocument()
   })
+
+  it('uses safe role fallbacks instead of raw profile ids when names are unavailable', () => {
+    render(
+      <WantedAdCard
+        ad={{
+          ...ad,
+          id: 'wanted_000002',
+          poster_id: 'p_other',
+          poster_kind: 'profile',
+          poster_profile_id: 'p_other',
+        }}
+        profileId="p_me"
+        contacts={[]}
+        nowMs={1_000}
+        onFulfill={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    )
+    expect(screen.getAllByText('Trader').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/Profile p_/)).not.toBeInTheDocument()
+    expect(screen.queryByText('p_other')).not.toBeInTheDocument()
+  })
 })

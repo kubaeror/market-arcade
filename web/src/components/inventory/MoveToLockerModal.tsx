@@ -2,12 +2,12 @@ import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, FolderInput } from 'lucide-react'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import { inventoryApi } from '../../api/endpoints'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import type { InventoryLockerSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { formatQty } from '../../lib/format'
+import { formatQty, pluralize } from '../../lib/format'
 import { buildMovePayload, type MoveSource } from '../../lib/inventory'
 import { invalidateInventoryState } from '../../lib/invalidation'
 import { LockerIcon } from '../../lib/lockerIcons'
@@ -113,7 +113,7 @@ export function MoveToLockerModal({
       const response = await inventoryApi.move(payload)
       const targetName = targetLocker?.name ?? 'Main Shelf'
       toast.success(
-        `Moved ${response.moved_instances} instance(s) and ${response.moved_stack_units} stack unit(s) to ${targetName}.`,
+        `Moved ${pluralize(response.moved_instances.length, 'instance')} and ${pluralize(response.moved_stack_units, 'stack unit')} to ${targetName}.`,
         'Items moved',
       )
       invalidateInventoryState(queryClient)
@@ -121,7 +121,7 @@ export function MoveToLockerModal({
     } catch (err) {
       setError(err)
       toast.error(
-        isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err),
+        formatApiError(err),
         'Move failed',
       )
     } finally {

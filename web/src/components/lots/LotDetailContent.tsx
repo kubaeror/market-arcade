@@ -1,6 +1,8 @@
 import { AlertTriangle } from 'lucide-react'
 
-import { formatUsd, formatWorldTime } from '../../lib/format'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
+
+import { formatUsd, formatWorldTime, pluralize } from '../../lib/format'
 import { lotStatusLabel } from '../../lib/lots'
 import type { LotView } from '../../api/types'
 import type { useSkuLookup } from '../../hooks/useSkuLookup'
@@ -45,6 +47,7 @@ export function LotDetailContent({
   actionError: unknown
   onBid: () => void
 }) {
+  const directory = useActorDirectory(profileId)
   const own = lot.owner_profile_id === profileId
   const live = lot.status === 'live' && lot.end_at_ms > worldTimeMs
   const auctionLike = lot.kind !== 'bundle_buy_now'
@@ -64,7 +67,8 @@ export function LotDetailContent({
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="font-display text-xs font-semibold text-text">
-            Contents {lot.preview_locked ? '(locked)' : `· ${lot.item_count} position(s)`}
+            Contents{' '}
+            {lot.preview_locked ? '(locked)' : `· ${pluralize(lot.item_count, 'position')}`}
           </h3>
           {lot.preview_requires_trust != null && lot.preview_locked && (
             <Badge tone="warn">Requires Elias Ward Trust L{lot.preview_requires_trust}</Badge>
@@ -101,7 +105,7 @@ export function LotDetailContent({
               Seller proceeds <span className="num text-text2">{formatUsd(lot.settlement.seller_proceeds_cents)}</span>
             </span>
             <span className="text-text3">
-              Buyer <span className="text-text2">{bidderLabel(lot.settlement.buyer_id, profileId)}</span>
+              Buyer <span className="text-text2">{bidderLabel(lot.settlement.buyer_id, profileId, { names: directory.names })}</span>
             </span>
             <span className="text-text3">
               Prints <span className="num text-text2">{lot.settlement.tape_ids.length}</span>

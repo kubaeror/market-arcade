@@ -14,7 +14,9 @@ import {
   AUTO_BUY_WEARS,
   type AutoBuyFormState,
 } from '../../lib/autoBuy'
+import { formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { StickerSkuPicker } from '../ui/StickerSkuPicker'
 import { Button } from '../ui/Button'
 import { SearchInput } from '../ui/SearchInput'
 import { Select } from '../ui/Select'
@@ -248,7 +250,7 @@ export function AutoBuyRuleForm({
                     >
                       <span className="min-w-0 truncate">{name}</span>
                       <span className="shrink-0 text-[10px] text-text3">
-                        {item.best_ask_cents != null ? `ask ${item.best_ask_cents}¢` : 'no ask'}
+                        {item.best_ask_cents != null ? `ask ${formatUsd(item.best_ask_cents)}` : 'no ask'}
                       </span>
                     </button>
                   )
@@ -486,16 +488,20 @@ export function AutoBuyRuleForm({
           </Field>
         </div>
         <div className="grid gap-2.5 sm:grid-cols-[1fr_180px]">
-          <Field label="Required sticker SKU" hint="Exact sticker SKU applied to the instance.">
-            <input
-              type="text"
+          <div className="block">
+            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
+              Required sticker
+            </span>
+            <StickerSkuPicker
               value={form.requiredStickerSku}
-              onChange={(event) => patch({ requiredStickerSku: event.target.value })}
-              placeholder="e.g. sticker-34_stack"
-              aria-label="Required sticker SKU"
-              className={FIELD_CLASS}
+              onChange={(requiredStickerSku) => patch({ requiredStickerSku })}
+              ariaLabel="Required sticker"
+              placeholder="Search stickers by name…"
             />
-          </Field>
+            <span className="mt-1 block text-[10px] text-text3">
+              Sticker that must be applied to the instance.
+            </span>
+          </div>
           <Field label="Required sticker slot" hint="Optional 0–3.">
             <input
               type="number"

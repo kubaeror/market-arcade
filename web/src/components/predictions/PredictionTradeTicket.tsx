@@ -11,7 +11,7 @@ import type {
 } from '../../api/types'
 import { usePredictionPreviewTrade, usePredictionTrade } from '../../hooks/predictionsQueries'
 import { cn } from '../../lib/cn'
-import { formatSignedUsd, formatUsd, parseUsdToCents } from '../../lib/format'
+import { formatSignedUsd, formatUsd, parseUsdToCents, formatWorldTime } from '../../lib/format'
 import {
   formatPredictionCents,
   formatPredictionPercent,
@@ -149,7 +149,7 @@ export function PredictionTradeTicket({
           )}
           {market.resolved_at_ms != null && (
             <p className="num mt-1 text-[11px] text-text3">
-              Resolved at world time {market.resolved_at_ms} · total payout{' '}
+              Resolved {formatWorldTime(market.resolved_at_ms)} · total payout{' '}
               {formatUsd(market.total_payout_cents)}
             </p>
           )}

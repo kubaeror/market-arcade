@@ -13,10 +13,13 @@ import {
   formatRateBps,
   formatSignedUsd,
   formatUsd,
+  formatWorldDate,
   formatWorldTime,
   humanizeKey,
   initialsFor,
   parseUsdToCents,
+  pluralize,
+  pluralWord,
 } from './format'
 
 describe('formatUsd', () => {
@@ -123,6 +126,22 @@ describe('world time, dates and countdowns', () => {
 })
 
 describe('misc formatting helpers', () => {
+  it('formats world date labels', () => {
+    const sample = Date.UTC(2026, 0, 12, 14, 35)
+    expect(formatWorldDate(sample)).toBe('12 Jan')
+    expect(formatWorldDate(null)).toBe('—')
+  })
+
+  it('pluralizes counts without literal (s) suffixes', () => {
+    expect(pluralWord(1, 'item')).toBe('item')
+    expect(pluralWord(2, 'item')).toBe('items')
+    expect(pluralWord(0, 'fill')).toBe('fills')
+    expect(pluralWord(1, 'box', 'boxes')).toBe('box')
+    expect(pluralize(1, 'position')).toBe('1 position')
+    expect(pluralize(3, 'position')).toBe('3 positions')
+    expect(pluralize(1200, 'unit')).toBe('1,200 units')
+  })
+
   it('formats index micros with two decimals', () => {
     expect(formatIndexMicros(1_024_180_000)).toBe('1,024.18')
   })

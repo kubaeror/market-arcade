@@ -45,7 +45,7 @@ export function ChallengeCard({
       <div className="mt-2.5 space-y-1.5">
         <div className="flex items-center justify-between gap-2 text-[10px] text-text3">
           <span className="capitalize">
-            {challenge.objective_kind.replace(/_/g, ' ')} · target {challenge.target_count}
+            {humanizeKey(challenge.objective_kind)} · target {challenge.target_count}
           </span>
           <span className="num text-text2">{(challenge.progress_bps / 100).toFixed(0)}%</span>
         </div>

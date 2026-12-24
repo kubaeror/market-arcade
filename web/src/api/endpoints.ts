@@ -2,6 +2,7 @@
 
 import { api, type QueryParams } from './client'
 import type {
+  ActorDirectoryResponse,
   ApplyRulesResponse,
   ArmoryChallengesResponse,
   ArmoryHistoryView,
@@ -245,6 +246,7 @@ export interface InventoryParams extends QueryParams {
 export const worldApi = {
   bootstrap: () => api.get<BootstrapResponse>('/bootstrap'),
   status: () => api.get<WorldStatusResponse>('/world/status'),
+  actors: () => api.get<ActorDirectoryResponse>('/actors'),
   profiles: () => api.get<ProfilesResponse>('/profiles'),
   createProfile: (body: CreateProfileRequest) => api.post<CreateProfileResponse>('/profiles', body),
   selectSession: (profileId: string, replace = false) =>

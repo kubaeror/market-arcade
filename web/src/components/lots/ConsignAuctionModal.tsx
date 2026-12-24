@@ -6,7 +6,7 @@ import { errorMessage } from '../../api/client'
 import { lotsApi } from '../../api/endpoints'
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { cn } from '../../lib/cn'
-import { formatQty, formatUsd, parseUsdToCents } from '../../lib/format'
+import { formatQty, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { clearSelection, normalizeSelectableInventory, selectionUnitCount, type ItemSelection } from '../../lib/items'
 import { AUCTION_DURATIONS_MS, auctionDurationLabel } from '../../lib/lots'
@@ -125,7 +125,7 @@ export function ConsignAuctionModal({
       invalidateVenues(queryClient)
       setConfirmOpen(false)
       toast.success(
-        `${lot.title} listed with ${lot.item_count} position(s). $2.00 listing fee charged; 5% commission applies on sale.`,
+        `${lot.title} listed with ${pluralize(lot.item_count, 'position')}. $2.00 listing fee charged; 5% commission applies on sale.`,
         'Collector auction consigned',
       )
       reset()

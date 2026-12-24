@@ -110,7 +110,7 @@ describe('OrderBookPanel backed Market Maker badges', () => {
     expect(screen.queryByText('MM quotes')).not.toBeInTheDocument()
     expect(screen.queryAllByTitle(/Backed Market Maker venue liquidity/)).toHaveLength(0)
     expect(screen.queryByTestId('indicative-backed-note')).not.toBeInTheDocument()
-    expect(screen.getByText('1 own order(s)')).toBeInTheDocument()
+    expect(screen.getByText('1 own order')).toBeInTheDocument()
     expect(screen.getByText('Your resting orders')).toBeInTheDocument()
   })
 })

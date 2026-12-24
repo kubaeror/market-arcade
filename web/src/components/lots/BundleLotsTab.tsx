@@ -10,6 +10,7 @@ import { useMe } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useLots } from '../../hooks/venueQueries'
+import { lotTitle } from '../../lib/actorLabels'
 import { formatUsd } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { lotFvmTotalCents } from '../../lib/lots'
@@ -61,7 +62,7 @@ export function BundleLotsTab({
       setBuyTarget(null)
       setBuyError(null)
       toast.success(
-        `Bought ${lot.title || lot.id} for ${formatUsd(lot.settlement?.hammer_cents ?? lot.current_price_cents)} — items delivered with a 30-minute lock.`,
+        `Bought ${lotTitle(lot)} for ${formatUsd(lot.settlement?.hammer_cents ?? lot.current_price_cents)} — items delivered with a 30-minute lock.`,
         'Bundle lot purchased',
       )
     },
@@ -206,7 +207,7 @@ export function BundleLotsTab({
           <div className="space-y-2 text-xs">
             <div className="flex justify-between">
               <span className="text-text3">Lot</span>
-              <span className="font-semibold text-text">{buyTarget.title || buyTarget.id}</span>
+              <span className="font-semibold text-text">{lotTitle(buyTarget)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-text3">Positions / units</span>

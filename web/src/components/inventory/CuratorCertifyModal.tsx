@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Award, CheckCircle2, Info, Lock, ShieldCheck } from 'lucide-react'
+import { shortRef } from '../../lib/actorLabels'
+import { certificateTierLabel } from '../../lib/vault'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import { itemSystemsApi } from '../../api/endpoints'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
@@ -92,14 +94,15 @@ export function CuratorCertifyModal({
       const result = await itemSystemsApi.certifyExecute(preview.instance_id)
       setSuccess(result)
       toast.success(
-        result.message || `${result.certificate.tier} certificate issued for ${itemDisplayName({ name: instance?.name, sku: result.sku })}.`,
+        result.message ||
+          `${certificateTierLabel(result.certificate.tier)} certificate issued for ${itemDisplayName({ name: instance?.name, sku: result.sku })}.`,
         'Certified by Iris Chen',
       )
       invalidateItemSystems(queryClient)
     } catch (error) {
       setExecuteError(error)
       toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        formatApiError(error),
         'Certification failed',
       )
       setReloadNonce((value) => value + 1)
@@ -172,7 +175,9 @@ export function CuratorCertifyModal({
           <div className="grid grid-cols-2 gap-2 rounded-card border border-line bg-bg/50 p-3 text-left text-xs sm:grid-cols-4">
             <div>
               <p className="text-[10px] tracking-wide text-text3 uppercase">Seal</p>
-              <p className="num mt-0.5 font-semibold text-text">{success.certificate.id}</p>
+              <p className="num mt-0.5 font-semibold text-text" title={success.certificate.id}>
+              {shortRef(success.certificate.id)}
+            </p>
             </div>
             <div>
               <p className="text-[10px] tracking-wide text-text3 uppercase">Premium</p>
@@ -210,7 +215,7 @@ export function CuratorCertifyModal({
                 </p>
                 <p
                   className="num truncate text-[10px] text-text3"
-                  title={instance.instance_id ?? instance.id}
+                  title={`Instance ID: ${instance.instance_id ?? instance.id}`}
                 >
                   {instanceDisplayName(instance.instance_id ?? instance.id)}
                 </p>
@@ -339,9 +344,7 @@ export function CuratorCertifyModal({
               role="alert"
               className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
             >
-              {isApiError(executeError)
-                ? `${executeError.code}: ${executeError.message}`
-                : errorMessage(executeError)}
+              {formatApiError(executeError)}
             </p>
           )}
         </div>

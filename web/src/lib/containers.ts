@@ -1,6 +1,7 @@
 /** Container Bay helpers: stack aggregation, key/cap bounds and requests. */
 
 import type { ContainerOpenRequest, ContainerOutcome, InventoryItem } from '../api/types'
+import { humanizeKey } from './format'
 import { clampCartQty } from './vaultCart'
 
 /** Fallback stepper ceiling until the server preview returns `max_bulk_open`/`max_opens` (which are authoritative). */
@@ -132,7 +133,7 @@ export const CONTAINER_TYPE_LABELS: Record<string, string> = {
 }
 
 export function containerTypeLabel(kind: string): string {
-  return CONTAINER_TYPE_LABELS[kind] ?? `${kind.replace(/_/g, ' ')} containers`
+  return CONTAINER_TYPE_LABELS[kind] ?? `${humanizeKey(kind)} containers`
 }
 
 export type ContainerSort = 'opens_desc' | 'qty_desc' | 'ev_desc' | 'name_asc'

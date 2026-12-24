@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 
 import { marketApi } from '../../api/endpoints'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
 import { useMe, useMarketItems, useWorldStatus } from '../../hooks/queries'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
@@ -88,6 +89,7 @@ export function TapeTab() {
   }, [entries])
   const lookup = useSkuLookup(printSkus)
   const meId = me.data?.id ?? ''
+  const directory = useActorDirectory(meId)
 
   const hasFilters = Boolean(
     selectedSku || venue || bigOnly || debouncedActor || range !== 'all',
@@ -101,12 +103,7 @@ export function TapeTab() {
     setRange('all')
   }
 
-  const handle = (id: string) => {
-    if (meId && id === meId) {
-      return 'You'
-    }
-    return id
-  }
+  const handle = (id: string) => directory.label(id, 'Trader')
 
   return (
     <div className="space-y-3">
@@ -234,14 +231,16 @@ export function TapeTab() {
           </label>
 
           <label className="block">
-            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Actor handle</span>
+            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
+              Actor ID (advanced)
+            </span>
             <input
               type="text"
               value={actorInput}
               onChange={(event) => setActorInput(event.target.value)}
-              placeholder={meId || 'profile or bot id'}
+              placeholder="Profile or firm ID"
               className="num h-10 w-full rounded-control border border-line bg-bg/70 px-3 text-xs text-text outline-none placeholder:text-text3 focus:border-lavender-dim/50"
-              aria-label="Filter tape by actor id"
+              aria-label="Filter tape by actor ID (advanced)"
             />
           </label>
 

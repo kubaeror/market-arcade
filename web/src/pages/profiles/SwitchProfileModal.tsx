@@ -1,6 +1,7 @@
 import { ArrowRight, LogOut, Repeat } from 'lucide-react'
 
 import type { ActiveProfileSummary, ProfileSummary } from '../../api/types'
+import { difficultyLabel } from '../../lib/enumLabels'
 import { formatUsd } from '../../lib/format'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -72,7 +73,9 @@ export function SwitchProfileModal({
                   {active?.name ?? 'Another profile'}
                 </p>
                 <p className="text-[10px] text-text3">
-                  {active ? `${active.difficulty} difficulty` : 'Active session in this browser'}
+                  {active
+                    ? `${difficultyLabel(active.difficulty)} difficulty`
+                    : 'Active session in this browser'}
                 </p>
               </div>
             </div>
@@ -120,7 +123,7 @@ export function SwitchProfileModal({
 
         <div className="flex items-center gap-2 text-[11px] text-text3">
           <Badge tone={target.difficulty === 'hardcore' ? 'loss' : target.difficulty === 'casual' ? 'profit' : 'lavender'}>
-            {target.difficulty}
+            {difficultyLabel(target.difficulty)}
           </Badge>
           <span>Difficulty is permanent for this profile.</span>
         </div>

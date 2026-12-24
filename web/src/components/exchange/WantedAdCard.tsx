@@ -1,13 +1,17 @@
 import { CheckCircle2, Clock3, Coins, Sparkles, Users } from 'lucide-react'
 
 import type { Contact, WantedAdView } from '../../api/types'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
 import { cn } from '../../lib/cn'
-import { formatCountdown, formatUsd, humanizeKey } from '../../lib/format'
+import { formatCountdown, formatUsd, pluralWord } from '../../lib/format'
 import {
   formatWantedCriteria,
+  wantedAdTitle,
+  wantedKindLabel,
   wantedMatchesLabel,
   wantedPosterLabel,
   wantedProgressPct,
+  wantedStatusLabel,
   wantedStatusTone,
 } from '../../lib/wanted'
 import { Avatar } from '../ui/Avatar'
@@ -42,19 +46,17 @@ export function WantedAdCard({
   onFulfill,
   onCancel,
 }: WantedAdCardProps) {
+  const directory = useActorDirectory(profileId)
   const rawPoster = ad.poster_id.replace(/^(contact_|bot_)/, '')
   const contact = contacts.find((item) => item.id === rawPoster || item.id === ad.poster_id)
-  const posterName = contact
-    ? contact.name
-    : ad.poster_profile_id === profileId
-      ? 'Your ad'
-      : ad.poster_profile_id
-        ? `Profile ${ad.poster_profile_id}`
-        : wantedPosterLabel(ad)
-            .replace(/_/g, ' ')
-            .replace(/\b\w/g, (letter) => letter.toUpperCase())
-  const initials = contact?.avatar.initials ?? posterName.slice(0, 2).toUpperCase()
   const isMine = ad.poster_profile_id === profileId || ad.poster_id === profileId
+  const posterName = isMine
+    ? 'Your ad'
+    : contact
+      ? contact.name
+      : wantedPosterLabel(ad, { names: directory.names, meId: profileId }) ||
+        directory.label(ad.poster_profile_id ?? ad.poster_id, 'Trader')
+  const initials = contact?.avatar.initials ?? posterName.slice(0, 2).toUpperCase()
   const open = ad.status === 'open' && ad.expires_at_ms > nowMs
   const chips = formatWantedCriteria(ad.criteria)
   const progress = wantedProgressPct(ad)
@@ -73,14 +75,14 @@ export function WantedAdCard({
             <div className="flex flex-wrap items-center gap-1.5">
               <p className="truncate font-display text-xs font-semibold text-text">{posterName}</p>
               {isMine && <Badge tone="lavender">Your ad</Badge>}
-              <Badge tone="outline">{humanizeKey(ad.poster_kind)}</Badge>
+              <Badge tone="outline">{wantedKindLabel(ad.poster_kind)}</Badge>
             </div>
             <p className="mt-0.5 truncate text-[11px] text-text2">
-              {ad.title || 'Wanted: matching items'}
+              {wantedAdTitle(ad)}
             </p>
           </div>
         </div>
-        <Badge tone={wantedStatusTone(ad.status)}>{humanizeKey(ad.status)}</Badge>
+        <Badge tone={wantedStatusTone(ad.status)}>{wantedStatusLabel(ad.status)}</Badge>
       </header>
 
       <div className="flex flex-wrap gap-1.5">
@@ -98,10 +100,11 @@ export function WantedAdCard({
         </div>
         <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
           <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
-            <Clock3 className="size-2.5" aria-hidden /> Expires in
+            <Clock3 className="size-2.5" aria-hidden />{' '}
+            {open ? 'Expires in' : 'Status'}
           </p>
           <p className={cn('num mt-0.5 text-sm font-semibold', open ? 'text-text' : 'text-text3')}>
-            {ad.status === 'open' ? countdownLabel(ad.expires_at_ms, nowMs) : humanizeKey(ad.status)}
+            {ad.status === 'open' ? countdownLabel(ad.expires_at_ms, nowMs) : wantedStatusLabel(ad.status)}
           </p>
         </div>
       </div>
@@ -125,7 +128,7 @@ export function WantedAdCard({
         <span>{ad.partial_fill ? 'Partial fills allowed' : 'Full fill only'}</span>
         {ad.fills.length > 0 && (
           <span>
-            {ad.fills.length} fill{ad.fills.length === 1 ? '' : 's'} recorded
+            {ad.fills.length} {pluralWord(ad.fills.length, 'fill')} recorded
           </span>
         )}
       </div>
@@ -147,7 +150,7 @@ export function WantedAdCard({
           {isMine
             ? 'Track fills here or cancel the ad to release the remaining escrow.'
             : canFulfill
-              ? `${wantedMatchesLabel(ad)} · ${ad.match_units} matching unit${ad.match_units === 1 ? '' : 's'} in inventory`
+              ? `${wantedMatchesLabel(ad)} · ${ad.match_units} matching ${pluralWord(ad.match_units, 'unit')} in inventory`
               : 'No matching inventory — check the criteria or watch the board for better floats.'}
         </span>
       </div>

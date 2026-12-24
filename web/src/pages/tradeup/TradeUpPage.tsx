@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Sparkles } from 'lucide-react'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import { tradeupsApi } from '../../api/endpoints'
 import type {
   InventoryItem,
@@ -34,6 +34,7 @@ import { TradeUpRevealModal } from '../../components/tradeup/TradeUpRevealModal'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog'
 import { Tabs } from '../../components/ui/Tabs'
 import { useToast } from '../../components/ui/ToastContext'
+import { rarityLabel } from '../../lib/enumLabels'
 
 function itemKeyOf(item: InventoryItem): string {
   return item.instance_id ?? item.id
@@ -134,7 +135,7 @@ export function TradeUpPage() {
       return null
     }
     if (selectedRarity && item.rarity !== selectedRarity) {
-      return `All inputs must share the same rarity (${selectedRarity.replace(/_/g, ' ')}).`
+      return `All inputs must share the same rarity (${rarityLabel(selectedRarity)}).`
     }
     if (selectedStatTrak != null && statTrakOf(item) !== selectedStatTrak) {
       return 'All inputs must be StatTrak or all non-StatTrak.'
@@ -197,7 +198,7 @@ export function TradeUpPage() {
       setConfirmOpen(false)
       setExecuteError(error)
       toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        formatApiError(error),
         'Trade-Up failed',
       )
     } finally {
@@ -318,7 +319,7 @@ export function TradeUpPage() {
         onClose={() => setConfirmOpen(false)}
         onConfirm={() => void signContract()}
         title="Sign Trade-Up contract?"
-        description={`${selectedItems.length} input instance${selectedItems.length === 1 ? '' : 's'} will be consumed permanently and replaced by one server-rolled ${preview?.output_rarity.replace(/_/g, ' ') ?? ''} output. This cannot be undone.`}
+        description={`${selectedItems.length} input instance${selectedItems.length === 1 ? '' : 's'} will be consumed permanently and replaced by one server-rolled ${preview ? rarityLabel(preview.output_rarity) : ''} output. This cannot be undone.`}
         confirmLabel="Sign contract"
         variant="primary"
         loading={submitting}

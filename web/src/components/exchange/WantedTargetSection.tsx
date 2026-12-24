@@ -7,6 +7,7 @@ import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { SearchInput } from '../ui/SearchInput'
 import { InlineError } from '../ui/States'
+import { editionText, wearText } from '../../lib/enumLabels'
 
 /** Wanted ad step 1: exact-SKU or base-item catalog picker. */
 export function WantedTargetSection({
@@ -134,8 +135,8 @@ export function WantedTargetSection({
                     {itemDisplayName({ name: item.name, sku: item.sku })}
                   </span>
                   <span className="block truncate text-[10px] text-text3">
-                    {item.wear_name ?? 'Stackable'}
-                    {item.edition && item.edition !== 'normal' ? ` · ${item.edition}` : ''} · FVM{' '}
+                    {item.wear_name ?? wearText(item.wear) ?? 'Stackable'}
+                    {item.edition && item.edition !== 'normal' ? ` · ${editionText(item.edition)}` : ''} · FVM{' '}
                     {formatUsd(item.fvm_cents)}
                   </span>
                 </span>

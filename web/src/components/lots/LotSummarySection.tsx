@@ -1,6 +1,7 @@
 import { Clock3 } from 'lucide-react'
 
 import type { LotView } from '../../api/types'
+import { useActorDirectory } from '../../hooks/useActorDirectory'
 import {
   formatCountdown,
   formatQty,
@@ -31,6 +32,7 @@ export function LotSummarySection({
   worldTimeMs: number
   minNext: number
 }) {
+  const directory = useActorDirectory(profileId)
   const own = lot.owner_profile_id === profileId
   const live = lot.status === 'live' && lot.end_at_ms > worldTimeMs
   const auctionLike = lot.kind !== 'bundle_buy_now'
@@ -39,7 +41,7 @@ export function LotSummarySection({
   const discountBps = lot.kind === 'bundle_buy_now' ? lotDiscountBps(price, fvmTotal) : null
   const leading = lot.highest_bidder_id === profileId
   const myBids = lot.bids.filter((bid) => bid.bidder_id === profileId)
-  const seller = lotSellerLabel(lot, profileId)
+  const seller = lotSellerLabel(lot, profileId, { names: directory.names })
   const sourceFirm = lotSourceFirmLabel(lot.source, seller)
   const timeState = auctionTimeState(lot.end_at_ms, worldTimeMs)
   const currentBid =
@@ -63,7 +65,7 @@ export function LotSummarySection({
             You are the highest bidder
           </Badge>
         )}
-        {myBids.length > 0 && !leading && <Badge tone="neutral">{myBids.length} bid(s) from you</Badge>}
+        {myBids.length > 0 && !leading && <Badge tone="neutral">{myBids.length} {myBids.length === 1 ? 'bid' : 'bids'} from you</Badge>}
         {lot.watching && <Badge tone="lavender-dim">Watching</Badge>}
         {reserveLabel && <Badge tone={reserveLabel === 'No reserve' ? 'profit' : 'outline'}>{reserveLabel}</Badge>}
         {lot.kind === 'liquidation' && (

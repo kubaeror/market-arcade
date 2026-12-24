@@ -237,7 +237,7 @@ export function OwnedInstancesPicker({
               onChange={() => toggle(instance.id)}
               className="size-3.5 accent-purple"
             />
-            <span className="num min-w-0 flex-1 truncate text-text2" title={instance.id}>
+            <span className="num min-w-0 flex-1 truncate text-text2" title={`Instance ID: ${instance.id}`}>
               {instance.wearName ?? 'Variant'} · float {formatFloatMicro(instance.floatMicro)}
             </span>
             <span className="num shrink-0 text-text">{formatUsd(instance.valueCents)}</span>

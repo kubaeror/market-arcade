@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { errorMessage, isApiError, formatApiError } from '../../api/client'
 import { vaultApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
 import type { BuybackPreviewResponse, BuybackResultResponse } from '../../api/types'
@@ -17,6 +17,7 @@ import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
   buildBuybackItems,
   BUYBACK_BLOCKING_ERROR_CODES,
+  sellToVaultCtaLabel,
   type SellCandidate,
 } from '../../lib/sell'
 import {
@@ -207,7 +208,7 @@ export function SellToVaultModal({
   const blockedMessage =
     intakeBlockReason ??
     (previewBlockingError
-      ? `${previewBlockingError.message} (${previewBlockingError.code.replace(/_/g, ' ')})`
+      ? formatApiError(previewBlockingError)
       : null)
 
   const toggleCandidate = (candidate: SellCandidate) => {
@@ -286,7 +287,7 @@ export function SellToVaultModal({
     } catch (error) {
       setExecuteError(error)
       toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        formatApiError(error),
         'Buyback rejected',
       )
       setReloadNonce((value) => value + 1)
@@ -308,7 +309,6 @@ export function SellToVaultModal({
     )
   }, [candidates, search])
 
-  const totalCents = preview?.total_cents ?? 0
   const canConfirm = Boolean(
     preview && !blocked && !previewLoading && selectedLines.length > 0 && !submitting,
   )
@@ -349,11 +349,13 @@ export function SellToVaultModal({
               disabled={!canConfirm}
               onClick={() => void execute()}
             >
-              {selectedLines.length === 0
-                ? 'Select items to sell'
-                : blocked
-                  ? 'Vault is not buying'
-                  : `Sell ${preview?.item_count ?? 0} item(s) · ${formatUsd(totalCents)}`}
+              {sellToVaultCtaLabel({
+                selectedCount: selectedLines.length,
+                blocked,
+                previewLoading: previewLoading && selectedLines.length > 0,
+                previewItemCount: preview?.item_count ?? null,
+                previewTotalCents: preview?.total_cents ?? null,
+              })}
             </Button>
           </>
         )

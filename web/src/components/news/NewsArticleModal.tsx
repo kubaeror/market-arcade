@@ -5,7 +5,7 @@ import { ArrowRight, Newspaper, PlayCircle, Sparkles } from 'lucide-react'
 import { useNewsDetail, useMarkNewsRead } from '../../hooks/newsQueries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { cn } from '../../lib/cn'
-import { formatPercentBps, formatUsd, formatWorldTime } from '../../lib/format'
+import { formatPercentBps, formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import {
   credibilityLabel,
@@ -144,7 +144,7 @@ export function NewsArticleModal({
               {article.channel && (
                 <>
                   <span>·</span>
-                  <span className="uppercase">{article.channel.replace(/_/g, ' ')}</span>
+                  <span className="uppercase">{humanizeKey(article.channel)}</span>
                 </>
               )}
               {article.gazette_issue != null && (

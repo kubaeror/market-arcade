@@ -164,7 +164,7 @@ export function VaultPriceHistoryChart({
               <circle cx={xFor(index)} cy={yFor(point.buyback_cents)} r="1.7" fill="#806cf5" opacity="0.8" />
             )}
             <title>
-              {`${formatWorldTime(point.at_ms)} · Sale ${formatUsd(point.sale_cents)} · Buyback ${point.buyback_cents != null ? formatUsd(point.buyback_cents) : '—'} · FVM ${formatUsd(point.fvm_cents)}${point.promo_id ? ` · Promo ${point.promo_id}` : ''}`}
+              {`${formatWorldTime(point.at_ms)} · Sale ${formatUsd(point.sale_cents)} · Buyback ${point.buyback_cents != null ? formatUsd(point.buyback_cents) : '—'} · FVM ${formatUsd(point.fvm_cents)}${point.promo_id ? ' · Promo price' : ''}`}
             </title>
           </g>
         ))}

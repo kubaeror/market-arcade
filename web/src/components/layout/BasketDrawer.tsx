@@ -11,15 +11,16 @@ import {
 } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import { marketApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
 import type { BasketExecuteResponse, BasketLeg, BasketPreviewResponse, BasketRequest } from '../../api/types'
 import { useBasket } from '../../context/basket'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cleanBasketLeg, describeBasketLeg } from '../../lib/basket'
+import { basketLegStatusLabel } from '../../lib/enumLabels'
 import { cn } from '../../lib/cn'
-import { formatUsd } from '../../lib/format'
+import { formatUsd, pluralize } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { BasketPreviewPanel, BasketResultPanel } from './BasketSummaryPanels'
@@ -77,10 +78,10 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
       setPreviewFor(variables.signature)
       setExecuteResult(null)
       if (data.all_ok) {
-        toast.success(`All ${data.legs.length} leg(s) would execute.`, 'Basket preview ready')
+        toast.success(`All ${pluralize(data.legs.length, 'leg')} would execute.`, 'Basket preview ready')
       } else {
         toast.warning(
-          `${data.failure_count} leg(s) would fail or be skipped.`,
+          `${pluralize(data.failure_count, 'leg')} would fail or be skipped.`,
           'Basket preview has issues',
         )
       }
@@ -88,7 +89,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
     onError: (error) => {
       setPreviewResult(null)
       setPreviewFor(null)
-      toast.error(isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error), 'Preview failed')
+      toast.error(formatApiError(error), 'Preview failed')
     },
   })
 
@@ -109,7 +110,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
       setConfirmOpen(false)
       if (data.failed === 0) {
         toast.success(
-          `${data.executed} leg(s) executed${data.skipped > 0 ? `, ${data.skipped} skipped` : ''}.`,
+          `${pluralize(data.executed, 'leg')} executed${data.skipped > 0 ? `, ${data.skipped} skipped` : ''}.`,
           'Basket executed',
         )
       } else {
@@ -129,7 +130,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
     onError: (error) => {
       setConfirmOpen(false)
       toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        formatApiError(error),
         'Basket execution failed',
       )
     },
@@ -313,8 +314,8 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
                             </span>
                           )}
                           {legPreview.error && (
-                            <span className="text-loss">
-                              {legPreview.error.code}: {legPreview.error.message}
+                            <span className="text-loss" title={legPreview.error.code}>
+                              {formatApiError(legPreview.error)}
                             </span>
                           )}
                         </div>
@@ -330,11 +331,11 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
                                   : 'loss'
                             }
                           >
-                            {legResult.status}
+                            {basketLegStatusLabel(legResult.status)}
                           </Badge>
                           {legResult.trades.length > 0 && (
                             <span className="num text-text2">
-                              {legResult.trades.length} fill(s) ·{' '}
+                              {legResult.trades.length} {legResult.trades.length === 1 ? 'fill' : 'fills'} ·{' '}
                               {formatUsd(
                                 legResult.trades.reduce((sum, trade) => sum + trade.gross_cents, 0),
                               )}{' '}
@@ -342,8 +343,8 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
                             </span>
                           )}
                           {legResult.error && (
-                            <span className="text-loss">
-                              {legResult.error.code}: {legResult.error.message}
+                            <span className="text-loss" title={legResult.error.code}>
+                              {formatApiError(legResult.error)}
                             </span>
                           )}
                         </div>
@@ -368,8 +369,8 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
         onClose={() => setConfirmOpen(false)}
         onConfirm={() => execute.mutate()}
         title="Execute basket?"
-        description={`${basket.count} leg(s) will run sequentially in order. This is not atomic across SKUs — each leg is its own command.`}
-        confirmLabel={`Execute ${basket.count} leg(s)`}
+        description={`${basket.count} ${basket.count === 1 ? 'leg' : 'legs'} will run sequentially in order. This is not atomic across SKUs — each leg is its own command.`}
+        confirmLabel={`Execute ${basket.count} ${basket.count === 1 ? 'leg' : 'legs'}`}
         variant="market"
         loading={execute.isPending}
       >

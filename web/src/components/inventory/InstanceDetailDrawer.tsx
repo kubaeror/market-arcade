@@ -25,6 +25,7 @@ import {
 } from '../../lib/format'
 import { inventoryLockStatusLabel } from '../../lib/inventory'
 import { instanceDisplayName, itemDisplayName, stackDisplayName } from '../../lib/skuDisplay'
+import { shortRef } from '../../lib/actorLabels'
 import { certificateTierLabel } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -134,7 +135,7 @@ export function InstanceDetailDrawer({
     : !entry.provenance_eligible
       ? 'Only rare, high-value instances are eligible for Pedigree and certification.'
       : cert
-        ? `Already certified · ${certificateTierLabel(cert.tier)} (${cert.id}).`
+        ? `Already certified · ${certificateTierLabel(cert.tier)} (${shortRef(cert.id)}).`
         : null
 
   return (
@@ -419,7 +420,8 @@ export function InstanceDetailDrawer({
               )}
               {cert && (
                 <p className="num mt-2 text-[11px] text-profit">
-                  Certificate {cert.id} · {certificateTierLabel(cert.tier)} · +
+                  Certificate <span title={cert.id}>{shortRef(cert.id)}</span> ·{' '}
+                  {certificateTierLabel(cert.tier)} · +
                   {formatRateBps(cert.premium_bps)} premium · certified{' '}
                   {formatWorldTime(cert.certified_at_ms)}
                 </p>

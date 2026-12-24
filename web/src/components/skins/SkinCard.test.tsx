@@ -369,4 +369,16 @@ describe('shared SkinCard', () => {
     )
     expect(screen.getByText('ST / FN / 0.0673')).toBeInTheDocument()
   })
+
+  it('announces listed/locked status mode-appropriately instead of always Trade locked', () => {
+    const { rerender } = render(
+      <SkinCard mode="market" item={{ ...base, status: 'listed' }} />,
+    )
+    expect(screen.getByLabelText('Listed in open order')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Trade locked/)).not.toBeInTheDocument()
+
+    rerender(<SkinCard mode="inventory" item={{ ...base, locked: true, unlock_at_ms: null }} />)
+    expect(screen.getByLabelText(/Status: Locked/)).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Trade locked/)).not.toBeInTheDocument()
+  })
 })
