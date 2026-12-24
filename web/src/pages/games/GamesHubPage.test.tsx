@@ -61,6 +61,10 @@ describe('GamesHubPage', () => {
       'href',
       '/games/history',
     )
+    expect(screen.getByRole('link', { name: /Upgrader/i })).toHaveAttribute(
+      'href',
+      '/games/upgrader',
+    )
   })
 
   it('shows an unavailable explanation when the games artifact is not loaded', async () => {

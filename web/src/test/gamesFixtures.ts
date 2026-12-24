@@ -12,8 +12,16 @@ import type {
   GamesPreferences,
   GameStatsView,
   OpenGameCasesResult,
+  UpgradeInputSummary,
+  UpgradePreview,
+  UpgradePreviewResult,
+  UpgradeResult,
+  UpgradeStepPreview,
+  UpgradeStepResult,
+  UpgraderTargetPage,
+  UpgraderTargetView,
 } from '../api/games'
-import type { MeResponse } from '../api/types'
+import type { InventoryItem, MeResponse } from '../api/types'
 import { queryKeys } from '../api/queryKeys'
 
 export const GAME_NOW = 1_766_210_000_000
@@ -488,6 +496,211 @@ export function makeSellPreview(
     total_proceeds_cents: 1_500,
     wallet_vault_cents: 100_000,
     can_execute: true,
+    ...overrides,
+  }
+}
+
+export function makeInventoryItem(overrides: Partial<InventoryItem> = {}): InventoryItem {
+  return {
+    kind: 'instance',
+    id: 'inst_1',
+    instance_id: 'inst_1',
+    stack_id: null,
+    sku: 'skin-ak47-redline_ft_normal',
+    base_id: 'skin-ak47-redline',
+    name: 'AK-47 | Redline',
+    base_name: 'AK-47 | Redline',
+    image: 'skin-ak47-redline.png',
+    category: 'rifles',
+    category_name: 'Rifles',
+    rarity: 'rarity_classified',
+    rarity_name: 'Classified',
+    rarity_color: '#d32ce6',
+    collection: null,
+    collection_name: null,
+    qty: 1,
+    float_micro: 123_456,
+    wear: 'ft',
+    wear_name: 'Field-Tested',
+    edition: 'normal',
+    pattern_label: null,
+    pattern_tier: null,
+    stickers: [],
+    locked: false,
+    lock_kind: null,
+    unlock_at_ms: null,
+    escrow_order_id: null,
+    status: 'available',
+    cost_basis_cents: 1_000,
+    unit_cost_cents: 1_000,
+    value_cents: 1_000,
+    unit_value_cents: 1_000,
+    pnl_cents: 0,
+    acquired_at_ms: 1,
+    source: 'market',
+    locker_id: null,
+    effective_locker_id: null,
+    tags: [],
+    provenance_eligible: false,
+    promo_purchase: false,
+    ...overrides,
+  }
+}
+
+export function makeStackInventoryItem(overrides: Partial<InventoryItem> = {}): InventoryItem {
+  return makeInventoryItem({
+    kind: 'stack',
+    id: 'stk_1',
+    instance_id: null,
+    stack_id: 'stk_1',
+    sku: 'sticker-34_stack',
+    base_id: 'sticker-34',
+    name: 'Sticker | Mystery',
+    base_name: 'Sticker | Mystery',
+    image: 'sticker-34.png',
+    category: 'stickers',
+    category_name: 'Stickers',
+    rarity: 'rarity_rare',
+    rarity_name: 'High Grade',
+    rarity_color: '#4b69ff',
+    qty: 5,
+    float_micro: null,
+    wear: null,
+    wear_name: null,
+    edition: null,
+    value_cents: 500,
+    unit_value_cents: 100,
+    cost_basis_cents: 250,
+    unit_cost_cents: 50,
+    ...overrides,
+  })
+}
+
+export function makeUpgraderTarget(
+  overrides: Partial<UpgraderTargetView> = {},
+): UpgraderTargetView {
+  return {
+    sku: 'skin-awp-dragon-lore_fn_normal',
+    name: 'AWP | Dragon Lore',
+    category: 'rifles',
+    rarity: 'rarity_ancient_weapon',
+    image: 'skin-awp-dragon-lore.png',
+    stackable: false,
+    expected_value_cents: 20_000,
+    advisory_chance_bps: 4_750,
+    favorite: false,
+    ...overrides,
+  }
+}
+
+export function makeUpgraderTargetPage(
+  overrides: Partial<UpgraderTargetPage> = {},
+): UpgraderTargetPage {
+  return {
+    items: [makeUpgraderTarget()],
+    total: 1,
+    next_cursor: null,
+    ...overrides,
+  }
+}
+
+export function makeUpgradeInputSummary(
+  overrides: Partial<UpgradeInputSummary> = {},
+): UpgradeInputSummary {
+  return {
+    kind: 'instance',
+    item_id: 'inst_1',
+    sku: 'skin-ak47-redline_ft_normal',
+    qty: 1,
+    unit_intrinsic_value_cents: 10_000,
+    total_intrinsic_value_cents: 10_000,
+    cost_basis_cents: 9_000,
+    ...overrides,
+  }
+}
+
+export function makeUpgradeStepPreview(
+  overrides: Partial<UpgradeStepPreview> = {},
+): UpgradeStepPreview {
+  return {
+    step: 1,
+    target_sku: 'skin-awp-dragon-lore_fn_normal',
+    target_name: 'AWP | Dragon Lore',
+    target_category: 'rifles',
+    target_rarity: 'rarity_ancient_weapon',
+    target_image: 'skin-awp-dragon-lore.png',
+    target_expected_value_cents: 20_000,
+    stake_value_cents: 10_000,
+    raw_chance_bps: 4_750,
+    chance_bps: 4_750,
+    capped: false,
+    expected_prize_value_cents: 9_500,
+    ...overrides,
+  }
+}
+
+export function makeUpgradePreview(overrides: Partial<UpgradePreview> = {}): UpgradePreview {
+  return {
+    input_summaries: [makeUpgradeInputSummary()],
+    stake_value_cents: 10_000,
+    expected_basis_cents: 9_000,
+    eligible_units: 1,
+    requested_units: 1,
+    steps: [makeUpgradeStepPreview()],
+    cumulative_success_bps: 4_750,
+    cumulative_expected_prize_value_cents: 9_500,
+    ...overrides,
+  }
+}
+
+export function makeUpgradePreviewResult(
+  overrides: Partial<UpgradePreviewResult> = {},
+): UpgradePreviewResult {
+  return {
+    valid: true,
+    errors: [],
+    preview: makeUpgradePreview(),
+    ...overrides,
+  }
+}
+
+export function makeUpgradeStepResult(
+  overrides: Partial<UpgradeStepResult> = {},
+): UpgradeStepResult {
+  return {
+    step: 1,
+    target_sku: 'skin-awp-dragon-lore_fn_normal',
+    stake_value_cents: 10_000,
+    target_expected_value_cents: 20_000,
+    raw_chance_bps: 4_750,
+    chance_bps: 4_750,
+    expected_prize_value_cents: 9_500,
+    roll_bps: 1_200,
+    won: true,
+    ...overrides,
+  }
+}
+
+export function makeUpgradeResult(overrides: Partial<UpgradeResult> = {}): UpgradeResult {
+  return {
+    record_id: 'game_000010',
+    serial: 10,
+    won: true,
+    input_summaries: [makeUpgradeInputSummary()],
+    stake_value_cents: 10_000,
+    expected_basis_cents: 9_000,
+    consumed_basis_cents: 9_000,
+    steps: [makeUpgradeStepResult()],
+    terminal_step: 1,
+    delivered: makeOutcome({
+      item_id: 'inst_new',
+      sku: 'skin-awp-dragon-lore_fn_normal',
+      estimated_value_cents: 21_000,
+      roll_bps: 1_200,
+    }),
+    delivered_expected_value_cents: 20_000,
+    delivered_actual_intrinsic_value_cents: 21_000,
+    message: 'Upgrade won: AWP | Dragon Lore',
     ...overrides,
   }
 }

@@ -5,6 +5,8 @@ import {
   gamesApi,
   type GameCaseQueryParams,
   type GameResultSellRequest,
+  type UpgradeRequest,
+  type UpgraderTargetRequest,
 } from './games'
 import {
   envelope,
@@ -15,6 +17,9 @@ import {
   makeOpenResult,
   makePreferences,
   makeStats,
+  makeUpgradePreviewResult,
+  makeUpgradeResult,
+  makeUpgraderTargetPage,
 } from '../test/gamesFixtures'
 
 afterEach(() => {
@@ -227,5 +232,79 @@ describe('gamesApi', () => {
     expect(execInit.method).toBe('POST')
     expect(execInit.headers).toMatchObject({ 'X-Idempotency-Key': 'sell-key-1' })
     expect(JSON.parse(String(execInit.body))).toEqual(request)
+  })
+
+  it('posts upgrader targets, preview and execute with exact bodies and idempotency header', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/games/upgrader/targets') {
+        return jsonResponse(envelope(makeUpgraderTargetPage()))
+      }
+      if (url === '/api/games/upgrader/preview') {
+        return jsonResponse(envelope(makeUpgradePreviewResult()))
+      }
+      return jsonResponse(envelope(makeUpgradeResult()))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const targetRequest: UpgraderTargetRequest = {
+      q: 'dragon',
+      category: 'rifles',
+      min_value_cents: 1_000,
+      max_value_cents: 100_000,
+      preset: 'x2',
+      stake_value_cents: 10_000,
+      favorites_only: true,
+      cursor: 'o:20',
+      limit: 20,
+    }
+    await gamesApi.upgraderTargets(targetRequest)
+
+    const previewRequest: UpgradeRequest = {
+      instance_ids: ['inst_1'],
+      stacks: [{ sku: 'sticker-34_stack', qty: 2 }],
+      target_sku: 'skin-awp-dragon-lore_fn_normal',
+    }
+    await gamesApi.upgraderPreview(previewRequest)
+
+    const executeRequest: UpgradeRequest = {
+      instance_ids: ['inst_1'],
+      stacks: [],
+      steps: [
+        { target_sku: 'skin-a' },
+        { target_sku: 'skin-b' },
+      ],
+    }
+    await gamesApi.executeUpgrade(executeRequest, 'upgrade-key-1')
+
+    const [targetUrl, targetInit] = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ]
+    expect(targetUrl).toBe('/api/games/upgrader/targets')
+    expect(targetInit.method).toBe('POST')
+    expect(targetInit.headers).not.toHaveProperty('X-Idempotency-Key')
+    expect(JSON.parse(String(targetInit.body))).toEqual(targetRequest)
+
+    const [previewUrl, previewInit] = fetchMock.mock.calls[1] as unknown as [
+      string,
+      RequestInit,
+    ]
+    expect(previewUrl).toBe('/api/games/upgrader/preview')
+    expect(previewInit.method).toBe('POST')
+    expect(previewInit.headers).not.toHaveProperty('X-Idempotency-Key')
+    expect(JSON.parse(String(previewInit.body))).toEqual(previewRequest)
+
+    const [executeUrl, executeInit] = fetchMock.mock.calls[2] as unknown as [
+      string,
+      RequestInit,
+    ]
+    expect(executeUrl).toBe('/api/games/upgrader/execute')
+    expect(executeInit.method).toBe('POST')
+    expect(executeInit.headers).toMatchObject({
+      'X-Idempotency-Key': 'upgrade-key-1',
+      'Content-Type': 'application/json',
+    })
+    expect(JSON.parse(String(executeInit.body))).toEqual(executeRequest)
   })
 })

@@ -11,6 +11,7 @@ const EXACT_ROUTES: Record<string, RoutePageKey> = {
   '/market': 'market',
   '/games': 'gamesHub',
   '/games/cases': 'gamesCases',
+  '/games/upgrader': 'gamesUpgrader',
   '/games/history': 'gamesHistory',
   '/collections': 'collections',
   '/hall-of-fame': 'hallOfFame',
@@ -49,6 +50,7 @@ const DYNAMIC_ROUTES: Array<[RegExp, RoutePageKey]> = [
 export const PRIMARY_PREFETCH_PATHS = [
   '/market',
   '/games',
+  '/games/upgrader',
   '/games/history',
   '/collections',
   '/hall-of-fame',

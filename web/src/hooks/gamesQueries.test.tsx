@@ -4,9 +4,18 @@ import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { queryKeys } from '../api/queryKeys'
-import { envelope, jsonResponse, makeCasesOverview, makeOpenResult } from '../test/gamesFixtures'
+import {
+  envelope,
+  jsonResponse,
+  makeCasesOverview,
+  makeOpenResult,
+  makeUpgradePreviewResult,
+  makeUpgradeResult,
+  makeUpgraderTargetPage,
+} from '../test/gamesFixtures'
 import { invalidateGames } from '../lib/invalidation'
 import {
+  useExecuteUpgrade,
   useGameFeed,
   useGameHistory,
   useGamePreferences,
@@ -15,6 +24,8 @@ import {
   useGameCase,
   useOpenGameCase,
   useUpdateGamePreferences,
+  useUpgraderPreview,
+  useUpgraderTargets,
 } from './gamesQueries'
 
 afterEach(() => {
@@ -45,6 +56,18 @@ describe('gamesQueryKeys', () => {
     expect(queryKeys.games.stats).toEqual(['games', 'stats'])
     expect(queryKeys.games.preferences).toEqual(['games', 'preferences'])
     expect(queryKeys.games.feed(10)).toEqual(['games', 'feed', 10])
+    expect(queryKeys.games.targets({ q: 'dragon' })).toEqual([
+      'games',
+      'upgrader',
+      'targets',
+      { q: 'dragon' },
+    ])
+    expect(queryKeys.games.upgraderPreview('{"target_sku":"a"}')).toEqual([
+      'games',
+      'upgrader',
+      'preview',
+      '{"target_sku":"a"}',
+    ])
   })
 })
 
@@ -169,5 +192,63 @@ describe('gamesQueries hooks', () => {
         ['wanted'],
       ]),
     )
+  })
+
+  it('runs read-only upgrader targets/preview queries and executes with idempotency key', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/games/upgrader/targets') {
+        return jsonResponse(envelope(makeUpgraderTargetPage()))
+      }
+      if (url === '/api/games/upgrader/preview') {
+        return jsonResponse(envelope(makeUpgradePreviewResult()))
+      }
+      return jsonResponse(envelope(makeUpgradeResult()))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = wrapperFor(client)
+
+    const targets = renderHook(
+      () => useUpgraderTargets({ q: 'dragon', stake_value_cents: 10_000 }),
+      { wrapper },
+    )
+    await waitFor(() => expect(targets.result.current.isSuccess).toBe(true))
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/games/upgrader/targets',
+      expect.objectContaining({ method: 'POST' }),
+    )
+
+    const disabledPreview = renderHook(
+      () => useUpgraderPreview({ instance_ids: ['inst_1'], stacks: [], target_sku: 'sku' }, false),
+      { wrapper },
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(disabledPreview.result.current.fetchStatus).toBe('idle')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    const request = {
+      instance_ids: ['inst_1'],
+      stacks: [],
+      target_sku: 'skin-awp-dragon-lore_fn_normal',
+    }
+    const preview = renderHook(() => useUpgraderPreview(request, true), { wrapper })
+    await waitFor(() => expect(preview.result.current.isSuccess).toBe(true))
+    expect(preview.result.current.data?.valid).toBe(true)
+
+    const execute = renderHook(() => useExecuteUpgrade(), { wrapper })
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries')
+    execute.result.current.mutate({ body: request, idempotencyKey: 'up-key-1' })
+    await waitFor(() => expect(execute.result.current.isSuccess).toBe(true))
+    const executeCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).endsWith('/upgrader/execute'),
+    ) as unknown as [string, RequestInit] | undefined
+    expect(executeCall?.[1]).toEqual(
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({ 'X-Idempotency-Key': 'up-key-1' }),
+      }),
+    )
+    expect(invalidateSpy).toHaveBeenCalled()
   })
 })

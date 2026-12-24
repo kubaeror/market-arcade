@@ -475,6 +475,131 @@ export interface GameResultSellResult {
   wallet_vault_after_cents: number
 }
 
+export type UpgradePreset = 'x1_5' | 'x2' | 'x5' | 'x10' | 'fifty_fifty'
+
+export interface UpgradeStackInput {
+  sku: string
+  qty: number
+}
+
+export interface UpgradeStepRequest {
+  target_sku: string
+}
+
+export interface UpgradeRequest {
+  instance_ids: string[]
+  stacks: UpgradeStackInput[]
+  target_sku?: string
+  steps?: UpgradeStepRequest[]
+}
+
+export interface UpgradeInputSummary {
+  kind: GameOutcomeKind
+  item_id?: string
+  stack_id?: string
+  sku: string
+  qty: number
+  unit_intrinsic_value_cents: number
+  total_intrinsic_value_cents: number
+  cost_basis_cents: number
+}
+
+export interface UpgradeStepPreview {
+  step: number
+  target_sku: string
+  target_name: string
+  target_category: string
+  target_rarity: string
+  target_image: string
+  target_expected_value_cents: number
+  stake_value_cents: number
+  raw_chance_bps: number
+  chance_bps: number
+  capped: boolean
+  expected_prize_value_cents: number
+}
+
+export interface UpgradePreview {
+  input_summaries: UpgradeInputSummary[]
+  stake_value_cents: number
+  expected_basis_cents: number
+  eligible_units: number
+  requested_units: number
+  steps: UpgradeStepPreview[]
+  cumulative_success_bps: number
+  cumulative_expected_prize_value_cents: number
+}
+
+export interface GameValidationIssue {
+  code: string
+  message: string
+  field?: string
+}
+
+export interface UpgradePreviewResult {
+  valid: boolean
+  errors: GameValidationIssue[]
+  preview?: UpgradePreview | null
+}
+
+export interface UpgradeStepResult {
+  step: number
+  target_sku: string
+  stake_value_cents: number
+  target_expected_value_cents: number
+  raw_chance_bps: number
+  chance_bps: number
+  expected_prize_value_cents: number
+  roll_bps: number | null
+  won: boolean | null
+}
+
+export interface UpgradeResult {
+  record_id: string
+  serial: number
+  won: boolean
+  input_summaries: UpgradeInputSummary[]
+  stake_value_cents: number
+  expected_basis_cents: number
+  consumed_basis_cents: number
+  steps: UpgradeStepResult[]
+  terminal_step: number | null
+  delivered?: GameOutcomeWire | null
+  delivered_expected_value_cents: number | null
+  delivered_actual_intrinsic_value_cents: number | null
+  message: string
+}
+
+export interface UpgraderTargetRequest {
+  q?: string
+  category?: string
+  min_value_cents?: number
+  max_value_cents?: number
+  preset?: UpgradePreset
+  stake_value_cents?: number
+  favorites_only?: boolean
+  cursor?: string
+  limit?: number
+}
+
+export interface UpgraderTargetView {
+  sku: string
+  name: string
+  category: string
+  rarity: string
+  image: string
+  stackable: boolean
+  expected_value_cents: number
+  advisory_chance_bps: number | null
+  favorite: boolean
+}
+
+export interface UpgraderTargetPage {
+  items: UpgraderTargetView[]
+  total: number
+  next_cursor: string | null
+}
+
 export interface GameEnvelope {
   revision: number
   world_time_ms: number
@@ -489,6 +614,9 @@ export type GamePreferencesResponse = GameEnvelope & GamesPreferences
 export type GameFeedResponse = GameEnvelope & GameFeedPage
 export type GameResultSellPreviewResponse = GameEnvelope & GameResultSellPreview
 export type GameResultSellResultResponse = GameEnvelope & GameResultSellResult
+export type UpgraderTargetResponse = GameEnvelope & UpgraderTargetPage
+export type UpgradePreviewResponse = GameEnvelope & UpgradePreviewResult
+export type UpgradeResultResponse = GameEnvelope & UpgradeResult
 
 function gameQuery(params: GameCaseQueryParams): QueryParams {
   const query: QueryParams = {}
@@ -544,6 +672,22 @@ export const gamesApi = {
     }),
   sellResults: (body: GameResultSellRequest, idempotencyKey: string) =>
     request<GameResultSellResultResponse>('/games/result-actions/sell-to-vault', {
+      method: 'POST',
+      body,
+      headers: { [IDEMPOTENCY_HEADER]: idempotencyKey },
+    }),
+  upgraderTargets: (body: UpgraderTargetRequest) =>
+    request<UpgraderTargetResponse>('/games/upgrader/targets', {
+      method: 'POST',
+      body,
+    }),
+  upgraderPreview: (body: UpgradeRequest) =>
+    request<UpgradePreviewResponse>('/games/upgrader/preview', {
+      method: 'POST',
+      body,
+    }),
+  executeUpgrade: (body: UpgradeRequest, idempotencyKey: string) =>
+    request<UpgradeResultResponse>('/games/upgrader/execute', {
       method: 'POST',
       body,
       headers: { [IDEMPOTENCY_HEADER]: idempotencyKey },
