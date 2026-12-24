@@ -33,6 +33,7 @@ export const queryKeys = {
   armory: ['armory'] as const,
   watchlist: ['watchlist'] as const,
   priceAlerts: ['watchlist', 'alerts'] as const,
+  autoBuyRules: ['auto-buy', 'rules'] as const,
   publicProfile: (id: string) => ['profiles', 'public', id] as const,
   hallOfFame: ['hall-of-fame'] as const,
   collections: {

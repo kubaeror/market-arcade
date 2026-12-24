@@ -108,6 +108,7 @@ impl crate::world::World {
             }
         }
         self.on_market_maker_tick(tick_end_ms);
+        self.on_auto_buy_tick(tick_end_ms);
     }
 
     fn apply_shock_internal(&mut self, sku: &str, delta_bps: i64) -> Result<i64, WorldError> {

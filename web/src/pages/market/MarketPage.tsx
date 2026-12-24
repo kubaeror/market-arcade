@@ -29,6 +29,7 @@ import { MarketCard, MarketListRow } from '../../components/market/MarketCard'
 import { MarketToolbar } from '../../components/market/MarketToolbar'
 import { PriceBookStatus } from '../../components/market/PriceBookStatus'
 import { MyOrdersDrawer } from '../../components/market/MyOrdersDrawer'
+import { AutoBuyRulesDrawer } from '../../components/market/AutoBuyRulesDrawer'
 import { useMyOrders } from '../../hooks/queries'
 
 export function MarketPage() {
@@ -37,6 +38,7 @@ export function MarketPage() {
   const bootstrap = useBootstrap()
   const [filtersDrawerOpen, setFiltersDrawerOpen] = useState(false)
   const [ordersOpen, setOrdersOpen] = useState(false)
+  const [autoBuyOpen, setAutoBuyOpen] = useState(false)
 
   const filters = useMemo(() => parseMarketFilters(searchParams), [searchParams])
   const updateFilters = useCallback(
@@ -180,6 +182,7 @@ export function MarketPage() {
             onChange={updateFilters}
             onOpenFilters={() => setFiltersDrawerOpen(true)}
             onOpenOrders={() => setOrdersOpen(true)}
+            onOpenAutoBuy={() => setAutoBuyOpen(true)}
           />
 
           {itemsQuery.isLoading && !itemsQuery.data ? (
@@ -332,6 +335,7 @@ export function MarketPage() {
       </Drawer>
 
       <MyOrdersDrawer open={ordersOpen} onClose={() => setOrdersOpen(false)} />
+      <AutoBuyRulesDrawer open={autoBuyOpen} onClose={() => setAutoBuyOpen(false)} />
     </div>
   )
 }

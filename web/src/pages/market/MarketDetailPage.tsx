@@ -2,6 +2,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
   ArrowLeftRight,
+  Crosshair,
   ChevronRight,
   History,
   ListOrdered,
@@ -53,6 +54,7 @@ import { RecentTradesPanel } from '../../components/market/RecentTradesPanel'
 import { PriceAlertControl } from '../../components/market/PriceAlertControl'
 import { PriceFlash } from '../../components/ui/PriceFlash'
 import { WatchlistButton } from '../../components/market/WatchlistButton'
+import { AutoBuyRulesDrawer } from '../../components/market/AutoBuyRulesDrawer'
 import { OrderTicket, type TicketMode } from '../../components/market/ticket/OrderTicket'
 import { useRef, useState, type ReactNode } from 'react'
 
@@ -67,6 +69,7 @@ export function MarketDetailPage() {
   const basket = useBasket()
   const toast = useToast()
   const [ordersOpen, setOrdersOpen] = useState(false)
+  const [autoBuyOpen, setAutoBuyOpen] = useState(false)
   const [tab, setTab] = useState<DetailTab>('ticket')
   const advancedSectionRef = useRef<HTMLElement | null>(null)
 
@@ -341,6 +344,15 @@ export function MarketDetailPage() {
                 size="md"
               />
               <PriceAlertControl sku={detail.sku} displayName={displayName} />
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => setAutoBuyOpen(true)}
+                leftIcon={<Crosshair className="size-4" aria-hidden />}
+                aria-label={`Auto-Buy (Sniper) rules for ${displayName}`}
+              >
+                Auto-Buy
+              </Button>
               <Link
                 to={`/tape?sku=${encodeURIComponent(detail.sku)}`}
                 className={buttonClasses('ghost', 'md')}
@@ -576,6 +588,12 @@ export function MarketDetailPage() {
       </section>
 
       <MyOrdersDrawer open={ordersOpen} onClose={() => setOrdersOpen(false)} />
+      <AutoBuyRulesDrawer
+        open={autoBuyOpen}
+        onClose={() => setAutoBuyOpen(false)}
+        presetSku={detail.sku}
+        presetName={displayName}
+      />
     </div>
   )
 }

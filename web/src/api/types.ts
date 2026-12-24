@@ -3172,6 +3172,7 @@ export interface WantedCriteria {
   pattern_tier?: string | null
   min_stickers?: number | null
   required_sticker_sku?: string | null
+  required_sticker_slot?: number | null
   certified_only?: boolean
   featured_only?: boolean
   crafted_only?: boolean
@@ -5326,4 +5327,96 @@ export interface OperatorResetWorldResponse {
   seed: number
   world_time_ms: number
   server_time_ms: number
+}
+
+export interface AutoBuyRuleTrigger {
+  at_ms: number
+  tick_index: number
+  sku: string
+  qty: number
+  unit_price_cents: number
+  gross_cents: number
+  order_id: string
+  maker_order_id: string
+  tape_id: number
+  trade_id: number
+}
+
+export interface AutoBuyRule {
+  id: string
+  label: string
+  enabled: boolean
+  sku: string | null
+  base_id: string | null
+  wear: string | null
+  edition: string | null
+  float_min_micro: number | null
+  float_max_micro: number | null
+  float_percentile_max_bps: number | null
+  pattern_tier: string | null
+  phase: string | null
+  min_stickers: number | null
+  max_stickers: number | null
+  required_sticker_sku: string | null
+  required_sticker_slot: number | null
+  certified_only: boolean
+  featured_only: boolean
+  crafted_only: boolean
+  max_unit_price_cents: number
+  min_discount_bps: number | null
+  max_qty_per_fill: number
+  total_qty: number
+  budget_cents: number
+  spent_cents: number
+  filled_qty: number
+  cooldown_ms: number
+  expires_at_ms: number | null
+  created_at_ms: number
+  updated_at_ms: number
+  last_trigger_at_ms: number | null
+  trigger_count: number
+  triggers: AutoBuyRuleTrigger[]
+  status: string
+  remaining_budget_cents: number
+  remaining_qty: number
+  target_name: string
+}
+
+export interface AutoBuyRuleRequest {
+  label: string
+  enabled?: boolean
+  sku?: string | null
+  base_id?: string | null
+  wear?: string | null
+  edition?: string | null
+  float_min_micro?: number | null
+  float_max_micro?: number | null
+  float_percentile_max_bps?: number | null
+  pattern_tier?: string | null
+  phase?: string | null
+  min_stickers?: number | null
+  max_stickers?: number | null
+  required_sticker_sku?: string | null
+  required_sticker_slot?: number | null
+  certified_only?: boolean
+  featured_only?: boolean
+  crafted_only?: boolean
+  max_unit_price_cents: number
+  min_discount_bps?: number | null
+  max_qty_per_fill?: number
+  total_qty?: number
+  budget_cents: number
+  cooldown_ms?: number
+  expires_at_ms?: number | null
+}
+
+export type AutoBuyRuleUpdate = Partial<AutoBuyRuleRequest>
+
+export interface AutoBuyRulesResponse {
+  revision: number
+  world_time_ms: number
+  total: number
+  items: AutoBuyRule[]
+  rule?: AutoBuyRule | null
+  removed?: boolean | null
 }

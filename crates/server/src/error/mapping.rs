@@ -77,7 +77,8 @@ impl From<WorldError> for ApiError {
                 | WorldError::InvalidPath(_) | WorldError::InvalidTradeUp(_)
                 | WorldError::InvalidStickerCraft(_) | WorldError::InvalidStickerScrape(_)
                 | WorldError::InvalidLocker(_)
-                | WorldError::InvalidAutoFileRule(_) | WorldError::InvalidOffer(_)
+                | WorldError::InvalidAutoFileRule(_) | WorldError::InvalidAutoBuyRule(_)
+                | WorldError::InvalidOffer(_)
                 | WorldError::WantedNoMatch | WorldError::WantedCriteriaMismatch(_)
                 | WorldError::InvalidWantedAd(_) | WorldError::OtcPriceOutOfRange
                 | WorldError::OtcMinTicket | WorldError::InvalidQuietDeal(_)
@@ -99,7 +100,8 @@ impl From<WorldError> for ApiError {
                 | WorldError::OrderNotFound | WorldError::LadderNotFound
                 | WorldError::ContainerNotOpenable(_) | WorldError::QuestNotFound(_)
                 | WorldError::ArmoryOfferNotFound(_) | WorldError::LockerNotFound
-                | WorldError::RuleNotFound | WorldError::OfferNotFound
+                | WorldError::RuleNotFound | WorldError::AutoBuyRuleNotFound
+                | WorldError::OfferNotFound
                 | WorldError::WantedAdNotFound | WorldError::QuietDealNotFound
                 | WorldError::LotNotFound | WorldError::EventNotFound(_)
                 | WorldError::RivalNotFound(_) | WorldError::ChallengeNotFound(_)
