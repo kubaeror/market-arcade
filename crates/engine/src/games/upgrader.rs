@@ -7,6 +7,7 @@ use domain::games::ELIGIBLE_GAME_CATEGORIES;
 use serde::{Deserialize, Serialize};
 
 use crate::error::WorldError;
+use crate::games::alerts::{GamePrizeAlert, emit_game_alerts};
 use crate::games::prizes::{UniqueCollisionSet, mint_exact_sku_prize};
 use crate::games::state::{
     CompactOutcome, GameFeedEntry, GameOutcomeWire, GameRecord, GameValidationIssue,
@@ -1001,6 +1002,14 @@ impl World {
                 );
                 profile.push_journal(now_ms, world_time_ms, "game_upgrade_loss", &summary);
             }
+        }
+        if let Some(delivered) = &delivered_wire {
+            let alerts = [GamePrizeAlert {
+                kind: delivered.kind,
+                item_id: delivered.item_id.clone(),
+                sku: delivered.sku.clone(),
+            }];
+            emit_game_alerts(&mut trial, profile_id, &alerts, now_ms);
         }
         trial.revision = trial.revision.saturating_add(1);
         *self = trial;

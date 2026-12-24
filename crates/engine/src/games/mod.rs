@@ -1,6 +1,7 @@
 //! VAULT730 Games Arcade engine primitives: shared intrinsic valuation,
 //! exact-SKU prize minting, runtime catalog and bounded persisted state.
 
+pub(crate) mod alerts;
 pub mod battles;
 pub mod cases;
 pub mod catalog;

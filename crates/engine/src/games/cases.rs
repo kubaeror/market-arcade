@@ -13,6 +13,7 @@ use crate::games::catalog::{
     BattleRulesView, CaseUnavailableReason, GameCaseDetail, GameCaseQuery, GameCasesOverview,
     UpgraderRulesView,
 };
+use crate::games::alerts::{GamePrizeAlert, emit_game_alerts};
 use crate::games::prizes::{UniqueCollisionSet, mint_exact_sku_prize};
 use crate::games::state::{CompactOutcome, GameFeedEntry, GameOutcomeWire, GameRecord};
 use crate::ledger::LedgerKind;
@@ -296,6 +297,15 @@ impl World {
             );
             profile.push_journal(now_ms, world_time_ms, "game_case_open", &summary);
         }
+        let alerts: Vec<GamePrizeAlert> = outcomes
+            .iter()
+            .map(|outcome| GamePrizeAlert {
+                kind: outcome.kind,
+                item_id: outcome.item_id.clone(),
+                sku: outcome.sku.clone(),
+            })
+            .collect();
+        emit_game_alerts(&mut trial, profile_id, &alerts, now_ms);
         trial.revision = trial.revision.saturating_add(1);
         *self = trial;
 

@@ -13,6 +13,7 @@ use domain::rng::{StreamRng, splitmix64};
 use serde::{Deserialize, Serialize};
 
 use crate::error::WorldError;
+use crate::games::alerts::{GamePrizeAlert, emit_game_alerts};
 use crate::games::cases::select_case_drop_entry;
 use crate::games::catalog::CaseUnavailableReason;
 use crate::games::prizes::{
@@ -1155,6 +1156,17 @@ impl World {
             };
             profile.push_notification(now_ms, world_time_ms, kind, title, &message);
             profile.push_journal(now_ms, world_time_ms, kind, &message);
+        }
+        if winner_is_player {
+            let alerts: Vec<GamePrizeAlert> = minted
+                .iter()
+                .map(|prize| GamePrizeAlert {
+                    kind: prize.kind,
+                    item_id: prize.item_id.clone(),
+                    sku: prize.sku.clone(),
+                })
+                .collect();
+            emit_game_alerts(&mut trial, profile_id, &alerts, now_ms);
         }
 
         // 10. Bump revision and commit the trial atomically.
