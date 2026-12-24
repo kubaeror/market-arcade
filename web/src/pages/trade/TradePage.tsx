@@ -25,6 +25,8 @@ import {
   type TradeFilters,
 } from '../../lib/tradeFilters'
 import { Drawer } from '../../components/ui/Drawer'
+import { FilterDrawer } from '../../components/ui/Filters'
+import { PageShell } from '../../components/layout/PageShell'
 import { TradeActiveChips } from '../../components/trade/TradeActiveChips'
 import { TradeConfirmDialog } from '../../components/trade/TradeConfirmDialog'
 import { TradeFilterSidebar } from '../../components/trade/TradeFilterSidebar'
@@ -237,7 +239,7 @@ export function TradePage() {
   )
 
   return (
-    <div className="mx-auto max-w-[1780px] space-y-3 px-3 py-3 lg:px-4">
+    <PageShell width="wide" spacing="space-y-3">
       <TradePageHeader
         inventoryCount={inventoryItems.length}
         activeFilterCount={activeCount}
@@ -298,13 +300,13 @@ export function TradePage() {
 
       <div className="grid gap-3 lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[260px_248px_minmax(0,1fr)]">
         <aside className="hidden xl:block" aria-label="Your inventory">
-          <div className="sticky top-[168px] max-h-[calc(100vh-180px)] overflow-y-auto rounded-panel border border-line bg-surface p-3">
+          <div className="sticky top-[var(--shell-sticky-top)] max-h-[calc(100vh-var(--shell-sticky-top)-16px)] overflow-y-auto rounded-panel border border-line bg-surface p-3">
             {inventoryPanel}
           </div>
         </aside>
 
         <aside className="hidden lg:block" aria-label="Trade filters">
-          <div className="sticky top-[168px] max-h-[calc(100vh-180px)] overflow-y-auto rounded-panel border border-line bg-surface p-3">
+          <div className="sticky top-[var(--shell-sticky-top)] max-h-[calc(100vh-var(--shell-sticky-top)-16px)] overflow-y-auto rounded-panel border border-line bg-surface p-3.5">
             {filterPanel}
           </div>
         </aside>
@@ -383,15 +385,17 @@ export function TradePage() {
       >
         {inventoryPanel}
       </Drawer>
-      <Drawer
+      <FilterDrawer
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}
-        side="right"
-        width="sm"
         title="Trade filters"
+        subtitle="Live Trade filters synced with the URL"
+        total={total}
+        totalLabel="items"
+        onReset={resetFilters}
       >
         {filterPanel}
-      </Drawer>
+      </FilterDrawer>
 
       <TradeInspectModal
         open={Boolean(inspect)}
@@ -421,6 +425,6 @@ export function TradePage() {
           }
         }}
       />
-    </div>
+    </PageShell>
   )
 }

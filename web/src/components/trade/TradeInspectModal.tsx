@@ -26,7 +26,7 @@ const WEAR_SEGMENTS = [
 function FloatBar({ floatMicro, wear }: { floatMicro: number | null | undefined; wear: string | null }) {
   if (floatMicro == null) {
     return (
-      <p className="text-[11px] text-text3">
+      <p className="text-body-lg text-text3">
         No individual float for stack items{wear ? ` · ${wearText(wear)}` : ''}.
       </p>
     )
@@ -36,7 +36,7 @@ function FloatBar({ floatMicro, wear }: { floatMicro: number | null | undefined;
   return (
     <div className="space-y-1.5" data-testid="trade-inspect-float-bar">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] tracking-wide text-text3 uppercase">Float</span>
+        <span className="text-micro tracking-wide text-text3 uppercase">Float</span>
         <span className="num text-xs font-semibold text-white">{formatFloatMicro(floatMicro)}</span>
       </div>
       <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-canvas">
@@ -81,7 +81,7 @@ function StickerSlots({ stickers }: { stickers: StickerPreview[] }) {
           <div
             key={slot}
             className={cn(
-              'flex min-w-0 items-center gap-2 rounded-lg border p-2',
+              'flex min-w-0 items-center gap-2 rounded-inner border p-2',
               sticker ? 'border-line bg-bg/45' : 'border-dashed border-line/70 bg-bg/20',
             )}
           >
@@ -100,12 +100,12 @@ function StickerSlots({ stickers }: { stickers: StickerPreview[] }) {
               {sticker ? (
                 <>
                   <p
-                    className="truncate text-[11px] font-medium text-text"
+                    className="truncate text-body-lg font-medium text-text"
                     title={itemDisplayName({ name: sticker.name, sku: sticker.sticker_sku })}
                   >
                     {itemDisplayName({ name: sticker.name, sku: sticker.sticker_sku })}
                   </p>
-                  <p className="num text-[10px] text-text3">
+                  <p className="num text-micro text-text3">
                     Slot {slot + 1}
                     {sticker.value_cents != null && sticker.value_cents > 0
                       ? ` · ${formatUsd(sticker.value_cents)}`
@@ -113,7 +113,7 @@ function StickerSlots({ stickers }: { stickers: StickerPreview[] }) {
                   </p>
                 </>
               ) : (
-                <p className="text-[10px] text-text3">Empty slot {slot + 1}</p>
+                <p className="text-micro text-text3">Empty slot {slot + 1}</p>
               )}
             </div>
           </div>
@@ -222,7 +222,7 @@ export function TradeInspectModal({
           >
             <ChevronLeft className="size-4" aria-hidden /> Previous
           </button>
-          <span className="num text-[11px] text-text3">
+          <span className="num text-body-lg text-text3">
             {canNavigate ? `${index + 1} / ${items.length} · ` : ''}← / → to browse
           </span>
           <button
@@ -253,7 +253,7 @@ export function TradeInspectModal({
               eager
             />
           </div>
-          <div className="flex flex-wrap gap-1.5 text-[11px]">
+          <div className="flex flex-wrap gap-1.5 text-body-lg">
             {wearLabel && (
               <span className="rounded-full border border-line bg-bg/50 px-2 py-1 text-text2">
                 {wearLabel}
@@ -284,18 +284,18 @@ export function TradeInspectModal({
         <div className="space-y-4">
           <section className="grid grid-cols-2 gap-2" aria-label="Price">
             <div className="rounded-card border border-line bg-bg/40 p-2.5">
-              <p className="text-[10px] tracking-wide text-text3 uppercase">Partner price</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Partner price</p>
               <p className="num mt-1 text-lg font-bold text-white">{formatUsd(item.price_cents)}</p>
             </div>
             <div className="rounded-card border border-line bg-bg/40 p-2.5">
-              <p className="text-[10px] tracking-wide text-text3 uppercase">Steam reference</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Steam reference</p>
               <p className="num mt-1 text-sm font-semibold text-text">
                 {reference != null ? formatUsd(reference) : '—'}
               </p>
               {reference != null && reference !== item.price_cents && (
                 <p
                   className={cn(
-                    'num mt-0.5 text-[10px]',
+                    'num mt-0.5 text-micro',
                     item.price_cents < reference ? 'text-mint' : 'text-text2',
                   )}
                 >
@@ -308,13 +308,13 @@ export function TradeInspectModal({
             </div>
             {item.fvm_cents != null && (
               <div className="rounded-card border border-line bg-bg/40 p-2.5">
-                <p className="text-[10px] tracking-wide text-text3 uppercase">Fair value (FVM)</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Fair value (FVM)</p>
                 <p className="num mt-1 text-sm font-semibold text-text">{formatUsd(item.fvm_cents)}</p>
               </div>
             )}
             {item.kind === 'stack' && (
               <div className="rounded-card border border-line bg-bg/40 p-2.5">
-                <p className="text-[10px] tracking-wide text-text3 uppercase">Stack quantity</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Stack quantity</p>
                 <p className="num mt-1 text-sm font-semibold text-text">×{item.qty}</p>
               </div>
             )}
@@ -322,40 +322,40 @@ export function TradeInspectModal({
 
           {(item.pattern_tier || item.pattern_label || item.pattern_seed != null) && (
             <section className="rounded-panel border border-line bg-bg/35 p-3">
-              <h3 className="text-[10px] font-semibold tracking-wide text-text3 uppercase">
+              <h3 className="text-micro font-semibold tracking-wide text-text3 uppercase">
                 Pattern / phase
               </h3>
               <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text">
                 {item.pattern_label ?? patternTierLabel(item.pattern_tier) ?? 'Pattern'}
                 {item.pattern_tier && (
-                  <span className="rounded-full border border-line px-1.5 py-0.5 text-[10px] text-text2">
+                  <span className="rounded-full border border-line px-1.5 py-0.5 text-micro text-text2">
                     {patternTierLabel(item.pattern_tier)}
                   </span>
                 )}
                 {item.pattern_seed != null && (
-                  <span className="num text-[10px] text-text3">seed {item.pattern_seed}</span>
+                  <span className="num text-micro text-text3">seed {item.pattern_seed}</span>
                 )}
               </p>
             </section>
           )}
 
           <section>
-            <h3 className="mb-1.5 flex items-center gap-1 text-[10px] font-semibold tracking-wide text-text3 uppercase">
+            <h3 className="mb-1.5 flex items-center gap-1 text-micro font-semibold tracking-wide text-text3 uppercase">
               <Star className="size-3" aria-hidden /> Stickers
             </h3>
             <StickerSlots stickers={item.stickers} />
           </section>
 
           <section className="rounded-panel border border-line bg-bg/35 p-3">
-            <h3 className="text-[10px] font-semibold tracking-wide text-text3 uppercase">
+            <h3 className="text-micro font-semibold tracking-wide text-text3 uppercase">
               Mini price history
             </h3>
             {candlesQuery.isLoading && !candlesQuery.data ? (
-              <p className="mt-2 text-[11px] text-text3">Loading candles…</p>
+              <p className="mt-2 text-body-lg text-text3">Loading candles…</p>
             ) : candlesQuery.isError ? (
-              <p className="mt-2 text-[11px] text-text3">Price history is unavailable right now.</p>
+              <p className="mt-2 text-body-lg text-text3">Price history is unavailable right now.</p>
             ) : closes.length < 2 ? (
-              <p className="mt-2 text-[11px] text-text3">Not enough candles yet.</p>
+              <p className="mt-2 text-body-lg text-text3">Not enough candles yet.</p>
             ) : (
               <div className="mt-2">
                 <Sparkline
@@ -366,7 +366,7 @@ export function TradeInspectModal({
                   positive={(candlesQuery.data?.fvm_cents ?? closes[closes.length - 1]) >= closes[0]}
                   ariaLabel={`Mini price history for ${displayName} with ${closes.length} hourly candles`}
                 />
-                <p className="num mt-1 text-[10px] text-text3">
+                <p className="num mt-1 text-micro text-text3">
                   Last close {formatUsd(closes[closes.length - 1])}
                   {candlesQuery.data?.reference_price_cents != null
                     ? ` · reference ${formatUsd(candlesQuery.data.reference_price_cents)}`
@@ -381,18 +381,18 @@ export function TradeInspectModal({
               className="rounded-panel border border-line bg-bg/35 p-3"
               data-testid="trade-inspect-pedigree"
             >
-              <h3 className="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-text3 uppercase">
+              <h3 className="flex items-center gap-1 text-micro font-semibold tracking-wide text-text3 uppercase">
                 <ShieldCheck className="size-3" aria-hidden /> Provenance / pedigree
               </h3>
               {pedigreeQuery.isLoading && !pedigree ? (
-                <p className="mt-2 text-[11px] text-text3">Loading pedigree…</p>
+                <p className="mt-2 text-body-lg text-text3">Loading pedigree…</p>
               ) : pedigreeQuery.isError ? (
-                <p className="mt-2 text-[11px] text-text3">
+                <p className="mt-2 text-body-lg text-text3">
                   Pedigree data is not available for this item.
                 </p>
               ) : pedigree ? (
                 <div className="mt-2 space-y-2">
-                  <p className="num flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-text2">
+                  <p className="num flex flex-wrap gap-x-3 gap-y-1 text-body-lg text-text2">
                     <span>{pedigree.eligible ? 'Eligible' : 'Not eligible'}</span>
                     {pedigree.certificate && (
                       <span className="text-mint">
@@ -409,7 +409,7 @@ export function TradeInspectModal({
                       {pedigree.entries.slice(-5).reverse().map((entry) => (
                         <li
                           key={entry.seq}
-                          className="flex items-baseline justify-between gap-2 rounded-md border border-line/70 bg-surface/60 px-2 py-1 text-[10px]"
+                          className="flex items-baseline justify-between gap-2 rounded-md border border-line/70 bg-surface/60 px-2 py-1 text-micro"
                         >
                           <span className="text-text2">
                             {humanizeKey(entry.kind)}

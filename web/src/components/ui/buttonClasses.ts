@@ -10,6 +10,7 @@ export type ButtonVariant =
   | 'success'
   | 'mint'
   | 'white'
+  | 'active'
 
 export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg'
 
@@ -25,6 +26,8 @@ const VARIANTS: Record<ButtonVariant, string> = {
   success: 'bg-mint text-on-mint hover:brightness-110',
   mint: 'gradient-instant-sell text-on-mint italic shadow-[0_8px_20px_-12px_rgba(38,255,133,0.8)] hover:brightness-105',
   white: 'bg-white text-on-accent hover:bg-lavender',
+  active:
+    'border border-purple/35 bg-purple/15 text-lavender hover:border-purple/50 hover:bg-purple/20',
 }
 
 const SIZES: Record<ButtonSize, string> = {

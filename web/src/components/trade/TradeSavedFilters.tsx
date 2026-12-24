@@ -9,6 +9,7 @@ import {
   type TradeFilters,
 } from '../../lib/tradeFilters'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
+import { Button } from '../ui/Button'
 import { Select } from '../ui/Select'
 
 export interface TradeSavedFiltersProps {
@@ -65,8 +66,8 @@ export function TradeSavedFilters({ filters, profileId, onChange }: TradeSavedFi
   }
 
   return (
-    <section className="space-y-1.5 rounded-lg border border-line/80 bg-bg/35 p-2">
-      <h3 className="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-text3 uppercase">
+    <section className="space-y-1.5 rounded-control border border-line/80 bg-bg/35 p-2">
+      <h3 className="flex items-center gap-1 text-micro font-semibold tracking-wide text-text3 uppercase">
         <Bookmark className="size-3" aria-hidden /> Saved filters
       </h3>
       <Select
@@ -81,22 +82,23 @@ export function TradeSavedFilters({ filters, profileId, onChange }: TradeSavedFi
         }))}
       />
       <div className="flex items-center gap-1.5">
-        <button
-          type="button"
+        <Button
+          variant="primary"
+          size="xs"
           onClick={applySaved}
           disabled={!selectedSaved}
-          className="h-7 flex-1 rounded-md border border-purple/40 bg-purple/15 px-2 text-[11px] font-semibold text-lavender transition-colors hover:bg-purple/25 disabled:opacity-40"
+          className="flex-1"
         >
           Apply
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="secondary"
+          size="xs"
           onClick={deleteSaved}
           disabled={!selectedSaved || Boolean(selectedSaved.preset)}
-          className="h-7 rounded-md border border-line px-2 text-[11px] text-text2 transition-colors hover:border-loss/40 hover:text-loss disabled:opacity-40"
         >
           Delete
-        </button>
+        </Button>
       </div>
       <div className="flex items-center gap-1.5">
         <input
@@ -105,21 +107,22 @@ export function TradeSavedFilters({ filters, profileId, onChange }: TradeSavedFi
           onChange={(event) => setSaveName(event.target.value)}
           aria-label="Saved filter name"
           placeholder="Filter name…"
-          className="h-7 min-w-0 flex-1 rounded-md border border-line bg-bg/70 px-2 text-[11px] text-text outline-none placeholder:text-text3 focus:border-purple/60"
+          className="h-7 min-w-0 flex-1 rounded-control border border-line bg-bg/70 px-2 text-micro text-text outline-none placeholder:text-text3 focus:border-purple/60"
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               saveCurrent()
             }
           }}
         />
-        <button
-          type="button"
+        <Button
+          variant="secondary"
+          size="xs"
           onClick={saveCurrent}
           disabled={!saveName.trim()}
-          className="h-7 shrink-0 rounded-md border border-line bg-raised px-2 text-[11px] font-medium text-text transition-colors hover:border-purple/45 disabled:opacity-40"
+          className="shrink-0"
         >
           Save current
-        </button>
+        </Button>
       </div>
     </section>
   )

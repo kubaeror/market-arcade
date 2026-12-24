@@ -1,5 +1,6 @@
 import { History, SlidersHorizontal, Wallet } from 'lucide-react'
 
+import { PageHeader } from '../layout/PageHeader'
 import { Button } from '../ui/Button'
 import { PageNav } from '../ui/Tabs'
 
@@ -17,11 +18,11 @@ export function TradePageHeader({
   onOpenFilters,
 }: TradePageHeaderProps) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex min-w-0 flex-wrap items-center gap-3">
-        <h1 className="font-display text-xl leading-none font-bold tracking-tight text-white">
-          Trade
-        </h1>
+    <PageHeader
+      title="Trade"
+      eyebrow="CS.MONEY trade workspace"
+      subtitle="Swap inventory against partners, firms and local profiles with live quotes and escrow."
+      badges={
         <PageNav
           ariaLabel="Trade sections"
           items={[
@@ -47,27 +48,29 @@ export function TradePageHeader({
             },
           ]}
         />
-      </div>
-      <div className="flex items-center gap-1.5">
-        <Button
-          variant="secondary"
-          size="xs"
-          onClick={onOpenInventory}
-          leftIcon={<Wallet className="size-3.5" />}
-          className="xl:hidden"
-        >
-          Your inventory ({inventoryCount})
-        </Button>
-        <Button
-          variant="secondary"
-          size="xs"
-          onClick={onOpenFilters}
-          leftIcon={<SlidersHorizontal className="size-3.5" />}
-          className="lg:hidden"
-        >
-          Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-        </Button>
-      </div>
-    </div>
+      }
+      actions={
+        <>
+          <Button
+            variant="secondary"
+            size="xs"
+            onClick={onOpenInventory}
+            leftIcon={<Wallet className="size-3.5" aria-hidden />}
+            className="xl:hidden"
+          >
+            Your inventory ({inventoryCount})
+          </Button>
+          <Button
+            variant="secondary"
+            size="xs"
+            onClick={onOpenFilters}
+            leftIcon={<SlidersHorizontal className="size-3.5" aria-hidden />}
+            className="lg:hidden"
+          >
+            Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+          </Button>
+        </>
+      }
+    />
   )
 }
