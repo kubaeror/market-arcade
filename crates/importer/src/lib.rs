@@ -13,12 +13,14 @@
 //! - [`import`]: `import-catalog` orchestration
 //! - [`content`]: content data pack generation and validation (config,
 //!   contacts, quests, events, office, firms)
+//! - [`games`]: games case artifact generation/validation and `docs/GAMES.md`
 
 pub mod builder;
 pub mod content;
 pub mod docs;
 pub mod drop_tables;
 pub mod fetch;
+pub mod games;
 pub mod harness;
 pub mod images;
 pub mod import;

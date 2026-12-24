@@ -37,10 +37,16 @@ jobs:
         run: cargo run --locked -p importer -- validate --data-dir data
       - name: Validate content data
         run: cargo run --locked -p importer -- validate-content --data-dir data
+      - name: Validate games data
+        run: cargo run --locked -p importer -- validate-games --data-dir data
       - name: Content generation determinism
         run: |
           cargo run --locked -p importer -- gen-content --data-dir data
           git diff --exit-code -- data/content
+      - name: Games generation determinism
+        run: |
+          cargo run --locked -p importer -- gen-games --data-dir data --docs-dir docs
+          git diff --exit-code -- data/games.json docs/GAMES.md
       - name: Balance harness (short suite)
         run: cargo run --locked -p importer -- harness --data-dir data
 

@@ -1,6 +1,6 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web dev-up dev-down dev-logs dev-reset dev-seed test check e2e lint build bundle-check up down logs validate-data validate-catalog validate-content gen-content gen-content-check harness harness-long perf backup-db restore-db test-scripts
+.PHONY: dev-db dev-api dev-web dev-up dev-down dev-logs dev-reset dev-seed test check e2e lint build bundle-check up down logs validate-data validate-catalog validate-content validate-games gen-content gen-content-check gen-games gen-games-check harness harness-long perf backup-db restore-db test-scripts
 
 DEV_UP_ARGS ?=
 DEV_DOWN_ARGS ?=
@@ -54,6 +54,8 @@ test:
 	cargo test --workspace
 	cargo run --locked -p importer -- validate --data-dir data
 	cargo run --locked -p importer -- validate-content --data-dir data
+	cargo run --locked -p importer -- validate-games --data-dir data
+	$(MAKE) gen-games-check
 	cargo run --locked -p importer -- harness --data-dir data
 	npm --prefix web run typecheck
 	npm --prefix web run lint
@@ -62,7 +64,7 @@ test:
 
 # Fast CI parity (excludes E2E): lint + test + content determinism + both compose
 # configs (Playwright E2E stays in `make e2e`).
-check: lint test gen-content-check
+check: lint test gen-content-check gen-games-check
 	docker compose config -q
 	DATABASE_URL=postgres://u:p@db:5432/u OPERATOR_KEY=x SESSION_SECRET=x \
 		POSTGRES_PASSWORD=x docker compose -f compose.coolify.yaml config -q
@@ -80,8 +82,12 @@ validate-catalog:
 validate-content:
 	cargo run --locked -p importer -- validate-content --data-dir data
 
-# Validate both data layers (the API Docker build runs the same checks).
-validate-data: validate-catalog validate-content
+# Validate the committed games artifact against catalog, PriceBook, content and economics.
+validate-games:
+	cargo run --locked -p importer -- validate-games --data-dir data
+
+# Validate all data layers (the API Docker build runs the same checks).
+validate-data: validate-catalog validate-content validate-games
 
 # Regenerate the deterministic content data pack (validates before writing).
 gen-content:
@@ -90,6 +96,14 @@ gen-content:
 # Verify gen-content reproduces the committed data/content/*.json byte-for-byte.
 gen-content-check: gen-content
 	git diff --exit-code -- data/content
+
+# Regenerate data/games.json and docs/GAMES.md from the committed blueprint.
+gen-games:
+	cargo run --locked -p importer -- gen-games --data-dir data --docs-dir docs
+
+# Verify gen-games reproduces data/games.json and docs/GAMES.md byte-for-byte.
+gen-games-check: gen-games
+	git diff --exit-code -- data/games.json docs/GAMES.md
 
 # Headless balance harness (short CI suite: 1 game day per difficulty).
 harness:

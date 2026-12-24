@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand};
 
 use importer::fetch::DEFAULT_SOURCE_BASE_URL;
+use importer::games::GamesValidationSummary;
 use importer::import::{ImportOptions, run_import};
 use importer::pricebook::{PriceBookImportOptions, import_pricebook};
 use importer::validate::{
@@ -41,6 +42,10 @@ enum Command {
     ImportPricebook(ImportPricebookArgs),
     /// Validate data/pricebook.json against all `PriceBook` invariants
     ValidatePricebook(ValidatePricebookArgs),
+    /// Generate data/games.json and docs/GAMES.md from the committed blueprint
+    GenGames(GenGamesArgs),
+    /// Validate data/games.json against catalog, pricebook, content and economic rules
+    ValidateGames(ValidateGamesArgs),
     /// Run the headless balance harness (scripted profiles + bots, metrics)
     Harness(HarnessArgs),
 }
@@ -133,6 +138,29 @@ struct ValidatePricebookArgs {
 }
 
 #[derive(Debug, Args)]
+struct GenGamesArgs {
+    /// Data directory containing catalog.json, pricebook.json and content/, receiving games.json
+    #[arg(long, default_value = "data")]
+    data_dir: PathBuf,
+    /// Explicit blueprint JSON path (defaults to the embedded pinned blueprint)
+    #[arg(long)]
+    blueprint: Option<PathBuf>,
+    /// Documentation directory receiving GAMES.md (default: docs)
+    #[arg(long)]
+    docs_dir: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+struct ValidateGamesArgs {
+    /// Data directory containing catalog.json, pricebook.json, content/ and games.json
+    #[arg(long, default_value = "data")]
+    data_dir: PathBuf,
+    /// Explicit games JSON path (defaults to <data-dir>/games.json)
+    #[arg(long)]
+    input: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
 struct HarnessArgs {
     /// Data directory containing catalog.json and content/
     #[arg(long, default_value = "data")]
@@ -161,6 +189,8 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::ValidateContent(args) => run_validate_content_command(&args),
         Command::ImportPricebook(args) => run_import_pricebook_command(&args),
         Command::ValidatePricebook(args) => run_validate_pricebook_command(&args),
+        Command::GenGames(args) => run_gen_games_command(&args),
+        Command::ValidateGames(args) => run_validate_games_command(&args),
         Command::Harness(args) => run_harness_command(&args),
     }
 }
@@ -203,6 +233,57 @@ fn run_validate_pricebook_command(args: &ValidatePricebookArgs) -> anyhow::Resul
         None => validate_pricebook_dir(&args.data_dir)?,
     };
     print_pricebook_summary("pricebook valid", &summary);
+    Ok(())
+}
+
+fn print_games_summary(label: &str, summary: &GamesValidationSummary) {
+    println!(
+        "{label}: {} cases ({} percentage-based), {} seasons, {} game titles, {} pass tiers, {} missions, {} achievements, {} distinct SKUs",
+        summary.cases,
+        summary.percentage_bases,
+        summary.seasons,
+        summary.game_titles,
+        summary.pass_tiers,
+        summary.missions,
+        summary.achievements,
+        summary.distinct_skus
+    );
+    println!(
+        "price range: {}..={} cents; RTP range: {}..={} bps",
+        summary.min_price_cents, summary.max_price_cents, summary.min_rtp_bps, summary.max_rtp_bps
+    );
+    println!("families: {}", format_games_counts(&summary.families));
+    println!("rarities: {}", format_games_counts(&summary.rarities));
+    println!("pool types: {}", format_games_counts(&summary.pool_types));
+}
+
+fn format_games_counts(counts: &std::collections::BTreeMap<String, usize>) -> String {
+    counts
+        .iter()
+        .map(|(key, count)| format!("{key}: {count}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn run_gen_games_command(args: &GenGamesArgs) -> anyhow::Result<()> {
+    let docs_dir = args
+        .docs_dir
+        .clone()
+        .unwrap_or_else(|| PathBuf::from("docs"));
+    let summary =
+        importer::games::write_games_outputs(&args.data_dir, &docs_dir, args.blueprint.as_deref())?;
+    print_games_summary("games generated", &summary);
+    println!("output: {}", args.data_dir.join("games.json").display());
+    println!("docs: {}", docs_dir.join("GAMES.md").display());
+    Ok(())
+}
+
+fn run_validate_games_command(args: &ValidateGamesArgs) -> anyhow::Result<()> {
+    let summary = match &args.input {
+        Some(path) => importer::games::validate_games_file(&args.data_dir, path)?,
+        None => importer::games::validate_games_dir(&args.data_dir)?,
+    };
+    print_games_summary("games valid", &summary);
     Ok(())
 }
 
