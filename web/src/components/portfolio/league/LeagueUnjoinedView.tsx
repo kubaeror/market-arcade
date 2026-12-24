@@ -18,15 +18,7 @@ export function LeagueUnjoinedView({
   const completedSeasons = league.seasons.filter((season) => season.completed).slice().reverse()
   return (
     <div className="space-y-4">
-        <section className="relative overflow-hidden rounded-panel border border-lavender/25 bg-surface shadow-card">
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background:
-                'radial-gradient(60% 130% at 4% 0%, rgba(128,108,245,0.18), transparent 58%), radial-gradient(50% 110% at 96% 0%, rgba(183,167,255,0.1), transparent 62%)',
-            }}
-          />
+        <section className="hero-surface relative overflow-hidden rounded-panel border border-lavender/25 shadow-card">
           <div className="relative grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-center">
             <div>
               <p className="micro-label text-lavender/80">Trader League · optional competition</p>
@@ -42,7 +34,7 @@ export function LeagueUnjoinedView({
               </p>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 <Badge tone="lavender">8-week seasons</Badge>
-                <Badge tone="lavender-dim">Top ~25% promote · bottom ~20% demote</Badge>
+                <Badge tone="info">Top ~25% promote · bottom ~20% demote</Badge>
                 <Badge tone="neutral">Inactive status keeps your division</Badge>
                 <Badge tone="neutral">Cosmetic &amp; optional credit rewards</Badge>
               </div>
@@ -51,7 +43,7 @@ export function LeagueUnjoinedView({
               <p className="flex items-center gap-1.5 font-display text-xs font-semibold text-lavender">
                 <Trophy className="size-4" aria-hidden /> Ready to enter?
               </p>
-              <p className="mt-1.5 text-[11px] leading-relaxed text-text2">
+              <p className="mt-1.5 text-micro leading-relaxed text-text2">
                 You will be placed in the division matching your current net worth tier. Mid-week
                 leave is unranked with no penalty, and rejoining is allowed in a future week.
               </p>
@@ -64,7 +56,7 @@ export function LeagueUnjoinedView({
               >
                 Join league
               </Button>
-              <p className="mt-2 text-center text-[10px] text-text3">
+              <p className="mt-2 text-center text-micro text-text3">
                 No entry fee · no cash cost · no penalty for declining
               </p>
             </div>
@@ -78,7 +70,7 @@ export function LeagueUnjoinedView({
             </span>
             <div>
               <h2 className="font-display text-sm font-semibold text-text">Divisions &amp; rewards</h2>
-              <p className="text-[11px] text-text3">
+              <p className="text-micro text-text3">
                 Six divisions · promotion and demotion at every weekly settlement · season titles
               </p>
             </div>
@@ -103,7 +95,7 @@ export function LeagueUnjoinedView({
                     {entry.cohort_min}–{entry.cohort_max} traders
                   </Badge>
                 </div>
-                <p className="mt-1 text-[10px] text-text3 uppercase">
+                <p className="mt-1 text-micro text-text3 uppercase">
                   Division {entry.order} · {humanizeKey(entry.id)}
                 </p>
                 <div className="mt-2.5">
@@ -117,7 +109,7 @@ export function LeagueUnjoinedView({
 
         <div className="grid gap-4 lg:grid-cols-2">
           <Panel title="How scoring works" icon={<Award className="size-4" aria-hidden />}>
-            <ul className="space-y-2 text-[11px] leading-relaxed text-text2">
+            <ul className="space-y-2 text-micro leading-relaxed text-text2">
               <li>
                 <span className="font-medium text-text">League Score</span> = change in net worth over
                 the week (FVM marks − debt) minus external inflows (starting balances, codes, cash
@@ -151,11 +143,11 @@ export function LeagueUnjoinedView({
                       <p className="font-display text-xs font-semibold text-text">
                         Season {season.season_index + 1}
                       </p>
-                      <span className="num text-[10px] text-text3">
+                      <span className="num text-micro text-text3">
                         {season.completed_at_ms ? formatWorldTime(season.completed_at_ms) : 'Completed'}
                       </span>
                     </div>
-                    <ul className="mt-1.5 space-y-1 text-[11px]">
+                    <ul className="mt-1.5 space-y-1 text-micro">
                       {Object.values(season.champions).map((champion) => (
                         <li key={champion.division_id} className="flex items-center justify-between gap-2">
                           <span className="text-text2">

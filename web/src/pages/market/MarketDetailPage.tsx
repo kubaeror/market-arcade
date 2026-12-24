@@ -117,7 +117,7 @@ export function MarketDetailPage() {
           <div className="space-y-4">
             <Panel title="Loading chart"><Skeleton className="h-[280px] w-full" /></Panel>
           </div>
-          <Panel title="Order ticket"><SkeletonRows rows={8} /></Panel>
+          <Panel title="Order ticket"><SkeletonRows rows={8} label="Loading…" /></Panel>
         </div>
       </PageShell>
     )

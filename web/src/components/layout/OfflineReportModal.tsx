@@ -118,7 +118,7 @@ export function OfflineReportModal({
       footer={footer}
     >
       {loading ? (
-        <SkeletonRows rows={8} />
+        <SkeletonRows rows={8} label="Loading…" />
       ) : error ? (
         <ErrorState error={error} title="Offline report unavailable" onRetry={onRetry} compact />
       ) : !report && !summary ? (

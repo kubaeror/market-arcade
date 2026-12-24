@@ -49,7 +49,7 @@ export function QuietHistoryPanel({
   )
   const skuLookup = useSkuLookup(skus)
   if (loading) {
-    return <SkeletonRows rows={5} />
+    return <SkeletonRows rows={5} label="Loading…" />
   }
   if (error) {
     return <ErrorState error={error} onRetry={onRetry} />

@@ -109,7 +109,7 @@ export function OrderBookPanel({ sku }: { sku: string }) {
       }
     >
       {query.isLoading ? (
-        <SkeletonRows rows={8} />
+        <SkeletonRows rows={8} label="Loading…" />
       ) : query.isError ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} compact />
       ) : !book ? null : (

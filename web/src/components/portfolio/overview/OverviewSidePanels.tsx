@@ -40,7 +40,7 @@ export function OverviewSidePanels({ items }: { items: InventoryItem[] }) {
             }
           >
             {creditQuery.isLoading && !credit ? (
-              <SkeletonRows rows={4} />
+              <SkeletonRows rows={4} label="Loading…" />
             ) : credit ? (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-2 text-[11px]">

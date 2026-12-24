@@ -72,7 +72,7 @@ export function PortfolioJournalTab() {
           icon={<Tags className="size-4" aria-hidden />}
         >
           {journalQuery.isLoading && !journalQuery.data ? (
-            <SkeletonRows rows={4} />
+            <SkeletonRows rows={4} label="Loading…" />
           ) : notes.length === 0 ? (
             <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
               No journal annotations yet. Open the journal, choose a trade and add strategy tags or a

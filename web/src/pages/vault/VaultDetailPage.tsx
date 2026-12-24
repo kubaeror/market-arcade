@@ -102,7 +102,7 @@ export function VaultDetailPage() {
             <Skeleton className="h-[240px] w-full" />
           </Panel>
           <Panel title="Loading intake">
-            <SkeletonRows rows={6} />
+            <SkeletonRows rows={6} label="Loading…" />
           </Panel>
         </div>
       </PageShell>

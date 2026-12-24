@@ -115,7 +115,7 @@ export function TapeTab() {
             </span>
             <div>
               <h2 className="font-display text-sm font-semibold text-text">Global Tape</h2>
-              <p className="text-[11px] text-text3">
+              <p className="text-micro text-text3">
                 Every public fill across Market, VAULT, Exchange, Wanted, OTC, Lots and Liquidation.
                 Quiet Desk deals never appear here.
               </p>
@@ -139,7 +139,7 @@ export function TapeTab() {
 
         <div className="grid gap-2.5 border-b border-line px-4 py-3 md:grid-cols-2 xl:grid-cols-[minmax(220px,1.4fr)_repeat(4,minmax(120px,0.8fr))_auto]">
           <div className="relative">
-            <label className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
+            <label className="mb-1 block text-micro tracking-wide text-text3 uppercase">
               SKU / item search
             </label>
             {selectedSku ? (
@@ -184,9 +184,9 @@ export function TapeTab() {
                   }}
                 />
                 {debouncedSearch.length >= 2 && suggestionsQuery.data && (
-                  <ul className="absolute top-full right-0 left-0 z-30 mt-1 max-h-60 overflow-y-auto rounded-card border border-line-strong bg-[#221f2c] p-1 shadow-pop">
+                  <ul className="absolute top-full right-0 left-0 z-30 mt-1 max-h-60 overflow-y-auto rounded-card border border-line-strong bg-menu p-1 shadow-pop">
                     {suggestionsQuery.data.items.length === 0 ? (
-                      <li className="px-2 py-2 text-[11px] text-text3">No matching SKUs</li>
+                      <li className="px-2 py-2 text-micro text-text3">No matching SKUs</li>
                     ) : (
                       suggestionsQuery.data.items.map((item) => (
                         <li key={item.sku}>
@@ -196,7 +196,7 @@ export function TapeTab() {
                               setSelectedSku(item.sku)
                               setSearchText('')
                             }}
-                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] text-text2 hover:bg-white/5 hover:text-text"
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-micro text-text2 hover:bg-white/5 hover:text-text"
                           >
                             <span className="truncate">
                               {itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })}
@@ -215,7 +215,7 @@ export function TapeTab() {
           </div>
 
           <label className="block">
-            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Venue</span>
+            <span className="mb-1 block text-micro tracking-wide text-text3 uppercase">Venue</span>
             <Select
               value={venue}
               onChange={setVenue}
@@ -231,7 +231,7 @@ export function TapeTab() {
           </label>
 
           <label className="block">
-            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
+            <span className="mb-1 block text-micro tracking-wide text-text3 uppercase">
               Actor ID (advanced)
             </span>
             <input
@@ -245,7 +245,7 @@ export function TapeTab() {
           </label>
 
           <label className="block">
-            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Time range</span>
+            <span className="mb-1 block text-micro tracking-wide text-text3 uppercase">Time range</span>
             <Select
               value={range}
               onChange={(value) => setRange(value as TapeTimeRange)}
@@ -282,7 +282,7 @@ export function TapeTab() {
 
         {tapeQuery.isLoading && !tapeQuery.data ? (
           <div className="p-4">
-            <SkeletonRows rows={8} />
+            <SkeletonRows rows={8} label="Loading…" />
           </div>
         ) : tapeQuery.isError && !tapeQuery.data ? (
           <div className="p-4">
@@ -335,7 +335,7 @@ export function TapeTab() {
                           'bg-lavender/[0.055] hover:bg-lavender/[0.08]',
                       )}
                     >
-                      <TD className="num whitespace-nowrap text-[11px] text-text3">
+                      <TD className="num whitespace-nowrap text-micro text-text3">
                         {formatWorldTime(entry.world_time_ms)}
                       </TD>
                       <TD>
@@ -382,7 +382,7 @@ export function TapeTab() {
                         {formatUsd(entry.gross_cents)}
                       </TD>
                       <TD className="max-w-[220px]">
-                        <span className="flex items-center gap-1.5 text-[11px]">
+                        <span className="flex items-center gap-1.5 text-micro">
                           <span
                             className={cn(
                               'truncate',
@@ -407,7 +407,7 @@ export function TapeTab() {
                       <TD className="text-right">
                         <Link
                           to={`/replay?sku=${encodeURIComponent(entry.sku)}&at=${entry.world_time_ms}`}
-                          className="inline-flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-[10px] font-semibold text-lavender-dim transition-colors hover:border-lavender-dim/40 hover:bg-lavender-dim/10"
+                          className="inline-flex items-center gap-1 rounded-lg border border-line px-2 py-1 text-micro font-semibold text-lavender-dim transition-colors hover:border-lavender-dim/40 hover:bg-lavender-dim/10"
                           title="Replay this print on the tape timeline"
                           aria-label={`Replay ${displayName} print from ${formatWorldTime(entry.world_time_ms)}`}
                         >
@@ -420,7 +420,7 @@ export function TapeTab() {
               </TBody>
             </Table>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
-              <p className="text-[11px] text-text3">
+              <p className="text-micro text-text3">
                 Showing {entries.length} of {total} matching prints · live-refreshes when the world
                 revision changes.
               </p>

@@ -14,7 +14,9 @@ import { OfficeScene } from '../../components/office/OfficeScene'
 import { Avatar } from '../../components/ui/Avatar'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
-import { buttonClasses } from '../../components/ui/buttonClasses'
+import { PageHeader } from '../../components/layout/PageHeader'
+import { PageShell } from '../../components/layout/PageShell'
+import { ButtonLink } from '../../components/ui/ButtonLink'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { ErrorState } from '../../components/ui/States'
 import { useToast } from '../../components/ui/ToastContext'
@@ -60,21 +62,21 @@ export function OfficePublicPage() {
 
   if (publicQuery.isLoading && !view) {
     return (
-      <div className="mx-auto max-w-[1200px] space-y-4 px-4 py-5 lg:px-6">
-        <div className="panel-surface h-32 animate-pulse" />
+      <PageShell width="public">
+        <div className="panel-surface h-32 animate-pulse" aria-hidden />
         <Skeleton className="aspect-[16/9] w-full rounded-panel" />
-      </div>
+      </PageShell>
     )
   }
   if (publicQuery.isError || !view || !layout) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10 lg:px-6">
+      <PageShell width="public">
         <ErrorState
           error={publicQuery.error ?? new Error('Office not found')}
           title="Office not found"
           onRetry={() => void publicQuery.refetch()}
         />
-      </div>
+      </PageShell>
     )
   }
 
@@ -93,8 +95,8 @@ export function OfficePublicPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1200px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
-      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
+    <PageShell width="public">
+      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-micro text-text3">
         <Link
           to="/portfolio?tab=leaderboard"
           className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-lavender-dim"
@@ -109,45 +111,33 @@ export function OfficePublicPage() {
         <span>{view.name}</span>
       </nav>
 
-      <section className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(60% 120% at 4% 0%, rgba(128,108,245,0.13), transparent 58%), radial-gradient(50% 110% at 96% 0%, rgba(183,167,255,0.1), transparent 62%)',
-          }}
-        />
-        <div className="relative flex flex-wrap items-center justify-between gap-4 p-4 lg:p-5">
-          <div className="flex items-center gap-3.5">
+      <PageHeader
+        hero
+        icon={<Briefcase className="size-5" aria-hidden />}
+        eyebrow="Public office tour"
+        title={`${view.name}'s office`}
+        badges={
+          <>
             <Avatar
               initials={view.avatar.initials}
               color={view.avatar.color}
-              size="lg"
+              size="sm"
               label={`${view.name} avatar`}
             />
-            <div>
-              <p className="micro-label flex items-center gap-1.5 text-lavender/80">
-                <Briefcase className="size-3.5" aria-hidden /> Public office tour
-              </p>
-              <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
-                {view.name}&apos;s office
-              </h1>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <Badge tone="lavender">{view.theme_name || view.theme}</Badge>
-                <Badge tone="lavender-dim">
-                  <Users className="size-3" aria-hidden /> {view.visits} visit
-                  {view.visits === 1 ? '' : 's'}
-                </Badge>
-                <Badge tone="neutral">Public view · no balances or private inventory</Badge>
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="lavender">{view.theme_name || view.theme}</Badge>
+            <Badge tone="info">
+              <Users className="size-3" aria-hidden /> {view.visits} visit
+              {view.visits === 1 ? '' : 's'}
+            </Badge>
+            <Badge tone="neutral">Public view · no balances or private inventory</Badge>
+          </>
+        }
+        actions={
+          <>
             {isOwn ? (
-              <Link to="/office" className={buttonClasses('primary', 'sm')}>
-                <Edit3 className="size-3.5" aria-hidden /> Edit office
-              </Link>
+              <ButtonLink to="/office" variant="primary" size="sm" leftIcon={<Edit3 className="size-3.5" aria-hidden />}>
+                Edit office
+              </ButtonLink>
             ) : (
               <Button
                 variant="primary"
@@ -159,12 +149,12 @@ export function OfficePublicPage() {
                 Visit office
               </Button>
             )}
-            <Link to="/office" className={buttonClasses('ghost', 'sm')}>
+            <ButtonLink to="/office" variant="ghost" size="sm">
               My office
-            </Link>
-          </div>
-        </div>
-      </section>
+            </ButtonLink>
+          </>
+        }
+      />
 
       {publicProfile && (
         <section
@@ -188,37 +178,37 @@ export function OfficePublicPage() {
               </div>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              <Badge tone="lavender-dim">{difficultyLabel(publicProfile.difficulty)}</Badge>
+              <Badge tone="info">{difficultyLabel(publicProfile.difficulty)}</Badge>
               {publicProfile.division_name && (
                 <Badge tone="neutral">{publicProfile.division_name}</Badge>
               )}
               {publicProfile.login_streak_days > 0 && (
-                <Badge tone="mint">{publicProfile.login_streak_days}-day streak</Badge>
+                <Badge tone="profit">{publicProfile.login_streak_days}-day streak</Badge>
               )}
               <Badge tone="neutral">{publicProfile.achievements_count} achievements</Badge>
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
-              <p className="text-[10px] tracking-wide text-text3 uppercase">Net worth</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Net worth</p>
               <p className="num mt-0.5 text-sm font-semibold text-text">
                 {formatUsd(publicProfile.net_worth_cents)}
               </p>
             </div>
             <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
-              <p className="text-[10px] tracking-wide text-text3 uppercase">Realized P&amp;L</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Realized P&amp;L</p>
               <p className="num mt-0.5 text-sm font-semibold text-text">
                 {formatUsd(publicProfile.realized_profit_cents)}
               </p>
             </div>
             <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
-              <p className="text-[10px] tracking-wide text-text3 uppercase">Showcase items</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Showcase items</p>
               <p className="num mt-0.5 text-sm font-semibold text-text">
                 {publicProfile.showcase.length}
               </p>
             </div>
             <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
-              <p className="text-[10px] tracking-wide text-text3 uppercase">Office visits</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Office visits</p>
               <p className="num mt-0.5 text-sm font-semibold text-text">
                 {publicProfile.office_visits}
               </p>
@@ -227,7 +217,7 @@ export function OfficePublicPage() {
           {publicProfile.recent_prints.length > 0 && (
             <div>
               <p className="micro-label mb-1.5 text-text3">Recent public prints</p>
-              <ul className="divide-y divide-line/70 rounded-card border border-line bg-bg/30 text-[11px]">
+              <ul className="divide-y divide-line/70 rounded-card border border-line bg-bg/30 text-micro">
                 {publicProfile.recent_prints.slice(0, 5).map((print) => (
                   <li
                     key={print.tape_id}
@@ -260,7 +250,7 @@ export function OfficePublicPage() {
               displayItems={displayItems}
               resolveDisplayImage={(item) => lookup.get(item.sku)?.image}
             />
-            <p className="mt-2 px-1 text-[10px] leading-relaxed text-text3">
+            <p className="mt-2 px-1 text-micro leading-relaxed text-text3">
               Public office shows only cosmetic layout, showcased items, guestbook notes and visit
               count. Displayed inventory remains owned by {view.name} and is never locked by being
               on display.
@@ -308,6 +298,6 @@ export function OfficePublicPage() {
           canRefresh={false}
         />
       </div>
-    </div>
+    </PageShell>
   )
 }

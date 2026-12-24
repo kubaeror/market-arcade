@@ -27,9 +27,10 @@ import { PathsView } from '../../components/quests/PathsView'
 import { QuestListPanel } from '../../components/quests/QuestListPanel'
 import { QuestsHero } from '../../components/quests/QuestsHero'
 import { Button } from '../../components/ui/Button'
-import { SkeletonCard } from '../../components/ui/Skeleton'
+import { PageShell } from '../../components/layout/PageShell'
+import { SkeletonGrid } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
-import { Tabs } from '../../components/ui/Tabs'
+import { PageTabs } from '../../components/ui/Tabs'
 
 type QuestTab = 'campaign' | 'paths' | 'weekly' | 'contracts' | 'jobs' | 'contacts' | 'armory' | 'legacy'
 
@@ -109,24 +110,24 @@ export function QuestsPage() {
 
   if (questsQuery.isLoading && !data) {
     return (
-      <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-5 lg:px-6">
-        <div className="panel-surface p-5">
+      <PageShell width="wide">
+        <div className="panel-surface p-5" aria-hidden>
           <div className="h-5 w-56 animate-pulse rounded bg-white/10" />
           <div className="mt-3 h-3 w-96 animate-pulse rounded bg-white/5" />
         </div>
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <SkeletonCard key={index} />
-          ))}
-        </div>
-      </div>
+        <SkeletonGrid
+          label="Loading quests…"
+          count={6}
+          columnsClassName="grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3"
+        />
+      </PageShell>
     )
   }
   if (questsQuery.isError && !data) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10">
+      <PageShell width="wide">
         <ErrorState error={questsQuery.error} onRetry={() => void questsQuery.refetch()} />
-      </div>
+      </PageShell>
     )
   }
 
@@ -134,7 +135,7 @@ export function QuestsPage() {
     byCategory.weekly?.[0]?.period_key ?? byCategory.daily?.[0]?.period_key ?? null
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
+    <PageShell width="wide">
       <QuestsHero
         campaign={campaign}
         activePathName={activePathName}
@@ -146,7 +147,8 @@ export function QuestsPage() {
       />
 
       <div className="flex flex-col gap-2 rounded-panel border border-line bg-surface/70 px-3 pt-1 lg:flex-row lg:items-center lg:justify-between">
-        <Tabs
+        <PageTabs
+          variant="underline"
           items={TABS.map((item) => {
             const count =
               item.id === 'campaign'
@@ -170,7 +172,6 @@ export function QuestsPage() {
           })}
           value={tab}
           onChange={setTab}
-          variant="underline"
           ariaLabel="Progression sections"
           className="min-w-0 flex-1"
         />
@@ -325,7 +326,7 @@ export function QuestsPage() {
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-text3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-micro text-text3">
         <span className="inline-flex items-center gap-1">
           <ListChecks className="size-3" aria-hidden /> Quest kinds: {TABS.map((item) => questCategoryLabel(item.id === 'contracts' ? 'daily' : item.id === 'jobs' ? 'job' : item.id)).filter((value, index, list) => list.indexOf(value) === index).join(' · ')}
         </span>
@@ -344,6 +345,6 @@ export function QuestsPage() {
       </div>
 
       <JournalModal open={journalOpen} onClose={() => setJournalOpen(false)} />
-    </div>
+    </PageShell>
   )
 }

@@ -35,7 +35,7 @@ export function ReplaySidePanels({
                       tone="lavender"
                     >
                       {headlinesLoading ? (
-                        <SkeletonRows rows={4} />
+                        <SkeletonRows rows={4} label="Loading…" />
                       ) : snapshotHeadlines.length === 0 ? (
                         <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
                           No newsroom stories recorded at or before the cursor for this scope.
@@ -74,7 +74,7 @@ export function ReplaySidePanels({
                       icon={<ClipboardList className="size-4" aria-hidden />}
                     >
                       {ordersLoading ? (
-                        <SkeletonRows rows={4} />
+                        <SkeletonRows rows={4} label="Loading…" />
                       ) : snapshotOrders.length === 0 ? (
                         <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
                           No own orders created at or before the cursor{activeSku ? ` for ${skuDisplayName(activeSku)}` : ''}.

@@ -53,7 +53,7 @@ export function RivalProfileModal({
       }
     >
       {profileQuery.isLoading && !profile ? (
-        <SkeletonRows rows={8} />
+        <SkeletonRows rows={8} label="Loading…" />
       ) : profileQuery.isError || !profile ? (
         <ErrorState
           error={profileQuery.error ?? new Error('Rival profile unavailable')}

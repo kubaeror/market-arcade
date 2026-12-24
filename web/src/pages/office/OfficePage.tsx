@@ -47,6 +47,7 @@ import {
   layoutCounts,
   officeErrorInfo,
 } from '../../components/office/officePageHelpers'
+import { PageShell } from '../../components/layout/PageShell'
 import { Skeleton, SkeletonRows } from '../../components/ui/Skeleton'
 import { ErrorState } from '../../components/ui/States'
 import { useToast } from '../../components/ui/ToastContext'
@@ -260,36 +261,36 @@ export function OfficePage() {
 
   if (officeQuery.isLoading && !office) {
     return (
-      <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-5 lg:px-6">
-        <div className="panel-surface h-36 animate-pulse" />
+      <PageShell width="reading">
+        <div className="panel-surface h-36 animate-pulse" aria-hidden />
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_420px]">
           <Skeleton className="aspect-[16/9] w-full rounded-panel" />
           <div className="panel-surface p-4">
-            <SkeletonRows rows={8} />
+            <SkeletonRows rows={8} label="Loading office…" />
           </div>
         </div>
-      </div>
+      </PageShell>
     )
   }
   if (officeQuery.isError && !office) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10 lg:px-6">
+      <PageShell width="reading">
         <ErrorState
           error={officeQuery.error}
           title="Office unavailable"
           onRetry={() => void officeQuery.refetch()}
         />
-      </div>
+      </PageShell>
     )
   }
   if (!office || !catalog || !effectiveDraft) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10 lg:px-6">
+      <PageShell width="reading">
         <ErrorState
           error={new Error('Office data unavailable')}
           onRetry={() => void officeQuery.refetch()}
         />
-      </div>
+      </PageShell>
     )
   }
 
@@ -302,7 +303,7 @@ export function OfficePage() {
   const slotLabel = describeSlot(selectedSlot, catalog, effectiveDraft)
 
   return (
-    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
+    <PageShell width="reading">
       <OfficeHero
         profileId={office.profile_id}
         profileName={me?.name}
@@ -344,7 +345,7 @@ export function OfficePage() {
               selectedSlot={selectedSlot}
               onSelectSlot={handleSelectSlot}
             />
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[10px] text-text3">
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-micro text-text3">
               <span>
                 Click any slot (wall frame, floor piece, furniture, trophy or showcase case) to
                 select it, then pick an item in the editor. Keyboard: Tab to slots, Enter/Space to
@@ -361,7 +362,7 @@ export function OfficePage() {
             displayItems={displayItems}
           />
 
-          <div className="flex flex-wrap items-center gap-2 rounded-card border border-line/70 bg-surface/60 px-3.5 py-2.5 text-[11px] text-text3">
+          <div className="flex flex-wrap items-center gap-2 rounded-card border border-line/70 bg-surface/60 px-3.5 py-2.5 text-micro text-text3">
             <Sparkles className="size-3.5 text-lavender" aria-hidden />
             {displayItems.length === 0
               ? 'Your showcase is empty — place a trophy or an inventory item in the Trophies & Showcase tab to bring the office to life.'
@@ -370,7 +371,7 @@ export function OfficePage() {
         </div>
 
         <div className="min-w-0 space-y-4">
-          <div className="xl:sticky xl:top-24 xl:space-y-4">
+          <div className="xl:sticky xl:top-[var(--shell-sticky-top)] xl:space-y-4">
             <OfficeSidebar
               catalog={catalog}
               layout={effectiveDraft}
@@ -412,6 +413,6 @@ export function OfficePage() {
         displayItems={displayItems}
         resolveDisplayImage={resolveDisplayImage}
       />
-    </div>
+    </PageShell>
   )
 }

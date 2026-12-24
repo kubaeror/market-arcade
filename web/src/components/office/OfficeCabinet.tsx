@@ -49,7 +49,7 @@ export function OfficeCabinet({
   )
 
   return (
-    <div className="absolute inset-y-2 right-2 z-20 flex w-[30%] flex-col gap-1.5 overflow-y-auto rounded-card border border-line-strong bg-[#16141d]/88 p-1.5 backdrop-blur-md sm:w-[25%]">
+    <div className="absolute inset-y-2 right-2 z-20 flex w-[30%] flex-col gap-1.5 overflow-y-auto rounded-card border border-line-strong bg-hero-to/90 p-1.5 backdrop-blur-md sm:w-[25%]">
       <CabinetSection title="Trophies" count={trophySlots.length}>
         {trophySlots.map((itemId, index) => {
           const item = itemId ? decorById.get(itemId) : undefined
@@ -65,7 +65,7 @@ export function OfficeCabinet({
                 editable,
                 selected,
                 cn(
-                  'flex aspect-square items-center justify-center overflow-hidden rounded-md border',
+                  'flex aspect-square items-center justify-center overflow-hidden rounded-chip border',
                   item
                     ? 'border-white/20 bg-white/[0.04]'
                     : 'border-dashed border-white/15 bg-white/[0.02]',
@@ -107,7 +107,7 @@ export function OfficeCabinet({
                 editable,
                 selected,
                 cn(
-                  'relative flex aspect-square items-center justify-center overflow-hidden rounded-md border',
+                  'relative flex aspect-square items-center justify-center overflow-hidden rounded-chip border',
                   resolved
                     ? 'border-lavender-dim/25 bg-gradient-to-b from-white/[0.07] to-black/30'
                     : 'border-dashed border-white/15 bg-white/[0.02]',
@@ -131,7 +131,7 @@ export function OfficeCabinet({
                 editable && <Plus className="size-3 text-white/25" aria-hidden />
               )}
               {resolved && resolved.stickers > 0 && (
-                <span className="num absolute top-0.5 right-0.5 rounded bg-lavender-dim/80 px-0.5 text-micro font-bold text-[#100f14]">
+                <span className="num absolute top-0.5 right-0.5 rounded bg-lavender-dim/80 px-0.5 text-micro font-bold text-on-accent">
                   +{resolved.stickers}
                 </span>
               )}

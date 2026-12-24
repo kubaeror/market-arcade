@@ -53,7 +53,7 @@ export function VaultInstanceList({
             <div
               className="relative flex h-20 w-full shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line lg:w-28"
               style={{
-                background: `radial-gradient(100% 100% at 50% 0%, ${detail.rarity_color}26, #16141d 72%)`,
+                background: `radial-gradient(100% 100% at 50% 0%, ${detail.rarity_color}26, var(--color-hero-to) 72%)`,
               }}
             >
               <ItemImage
@@ -78,10 +78,10 @@ export function VaultInstanceList({
                   </Badge>
                 )}
                 {instance.pattern_seed != null && (
-                  <span className="num text-[10px] text-text3">seed {instance.pattern_seed}</span>
+                  <span className="num text-micro text-text3">seed {instance.pattern_seed}</span>
                 )}
                 {instance.provenance.eligible && (
-                  <Badge tone="lavender-dim">
+                  <Badge tone="info">
                     <ShieldCheck className="size-2.5" aria-hidden /> Pedigree
                   </Badge>
                 )}
@@ -97,7 +97,7 @@ export function VaultInstanceList({
                   </Badge>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-text3">
                 <span className="num">
                   Float <span className="text-text2">{formatFloatMicro(instance.float_micro)}</span>
                 </span>
@@ -133,10 +133,10 @@ export function VaultInstanceList({
             <div className="flex shrink-0 flex-col items-end gap-1.5">
               <div className="text-right">
                 <p className="num text-base font-bold text-text">{formatUsd(instance.sale_cents)}</p>
-                <p className="num text-[10px] text-text3">
+                <p className="num text-micro text-text3">
                   Steam ref {formatUsd(detail.reference_price_cents)}
                 </p>
-                <p className="num text-[10px] text-text3">
+                <p className="num text-micro text-text3">
                   Buyback{' '}
                   {instance.buyback_cents != null ? (
                     <span className="text-lavender">{formatUsd(instance.buyback_cents)}</span>
@@ -175,7 +175,7 @@ export function VaultInstanceList({
         )
       })}
       {promoExhausted && (
-        <p className="text-[11px] text-warn">
+        <p className="text-micro text-warn">
           The active promo allocation is exhausted. Instances return to standard shelf pricing on the
           next price refresh. <Link to="/vault?only_sale=1" className="underline">See other promos</Link>
         </p>

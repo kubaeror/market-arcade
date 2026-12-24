@@ -36,7 +36,8 @@ import { Countdown } from '../../components/ui/Countdown'
 import { LineChart } from '../../components/ui/LineChart'
 import { Skeleton, SkeletonRows } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
-import { buttonClasses } from '../../components/ui/buttonClasses'
+import { PageShell } from '../../components/layout/PageShell'
+import { ButtonLink } from '../../components/ui/ButtonLink'
 
 export function PredictionDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -48,7 +49,7 @@ export function PredictionDetailPage() {
 
   if (detailQuery.isLoading && !detailQuery.data) {
     return (
-      <div className="mx-auto max-w-[1320px] space-y-4 px-4 py-5 lg:px-6">
+      <PageShell width="reading">
         <Skeleton className="h-4 w-48" />
         <div className="panel-surface space-y-3 p-5">
           <Skeleton className="h-5 w-32" />
@@ -61,14 +62,14 @@ export function PredictionDetailPage() {
               <Skeleton className="h-[220px] w-full" />
             </Panel>
             <Panel title="Rules & resolver">
-              <SkeletonRows rows={4} />
+              <SkeletonRows rows={4} label="Loading rules…" />
             </Panel>
           </div>
           <Panel title="Trade ticket">
-            <SkeletonRows rows={8} />
+            <SkeletonRows rows={8} label="Loading trade ticket…" />
           </Panel>
         </div>
-      </div>
+      </PageShell>
     )
   }
 
@@ -76,15 +77,15 @@ export function PredictionDetailPage() {
     const notFound =
       isApiError(detailQuery.error) && detailQuery.error.code === 'prediction_market_not_found'
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10 lg:px-6">
+      <PageShell width="reading">
         {notFound ? (
           <EmptyState
             title="Prediction market not found"
             description="That market id does not exist in this world. It may have been mistyped or belong to an older world snapshot."
             action={
-              <Link to="/predictions" className={buttonClasses('market', 'sm')}>
+              <ButtonLink to="/predictions" variant="market" size="sm">
                 Back to Predictions
-              </Link>
+              </ButtonLink>
             }
           />
         ) : (
@@ -94,7 +95,7 @@ export function PredictionDetailPage() {
             onRetry={() => void detailQuery.refetch()}
           />
         )}
-      </div>
+      </PageShell>
     )
   }
 
@@ -111,8 +112,8 @@ export function PredictionDetailPage() {
   const myPositionValue = detail.my_position_value_cents ?? 0
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
-      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
+    <PageShell width="reading">
+      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-micro text-text3">
         <Link
           to="/predictions"
           className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-lavender-dim"
@@ -125,15 +126,7 @@ export function PredictionDetailPage() {
         <span className="num truncate text-text3">{detail.market_id}</span>
       </nav>
 
-      <section className="panel-surface relative overflow-hidden">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(55% 110% at 4% 0%, rgba(183,167,255,0.12), transparent 58%), radial-gradient(45% 100% at 96% 0%, rgba(38,255,133,0.08), transparent 60%)',
-          }}
-        />
+      <section className="hero-surface panel-surface relative overflow-hidden">
         <div className="relative grid gap-5 p-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:p-5">
           <div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -141,7 +134,7 @@ export function PredictionDetailPage() {
               <Badge tone={predictionStatusTone(detail.status)} dot>
                 {predictionStatusLabel(detail.status)}
               </Badge>
-              <span className="num rounded-full border border-line bg-bg/50 px-2 py-0.5 text-[10px] text-text3">
+              <span className="num rounded-full border border-line bg-bg/50 px-2 py-0.5 text-micro text-text3">
                 resolve kind: {resolveKindLabel(market.resolve_kind)}
               </span>
             </div>
@@ -151,7 +144,7 @@ export function PredictionDetailPage() {
             {market.description && (
               <p className="mt-2 max-w-3xl text-xs leading-relaxed text-text2">{market.description}</p>
             )}
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-text3">
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-micro text-text3">
               <span className="inline-flex items-center gap-1.5">
                 <Clock3 className="size-3.5" aria-hidden />
                 Closes {formatWorldTime(detail.close_at_ms)}
@@ -168,7 +161,7 @@ export function PredictionDetailPage() {
               </span>
             </div>
             {(myPositionValue > 0 || (myPosition && (myPosition.yes_micro > 0 || myPosition.no_micro > 0))) && (
-              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-card border border-line bg-bg/45 px-3 py-2 text-[11px]">
+              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-card border border-line bg-bg/45 px-3 py-2 text-micro">
                 <span className="text-text3">Your position:</span>
                 {myPosition && myPosition.yes_micro > 0 && (
                   <Badge tone="profit" mono>
@@ -208,7 +201,7 @@ export function PredictionDetailPage() {
             {market.resolution_detail ||
               'This market resolved deterministically from world state. Winning shares paid 100¢; losing shares 0¢.'}
           </p>
-          <p className="num mt-1 text-[11px] text-text3">
+          <p className="num mt-1 text-micro text-text3">
             Resolved {formatWorldTime(market.resolved_at_ms ?? detail.resolve_at_ms)} · total payout{' '}
             {formatUsd(market.total_payout_cents)} · YES price at resolution{' '}
             {formatPredictionPercent(market.last_price_cents)}
@@ -248,7 +241,7 @@ export function PredictionDetailPage() {
                 <InfoRow label="Trading fee" value={formatRateBps(market.fee_bps)} />
                 <InfoRow label="Last YES price" value={formatPredictionCents(market.last_price_cents)} />
               </dl>
-              <p className="mt-3 text-[11px] leading-relaxed text-text3">
+              <p className="mt-3 text-micro leading-relaxed text-text3">
                 Prices are bounded between 1¢ and 99¢. The CPMM pool sets YES and NO prices; NO
                 price is the complement of YES. Payouts are capped by the market payout limit and
                 house bankroll.
@@ -265,7 +258,7 @@ export function PredictionDetailPage() {
                     resolver outcome is recorded permanently when the resolution tick runs.
                   </p>
                 )}
-                <div className="rounded-card border border-line bg-bg/45 px-3 py-2 text-[11px] text-text3">
+                <div className="rounded-card border border-line bg-bg/45 px-3 py-2 text-micro text-text3">
                   <p className="font-medium text-text2">Resolver explanation</p>
                   <p className="mt-1">
                     Resolver kind: <span className="text-text">{resolveKindLabel(market.resolve_kind)}</span>.
@@ -297,7 +290,7 @@ export function PredictionDetailPage() {
                       ))}
                   </div>
                 )}
-                <div className="flex items-center gap-1.5 text-[11px] text-text3">
+                <div className="flex items-center gap-1.5 text-micro text-text3">
                   <Scale className="size-3.5" aria-hidden /> No shorting, no leverage — long YES/NO shares only.
                 </div>
               </div>
@@ -325,13 +318,13 @@ export function PredictionDetailPage() {
             vaultBalanceCents={vaultBalance}
             worldNow={worldNow}
           />
-          <p className="mt-2 px-1 text-[10px] leading-relaxed text-text3">
+          <p className="mt-2 px-1 text-micro leading-relaxed text-text3">
             Trades are final once confirmed and settle in Vault Balance. Positions and open orders
             on this market are not shown on the public skin Global Tape.
           </p>
         </div>
       </div>
-    </div>
+    </PageShell>
   )
 }
 

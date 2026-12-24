@@ -22,6 +22,8 @@ import { ReplaySidePanels } from '../../components/replay/ReplaySidePanels'
 import { ReplayTimelineControls } from '../../components/replay/ReplayTimelineControls'
 import { Badge } from '../../components/ui/Badge'
 import { buttonClasses } from '../../components/ui/buttonClasses'
+import { PageHeader } from '../../components/layout/PageHeader'
+import { PageShell } from '../../components/layout/PageShell'
 import { EmptyState } from '../../components/ui/States'
 
 const PLAYBACK_STEP_MS = 900_000 // 250ms interval → 1h of world time per real second at 1x
@@ -195,44 +197,34 @@ export function ReplayPage() {
   )
 
   return (
-    <div className="mx-auto max-w-[1520px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
-      <section className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(60% 120% at 4% 0%, rgba(183,167,255,0.14), transparent 58%), radial-gradient(50% 110% at 96% 0%, rgba(128,108,245,0.11), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
-          }}
-        />
-        <div className="relative flex flex-wrap items-start justify-between gap-4 p-4 lg:p-5">
-          <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-lavender-dim/35 bg-lavender-dim/10 text-lavender-dim shadow-[0_0_28px_-10px_rgba(183,167,255,0.8)]">
-              <Radio className="size-5" aria-hidden />
-            </span>
-            <div>
-              <p className="micro-label text-lavender-dim/80">Tape Replay</p>
-              <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
-                Scrub the tape. Relive the print.
-              </h1>
-              <p className="mt-1 max-w-3xl text-xs leading-relaxed text-text2">{REPLAY_SCOPE_NOTE}</p>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <Badge tone="lavender-dim">Read-only</Badge>
-                <Badge tone="lavender">Big prints · auctions · leaks · macro · own trades</Badge>
-                <Badge tone="neutral">Order-book depth snapshots unavailable in v1</Badge>
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+    <PageShell width="wide">
+      <PageHeader
+        hero
+        icon={<Radio className="size-5" aria-hidden />}
+        eyebrow="Tape Replay"
+        title="Scrub the tape. Relive the print."
+        subtitle={REPLAY_SCOPE_NOTE}
+        badges={
+          <>
+            <Badge tone="info">Read-only</Badge>
+            <Badge tone="lavender">Big prints · auctions · leaks · macro · own trades</Badge>
+            <Badge tone="neutral">Order-book depth snapshots unavailable in v1</Badge>
+          </>
+        }
+        actions={
+          <>
             <Link to="/news?tab=tape" className={buttonClasses('secondary', 'sm')}>
               <ArrowLeft className="size-3.5" aria-hidden /> Global Tape
             </Link>
-            <Link to={`/news?tab=tape&sku=${encodeURIComponent(querySku)}`} className={buttonClasses('ghost', 'sm')}>
+            <Link
+              to={`/news?tab=tape&sku=${encodeURIComponent(querySku)}`}
+              className={buttonClasses('ghost', 'sm')}
+            >
               Tape tab <ArrowRight className="size-3.5" aria-hidden />
             </Link>
-          </div>
-        </div>
-      </section>
+          </>
+        }
+      />
 
       <div className="grid gap-4 xl:grid-cols-[330px_minmax(0,1fr)] xl:items-start">
         <ReplayEventList
@@ -308,6 +300,6 @@ export function ReplayPage() {
           )}
         </div>
       </div>
-    </div>
+    </PageShell>
   )
 }

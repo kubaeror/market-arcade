@@ -53,7 +53,7 @@ export function GazetteCover({
         </div>
       </div>
 
-      <section className="relative overflow-hidden rounded-panel border border-line bg-[#16141d] shadow-card">
+      <section className="relative overflow-hidden rounded-panel border border-line bg-hero-to shadow-card">
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0 opacity-80"
@@ -67,7 +67,7 @@ export function GazetteCover({
             <p className="border-b border-white/15 pb-2 font-display text-xs tracking-[0.4em] text-text3 uppercase">
               {issue.title || 'The Vault Gazette'}
             </p>
-            <p className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-text3">
+            <p className="mt-3 flex flex-wrap items-center gap-2 text-micro text-text3">
               <span>Issue #{issue.issue_number}</span>
               <span>·</span>
               <span className="num">
@@ -89,7 +89,7 @@ export function GazetteCover({
                   <Link
                     key={sku}
                     to={`/market/${encodeURIComponent(sku)}`}
-                    className="inline-flex items-center gap-1 rounded-full border border-lavender/25 bg-lavender/[0.06] px-2 py-0.5 text-[10px] text-lavender hover:border-lavender/50"
+                    className="inline-flex items-center gap-1 rounded-full border border-lavender/25 bg-lavender/[0.06] px-2 py-0.5 text-micro text-lavender hover:border-lavender/50"
                     title={`${itemDisplayName({ name: lookup.get(sku)?.name, sku })} · ${sku}`}
                   >
                     {itemDisplayName({ name: lookup.get(sku)?.name, sku })}
@@ -115,7 +115,7 @@ export function GazetteCover({
                   >
                     {itemDisplayName({ name: cover.name, sku: cover.sku })}
                   </Link>
-                  <p className="num mt-1 text-[11px] text-text2">
+                  <p className="num mt-1 text-micro text-text2">
                     {formatUsd(cover.reference_price_cents)} ref
                   </p>
                 </div>
@@ -125,7 +125,7 @@ export function GazetteCover({
               <IndexStat label="V730 Index" value={index ? formatIndexMicros(index.index_value_micros) : '—'} />
               <div className="rounded-card border border-line bg-bg/45 px-2.5 py-2">
                 <p className="text-micro tracking-wide text-text3 uppercase">Change</p>
-                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-micro">
                   <span className="text-text3">24h</span>
                   <ChangeBadge bps={index?.change_24h_bps} compact />
                   <span className="text-text3">7D</span>

@@ -32,12 +32,12 @@ export function LandingSearch({ onSearch }: { onSearch: (query: string) => void 
         </div>
         <button
           type="submit"
-          className="inline-flex h-11 shrink-0 items-center justify-center rounded-card bg-gradient-to-b from-[#7560ec] to-[#6f58e6] px-7 text-sm font-semibold text-white transition-colors hover:from-[#7059e8] hover:to-[#6952df]"
+          className="inline-flex h-11 shrink-0 items-center justify-center rounded-card gradient-primary px-7 text-sm font-semibold text-on-primary transition-all hover:brightness-110"
         >
           Find skins
         </button>
       </form>
-      <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
+      <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 text-micro">
         {[
           { label: 'Knives', query: 'knife' },
           { label: 'Stickers', query: 'Sticker' },

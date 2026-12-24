@@ -293,7 +293,7 @@ export function CodesTab({
         </header>
         {codesQuery.isLoading && !codesQuery.data ? (
           <div className="p-4">
-            <SkeletonRows rows={6} />
+            <SkeletonRows rows={6} label="Loading…" />
           </div>
         ) : codesQuery.isError && !codesQuery.data ? (
           <div className="p-4">

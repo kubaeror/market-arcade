@@ -16,9 +16,11 @@ import {
   useOperatorWorld,
 } from '../../hooks/operatorQueries'
 import { clearOperatorKey, getOperatorKey, setOperatorKey } from '../../lib/operatorKey'
+import { PageHeader } from '../../components/layout/PageHeader'
+import { PageShell } from '../../components/layout/PageShell'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
-import { Tabs } from '../../components/ui/Tabs'
+import { PageTabs } from '../../components/ui/Tabs'
 import { useToast } from '../../components/ui/ToastContext'
 import { CodesTab } from '../../components/operator/CodesTab'
 import { ProfilesTab } from '../../components/operator/ProfilesTab'
@@ -103,7 +105,7 @@ export function OperatorPage() {
       <p className="flex items-start gap-2 text-xs leading-relaxed text-warn">
         <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
         Enter the operator key to unlock the Control Room. The key is sent only in the{' '}
-        <code className="num text-[10px]">Authorization: Bearer</code> header and kept in
+        <code className="num text-micro">Authorization: Bearer</code> header and kept in
         memory for this tab by default. It is never shown in URLs or localStorage, and is
         only saved to sessionStorage if you explicitly check “Remember in this tab”.
       </p>
@@ -153,46 +155,27 @@ export function OperatorPage() {
   )
 
   return (
-    <div className="mx-auto max-w-[1400px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
-      <section className="relative overflow-hidden rounded-panel border border-lavender/25 bg-surface shadow-card">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(60% 120% at 4% 0%, rgba(128,108,245,0.14), transparent 58%), radial-gradient(50% 110% at 96% 0%, rgba(240,95,117,0.08), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
-          }}
-        />
-        <div className="relative flex flex-wrap items-start justify-between gap-4 p-4 lg:p-5">
-          <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-lavender/35 bg-lavender/10 text-lavender shadow-[0_0_28px_-10px_rgba(128,108,245,0.8)]">
-              <TerminalSquare className="size-5" aria-hidden />
-            </span>
-            <div>
-              <p className="micro-label text-lavender/80">Operator only · Control Room</p>
-              <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
-                World control, voucher codes &amp; profiles.
-              </h1>
-              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-text2">
-                Protected by the operator Bearer key kept in memory for this tab (optionally
-                remembered in sessionStorage when explicitly chosen). Generate and revoke voucher
-                codes, retire profiles, inspect the single world snapshot and perform a
-                typed-confirmation world reset. All operator actions are broadcast as world
-                revisions.
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                {hasKey ? (
-                  <Badge tone="profit" dot>
-                    Operator key active (tab session)
-                  </Badge>
-                ) : (
-                  <Badge tone="warn">Locked — enter operator key</Badge>
-                )}
-                <Badge tone="neutral">Key never appears in URLs or localStorage</Badge>
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+    <PageShell width="reading">
+      <PageHeader
+        hero
+        icon={<TerminalSquare className="size-5" aria-hidden />}
+        eyebrow="Operator only · Control Room"
+        title="World control, voucher codes & profiles."
+        subtitle="Protected by the operator Bearer key kept in memory for this tab (optionally remembered in sessionStorage when explicitly chosen). Generate and revoke voucher codes, retire profiles, inspect the single world snapshot and perform a typed-confirmation world reset. All operator actions are broadcast as world revisions."
+        badges={
+          <>
+            {hasKey ? (
+              <Badge tone="profit" dot>
+                Operator key active (tab session)
+              </Badge>
+            ) : (
+              <Badge tone="warn">Locked — enter operator key</Badge>
+            )}
+            <Badge tone="neutral">Key never appears in URLs or localStorage</Badge>
+          </>
+        }
+        actions={
+          <>
             {hasKey && !editingKey && (
               <Button
                 variant="secondary"
@@ -231,9 +214,9 @@ export function OperatorPage() {
                 Refresh all
               </Button>
             )}
-          </div>
-        </div>
-      </section>
+          </>
+        }
+      />
 
       {(!hasKey || editingKey) && (
         <section className="panel-surface p-4">
@@ -255,7 +238,7 @@ export function OperatorPage() {
               <p className="font-display font-semibold text-loss">Operator key rejected</p>
               <p className="mt-0.5 leading-relaxed text-text2">
                 {errorMessage(authError)} — the server requires a valid{' '}
-                <code className="num text-[10px]">Bearer OPERATOR_KEY</code>. Clear the stored key
+                <code className="num text-micro">Bearer OPERATOR_KEY</code>. Clear the stored key
                 and enter the correct one for this tab.
               </p>
             </div>
@@ -275,8 +258,9 @@ export function OperatorPage() {
 
       {hasKey && !authError && (
         <>
-          <Tabs
+          <PageTabs
             ariaLabel="Control Room sections"
+            variant="underline"
             value={tab}
             onChange={setTab}
             items={TABS.map((entry) => ({
@@ -302,6 +286,6 @@ export function OperatorPage() {
           )}
         </>
       )}
-    </div>
+    </PageShell>
   )
 }

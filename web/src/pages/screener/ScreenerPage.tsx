@@ -24,6 +24,7 @@ import {
 import { useBasket } from '../../context/basket'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
+import { PageShell } from '../../components/layout/PageShell'
 import { useMe } from '../../hooks/queries'
 import { useScreenerData } from '../../hooks/screenerQueries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
@@ -476,9 +477,9 @@ export function ScreenerPage() {
 
   if (me.isLoading && !me.data) {
     return (
-      <div className="mx-auto max-w-[1520px] px-4 py-5 lg:px-6">
-        <div className="panel-surface h-32 animate-pulse" />
-      </div>
+      <PageShell width="wide">
+        <div className="panel-surface h-32 animate-pulse" aria-hidden />
+      </PageShell>
     )
   }
 
@@ -487,7 +488,7 @@ export function ScreenerPage() {
   const fetchedAt = settledData?.world_time_ms ?? 0
 
   return (
-    <div className="mx-auto max-w-[1520px] space-y-4 overflow-x-clip px-4 py-4 lg:px-6 lg:py-5">
+    <PageShell width="wide" className="overflow-x-clip">
       <ScreenerHero
         marketCount={marketCount}
         consensusCount={consensusCount}
@@ -568,6 +569,6 @@ export function ScreenerPage() {
           basketCount={basket.count}
         />
       </div>
-    </div>
+    </PageShell>
   )
 }

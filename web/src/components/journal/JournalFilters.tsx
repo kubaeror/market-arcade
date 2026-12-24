@@ -4,7 +4,9 @@ import type { JournalRange } from '../../lib/journal'
 import { humanizeKey } from '../../lib/format'
 import { VENUE_LABEL } from '../../lib/news'
 import { Button } from '../ui/Button'
+import { SectionHeading } from '../ui/SectionHeading'
 import { SearchInput } from '../ui/SearchInput'
+import { FilterField } from '../ui/Filters'
 import { Select } from '../ui/Select'
 
 export function JournalFilters({
@@ -41,17 +43,12 @@ export function JournalFilters({
   return (
         <section className="panel-surface overflow-hidden">
           <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-            <div className="flex items-center gap-2.5">
-              <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender">
-                <Tags className="size-4" aria-hidden />
-              </span>
-              <div>
-                <h2 className="font-display text-sm font-semibold text-text">Filters</h2>
-                <p className="text-[11px] text-text3">
-                  Filter entries by strategy tag, venue, date range or free-text search
-                </p>
-              </div>
-            </div>
+            <SectionHeading
+              size="sm"
+              icon={<Tags className="size-4" aria-hidden />}
+              title="Filters"
+              subtitle="Filter entries by strategy tag, venue, date range or free-text search"
+            />
             {hasFilters && (
               <Button
                 variant="ghost"
@@ -64,8 +61,7 @@ export function JournalFilters({
             )}
           </header>
           <div className="grid gap-2.5 p-3.5 md:grid-cols-2 xl:grid-cols-[minmax(180px,1fr)_minmax(160px,0.9fr)_minmax(140px,0.7fr)_minmax(140px,0.7fr)_minmax(220px,1.3fr)]">
-            <label className="block">
-              <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Tag / strategy</span>
+            <FilterField label="Tag / strategy">
               <Select
                 value={tagFilter}
                 onChange={onTagChange}
@@ -77,9 +73,8 @@ export function JournalFilters({
                   { value: 'untagged', label: 'Untagged' },
                 ]}
               />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Venue</span>
+            </FilterField>
+            <FilterField label="Venue">
               <Select
                 value={venueFilter}
                 onChange={onVenueChange}
@@ -93,9 +88,8 @@ export function JournalFilters({
                   })),
                 ]}
               />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Date range</span>
+            </FilterField>
+            <FilterField label="Date range">
               <Select
                 value={range}
                 onChange={(value) => onRangeChange(value as JournalRange)}
@@ -108,9 +102,8 @@ export function JournalFilters({
                   { value: '30d', label: 'Last 30d' },
                 ]}
               />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Search</span>
+            </FilterField>
+            <FilterField label="Search">
               <SearchInput
                 value={search}
                 onChange={onSearchChange}
@@ -118,9 +111,9 @@ export function JournalFilters({
                 inputSize="sm"
                 containerClassName="h-8"
               />
-            </label>
+            </FilterField>
             <div className="flex items-end">
-              <div className="flex h-8 w-full items-center gap-1.5 rounded-control border border-line bg-bg/40 px-2.5 text-[10px] text-text3">
+              <div className="flex h-8 w-full items-center gap-1.5 rounded-control border border-line bg-bg/40 px-2.5 text-micro text-text3">
                 <Search className="size-3.5 shrink-0" aria-hidden />
                 {hasFilters
                   ? `${filteredCount} of ${entriesCount} entries match`

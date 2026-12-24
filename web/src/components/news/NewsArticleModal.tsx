@@ -77,7 +77,7 @@ export function NewsArticleModal({
                   : ''}
               </Badge>
             )}
-            <span className="text-[11px] font-normal text-text3">
+            <span className="text-micro font-normal text-text3">
               {formatWorldTime(article.world_time_ms)}
             </span>
           </span>
@@ -116,7 +116,7 @@ export function NewsArticleModal({
       }
     >
       {detailQuery.isLoading && !article ? (
-        <SkeletonRows rows={8} />
+        <SkeletonRows rows={8} label="Loading…" />
       ) : detailQuery.isError || !article ? (
         <ErrorState
           error={detailQuery.error ?? new Error('Article unavailable')}
@@ -130,10 +130,10 @@ export function NewsArticleModal({
             <h1 className="font-display text-xl leading-snug font-bold tracking-tight text-text sm:text-2xl">
               {article.headline}
             </h1>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-text3">
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-micro text-text3">
               <span
                 className="flex size-6 items-center justify-center rounded-full text-micro font-bold text-white"
-                style={{ backgroundColor: article.author_color || '#2e5d8f' }}
+                style={{ backgroundColor: article.author_color || 'var(--color-purple)' }}
                 aria-hidden
               >
                 {article.author_initials || 'VA'}
@@ -191,12 +191,12 @@ export function NewsArticleModal({
                       <div className="min-w-0 flex-1">
                         <Link
                           to={`/market/${encodeURIComponent(sku)}`}
-                          className="block truncate font-display text-[11px] font-semibold text-text hover:text-lavender-dim"
+                          className="block truncate font-display text-micro font-semibold text-text hover:text-lavender-dim"
                           title={`${displayName} · ${sku}`}
                         >
                           {displayName}
                         </Link>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-text3">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-micro text-text3">
                           {detail && (
                             <>
                               <span className="num text-text2">{formatUsd(detail.reference_price_cents)}</span>
@@ -222,7 +222,7 @@ export function NewsArticleModal({
                             />
                           )}
                         </div>
-                        <div className="mt-1 flex flex-wrap gap-1.5 text-[10px]">
+                        <div className="mt-1 flex flex-wrap gap-1.5 text-micro">
                           <Link to={`/market/${encodeURIComponent(sku)}`} className="text-lavender-dim hover:underline">
                             Trade on Market
                           </Link>
@@ -251,7 +251,7 @@ export function NewsArticleModal({
                     <Link
                       key={sku}
                       to={`/market/${encodeURIComponent(sku)}`}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-1 text-[11px] text-text2 hover:border-lavender/40 hover:text-lavender"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2 py-1 text-micro text-text2 hover:border-lavender/40 hover:text-lavender"
                       title={`${displayName} · ${sku}`}
                     >
                       <ItemImage

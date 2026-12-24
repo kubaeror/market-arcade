@@ -31,7 +31,11 @@ import { Badge, RarityPill, type BadgeTone } from '../../components/ui/Badge'
 import { FloatBadges } from '../../components/ui/FloatBadges'
 import { ItemImage } from '../../components/ui/ItemImage'
 import { ProgressBar } from '../../components/ui/ProgressBar'
-import { Skeleton, SkeletonCard } from '../../components/ui/Skeleton'
+import { PageHeader } from '../../components/layout/PageHeader'
+import { PageShell } from '../../components/layout/PageShell'
+import { ItemFrame } from '../../components/ui/ItemFrame'
+import { SectionHeading } from '../../components/ui/SectionHeading'
+import { Skeleton, SkeletonGrid } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { Tabs } from '../../components/ui/Tabs'
 
@@ -84,7 +88,7 @@ function StickerStrip({
       {stickers.map((sticker) => (
         <li
           key={`${sticker.slot}-${sticker.sticker_sku}`}
-          className="flex min-w-0 items-center gap-1.5 rounded-full border border-line bg-canvas/50 py-0.5 pr-2 pl-1 text-[10px] text-text2"
+          className="flex min-w-0 items-center gap-1.5 rounded-full border border-line bg-canvas/50 py-0.5 pr-2 pl-1 text-micro text-text2"
           title={`${sticker.name}${sticker.value_cents != null ? ` · ${formatUsd(sticker.value_cents)}` : ''}`}
         >
           <ItemImage
@@ -112,16 +116,19 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
       data-instance-id={entry.instance_id}
     >
       <div className="flex gap-3 border-b border-line bg-canvas/40 p-3">
-        <Link
-          to={itemPath}
-          aria-label={`View ${entry.name} on the Market`}
-          className="relative flex size-24 shrink-0 items-center justify-center overflow-hidden rounded-card border border-line/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
-          style={{
-            background: `radial-gradient(90% 90% at 50% 20%, ${entry.rarity_color}33, #17151f 78%)`,
-          }}
+        <ItemFrame
+          image={entry.image}
+          alt=""
+          color={entry.rarity_color}
+          className="size-24 shrink-0 rounded-card"
+          imageClassName="p-2"
         >
-          <ItemImage image={entry.image} alt="" className="size-full p-2" glowColor={entry.rarity_color} />
-        </Link>
+          <Link
+            to={itemPath}
+            aria-label={`View ${entry.name} on the Market`}
+            className="absolute inset-0 z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
+          />
+        </ItemFrame>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-start justify-between gap-1.5">
             <Badge tone={entry.rank === 1 ? 'mint' : 'lavender'} mono>
@@ -149,13 +156,13 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
               <Badge tone="info">{editionLabel(entry.edition)}</Badge>
             )}
             {entry.sticker_count > 0 && (
-              <Badge tone="lavender-dim">
+              <Badge tone="info">
                 {entry.sticker_count} sticker{entry.sticker_count === 1 ? '' : 's'}
               </Badge>
             )}
           </div>
           {(entry.pattern_label || entry.pattern_tier) && (
-            <p className="mt-1.5 flex flex-wrap items-center gap-1 text-[11px] text-text2">
+            <p className="mt-1.5 flex flex-wrap items-center gap-1 text-micro text-text2">
               <Sparkles className="size-3 text-lavender-dim" aria-hidden />
               {entry.pattern_label ?? patternTierLabel(entry.pattern_tier ?? '') ?? '—'}
               {entry.pattern_label && entry.pattern_tier && (
@@ -167,7 +174,7 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
       </div>
 
       <div className="flex flex-1 flex-col gap-2.5 p-3">
-        <dl className="grid grid-cols-2 gap-2 text-[11px]">
+        <dl className="grid grid-cols-2 gap-2 text-micro">
           <div>
             <dt className="text-text3">Float</dt>
             <dd className="num mt-0.5 font-semibold text-text">{formatFloatMicro(entry.float_micro)}</dd>
@@ -197,7 +204,7 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
           label={`${entry.name} variant float position`}
           className="[&_span]:sr-only"
         />
-        <p className="num text-[10px] text-text3">
+        <p className="num text-micro text-text3">
           0% = variant minimum float · 100% = variant maximum float
         </p>
         <StickerStrip stickers={entry.stickers} />
@@ -205,7 +212,7 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
           <OwnerCard owner={entry.owner} />
           <Link
             to={itemPath}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-lavender-dim transition-colors hover:text-lavender focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
+            className="inline-flex items-center gap-1 text-micro font-semibold text-lavender-dim transition-colors hover:text-lavender focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
           >
             Inspect on Market <ArrowUpRight className="size-3" aria-hidden />
           </Link>
@@ -224,16 +231,19 @@ function CraftCard({ entry }: { entry: HallCraftEntry }) {
       data-testid="hall-craft-card"
       data-instance-id={entry.instance_id}
     >
-      <Link
-        to={itemPath}
-        aria-label={`View ${entry.name} on the Market`}
-        className="relative flex aspect-[4/3] w-full shrink-0 items-center justify-center overflow-hidden rounded-card border border-line/70 sm:size-28 sm:aspect-auto"
-        style={{
-          background: `radial-gradient(90% 90% at 50% 20%, ${entry.rarity_color}33, #17151f 78%)`,
-        }}
+      <ItemFrame
+        image={entry.image}
+        alt=""
+        color={entry.rarity_color}
+        className="aspect-[4/3] w-full shrink-0 rounded-card sm:size-28 sm:aspect-auto"
+        imageClassName="p-2"
       >
-        <ItemImage image={entry.image} alt="" className="size-full p-2" glowColor={entry.rarity_color} />
-      </Link>
+        <Link
+          to={itemPath}
+          aria-label={`View ${entry.name} on the Market`}
+          className="absolute inset-0 z-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
+        />
+      </ItemFrame>
       <div className="flex min-w-0 flex-1 flex-col gap-2">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0">
@@ -244,7 +254,7 @@ function CraftCard({ entry }: { entry: HallCraftEntry }) {
               <RarityPill label={entry.rarity_name} color={entry.rarity_color} />
               {entry.wear_name && <Badge tone="outline">{entry.wear_name}</Badge>}
               {comboLabels.map((label) => (
-                <Badge key={label} tone="lavender-dim">
+                <Badge key={label} tone="info">
                   {label}
                 </Badge>
               ))}
@@ -257,14 +267,14 @@ function CraftCard({ entry }: { entry: HallCraftEntry }) {
             </Link>
           </div>
           <div className="text-right">
-            <p className="text-[10px] tracking-wide text-text3 uppercase">Sticker uplift</p>
+            <p className="text-micro tracking-wide text-text3 uppercase">Sticker uplift</p>
             <p className="num text-sm font-bold text-mint">{formatUsd(entry.sticker_uplift_cents)}</p>
-            <p className="num text-[10px] text-text3">
+            <p className="num text-micro text-text3">
               +{formatPercentBps(entry.sticker_premium_bps, { signed: false, decimals: 1, trim: true })} of FVM
             </p>
           </div>
         </div>
-        <dl className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-2 text-micro sm:grid-cols-4">
           <div>
             <dt className="text-text3">Slots used</dt>
             <dd className="num mt-0.5 font-semibold text-text">
@@ -285,7 +295,7 @@ function CraftCard({ entry }: { entry: HallCraftEntry }) {
           </div>
         </dl>
         {entry.pattern_label && (
-          <p className="flex items-center gap-1 text-[11px] text-text2">
+          <p className="flex items-center gap-1 text-micro text-text2">
             <Sparkles className="size-3 text-lavender-dim" aria-hidden />
             {entry.pattern_label}
             {entry.pattern_tier && <span className="text-text3">· {patternTierLabel(entry.pattern_tier)}</span>}
@@ -298,7 +308,7 @@ function CraftCard({ entry }: { entry: HallCraftEntry }) {
           </div>
           <Link
             to={itemPath}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-lavender-dim transition-colors hover:text-lavender focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
+            className="inline-flex items-center gap-1 text-micro font-semibold text-lavender-dim transition-colors hover:text-lavender focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
           >
             Inspect on Market <ArrowUpRight className="size-3" aria-hidden />
           </Link>
@@ -348,7 +358,7 @@ function CollectorCard({ entry }: { entry: HallCollectorEntry }) {
           {titleLabels.length > 0 && (
             <div className="mt-1.5 flex flex-wrap gap-1" aria-label={`${entry.name} titles`}>
               {titleLabels.map((title) => (
-                <Badge key={title} tone="lavender-dim">
+                <Badge key={title} tone="info">
                   {title}
                 </Badge>
               ))}
@@ -356,11 +366,11 @@ function CollectorCard({ entry }: { entry: HallCollectorEntry }) {
           )}
         </div>
         <div className="shrink-0 text-right">
-          <p className="text-[10px] tracking-wide text-text3 uppercase">Collector score</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Collector score</p>
           <p className="num text-lg font-extrabold text-lavender">{formatQty(entry.collector_score)}</p>
         </div>
       </div>
-      <dl className="grid grid-cols-2 gap-2 border-t border-line pt-2.5 text-[11px] sm:grid-cols-4">
+      <dl className="grid grid-cols-2 gap-2 border-t border-line pt-2.5 text-micro sm:grid-cols-4">
         <div>
           <dt className="text-text3">Unique instances</dt>
           <dd className="num mt-0.5 font-semibold text-text">{formatQty(entry.owned_instances)}</dd>
@@ -381,12 +391,12 @@ function CollectorCard({ entry }: { entry: HallCollectorEntry }) {
         </div>
       </dl>
       <div className="mt-auto flex items-center justify-between gap-2 border-t border-line pt-2.5">
-        <span className="text-[10px] text-text3">
+        <span className="text-micro text-text3">
           Score = distinct SKUs + instances + 10 × completed collections
         </span>
         <Link
           to={profilePath}
-          className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-lavender-dim transition-colors hover:text-lavender focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
+          className="inline-flex shrink-0 items-center gap-1 text-micro font-semibold text-lavender-dim transition-colors hover:text-lavender focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
         >
           Public profile <ArrowUpRight className="size-3" aria-hidden />
         </Link>
@@ -399,32 +409,32 @@ function StatsGrid({ stats }: { stats: HallStats }) {
   return (
     <div className="relative mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4" data-testid="hall-stats">
       <div className="rounded-card border border-line bg-canvas/50 px-3 py-2">
-        <p className="text-[10px] tracking-wide text-text3 uppercase">Public instances</p>
+        <p className="text-micro tracking-wide text-text3 uppercase">Public instances</p>
         <p className="num mt-0.5 text-sm font-bold text-text">{formatQty(stats.public_instances)}</p>
-        <p className="text-[10px] text-text3">{formatQty(stats.public_owners)} public owners</p>
+        <p className="text-micro text-text3">{formatQty(stats.public_owners)} public owners</p>
       </div>
       <div className="rounded-card border border-line bg-canvas/50 px-3 py-2">
-        <p className="text-[10px] tracking-wide text-text3 uppercase">Best float</p>
+        <p className="text-micro tracking-wide text-text3 uppercase">Best float</p>
         <p className="num mt-0.5 text-sm font-bold text-lavender">
           {stats.best_float_micro != null ? formatFloatMicro(stats.best_float_micro) : '—'}
         </p>
-        <p className="num text-[10px] text-text3">
+        <p className="num text-micro text-text3">
           {stats.best_float_percentile_bps != null
             ? `${floatPercentileLabel(stats.best_float_percentile_bps)} of variant range`
             : 'No public skin floats yet'}
         </p>
       </div>
       <div className="rounded-card border border-line bg-canvas/50 px-3 py-2">
-        <p className="text-[10px] tracking-wide text-text3 uppercase">Top display value</p>
+        <p className="text-micro tracking-wide text-text3 uppercase">Top display value</p>
         <p className="num mt-0.5 text-sm font-bold text-mint">
           {stats.top_value_cents != null ? formatUsd(stats.top_value_cents) : '—'}
         </p>
-        <p className="text-[10px] text-text3">{formatQty(stats.public_collectors)} ranked collectors</p>
+        <p className="text-micro text-text3">{formatQty(stats.public_collectors)} ranked collectors</p>
       </div>
       <div className="rounded-card border border-line bg-canvas/50 px-3 py-2">
-        <p className="text-[10px] tracking-wide text-text3 uppercase">Sticker showcase</p>
+        <p className="text-micro tracking-wide text-text3 uppercase">Sticker showcase</p>
         <p className="num mt-0.5 text-sm font-bold text-text">{formatQty(stats.sticker_instances)}</p>
-        <p className="text-[10px] text-text3">
+        <p className="text-micro text-text3">
           {formatQty(stats.public_stacks)} public stacks · {formatQty(stats.public_profiles)} profiles
         </p>
       </div>
@@ -451,7 +461,7 @@ function ViewerStanding({ viewer }: { viewer: HallViewer }) {
           <p className="truncate font-display text-sm font-semibold text-text">{viewer.name}</p>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-text2">
+      <div className="flex flex-wrap items-center gap-1.5 text-micro text-text2">
         <Badge tone="lavender" mono>
           {viewer.rank != null ? `#${viewer.rank} collector` : 'Unranked collector'}
         </Badge>
@@ -468,12 +478,7 @@ function ViewerStanding({ viewer }: { viewer: HallViewer }) {
 }
 
 function BoardHeader({ title, description }: { title: string; description: string }) {
-  return (
-    <div className="mb-2.5">
-      <h2 className="font-display text-base font-bold tracking-tight text-text">{title}</h2>
-      <p className="mt-0.5 text-[11px] leading-relaxed text-text2">{description}</p>
-    </div>
-  )
+  return <SectionHeading title={title} subtitle={description} size="md" className="mb-2.5" />
 }
 
 export function HallOfFamePage() {
@@ -486,47 +491,29 @@ export function HallOfFamePage() {
   const loading = query.isLoading && !data
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
-      <section
-        aria-label="Hall of Fame overview"
-        className="relative overflow-hidden rounded-panel border border-line bg-surface p-4 shadow-card lg:p-5"
-      >
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(75% 130% at 0% 0%, rgba(128,108,245,0.24), transparent 60%), radial-gradient(60% 110% at 100% 0%, rgba(164,255,192,0.10), transparent 62%)',
-          }}
-        />
-        <div className="relative flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-          <div className="max-w-3xl">
-            <p className="micro-label flex items-center gap-1.5 text-lavender-dim">
-              <Trophy className="size-3.5" aria-hidden /> Public Hall of Fame · Float Museum
-            </p>
-            <h1 className="mt-1.5 font-display text-2xl font-extrabold tracking-tight text-white lg:text-[28px]">
-              The rarest floats, crafts and collectors
-            </h1>
-            <p className="mt-1.5 text-xs leading-relaxed text-text2">
-              A live public showcase built from concrete inventory only — real owned instances and
-              stacks, never virtual storefront stock. Compare normalized float positions within
-              each skin variant, sticker craft uplift and collection breadth.
-            </p>
-          </div>
-          <Badge tone="outline" className="w-fit bg-canvas/60">
+    <PageShell width="wide">
+      <PageHeader
+        hero
+        icon={<Trophy className="size-5" aria-hidden />}
+        eyebrow="Public Hall of Fame · Float Museum"
+        title="The rarest floats, crafts and collectors"
+        subtitle="A live public showcase built from concrete inventory only — real owned instances and stacks, never virtual storefront stock. Compare normalized float positions within each skin variant, sticker craft uplift and collection breadth."
+        badges={
+          <Badge tone="outline" className="bg-canvas/60">
             Public data only · retired profiles and house books excluded
           </Badge>
-        </div>
+        }
+      >
         {data ? (
           <StatsGrid stats={data.stats} />
         ) : loading ? (
-          <div className="relative mt-4 grid grid-cols-2 gap-2 lg:grid-cols-4" aria-hidden>
+          <div className="grid grid-cols-2 gap-2 lg:grid-cols-4" aria-hidden>
             {Array.from({ length: 4 }).map((_, index) => (
               <Skeleton key={index} className="h-[66px] w-full rounded-card" />
             ))}
           </div>
         ) : null}
-      </section>
+      </PageHeader>
 
       {data?.viewer && <ViewerStanding viewer={data.viewer} />}
 
@@ -555,14 +542,12 @@ export function HallOfFamePage() {
       ) : null}
 
       {loading ? (
-        <div
-          className="grid grid-cols-1 gap-3 lg:grid-cols-2"
-          data-testid="hall-of-fame-skeleton"
-          aria-label="Loading Hall of Fame"
-        >
-          {Array.from({ length: 6 }).map((_, index) => (
-            <SkeletonCard key={index} />
-          ))}
+        <div data-testid="hall-of-fame-skeleton" aria-label="Loading Hall of Fame">
+          <SkeletonGrid
+            label="Loading Hall of Fame"
+            count={6}
+            columnsClassName="grid-cols-1 gap-3 lg:grid-cols-2"
+          />
         </div>
       ) : query.isError && !data ? (
         <ErrorState
@@ -643,6 +628,6 @@ export function HallOfFamePage() {
           description="No public concrete inventory or ranked collectors exist in this world yet."
         />
       )}
-    </div>
+    </PageShell>
   )
 }

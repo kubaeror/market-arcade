@@ -15,96 +15,28 @@ const production = Object.entries(modules).filter(
     !path.endsWith('/test/setup.ts'),
 )
 
-/** Legacy screens queued for migration in H2–H6; each entry should shrink. */
+/** Legacy screens queued for migration in H6; each entry should shrink. */
 const RAW_HEX_UTILITY_ALLOWLIST = new Set([
-  'components/inventory/InventoryBulkBar.tsx',
-  'components/inventory/InventoryControls.tsx',
-  'components/layout/CatchupOverlay.tsx',
-  'components/layout/ProfileMenu.tsx',
-  'components/layout/WorldClockSpeed.tsx',
-  'components/news/GazetteTab.tsx',
-  'components/news/TapeTab.tsx',
-  'components/news/gazette/GazetteCover.tsx',
-  'components/office/OfficeCabinet.tsx',
+  // Decorative office scene art keeps its custom sky/room palette inline.
   'components/office/OfficeScene.tsx',
-  'components/quests/QuestTracker.tsx',
-  'components/tradeup/TradeUpPreviewSummary.tsx',
-  'pages/inventory/ContainerBayPage.tsx',
-  'pages/profiles/ProfileCard.tsx',
-  'pages/profiles/landing/LandingSearch.tsx',
 ])
 
 /** SkinCard's rounded-[9px] is asserted by its visual contract test; token equals 9px. */
 const ARBITRARY_RADIUS_ALLOWLIST = new Set(['components/skins/SkinCard.tsx'])
 
-/** Page roots still on legacy widths; PageShell migration completes in H2–H5. */
+/** Profile picker/landing screens still on legacy widths; queued for H6 polish. */
 const PAGE_WIDTH_ALLOWLIST = new Set([
-  'pages/armory/ArmoryPage.tsx',
-  'pages/booms/StickerBoomPage.tsx',
-  'pages/collections/CollectionsPage.tsx',
-  'pages/credit/CreditPage.tsx',
-  'pages/hallOfFame/HallOfFamePage.tsx',
-  'pages/inventory/ContainerBayPage.tsx',
-  'pages/inventory/InventoryPage.tsx',
-  'pages/journal/JournalPage.tsx',
-  'pages/network/NetworkPage.tsx',
-  'pages/news/NewsroomPage.tsx',
-  'pages/office/OfficePage.tsx',
-  'pages/office/OfficePublicPage.tsx',
-  'pages/operator/OperatorPage.tsx',
-  'pages/predictions/PredictionDetailPage.tsx',
-  'pages/predictions/PredictionsPage.tsx',
   'pages/profiles/ProfilePickerPage.tsx',
   'pages/profiles/landing/LandingHeader.tsx',
   'pages/profiles/landing/LandingSearch.tsx',
-  'pages/quests/QuestsPage.tsx',
-  'pages/replay/ReplayPage.tsx',
-  'pages/screener/ScreenerPage.tsx',
-  'pages/tradeup/TradeUpPage.tsx',
 ])
 
 /**
- * Legacy screens still carrying literal hex in inline style props (hero
- * gradients, rarity glow strings, Office scene art). Queued for H4/H5.
+ * Decorative office scene art keeps literal hex colors inline for the rendered
+ * room scene; every other inline-style hex has been migrated to theme vars,
+ * ItemFrame or shared hero tokens.
  */
-const INLINE_HEX_ALLOWLIST = new Set([
-  'components/armory/ArmoryOffersGrid.tsx',
-  'components/armory/RotationHero.tsx',
-  'components/collections/CollectionCard.tsx',
-  'components/collections/CollectionDetailModal.tsx',
-  'components/containers/ContainerOutcomeCard.tsx',
-  'components/containers/ContainerTile.tsx',
-  'components/inventory/InstanceDetailDrawer.tsx',
-  'components/inventory/InventoryBundleCard.tsx',
-  'components/inventory/InventoryPageHeader.tsx',
-  'components/inventory/StickerCraftModal.tsx',
-  'components/inventory/StickerSlotPreview.tsx',
-  'components/news/MarketPulseHero.tsx',
-  'components/news/NewsArticleModal.tsx',
-  'components/office/OfficeHero.tsx',
-  'components/office/OfficeScene.tsx',
-  'components/portfolio/league/LeagueJoinedView.tsx',
-  'components/quests/QuestsHero.tsx',
-  'components/screener/ScreenerHero.tsx',
-  'components/tradeup/TradeUpCandidatePanel.tsx',
-  'components/tradeup/TradeUpRevealModal.tsx',
-  'components/tradeup/TradeUpSlots.tsx',
-  'components/ui/Avatar.tsx',
-  'components/vault/SellCandidateList.tsx',
-  'components/vault/VaultBuyNowModal.tsx',
-  'components/vault/VaultCartLineRow.tsx',
-  'components/vault/VaultInstanceList.tsx',
-  'pages/booms/StickerBoomPage.tsx',
-  'pages/credit/CreditPage.tsx',
-  'pages/hallOfFame/HallOfFamePage.tsx',
-  'pages/journal/JournalPage.tsx',
-  'pages/network/NetworkPage.tsx',
-  'pages/news/NewsroomPage.tsx',
-  'pages/operator/OperatorPage.tsx',
-  'pages/portfolio/PortfolioPage.tsx',
-  'pages/predictions/PredictionsHero.tsx',
-  'pages/replay/ReplayPage.tsx',
-])
+const INLINE_HEX_ALLOWLIST = new Set(['components/office/OfficeScene.tsx'])
 
 function relative(file: string): string {
   return file.replace(/^\.\.\//, '')

@@ -68,7 +68,7 @@ export function CalendarTab() {
   if (calendarQuery.isLoading && !calendar) {
     return (
       <div className="panel-surface p-4">
-        <SkeletonRows rows={8} />
+        <SkeletonRows rows={8} label="Loading…" />
       </div>
     )
   }
@@ -378,7 +378,7 @@ export function CalendarTab() {
             }
           >
             {leagueQuery.isLoading && !league ? (
-              <SkeletonRows rows={3} />
+              <SkeletonRows rows={3} label="Loading…" />
             ) : league ? (
               <div className="grid gap-2 sm:grid-cols-2">
                 <CountdownCard

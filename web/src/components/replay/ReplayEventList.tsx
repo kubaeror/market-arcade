@@ -48,7 +48,7 @@ export function ReplayEventList({
             </header>
             <div className="max-h-[680px] overflow-y-auto p-2.5">
               {loadingEmpty ? (
-                <SkeletonRows rows={8} />
+                <SkeletonRows rows={8} label="Loading…" />
               ) : filteredEvents.length === 0 ? (
                 <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-[11px] text-text3">
                   No events match this filter yet. Big prints, auction settlements, Quiet Desk leaks,

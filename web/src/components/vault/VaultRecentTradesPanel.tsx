@@ -3,6 +3,7 @@ import { venueLabel } from '../../lib/enumLabels'
 import { formatUsd, formatWorldTime } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
+import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 
 export function VaultRecentTradesPanel({ trades }: { trades: TapeEntry[] }) {
   return (
@@ -16,40 +17,38 @@ export function VaultRecentTradesPanel({ trades }: { trades: TapeEntry[] }) {
                 Global Tape.
               </p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-[11px]">
-                  <thead className="text-micro tracking-wide text-text3 uppercase">
-                    <tr className="border-b border-line">
-                      <th className="px-2 py-1.5 text-left font-medium">World time</th>
-                      <th className="px-2 py-1.5 text-left font-medium">Venue</th>
-                      <th className="px-2 py-1.5 text-right font-medium">Qty</th>
-                      <th className="px-2 py-1.5 text-right font-medium">Unit price</th>
-                      <th className="px-2 py-1.5 text-right font-medium">Gross</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line/70">
-                    {trades.map((trade) => (
-                      <tr key={trade.id}>
-                        <td className="num px-2 py-1.5 text-text3">
-                          {formatWorldTime(trade.world_time_ms)}
-                        </td>
-                        <td className="px-2 py-1.5">
-                          <Badge tone={trade.venue === 'vault_retail' ? 'lavender' : trade.venue === 'vault_buyback' ? 'lavender-dim' : 'neutral'}>
-                            {venueLabel(trade.venue)}
-                          </Badge>
-                        </td>
-                        <td className="num px-2 py-1.5 text-right text-text2">{trade.qty}</td>
-                        <td className="num px-2 py-1.5 text-right text-text">
-                          {formatUsd(trade.unit_price_cents)}
-                        </td>
-                        <td className="num px-2 py-1.5 text-right text-text2">
-                          {formatUsd(trade.gross_cents)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Table className="text-micro">
+                <THead>
+                  <TR>
+                    <TH className="px-2 py-1.5 font-medium">World time</TH>
+                    <TH className="px-2 py-1.5 font-medium">Venue</TH>
+                    <TH className="px-2 py-1.5 text-right font-medium">Qty</TH>
+                    <TH className="px-2 py-1.5 text-right font-medium">Unit price</TH>
+                    <TH className="px-2 py-1.5 text-right font-medium">Gross</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {trades.map((trade) => (
+                    <TR key={trade.id}>
+                      <TD className="num px-2 py-1.5 text-text3">
+                        {formatWorldTime(trade.world_time_ms)}
+                      </TD>
+                      <TD className="px-2 py-1.5">
+                        <Badge tone={trade.venue === 'vault_retail' ? 'lavender' : trade.venue === 'vault_buyback' ? 'info' : 'neutral'}>
+                          {venueLabel(trade.venue)}
+                        </Badge>
+                      </TD>
+                      <TD className="num px-2 py-1.5 text-right text-text2">{trade.qty}</TD>
+                      <TD className="num px-2 py-1.5 text-right text-text">
+                        {formatUsd(trade.unit_price_cents)}
+                      </TD>
+                      <TD className="num px-2 py-1.5 text-right text-text2">
+                        {formatUsd(trade.gross_cents)}
+                      </TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
             )}
           </Panel>
   )

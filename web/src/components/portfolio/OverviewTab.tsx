@@ -88,7 +88,7 @@ export function OverviewTab() {
   if (meQuery.isLoading && !me) {
     return (
       <div className="panel-surface p-4">
-        <SkeletonRows rows={8} />
+        <SkeletonRows rows={8} label="Loading…" />
       </div>
     )
   }
@@ -128,7 +128,7 @@ export function OverviewTab() {
             tone="lavender-dim"
           >
             {inventoryQuery.isLoading && !inventory ? (
-              <SkeletonRows rows={4} />
+              <SkeletonRows rows={4} label="Loading…" />
             ) : allocation.length === 0 ? (
               <EmptyState
                 title="No inventory to allocate yet"
@@ -255,7 +255,7 @@ export function OverviewTab() {
             }
           >
             {tapeQuery.isLoading && !tapeQuery.data ? (
-              <SkeletonRows rows={4} />
+              <SkeletonRows rows={4} label="Loading…" />
             ) : tapeItems.length === 0 ? (
               <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
                 No public fills involving your profile yet. Market, VAULT730, Exchange and Lot House

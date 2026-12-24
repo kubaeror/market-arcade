@@ -1,9 +1,9 @@
-import { Link } from 'react-router-dom'
 import { Briefcase, Check, Eye, ExternalLink, RotateCcw, Save } from 'lucide-react'
 
+import { PageHeader } from '../layout/PageHeader'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
-import { buttonClasses } from '../ui/buttonClasses'
+import { ButtonLink } from '../ui/ButtonLink'
 
 export function OfficeHero({
   profileId,
@@ -27,47 +27,32 @@ export function OfficeHero({
   onPreview: () => void
 }) {
   return (
-    <section className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            'radial-gradient(60% 120% at 4% 0%, rgba(128,108,245,0.14), transparent 58%), radial-gradient(50% 110% at 96% 0%, rgba(124,92,191,0.12), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
-        }}
-      />
-      <div className="relative flex flex-wrap items-start justify-between gap-4 p-4 lg:p-5">
-        <div className="flex items-start gap-3.5">
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-lavender/35 bg-lavender/10 text-lavender shadow-[0_0_28px_-10px_rgba(128,108,245,0.8)]">
-            <Briefcase className="size-5" aria-hidden />
-          </span>
-          <div>
-            <p className="micro-label text-lavender/80">Trader HQ · Office</p>
-            <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
-              {profileName ? `${profileName}'s private office` : 'Your private office'}
-            </h1>
-            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-text2">
-              Decorate a layered room with themes, furniture, wall and floor decor, trophies and
-              showcased items from your inventory. Purely cosmetic — zero effect on markets,
-              valuation, MIB, leagues or progression.
-            </p>
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <Badge tone="lavender">{themeName}</Badge>
-              <Badge tone="neutral">{visits} visit{visits === 1 ? '' : 's'}</Badge>
-              <Badge tone="profit">Cosmetic only</Badge>
-              {dirty ? (
-                <Badge tone="warn" dot>
-                  Unsaved changes
-                </Badge>
-              ) : (
-                <Badge tone="neutral" className="gap-1">
-                  <Check className="size-3" aria-hidden /> Saved layout
-                </Badge>
-              )}
-            </div>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+    <PageHeader
+      hero
+      icon={<Briefcase className="size-5" aria-hidden />}
+      eyebrow="Trader HQ · Office"
+      title={profileName ? `${profileName}'s private office` : 'Your private office'}
+      subtitle="Decorate a layered room with themes, furniture, wall and floor decor, trophies and showcased items from your inventory. Purely cosmetic — zero effect on markets, valuation, MIB, leagues or progression."
+      badges={
+        <>
+          <Badge tone="lavender">{themeName}</Badge>
+          <Badge tone="neutral">
+            {visits} visit{visits === 1 ? '' : 's'}
+          </Badge>
+          <Badge tone="profit">Cosmetic only</Badge>
+          {dirty ? (
+            <Badge tone="warn" dot>
+              Unsaved changes
+            </Badge>
+          ) : (
+            <Badge tone="neutral" className="gap-1">
+              <Check className="size-3" aria-hidden /> Saved layout
+            </Badge>
+          )}
+        </>
+      }
+      actions={
+        <>
           <Button
             variant="primary"
             size="sm"
@@ -95,14 +80,16 @@ export function OfficeHero({
           >
             Preview public view
           </Button>
-          <Link
+          <ButtonLink
             to={`/office/public/${encodeURIComponent(profileId)}`}
-            className={buttonClasses('ghost', 'sm')}
+            variant="ghost"
+            size="sm"
+            leftIcon={<ExternalLink className="size-3.5" aria-hidden />}
           >
-            <ExternalLink className="size-3.5" aria-hidden /> Visit public page
-          </Link>
-        </div>
-      </div>
-    </section>
+            Visit public page
+          </ButtonLink>
+        </>
+      }
+    />
   )
 }

@@ -18,7 +18,7 @@ export function CatchupOverlay({
   const bps = progress?.progress_bps ?? 0
   return createPortal(
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-[#07090c]/92 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-canvas/95 p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-labelledby="catchup-title"
@@ -42,7 +42,7 @@ export function CatchupOverlay({
         </p>
         <div className="mt-5 space-y-2">
           <ProgressBar value={bps} max={10_000} tone="lavender" size="md" />
-          <div className="num flex items-center justify-between text-[11px] text-text2">
+          <div className="num flex items-center justify-between text-micro text-text2">
             <span>
               {progress
                 ? `${formatQty(progress.processed_ticks)} / ${formatQty(progress.total_ticks)} ticks`
@@ -53,7 +53,7 @@ export function CatchupOverlay({
             </span>
           </div>
         </div>
-        <div className="mt-5 flex items-center justify-center gap-1.5 text-[11px] text-text3">
+        <div className="mt-5 flex items-center justify-center gap-1.5 text-micro text-text3">
           <FastForward className="size-3.5" aria-hidden />
           An Offline Report will open when the replay completes.
         </div>
