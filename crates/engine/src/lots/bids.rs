@@ -49,6 +49,15 @@ impl crate::world::World {
                 "bundle lots are buy-now only".to_string(),
             ));
         }
+        if let Some(item) = lot
+            .items
+            .iter()
+            .find(|item| !self.is_sku_tradable(&item.sku))
+        {
+            return Err(WorldError::ItemNotTradable {
+                sku: item.sku.clone(),
+            });
+        }
         self.require_lot_access(profile_id, &lot)?;
         if lot.owner_id == profile_id || lot.owner_profile_id.as_deref() == Some(profile_id) {
             return Err(WorldError::LotSelfBid);
@@ -58,6 +67,14 @@ impl crate::world::World {
             return Err(WorldError::LotBidTooLow {
                 minimum_cents: minimum,
             });
+        }
+        if self.profile(profile_id).is_none() && lot.items.iter().any(|item| item.promo_purchase) {
+            let max_price = self.bot_lot_max_buy_price(&lot, 9_500);
+            if amount_cents > max_price {
+                return Err(WorldError::InvalidPrice(
+                    "automated bid exceeds promo purchase cost-basis guard".to_string(),
+                ));
+            }
         }
         let previous = lot
             .highest_bid_id
@@ -235,6 +252,23 @@ impl crate::world::World {
                 (price, true)
             }
         };
+        if let Some(item) = lot
+            .items
+            .iter()
+            .find(|item| !self.is_sku_tradable(&item.sku))
+        {
+            return Err(WorldError::ItemNotTradable {
+                sku: item.sku.clone(),
+            });
+        }
+        if self.profile(profile_id).is_none() && lot.items.iter().any(|item| item.promo_purchase) {
+            let max_price = self.bot_lot_max_buy_price(&lot, 11_000);
+            if price_cents > max_price {
+                return Err(WorldError::InvalidPrice(
+                    "automated buy exceeds promo purchase cost-basis guard".to_string(),
+                ));
+            }
+        }
         let balance = self.venue_balance(profile_id, domain::enums::Wallet::Vault);
         if balance < price_cents {
             return Err(WorldError::InsufficientFunds {

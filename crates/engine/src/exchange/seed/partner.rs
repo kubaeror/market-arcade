@@ -39,7 +39,7 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
             .catalog
             .skus
             .iter()
-            .filter(|(_, meta)| meta.stackable)
+            .filter(|(id, meta)| meta.stackable && world.is_sku_tradable(id))
             .map(|(id, _)| id.clone())
             .collect();
         stacks.sort();
@@ -47,8 +47,10 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
             .catalog
             .skus
             .iter()
-            .filter(|(_, meta)| {
-                !meta.stackable && (world.vault_virtual_stock_enabled() || meta.wear.is_some())
+            .filter(|(id, meta)| {
+                !meta.stackable
+                    && world.is_sku_tradable(id)
+                    && (world.vault_virtual_stock_enabled() || meta.wear.is_some())
             })
             .map(|(id, meta)| {
                 (

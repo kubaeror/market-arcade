@@ -63,6 +63,9 @@ impl World {
             let Some(meta) = self.catalog.sku(sku).cloned() else {
                 continue;
             };
+            if !self.is_sku_tradable(sku) {
+                continue;
+            }
             if self.vault_finite_supply(sku) {
                 // PriceBook tier 0 (quantity 0 / no listing) is a finite floor
                 // supply: never inject event supply in virtual mode.

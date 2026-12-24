@@ -102,6 +102,7 @@ impl crate::world::World {
             if !self.market.seeds.contains_key(&instance.sku) {
                 return Err(WorldError::InvalidSku(instance.sku.clone()));
             }
+            self.ensure_sku_tradable(&instance.sku)?;
         }
         for line in offer
             .profile_gives_stacks
@@ -111,6 +112,7 @@ impl crate::world::World {
             if !self.market.seeds.contains_key(&line.sku) {
                 return Err(WorldError::InvalidSku(line.sku.clone()));
             }
+            self.ensure_sku_tradable(&line.sku)?;
         }
         for line in &offer.profile_gives_stacks {
             let _ = self.plan_sell(&profile_id, &line.sku, true, line.qty, None)?;

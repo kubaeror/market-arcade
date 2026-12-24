@@ -13,4 +13,6 @@ mod valuation;
 pub use queries::{list_partners, partner_info, partner_inventory};
 pub use resolve::{partner_name, resolve_partner};
 pub use types::{PARTNER_RECEIVE_CAP_BPS, PartnerInfo, PartnerInventoryItem, PartnerItemSide};
-pub use valuation::{model_multiplier_bps, partner_line_value_cents};
+pub use valuation::{
+    model_multiplier_bps, partner_line_value_cents, partner_line_value_cents_for_owner,
+};

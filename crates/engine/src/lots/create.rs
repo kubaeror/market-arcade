@@ -184,6 +184,7 @@ impl crate::world::World {
                     available: 0,
                 });
             }
+            self.ensure_sku_tradable(&instance.sku)?;
             if instance.is_locked(now) {
                 return Err(WorldError::ItemLocked {
                     item_id: id.clone(),
@@ -201,6 +202,7 @@ impl crate::world::World {
             let Some(meta) = self.catalog.sku(&line.sku) else {
                 return Err(WorldError::InvalidSku(line.sku.clone()));
             };
+            self.ensure_sku_tradable(&line.sku)?;
             if !meta.stackable {
                 return Err(WorldError::InvalidLot(format!(
                     "`{}` is not stackable",
@@ -233,7 +235,7 @@ impl crate::world::World {
         let marker = format!("lot:{lot_id}");
         let mut items = Vec::new();
         for id in instances {
-            let (sku, origin_source) = {
+            let (sku, origin_source, cost_basis_cents, promo_purchase) = {
                 let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                     WorldError::InstanceNotFound {
                         instance_id: id.clone(),
@@ -243,6 +245,8 @@ impl crate::world::World {
                 (
                     instance.sku.clone(),
                     instance.effective_origin_source().to_string(),
+                    instance.cost_basis_cents,
+                    instance.promo_purchase,
                 )
             };
             items.push(LotItem {
@@ -250,9 +254,9 @@ impl crate::world::World {
                 instance_id: Some(id.clone()),
                 sku,
                 qty: 1,
-                cost_basis_cents: 0,
+                cost_basis_cents,
                 origin_source,
-                promo_purchase: false,
+                promo_purchase,
             });
         }
         for line in stacks {
@@ -274,6 +278,13 @@ impl crate::world::World {
                         )
                     },
                 );
+            let promo_purchase = promo_purchase
+                || takes.iter().any(|take| {
+                    self.inventory
+                        .stacks
+                        .get(&take.stack_id)
+                        .is_some_and(|stack| stack.promo_purchase)
+                });
             self.apply_stack_plan(owner_id, &line.sku, &takes)?;
             items.push(LotItem {
                 kind: "stack".to_string(),
@@ -359,6 +370,14 @@ impl crate::world::World {
             return Err(WorldError::InvalidLot(
                 "bundle must contain at least one item".to_string(),
             ));
+        }
+        for id in &request.instances {
+            if let Some(instance) = self.inventory.instances.get(id) {
+                self.ensure_sku_tradable(&instance.sku)?;
+            }
+        }
+        for line in &request.stacks {
+            self.ensure_sku_tradable(&line.sku)?;
         }
         let fvm = self.bundle_fvm_total(&request.instances, &request.stacks);
         let discount_bps = {

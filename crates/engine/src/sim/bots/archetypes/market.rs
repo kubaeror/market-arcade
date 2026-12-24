@@ -46,7 +46,7 @@ impl World {
         let Some(sku) = criteria.sku.as_deref() else {
             return false;
         };
-        if self.catalog.sku(sku).is_none() {
+        if self.catalog.sku(sku).is_none() || !self.is_sku_tradable(sku) {
             return false;
         }
         let price_cents = self.bot_promo_aware_max_buy_price(sku, price_cents);
@@ -89,7 +89,10 @@ impl World {
         let sku = firm
             .focus_skus
             .iter()
-            .find(|sku| self.catalog.sku(sku).is_some_and(|meta| !meta.stackable))
+            .find(|sku| {
+                self.is_sku_tradable(sku)
+                    && self.catalog.sku(sku).is_some_and(|meta| !meta.stackable)
+            })
             .cloned();
         let Some(sku) = sku else {
             return;
@@ -107,15 +110,13 @@ impl World {
         let _ = self.bot_collector_trim_duplicates(firm, now_ms);
         // Collectors occasionally take rare items from the market at FVM.
         let mut candidates = Vec::new();
-        if let Some(sku) = firm
-            .focus_skus
-            .iter()
-            .find(|sku| self.catalog.sku(sku).is_some_and(|meta| !meta.stackable))
-        {
+        if let Some(sku) = firm.focus_skus.iter().find(|sku| {
+            self.is_sku_tradable(sku) && self.catalog.sku(sku).is_some_and(|meta| !meta.stackable)
+        }) {
             candidates.push(sku.clone());
         }
         for sku in hot.iter().take(3) {
-            if !candidates.contains(sku) {
+            if self.is_sku_tradable(sku) && !candidates.contains(sku) {
                 candidates.push(sku.clone());
             }
         }
@@ -333,9 +334,16 @@ impl World {
         let unlock_at = self.world_time_ms.saturating_add(lock_ms);
         for _ in 0..2 {
             let sku = {
-                let category_pools: Vec<&[String]> = ["cases_capsules", "stickers", "keys"]
+                let category_pools: Vec<Vec<String>> = ["cases_capsules", "stickers", "keys"]
                     .into_iter()
-                    .map(|category| self.catalog.skus_in_category(category))
+                    .map(|category| {
+                        self.catalog
+                            .skus_in_category(category)
+                            .iter()
+                            .filter(|sku| self.is_sku_tradable(sku))
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    })
                     .filter(|pool| !pool.is_empty())
                     .collect();
                 let total_options: u64 = category_pools

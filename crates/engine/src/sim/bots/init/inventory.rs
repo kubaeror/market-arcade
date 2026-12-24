@@ -22,14 +22,18 @@ impl World {
                 .catalog
                 .skus
                 .iter()
-                .filter(|(_, meta)| meta.stackable && meta.category == "cases_capsules")
+                .filter(|(sku, meta)| {
+                    meta.stackable && meta.category == "cases_capsules" && self.is_sku_tradable(sku)
+                })
                 .map(|(sku, _)| sku.clone())
                 .collect();
             let mut keys: Vec<String> = self
                 .catalog
                 .skus
                 .iter()
-                .filter(|(_, meta)| meta.stackable && meta.category == "keys")
+                .filter(|(sku, meta)| {
+                    meta.stackable && meta.category == "keys" && self.is_sku_tradable(sku)
+                })
                 .map(|(sku, _)| sku.clone())
                 .collect();
             containers.sort();
@@ -49,7 +53,7 @@ impl World {
             if remaining < 50 {
                 break;
             }
-            if !seen.insert(sku.clone()) {
+            if !self.is_sku_tradable(&sku) || !seen.insert(sku.clone()) {
                 continue;
             }
             let Some(meta) = self.catalog.sku(&sku).cloned() else {

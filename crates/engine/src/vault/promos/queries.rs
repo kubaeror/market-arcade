@@ -14,6 +14,9 @@ impl crate::world::World {
     /// Returns the active promo for a SKU evaluated at an explicit time.
     #[must_use]
     pub fn vault_active_promo_at(&self, sku: &str, now_ms: i64) -> Option<Promo> {
+        if !self.is_sku_promo_eligible(sku) {
+            return None;
+        }
         self.vault
             .promos
             .iter()
@@ -39,7 +42,7 @@ impl crate::world::World {
             .vault
             .promos
             .iter()
-            .filter(|promo| promo.is_active(now_ms))
+            .filter(|promo| promo.is_active(now_ms) && self.is_sku_promo_eligible(&promo.sku))
             .cloned()
             .collect();
         promos.sort_by(|a, b| a.sku.cmp(&b.sku).then_with(|| a.id.cmp(&b.id)));
@@ -70,7 +73,13 @@ impl crate::world::World {
     /// Returns all promo record views evaluated at an explicit time.
     #[must_use]
     pub fn vault_all_promo_views_at(&self, now_ms: i64) -> Vec<PromoView> {
-        let mut promos = self.vault.promos.clone();
+        let mut promos: Vec<Promo> = self
+            .vault
+            .promos
+            .iter()
+            .filter(|promo| self.is_sku_promo_eligible(&promo.sku))
+            .cloned()
+            .collect();
         promos.sort_by(|a, b| {
             b.start_at_ms
                 .cmp(&a.start_at_ms)
@@ -90,10 +99,11 @@ impl crate::world::World {
             .promos
             .iter()
             .filter(|promo| {
-                promo.is_active(now_ms)
-                    || (promo.remaining() == 0
-                        && now_ms >= promo.start_at_ms
-                        && now_ms < promo.end_at_ms)
+                self.is_sku_promo_eligible(&promo.sku)
+                    && (promo.is_active(now_ms)
+                        || (promo.remaining() == 0
+                            && now_ms >= promo.start_at_ms
+                            && now_ms < promo.end_at_ms))
             })
             .map(|promo| promo.sku.clone())
             .collect();
@@ -102,8 +112,9 @@ impl crate::world::World {
             self.vault
                 .promo_overhangs
                 .iter()
-                .filter(|(_, overhang)| {
-                    now_ms >= overhang.end_at_ms
+                .filter(|(sku, overhang)| {
+                    self.is_sku_promo_eligible(sku)
+                        && now_ms >= overhang.end_at_ms
                         && now_ms < overhang.end_at_ms.saturating_add(window.max(0))
                 })
                 .map(|(sku, _)| sku.clone()),

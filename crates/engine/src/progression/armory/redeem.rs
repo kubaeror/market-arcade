@@ -155,6 +155,11 @@ pub fn redeem_armory_offer(
         }
         return Err(WorldError::ArmoryOfferNotFound(offer_id.to_string()));
     };
+    if !world.is_sku_retail_sellable(&offer.sku) {
+        return Err(WorldError::ItemNotTradable {
+            sku: offer.sku.clone(),
+        });
+    }
     let (credits_available, redeemed, rotation_redeemed) =
         world.armory_state_for(actor_id).map_or((0, 0, 0), |state| {
             let rotation_redeemed: u64 = state

@@ -58,6 +58,7 @@ fn price_lines(
                 });
                 continue;
             };
+            world.ensure_sku_retail_sellable(&instance.sku)?;
             let meta = world
                 .catalog
                 .sku(&instance.sku)
@@ -98,6 +99,7 @@ fn price_lines(
                 .sku
                 .clone()
                 .ok_or_else(|| WorldError::InvalidSku(String::new()))?;
+            world.ensure_sku_retail_sellable(&sku)?;
             let meta = world
                 .catalog
                 .sku(&sku)

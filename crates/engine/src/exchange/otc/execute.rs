@@ -50,6 +50,7 @@ impl crate::world::World {
             }
             return Err(WorldError::OtcLimit(reason.clone()));
         }
+        self.ensure_sku_tradable(&request.sku)?;
         let meta = self
             .catalog
             .sku(&request.sku)

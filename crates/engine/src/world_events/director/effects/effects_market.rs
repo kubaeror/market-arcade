@@ -48,10 +48,15 @@ pub(super) fn vault_clearance_sale(
         .vault_clearance_candidates()
         .into_iter()
         .map(|c| c.sku)
+        .filter(|sku| world.is_sku_promo_eligible(sku))
         .collect();
     if candidates.is_empty() {
         let cats = vec!["cases_capsules".to_string(), "rifles".to_string()];
-        candidates = world.pick_skus(rng, &cats, 5, None);
+        candidates = world
+            .pick_skus(rng, &cats, 5, None)
+            .into_iter()
+            .filter(|sku| world.is_sku_promo_eligible(sku))
+            .collect();
     }
     for sku in candidates.into_iter().take(capacity) {
         if world.vault_stock_units(&sku) == 0 {
@@ -96,7 +101,9 @@ pub(super) fn capsule_flood(
     let multiplier = param_i64(&params, "drop_rate_multiplier_micro").unwrap_or(3_000_000);
     let cats = vec!["cases_capsules".to_string()];
     let mut picked = world.pick_skus(rng, &cats, 4, None);
-    picked.retain(|sku| world.catalog.sku(sku).is_some_and(|m| m.stackable));
+    picked.retain(|sku| {
+        world.is_sku_tradable(sku) && world.catalog.sku(sku).is_some_and(|m| m.stackable)
+    });
     picked.truncate(3);
     let base_qty = (multiplier / 1_000_000).clamp(1, 6).saturating_mul(30);
     let now = event.start_at_ms;

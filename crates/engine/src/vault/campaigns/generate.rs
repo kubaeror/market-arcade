@@ -106,6 +106,9 @@ impl World {
     ) -> Vec<String> {
         let mut out = Vec::new();
         for (sku, meta) in &self.catalog.skus {
+            if !self.is_sku_promo_eligible(sku) {
+                continue;
+            }
             if !template.categories.is_empty()
                 && !template.categories.iter().any(|c| c == &meta.category)
             {
@@ -463,6 +466,34 @@ mod tests {
         }
         initialize_new_world(&catalog, &content, &content.config, 730, 1_700_006_400_000)
             .expect("virtual world initializes")
+    }
+
+    #[test]
+    fn template_candidates_excludes_non_tradable_keys_and_collectibles() {
+        let world = load_virtual_world();
+        let key_template = PromoCampaignTemplate {
+            categories: vec!["keys".to_string()],
+            ..PromoCampaignTemplate::default()
+        };
+        assert!(
+            world
+                .template_candidates(&key_template, None, &BTreeSet::new(), world.world_time_ms)
+                .is_empty(),
+            "keys are never eligible for campaign promos"
+        );
+        let all_template = PromoCampaignTemplate {
+            categories: vec!["stickers".to_string(), "keys".to_string()],
+            ..PromoCampaignTemplate::default()
+        };
+        let candidates =
+            world.template_candidates(&all_template, None, &BTreeSet::new(), world.world_time_ms);
+        assert!(candidates.len() >= 1);
+        assert!(
+            candidates
+                .iter()
+                .all(|sku| world.is_sku_promo_eligible(sku))
+        );
+        assert!(candidates.iter().all(|sku| !sku.starts_with("key-")));
     }
 
     #[test]

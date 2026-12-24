@@ -75,13 +75,15 @@ pub fn partner_inventory(
             continue;
         }
         let fvm = world.venue_unit_fvm_cents(&instance.sku, Some(&instance.id));
-        let meta = crate::exchange::trade::trade_item_base(
+        let Some(meta) = crate::exchange::trade::trade_item_base(
             world,
             partner,
             None,
             &instance.sku,
             Some(&instance.id),
-        );
+        ) else {
+            continue;
+        };
         items.push(PartnerInventoryItem {
             kind: "instance".to_string(),
             instance_id: Some(instance.id.clone()),
@@ -101,37 +103,23 @@ pub fn partner_inventory(
                 1,
                 PartnerItemSide::PartnerGives,
             ),
-            name: meta.as_ref().map(|m| m.name.clone()).unwrap_or_default(),
-            base_name: meta
-                .as_ref()
-                .map(|m| m.base_name.clone())
-                .unwrap_or_default(),
-            image: meta.as_ref().map(|m| m.image.clone()).unwrap_or_default(),
-            category: meta
-                .as_ref()
-                .map(|m| m.category.clone())
-                .unwrap_or_default(),
-            category_name: meta
-                .as_ref()
-                .map(|m| m.category_name.clone())
-                .unwrap_or_default(),
-            rarity: meta.as_ref().map(|m| m.rarity.clone()).unwrap_or_default(),
-            rarity_name: meta
-                .as_ref()
-                .map(|m| m.rarity_name.clone())
-                .unwrap_or_default(),
-            rarity_color: meta
-                .as_ref()
-                .map_or_else(|| "#8b8b8b".to_string(), |m| m.rarity_color.clone()),
-            collection: meta.as_ref().and_then(|m| m.collection.clone()),
-            collection_name: meta.as_ref().and_then(|m| m.collection_name.clone()),
-            wear_name: meta.as_ref().and_then(|m| m.wear_name.clone()),
+            name: meta.name.clone(),
+            base_name: meta.base_name.clone(),
+            image: meta.image.clone(),
+            category: meta.category.clone(),
+            category_name: meta.category_name.clone(),
+            rarity: meta.rarity.clone(),
+            rarity_name: meta.rarity_name.clone(),
+            rarity_color: meta.rarity_color.clone(),
+            collection: meta.collection.clone(),
+            collection_name: meta.collection_name.clone(),
+            wear_name: meta.wear_name.clone(),
             stickers: crate::items::stickers::sticker_previews_for_instance(
                 world,
                 &instance.stickers,
             ),
-            reference_price_cents: meta.as_ref().map_or(0, |m| m.reference_price_cents),
-            discount_vs_reference_bps: meta.as_ref().map_or(0, |m| m.discount_vs_reference_bps),
+            reference_price_cents: meta.reference_price_cents,
+            discount_vs_reference_bps: meta.discount_vs_reference_bps,
             unlock_at_ms: None,
         });
     }
@@ -147,7 +135,10 @@ pub fn partner_inventory(
     }
     for (sku, qty) in stacks {
         let fvm = world.venue_unit_fvm_cents(&sku, None);
-        let meta = crate::exchange::trade::trade_item_base(world, partner, None, &sku, None);
+        let Some(meta) = crate::exchange::trade::trade_item_base(world, partner, None, &sku, None)
+        else {
+            continue;
+        };
         items.push(PartnerInventoryItem {
             kind: "stack".to_string(),
             instance_id: None,
@@ -167,34 +158,20 @@ pub fn partner_inventory(
                 qty,
                 PartnerItemSide::PartnerGives,
             ),
-            name: meta.as_ref().map(|m| m.name.clone()).unwrap_or_default(),
-            base_name: meta
-                .as_ref()
-                .map(|m| m.base_name.clone())
-                .unwrap_or_default(),
-            image: meta.as_ref().map(|m| m.image.clone()).unwrap_or_default(),
-            category: meta
-                .as_ref()
-                .map(|m| m.category.clone())
-                .unwrap_or_default(),
-            category_name: meta
-                .as_ref()
-                .map(|m| m.category_name.clone())
-                .unwrap_or_default(),
-            rarity: meta.as_ref().map(|m| m.rarity.clone()).unwrap_or_default(),
-            rarity_name: meta
-                .as_ref()
-                .map(|m| m.rarity_name.clone())
-                .unwrap_or_default(),
-            rarity_color: meta
-                .as_ref()
-                .map_or_else(|| "#8b8b8b".to_string(), |m| m.rarity_color.clone()),
-            collection: meta.as_ref().and_then(|m| m.collection.clone()),
-            collection_name: meta.as_ref().and_then(|m| m.collection_name.clone()),
+            name: meta.name.clone(),
+            base_name: meta.base_name.clone(),
+            image: meta.image.clone(),
+            category: meta.category.clone(),
+            category_name: meta.category_name.clone(),
+            rarity: meta.rarity.clone(),
+            rarity_name: meta.rarity_name.clone(),
+            rarity_color: meta.rarity_color.clone(),
+            collection: meta.collection.clone(),
+            collection_name: meta.collection_name.clone(),
             wear_name: None,
             stickers: Vec::new(),
-            reference_price_cents: meta.as_ref().map_or(0, |m| m.reference_price_cents),
-            discount_vs_reference_bps: meta.as_ref().map_or(0, |m| m.discount_vs_reference_bps),
+            reference_price_cents: meta.reference_price_cents,
+            discount_vs_reference_bps: meta.discount_vs_reference_bps,
             unlock_at_ms: None,
         });
     }

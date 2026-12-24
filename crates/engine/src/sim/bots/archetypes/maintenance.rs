@@ -365,6 +365,7 @@ impl World {
                     && stack.qty > 0
                     && !stack.is_locked(self.world_time_ms)
                     && !stack.is_collateral()
+                    && self.is_sku_tradable(&stack.sku)
             })
             .map(|stack| (stack.sku.clone(), stack.qty))
             .collect();
@@ -380,6 +381,7 @@ impl World {
                 instance.owner_id == firm.actor_id
                     && !instance.is_escrowed()
                     && !instance.is_locked(self.world_time_ms)
+                    && self.is_sku_tradable(&instance.sku)
             })
             .map(|instance| instance.id.clone())
             .take(4)

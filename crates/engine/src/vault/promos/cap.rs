@@ -24,8 +24,8 @@ impl crate::world::World {
         now_ms: i64,
     ) -> i64 {
         let desired = desired_max_cents.max(0);
-        if desired == 0 {
-            return 0;
+        if desired == 0 || !self.is_sku_promo_eligible(sku) {
+            return desired;
         }
         if let Some(promo) = self.vault_active_promo_at(sku, now_ms)
             && let Some(sale) = self.sku_promo_sale_cents(sku, promo.discount_bps)

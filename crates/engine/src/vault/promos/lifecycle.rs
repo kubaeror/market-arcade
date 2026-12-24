@@ -29,6 +29,11 @@ impl crate::world::World {
         if self.catalog.sku(sku).is_none() {
             return Err(WorldError::InvalidSku(sku.to_string()));
         }
+        if !self.is_sku_promo_eligible(sku) {
+            return Err(WorldError::ItemNotTradable {
+                sku: sku.to_string(),
+            });
+        }
         if discount_bps == 0 || discount_bps >= 10_000 {
             return Err(WorldError::InvalidAmount(
                 "promo discount must be 1..9999 bps".to_string(),

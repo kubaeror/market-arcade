@@ -865,6 +865,9 @@ impl crate::world::World {
                 if !self.market.seeds.contains_key(sku) && !self.catalog.skus.contains_key(sku) {
                     return Err(WorldError::InvalidSku(sku.clone()));
                 }
+                if self.catalog.sku(sku).is_some() {
+                    self.ensure_sku_tradable(sku)?;
+                }
                 let stackable = self.catalog.sku(sku).map_or_else(
                     || self.market.seed(sku).is_some_and(|seed| seed.stackable),
                     |meta| meta.stackable,
@@ -881,6 +884,9 @@ impl crate::world::World {
                         "unknown base item `{base}`"
                     )));
                 };
+                if !self.is_base_tradable(base) {
+                    return Err(WorldError::ItemNotTradable { sku: base.clone() });
+                }
                 if !meta.stackable && rule.max_qty_per_fill != 1 {
                     return Err(WorldError::InvalidAutoBuyRule(
                         "max_qty_per_fill must be 1 for unique base-item rules".to_string(),
@@ -926,7 +932,7 @@ impl crate::world::World {
             let Some(price) = order.price_cents else {
                 continue;
             };
-            if price <= 0 {
+            if price <= 0 || !self.is_sku_tradable(&order.sku) {
                 continue;
             }
             grouped.entry(order.sku.clone()).or_default().push((
@@ -969,6 +975,9 @@ impl crate::world::World {
         // evaluate in global price-time priority, not per-SKU order.
         let mut candidates: Vec<(i64, u64, String, String)> = Vec::new();
         for sku in &candidate_skus {
+            if !self.is_sku_tradable(sku) {
+                continue;
+            }
             let Some(order_ids) = ask_index.get(sku) else {
                 continue;
             };
@@ -1021,6 +1030,9 @@ impl crate::world::World {
             let Some(meta) = self.catalog.sku(&sku) else {
                 continue;
             };
+            if !self.is_sku_tradable(&sku) {
+                continue;
+            }
             if let Some(min_discount_bps) = rule.min_discount_bps {
                 let Ok(reference) = self.market_reference_price(&sku) else {
                     continue;

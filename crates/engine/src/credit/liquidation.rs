@@ -79,11 +79,19 @@ impl World {
         let Some(instance) = self.inventory.instances.get(instance_id).cloned() else {
             return 0;
         };
-        if instance.owner_id != actor_id {
+        if instance.owner_id != actor_id || !self.is_sku_tradable(&instance.sku) {
+            // Fail closed: legacy non-tradable collateral is never transferred
+            // or liquidated; it can only be removed/repaid by the borrower.
             return 0;
         }
         let fvm = crate::vault::pricing::instance_cashout_value_cents(self, &instance).max(1);
-        let price = self.liquidation_price_cents(&instance.sku, fvm);
+        let mut price = self.liquidation_price_cents(&instance.sku, fvm);
+        if instance.promo_purchase {
+            price = price.min(self.promo_purchase_guard_cap(instance.cost_basis_cents));
+        }
+        if price <= 0 {
+            return 0;
+        }
         let old_owner = instance.owner_id.clone();
         if let Some(stored) = self.inventory.instances.get_mut(instance_id) {
             stored.preserve_origin_before_transfer();
@@ -119,7 +127,11 @@ impl World {
         let Some(stack) = self.inventory.stacks.get(stack_id).cloned() else {
             return 0;
         };
-        if stack.owner_id != actor_id || !stack.is_collateral() || stack.qty == 0 {
+        if stack.owner_id != actor_id
+            || !stack.is_collateral()
+            || stack.qty == 0
+            || !self.is_sku_tradable(&stack.sku)
+        {
             return 0;
         }
         let take = units.min(stack.qty);
@@ -127,8 +139,16 @@ impl World {
             return 0;
         }
         let fvm_unit = crate::vault::pricing::stack_unit_value_cents(self, &stack.sku).max(1);
-        let price = self.liquidation_price_cents(&stack.sku, fvm_unit);
+        let mut price = self.liquidation_price_cents(&stack.sku, fvm_unit);
         let basis_total = stack.cost_basis_total_cents;
+        if stack.promo_purchase {
+            let basis_cap = self.promo_purchase_guard_cap(basis_total)
+                / i64::try_from(stack.qty.max(1)).unwrap_or(1);
+            price = price.min(basis_cap);
+        }
+        if price <= 0 {
+            return 0;
+        }
         let basis_take = mul_div_sat(
             basis_total,
             i64::try_from(take).unwrap_or(i64::MAX),

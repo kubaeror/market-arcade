@@ -105,9 +105,10 @@ impl World {
             .catalog
             .skus
             .iter()
-            .filter(|(_, meta)| {
-                home_categories.is_empty()
-                    || home_categories.iter().any(|cat| cat == &meta.category)
+            .filter(|(id, meta)| {
+                self.is_sku_tradable(id)
+                    && (home_categories.is_empty()
+                        || home_categories.iter().any(|cat| cat == &meta.category))
             })
             .map(|(sku, meta)| {
                 let rank = match meta.liquidity_tier.as_str() {
@@ -125,6 +126,9 @@ impl World {
             .collect();
         if pool.len() < want {
             for (sku, meta) in &self.catalog.skus {
+                if !self.is_sku_tradable(sku) {
+                    continue;
+                }
                 if !pool.iter().any(|(_, existing)| existing == sku) {
                     let rank = match meta.liquidity_tier.as_str() {
                         "high" => 2,

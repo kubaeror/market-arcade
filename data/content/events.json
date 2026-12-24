@@ -983,13 +983,12 @@
       "id": "camp_case_opening_party",
       "kind": "case_opening",
       "title": "Case Opening Party",
-      "subtitle": "Cases, capsules and keys at party prices before the next drop.",
+      "subtitle": "Cases and capsules at party prices before the next drop.",
       "eyebrow": "OPENING NIGHT",
       "badge": "UP TO -50%",
       "cta_label": "Open cases",
       "categories": [
-        "cases_capsules",
-        "keys"
+        "cases_capsules"
       ],
       "collections": [],
       "min_price_cents": null,

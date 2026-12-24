@@ -326,6 +326,9 @@ fn quote_sku_core(
     if !intake_state.accepts_buyback() || !category_state.accepts_buyback() {
         buyback = None;
     }
+    if !world.is_sku_tradable(sku) {
+        buyback = None;
+    }
     if world.vault_reserve_cents() < world.rules.vault.house.reserve_min_operating_cents.max(0) {
         buyback = None;
     }

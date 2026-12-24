@@ -95,6 +95,38 @@ pub fn partner_line_value_cents(
         let cap = crate::valuation::mul_div_sat(unit_fvm, PARTNER_RECEIVE_CAP_BPS, 10_000).max(1);
         unit_value = unit_value.min(cap).max(1);
         unit_value = world.promo_aware_max_buy_price(sku, unit_value);
+        // A-1 permanent guard: promo-purchased instances can never fetch more
+        // than their purchase cost-basis cap, regardless of promo/overhang
+        // expiry.
+        if let Some(id) = instance_id
+            && let Some(instance) = world.inventory.instances.get(id)
+            && instance.promo_purchase
+        {
+            unit_value = unit_value.min(world.promo_purchase_guard_cap(instance.cost_basis_cents));
+        }
     }
     unit_value.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX))
+}
+
+/// Partner valuation of one line with an owner-aware permanent A-1 guard for
+/// promo-purchased stack units on the partner-receives side.
+#[must_use]
+pub fn partner_line_value_cents_for_owner(
+    world: &crate::world::World,
+    model: PartnerModel,
+    owner_id: &str,
+    sku: &str,
+    instance_id: Option<&str>,
+    qty: u64,
+    side: PartnerItemSide,
+) -> i64 {
+    let value = partner_line_value_cents(world, model, sku, instance_id, qty, side);
+    if side == PartnerItemSide::PartnerReceives
+        && model != PartnerModel::Profile
+        && instance_id.is_none()
+        && let Some(unit_cap) = world.promo_purchase_stack_unit_cap(owner_id, sku, qty)
+    {
+        return value.min(unit_cap.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX)));
+    }
+    value
 }

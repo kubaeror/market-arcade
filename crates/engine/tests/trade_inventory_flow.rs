@@ -891,7 +891,7 @@ fn legacy_catalog_upgrade_rebuilds_index_seeds_and_trade_desk_backfills() {
     let partner = resolve_partner(&world, "trade_desk", Some(&alice)).expect("partner");
     let actor = partner.actor_id.clone();
     let full_total = query_trade_inventory(&world, &partner, Some(&alice), &query()).total;
-    assert_eq!(full_total, 307);
+    assert_eq!(full_total, 288);
 
     // Keep two starter stacks, sell one showcase unique to Alice, and keep
     // the Trade Desk seed flags set (an already-seeded legacy world).

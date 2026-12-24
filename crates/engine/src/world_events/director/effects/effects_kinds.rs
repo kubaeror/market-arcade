@@ -290,7 +290,10 @@ impl World {
                     "rifles".to_string(),
                 ];
                 for sku in self.pick_skus(rng, &cats, usize::try_from(count).unwrap_or(3), None) {
-                    if targets.len() >= capacity || self.vault_stock_units(&sku) == 0 {
+                    if targets.len() >= capacity
+                        || self.vault_stock_units(&sku) == 0
+                        || !self.is_sku_promo_eligible(&sku)
+                    {
                         continue;
                     }
                     let discount = rng
@@ -380,7 +383,8 @@ impl World {
                 let sku = self.pick_skus(rng, &cats, 1, None).into_iter().next();
                 let capacity =
                     super::effects_market::event_promo_capacity(self, event.start_at_ms, false);
-                if let Some(sku) = sku.filter(|_| capacity > 0) {
+                if let Some(sku) = sku.filter(|sku| capacity > 0 && self.is_sku_promo_eligible(sku))
+                {
                     let duration = event
                         .end_at_ms
                         .saturating_sub(event.start_at_ms)

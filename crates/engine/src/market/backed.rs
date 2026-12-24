@@ -282,6 +282,9 @@ impl World {
         let mut stackables: Vec<(u8, u8, i64, String)> = Vec::new();
         let mut uniques: Vec<(u8, u8, i64, String)> = Vec::new();
         for (sku, meta) in &self.catalog.skus {
+            if !self.is_sku_tradable(sku) {
+                continue;
+            }
             let Some(seed) = self.market.seeds.get(sku) else {
                 continue;
             };
@@ -405,6 +408,9 @@ impl World {
         let mut total_basis = 0i64;
         let mut category_basis: BTreeMap<String, i64> = BTreeMap::new();
         for sku in active {
+            if !self.is_sku_tradable(sku) {
+                continue;
+            }
             let Some(meta) = self.catalog.sku(sku).cloned() else {
                 continue;
             };
@@ -477,6 +483,7 @@ impl World {
         Ok(total_basis)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn reconcile_market_maker_hydration(&mut self) {
         let actor = if self.market_maker.actor_id.trim().is_empty() {
             MARKET_MAKER_ACTOR_ID.to_string()
@@ -507,9 +514,16 @@ impl World {
         let max_active = usize::from(self.rules.market_maker.max_active_skus)
             .clamp(1, MAX_BACKED_MARKET_MAKER_ACTIVE_SKUS);
         let mut seen = BTreeSet::new();
+        let tradable_active: BTreeSet<String> = self
+            .market_maker
+            .active_skus
+            .iter()
+            .filter(|sku| self.is_sku_tradable(sku))
+            .cloned()
+            .collect();
         self.market_maker
             .active_skus
-            .retain(|sku| seen.insert(sku.clone()));
+            .retain(|sku| seen.insert(sku.clone()) && tradable_active.contains(sku));
         self.market_maker.active_skus.truncate(max_active);
         let active = self.market_maker.active_skus.clone();
         for sku in &active {
@@ -1150,6 +1164,9 @@ impl World {
         for sku in &active {
             if open_orders >= max_pending {
                 break;
+            }
+            if !self.is_sku_tradable(sku) {
+                continue;
             }
             let Some(meta) = self.catalog.sku(sku).cloned() else {
                 continue;

@@ -24,6 +24,9 @@ pub(super) fn validate_instances(
                 instance_id: id.clone(),
             });
         };
+        if instance.owner_id == owner_id {
+            world.ensure_sku_tradable(&instance.sku)?;
+        }
         if instance.owner_id == owner_id && instance.is_collateral() {
             return Err(WorldError::CollateralLocked {
                 item_id: id.clone(),
@@ -61,6 +64,7 @@ pub(super) fn validate_stacks(
         let Some(meta) = world.catalog.sku(&line.sku) else {
             return Err(WorldError::InvalidSku(line.sku.clone()));
         };
+        world.ensure_sku_tradable(&line.sku)?;
         if !meta.stackable {
             return Err(WorldError::InvalidQuietDeal(format!(
                 "`{}` is not stackable",
@@ -233,6 +237,7 @@ pub(super) fn estimate_exposure_after(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn promo_aware_line_value_cents(
     world: &crate::world::World,
+    owner_id: &str,
     instances: &[String],
     stacks: &[StackLine],
     pct_bps: i64,
@@ -245,7 +250,10 @@ pub(super) fn promo_aware_line_value_cents(
         };
         let fvm = world.venue_unit_fvm_cents(&instance.sku, Some(id)).max(1);
         let desired = crate::valuation::mul_div_sat(fvm, pct_bps.max(1), 10_000).max(1);
-        let cap = world.promo_aware_max_buy_price(&instance.sku, desired);
+        let mut cap = world.promo_aware_max_buy_price(&instance.sku, desired);
+        if instance.promo_purchase {
+            cap = cap.min(world.promo_purchase_guard_cap(instance.cost_basis_cents));
+        }
         if cap < desired {
             any_capped = true;
         }
@@ -254,7 +262,10 @@ pub(super) fn promo_aware_line_value_cents(
     for line in stacks {
         let fvm = world.venue_unit_fvm_cents(&line.sku, None).max(1);
         let desired = crate::valuation::mul_div_sat(fvm, pct_bps.max(1), 10_000).max(1);
-        let cap = world.promo_aware_max_buy_price(&line.sku, desired);
+        let mut cap = world.promo_aware_max_buy_price(&line.sku, desired);
+        if let Some(cost_cap) = world.promo_purchase_stack_unit_cap(owner_id, &line.sku, line.qty) {
+            cap = cap.min(cost_cap);
+        }
         if cap < desired {
             any_capped = true;
         }

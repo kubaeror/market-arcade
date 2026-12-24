@@ -51,6 +51,9 @@ impl crate::world::World {
                 if candidates.len() >= MAX_VIRTUAL_CLEARANCE_CANDIDATES {
                     break;
                 }
+                if !self.is_sku_promo_eligible(sku) {
+                    continue;
+                }
                 if active_skus.contains(sku.as_str()) {
                     continue;
                 }
@@ -105,6 +108,9 @@ impl crate::world::World {
         let mut stock_iter = self.vault.stock_units.iter().peekable();
         let mut state_iter = self.vault.skus.iter().peekable();
         for (sku, meta) in &self.catalog.skus {
+            if !self.is_sku_promo_eligible(sku) {
+                continue;
+            }
             while stock_iter
                 .peek()
                 .is_some_and(|(key, _)| key.as_str() < sku.as_str())

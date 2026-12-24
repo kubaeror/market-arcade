@@ -61,6 +61,23 @@ impl crate::world::World {
                 "counterparty liquidity is insufficient".to_string(),
             ));
         }
+        // Validate tradability of every transferred item (defense in depth
+        // for legacy escrowed deals) before any mutation.
+        for id in deal
+            .give_instances
+            .iter()
+            .chain(deal.receive_instances.iter())
+        {
+            let Some(instance) = self.inventory.instances.get(id) else {
+                return Err(WorldError::InstanceNotFound {
+                    instance_id: id.clone(),
+                });
+            };
+            self.ensure_sku_tradable(&instance.sku)?;
+        }
+        for line in deal.give_stacks.iter().chain(deal.receive_stacks.iter()) {
+            self.ensure_sku_tradable(&line.sku)?;
+        }
         // Validate received items from counterparty before mutation.
         for id in &deal.receive_instances {
             let instance =
@@ -70,6 +87,7 @@ impl crate::world::World {
                     .ok_or_else(|| WorldError::InstanceNotFound {
                         instance_id: id.clone(),
                     })?;
+            self.ensure_sku_tradable(&instance.sku)?;
             if instance.owner_id != counterparty_actor
                 || instance.is_escrowed()
                 || instance.is_locked(self.world_time_ms)

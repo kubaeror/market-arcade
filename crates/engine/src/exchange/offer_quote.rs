@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use domain::enums::Wallet;
 
-use super::partners::{PartnerItemSide, partner_line_value_cents, resolve_partner};
+use super::partners::{
+    PartnerItemSide, partner_line_value_cents, partner_line_value_cents_for_owner, resolve_partner,
+};
 use super::state::{ExchangeLineQuote, ExchangeOfferRequest, ExchangePreview, PartnerDecision};
 use crate::error::WorldError;
 use crate::venues::StackLine;
@@ -38,6 +40,7 @@ fn check_stack_availability(
                 line.sku
             )));
         }
+        world.ensure_sku_tradable(&line.sku)?;
         *totals.entry(line.sku.clone()).or_insert(0) += line.qty;
     }
     for (sku, qty) in totals {
@@ -71,6 +74,9 @@ fn check_instance_availability(
                 instance_id: id.clone(),
             });
         };
+        if instance.owner_id == owner_id {
+            world.ensure_sku_tradable(&instance.sku)?;
+        }
         if instance.owner_id == owner_id && instance.is_collateral() {
             return Err(WorldError::CollateralLocked {
                 item_id: id.clone(),
@@ -263,9 +269,10 @@ fn validate_and_quote_inner(
         let fvm = world
             .venue_unit_fvm_cents(&line.sku, None)
             .saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX));
-        let value = partner_line_value_cents(
+        let value = partner_line_value_cents_for_owner(
             world,
             partner.model,
+            profile_id,
             &line.sku,
             None,
             line.qty,

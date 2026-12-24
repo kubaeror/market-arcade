@@ -86,6 +86,7 @@ impl World {
                     instance_id: id.clone(),
                 });
             }
+            self.ensure_sku_tradable(&instance.sku)?;
             if instance.is_collateral() {
                 return Err(WorldError::InvalidCollateral(format!(
                     "instance `{id}` is already collateral"
@@ -116,6 +117,7 @@ impl World {
             let Some(meta) = self.catalog.sku(&line.sku) else {
                 return Err(WorldError::InvalidSku(line.sku.clone()));
             };
+            self.ensure_sku_tradable(&line.sku)?;
             if !meta.stackable {
                 return Err(WorldError::InvalidCollateral(format!(
                     "`{}` is not stackable",

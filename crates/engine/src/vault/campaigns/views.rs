@@ -19,12 +19,10 @@ impl World {
     pub fn vault_campaign_stock(&self, campaign: &PromoCampaign) -> (u64, u64) {
         let mut total = 0u64;
         let mut left = 0u64;
-        for promo in self
-            .vault
-            .promos
-            .iter()
-            .filter(|promo| promo.campaign_id.as_deref() == Some(campaign.id.as_str()))
-        {
+        for promo in self.vault.promos.iter().filter(|promo| {
+            promo.campaign_id.as_deref() == Some(campaign.id.as_str())
+                && self.is_sku_promo_eligible(&promo.sku)
+        }) {
             total = total.saturating_add(promo.qty_limit);
             left = left.saturating_add(promo.remaining());
         }
@@ -48,7 +46,11 @@ impl World {
         self.vault
             .promos
             .iter()
-            .filter(|promo| promo.campaign_id.as_deref() == Some(campaign_id) && promo.sku == sku)
+            .filter(|promo| {
+                promo.campaign_id.as_deref() == Some(campaign_id)
+                    && promo.sku == sku
+                    && self.is_sku_promo_eligible(&promo.sku)
+            })
             .max_by(|a, b| {
                 a.start_at_ms
                     .cmp(&b.start_at_ms)
@@ -70,14 +72,20 @@ impl World {
                 ..CampaignItemView::default()
             };
         };
+        let active_promo = promo.filter(|promo| {
+            promo.is_active(now_ms)
+                && promo.remaining() > 0
+                && self.is_sku_promo_eligible(sku)
+                && self.is_sku_retail_sellable(sku)
+        });
         let reference = market_quote.reference_price_cents.max(1);
         let min_sale = self.rules.vault.pricing.min_sale_cents.max(1);
-        let sale_price = match promo {
-            Some(promo) if now_ms < promo.end_at_ms && promo.remaining() > 0 => {
+        let sale_price = match active_promo {
+            Some(promo) => {
                 let bps = 10_000i64.saturating_sub(i64::try_from(promo.discount_bps).unwrap_or(0));
                 round_bps(reference, bps.max(1)).max(min_sale)
             }
-            _ => normal_sale,
+            None => normal_sale,
         };
         let discount_bps = mul_div_sat(reference.saturating_sub(sale_price), 10_000, reference);
         let base_name = self
@@ -104,10 +112,10 @@ impl World {
             price_cents: normal_sale,
             sale_price_cents: sale_price,
             discount_bps,
-            promo_id: promo.map(|promo| promo.id.clone()),
-            promo_discount_bps: promo.map(|promo| promo.discount_bps),
+            promo_id: active_promo.map(|promo| promo.id.clone()),
+            promo_discount_bps: active_promo.map(|promo| promo.discount_bps),
             stock_units: self.vault_stock_units(sku),
-            promo_remaining: promo.map_or(0, Promo::remaining),
+            promo_remaining: active_promo.map_or(0, Promo::remaining),
         }
     }
 
@@ -118,7 +126,10 @@ impl World {
         owner_id: Option<&str>,
         now_ms: i64,
     ) -> Result<Option<CampaignItemView>, WorldError> {
-        if self.catalog.sku(sku).is_none() {
+        if self.catalog.sku(sku).is_none()
+            || !self.is_sku_promo_eligible(sku)
+            || !self.is_sku_retail_sellable(sku)
+        {
             return Ok(None);
         }
         let promo = self.campaign_promo(campaign_id, sku);
@@ -153,10 +164,12 @@ impl World {
         let state = self.vault_campaign_state(campaign, now_ms);
         let (stock_total, stock_left) = self.vault_campaign_stock(campaign);
         let mut items = Vec::new();
+        let mut visible_skus = Vec::new();
         let mut actual = 0u64;
         for sku in &campaign.featured_skus {
             if let Some(item) = self.campaign_item_view_at(&campaign.id, sku, owner_id, now_ms)? {
                 actual = actual.max(item.promo_discount_bps.unwrap_or(0));
+                visible_skus.push(sku.clone());
                 items.push(item);
             }
         }
@@ -211,7 +224,7 @@ impl World {
             collections: campaign.collections.clone(),
             stock_total,
             stock_left,
-            featured_skus: campaign.featured_skus.clone(),
+            featured_skus: visible_skus,
             items,
             boom_kinds: campaign.boom_kinds.clone(),
         })
