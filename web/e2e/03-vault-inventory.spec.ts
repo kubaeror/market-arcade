@@ -92,12 +92,12 @@ test.describe('VAULT730, inventory and item systems', () => {
     await expect(sellModal.getByText('Sell 3 of 10')).toBeVisible()
     await expect(sellModal.getByText(/Owned items/)).toBeVisible()
     // Server buyback preview appears before confirming.
-    await expect(sellModal.getByRole('button', { name: /Sell 3 item\(s\)/ })).toBeEnabled()
+    await expect(sellModal.getByRole('button', { name: /Sell 3 items/ })).toBeEnabled()
     const [sellResponse] = await Promise.all([
       page.waitForResponse(
         (res) => res.url().endsWith('/api/vault/buyback') && res.request().method() === 'POST',
       ),
-      sellModal.getByRole('button', { name: /Sell 3 item\(s\)/ }).click(),
+      sellModal.getByRole('button', { name: /Sell 3 items/ }).click(),
     ])
     expect(sellResponse.ok()).toBeTruthy()
     const saleComplete = page.getByRole('dialog', { name: 'Sale complete' })
