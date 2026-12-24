@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { errorMessage } from '../../api/client'
@@ -115,6 +115,28 @@ export function TradePage() {
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [bulkMode, setBulkMode] = useState(false)
   const [inspect, setInspect] = useState<{ cards: TradeCardData[]; index: number } | null>(null)
+  const offerBarRef = useRef<HTMLElement>(null)
+  const [offerBarHeight, setOfferBarHeight] = useState<number | null>(null)
+
+  useEffect(() => {
+    const bar = offerBarRef.current
+    if (!bar) {
+      return
+    }
+    const measure = () => {
+      const height = Math.ceil(bar.getBoundingClientRect().height)
+      if (height > 0) {
+        setOfferBarHeight(height)
+      }
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      return
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [])
 
   const favoritesQuery = useTradeFavorites(profileId)
   const favoriteSet = useMemo(
@@ -239,7 +261,16 @@ export function TradePage() {
   )
 
   return (
-    <PageShell width="wide" spacing="space-y-3">
+    <PageShell
+      width="wide"
+      spacing="space-y-3"
+      data-testid="trade-shell"
+      style={
+        offerBarHeight != null
+          ? ({ '--trade-offer-bar-height': `${offerBarHeight}px` } as CSSProperties)
+          : undefined
+      }
+    >
       <TradePageHeader
         inventoryCount={inventoryItems.length}
         activeFilterCount={activeCount}
@@ -248,6 +279,7 @@ export function TradePage() {
       />
 
       <TradeOfferBar
+        barRef={offerBarRef}
         vaultBalanceCents={vaultBalanceCents}
         hasTerms={offer.hasTerms}
         giveCount={offer.giveCount}
@@ -300,13 +332,13 @@ export function TradePage() {
 
       <div className="grid gap-3 lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[260px_248px_minmax(0,1fr)]">
         <aside className="hidden xl:block" aria-label="Your inventory">
-          <div className="sticky top-[var(--shell-sticky-top)] max-h-[calc(100vh-var(--shell-sticky-top)-16px)] overflow-y-auto rounded-panel border border-line bg-surface p-3">
+          <div className="sticky top-[calc(var(--shell-sticky-top)+var(--trade-offer-bar-height)+12px)] max-h-[calc(100vh-var(--shell-sticky-top)-var(--trade-offer-bar-height)-24px)] overflow-y-auto rounded-panel border border-line bg-surface p-3">
             {inventoryPanel}
           </div>
         </aside>
 
         <aside className="hidden lg:block" aria-label="Trade filters">
-          <div className="sticky top-[var(--shell-sticky-top)] max-h-[calc(100vh-var(--shell-sticky-top)-16px)] overflow-y-auto rounded-panel border border-line bg-surface p-3.5">
+          <div className="sticky top-[calc(var(--shell-sticky-top)+var(--trade-offer-bar-height)+12px)] max-h-[calc(100vh-var(--shell-sticky-top)-var(--trade-offer-bar-height)-24px)] overflow-y-auto rounded-panel border border-line bg-surface p-3.5">
             {filterPanel}
           </div>
         </aside>

@@ -124,18 +124,18 @@ budgets.
 Baseline and budgets on 2026-12-24 (Node 26, Vite production build; includes
 the Auto-Buy / Sniper rules drawer chunk). After Phase H0/H1 foundations +
 Market/Vault and H2/H3 Trade + Exchange/Quiet/Lots alignment the measured
-build was 2,119,239 B raw / 655,383 B gzip total JS (one shared bundle per
-route + entry; CSS counted separately), 156,034 B raw / 21,286 B gzip CSS and
-456,010 B raw / 140,818 B gzip entry JS — still within the unchanged budgets
+build was 2,119,772 B raw / 655,568 B gzip total JS (one shared bundle per
+route + entry; CSS counted separately), 156,396 B raw / 21,366 B gzip CSS and
+456,010 B raw / 140,823 B gzip entry JS — still within the unchanged budgets
 below:
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,119,239 B | 2,160,000 B | 655,383 B | 665,000 B |
-| Total CSS (1 file) | 156,034 B | 165,000 B | 21,286 B | 22,500 B |
-| Largest JS chunk (`assets/index-*.js`) | 456,010 B | 600,000 B | 140,818 B | 175,000 B |
-| Entry JS (`assets/index-*.js`) | 456,010 B | 600,000 B | 140,818 B | 175,000 B |
-| Entry CSS (`assets/index-*.css`) | 156,034 B | 165,000 B | 21,286 B | 22,500 B |
+| Total JS (all chunks) | 2,119,772 B | 2,160,000 B | 655,568 B | 665,000 B |
+| Total CSS (1 file) | 156,396 B | 165,000 B | 21,366 B | 22,500 B |
+| Largest JS chunk (`assets/index-*.js`) | 456,010 B | 600,000 B | 140,823 B | 175,000 B |
+| Entry JS (`assets/index-*.js`) | 456,010 B | 600,000 B | 140,823 B | 175,000 B |
+| Entry CSS (`assets/index-*.css`) | 156,396 B | 165,000 B | 21,366 B | 22,500 B |
 
 Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting
 reduces the entry payload substantially (`543→452 kB` raw) while aggregate

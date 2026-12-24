@@ -122,6 +122,9 @@
      optional CategoryRail 40px). Page sidebars use these instead of magic px. */
   --shell-header-height: 100px;
   --shell-sticky-top: 112px;
+  /* Measured height of the Trade offer bar (updated by TradePage); keeps
+     Trade sidebars below the sticky bar at lg+ without magic offsets. */
+  --trade-offer-bar-height: 124px;
 
   /* Shared storefront hero/menu/overlay surfaces. */
   --hero-surface:

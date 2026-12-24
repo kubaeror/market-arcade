@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type Ref } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Calculator, SlidersHorizontal, Wallet } from 'lucide-react'
 
@@ -11,6 +11,7 @@ import { InlineError } from '../ui/States'
 import { DecisionBadge } from '../ui/StatusBadge'
 
 export interface TradeOfferBarProps {
+  barRef?: Ref<HTMLElement>
   vaultBalanceCents: number
   hasTerms: boolean
   giveCount: number
@@ -36,6 +37,7 @@ export interface TradeOfferBarProps {
 }
 
 export function TradeOfferBar({
+  barRef,
   vaultBalanceCents,
   hasTerms,
   giveCount,
@@ -75,6 +77,7 @@ export function TradeOfferBar({
 
   return (
     <section
+      ref={barRef}
       aria-label="Trade offer bar"
       className="sticky top-[var(--shell-sticky-top)] z-30 max-h-[min(60dvh,420px)] overflow-y-auto rounded-panel border border-line-strong bg-surface/95 px-3 py-2 shadow-card backdrop-blur lg:max-h-none lg:overflow-visible"
       data-testid="trade-offer-bar"
