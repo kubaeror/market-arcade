@@ -19,7 +19,7 @@ import {
   formatUsd,
   humanizeKey,
 } from '../../lib/format'
-import { Badge } from '../ui/Badge'
+import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
 import { Pagination } from '../ui/Pagination'
@@ -145,7 +145,7 @@ export function ScreenerResults({
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-bg/35 px-4 py-2.5 text-micro">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge
-                        tone={selectedSkus.length > 0 ? 'lavender-dim' : 'neutral'}
+                        tone={selectedSkus.length > 0 ? 'info' : 'neutral'}
                         mono
                       >
                         {selectedSkus.length} selected
@@ -258,15 +258,7 @@ export function ScreenerResults({
                                       {displayName}
                                     </p>
                                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-micro text-text3">
-                                      <span
-                                        className="rounded-full px-1.5 py-0.5"
-                                        style={{
-                                          color: row.rarity_color,
-                                          backgroundColor: `${row.rarity_color}18`,
-                                        }}
-                                      >
-                                        {row.rarity_name}
-                                      </span>
+                                      <RarityPill label={row.rarity_name} color={row.rarity_color} />
                                       <span>{row.category_name}</span>
                                     </div>
                                     <span
@@ -384,7 +376,7 @@ function ScreenerCell({ column, row }: { column: ScreenerColumnId; row: Screener
                 : row.intake_state === 'full'
                   ? 'loss'
                   : row.intake_state === 'reopening'
-                    ? 'lavender-dim'
+                    ? 'info'
                     : 'neutral'
           }
         >

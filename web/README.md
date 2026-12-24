@@ -181,11 +181,18 @@ suite in its dedicated `e2e` CI job (see `.github/workflows/ci.yml`).
   numerals for prices/floats/percentages) via `@fontsource-variable/inter`.
 - Design-system guards (`src/lib/designSystemGuards.test.ts`) fail new
   sub-10px text, raw hex utility classes or literal inline-style hex colors,
-  arbitrary radii, page-root max-widths or hand-rolled `role="tablist"` outside
-  the documented migration allowlists; component tests for the shared
-  primitives live in `src/components/ui/primitives.test.tsx`,
+  arbitrary radii, page-root max-widths, legacy Badge tone aliases in literal
+  or dynamic `tone={…}`/helper-map expressions, hand-rolled `role="tablist"` or
+  unlabeled icon-only buttons outside the documented migration allowlists;
+  component tests for the shared primitives live in
+  `src/components/ui/primitives.test.tsx`,
   `src/components/ui/ItemRow.test.tsx` and
   `src/components/skins/CardParts.test.tsx`.
+- Responsive shell: the top-bar command-palette search entry is visible at all
+  breakpoints (icon-only below `2xl`, expanded with label/shortcut at `2xl`),
+  Market/Vault balance pills collapse below `md` into the mobile navigation
+  drawer and profile menu, and Trade keeps a compact collapsible offer bar with
+  always-visible decision/error status on `<lg`.
 - Shared storefront UI: `components/storefront/` holds the campaign hero
   carousel and horizontal deal rows used by the public landing and VAULT730
   storefront; `MarketHero` was replaced by the compact `StorefrontPageHeader`
@@ -203,8 +210,8 @@ suite in its dedicated `e2e` CI job (see `.github/workflows/ci.yml`).
   Hall of Fame, Newsroom, Journal, Network, Quests, Predictions, Portfolio,
   Credit, Office, Operator, Screener, Replay, Sticker Boom) use `PageShell`
   widths, `PageHeader` (or the `hero-surface` token), shared `Table`/tabs/
-  pagination and token colors. Only the profile picker/landing legacy widths
-  and OfficeScene art hex remain in the design-system guard allowlists.
+  pagination and token colors. Only the profile picker/landing intrinsic
+  widths and OfficeScene art hex remain in the design-system guard allowlists.
 - Campaign/deals wiring: `/api/vault/campaigns` drives the hero carousel and
   `/api/vault/deals` drives the storefront rows; `/vault?campaign=...&promo_only=true`
   CTA links translate to `only_sale=true` plus campaign filter metadata.

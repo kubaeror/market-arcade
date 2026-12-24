@@ -270,7 +270,7 @@ describe('CollectionsPage', () => {
     renderPage()
 
     const openButton = await screen.findByRole('button', {
-      name: 'Open collection The Spy Tech Collection',
+      name: /Open collection .*The Spy Tech Collection/,
     })
     await user.click(openButton)
 
@@ -384,7 +384,7 @@ describe('CollectionsPage stale refresh errors', () => {
     const user = userEvent.setup()
     const { client } = renderPage()
     await user.click(
-      await screen.findByRole('button', { name: 'Open collection The Spy Tech Collection' }),
+      await screen.findByRole('button', { name: /Open collection .*The Spy Tech Collection/ }),
     )
     const dialog = await screen.findByRole('dialog', { name: 'The Spy Tech Collection' })
     await waitFor(() => expect(within(dialog).getByText('AK-47 | AUTOEXEC')).toBeInTheDocument())

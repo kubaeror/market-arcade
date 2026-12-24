@@ -27,9 +27,9 @@ export function CollectionCard({ collection, onOpen }: CollectionCardProps) {
       <button
         type="button"
         onClick={() => onOpen(collection.id)}
-        aria-label={`Open collection ${collection.name}`}
         className="flex h-full w-full flex-col text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-lavender"
       >
+        <span className="sr-only">Open collection </span>
         <div className="relative border-b border-line bg-canvas/60 p-2.5">
           {previews.length > 0 ? (
             <div className="grid aspect-[16/9] grid-cols-2 gap-1.5 overflow-hidden rounded-card">
