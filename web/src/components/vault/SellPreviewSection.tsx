@@ -100,7 +100,7 @@ export function SellPreviewSection({
                       <Link
                         to={`/market/${encodeURIComponent(primaryCandidate.sku)}?intent=sell`}
                         onClick={onClose}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-purple/40 bg-purple/8 px-3 text-xs font-medium text-lavender-dim hover:bg-purple/12"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-card border border-purple/40 bg-purple/8 px-3 text-xs font-medium text-lavender-dim hover:bg-purple/12"
                       >
                         <ExternalLink className="size-3.5" aria-hidden /> Sell on Market
                       </Link>
@@ -108,7 +108,7 @@ export function SellPreviewSection({
                     <Link
                       to="/exchange?tab=lot-house"
                       onClick={onClose}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:border-lavender/40 hover:text-lavender"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:border-lavender/40 hover:text-lavender"
                     >
                       Create bundle lot
                     </Link>
@@ -179,7 +179,7 @@ export function SellPreviewSection({
 
                   <div className="overflow-hidden rounded-lg border border-line">
                     <table className="w-full text-[11px]">
-                      <thead className="bg-raised/60 text-[9px] tracking-wide text-text3 uppercase">
+                      <thead className="bg-raised/60 text-micro tracking-wide text-text3 uppercase">
                         <tr>
                           <th className="px-2 py-1.5 text-left font-medium">Item</th>
                           <th className="px-2 py-1.5 text-right font-medium">Qty</th>
@@ -196,7 +196,7 @@ export function SellPreviewSection({
                               title={`${skuDisplayName(line.sku)} · ${line.sku}`}
                             >
                               {skuDisplayName(line.sku)}
-                              <span className="ml-1.5 text-[9px] text-text3 uppercase">
+                              <span className="ml-1.5 text-micro text-text3 uppercase">
                                 {intakeStateLabel(line.intake_state)}
                               </span>
                             </td>

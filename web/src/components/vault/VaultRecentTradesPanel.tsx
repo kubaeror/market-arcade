@@ -18,7 +18,7 @@ export function VaultRecentTradesPanel({ trades }: { trades: TapeEntry[] }) {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-[11px]">
-                  <thead className="text-[9px] tracking-wide text-text3 uppercase">
+                  <thead className="text-micro tracking-wide text-text3 uppercase">
                     <tr className="border-b border-line">
                       <th className="px-2 py-1.5 text-left font-medium">World time</th>
                       <th className="px-2 py-1.5 text-left font-medium">Venue</th>

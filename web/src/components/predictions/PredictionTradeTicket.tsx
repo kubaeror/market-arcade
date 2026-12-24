@@ -128,7 +128,7 @@ export function PredictionTradeTicket({
     return (
       <section className="panel-surface space-y-3 p-4">
         <div className="flex items-center gap-2">
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-text3">
+          <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-text3">
             <Lock className="size-4" aria-hidden />
           </span>
           <div>
@@ -231,7 +231,7 @@ export function PredictionTradeTicket({
                 }}
                 disabled={option === 'sell' && heldShares === 0}
                 className={cn(
-                  'h-7 rounded-[8px] px-3 font-display text-[11px] font-semibold capitalize transition-colors disabled:opacity-40',
+                  'h-7 rounded-control px-3 font-display text-[11px] font-semibold capitalize transition-colors disabled:opacity-40',
                   action === option ? 'bg-raised2 text-text' : 'text-text3 hover:text-text2',
                 )}
               >
@@ -307,13 +307,13 @@ export function PredictionTradeTicket({
 
         <div className="grid grid-cols-2 gap-2 text-[11px]">
           <div className="rounded-lg border border-line bg-bg/40 px-2.5 py-2">
-            <p className="text-[9px] tracking-wide text-text3 uppercase">Price</p>
+            <p className="text-micro tracking-wide text-text3 uppercase">Price</p>
             <p className="num mt-0.5 font-semibold text-text">
               {formatPredictionCents(sidePrice)} · {formatPredictionPercent(sidePrice)}
             </p>
           </div>
           <div className="rounded-lg border border-line bg-bg/40 px-2.5 py-2">
-            <p className="text-[9px] tracking-wide text-text3 uppercase">
+            <p className="text-micro tracking-wide text-text3 uppercase">
               {side === 'yes' ? 'NO' : 'YES'} counterpart
             </p>
             <p className="num mt-0.5 font-semibold text-text">

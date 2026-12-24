@@ -109,7 +109,7 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
               <div
                 key={`${item.kind}:${item.instance_id ?? item.sku}`}
                 className={cn(
-                  'rounded-[10px] border bg-bg/50 transition-colors',
+                  'rounded-card border bg-bg/50 transition-colors',
                   active ? 'border-lavender-dim/40 bg-lavender-dim/6' : 'border-line hover:border-line-strong',
                 )}
               >
@@ -128,7 +128,7 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
                     >
                       <ItemImage image={detail?.image} alt={label} className="size-full p-1" />
                       {selectedInstance && (
-                        <span className="absolute inset-x-0 bottom-0 bg-lavender-dim/85 py-0.5 text-center text-[8px] font-bold text-[#100f14]">
+                        <span className="absolute inset-x-0 bottom-0 bg-lavender-dim/85 py-0.5 text-center text-micro font-bold text-[#100f14]">
                           ADDED
                         </span>
                       )}
@@ -150,13 +150,13 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
                         <RarityPill
                           label={detail.rarity_name}
                           color={rarityColor}
-                          className="px-1.5 py-0 text-[9px]"
+                          className="px-1.5 py-0 text-micro"
                         />
                       )}
                       {isInstance ? (
                         <>
                           {item.wear && (
-                            <Badge tone="outline" className="px-1.5 py-0 text-[9px]">
+                            <Badge tone="outline" className="px-1.5 py-0 text-micro">
                               {wearText(item.wear)}
                             </Badge>
                           )}
@@ -164,7 +164,7 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
                             <span className="num text-[10px] text-text3">{formatFloatMicro(item.float_micro)}</span>
                           )}
                           {item.pattern_tier && (
-                            <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
+                            <Badge tone="lavender-dim" className="px-1.5 py-0 text-micro">
                               {patternTierLabel(item.pattern_tier) ?? item.pattern_tier}
                             </Badge>
                           )}
@@ -173,7 +173,7 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
                         <span className="num text-[10px] text-text3">×{formatQty(item.qty)} available</span>
                       )}
                       {item.sticker_count > 0 && (
-                        <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+                        <Badge tone="lavender" className="px-1.5 py-0 text-micro">
                           {item.sticker_count} sticker{item.sticker_count === 1 ? '' : 's'}
                         </Badge>
                       )}
@@ -181,8 +181,8 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="num text-xs font-semibold text-text">{formatUsd(item.partner_value_cents)}</p>
-                    <p className="text-[9px] tracking-wide text-text3 uppercase">Partner value</p>
-                    <p className="num text-[9px] text-text3">FVM {formatUsd(item.fvm_cents)}</p>
+                    <p className="text-micro tracking-wide text-text3 uppercase">Partner value</p>
+                    <p className="num text-micro text-text3">FVM {formatUsd(item.fvm_cents)}</p>
                   </div>
                 </div>
                 {!isInstance && (

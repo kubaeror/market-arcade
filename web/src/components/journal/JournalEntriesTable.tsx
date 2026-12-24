@@ -122,11 +122,11 @@ export function JournalEntriesTable({
                           {formatDateTime(entry.atMs)}
                         </TD>
                         <TD>
-                          <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-[9px]">
+                          <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-micro">
                             {VENUE_LABEL[entry.venue] ?? entry.venue.toUpperCase()}
                           </Badge>
                           {entry.isPrivate && (
-                            <span className="mt-1 flex items-center gap-1 text-[9px] text-text3">
+                            <span className="mt-1 flex items-center gap-1 text-micro text-text3">
                               <Lock className="size-2.5" aria-hidden /> private
                             </span>
                           )}
@@ -146,7 +146,7 @@ export function JournalEntriesTable({
                                 {itemDisplayName({ name: lookup.get(entry.sku)?.name, sku: entry.sku })}
                               </Link>
                             )}
-                            <span className="num block max-w-[220px] truncate text-[9px] text-text3">
+                            <span className="num block max-w-[220px] truncate text-micro text-text3">
                               {entry.id}
                             </span>
                           </div>
@@ -160,7 +160,7 @@ export function JournalEntriesTable({
                                   ? 'lavender'
                                   : 'neutral'
                             }
-                            className="text-[9px] uppercase"
+                            className="text-micro uppercase"
                           >
                             {entry.side}
                           </Badge>
@@ -191,7 +191,7 @@ export function JournalEntriesTable({
                             ) : (
                               <>
                                 {entry.tags.slice(0, 3).map((tag) => (
-                                  <Badge key={tag} tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
+                                  <Badge key={tag} tone="lavender-dim" className="px-1.5 py-0 text-micro">
                                     {tag}
                                   </Badge>
                                 ))}

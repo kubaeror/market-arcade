@@ -96,7 +96,7 @@ export function ProfilePreviewModal({
             <MiniStat label="Rank" value={`#${selected.rank}`} />
             <MiniStat label="Net worth" value={formatUsd(selected.net_worth_cents)} />
             <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">7D change</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">7D change</p>
               {selected.change_7d_cents != null ? (
                 <p
                   className={cn(
@@ -186,7 +186,7 @@ export function ProfilePreviewModal({
 function MiniStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
-      <p className="text-[9px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p className="num mt-0.5 text-xs font-semibold text-text">{value}</p>
     </div>
   )

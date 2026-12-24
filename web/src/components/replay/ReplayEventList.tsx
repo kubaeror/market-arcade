@@ -73,10 +73,10 @@ export function ReplayEventList({
                           )}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <Badge tone={meta.tone} className="px-1.5 py-0 text-[9px]">
+                            <Badge tone={meta.tone} className="px-1.5 py-0 text-micro">
                               {meta.label}
                             </Badge>
-                            <span className="num text-[9px] text-text3">
+                            <span className="num text-micro text-text3">
                               {formatWorldTime(event.atMs)}
                             </span>
                           </div>

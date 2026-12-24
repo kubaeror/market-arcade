@@ -47,7 +47,7 @@ export function WorldTab({ query }: { query: ReturnType<typeof useOperatorWorld>
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="panel-surface overflow-hidden">
           <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender-dim">
+            <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender-dim">
               <Globe2 className="size-4" aria-hidden />
             </span>
             <div>
@@ -86,7 +86,7 @@ export function WorldTab({ query }: { query: ReturnType<typeof useOperatorWorld>
 
         <section className="panel-surface overflow-hidden">
           <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
+            <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender">
               <ShieldAlert className="size-4" aria-hidden />
             </span>
             <div>

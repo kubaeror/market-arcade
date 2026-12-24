@@ -94,19 +94,19 @@ export function QuestsHero({
           </div>
           <div className="grid grid-cols-4 gap-1.5 text-center">
             <div className="rounded-lg border border-line bg-surface/60 px-1.5 py-1.5">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Ready</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Ready</p>
               <p className="num mt-0.5 text-sm font-semibold text-profit">{counts.ready}</p>
             </div>
             <div className="rounded-lg border border-line bg-surface/60 px-1.5 py-1.5">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Active</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Active</p>
               <p className="num mt-0.5 text-sm font-semibold text-lavender">{counts.active}</p>
             </div>
             <div className="rounded-lg border border-line bg-surface/60 px-1.5 py-1.5">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Available</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Available</p>
               <p className="num mt-0.5 text-sm font-semibold text-lavender-dim">{counts.available}</p>
             </div>
             <div className="rounded-lg border border-line bg-surface/60 px-1.5 py-1.5">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Claimed</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Claimed</p>
               <p className="num mt-0.5 text-sm font-semibold text-text2">{counts.claimed}</p>
             </div>
           </div>
@@ -124,12 +124,12 @@ export function QuestsHero({
             {titles.length > 0 ? (
               <div className="mt-1.5 flex flex-wrap gap-1">
                 {titles.slice(0, 4).map((title) => (
-                  <Badge key={title} tone="lavender" className="text-[9px]">
+                  <Badge key={title} tone="lavender" className="text-micro">
                     {humanizeKey(title)}
                   </Badge>
                 ))}
                 {titles.length > 4 && (
-                  <Badge tone="outline" className="text-[9px]">
+                  <Badge tone="outline" className="text-micro">
                     +{titles.length - 4} more
                   </Badge>
                 )}

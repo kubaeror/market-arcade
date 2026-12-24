@@ -62,7 +62,7 @@ export function VaultInstanceList({
                 className="size-full p-1.5"
                 glowColor={detail.rarity_color}
               />
-              <span className="num absolute bottom-1 left-1 rounded border border-line bg-black/65 px-1 text-[9px] text-text2">
+              <span className="num absolute bottom-1 left-1 rounded border border-line bg-black/65 px-1 text-micro text-text2">
                 {formatFloatMicro(instance.float_micro)}
               </span>
             </div>
@@ -118,7 +118,7 @@ export function VaultInstanceList({
                         <span
                           key={`${sticker.slot}-${sticker.sticker_sku}`}
                           title={`Slot ${sticker.slot + 1}: ${skuDisplayName(sticker.sticker_sku)}`}
-                          className="flex size-5 items-center justify-center rounded border border-line bg-raised text-[9px] font-semibold text-text2"
+                          className="flex size-5 items-center justify-center rounded border border-line bg-raised text-micro font-semibold text-text2"
                         >
                           {sticker.slot + 1}
                         </span>

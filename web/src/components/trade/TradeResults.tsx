@@ -69,9 +69,9 @@ export function TradeResults({
       {loading && !hasData ? (
         <div className={GRID_CLASS} aria-label="Loading Trade inventory">
           {Array.from({ length: 10 }).map((_, index) => (
-            <div key={index} className="rounded-[9px] border border-line bg-surface p-2">
+            <div key={index} className="rounded-card border border-line bg-surface p-2">
               <Skeleton className="h-4 w-16" />
-              <Skeleton className="mt-1 aspect-[4/3] w-full rounded-[6px]" />
+              <Skeleton className="mt-1 aspect-[4/3] w-full rounded-inner" />
               <Skeleton className="mt-2 h-3.5 w-4/5" />
               <Skeleton className="mt-1 h-2.5 w-1/2" />
               <Skeleton className="mt-2 h-4 w-1/3" />

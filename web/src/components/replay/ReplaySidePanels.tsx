@@ -45,10 +45,10 @@ export function ReplaySidePanels({
                           {snapshotHeadlines.map((article) => (
                             <li key={article.id} className="rounded-card border border-line bg-bg/35 px-3 py-2 text-xs">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge tone={newsCategoryTone(article.category)} className="text-[9px]">
+                                <Badge tone={newsCategoryTone(article.category)} className="text-micro">
                                   {newsCategoryLabel(article.category)}
                                 </Badge>
-                                {article.is_rumor && <Badge tone="warn" className="text-[9px]">Rumour</Badge>}
+                                {article.is_rumor && <Badge tone="warn" className="text-micro">Rumour</Badge>}
                                 <span className="num text-[10px] text-text3">
                                   {formatWorldTime(article.world_time_ms)}
                                 </span>
@@ -105,7 +105,7 @@ export function ReplaySidePanels({
                                   {skuDisplayName(order.sku)}
                                 </TD>
                                 <TD>
-                                  <Badge tone={order.side === 'buy' ? 'lavender-dim' : 'lavender'} className="text-[9px] uppercase">
+                                  <Badge tone={order.side === 'buy' ? 'lavender-dim' : 'lavender'} className="text-micro uppercase">
                                     {order.side}
                                   </Badge>
                                 </TD>
@@ -125,7 +125,7 @@ export function ReplaySidePanels({
                                           ? 'lavender-dim'
                                           : 'neutral'
                                     }
-                                    className="text-[9px]"
+                                    className="text-micro"
                                   >
                                     {orderStatusLabel(order.status)}
                                   </Badge>

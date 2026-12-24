@@ -190,15 +190,15 @@ export function QuietDesk({ profileId }: QuietDeskProps) {
             </div>
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="rounded-xl border border-line bg-bg/50 px-2 py-2">
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Trust level</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Trust level</p>
                 <p className="num mt-0.5 text-sm font-semibold text-text">L{cipher?.level ?? 1}</p>
               </div>
               <div className="rounded-xl border border-line bg-bg/50 px-2 py-2">
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Broker cut</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Broker cut</p>
                 <p className="num mt-0.5 text-sm font-semibold text-lavender">{formatRateBps(cutBps, 1)}</p>
               </div>
               <div className="rounded-xl border border-line bg-bg/50 px-2 py-2">
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Leaks</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Leaks</p>
                 <p className="num mt-0.5 text-sm font-semibold text-text">{exposure.leak_count}</p>
               </div>
             </div>

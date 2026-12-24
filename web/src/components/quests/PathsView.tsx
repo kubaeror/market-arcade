@@ -88,19 +88,19 @@ export function PathsView({
           </p>
           <div className="grid gap-2 sm:grid-cols-3">
             <div className="rounded-xl border border-line bg-bg/50 px-3 py-2">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Active path</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Active path</p>
               <p className="mt-0.5 font-display text-sm font-semibold text-lavender-dim">
                 {activePathLabel}
               </p>
             </div>
             <div className="rounded-xl border border-line bg-bg/50 px-3 py-2">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Declaration gate</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Declaration gate</p>
               <p className="mt-0.5 text-sm font-semibold text-text">
                 {pathsUnlocked ? 'Unlocked' : `Chapter 8 (now ${currentChapter})`}
               </p>
             </div>
             <div className="rounded-xl border border-line bg-bg/50 px-3 py-2">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Capstones completed</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Capstones completed</p>
               <p className="num mt-0.5 text-sm font-semibold text-lavender">
                 {paths.filter((path) => path.capstone_completed).length} / {paths.length || 4}
               </p>
@@ -178,7 +178,7 @@ export function PathsView({
                       <span className="text-text3"> · reward title </span>
                       {humanizeKey(path.title_reward)}
                     </p>
-                    <Badge tone={path.capstone_completed ? 'profit' : 'outline'} className="mt-1 text-[9px]">
+                    <Badge tone={path.capstone_completed ? 'profit' : 'outline'} className="mt-1 text-micro">
                       {path.capstone_completed ? 'Completed' : 'Not completed'}
                     </Badge>
                   </div>

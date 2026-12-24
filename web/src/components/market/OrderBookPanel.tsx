@@ -44,13 +44,13 @@ function DepthRow({
       <span className="num relative z-10 flex items-center gap-1 text-text2">
         {own && (
           <span
-            className="size-1.5 rounded-full bg-lavender shadow-[0_0_6px_#806cf5]"
+            className="size-1.5 rounded-full bg-lavender shadow-[0_0_6px_var(--color-purple)]"
             title={`Your quantity on this level: ${formatQty(level.own_qty)}`}
           />
         )}
         {marketMakerQty > 0 && (
           <span
-            className="rounded border border-lavender-dim/40 bg-lavender-dim/10 px-1 text-[9px] font-semibold tracking-wide text-lavender-dim"
+            className="rounded border border-lavender-dim/40 bg-lavender-dim/10 px-1 text-micro font-semibold tracking-wide text-lavender-dim"
             title={`Backed Market Maker venue liquidity on this level: ${formatQty(marketMakerQty)} units (real escrowed orders)`}
           >
             MM

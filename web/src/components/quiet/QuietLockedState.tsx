@@ -142,7 +142,7 @@ export function QuietLockedState({ error, cipher }: QuietLockedStateProps) {
                         <p className="text-[10px] text-text3">Trust L{perk.level}</p>
                       </div>
                       <div className="shrink-0 text-right">
-                        <Badge tone={perk.unlocked ? 'lavender' : 'outline'} className="text-[9px]">
+                        <Badge tone={perk.unlocked ? 'lavender' : 'outline'} className="text-micro">
                           {perk.unlocked ? 'Active' : 'Locked'}
                         </Badge>
                         {perk.params.cut_bps != null && (

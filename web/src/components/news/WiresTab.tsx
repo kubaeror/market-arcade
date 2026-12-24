@@ -62,7 +62,7 @@ export function WiresTab() {
               <div className="flex items-center justify-between gap-2">
                 <span
                   className={cn(
-                    'flex size-8 items-center justify-center rounded-[9px] border',
+                    'flex size-8 items-center justify-center rounded-card border',
                     active
                       ? 'border-lavender-dim/35 bg-lavender-dim/10 text-lavender-dim'
                       : 'border-line bg-raised text-text2',
@@ -70,7 +70,7 @@ export function WiresTab() {
                 >
                   <Icon className="size-4" aria-hidden />
                 </span>
-                <Badge tone={entry.tone} className="text-[9px]">
+                <Badge tone={entry.tone} className="text-micro">
                   WIRE
                 </Badge>
               </div>
@@ -84,7 +84,7 @@ export function WiresTab() {
       <section className="panel-surface overflow-hidden">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender-dim">
+            <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender-dim">
               <ActiveIcon className="size-4" aria-hidden />
             </span>
             <div>
@@ -124,7 +124,7 @@ export function WiresTab() {
                     className="rounded-card border border-line bg-bg/35 p-3.5 transition-colors hover:border-line-strong"
                   >
                     <div className="flex items-start gap-3">
-                      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-[9px] border border-line bg-raised text-text2">
+                      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-card border border-line bg-raised text-text2">
                         <Icon className="size-4" aria-hidden />
                       </span>
                       <div className="min-w-0 flex-1">

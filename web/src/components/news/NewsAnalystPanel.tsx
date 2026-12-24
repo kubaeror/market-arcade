@@ -57,7 +57,7 @@ export function NewsAnalystPanel({
           {consensusMovers.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[11px]">
-                <thead className="border-b border-line text-[9px] tracking-wide text-text3 uppercase">
+                <thead className="border-b border-line text-micro tracking-wide text-text3 uppercase">
                   <tr>
                     <th className="py-1.5 pr-2">Item</th>
                     <th className="px-2 py-1.5 text-right">Target</th>

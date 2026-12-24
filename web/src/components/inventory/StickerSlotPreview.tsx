@@ -51,7 +51,7 @@ export function StickerSlotPreview({
             {existingStickers.length}/{slotsTotal} slots used · {freeSlots} free
           </p>
           <div className="mt-1.5">
-            <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+            <Badge tone="lavender" className="px-1.5 py-0 text-micro">
               <Sparkles className="size-2.5" aria-hidden /> {totalSelected} / {freeSlots} picked
             </Badge>
           </div>
@@ -74,7 +74,7 @@ export function StickerSlotPreview({
                     : 'border-dashed border-line text-text3',
               )}
             >
-              <span className="micro-label text-[9px] text-text3">Slot {slot + 1}</span>
+              <span className="micro-label text-micro text-text3">Slot {slot + 1}</span>
               <span
                 className="mt-1 line-clamp-2 break-all"
                 title={
@@ -92,7 +92,7 @@ export function StickerSlotPreview({
                     : 'Open slot'}
               </span>
               {plannedSlot && (
-                <span className="num mt-0.5 text-[9px] text-text3">
+                <span className="num mt-0.5 text-micro text-text3">
                   basis {formatUsd(plannedSlot.cost_basis_cents)}
                 </span>
               )}

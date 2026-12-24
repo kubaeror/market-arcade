@@ -203,7 +203,7 @@ export function TradeInventoryPanel({
       {loading && items.length === 0 ? (
         <div className="grid grid-cols-2 gap-2">
           {Array.from({ length: 6 }).map((_, index) => (
-            <Skeleton key={index} className="h-40 rounded-[9px]" />
+            <Skeleton key={index} className="h-40 rounded-card" />
           ))}
         </div>
       ) : error && items.length === 0 ? (

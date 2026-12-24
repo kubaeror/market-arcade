@@ -179,7 +179,7 @@ export function ContainerPreviewModal({
             </div>
             <div className="max-h-[min(42vh,380px)] overflow-auto rounded-card border border-line">
               <table className="w-full text-[11px]">
-                <thead className="sticky top-0 z-10 bg-raised/95 text-[9px] tracking-wide text-text3 uppercase backdrop-blur">
+                <thead className="sticky top-0 z-10 bg-raised/95 text-micro tracking-wide text-text3 uppercase backdrop-blur">
                   <tr>
                     <th className="px-2.5 py-2 text-left font-medium">Outcome</th>
                     <th className="px-2.5 py-2 text-left font-medium">Group</th>
@@ -207,12 +207,12 @@ export function ContainerPreviewModal({
                             })}
                           </span>
                           {row.is_rare_special && (
-                            <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+                            <Badge tone="lavender" className="px-1.5 py-0 text-micro">
                               Rare special
                             </Badge>
                           )}
                         </div>
-                        <span className="num block truncate text-[9px] text-text3" title={row.target_sku}>
+                        <span className="num block truncate text-micro text-text3" title={row.target_sku}>
                           {row.target_sku}
                         </span>
                       </td>
@@ -225,7 +225,7 @@ export function ContainerPreviewModal({
                       <td className="px-2.5 py-2 text-right">
                         <span className="num text-text">{formatUsd(row.estimated_value_cents)}</span>
                         {row.stat_trak_chance_bps > 0 && (
-                          <span className="num block text-[9px] text-lavender-dim">
+                          <span className="num block text-micro text-lavender-dim">
                             ST {formatPercentBps(row.stat_trak_chance_bps, { signed: false, decimals: 1 })}
                             {row.estimated_stat_trak_value_cents != null
                               ? ` · ${formatUsd(row.estimated_stat_trak_value_cents)}`
@@ -262,7 +262,7 @@ function Stat({
 }) {
   return (
     <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
-      <p className="text-[9px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p
         className={cn(
           'num mt-0.5 text-sm font-semibold',

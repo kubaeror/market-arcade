@@ -192,7 +192,7 @@ export function VaultPriceHistoryChart({
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text3">
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-0.5 w-4 rounded bg-[#b7a7ff]" aria-hidden /> Vault sale
+          <span className="h-0.5 w-4 rounded bg-lavender-dim" aria-hidden /> Vault sale
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="h-0.5 w-4 rounded bg-purple" aria-hidden /> Buyback

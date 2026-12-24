@@ -95,11 +95,11 @@ export function WantedAdCard({
 
       <div className="grid grid-cols-2 gap-2 text-[11px]">
         <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Price per unit</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Price per unit</p>
           <p className="num mt-0.5 text-sm font-semibold text-lavender">{formatUsd(ad.price_per_unit_cents)}</p>
         </div>
         <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
-          <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
+          <p className="flex items-center gap-1 text-micro tracking-wide text-text3 uppercase">
             <Clock3 className="size-2.5" aria-hidden />{' '}
             {open ? 'Expires in' : 'Status'}
           </p>

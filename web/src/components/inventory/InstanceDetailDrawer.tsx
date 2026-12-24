@@ -161,12 +161,12 @@ export function InstanceDetailDrawer({
             tier={entry.float_tier}
             testId="instance-drawer-float-badges"
           />
-          {entry.status === 'listed' && <Badge tone="info" className="px-1.5 py-0 text-[9px]">Listed</Badge>}
+          {entry.status === 'listed' && <Badge tone="info" className="px-1.5 py-0 text-micro">Listed</Badge>}
           {entry.locked && entry.status !== 'listed' && (
-            <Badge tone="warn" className="px-1.5 py-0 text-[9px]">Locked</Badge>
+            <Badge tone="warn" className="px-1.5 py-0 text-micro">Locked</Badge>
           )}
           {cert && (
-            <Badge tone="profit" className="px-1.5 py-0 text-[9px]">
+            <Badge tone="profit" className="px-1.5 py-0 text-micro">
               <ShieldCheck className="size-2.5" aria-hidden /> {certificateTierLabel(cert.tier)}
             </Badge>
           )}
@@ -222,19 +222,19 @@ export function InstanceDetailDrawer({
             </p>
             <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] sm:grid-cols-4">
               <div>
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Unit FVM</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Unit FVM</p>
                 <p className="num text-text">{formatUsd(entry.unit_value_cents)}</p>
               </div>
               <div>
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Total value</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Total value</p>
                 <p className="num font-semibold text-text">{formatUsd(entry.value_cents)}</p>
               </div>
               <div>
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Cost basis</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Cost basis</p>
                 <p className="num text-text2">{formatUsd(entry.cost_basis_cents)}</p>
               </div>
               <div>
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Unrealized P&amp;L</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Unrealized P&amp;L</p>
                 <p
                   className={cn(
                     'num font-semibold',

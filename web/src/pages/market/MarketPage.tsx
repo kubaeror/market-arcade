@@ -1,9 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, RotateCcw, SlidersHorizontal, Store } from 'lucide-react'
+import { RotateCcw, Store } from 'lucide-react'
 
 import { errorMessage } from '../../api/client'
-import { useBootstrap, useMarketFacets, useMarketItems, useToggleWatchlist, useWatchlist } from '../../hooks/queries'
+import {
+  useBootstrap,
+  useMarketFacets,
+  useMarketItems,
+  useMyOrders,
+  useToggleWatchlist,
+  useWatchlist,
+} from '../../hooks/queries'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { cn } from '../../lib/cn'
 import {
@@ -17,12 +24,13 @@ import {
   type SavedView,
 } from '../../lib/filters'
 import { readMarketSavedViews, writeMarketSavedViews } from '../../lib/storage'
+import { PageHeader } from '../../components/layout/PageHeader'
+import { PageShell } from '../../components/layout/PageShell'
 import { Button } from '../../components/ui/Button'
-import { Drawer } from '../../components/ui/Drawer'
-import { EmptyState, ErrorState } from '../../components/ui/States'
-import { SkeletonCard } from '../../components/ui/Skeleton'
+import { FilterDrawer, FilterSidebar } from '../../components/ui/Filters'
+import { Pagination } from '../../components/ui/Pagination'
+import { EmptyState, ErrorState, PageLoadingState } from '../../components/ui/States'
 import { useToast } from '../../components/ui/ToastContext'
-import { MarketHero } from '../../components/market/MarketHero'
 import { MarketPulseBar } from '../../components/market/MarketPulseBar'
 import { FilterPanel } from '../../components/market/FilterPanel'
 import { MarketCard, MarketListRow } from '../../components/market/MarketCard'
@@ -30,7 +38,6 @@ import { MarketToolbar } from '../../components/market/MarketToolbar'
 import { PriceBookStatus } from '../../components/market/PriceBookStatus'
 import { MyOrdersDrawer } from '../../components/market/MyOrdersDrawer'
 import { AutoBuyRulesDrawer } from '../../components/market/AutoBuyRulesDrawer'
-import { useMyOrders } from '../../hooks/queries'
 
 export function MarketPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -156,17 +163,23 @@ export function MarketPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-5">
-      <MarketHero total={total > 0 ? total : undefined} />
-      <MarketPulseBar compact />
-      <PriceBookStatus />
+    <PageShell width="wide">
+      <PageHeader
+        title="Market"
+        eyebrow={
+          <>
+            <Store className="size-3.5" aria-hidden /> CS.MONEY order book
+          </>
+        }
+        subtitle={
+          total > 0
+            ? `${total.toLocaleString('en-US')} tradeable SKUs with live bids, asks, below-Steam deals and instant basket checkout.`
+            : 'Browse every listed SKU with live orders, below-Steam deals and instant basket checkout.'
+        }
+      />
 
       <div className="flex items-start gap-4">
-        <aside className="hidden w-[250px] shrink-0 lg:block" aria-label="Market filters">
-          <div className="sticky top-[112px] max-h-[calc(100vh-128px)] overflow-y-auto rounded-panel border border-line bg-surface p-3.5">
-            {filterPanel}
-          </div>
-        </aside>
+        <FilterSidebar ariaLabel="Market filters">{filterPanel}</FilterSidebar>
 
         <div className="min-w-0 flex-1 space-y-4">
           <MarketToolbar
@@ -178,7 +191,9 @@ export function MarketPage() {
             totalPages={totalPages}
             activeCount={activeCount}
             isFetching={itemsQuery.isFetching}
-            openOrdersCount={(openOrders.data?.items ?? []).filter((order) => order.status === 'open' || order.status === 'partially_filled').length}
+            openOrdersCount={(openOrders.data?.items ?? []).filter(
+              (order) => order.status === 'open' || order.status === 'partially_filled',
+            ).length}
             onChange={updateFilters}
             onOpenFilters={() => setFiltersDrawerOpen(true)}
             onOpenOrders={() => setOrdersOpen(true)}
@@ -186,11 +201,7 @@ export function MarketPage() {
           />
 
           {itemsQuery.isLoading && !itemsQuery.data ? (
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1720px]:grid-cols-6">
-              {Array.from({ length: 12 }).map((_, index) => (
-                <SkeletonCard key={index} />
-              ))}
-            </div>
+            <PageLoadingState label="Loading the Market catalog…" />
           ) : itemsQuery.isError && !itemsQuery.data ? (
             <ErrorState
               error={itemsQuery.error}
@@ -255,87 +266,37 @@ export function MarketPage() {
             </div>
           )}
 
-          {totalPages > 1 && (
-            <nav
-              aria-label="Catalog pagination"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface px-3 py-2.5"
-            >
-              <p className="num text-[11px] text-text3">
-                Page <span className="text-text2">{page}</span> of{' '}
-                <span className="text-text2">{totalPages}</span> · {total.toLocaleString('en-US')} SKUs ·{' '}
-                {filters.perPage} per page
-              </p>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={page <= 1 || itemsQuery.isFetching}
-                  onClick={() => goToPage(1)}
-                >
-                  First
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={page <= 1 || itemsQuery.isFetching}
-                  onClick={() => goToPage(page - 1)}
-                  leftIcon={<ChevronLeft className="size-3.5" />}
-                >
-                  Prev
-                </Button>
-                <span className="num rounded-control border border-purple/55 bg-purple/20 px-2.5 py-1.5 text-xs font-semibold text-lavender">
-                  {page} / {totalPages}
-                </span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={page >= totalPages || itemsQuery.isFetching}
-                  onClick={() => goToPage(page + 1)}
-                  rightIcon={<ChevronRight className="size-3.5" />}
-                >
-                  Next
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={page >= totalPages || itemsQuery.isFetching}
-                  onClick={() => goToPage(totalPages)}
-                >
-                  Last
-                </Button>
-              </div>
-            </nav>
-          )}
+          <Pagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            perPage={filters.perPage}
+            itemLabel="SKUs"
+            ariaLabel="Catalog pagination"
+            disabled={itemsQuery.isFetching}
+            onPageChange={goToPage}
+          />
         </div>
       </div>
 
-      <Drawer
+      <section aria-label="Market status" className="space-y-3 border-t border-line pt-4">
+        <MarketPulseBar compact />
+        <PriceBookStatus />
+      </section>
+
+      <FilterDrawer
         open={filtersDrawerOpen}
         onClose={() => setFiltersDrawerOpen(false)}
-        side="bottom"
-        title={
-          <span className="flex items-center gap-2">
-            <SlidersHorizontal className="size-4 text-lavender" aria-hidden /> Market filters
-          </span>
-        }
-        subtitle="Filters apply live and stay synced with the URL"
-        bodyClassName="pb-2"
-        footer={
-          <div className="flex gap-2">
-            <Button variant="secondary" fullWidth onClick={resetFilters} leftIcon={<RotateCcw className="size-4" />}>
-              Reset
-            </Button>
-            <Button variant="market" fullWidth onClick={() => setFiltersDrawerOpen(false)}>
-              Show {total.toLocaleString('en-US')} results
-            </Button>
-          </div>
-        }
+        title="Market filters"
+        total={total}
+        totalLabel="results"
+        onReset={resetFilters}
       >
         {filterPanel}
-      </Drawer>
+      </FilterDrawer>
 
       <MyOrdersDrawer open={ordersOpen} onClose={() => setOrdersOpen(false)} />
       <AutoBuyRulesDrawer open={autoBuyOpen} onClose={() => setAutoBuyOpen(false)} />
-    </div>
+    </PageShell>
   )
 }

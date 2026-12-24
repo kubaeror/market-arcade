@@ -212,7 +212,7 @@ function LiquidationCard({
           </p>
         </div>
         <div className="shrink-0 text-right">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">
+          <p className="text-micro tracking-wide text-text3 uppercase">
             {lot.bid_count > 0 ? 'Current bid' : 'Starting at'}
           </p>
           <p className="num font-display text-base font-bold text-lavender">{formatUsd(current)}</p>
@@ -263,7 +263,7 @@ function LiquidationCard({
 
       <div className="grid grid-cols-2 gap-2 text-[11px]">
         <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
-          <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
+          <p className="flex items-center gap-1 text-micro tracking-wide text-text3 uppercase">
             <Clock3 className="size-2.5" aria-hidden />{' '}
             {lot.status === 'live' && !timeState.ended ? 'Ends in' : 'Status'}
           </p>
@@ -275,7 +275,7 @@ function LiquidationCard({
           </p>
         </div>
         <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Min next bid</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Min next bid</p>
           <p className="num mt-0.5 text-sm font-semibold text-text">
             {formatUsd(lot.min_next_bid_cents ?? lot.start_price_cents)}
           </p>

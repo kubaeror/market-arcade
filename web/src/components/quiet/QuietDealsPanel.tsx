@@ -247,7 +247,7 @@ export function QuietDealsPanel({
                 </p>
                 {deal.escrow.stack_lots.some((lot) => lot.promo_purchase) && (
                   <p className="flex flex-wrap items-center gap-1.5 text-[10px] text-text3">
-                    <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+                    <Badge tone="lavender" className="px-1.5 py-0 text-micro">
                       Promo basis
                     </Badge>
                     Promo-bought stack lots carry the capped buyback guard:{' '}

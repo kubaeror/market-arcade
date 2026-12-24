@@ -79,19 +79,19 @@ export function OrderTicket({
       <div className="space-y-3 p-3.5">
         <div className="grid grid-cols-3 gap-2 text-[11px]">
           <div className="rounded-lg border border-line bg-canvas/50 px-2.5 py-2">
-            <p className="text-[9px] font-semibold tracking-wide text-text3 uppercase">Bid</p>
+            <p className="text-micro font-semibold tracking-wide text-text3 uppercase">Bid</p>
             <p className={cn('num mt-0.5 font-semibold', bestBidCents != null ? 'text-mint' : 'text-text3')}>
               {bestBidCents != null ? formatUsd(bestBidCents) : '—'}
             </p>
           </div>
           <div className="rounded-lg border border-line bg-canvas/50 px-2.5 py-2">
-            <p className="text-[9px] font-semibold tracking-wide text-text3 uppercase">Ask</p>
+            <p className="text-micro font-semibold tracking-wide text-text3 uppercase">Ask</p>
             <p className={cn('num mt-0.5 font-semibold', bestAskCents != null ? 'text-loss' : 'text-text3')}>
               {bestAskCents != null ? formatUsd(bestAskCents) : '—'}
             </p>
           </div>
           <div className="rounded-lg border border-line bg-canvas/50 px-2.5 py-2">
-            <p className="text-[9px] font-semibold tracking-wide text-text3 uppercase">Last</p>
+            <p className="text-micro font-semibold tracking-wide text-text3 uppercase">Last</p>
             <p className="num mt-0.5 font-semibold text-text2">
               {lastCents != null ? formatUsd(lastCents) : '—'}
             </p>

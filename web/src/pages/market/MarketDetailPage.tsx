@@ -35,6 +35,7 @@ import { Panel } from '../../components/ui/Card'
 import { ItemImage } from '../../components/ui/ItemImage'
 import { RarityBar } from '../../components/ui/RarityBar'
 import { Skeleton, SkeletonRows } from '../../components/ui/Skeleton'
+import { PageShell } from '../../components/layout/PageShell'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { Sparkline } from '../../components/ui/Sparkline'
 import { Tabs } from '../../components/ui/Tabs'
@@ -99,7 +100,7 @@ export function MarketDetailPage() {
 
   if (detailQuery.isLoading && !detail) {
     return (
-      <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-5 lg:px-6">
+      <PageShell width="wide">
         <Skeleton className="h-4 w-48" />
         <div className="panel-surface grid gap-6 p-5 md:grid-cols-[320px_1fr]">
           <Skeleton className="aspect-square w-full rounded-xl" />
@@ -117,7 +118,7 @@ export function MarketDetailPage() {
           </div>
           <Panel title="Order ticket"><SkeletonRows rows={8} /></Panel>
         </div>
-      </div>
+      </PageShell>
     )
   }
 
@@ -198,8 +199,8 @@ export function MarketDetailPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
-      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
+    <PageShell width="wide">
+      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-micro text-text3">
         <Link to="/market" className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-lavender">
           <ArrowLeft className="size-3.5" aria-hidden /> Market
         </Link>
@@ -223,14 +224,14 @@ export function MarketDetailPage() {
       <section
         className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card"
         style={{
-          background: `radial-gradient(70% 110% at 8% 0%, ${detail.rarity_color}1c 0%, transparent 55%), #282633`,
+          background: `radial-gradient(70% 110% at 8% 0%, ${detail.rarity_color}1c 0%, transparent 55%), var(--color-surface)`,
         }}
       >
         <div className="relative grid gap-5 p-4 md:grid-cols-[minmax(300px,420px)_minmax(0,1fr)] md:p-6">
           <div
             className="relative flex aspect-square items-center justify-center overflow-hidden rounded-card border border-line"
             style={{
-              background: `radial-gradient(90% 90% at 50% 35%, ${detail.rarity_color}26 0%, #100f14 72%)`,
+              background: `radial-gradient(90% 90% at 50% 35%, ${detail.rarity_color}26 0%, var(--color-canvas) 72%)`,
             }}
           >
             <ItemImage
@@ -241,7 +242,7 @@ export function MarketDetailPage() {
               eager
             />
             {detail.discount_vs_reference_bps != null && detail.discount_vs_reference_bps > 0 && (
-              <span className="num absolute top-3 left-3 rounded-md bg-mint px-2 py-1 text-xs font-extrabold text-[#06170e] shadow-sm">
+              <span className="num absolute top-3 left-3 rounded-md bg-mint px-2 py-1 text-xs font-extrabold text-on-mint shadow-sm">
                 {formatDiscountBps(detail.discount_vs_reference_bps)} vs Steam
               </span>
             )}
@@ -289,7 +290,7 @@ export function MarketDetailPage() {
 
             <div className="mt-4 flex flex-wrap items-end gap-x-4 gap-y-2">
               <div>
-                <p className="text-[10px] tracking-wide text-text3 uppercase">
+                <p className="text-micro tracking-wide text-text3 uppercase">
                   {bestAsk != null ? 'Buy now · best ask' : 'Reference · no live ask'}
                 </p>
                 <p className="num text-[32px] leading-none font-extrabold tracking-tight text-white">
@@ -297,7 +298,7 @@ export function MarketDetailPage() {
                 </p>
               </div>
               <div className="pb-0.5">
-                <p className="text-[10px] tracking-wide text-text3 uppercase">Steam reference</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Steam reference</p>
                 <p className="num text-sm text-text2 line-through decoration-text3/60">
                   {formatUsd(reference)}
                 </p>
@@ -396,7 +397,7 @@ export function MarketDetailPage() {
                   <span
                     key={`${sticker.slot}:${sticker.sticker_sku}`}
                     title={itemDisplayName({ name: sticker.name, sku: sticker.sticker_sku })}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-line bg-canvas/60 px-1.5 py-0.5 text-[10px] text-text2"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-line bg-canvas/60 px-1.5 py-0.5 text-micro text-text2"
                   >
                     {sticker.image ? (
                       <img
@@ -430,7 +431,7 @@ export function MarketDetailPage() {
               <span className="micro-label text-text3">
                 Variants · {detail.variants.length} sibling SKUs
               </span>
-              <span className="text-[10px] text-text3">Switch wear/edition without losing your place</span>
+              <span className="text-micro text-text3">Switch wear/edition without losing your place</span>
             </div>
             <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-none">
               {detail.variants.map((variant) => {
@@ -450,7 +451,7 @@ export function MarketDetailPage() {
                     to={`/market/${encodeURIComponent(variant.sku)}`}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1.5 text-[11px] transition-colors',
+                      'flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1.5 text-micro transition-colors',
                       active
                         ? 'border-purple/55 bg-purple/15 text-lavender'
                         : 'border-line bg-surface/60 text-text2 hover:border-line-strong hover:text-text',
@@ -459,7 +460,7 @@ export function MarketDetailPage() {
                   >
                     <span className="font-medium">{label || 'Variant'}</span>
                     {variant.best_ask_cents == null && (
-                      <span className="text-[9px] text-text3">no ask</span>
+                      <span className="text-micro text-text3">no ask</span>
                     )}
                     <span className="num text-text">{formatUsd(price)}</span>
                   </Link>
@@ -481,7 +482,7 @@ export function MarketDetailPage() {
           />
         </div>
 
-        <div className="min-w-0 space-y-4 lg:sticky lg:top-[112px]">
+        <div className="min-w-0 space-y-4 lg:sticky lg:top-[var(--shell-sticky-top)]">
           <Panel
             title="Order summary"
             subtitle="Instant buy or manage resting orders"
@@ -602,7 +603,7 @@ export function MarketDetailPage() {
         presetSku={detail.sku}
         presetName={displayName}
       />
-    </div>
+    </PageShell>
   )
 }
 
@@ -636,7 +637,7 @@ function SimilarItems({
         <h2 className="text-[18px] font-bold tracking-tight text-white">Similar items</h2>
         <Link
           to={`/market?category=${encodeURIComponent(detail.category)}`}
-          className="text-[11px] font-semibold text-lavender hover:underline"
+          className="text-micro font-semibold text-lavender hover:underline"
         >
           View all
         </Link>
@@ -660,7 +661,7 @@ function SimilarItems({
 function DetailStat({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="rounded-lg border border-line bg-raised/50 px-3 py-2">
-      <p className="text-[10px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p className="num mt-0.5 text-sm font-semibold">{children}</p>
     </div>
   )

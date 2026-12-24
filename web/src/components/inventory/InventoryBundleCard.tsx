@@ -124,10 +124,10 @@ export function InventoryBundleCard({
               <RarityPill
                 label={first.rarity_name}
                 color={first.rarity_color}
-                className="max-w-[65%] truncate px-1.5 py-0 text-[9px]"
+                className="max-w-[65%] truncate px-1.5 py-0 text-micro"
               />
               {lock && (
-                <span className="inline-flex items-center gap-1 rounded-md border border-warn/30 bg-black/65 px-1.5 py-0.5 text-[9px] text-warn backdrop-blur">
+                <span className="inline-flex items-center gap-1 rounded-md border border-warn/30 bg-black/65 px-1.5 py-0.5 text-micro text-warn backdrop-blur">
                   <Clock3 className="size-2.5" aria-hidden />
                   {lock}
                 </span>
@@ -155,17 +155,17 @@ export function InventoryBundleCard({
             </p>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               {certifiedCount > 0 && (
-                <Badge tone="profit" className="px-1.5 py-0 text-[9px]">
+                <Badge tone="profit" className="px-1.5 py-0 text-micro">
                   <ShieldCheck className="size-2.5" aria-hidden /> {certifiedCount} certified
                 </Badge>
               )}
               {lockedCount > 0 && (
-                <Badge tone="warn" className="px-1.5 py-0 text-[9px]">
+                <Badge tone="warn" className="px-1.5 py-0 text-micro">
                   <Clock3 className="size-2.5" aria-hidden /> {lockedCount} locked/listed
                 </Badge>
               )}
               {first.provenance_eligible && certifiedCount === 0 && (
-                <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
+                <Badge tone="lavender-dim" className="px-1.5 py-0 text-micro">
                   <ShieldCheck className="size-2.5" aria-hidden /> Pedigree eligible
                 </Badge>
               )}
@@ -190,7 +190,7 @@ export function InventoryBundleCard({
                 >
                   {pnlPositive ? '+' : ''}
                   {formatSignedUsd(tile.pnlCents)}
-                  <span className="text-[9px] font-normal text-text3">P/L</span>
+                  <span className="text-micro font-normal text-text3">P/L</span>
                 </p>
               </div>
               <div className="flex flex-col items-end gap-1">
@@ -256,14 +256,14 @@ export function InventoryBundleCard({
                 <span className="shrink-0 text-text2">
                   {[wearLabel(entry.wear), editionLabel(entry.edition)].filter(Boolean).join(' · ') || '—'}
                 </span>
-                {entry.pattern_label && <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">{entry.pattern_label}</Badge>}
+                {entry.pattern_label && <Badge tone="lavender" className="px-1.5 py-0 text-micro">{entry.pattern_label}</Badge>}
                 {entry.certificate && (
-                  <Badge tone="profit" className="px-1.5 py-0 text-[9px]">
+                  <Badge tone="profit" className="px-1.5 py-0 text-micro">
                     <ShieldCheck className="size-2.5" aria-hidden /> {certificateTierLabel(entry.certificate.tier)}
                   </Badge>
                 )}
                 {entry.provenance_eligible && !entry.certificate && (
-                  <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">Pedigree</Badge>
+                  <Badge tone="lavender-dim" className="px-1.5 py-0 text-micro">Pedigree</Badge>
                 )}
                 <StickerDots entry={entry} />
                 <span className="num ml-auto text-text">{formatUsd(entry.value_cents)}</span>

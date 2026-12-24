@@ -4,13 +4,22 @@ import { Bookmark, BookmarkPlus, RotateCcw, SlidersHorizontal, Trash2 } from 'lu
 import type { Category, MarketFacetsResponse } from '../../api/types'
 import { facetVocabularyFromApi } from '../../lib/catalogFacets'
 import { cn } from '../../lib/cn'
-import { FilterSection, FloatField, PriceField, ToggleRow } from './FilterPanelFields'
 import type { MarketFilters, SavedView } from '../../lib/filters'
 import { DEFAULT_MARKET_FILTERS } from '../../lib/filters'
 import { Button } from '../ui/Button'
+import {
+  FacetCheckboxGroup,
+  FilterField,
+  FilterSection,
+  FloatField,
+  PriceField,
+  ToggleRow,
+  type FacetOption,
+} from '../ui/Filters'
 import { IconButton } from '../ui/IconButton'
 import { Modal } from '../ui/Modal'
 import { SearchInput } from '../ui/SearchInput'
+import { SectionHeading } from '../ui/SectionHeading'
 import { Select } from '../ui/Select'
 import { SearchableSelect } from './SearchableSelect'
 
@@ -25,6 +34,21 @@ export interface FilterPanelProps {
   onApplyView: (view: SavedView) => void
   onSaveView: (name: string) => void
   onDeleteView: (id: string) => void
+}
+
+function facetOptions(
+  rows: Array<{ id: string; name: string; count?: number; color?: string }> | undefined,
+  fallback: FacetOption[],
+): FacetOption[] {
+  if (rows && rows.length > 0) {
+    return rows.map((row) => ({
+      value: row.id,
+      label: row.name,
+      count: row.count,
+      color: row.color,
+    }))
+  }
+  return fallback
 }
 
 export function FilterPanel({
@@ -44,6 +68,22 @@ export function FilterPanel({
   const vocab = facetVocabularyFromApi(facets)
   const sortedCategories = [...categories].sort((a, b) => a.order - b.order)
 
+  const categoryOptions: FacetOption[] =
+    facets?.categories && facets.categories.length > 0
+      ? [...facets.categories]
+          .sort((a, b) => a.order - b.order)
+          .map((category) => ({
+            value: category.id,
+            label: category.name,
+            count: category.count,
+          }))
+      : sortedCategories.map((category) => ({ value: category.id, label: category.name }))
+
+  const wearOptions = facetOptions(facets?.wears, vocab.wears)
+  const editionOptions = facetOptions(facets?.editions, vocab.editions)
+  const rarityOptions = facetOptions(facets?.rarities, vocab.rarities)
+  const collectionOptions = facetOptions(facets?.collections, vocab.collections)
+
   const submitSave = () => {
     const name = viewName.trim()
     if (!name) {
@@ -56,24 +96,22 @@ export function FilterPanel({
 
   return (
     <div className="space-y-3.5">
-      <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-1.5 text-[15px] font-bold text-white">
-          <SlidersHorizontal className="size-4 text-lavender-dim" aria-hidden /> Filters
-          {activeCount > 0 && (
-            <span className="num rounded-full bg-purple/25 px-1.5 text-[10px] text-lavender">
-              {activeCount}
-            </span>
-          )}
-        </h2>
-        <button
-          type="button"
-          onClick={onReset}
-          disabled={activeCount === 0 && filters.sort === DEFAULT_MARKET_FILTERS.sort}
-          className="inline-flex items-center gap-1 text-[11px] text-text3 transition-colors hover:text-lavender disabled:opacity-40"
-        >
-          <RotateCcw className="size-3" aria-hidden /> Reset
-        </button>
-      </div>
+      <SectionHeading
+        title="Filters"
+        size="sm"
+        icon={<SlidersHorizontal className="size-4" />}
+        count={activeCount}
+        action={
+          <button
+            type="button"
+            onClick={onReset}
+            disabled={activeCount === 0 && filters.sort === DEFAULT_MARKET_FILTERS.sort}
+            className="inline-flex items-center gap-1 text-micro text-text3 transition-colors hover:text-lavender disabled:opacity-40"
+          >
+            <RotateCcw className="size-3" aria-hidden /> Reset
+          </button>
+        }
+      />
 
       <SearchInput
         value={filters.search}
@@ -93,10 +131,8 @@ export function FilterPanel({
             type="button"
             onClick={() => onChange({ priceMaxCents: preset.cents })}
             className={cn(
-              'rounded-md border px-2 py-0.5 text-[10px] transition-colors',
-              filters.priceMaxCents === preset.cents
-                ? 'border-purple/55 bg-purple/15 text-lavender'
-                : 'border-line text-text2 hover:border-line-strong hover:text-text',
+              'rounded-full border px-2 py-0.5 text-micro transition-colors',
+              filters.priceMaxCents === preset.cents ? 'chip-active' : 'chip-idle',
             )}
           >
             {preset.label}
@@ -121,38 +157,44 @@ export function FilterPanel({
         </FilterSection>
 
         <FilterSection title="Category / weapon" defaultOpen>
-          <Select
-            aria-label="Category"
-            size="sm"
-            value={filters.category}
-            onChange={(value) => onChange({ category: value })}
-            placeholder="All categories"
-            options={sortedCategories.map((category) => ({
-              value: category.id,
-              label: category.name,
-            }))}
-          />
+          <div className="space-y-2">
+            <Select
+              aria-label="Category"
+              size="sm"
+              value={filters.category}
+              onChange={(value) => onChange({ category: value })}
+              placeholder="All categories"
+              options={sortedCategories.map((category) => ({
+                value: category.id,
+                label: category.name,
+              }))}
+            />
+            <FacetCheckboxGroup
+              ariaLabel="Categories"
+              options={categoryOptions}
+              selected={(value) => filters.category === value}
+              onToggle={(value, checked) => onChange({ category: checked ? value : '' })}
+              maxHeightClass="max-h-40"
+              emptyLabel="No categories reported"
+            />
+          </div>
         </FilterSection>
 
         <FilterSection title="Wear / exterior">
-          <Select
-            aria-label="Wear"
-            size="sm"
-            value={filters.wear}
-            onChange={(value) => onChange({ wear: value })}
-            placeholder="Any exterior"
-            options={vocab.wears.map((option) => ({ value: option.value, label: option.label }))}
+          <FacetCheckboxGroup
+            ariaLabel="Wear"
+            options={wearOptions}
+            selected={(value) => filters.wear === value}
+            onToggle={(value, checked) => onChange({ wear: checked ? value : '' })}
           />
         </FilterSection>
 
         <FilterSection title="Edition">
-          <Select
-            aria-label="Edition"
-            size="sm"
-            value={filters.edition}
-            onChange={(value) => onChange({ edition: value })}
-            placeholder="Any edition"
-            options={vocab.editions.map((option) => ({ value: option.value, label: option.label }))}
+          <FacetCheckboxGroup
+            ariaLabel="Edition"
+            options={editionOptions}
+            selected={(value) => filters.edition === value}
+            onToggle={(value, checked) => onChange({ edition: checked ? value : '' })}
           />
         </FilterSection>
 
@@ -172,27 +214,22 @@ export function FilterPanel({
         </FilterSection>
 
         <FilterSection title="Rarity">
-          <Select
-            aria-label="Rarity"
-            size="sm"
-            value={filters.rarity}
-            onChange={(value) => onChange({ rarity: value })}
-            placeholder="Any rarity"
-            options={vocab.rarities.map((option) => ({ value: option.value, label: option.label }))}
+          <FacetCheckboxGroup
+            ariaLabel="Rarity"
+            options={rarityOptions}
+            selected={(value) => filters.rarity === value}
+            onToggle={(value, checked) => onChange({ rarity: checked ? value : '' })}
+            maxHeightClass="max-h-48"
           />
         </FilterSection>
 
         <FilterSection title="Collection">
-          <Select
-            aria-label="Collection"
-            size="sm"
-            value={filters.collection}
-            onChange={(value) => onChange({ collection: value })}
-            placeholder="Any collection"
-            options={vocab.collections.map((option) => ({
-              value: option.value,
-              label: option.label,
-            }))}
+          <FacetCheckboxGroup
+            ariaLabel="Collection"
+            options={collectionOptions}
+            selected={(value) => filters.collection === value}
+            onToggle={(value, checked) => onChange({ collection: checked ? value : '' })}
+            maxHeightClass="max-h-48"
           />
         </FilterSection>
 
@@ -209,8 +246,7 @@ export function FilterPanel({
           }
         >
           <div className="space-y-2">
-            <div>
-              <span className="mb-1 block text-[10px] text-text3">Sticker type</span>
+            <FilterField label="Sticker type">
               <SearchableSelect
                 label="Sticker type"
                 testId="filter-sticker-type"
@@ -219,9 +255,8 @@ export function FilterPanel({
                 placeholder="All sticker types"
                 options={vocab.stickerTypes}
               />
-            </div>
-            <div>
-              <span className="mb-1 block text-[10px] text-text3">Effect</span>
+            </FilterField>
+            <FilterField label="Effect">
               <SearchableSelect
                 label="Sticker effect"
                 testId="filter-sticker-effect"
@@ -230,9 +265,8 @@ export function FilterPanel({
                 placeholder="All sticker effects"
                 options={vocab.stickerEffects}
               />
-            </div>
-            <div>
-              <span className="mb-1 block text-[10px] text-text3">Tournament</span>
+            </FilterField>
+            <FilterField label="Tournament">
               <SearchableSelect
                 label="Tournament"
                 testId="filter-tournament"
@@ -241,9 +275,8 @@ export function FilterPanel({
                 placeholder="All tournaments"
                 options={vocab.tournaments}
               />
-            </div>
-            <div>
-              <span className="mb-1 block text-[10px] text-text3">Team</span>
+            </FilterField>
+            <FilterField label="Team">
               <SearchableSelect
                 label="Team"
                 testId="filter-team"
@@ -252,7 +285,7 @@ export function FilterPanel({
                 placeholder="All teams"
                 options={vocab.teams}
               />
-            </div>
+            </FilterField>
           </div>
         </FilterSection>
 
@@ -282,19 +315,19 @@ export function FilterPanel({
 
       <div className="border-t border-line pt-3">
         <div className="mb-2 flex items-center justify-between">
-          <h3 className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-text2 uppercase">
+          <h3 className="flex items-center gap-1.5 text-micro font-semibold tracking-wide text-text2 uppercase">
             <Bookmark className="size-3 text-lavender-dim" aria-hidden /> Saved filters
           </h3>
           <button
             type="button"
             onClick={() => setSaveOpen(true)}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-lavender-dim hover:underline"
+            className="inline-flex items-center gap-1 text-micro font-medium text-lavender-dim hover:underline"
           >
             <BookmarkPlus className="size-3" aria-hidden /> Save filter
           </button>
         </div>
         {savedViews.length === 0 ? (
-          <p className="text-[11px] leading-relaxed text-text3">
+          <p className="text-micro leading-relaxed text-text3">
             Save a filter combination to reopen it in one click. Views are stored locally in this
             browser.
           </p>
@@ -305,7 +338,7 @@ export function FilterPanel({
                 <button
                   type="button"
                   onClick={() => onApplyView(view)}
-                  className="min-w-0 flex-1 truncate rounded-lg border border-line bg-canvas/50 px-2 py-1.5 text-left text-[11px] text-text2 transition-colors hover:border-purple/45 hover:text-text"
+                  className="min-w-0 flex-1 truncate rounded-control border border-line bg-canvas/50 px-2 py-1.5 text-left text-micro text-text2 transition-colors hover:border-purple/45 hover:text-text"
                   title={`Apply saved view: ${view.name}`}
                 >
                   {view.name}
@@ -330,6 +363,7 @@ export function FilterPanel({
         title="Save current view"
         description="Store this filter combination locally for quick access."
         size="sm"
+        mobileFullscreen={false}
         footer={
           <>
             <Button variant="ghost" onClick={() => setSaveOpen(false)}>

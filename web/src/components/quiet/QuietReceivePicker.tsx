@@ -71,7 +71,7 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
               <div
                 key={`${item.kind}:${item.instance_id ?? item.sku}`}
                 className={cn(
-                  'rounded-[10px] border bg-bg/50 transition-colors',
+                  'rounded-card border bg-bg/50 transition-colors',
                   active ? 'border-lavender/40 bg-lavender/6' : 'border-line hover:border-line-strong',
                 )}
               >
@@ -89,7 +89,7 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
                       {selectedInstance ? '✓' : 'ID'}
                     </button>
                   ) : (
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-line bg-raised text-[9px] text-text3">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-line bg-raised text-micro text-text3">
                       ×N
                     </span>
                   )}
@@ -102,13 +102,13 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
                         <RarityPill
                           label={detail.rarity_name}
                           color={detail.rarity_color}
-                          className="px-1.5 py-0 text-[9px]"
+                          className="px-1.5 py-0 text-micro"
                         />
                       )}
                       {isInstance ? (
                         <>
                           {item.wear && (
-                            <Badge tone="outline" className="px-1.5 py-0 text-[9px]">
+                            <Badge tone="outline" className="px-1.5 py-0 text-micro">
                               {wearText(item.wear)}
                             </Badge>
                           )}
@@ -123,7 +123,7 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="num text-xs font-semibold text-text">{formatUsd(item.fvm_cents)}</p>
-                    <p className="text-[9px] tracking-wide text-text3 uppercase">FVM / unit</p>
+                    <p className="text-micro tracking-wide text-text3 uppercase">FVM / unit</p>
                   </div>
                 </div>
                 {!isInstance && (

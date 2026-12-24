@@ -124,7 +124,7 @@ export function GazetteCover({
             <div className="grid w-full grid-cols-2 gap-2">
               <IndexStat label="V730 Index" value={index ? formatIndexMicros(index.index_value_micros) : '—'} />
               <div className="rounded-card border border-line bg-bg/45 px-2.5 py-2">
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Change</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Change</p>
                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                   <span className="text-text3">24h</span>
                   <ChangeBadge bps={index?.change_24h_bps} compact />

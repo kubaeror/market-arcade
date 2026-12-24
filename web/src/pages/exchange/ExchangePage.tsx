@@ -150,17 +150,17 @@ export function ExchangePage() {
           </div>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:shrink-0">
             <div className="rounded-xl border border-line bg-bg/55 px-3 py-2">
-              <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
+              <p className="flex items-center gap-1 text-micro tracking-wide text-text3 uppercase">
                 <Vault className="size-3 text-lavender" aria-hidden /> Vault Balance
               </p>
               <p className="num mt-0.5 text-sm font-semibold text-lavender">{formatUsd(me.balances.vault_cents)}</p>
             </div>
             <div className="rounded-xl border border-line bg-bg/55 px-3 py-2">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Escrow held</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Escrow held</p>
               <p className="num mt-0.5 text-sm font-semibold text-text2">{formatUsd(me.escrow.vault_cents)}</p>
             </div>
             <div className="col-span-2 rounded-xl border border-line bg-bg/55 px-3 py-2 sm:col-span-1">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Inventory FVM</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Inventory FVM</p>
               <p className="num mt-0.5 text-sm font-semibold text-lavender-dim">{formatUsd(me.inventory_fvm_cents)}</p>
             </div>
           </div>

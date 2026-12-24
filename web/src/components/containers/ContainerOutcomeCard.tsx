@@ -98,21 +98,21 @@ export function ContainerOutcomeCard({
           <RarityPill
             label={rarityLabel(outcome.rarity)}
             color={color}
-            className="px-1.5 py-0 text-[9px]"
+            className="px-1.5 py-0 text-micro"
           />
           {hit && (
-            <Badge tone="lavender" className="px-1.5 py-0 text-[9px] font-bold">
+            <Badge tone="lavender" className="px-1.5 py-0 text-micro font-bold">
               <Flame className="size-2.5" aria-hidden /> HIT
               {outcome.big_pull ? ' · BIG PULL' : ''}
             </Badge>
           )}
           {outcome.stat_trak && outcome.edition !== 'stattrak' && (
-            <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">StatTrak™</Badge>
+            <Badge tone="lavender-dim" className="px-1.5 py-0 text-micro">StatTrak™</Badge>
           )}
           {outcome.is_rare_special && (
-            <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">Rare special</Badge>
+            <Badge tone="lavender" className="px-1.5 py-0 text-micro">Rare special</Badge>
           )}
-          <Badge tone="neutral" className="px-1.5 py-0 text-[9px]">
+          <Badge tone="neutral" className="px-1.5 py-0 text-micro">
             {humanizeKey(outcome.group)}
           </Badge>
           <FloatBadges
@@ -122,7 +122,7 @@ export function ContainerOutcomeCard({
           />
         </div>
         {outcome.instance_id && (
-          <p className="num mt-1 truncate text-[9px] text-text3" title={`Instance ID: ${outcome.instance_id}`}>
+          <p className="num mt-1 truncate text-micro text-text3" title={`Instance ID: ${outcome.instance_id}`}>
             {instanceDisplayName(outcome.instance_id)}
           </p>
         )}

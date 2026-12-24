@@ -273,12 +273,12 @@ export function OverviewTab() {
                         className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-bg/35 px-2.5 py-2 text-[11px] transition-colors hover:border-line-strong"
                       >
                         <div className="flex min-w-0 items-center gap-2">
-                          <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-[9px]">
+                          <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-micro">
                             {VENUE_LABEL[entry.venue] ?? entry.venue.toUpperCase()}
                           </Badge>
                           <span
                             className={cn(
-                              'text-[9px] font-semibold uppercase',
+                              'text-micro font-semibold uppercase',
                               isBuy ? 'text-lavender-dim' : 'text-lavender',
                             )}
                           >

@@ -156,7 +156,7 @@ export function CollateralManager({
             aria-pressed={mode === 'add'}
             onClick={() => setMode('add')}
             className={cn(
-              'inline-flex h-7 items-center gap-1 rounded-[8px] px-2.5 font-display text-[11px] font-semibold transition-colors',
+              'inline-flex h-7 items-center gap-1 rounded-control px-2.5 font-display text-[11px] font-semibold transition-colors',
               mode === 'add' ? 'bg-raised2 text-text' : 'text-text3 hover:text-text2',
             )}
           >
@@ -167,7 +167,7 @@ export function CollateralManager({
             aria-pressed={mode === 'remove'}
             onClick={() => setMode('remove')}
             className={cn(
-              'inline-flex h-7 items-center gap-1 rounded-[8px] px-2.5 font-display text-[11px] font-semibold transition-colors',
+              'inline-flex h-7 items-center gap-1 rounded-control px-2.5 font-display text-[11px] font-semibold transition-colors',
               mode === 'remove' ? 'bg-raised2 text-text' : 'text-text3 hover:text-text2',
             )}
           >
@@ -188,7 +188,7 @@ export function CollateralManager({
             ) : (
               <div className="overflow-x-auto rounded-card border border-line">
                 <table className="w-full text-left text-[11px]">
-                  <thead className="border-b border-line text-[9px] tracking-wide text-text3 uppercase">
+                  <thead className="border-b border-line text-micro tracking-wide text-text3 uppercase">
                     <tr>
                       {mode === 'remove' && <th className="w-8 px-2 py-1.5" />}
                       <th className="px-2 py-1.5">Item</th>

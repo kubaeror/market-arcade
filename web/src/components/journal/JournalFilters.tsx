@@ -42,7 +42,7 @@ export function JournalFilters({
         <section className="panel-surface overflow-hidden">
           <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
             <div className="flex items-center gap-2.5">
-              <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
+              <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender">
                 <Tags className="size-4" aria-hidden />
               </span>
               <div>

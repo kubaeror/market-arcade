@@ -52,7 +52,7 @@ function OwnerCard({ owner }: { owner: HallOwner }) {
     <div className="flex min-w-0 items-center gap-2 border-t border-line pt-2.5">
       <Avatar initials={initials} color={owner.avatar_color ?? undefined} size="xs" />
       <div className="min-w-0 flex-1">
-        <p className="text-[9px] tracking-wide text-text3 uppercase">{ownerRoleLabel(owner)}</p>
+        <p className="text-micro tracking-wide text-text3 uppercase">{ownerRoleLabel(owner)}</p>
         {profilePath ? (
           <Link
             to={profilePath}

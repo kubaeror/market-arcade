@@ -37,21 +37,21 @@ export function TradeUpPreviewSummary({
     <div className="space-y-3.5" data-testid="tradeup-preview">
       <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-3">
         <div className="rounded-card border border-lavender/25 bg-lavender/[0.035] px-2.5 py-2">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Contract EV</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Contract EV</p>
           <p className="num mt-0.5 text-base font-bold text-lavender">{formatUsd(preview.ev_cents)}</p>
           <p className="num text-[10px] text-text3">
             basis {formatUsd(preview.input_cost_basis_cents)}
           </p>
         </div>
         <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Normalized float avg</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Normalized float avg</p>
           <p className="num mt-0.5 text-sm font-semibold text-text">
             {formatNormalizedFloatPercent(preview.normalized_float_avg_micro)}
           </p>
           <p className="text-[10px] text-text3">maps to output min–max range</p>
         </div>
         <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Output</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Output</p>
           <p className="mt-0.5 text-sm font-semibold text-text">
             {rarityLabel(preview.output_rarity)}
           </p>
@@ -61,7 +61,7 @@ export function TradeUpPreviewSummary({
           </p>
         </div>
         <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Inputs</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Inputs</p>
           <p className="num mt-0.5 text-sm font-semibold text-text">
             {preview.instance_ids.length} / {preview.required_inputs}
           </p>
@@ -70,14 +70,14 @@ export function TradeUpPreviewSummary({
           </p>
         </div>
         <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Outcome lock</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Outcome lock</p>
           <p className="num mt-0.5 text-sm font-semibold text-text">
             {formatDuration(preview.lock_ms)}
           </p>
           <p className="text-[10px] text-text3">reward lock applied to output</p>
         </div>
         <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Possible outcomes</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Possible outcomes</p>
           <p className="num mt-0.5 text-sm font-semibold text-text">
             {preview.possible_outputs.length}
           </p>
@@ -130,7 +130,7 @@ export function TradeUpPreviewSummary({
         </h3>
         <div className="max-h-[min(38vh,340px)] overflow-y-auto rounded-card border border-line">
           <table className="w-full text-[11px]">
-            <thead className="sticky top-0 z-10 bg-raised/95 text-[9px] tracking-wide text-text3 uppercase backdrop-blur">
+            <thead className="sticky top-0 z-10 bg-raised/95 text-micro tracking-wide text-text3 uppercase backdrop-blur">
               <tr>
                 <th className="px-2 py-1.5 text-left font-medium">Outcome</th>
                 <th className="px-2 py-1.5 text-right font-medium">Chance</th>

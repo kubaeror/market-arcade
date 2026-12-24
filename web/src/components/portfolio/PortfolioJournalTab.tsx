@@ -91,7 +91,7 @@ export function PortfolioJournalTab() {
                   {note.tags.length > 0 && (
                     <div className="mt-1 flex flex-wrap gap-1">
                       {note.tags.map((tag) => (
-                        <Badge key={tag} tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
+                        <Badge key={tag} tone="lavender-dim" className="px-1.5 py-0 text-micro">
                           {humanizeKey(tag)}
                         </Badge>
                       ))}

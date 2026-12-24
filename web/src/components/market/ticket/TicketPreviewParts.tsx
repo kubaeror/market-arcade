@@ -149,7 +149,7 @@ export function OrderPreviewSummary({ preview }: { preview: OrderPreview }) {
           <p className="mb-1 text-[10px] tracking-wide text-text3 uppercase">Immediate fill walk</p>
           <div className="overflow-hidden rounded-lg border border-line">
             <table className="w-full text-[11px]">
-              <thead className="bg-raised/60 text-[9px] tracking-wide text-text3 uppercase">
+              <thead className="bg-raised/60 text-micro tracking-wide text-text3 uppercase">
                 <tr>
                   <th className="px-2 py-1 text-left font-medium">Price</th>
                   <th className="px-2 py-1 text-right font-medium">Qty</th>
@@ -193,7 +193,7 @@ export function LadderPreviewSummary({ preview }: { preview: LadderPreview }) {
       </MetricGrid>
       <div className="overflow-hidden rounded-lg border border-line">
         <table className="w-full text-[11px]">
-          <thead className="bg-raised/60 text-[9px] tracking-wide text-text3 uppercase">
+          <thead className="bg-raised/60 text-micro tracking-wide text-text3 uppercase">
             <tr>
               <th className="px-2 py-1 text-left font-medium">Step</th>
               <th className="px-2 py-1 text-right font-medium">Price</th>

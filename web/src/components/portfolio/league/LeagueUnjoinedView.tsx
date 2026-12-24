@@ -73,7 +73,7 @@ export function LeagueUnjoinedView({
 
         <section className="panel-surface overflow-hidden">
           <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
+            <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender">
               <Shield className="size-4" aria-hidden />
             </span>
             <div>
@@ -107,7 +107,7 @@ export function LeagueUnjoinedView({
                   Division {entry.order} · {humanizeKey(entry.id)}
                 </p>
                 <div className="mt-2.5">
-                  <p className="mb-1 text-[9px] tracking-wide text-text3 uppercase">Rewards preview</p>
+                  <p className="mb-1 text-micro tracking-wide text-text3 uppercase">Rewards preview</p>
                   <RewardList division={entry} />
                 </div>
               </article>

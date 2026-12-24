@@ -222,7 +222,7 @@ export function OfficeScene({
                     }}
                   />
                   <Icon className="relative size-4 sm:size-5" style={{ color: item.color }} aria-hidden />
-                  <span className="relative line-clamp-2 text-center text-[7px] leading-tight font-semibold text-white/85 sm:text-[8px]">
+                  <span className="relative line-clamp-2 text-center text-micro leading-tight font-semibold text-white/85 sm:text-micro">
                     {item.name}
                   </span>
                 </>
@@ -269,7 +269,7 @@ export function OfficeScene({
           {...slotA11y({ kind: 'furniture', slot: 'rug' }, `Rug: ${furnitureName('rug')}`)}
           className={slotClass(
             { kind: 'furniture', slot: 'rug' },
-            'absolute bottom-[3%] left-[16%] z-[5] h-[13%] w-[54%] rounded-[50%] border border-white/10 opacity-90',
+            'absolute bottom-[3%] left-[16%] z-[5] h-[13%] w-[54%] rounded-full border border-white/10 opacity-90',
           )}
           style={{
             background: `radial-gradient(ellipse at center, ${furnitureColor('rug', '#3b3b40')} 0%, ${furnitureColor('rug', '#3b3b40')}bb 55%, #100f14 100%)`,
@@ -356,7 +356,7 @@ export function OfficeScene({
         })}
 
         {/* Theme label */}
-        <div className="pointer-events-none absolute bottom-[2%] left-[2%] z-30 rounded-full border border-white/10 bg-black/45 px-2 py-0.5 text-[9px] text-white/70 backdrop-blur-sm">
+        <div className="pointer-events-none absolute bottom-[2%] left-[2%] z-30 rounded-full border border-white/10 bg-black/45 px-2 py-0.5 text-micro text-white/70 backdrop-blur-sm">
           {theme?.name ?? layout.theme}
         </div>
       </div>

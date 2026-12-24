@@ -48,7 +48,7 @@ export function AuctionHighlights({
             >
               <ItemImage image={detail?.image} alt={displayName} className="size-full p-1" />
               {item.qty > 1 && (
-                <span className="num absolute right-0.5 bottom-0.5 rounded bg-black/75 px-1 text-[9px] font-bold text-lavender">
+                <span className="num absolute right-0.5 bottom-0.5 rounded bg-black/75 px-1 text-micro font-bold text-lavender">
                   ×{item.qty}
                 </span>
               )}

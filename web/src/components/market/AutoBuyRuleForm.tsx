@@ -59,7 +59,7 @@ function Toggle({
         type="checkbox"
         checked={checked}
         onChange={(event) => onChange(event.target.checked)}
-        className="size-3.5 accent-[var(--color-lavender,#b9a7ff)]"
+        className="size-3.5 accent-lavender"
       />
       {label}
     </label>

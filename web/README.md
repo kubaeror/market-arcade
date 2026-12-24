@@ -91,24 +91,35 @@ suite in its dedicated `e2e` CI job (see `.github/workflows/ci.yml`).
   hand-maintained contracts (`types.ts`) mirroring `docs/API.md`.
 - `src/hooks/` — query/mutation hooks, heartbeat, debounce, world clock
   interpolation and SSE connection state.
-- `src/components/ui/` — design-system primitives: Button, IconButton,
-  Card/Panel, Badge/RarityPill, Tabs, Table, Modal, Drawer, Tooltip,
-  QuantityStepper/QuantityModal, ToastProvider, Skeleton, Empty/Error states,
-  SearchInput, Countdown, Select, ProgressBar, Sparkline, CandleChart,
-  ItemImage, RarityBar, USD/Change helpers, ConfirmDialog. Modal/Drawer share
-  a focus trap + Escape hook (`useDialog`).
-- `src/components/layout/` — `LiveEventsProvider` (SSE `/api/events` with
-  reconnect + throttled invalidation and `/api/world/status` polling fallback),
-  `AppShell`, `TopBar`, `CategoryRail`, `TickerStrip`, command palette,
-  notifications drawer, redeem-code modal, basket drawer, onboarding,
-  catch-up overlay and offline report modal.
-- `src/components/market/` — catalog cards/list rows, hero carousel, pulse
-  strip, filters/saved views, order book, chart panel, trades, My orders
-  drawer and the mode-split order ticket (`ticket/LimitTicket`,
+- `src/components/ui/` — design-system primitives: Button/ButtonLink,
+  InstantSellButton, IconButton (xs/sm/md + round/control shapes),
+  Card/Panel, Badge/StatusBadge/DecisionBadge/RarityPill, Tabs/PageTabs/
+  SegmentedControl/PageNav, SectionHeading, Pagination, ViewToggle,
+  CatalogToolbar, filters (`Filters.tsx`: FilterSection/FilterField/
+  FilterControls/FacetCheckbox/FilterChips/FilterDrawer/FilterSidebar), Table,
+  Modal, Drawer, Tooltip, QuantityStepper/QuantityModal, ToastProvider,
+  Skeleton/SkeletonGrid/SkeletonCard (default + skin geometry), Empty/Error/
+  PageLoading/InlineEmpty states, SearchInput, Countdown, Select, ProgressBar,
+  Sparkline, CandleChart, ItemImage, RarityBar, USD/Change helpers,
+  ConfirmDialog. Modal/Drawer share a focus trap + Escape hook (`useDialog`).
+- `src/components/layout/` — `PageShell` owns the three approved page widths
+  (`wide` 1720 for Market/Vault/Trade/Exchange/Inventory/secondary trading
+  screens, `reading` 1320, `public` 1200), responsive gutters and vertical
+  rhythm; `PageHeader`/`StorefrontPageHeader` provide the compact page header;
+  the shared sticky offset is the CSS variable `--shell-sticky-top`. Also
+  hosts `AppShell`, shell chrome, command palette, notifications drawer,
+  redeem-code modal, basket drawer, onboarding, catch-up overlay and offline
+  report modal.
+- `src/components/layout/` — also hosts the SSE `LiveEventsProvider`
+  (`/api/events` with reconnect + throttled invalidation and `/api/world/status`
+  polling fallback), `AppShell`, `TopBar`, `CategoryRail`, `TickerStrip`.
+- `src/components/market/` — catalog cards/list rows (shared SkinCard), pulse
+  strip, shared dense filters/saved views, order book, chart panel, trades,
+  My orders drawer and the mode-split order ticket (`ticket/LimitTicket`,
   `MarketTicket`, `LadderTicket`, `IcebergTicket`, pure validators and shared
   preview rendering).
-- `src/components/vault/` — VAULT730 storefront cards/hero/flash deals/intake
-  bar/filters, item detail price history and instance list, global cart drawer
+- `src/components/vault/` — VAULT730 storefront cards/list rows, compact
+  flash deals/intake/campaign shelf, item detail price history and instance list, global cart drawer
   with revalidated checkout conflict modal, buy-now modal and shared
   sell-to-VAULT730 flow (intake/quota/alternatives).
 - `src/components/inventory/` — inventory tiles/bundles, locker sidebar and
@@ -154,13 +165,24 @@ suite in its dedicated `e2e` CI job (see `.github/workflows/ci.yml`).
   deep canvas `#100F14`, page `#1C1A24`, panels `#282633`, raised
   `#312F3D/#403D4D`, purple `#806CF5` / lavender `#CCD2FF` / `#B7A7FF`,
   mint `#26FF85`, profit/loss/warn/info colors, rarity colors supplied by
-  catalog/API, 8–14 px radii. Fonts: Inter throughout (tabular numerals for
-  prices/floats/percentages) via `@fontsource-variable/inter`; there are no
-  legacy alias tokens — every page uses the palette tokens above.
+  catalog/API, radius scale `card 9 / panel 14 / control 8 / inner 6 /
+  chip 5`, and a type scale (`text-micro` 11px, `text-label`, `text-body` 12px,
+  `text-body-lg` 13px, `text-price` 16px) with no functional text below 10px.
+  Semantic surfaces (`menu`, `overlay`, `on-accent`, `on-mint`, hero gradient
+  utilities) replace raw hex utilities; `--shell-header-height` /
+  `--shell-sticky-top` drive sticky offsets. Fonts: Inter throughout (tabular
+  numerals for prices/floats/percentages) via `@fontsource-variable/inter`.
+- Design-system guards (`src/lib/designSystemGuards.test.ts`) fail new
+  sub-10px text, raw hex utility classes, arbitrary radii or page-root
+  max-widths outside documented migration allowlists; component tests for the
+  shared primitives live in `src/components/ui/primitives.test.tsx` and
+  `src/components/skins/CardParts.test.tsx`.
 - Shared storefront UI: `components/storefront/` holds the campaign hero
   carousel and horizontal deal rows used by the public landing and VAULT730
-  storefront; the shell header exposes the mint `⚡ Instant Sell` flow
-  (shared sell-to-VAULT730 modal).
+  storefront; `MarketHero` was replaced by the compact `StorefrontPageHeader`.
+  Market/VAULT730 show catalog + filter rail first, with promo/status/deal
+  shelves below the catalog and the carousel compact on Vault. The shell header
+  exposes the mint `InstantSellButton` flow (shared sell-to-VAULT730 modal).
 - Campaign/deals wiring: `/api/vault/campaigns` drives the hero carousel and
   `/api/vault/deals` drives the storefront rows; `/vault?campaign=...&promo_only=true`
   CTA links translate to `only_sale=true` plus campaign filter metadata.

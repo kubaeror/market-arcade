@@ -26,7 +26,7 @@ export function BorrowCollateralPanel({
       <section className="panel-surface overflow-hidden">
         <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
+            <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender">
               <Coins className="size-4" aria-hidden />
             </span>
             <div>
@@ -104,9 +104,9 @@ export function BorrowCollateralPanel({
                         </div>
                       </div>
                       <div className="shrink-0 text-right">
-                        <p className="text-[9px] tracking-wide text-text3 uppercase">FVM</p>
+                        <p className="text-micro tracking-wide text-text3 uppercase">FVM</p>
                         <p className="num text-xs font-semibold text-text">{formatUsd(item.value_cents)}</p>
-                        <p className="text-[9px] text-text3">haircut on preview</p>
+                        <p className="text-micro text-text3">haircut on preview</p>
                       </div>
                     </label>
                   </li>

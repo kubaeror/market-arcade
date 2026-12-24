@@ -134,7 +134,7 @@ export function ArmoryHistoryPanel() {
                   >
                     <p className="flex items-center justify-between gap-2 font-semibold text-text">
                       Rotation #{rotation.rotation_index}
-                      <Badge tone="outline" className="text-[9px]">
+                      <Badge tone="outline" className="text-micro">
                         4-week cycle
                       </Badge>
                     </p>

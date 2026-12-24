@@ -132,7 +132,7 @@ export function NewsArticleModal({
             </h1>
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-text3">
               <span
-                className="flex size-6 items-center justify-center rounded-full text-[9px] font-bold text-white"
+                className="flex size-6 items-center justify-center rounded-full text-micro font-bold text-white"
                 style={{ backgroundColor: article.author_color || '#2e5d8f' }}
                 aria-hidden
               >

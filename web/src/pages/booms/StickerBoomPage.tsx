@@ -37,7 +37,7 @@ function MoverRow({ mover }: { mover: BoomMoverView }) {
           <p className="mt-0.5 flex items-center gap-1.5 text-[10px] text-text3">
             {humanizeKey(mover.category)}
             {mover.in_active_boom && (
-              <span className="rounded-full border border-warn/40 bg-warn/10 px-1.5 py-px text-[9px] font-semibold text-warn">
+              <span className="rounded-full border border-warn/40 bg-warn/10 px-1.5 py-px text-micro font-semibold text-warn">
                 Boom target
               </span>
             )}
@@ -173,7 +173,7 @@ export function StickerBoomPage() {
                           {boom.title}
                           <span
                             className={cn(
-                              'rounded-full border px-1.5 py-px text-[9px] font-semibold uppercase',
+                              'rounded-full border px-1.5 py-px text-micro font-semibold uppercase',
                               boom.is_bust
                                 ? 'border-warn/40 text-warn'
                                 : 'border-mint/35 text-mint',
@@ -187,7 +187,7 @@ export function StickerBoomPage() {
                         </p>
                       </div>
                       <div className="rounded-card border border-line bg-bg/50 px-2.5 py-1.5 text-right">
-                        <p className="flex items-center justify-end gap-1 text-[9px] tracking-wide text-text3 uppercase">
+                        <p className="flex items-center justify-end gap-1 text-micro tracking-wide text-text3 uppercase">
                           <Timer className="size-2.5" aria-hidden /> Ends in
                         </p>
                         <Countdown
@@ -203,7 +203,7 @@ export function StickerBoomPage() {
                         .map((target) => (
                           <span
                             key={target}
-                            className="rounded-full border border-line px-1.5 py-0.5 text-[9px] text-text2"
+                            className="rounded-full border border-line px-1.5 py-0.5 text-micro text-text2"
                           >
                             {humanizeKey(target)}
                           </span>
@@ -259,7 +259,7 @@ export function StickerBoomPage() {
                         </p>
                       </div>
                       <div className="rounded-card border border-line bg-bg/50 px-2.5 py-1.5 text-right">
-                        <p className="text-[9px] tracking-wide text-text3 uppercase">Starts in</p>
+                        <p className="text-micro tracking-wide text-text3 uppercase">Starts in</p>
                         <Countdown
                           targetMs={wave.scheduled_at_ms}
                           nowMs={worldNow}
@@ -278,7 +278,7 @@ export function StickerBoomPage() {
               <TrendingUp className="size-4 text-mint" aria-hidden /> Top gainers — stickers & boom
               targets
             </h2>
-            <div className="hidden grid-cols-[minmax(0,1fr)_72px_80px_90px_90px] gap-3 px-3 text-[9px] font-semibold tracking-wide text-text3 uppercase sm:grid">
+            <div className="hidden grid-cols-[minmax(0,1fr)_72px_80px_90px_90px] gap-3 px-3 text-micro font-semibold tracking-wide text-text3 uppercase sm:grid">
               <span>Item</span>
               <span>24h</span>
               <span>Price</span>
@@ -318,7 +318,7 @@ export function StickerBoomPage() {
                       <p className="flex flex-wrap items-center gap-1.5 font-display text-sm font-semibold text-text">
                         {record.title}
                         {record.is_bust && (
-                          <span className="rounded-full border border-warn/40 bg-warn/10 px-1.5 py-px text-[9px] font-semibold text-warn">
+                          <span className="rounded-full border border-warn/40 bg-warn/10 px-1.5 py-px text-micro font-semibold text-warn">
                             Bust
                           </span>
                         )}

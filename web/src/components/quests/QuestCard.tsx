@@ -200,7 +200,7 @@ export function QuestCard({
               </span>
             )}
             {quest.optional_objectives.length > 0 && (
-              <Badge tone={quest.optional_done ? 'profit' : 'outline'} className="gap-1 text-[9px]">
+              <Badge tone={quest.optional_done ? 'profit' : 'outline'} className="gap-1 text-micro">
                 {quest.optional_done && <CheckCircle2 className="size-2.5" aria-hidden />}
                 Bonus {quest.optional_done ? 'done' : 'optional'}
               </Badge>
@@ -214,7 +214,7 @@ export function QuestCard({
         />
 
         <div className="flex flex-wrap items-start gap-2 rounded-xl border border-line bg-bg/40 px-3 py-2">
-          <span className="micro-label flex shrink-0 items-center gap-1 pt-0.5 text-[9px] text-text3">
+          <span className="micro-label flex shrink-0 items-center gap-1 pt-0.5 text-micro text-text3">
             <Sparkles className="size-3 text-lavender" aria-hidden /> Rewards
           </span>
           <RewardChips rewards={quest.rewards} contactNames={contactNames} compact className="flex-1" />

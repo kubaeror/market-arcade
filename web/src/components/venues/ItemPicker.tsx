@@ -80,7 +80,7 @@ export function ItemPicker({
               <div
                 key={item.id}
                 className={cn(
-                  'rounded-[10px] border bg-bg/50 transition-colors',
+                  'rounded-card border bg-bg/50 transition-colors',
                   rowSelected ? 'border-lavender-dim/40 bg-lavender-dim/6' : 'border-line hover:border-line-strong',
                 )}
               >
@@ -120,12 +120,12 @@ export function ItemPicker({
                       <RarityPill
                         label={item.rarity_name}
                         color={item.rarity_color}
-                        className="px-1.5 py-0 text-[9px]"
+                        className="px-1.5 py-0 text-micro"
                       />
                       {isInstance ? (
                         <>
                           {item.wear && (
-                            <Badge tone="outline" className="px-1.5 py-0 text-[9px]">
+                            <Badge tone="outline" className="px-1.5 py-0 text-micro">
                               {wearText(item.wear)}
                             </Badge>
                           )}
@@ -140,7 +140,7 @@ export function ItemPicker({
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="num text-xs font-semibold text-text">{formatUsd(item.unit_value_cents)}</p>
-                    <p className="text-[9px] tracking-wide text-text3 uppercase">FVM</p>
+                    <p className="text-micro tracking-wide text-text3 uppercase">FVM</p>
                   </div>
                 </div>
                 {!isInstance && (

@@ -50,7 +50,7 @@ export function TradeUpSlots({
               <span className="flex size-7 items-center justify-center rounded-full border border-line bg-raised text-text3">
                 <Plus className="size-3.5" aria-hidden />
               </span>
-              <span className="micro-label mt-2 text-[9px] text-text3">Slot {index + 1}</span>
+              <span className="micro-label mt-2 text-micro text-text3">Slot {index + 1}</span>
               <span className="mt-0.5 text-[10px] text-text3">Pick an input</span>
             </div>
           )
@@ -91,18 +91,18 @@ export function TradeUpSlots({
             )}
             <p className="mt-1 line-clamp-1 text-[10px] leading-tight font-semibold text-text" title={displayName}>{displayName}</p>
             <div className="mt-0.5 flex items-center justify-between gap-1">
-              <span className="num text-[9px] text-text3">
+              <span className="num text-micro text-text3">
                 {formatFloatMicro(item.float_micro)}
               </span>
-              <span className="num text-[9px] text-text2">{formatUsd(item.unit_value_cents)}</span>
+              <span className="num text-micro text-text2">{formatUsd(item.unit_value_cents)}</span>
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-1">
               <RarityPill
                 label={item.rarity_name}
                 color={item.rarity_color}
-                className="max-w-full truncate px-1 py-0 text-[8px]"
+                className="max-w-full truncate px-1 py-0 text-micro"
               />
-              <span className="truncate text-[9px] text-text3">
+              <span className="truncate text-micro text-text3">
                 {[wearLabel(item.wear), editionLabel(item.edition)].filter(Boolean).join(' · ')}
               </span>
             </div>

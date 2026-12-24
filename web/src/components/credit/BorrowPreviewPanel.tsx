@@ -230,7 +230,7 @@ function BorrowMetric({
 }) {
   return (
     <div className="rounded-lg border border-line/70 bg-bg/40 px-2.5 py-2">
-      <p className="text-[9px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p className={cn('num mt-0.5 text-xs font-semibold', tone === 'lavender' ? 'text-lavender' : 'text-text')}>
         {value}
       </p>

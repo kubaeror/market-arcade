@@ -84,7 +84,7 @@ function CampaignBoomBadgesView({
           <Zap className="size-3 fill-current text-mint" aria-hidden />
           <span className="font-semibold">{headline.title}</span>
           {headline.badge && (
-            <span className="rounded bg-purple/30 px-1 py-px text-[9px] font-bold">
+            <span className="rounded bg-purple/30 px-1 py-px text-micro font-bold">
               {headline.badge}
             </span>
           )}
@@ -108,7 +108,7 @@ function CampaignBoomBadgesView({
           <Flame className="size-3 shrink-0" aria-hidden />
           <span className="font-semibold">{boom.title}</span>
           {boom.is_bust && (
-            <Badge tone="warn" className="px-1 py-0 text-[9px]">
+            <Badge tone="warn" className="px-1 py-0 text-micro">
               Bust
             </Badge>
           )}

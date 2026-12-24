@@ -80,7 +80,7 @@ function ItemCard({
           <div className="flex items-center gap-1.5">
             <p className="truncate font-display text-xs font-semibold text-text">{item.name}</p>
             {item.unlocked ? (
-              <Badge tone="profit" className="px-1.5 py-0 text-[9px]">
+              <Badge tone="profit" className="px-1.5 py-0 text-micro">
                 Owned
               </Badge>
             ) : (
@@ -221,11 +221,11 @@ export function OfficeSidebar({
                     </p>
                     {theme.unlocked ? (
                       active ? (
-                        <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+                        <Badge tone="lavender" className="px-1.5 py-0 text-micro">
                           Active
                         </Badge>
                       ) : (
-                        <Badge tone="profit" className="px-1.5 py-0 text-[9px]">
+                        <Badge tone="profit" className="px-1.5 py-0 text-micro">
                           Owned
                         </Badge>
                       )

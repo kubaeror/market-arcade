@@ -125,7 +125,7 @@ export function CodesTab({
     <div className="grid gap-4 xl:grid-cols-[minmax(0,380px)_minmax(0,1fr)] xl:items-start">
       <section className="panel-surface overflow-hidden">
         <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
+          <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender">
             <Gift className="size-4" aria-hidden />
           </span>
           <div>
@@ -345,13 +345,13 @@ export function CodesTab({
                       </button>
                     </div>
                     {entry.redeemed_by.length > 0 && (
-                      <p className="num text-[9px] text-text3">
+                      <p className="num text-micro text-text3">
                         used by {entry.redeemed_by.join(', ')}
                       </p>
                     )}
                   </TD>
                   <TD>
-                    <Badge tone={entry.wallet === 'market' ? 'lavender-dim' : 'lavender'} className="text-[9px] uppercase">
+                    <Badge tone={entry.wallet === 'market' ? 'lavender-dim' : 'lavender'} className="text-micro uppercase">
                       {entry.wallet}
                     </Badge>
                   </TD>

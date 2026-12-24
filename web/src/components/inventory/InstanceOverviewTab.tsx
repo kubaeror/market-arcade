@@ -332,7 +332,7 @@ export function InstanceOverviewTab({
                           : 'border-dashed border-line text-text3',
                       )}
                     >
-                      <span className="micro-label text-[9px] text-text3">Slot {slot + 1}</span>
+                      <span className="micro-label text-micro text-text3">Slot {slot + 1}</span>
                       <span
                         className="mt-1 line-clamp-2 break-all"
                         title={sticker ? sticker.sticker_sku : undefined}
@@ -341,7 +341,7 @@ export function InstanceOverviewTab({
                       </span>
                       {sticker && (
                         <>
-                          <span className="num mt-0.5 text-[9px] text-text3">
+                          <span className="num mt-0.5 text-micro text-text3">
                             basis {formatUsd(sticker.cost_basis_cents)}
                           </span>
                           <Button

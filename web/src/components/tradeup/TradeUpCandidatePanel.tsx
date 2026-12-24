@@ -269,7 +269,7 @@ export function TradeUpCandidatePanel({
                         <RarityPill
                           label={item.rarity_name}
                           color={item.rarity_color}
-                          className="px-1.5 py-0 text-[9px]"
+                          className="px-1.5 py-0 text-micro"
                         />
                         <span className="num text-[10px] text-text2">
                           {formatUsd(item.unit_value_cents)}

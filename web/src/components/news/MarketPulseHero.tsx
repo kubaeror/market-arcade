@@ -66,7 +66,7 @@ export function MarketPulseHero({
       <div className="relative grid gap-5 p-4 xl:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] xl:items-center lg:p-5">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-lavender-dim/30 bg-lavender-dim/10 text-lavender-dim">
+            <span className="flex size-8 items-center justify-center rounded-card border border-lavender-dim/30 bg-lavender-dim/10 text-lavender-dim">
               <Activity className="size-4" aria-hidden />
             </span>
             <p className="micro-label text-lavender-dim/80">Market Pulse · V730 Index</p>
@@ -168,7 +168,7 @@ function PulseStat({
 }) {
   return (
     <div className="rounded-lg border border-line bg-bg/45 px-2.5 py-2">
-      <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
+      <p className="flex items-center gap-1 text-micro tracking-wide text-text3 uppercase">
         <span className="text-lavender-dim">{icon}</span> {label}
       </p>
       <p className="num mt-0.5 text-xs font-semibold text-text">{value}</p>

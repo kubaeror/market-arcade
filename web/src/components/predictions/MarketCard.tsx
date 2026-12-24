@@ -89,7 +89,7 @@ export function MarketCard({
         </p>
         <div className="grid grid-cols-2 gap-2 text-[11px]">
           <div className="rounded-lg border border-line bg-bg/45 px-2.5 py-2">
-            <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
+            <p className="flex items-center gap-1 text-micro tracking-wide text-text3 uppercase">
               <TrendingUp className="size-3" aria-hidden /> Volume
             </p>
             <p className="num mt-0.5 font-semibold text-text">
@@ -97,7 +97,7 @@ export function MarketCard({
             </p>
           </div>
           <div className="rounded-lg border border-line bg-bg/45 px-2.5 py-2">
-            <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
+            <p className="flex items-center gap-1 text-micro tracking-wide text-text3 uppercase">
               <Droplets className="size-3" aria-hidden /> Liquidity
             </p>
             <p className="num mt-0.5 font-semibold text-text">

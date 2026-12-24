@@ -67,7 +67,7 @@ export function ApplyRulesPreviewModal({
             </div>
             <div className="overflow-hidden rounded-card border border-line">
               <table className="w-full text-[11px]">
-                <thead className="bg-raised/60 text-[9px] tracking-wide text-text3 uppercase">
+                <thead className="bg-raised/60 text-micro tracking-wide text-text3 uppercase">
                   <tr>
                     <th className="px-2 py-1.5 text-left font-medium">Item</th>
                     <th className="px-2 py-1.5 text-left font-medium">Kind</th>
@@ -87,7 +87,7 @@ export function ApplyRulesPreviewModal({
                           {itemDisplayName({ name: skuNames.get(move.sku), sku: move.sku })}
                         </span>
                         <span
-                          className="num block truncate text-[9px] text-text3"
+                          className="num block truncate text-micro text-text3"
                           title={`${move.item_id.startsWith('stk_') ? 'Stack ID' : 'Instance ID'}: ${move.item_id}`}
                         >
                           {move.item_id.startsWith('stk_')

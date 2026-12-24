@@ -96,7 +96,7 @@ export function QuietQuoteSummary({ preview, onApplyCounterTopup }: QuietQuoteSu
             <span className="flex items-center gap-1">
               <Droplets className="size-3" aria-hidden /> Leak risk
             </span>
-            <Badge tone={risk.tone} className="px-1.5 py-0 text-[9px]">
+            <Badge tone={risk.tone} className="px-1.5 py-0 text-micro">
               {risk.label} · {risk.percentLabel}
             </Badge>
           </div>

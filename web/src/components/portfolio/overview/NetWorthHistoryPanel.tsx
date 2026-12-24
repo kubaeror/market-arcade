@@ -58,7 +58,7 @@ export function NetWorthHistoryPanel() {
         <div className="space-y-3">
           <div className="grid gap-2 sm:grid-cols-3">
             <div className="rounded-card border border-line bg-bg/45 px-3 py-2">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Latest net worth</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Latest net worth</p>
               <p className="num mt-1 text-sm font-semibold text-text">
                 {formatUsd(latest?.net_worth_cents ?? 0)}
               </p>
@@ -67,7 +67,7 @@ export function NetWorthHistoryPanel() {
               </p>
             </div>
             <div className="rounded-card border border-line bg-bg/45 px-3 py-2">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Change since first sample</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Change since first sample</p>
               <p
                 className={
                   deltaCents > 0
@@ -86,7 +86,7 @@ export function NetWorthHistoryPanel() {
               </p>
             </div>
             <div className="rounded-card border border-line bg-bg/45 px-3 py-2">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Lifetime realized P&amp;L</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Lifetime realized P&amp;L</p>
               <p
                 className={
                   (data?.realized_profit_cents ?? 0) >= 0

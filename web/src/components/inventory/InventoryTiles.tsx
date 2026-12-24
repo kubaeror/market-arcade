@@ -107,7 +107,7 @@ export function InventoryTileCard({
           title="Unrealized P&L vs cost basis"
         >
           {formatSignedUsd(tile.pnlCents)}
-          <span className="text-[9px] font-normal text-text3">P/L</span>
+          <span className="text-micro font-normal text-text3">P/L</span>
         </p>
       }
       meta={
@@ -143,7 +143,7 @@ export function InventoryTileCard({
       }
       topBadges={
         entry.promo_purchase ? (
-          <Badge tone="lavender" className="px-1.5 py-0 text-[9px]" title="Bought at a VAULT730 promo price — Vault buyback is capped">
+          <Badge tone="lavender" className="px-1.5 py-0 text-micro" title="Bought at a VAULT730 promo price — Vault buyback is capped">
             Promo purchase
           </Badge>
         ) : undefined

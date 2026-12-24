@@ -79,7 +79,7 @@ export function LotContents({
             >
               <ItemImage image={detail?.image} alt={displayName} className="size-full p-1" />
               {entry.qty > 1 && (
-                <span className="num absolute right-1 bottom-1 rounded border border-lavender/40 bg-black/75 px-1 text-[9px] font-bold text-lavender">
+                <span className="num absolute right-1 bottom-1 rounded border border-lavender/40 bg-black/75 px-1 text-micro font-bold text-lavender">
                   ×{formatQty(entry.qty)}
                 </span>
               )}

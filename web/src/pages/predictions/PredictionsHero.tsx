@@ -86,7 +86,7 @@ function HeroStat({
 }) {
   return (
     <div className="rounded-card border border-line bg-bg/45 px-3 py-2.5">
-      <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
+      <p className="flex items-center gap-1 text-micro tracking-wide text-text3 uppercase">
         <span className={tone === 'lavender' ? 'text-lavender' : 'text-lavender-dim'}>{icon}</span> {label}
       </p>
       <p

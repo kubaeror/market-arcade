@@ -129,9 +129,9 @@ export function ContainerTileCard({
           <RarityPill
             label={tile.rarityName}
             color={tile.rarityColor}
-            className="max-w-[65%] truncate px-1.5 py-0 text-[9px]"
+            className="max-w-[65%] truncate px-1.5 py-0 text-micro"
           />
-          <span className="rounded-md border border-line bg-black/55 px-1.5 py-0.5 text-[9px] text-text2 backdrop-blur">
+          <span className="rounded-md border border-line bg-black/55 px-1.5 py-0.5 text-micro text-text2 backdrop-blur">
             {containerTypeLabel(tile.containerType)}
           </span>
         </div>
@@ -209,7 +209,7 @@ export function ContainerTileCard({
             {(missingKeys || partialKeys) && (
               <Link
                 to={keysHref}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-lavender-dim/40 bg-lavender-dim/8 px-3 text-xs font-medium text-lavender-dim hover:bg-lavender-dim/12"
+                className="inline-flex h-8 items-center gap-1.5 rounded-card border border-lavender-dim/40 bg-lavender-dim/8 px-3 text-xs font-medium text-lavender-dim hover:bg-lavender-dim/12"
               >
                 <Search className="size-3.5" aria-hidden /> Find keys on Market
               </Link>

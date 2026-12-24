@@ -217,7 +217,7 @@ export function HistoryPanel({
                     </div>
                     <div className="mt-1 flex flex-wrap gap-1">
                       {formatWantedCriteria(ad.criteria).map((chip) => (
-                        <span key={chip} className="rounded-full border border-line px-1.5 py-0.5 text-[9px] text-text3">
+                        <span key={chip} className="rounded-full border border-line px-1.5 py-0.5 text-micro text-text3">
                           {chip}
                         </span>
                       ))}

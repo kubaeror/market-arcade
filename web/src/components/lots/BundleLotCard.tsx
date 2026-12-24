@@ -61,7 +61,7 @@ export function BundleLotCard({
         </div>
         <div className="shrink-0 text-right">
           <p className="num font-display text-base font-bold text-lavender">{formatUsd(price)}</p>
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Whole lot price</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Whole lot price</p>
         </div>
       </header>
 
@@ -69,11 +69,11 @@ export function BundleLotCard({
 
       <div className="grid grid-cols-3 gap-2 text-center">
         <div className="rounded-lg border border-line bg-bg/50 px-2 py-1.5">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">FVM total</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">FVM total</p>
           <p className="num mt-0.5 text-xs font-semibold text-text">{formatUsd(fvmTotal)}</p>
         </div>
         <div className="rounded-lg border border-line bg-bg/50 px-2 py-1.5">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Discount vs FVM</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Discount vs FVM</p>
           <p
             className={cn(
               'num mt-0.5 inline-flex items-center gap-1 text-xs font-semibold',
@@ -85,7 +85,7 @@ export function BundleLotCard({
           </p>
         </div>
         <div className="rounded-lg border border-line bg-bg/50 px-2 py-1.5">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Contents</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Contents</p>
           <p className="num mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-text">
             <Layers className="size-3 text-text3" aria-hidden />
             {lot.item_count} pos · {formatQty(lot.unit_count)}u

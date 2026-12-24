@@ -113,11 +113,11 @@ export function QuestTracker() {
                           >
                             {quest.title}
                           </Link>
-                          <Badge tone={status.tone} className="px-1.5 py-0 text-[9px]">
+                          <Badge tone={status.tone} className="px-1.5 py-0 text-micro">
                             {status.label}
                           </Badge>
                         </p>
-                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[9px] text-text3">
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-micro text-text3">
                           <span>{questCategoryLabel(quest.category)}</span>
                           {remaining != null && remaining > 0 && (
                             <span className="num">expires {formatCountdown(remaining)}</span>
@@ -194,7 +194,7 @@ export function QuestTracker() {
             <ScrollText className="size-4 text-lavender" aria-hidden />
             Quest tracker
             <span className="num text-[10px] text-text3">{tracked.length}</span>
-            {readyCount > 0 && <Badge tone="profit" className="px-1.5 py-0 text-[9px]">{readyCount} ready</Badge>}
+            {readyCount > 0 && <Badge tone="profit" className="px-1.5 py-0 text-micro">{readyCount} ready</Badge>}
             <ChevronUp className="size-3.5 text-text3" aria-hidden />
           </button>
         )}

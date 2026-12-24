@@ -59,7 +59,7 @@ function FloatBar({ floatMicro, wear }: { floatMicro: number | null | undefined;
           style={{ left: `${markerPercent}%` }}
         />
       </div>
-      <div className="num flex flex-wrap gap-x-2 gap-y-0.5 text-[9px] text-text3">
+      <div className="num flex flex-wrap gap-x-2 gap-y-0.5 text-micro text-text3">
         {WEAR_SEGMENTS.map((segment) => (
           <span key={segment.code}>
             {segment.code} {segment.from.toFixed(2)}
@@ -93,7 +93,7 @@ function StickerSlots({ stickers }: { stickers: StickerPreview[] }) {
                   className="size-full"
                 />
               ) : (
-                <span className="text-[9px] text-text3">—</span>
+                <span className="text-micro text-text3">—</span>
               )}
             </span>
             <div className="min-w-0 flex-1">

@@ -66,7 +66,7 @@ export function LeaderboardTab() {
                     setArchetype('all')
                   }}
                   className={cn(
-                    'h-7 rounded-[8px] px-2.5 font-display text-[11px] font-semibold capitalize transition-colors',
+                    'h-7 rounded-control px-2.5 font-display text-[11px] font-semibold capitalize transition-colors',
                     type === option ? 'bg-raised2 text-text' : 'text-text3 hover:text-text2',
                   )}
                 >
@@ -165,7 +165,7 @@ export function LeaderboardTab() {
                               {item.name}
                             </button>
                             {isMe && (
-                              <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+                              <Badge tone="lavender" className="px-1.5 py-0 text-micro">
                                 You
                               </Badge>
                             )}
@@ -190,7 +190,7 @@ export function LeaderboardTab() {
                         ) : (
                           <>
                             {item.titles.slice(0, 2).map((title) => (
-                              <Badge key={title} tone="lavender" className="px-1.5 py-0 text-[9px]">
+                              <Badge key={title} tone="lavender" className="px-1.5 py-0 text-micro">
                                 {humanizeKey(title)}
                               </Badge>
                             ))}
@@ -244,7 +244,7 @@ export function LeaderboardTab() {
 
       <section className="panel-surface overflow-hidden">
         <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
+          <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender">
             <Crown className="size-4" aria-hidden />
           </span>
           <div>

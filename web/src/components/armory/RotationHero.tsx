@@ -142,15 +142,15 @@ export function RotationHero({
           </div>
           <div className="grid grid-cols-3 gap-2 text-center">
             <div className="rounded-xl border border-line bg-surface/60 px-2 py-2">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Free slots</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Free slots</p>
               <p className="num mt-0.5 text-sm font-semibold text-lavender-dim">{passes.free_slots}</p>
             </div>
             <div className="rounded-xl border border-line bg-surface/60 px-2 py-2">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">Pass price</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Pass price</p>
               <p className="num mt-0.5 text-sm font-semibold text-text">{formatUsd(passPriceCents)}</p>
             </div>
             <div className="rounded-xl border border-line bg-surface/60 px-2 py-2">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">XP / credit</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">XP / credit</p>
               <p className="num mt-0.5 text-sm font-semibold text-text">{xpPerCredit}</p>
             </div>
           </div>

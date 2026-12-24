@@ -31,7 +31,7 @@ export function BalancePills({
           aria-label={`Market Balance ${formatUsd(market)}`}
         >
           <span
-            className="flex size-4 shrink-0 items-center justify-center rounded-full bg-lavender-dim/20 text-[9px] font-bold text-lavender-dim"
+            className="flex size-4 shrink-0 items-center justify-center rounded-full bg-lavender-dim/20 text-micro font-bold text-lavender-dim"
             aria-hidden
           >
             M
@@ -53,7 +53,7 @@ export function BalancePills({
           aria-label={`Vault Balance ${formatUsd(vault)}`}
         >
           <span
-            className="flex size-4 shrink-0 items-center justify-center rounded-full bg-purple/25 text-[9px] font-bold text-lavender"
+            className="flex size-4 shrink-0 items-center justify-center rounded-full bg-purple/25 text-micro font-bold text-lavender"
             aria-hidden
           >
             V

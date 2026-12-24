@@ -281,13 +281,13 @@ export function ContainerBayPage() {
             <div className="flex flex-wrap justify-center gap-2">
               <Link
                 to="/vault?category=cases_capsules"
-                className="inline-flex h-8 items-center rounded-[9px] bg-gradient-to-b from-[#b7a7ff] to-lavender px-3 text-xs font-semibold text-[#100f14]"
+                className="inline-flex h-8 items-center rounded-card bg-gradient-to-b from-[#b7a7ff] to-lavender px-3 text-xs font-semibold text-[#100f14]"
               >
                 Browse cases &amp; capsules
               </Link>
               <Link
                 to="/inventory"
-                className="inline-flex h-8 items-center rounded-[9px] border border-line px-3 text-xs font-medium text-text2 hover:text-text"
+                className="inline-flex h-8 items-center rounded-card border border-line px-3 text-xs font-medium text-text2 hover:text-text"
               >
                 Back to inventory
               </Link>

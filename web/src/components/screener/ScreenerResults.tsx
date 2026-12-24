@@ -272,7 +272,7 @@ export function ScreenerResults({
                                       <span>{row.category_name}</span>
                                     </div>
                                     <span
-                                      className="num block max-w-[200px] truncate text-[9px] text-text3"
+                                      className="num block max-w-[200px] truncate text-micro text-text3"
                                       title={row.sku}
                                     >
                                       {row.sku}

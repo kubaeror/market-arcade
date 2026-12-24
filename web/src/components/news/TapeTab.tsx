@@ -110,7 +110,7 @@ export function TapeTab() {
       <section className="panel-surface overflow-hidden">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender-dim">
+            <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender-dim">
               <Radio className="size-4" aria-hidden />
             </span>
             <div>
@@ -201,7 +201,7 @@ export function TapeTab() {
                             <span className="truncate">
                               {itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })}
                             </span>
-                            <span className="num shrink-0 text-[9px] text-text3" title={item.sku}>
+                            <span className="num shrink-0 text-micro text-text3" title={item.sku}>
                               {skuDisplayName(item.sku)}
                             </span>
                           </button>
@@ -340,11 +340,11 @@ export function TapeTab() {
                       </TD>
                       <TD>
                         <div className="flex flex-wrap items-center gap-1">
-                          <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-[9px]">
+                          <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-micro">
                             {VENUE_LABEL[entry.venue] ?? entry.venue.toUpperCase()}
                           </Badge>
                           {entry.big_print && (
-                            <Badge tone="lavender" className="text-[9px] font-bold">
+                            <Badge tone="lavender" className="text-micro font-bold">
                               BIG PRINT
                             </Badge>
                           )}
@@ -366,7 +366,7 @@ export function TapeTab() {
                               {displayName}
                             </Link>
                             <span
-                              className="num block max-w-[220px] truncate text-[9px] text-text3"
+                              className="num block max-w-[220px] truncate text-micro text-text3"
                               title={entry.sku}
                             >
                               {entry.sku}

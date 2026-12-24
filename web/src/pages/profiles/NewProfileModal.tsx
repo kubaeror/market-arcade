@@ -291,13 +291,13 @@ export function NewProfileModal({
 
                     <div className="mt-3 grid grid-cols-2 gap-2">
                       <div className="rounded-lg border border-lavender-dim/25 bg-lavender-dim/[0.06] px-2 py-1.5">
-                        <p className="text-[9px] tracking-wide text-lavender-dim/80 uppercase">Market start</p>
+                        <p className="text-micro tracking-wide text-lavender-dim/80 uppercase">Market start</p>
                         <p className="num mt-0.5 text-sm font-semibold text-lavender-dim">
                           {formatUsd(entry.starting_market_cents)}
                         </p>
                       </div>
                       <div className="rounded-lg border border-lavender/25 bg-lavender/[0.05] px-2 py-1.5">
-                        <p className="text-[9px] tracking-wide text-lavender-dim/80 uppercase">Vault start</p>
+                        <p className="text-micro tracking-wide text-lavender-dim/80 uppercase">Vault start</p>
                         <p className="num mt-0.5 text-sm font-semibold text-lavender-dim">
                           {formatUsd(entry.starting_vault_cents)}
                         </p>

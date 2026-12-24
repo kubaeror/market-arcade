@@ -213,7 +213,7 @@ function IndicationTable({
                   <TD className="num text-right font-semibold text-text">{quietPctLabel(indication.pct_bps)}</TD>
                   <TD className="num text-right text-text2">
                     {impliedCents != null ? formatUsd(impliedCents) : '—'}
-                    {detail && <span className="block text-[9px] text-text3">FVM {formatUsd(detail.fvm_cents)}</span>}
+                    {detail && <span className="block text-micro text-text3">FVM {formatUsd(detail.fvm_cents)}</span>}
                   </TD>
                   <TD>
                     <span className={cn('num inline-flex items-center gap-1 text-[11px]', expired ? 'text-text3' : 'text-text2')}>

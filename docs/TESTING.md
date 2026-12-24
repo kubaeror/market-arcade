@@ -93,6 +93,17 @@ summary, and uploads `web/coverage` as the `web-coverage` artifact (7-day
 retention). When adding tests, update the baseline table and thresholds
 together; never lower a threshold without a documented reason.
 
+Design-system guard tests live in `web/src/lib/designSystemGuards.test.ts`
+and run with the normal Vitest suite. They scan production source for
+functional text below 10px, raw hex color utility classes, arbitrary radii and
+page-root max-widths, plus assert the shared token set in `web/src/index.css`.
+Legacy files queued for later phases are listed in explicit allowlists inside
+the test; shrink those sets as pages migrate and never add new entries for new
+UI. Shared primitives have focused component tests in
+`web/src/components/ui/primitives.test.tsx`,
+`web/src/components/skins/CardParts.test.tsx`, and the existing
+`FilterPanel`/`SkinCard`/card storefront suites.
+
 ## Web bundle-size budget
 
 `web/scripts/check-bundle-size.mjs` inspects `web/dist` after `npm run build`
@@ -111,7 +122,11 @@ size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
 Baseline and budgets on 2026-12-24 (Node 26, Vite production build; includes
-the Auto-Buy / Sniper rules drawer chunk):
+the Auto-Buy / Sniper rules drawer chunk). After Phase H0/H1 shared UI
+foundations + Market/Vault alignment the measured build was 2,130,448 B raw /
+655,619 B gzip total JS (181 JS assets + CSS), 156,436 B raw / 21,245 B gzip CSS and
+455,380 B raw / 140,662 B gzip entry JS — still within the unchanged budgets
+below:
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |

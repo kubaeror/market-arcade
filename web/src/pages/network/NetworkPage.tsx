@@ -151,15 +151,15 @@ export function NetworkPage() {
             <ProgressBar value={summary.unlocked} max={Math.max(1, summary.total)} tone="lavender-dim" size="md" showValue />
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="rounded-xl border border-line bg-surface/60 px-2 py-2">
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Trust levels</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Trust levels</p>
                 <p className="num mt-0.5 text-sm font-semibold text-text">{summary.trustLevels} / 60</p>
               </div>
               <div className="rounded-xl border border-line bg-surface/60 px-2 py-2">
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Active perks</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Active perks</p>
                 <p className="num mt-0.5 text-sm font-semibold text-lavender">{summary.activePerks}</p>
               </div>
               <div className="rounded-xl border border-line bg-surface/60 px-2 py-2">
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Paths unlocked</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Paths unlocked</p>
                 <p className="mt-0.5 text-sm font-semibold text-lavender-dim">
                   {campaign?.paths_unlocked ? 'Yes' : 'Ch. 8'}
                 </p>

@@ -68,7 +68,7 @@ export function StickerDots({ entry }: { entry: InventoryItem }) {
           <span
             key={`${sticker.slot}-${sticker.sticker_sku}`}
             title={`Slot ${sticker.slot + 1}: ${skuDisplayName(sticker.sticker_sku)}`}
-            className="flex size-4 items-center justify-center rounded border border-line bg-raised text-[9px] font-semibold text-text2"
+            className="flex size-4 items-center justify-center rounded border border-line bg-raised text-micro font-semibold text-text2"
           >
             {sticker.slot + 1}
           </span>
@@ -109,12 +109,12 @@ export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; 
     return (
       <div className="flex flex-wrap items-center gap-1">
         {badges.slice(0, 2).map((badge) => (
-          <Badge key={badge.key} tone={badge.tone} className="px-1.5 py-0 text-[9px]">
+          <Badge key={badge.key} tone={badge.tone} className="px-1.5 py-0 text-micro">
             {badge.icon && <badge.icon className="size-2.5" aria-hidden />}
             {badge.label}
           </Badge>
         ))}
-        <Badge tone="neutral" className="px-1.5 py-0 text-[9px]">
+        <Badge tone="neutral" className="px-1.5 py-0 text-micro">
           +{badges.length - 2}
         </Badge>
       </div>
@@ -123,7 +123,7 @@ export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; 
   return (
     <div className="flex flex-wrap items-center gap-1">
       {badges.map((badge) => (
-        <Badge key={badge.key} tone={badge.tone} className="px-1.5 py-0 text-[9px]">
+        <Badge key={badge.key} tone={badge.tone} className="px-1.5 py-0 text-micro">
           {badge.icon && <badge.icon className="size-2.5" aria-hidden />}
           {badge.label}
         </Badge>

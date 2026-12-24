@@ -15,6 +15,7 @@ import { formatFloatMicro } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { buybackBlockedReason, isBuybackBlocked, promotionProgress } from '../../lib/vault'
 import { sellCandidateFromInventory } from '../../lib/sell'
+import { PageShell } from '../../components/layout/PageShell'
 import { Button } from '../../components/ui/Button'
 import { buttonClasses } from '../../components/ui/buttonClasses'
 import { Badge } from '../../components/ui/Badge'
@@ -85,7 +86,7 @@ export function VaultDetailPage() {
 
   if (detailQuery.isLoading && !detail) {
     return (
-      <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-5 lg:px-6">
+      <PageShell width="wide">
         <Skeleton className="h-4 w-48" />
         <div className="panel-surface grid gap-6 p-5 md:grid-cols-[300px_1fr]">
           <Skeleton className="aspect-square w-full rounded-xl" />
@@ -104,7 +105,7 @@ export function VaultDetailPage() {
             <SkeletonRows rows={6} />
           </Panel>
         </div>
-      </div>
+      </PageShell>
     )
   }
 
@@ -246,8 +247,8 @@ export function VaultDetailPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-5">
-      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
+    <PageShell width="wide">
+      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-micro text-text3">
         <Link to="/vault" className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-lavender">
           <ArrowLeft className="size-3.5" aria-hidden /> VAULT730
         </Link>
@@ -350,7 +351,7 @@ export function VaultDetailPage() {
           <VaultRecentTradesPanel trades={detail.recent_trades} />
         </div>
 
-        <div className="min-w-0 space-y-4 lg:sticky lg:top-[112px]">
+        <div className="min-w-0 space-y-4 lg:sticky lg:top-[var(--shell-sticky-top)]">
           <VaultDetailSidePanels
             detail={detail}
             quota={quota}
@@ -402,7 +403,7 @@ export function VaultDetailPage() {
         reserveMultiplierBps={detail.quote.reserve_multiplier_bps}
         worldTimeMs={worldTimeMs}
       />
-    </div>
+    </PageShell>
   )
 }
 
@@ -442,7 +443,7 @@ function SimilarVaultItems({
         <h2 className="text-[18px] font-bold tracking-tight text-white">Similar items</h2>
         <Link
           to={`/vault?category=${encodeURIComponent(category)}`}
-          className="text-[11px] font-semibold text-lavender hover:underline"
+          className="text-micro font-semibold text-lavender hover:underline"
         >
           View all
         </Link>

@@ -13,7 +13,7 @@ export function Stat({
 }) {
   return (
     <div className="rounded-xl border border-line bg-bg/50 px-3 py-2">
-      <p className="text-[9px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p
         className={cn(
           'num mt-0.5 text-sm font-semibold',

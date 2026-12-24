@@ -268,7 +268,7 @@ function MyLotCard({
         </div>
         <div className="shrink-0 text-right">
           <p className="num text-sm font-semibold text-lavender">{lotPrice(lot)}</p>
-          <p className="text-[9px] tracking-wide text-text3 uppercase">
+          <p className="text-micro tracking-wide text-text3 uppercase">
             {lot.kind === 'bundle_buy_now' ? 'Lot price' : lot.bid_count > 0 ? 'Current bid' : 'Start'}
           </p>
         </div>

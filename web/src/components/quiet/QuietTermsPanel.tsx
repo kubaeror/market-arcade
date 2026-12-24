@@ -106,7 +106,7 @@ export function QuietTermsPanel({
                     }}
                   >
                     {cp.label}
-                    <span className="ml-1 text-[9px] opacity-70">{quietArchetypeLabel(cp.archetype)}</span>
+                    <span className="ml-1 text-micro opacity-70">{quietArchetypeLabel(cp.archetype)}</span>
                   </Pill>
                 ))}
               </div>

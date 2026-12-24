@@ -205,7 +205,7 @@ export function LockerSidebar({
                       <span className="flex items-center gap-1.5">
                         <span className="truncate text-xs font-semibold">{locker.name}</span>
                         {locker.is_main && (
-                          <span className="rounded border border-line px-1 text-[9px] text-text3 uppercase">
+                          <span className="rounded border border-line px-1 text-micro text-text3 uppercase">
                             Main
                           </span>
                         )}

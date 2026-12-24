@@ -278,7 +278,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                           aria-pressed={selected}
                           onClick={() => setSelection(toggleSelectionInstance(selection, id))}
                           className={cn(
-                            'flex w-full items-center justify-between gap-3 rounded-[10px] border p-2.5 text-left transition-colors',
+                            'flex w-full items-center justify-between gap-3 rounded-card border p-2.5 text-left transition-colors',
                             selected ? 'border-lavender-dim/40 bg-lavender-dim/6' : 'border-line bg-bg/40 hover:border-line-strong',
                           )}
                         >
@@ -302,7 +302,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                     const item = inventoryBySku.get(match.sku)
                     const selectedQty = selection.stacks.find((line) => line.sku === match.sku)?.qty ?? 0
                     return (
-                      <div key={`s:${match.sku}`} className="rounded-[10px] border border-line bg-bg/40 p-2.5">
+                      <div key={`s:${match.sku}`} className="rounded-card border border-line bg-bg/40 p-2.5">
                         <div className="flex items-center justify-between gap-3">
                           <div className="min-w-0">
                             <p

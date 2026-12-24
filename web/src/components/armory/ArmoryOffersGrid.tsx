@@ -137,7 +137,7 @@ export function ArmoryOffersGrid({
                     </span>
                   )}
                   {offer.stackable && (
-                    <span className="absolute bottom-2 left-2 rounded-md border border-line-strong bg-black/70 px-1.5 py-0.5 text-[9px] text-text2">
+                    <span className="absolute bottom-2 left-2 rounded-md border border-line-strong bg-black/70 px-1.5 py-0.5 text-micro text-text2">
                       Stackable
                     </span>
                   )}
@@ -157,17 +157,17 @@ export function ArmoryOffersGrid({
 
                   <div className="flex flex-wrap items-center gap-1">
                     {detail ? (
-                      <RarityPill label={detail.rarity_name} color={rarityColor} className="px-1.5 py-0 text-[9px]" />
+                      <RarityPill label={detail.rarity_name} color={rarityColor} className="px-1.5 py-0 text-micro" />
                     ) : (
-                      <Badge tone="outline" className="px-1.5 py-0 text-[9px]">
+                      <Badge tone="outline" className="px-1.5 py-0 text-micro">
                         {humanizeKey(offer.rarity)}
                       </Badge>
                     )}
-                    <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
+                    <Badge tone="lavender-dim" className="px-1.5 py-0 text-micro">
                       EV est. {formatUsd(offer.estimated_fvm_cents)}
                     </Badge>
                     {valuePerCredit != null && (
-                      <Badge tone="outline" className="px-1.5 py-0 text-[9px]">
+                      <Badge tone="outline" className="px-1.5 py-0 text-micro">
                         {formatUsd(valuePerCredit)}/credit
                       </Badge>
                     )}
@@ -177,7 +177,7 @@ export function ArmoryOffersGrid({
                     <div className="flex items-center justify-between gap-2 text-[10px] text-text3">
                       <span>{armoryOfferLimitLabel(offer)}</span>
                       {offer.redeemed > 0 && (
-                        <Badge tone="profit" className="px-1.5 py-0 text-[9px]">
+                        <Badge tone="profit" className="px-1.5 py-0 text-micro">
                           {offer.redeemed} redeemed
                         </Badge>
                       )}

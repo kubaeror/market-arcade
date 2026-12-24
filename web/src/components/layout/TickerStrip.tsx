@@ -125,7 +125,7 @@ export function TickerStrip({
             <ChangeBadge bps={index.change_24h_bps} compact />
             <span
               className={cn(
-                'rounded-full border px-1.5 py-px text-[9px] font-semibold tracking-wide uppercase',
+                'rounded-full border px-1.5 py-px text-micro font-semibold tracking-wide uppercase',
                 regimeClass,
               )}
             >
@@ -144,7 +144,7 @@ export function TickerStrip({
           >
             <Zap className="size-3 fill-current text-mint" aria-hidden />
             <span className="font-semibold text-lavender">{headline.title}</span>
-            <span className="rounded bg-purple/25 px-1 py-px text-[9px] font-bold text-lavender">
+            <span className="rounded bg-purple/25 px-1 py-px text-micro font-bold text-lavender">
               {headline.badge}
             </span>
             <span className="text-text3">ends in</span>
@@ -217,7 +217,7 @@ export function TickerStrip({
             <span className="h-3.5 w-px shrink-0 bg-line" aria-hidden />
             <div className="flex shrink-0 items-center gap-1">
               {macroIds.slice(0, 2).map((id) => (
-                <Badge key={id} tone="warn" className="px-1.5 py-0 text-[9px]">
+                <Badge key={id} tone="warn" className="px-1.5 py-0 text-micro">
                   <Sparkles className="size-2.5" aria-hidden /> {humanizeKey(id)}
                 </Badge>
               ))}
@@ -285,13 +285,13 @@ function TapeChip({ entry }: { entry: TapeEntry }) {
       className="inline-flex shrink-0 items-center gap-1 rounded-md px-1 py-0.5 transition-colors hover:bg-white/5"
       title={`${displayName} · ${entry.qty} × ${formatUsd(entry.unit_price_cents)} on ${entry.venue}`}
     >
-      <span className="rounded bg-white/8 px-1 py-px text-[9px] font-semibold tracking-wide text-text3">
+      <span className="rounded bg-white/8 px-1 py-px text-micro font-semibold tracking-wide text-text3">
         {VENUE_LABEL[entry.venue] ?? entry.venue.toUpperCase()}
       </span>
       <span className="max-w-[120px] truncate text-text2">{displayName}</span>
       <span className="num text-text">{formatUsd(entry.unit_price_cents)}</span>
       {entry.big_print && (
-        <span className="rounded bg-warn/15 px-1 text-[9px] font-bold text-warn">BIG</span>
+        <span className="rounded bg-warn/15 px-1 text-micro font-bold text-warn">BIG</span>
       )}
     </Link>
   )
