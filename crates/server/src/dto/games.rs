@@ -6,7 +6,7 @@ use domain::games::{GameCaseFamily, GameCaseRarity, PoolType};
 use engine::games::{
     GameCaseDetail, GameCaseQuery, GameCaseSort, GameCasesOverview, GameFeedPage, GameHistoryPage,
     GameResultSellPreview, GameResultSellResult, GameStatsView, GamesPreferences,
-    OpenGameCasesResult, SortOrder,
+    OpenGameCasesResult, SortOrder, UpgradePreviewResult, UpgradeResult, UpgraderTargetPage,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +37,12 @@ pub use engine::games::GamePreferencesPatch;
 /// Result-action Sell-below-to-Vault request reuses the engine DTO
 /// (`#[serde(deny_unknown_fields)]` with `items` and optional threshold).
 pub use engine::games::GameResultSellRequest;
+/// Upgrader preview/execute request reuses the engine DTO
+/// (`#[serde(deny_unknown_fields)]`, no `stop_on_win` field).
+pub use engine::games::UpgradeRequest;
+/// Upgrader target search request reuses the engine DTO
+/// (`#[serde(deny_unknown_fields)]`).
+pub use engine::games::UpgraderTargetRequest;
 
 /// Public case catalog overview envelope.
 pub type GameOverviewResponse = RevisionEnvelope<GameCasesOverview>;
@@ -56,6 +62,12 @@ pub type OpenCaseResponse = RevisionEnvelope<OpenGameCasesResult>;
 pub type GameResultSellPreviewResponse = RevisionEnvelope<GameResultSellPreview>;
 /// Result-action execute response envelope.
 pub type GameResultSellResultResponse = RevisionEnvelope<GameResultSellResult>;
+/// Upgrader target search response envelope.
+pub type UpgraderTargetResponse = RevisionEnvelope<UpgraderTargetPage>;
+/// Upgrader preview response envelope.
+pub type UpgradePreviewResponse = RevisionEnvelope<UpgradePreviewResult>;
+/// Upgrader execute response envelope.
+pub type UpgradeResultResponse = RevisionEnvelope<UpgradeResult>;
 
 /// Parsed history query parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

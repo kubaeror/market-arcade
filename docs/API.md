@@ -68,20 +68,24 @@ code, operator, SSE and media contracts anchor the route sections below.
   keep the domain-guard retry behavior below.
 - **Required games idempotency keys:** every VAULT730 Games Arcade mutation
   (`POST /api/games/cases/{case_id}/open`, `PATCH /api/games/preferences`,
+  `POST /api/games/upgrader/execute`,
   `POST /api/games/result-actions/sell-to-vault`) requires
   `X-Idempotency-Key`; missing or invalid headers return `400
   invalid_request`. Scopes are `games.cases.open`,
-  `games.preferences.patch` and `games.result_actions.sell_to_vault`. Canonical
-  request hashes include the path case id and optional qty, the preference
-  patch fields (distinguishing an absent field from explicit `null`,
-  especially `auto_sell_threshold_cents`), and ordered result item refs
-  (`kind`, `item_id`, qty presence/value) plus threshold. Successful responses
-  replay the original body/revision after restart without recharging,
-  rerolling, duplicating items or double-crediting; validation failures are
-  never cached; same key with a different canonical body returns `409
-  idempotency_key_reused`. `POST
-  /api/games/result-actions/sell-to-vault/preview` is read-only and needs no
-  idempotency key.
+  `games.preferences.patch`, `games.upgrader.execute` and
+  `games.result_actions.sell_to_vault`. Canonical request hashes include the
+  path case id and optional qty, the preference patch fields (distinguishing
+  an absent field from explicit `null`, especially
+  `auto_sell_threshold_cents`), the decoded canonical `UpgradeRequest`
+  (`instance_ids`, ordered `stacks`, single `target_sku` or ordered `steps`)
+  and ordered result item refs (`kind`, `item_id`, qty presence/value) plus
+  threshold. Successful responses replay the original body/revision after
+  restart without recharging, rerolling, double-consuming stake, duplicating
+  items or double-crediting; validation failures are never cached; same key
+  with a different canonical body returns `409 idempotency_key_reused`.
+  `POST /api/games/upgrader/targets` and
+  `POST /api/games/upgrader/preview` are read-only and need no idempotency
+  key.
 - Amounts are integer USD cents. Percentages are basis points. The frontend
   formats only (see `web/src/lib/format.ts`); the engine never uses floats in
   economic rules.
@@ -492,6 +496,9 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/games/preferences` | session cookie | `preferences` |
 | `PATCH` | `/api/games/preferences` | session cookie | `patch_preferences` |
 | `GET` | `/api/games/feed` | public | `feed` |
+| `POST` | `/api/games/upgrader/targets` | public (optional session) | `upgrader_targets` |
+| `POST` | `/api/games/upgrader/preview` | session cookie | `upgrader_preview` |
+| `POST` | `/api/games/upgrader/execute` | session cookie | `upgrader_execute` |
 | `POST` | `/api/games/result-actions/sell-to-vault/preview` | session cookie | `result_action_preview` |
 | `POST` | `/api/games/result-actions/sell-to-vault` | session cookie | `result_action_execute` |
 | `GET` | `/api/gazette` | public | `list_gazette` |
@@ -4160,6 +4167,63 @@ open and result mutations fail closed with `503 games_unavailable`.
   games_unavailable` and `404 game_case_not_found`. Validation failures are
   not cached; replays return the original body/revision without recharging or
   minting again.
+
+### Upgrader: target search, preview and execution
+
+- `POST /api/games/upgrader/targets` is public with an optional active session
+  (`optional_viewer`; stale/invalid cookies are treated as anonymous) and
+  accepts `UpgraderTargetRequest` (`q`, `category`, `min_value_cents`,
+  `max_value_cents`, `preset`, `stake_value_cents`, `favorites_only`, `cursor`,
+  `limit`; unknown fields `422 invalid_request`). Anonymous rows always report
+  `favorite: false`; an active session merges only that profile's favorite
+  target SKUs, and `favorites_only: true` without an active session returns
+  `401 unauthorized`. Presets are `x1_5|x2|x5|x10|fifty_fifty` (require
+  positive `stake_value_cents`; advisory only, exact formula remains
+  authoritative) and sort candidates by advisory distance/value. Invalid
+  filters/cursors/limits (`limit` 1..=50, default 20) return `400
+  invalid_game_request`; absent artifact returns `503 games_unavailable`. The
+  response is `RevisionEnvelope<UpgraderTargetPage>` with flattened `items`,
+  `total`, `next_cursor`; each row has `sku`, `name`, `category`, `rarity`,
+  `image`, `stackable`, `expected_value_cents`, `advisory_chance_bps` and
+  `favorite`. POST responses are non-cached (no ETag/cache headers), do not
+  use the idempotency cache and never mutate world state.
+- `POST /api/games/upgrader/preview` requires the session cookie (no
+  idempotency key) and accepts `UpgradeRequest` (`instance_ids`, `stacks` of
+  `{sku, qty}`, and exactly one of `target_sku` or 1..=5 ordered `steps` of
+  `{target_sku}`; `serde(deny_unknown_fields)` rejects `stop_on_win` or any
+  unknown field as `422 invalid_request`, never `invalid_upgrade_plan`;
+  malformed JSON returns `400 invalid_request`). Business validation failures
+  (locked/promo/unavailable items, `upgrade_too_many_items`,
+  `upgrade_target_too_cheap`, `upgrade_chance_too_low`, vanilla/excluded/
+  unpriced `upgrade_target_invalid`, or plan-shape `invalid_upgrade_plan`)
+  return HTTP 200 `RevisionEnvelope<UpgradePreviewResult>` with
+  `valid: false` and `errors: [{code, message, field?}]`; a valid request
+  returns `valid: true` with per-step/cumulative chance and EV preview.
+  Preview is read-only: it never mutates, persists, caches, consumes the
+  serial/RNG or broadcasts; an absent artifact returns `503
+  games_unavailable`.
+- `POST /api/games/upgrader/execute` requires the session cookie and
+  `X-Idempotency-Key` (scope `games.upgrader.execute`; canonical request hash
+  computed from the decoded `UpgradeRequest` with fixed struct field order,
+  independent of wire JSON field order). It executes the atomic single or
+  all-or-nothing 1..=5-step ladder: consume stake inputs once, increment the
+  serial once, roll sequentially from the single `games_upgrade` stream, and
+  mint only the terminal winning target (intermediate targets never minted;
+  any loss forfeits stake). Success returns `RevisionEnvelope<UpgradeResult>`
+  (`record_id`, `serial`, `won`, `input_summaries`, `stake_value_cents`,
+  `expected_basis_cents`, `consumed_basis_cents`, `steps`, `terminal_step`,
+  `delivered`, delivered expected/actual values, bounded `message`) and
+  broadcasts the new revision. Validation failures return structured 400
+  codes (`upgrade_target_invalid`, `upgrade_target_too_cheap`,
+  `upgrade_chance_too_low`, `upgrade_too_many_items`,
+  `upgrade_item_unavailable`, `invalid_upgrade_plan`, `invalid_game_request`)
+  with no mutation and are not cached; unknown fields/`stop_on_win` return
+  `422 invalid_request`; missing/invalid `X-Idempotency-Key` returns `400
+  invalid_request`; absent artifact or unusable stake pricing returns `503
+  games_unavailable`. Replays with the same key/canonical body (including
+  after a shared-store restart) return the identical body/revision without
+  double-consuming stake, rerolling or minting again; the same key with a
+  different canonical body returns `409 idempotency_key_reused`.
 
 ### Result actions: Sell below threshold to VAULT
 
