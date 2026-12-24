@@ -38,10 +38,18 @@ external service. A "house edge" is only an internal sink/EV parameter.
    live estimated EV/RTP, and family; Upgrader shows stake value, target value, house
    edge, computed chance, max 80% cap, and exact roll in history. No hidden or dynamic
    odds.
-5. Fun and breadth: 100 authored/generated cases across the requested families, with
-   seasonal rotation tied to game time, and a playable bot battle format.
+5. Fun and breadth: 100 authored/generated cases across the requested families and pool
+   types (56 percentage-based; standard covers all 6 rarity tiers and knife-only/glove-
+   only/etc. focuses), seasonal/event rotation and Case of the Day, fast bulk opening up
+   to 100, mathematical random Case Battles in `highest` and `underdog` modes, upgrader
+   presets/favorites/auto-upgrade ladder, result sell/list actions, EV calculator/replay,
+   favorites/preferences, Arcade Pass/season missions/achievements/titles/leaderboards,
+   and watchlist/Wanted alerts.
 6. No exploits: no free-money loop, no promo-laundering through games, no bypassing item
    locks/escrow/collateral, no unfunded bot stakes, no unbounded snapshot growth.
+7. Mathematical randomness everywhere: every drop/roll/battle outcome comes from explicit
+   integer probabilities and independent deterministic stream draws; nothing predetermines
+   winners or skews modes; all cosmetic progression rewards never create EV.
 
 ## 3. Non-goals and anti-goals
 
@@ -53,17 +61,23 @@ external service. A "house edge" is only an internal sink/EV parameter.
 - No human-vs-human networking, chat, matchmaking queues, or persistent pending battle
   rooms in v1. Battles resolve atomically in one engine call; the client animates the
   returned result.
-- No 2v2/team battles in v1. Supported battles are free-for-all: 1v1 (player + 1 bot),
-  3-player (player + 2 bots), 4-player (player + 3 bots).
+- No best-of-3/5 battle variants, themed/restricted battle modes, bot difficulty tiers
+  or 2v2/team battles in v1 (excluded request item 8); supported battles are free-for-all
+  Highest or Underdog: 1v1, 3-player (player + 2 bots) or 4-player (player + 3 bots).
+- No simulated responsible-play budget/session-limit/self-exclusion controls in v1
+  (excluded request item 10).
 - No balance top-up in Upgrader in v1 (stake is inventory items only). Adding balance
   later must reuse the same value/basis rules.
 - No autonomous bots playing game cases/upgrader/battles in v1. Bots participate only
   as opponents in player-initiated Case Battles.
 - No borrowing/credit/promo eligibility for game purchases or stakes.
 - No fake live feed items: the feed contains only real recorded game results.
+- No cash, item, free-case or credit rewards from Arcade Pass/missions/achievements
+  (cosmetic titles/badges only).
 - Anti-goals: creating cash or items from nothing, double-spending on retry/restart,
-  breaking Market/Vault pricing or promo buyback protections, or turning games into a
-  risk-free conversion path for promo-priced inventory.
+  breaking Market/Vault pricing or promo buyback protections, turning games into a
+  risk-free conversion path for promo-priced inventory, or predetermined/rigged battle
+  outcomes.
 
 ## 4. Constraints from the current system
 
@@ -173,10 +187,12 @@ here so content, docs, UI and tests agree.
     validated against their drop tables.
   - Bounded display strings in records/DTOs (ids/names/skus/images) to prevent snapshot
     bloat; reject oversized request arrays/strings.
-- New trade lock kind `LockKind::Game` (`"game"`, reward duration, added to `ALL` and UI
-  lock labels). All newly minted game items (case outcome, upgrader target, battle
-  outcome) are locked with `LockKind::Game` for the existing reward lock duration.
-  Existing snapshots without the variant remain valid.
+- Game prizes (case outcomes, Upgrader targets, battle outcomes) are **minted unlocked**
+  (no new `LockKind`, no trade lock) so result actions can immediately keep, sell to VAULT
+  buyback, or list on the Market through existing flows. Inputs to Upgrader still must be
+  unlocked and free of existing reservations; existing lock rules are unchanged. Anti-abuse
+  rests on the house edge, existing Market/buyback margins/fees, `promo_purchase=false`,
+  carried cost basis and provenance/MIB accounting.
 
 ### 6.2 Upgrader
 
@@ -210,7 +226,7 @@ here so content, docs, UI and tests agree.
   value.
 - On a win, one target unit is delivered: unique SKUs mint a unique instance with the
   shared deterministic unique attribute roller (float/wear/pattern), stackable SKUs mint
-  a stack of qty 1. The instance is delivered with `source = "upgrader"`, Game lock, and
+  a stack of qty 1. The instance is delivered unlocked with `source = "upgrader"`, and
   cost basis = sum of the consumed inputs' cost bases (allocated across stack lots).
   `auto_file_*` runs and provenance creation is recorded. If the target is a stackable
   SKU, one stack lot of qty 1 is minted. The actual delivered item's estimated value
@@ -231,6 +247,18 @@ here so content, docs, UI and tests agree.
 - Preview shows the same computed values; no hidden rounding. Internal chance is the
   integer bps value; display may round but history stores exact bps.
 
+**Presets, favorites and calculator**
+- UI presets `×1.5`, `×2`, `×5`, `×10` and `50/50` are helper filters on the target
+  picker: given the current stake value, the server target-list endpoint returns targets
+  whose expected prize value is nearest the requested multiplier (or whose computed
+  chance is nearest 50% for the 50/50 preset), sorted deterministically. Presets only
+  suggest targets; the displayed/executed chance always comes from the exact formula
+  above and respects the 80% cap / 1% floor.
+- Favorite targets are stored in profile game preferences (bounded, validated) and can
+  be pinned in the target picker.
+- The EV/chance calculator uses the same preview/target endpoints and case EV/RTP data;
+  it is read-only and never mutates inventory, wallet or serials.
+
 **Execution and results**
 - Atomic: validate everything (profile/inputs/availability/target/funds not relevant)
   before mutating. Consume all stake inputs permanently (remove instances/stack units
@@ -242,6 +270,23 @@ here so content, docs, UI and tests agree.
   `roll_bps`, `won`, delivered item refs/value/basis, message, world_time_ms, revision.
 - Persist a history record with the roll audit data; notify/journal (`game_upgrade_win` /
   `game_upgrade_loss` or existing journal pattern), emit progression event.
+
+**Auto-upgrade ladder**
+- An optional atomic **Upgrade Plan** chains 1..=5 target steps (`steps[i].target_sku`,
+  `stop_on_win` boolean) from the same initial 1..=20-unit stake. First-step chance uses
+  actual stake value as usual; each subsequent step uses the previous target's expected
+  prize value as its stake value (single-target formulas unchanged, 5% edge and 80% cap /
+  1% floor applied per step; a step whose raw chance < 1% fails validation before any
+  mutation). `stop_on_win=true` ends after the first winning step; otherwise steps
+  continue until loss or the final step.
+- All steps roll sequentially from the single `games_upgrade` stream for the request's
+  serial; inputs are consumed once and increment the serial once. Intermediate targets
+  are never minted; on the terminal winning step, only that step's target item is minted
+  with the initial inputs' carried basis (using the same target minting rules). On any
+  loss, no item is minted and the plan ends. History stores one record with per-step
+  target, chance, roll, win/loss and terminal result; preview shows each step's
+  chance/EV and never mutates. No unbounded loops, no retry inside the engine, no
+  balance top-up.
 
 ### 6.3 Game cases
 
@@ -287,11 +332,13 @@ case's `pool_type` category restriction.
   increment the serial once per request (not per open) so retries/restarts cannot
   reissue rolls. Each open's roll and chosen SKU are returned and compactly audited.
 - Choose the first drop entry whose cumulative probability exceeds the roll.
-- Deliver each outcome as a normal inventory item: stackable → stack qty 1; unique →
-  unique instance via the shared unique roller with pattern metadata. Cost basis = that
-  single case's price for the corresponding open (so bulk opens allocate price per
-  outcome). Source `"game_case"`, Game lock, auto-file, provenance creation, MIB supply
+- Deliver each outcome as a normal unlocked inventory item: stackable → stack qty 1;
+  unique → unique instance via the shared unique roller with pattern metadata. Cost
+  basis = that single case's price for the corresponding open (so bulk opens allocate
+  price per outcome). Source `"game_case"`, auto-file, provenance creation, MIB supply
   signal, big-pull detection as per existing thresholds (emit AttentionSignal if large).
+  Outcome items are immediately tradable/sellable via existing Vault buyback and Market
+  listing flows (result actions, 6.5).
 - On insufficient funds/unknown/unavailable case (off-season, games unavailable), reject
   before any mutation.
 - Return all outcomes (up to 100) with display summary/value/rarity/float/pattern/edition/
@@ -315,6 +362,15 @@ case's `pool_type` category restriction.
 - Seasonal case is available only when `case.season_id == current_season_id`. Off-season
   cases are still returned by catalog/detail as `available: false` with rotation info, but
   cannot be opened. No mutation is required at season boundaries (derived on read).
+- Event-linked cases: optional `event_tag` on a case references existing world-event
+  kind/boom-template identifiers. A tagged case is available only when its season window
+  matches (if seasonal) and a matching active world event/boom exists in world state;
+  otherwise it is shown locked with an explicit reason. Availability is derived read-only
+  from `world_events` state; no events are mutated by games.
+- Case of the Day: the current game day deterministically spotlights one currently
+  purchasable case (stable rotation from `(game_day, sorted available case ids)`),
+  shown via banner/card/API. It changes presentation only — price, odds, EV and RTP are
+  identical to the normal case; no discount/free case.
 
 **Economic transparency and generation**
 - Game cases are generated offline by an importer command from the committed catalog and
@@ -341,13 +397,22 @@ case's `pool_type` category restriction.
 
 **Formats**
 - Request: selected case sequence `case_ids: [..]` length 1..=5 (repetition allowed),
-  `opponents: 1..=3`, optional seat preference not needed. Seats: seat 0 = player,
-  seats 1..N = deterministically selected bots. Free-for-all, "highest total value wins
-  all".
+  `opponents: 1..=3`, and `mode: "highest" | "underdog"` (default `highest`). Seats:
+  seat 0 = player, seats 1..N = deterministically selected bots. Free-for-all:
+  - `highest`: highest total outcome value wins all (standard case battle).
+  - `underdog`: **lowest** total outcome value wins all ("kto ma najmniej, zgarnia
+    wszystko").
+- Every case battle is mathematically random: each seat's each case opening is an
+  independent draw from the selected case's explicit drop-table probabilities; there is
+  no predetermined winner, no seat/actor/ranking bias, no forced bot result. Bots affect
+  only eligibility/entry payment and their seat; their outcomes come from the same random
+  streams as the player's. Bot selection itself is deterministic only so the same
+  snapshot/replay yields the same table, not to bias outcomes.
 - Each seat opens every case in the sequence once (rounds in order). Entry fee per seat =
-  sum of `price_cents` for the sequence. All seats pay exactly the same entry fee.
-- Client may preview a quote (entry fee, eligible bot names/count, cases, rules) before
-  executing; execution is one atomic request.
+  sum of `price_cents` for the sequence. All seats pay exactly the same entry fee —
+  both modes have identical cost and identical drop probabilities.
+- Client may preview a quote (entry fee, eligible bot names/count, cases, mode, rules)
+  before executing; execution is one atomic request.
 
 **Bot opponents**
 - Eligible bots are existing active `BotFirm`s (`is_active()`, not retired/bankrupt) with
@@ -367,23 +432,32 @@ case's `pool_type` category restriction.
 - Validate player funds/inputs and select bots first; atomically debit all entry fees
   (player + bots) into house revenue, then increment serial once.
 - For each seat in deterministic order (seat 0 player, then bots sorted by seat order),
-  for each case in sequence order, roll outcomes from the battle stream
+  for each case in sequence order, roll outcomes independently from the battle stream
   (`StreamRng::derive(seed, "games_battle", serial)` with documented deterministic
   ordering; record per-open roll values). Outcomes are valued with the same estimated
-  values as case openings at roll time.
-- Winner = seat with highest sum of outcome `estimated_value_cents`. Tie-break in order:
-  (1) highest single outcome value; (2) compare sorted descending outcome value vectors
-  lexicographically; (3) deterministic draw from the battle stream (documented, bounded).
-  No split pots.
+  values as case openings at roll time. Every roll uses an independent `below(10_000)`
+  draw mapped through that case's explicit cumulative probabilities; no re-rolls, no
+  hidden weights, no mode-dependent probabilities.
+- Winner rules (identical random inputs for both modes):
+  - `highest`: seat with highest sum of outcome `estimated_value_cents`; tie-break in
+    order (1) highest single outcome value, (2) sorted descending outcome value vectors
+    lexicographically higher wins, (3) deterministic draw from the battle stream
+    (documented, bounded).
+  - `underdog`: seat with lowest sum of outcome `estimated_value_cents`; tie-break in
+    order (1) sorted descending outcome value vectors lexicographically lower wins,
+    (2) lowest highest-single-outcome, (3) deterministic draw from the battle stream
+    (documented, bounded). No split pots.
 - All outcomes from all seats are minted directly to the winner's inventory after the
-  winner is known (final ownership = winner), with source `"game_battle"`, Game lock,
-  basis = the case price of the open that produced each outcome, auto-file, creation
-  provenance describing opener/case/winner, MIB supply signals, and big-pull attention.
-  This avoids duplicate minting/transfer and keeps ownership/provenance consistent. The
-  response/history still shows each seat's outcomes and total for the battle animation,
-  including total value and item display data (bounded to 4×5=20 outcomes).
-- Return seat-by-seat results, winner, player net (`outcome value - entry fee` informational),
-  entry fee, case sequence, rolls, messages, notifications/journal, progression events.
+  winner is known (final ownership = winner), as unlocked items with source
+  `"game_battle"`, basis = the case price of the open that produced each outcome,
+  auto-file, creation provenance describing opener/case/winner/mode, MIB supply signals,
+  and big-pull attention. This avoids duplicate minting/transfer and keeps
+  ownership/provenance consistent. The response/history still shows each seat's outcomes
+  and total for the battle animation, including total value, mode and item display data
+  (bounded to 4×5=20 outcomes).
+- Return mode, seat-by-seat results, winner, player net (`outcome value - entry fee`
+  informational), entry fee, case sequence, rolls, messages, notifications/journal,
+  progression events.
 - If player loses, their outcomes are still minted to the bot winner (normal bot inventory);
   if the player wins, all outcomes (including bots' opened items) go to the player.
 
@@ -400,12 +474,68 @@ case's `pool_type` category restriction.
   configurable visibility floor, upgrader wins, battle winners; bot battle wins included
   from player-initiated battles). Bounded, persisted, removed on profile retire/purge
   where applicable. No fabricated entries. Public read cannot expose private data.
+  Battle feed entries include the battle mode (`highest`/`underdog`).
+- **Result actions and auto-sell**: because game prizes are unlocked normal inventory
+  items, the result screen (single or bulk 100 outcomes, upgrader win, battle win) offers
+  **Keep**, **Sell to VAULT** (existing buyback quote/execute), **List on Market**
+  (existing listing flow), and **Sell all below $X** (threshold selected by user or
+  saved preference; batch applies the existing Vault buyback per eligible outcome,
+  bounded to returned outcomes ≤100, with per-item success/errors and no bypass of
+  buyback guards/margins or Market fees/locks). The server settlement never auto-sells
+  inside the roll; batch actions are follow-up mutations through existing endpoints
+  using the normal idempotency/lock/promo checks. History/notifications record the
+  original game result distinct from any subsequent sale.
+- **Fast mode, EV calculator and replay**: server always resolves immediately and
+  deterministically; UI has an optional **instant resolve / skip animation**
+  preference (also skippable/chunked for bulk reveal) plus per-result **Replay**.
+  The read-only calculator/odds view uses public case EV/RTP/odds and Upgrader
+  preview/plan data; history records rolls/serial/steps so a result can be replayed
+  visually. No extra RNG or implicit mutation on replay.
+- **Favorites, preferences and saved views**: per-profile `GamesPreferences` (bounded
+  and validated, cleared on retire/purge) store favorite case ids (≤50), favorite target
+  SKUs (≤50), saved filter/sort/pool-type views (≤10), instant-resolve flag, default
+  battle mode and optional auto-sell threshold. APIs expose read/update with existing
+  revision/idempotency envelopes; UI uses them in Cases, upgrader target picker and
+  Battle picker.
+- **Arcade Pass, season missions, achievements and titles**:
+  - Per-profile per-season Arcade Pass state (season index, XP, claimed tiers/missions;
+    resets lazily when the 30-day season changes) with fixed XP rules (1 XP per opened
+    game case counting bulk qty, 5 XP per terminal Upgrader win, 10 XP per Case Battle
+    win) and 10 deterministic tiers. Rewards are cosmetic only — existing title/profile
+    badge grants — never cash, items, free cases or credit, so the pass cannot create
+    EV. Claims are idempotent and recorded.
+  - Five deterministic season missions per season (drawn from a fixed mission bank in
+    `games.json`, tracked from per-season counters: e.g. open cases, open a knife-only
+    case, win an upgrade, win a battle, win an underdog battle) grant XP/cosmetic
+    titles on claim; progress is derived from per-season counters, resets by season,
+    and has no cash/item rewards.
+  - Lifetime achievements/titles (existing title mechanism, granted once, bounded): e.g.
+    first case, first upgrade win, knife-only pull, underdog battle win, 100 cases, streak
+    milestones; shown on profile/hub.
+  - Public leaderboards: bounded top 20 entries (persisted compactly, stable tie-break
+    by earliest achievement time then actor id, retired profiles removed) for largest
+    single game pull value, highest Upgrader win value/multiplier, most Case Battle wins,
+    most underdog wins and season XP; include player profiles and bots (bots accumulate
+    battle stats only from player-initiated battles), with all-time and current-season
+    boards. No fabricated entries.
+- **Watchlist / Wanted integration**: when a game item is minted to the player (case
+  drop, upgrader target, battle winning outcome), evaluate the player's existing
+  watchlist predicates and active Wanted criteria against the SKU/base/attributes and
+  emit private profile notification(s) (`game_watchlist_match` / `game_wanted_match`,
+  bounded, deduplicated per outcome) linking to the inventory item/Market. No auto-buy,
+  no auto-listing, no mutation of watchlist/Wanted/orders, no alert for bot-owned drops.
+- **Event cases and Case of the Day**: see 6.3 (event-tagged availability derived from
+  active world events/booms; deterministic daily spotlight with unchanged odds/price);
+  exposed in API/UI cards/banners with locking reasons.
 - **Personal stats**: persisted lifetime counters per profile (fixed-size struct, updated
   atomically with records, never truncated when the 50-record history window trims,
   removed on retire/purge): case opens/bulk opens, case spend, actual estimated prize
-  value, upgrader attempts/wins/staked/target expected value/delivered value, battles
-  played/won, per-family counts. Estimated values are labelled estimated. `/api/games/stats`
-  reads these lifetime totals; history rows remain the retained last 50 events.
+  value, upgrader attempts/wins/staked/target expected value/delivered value, battle
+  played/won split by mode (highest/underdog), per-family/per-pool-type counts, plus
+  fixed-size per-season counters/XP/mission/claim state for the current season (reset
+  lazily on season change, bounded tick). Estimated values are labelled estimated.
+  `/api/games/stats` reads these lifetime totals; history rows remain the retained last
+  50 events, and `/api/games/progression` reads pass/missions/titles.
 - **Progression**: add three `ObjectiveKind` variants (`OpenGameCase`, `WinUpgrade`,
   `WinCaseBattle`) to the domain vocabulary and ALL lists, emit `ProgressEvent`s from
   successful operations (quantity = opened case count for a bulk case request, 1 per
@@ -465,7 +595,7 @@ case's `pool_type` category restriction.
     `profile_id`, request, `now_ms`; all validate preconditions before mutation and return
     typed results/errors. Idempotency is handled at server middleware using the canonical
     request scope + hash (include all path ids and fields).
-- Shared helpers: prize minting (stack vs unique with Game lock/basis/source/auto-file/
+- Shared helpers: prize minting (stack vs unique, unlocked, basis/source/auto-file/
   provenance/MIB), stake availability/basis consumption for instances/stacks, house
   cash intake helper. Reuse existing inventory/container/trade-up primitives rather than
   cloning divergent logic.
@@ -493,42 +623,64 @@ envelopes. Add DTO modules/routes and document every route/error in `docs/API.md
 
 Proposed endpoints (names may be finalized in the plan; behavior is fixed):
 
-- `GET /api/games/overview` — public: current season/rotation countdown, 100 case cards
-  (availability/family/rarity/pool_type/price/live RTP/top probability/theme/hero image),
-  sorted server-side via `sort=rarity|price|family|name|top_chance|season` and
-  `order=asc|desc` plus optional family/season/availability/rarity/pool_type filters
-  (stable id tie-break), upgrader rules summary (edge/caps/limits), battle formats/rules,
-  games availability/version.
+- `GET /api/games/overview` — public: current season/rotation countdown, `case_of_day`,
+  100 case cards (availability incl. event-lock reason/family/rarity/pool_type/price/
+  live RTP/top probability/theme/hero image/favorite flag when session), sorted
+  server-side via `sort=rarity|price|family|name|top_chance|season` and `order=asc|desc`
+  plus optional family/season/availability/rarity/pool_type/event filters (stable id
+  tie-break), upgrader rules summary (edge/caps/limits/presets), battle formats/modes/
+  rules, games availability/version, active season mission summary.
 - `GET /api/games/cases/{case_id}` — public: case detail, full explicit drop table with
-  display metadata/images and live values, EV/RTP, season status, rarity, open price,
-  top-tier disclosure.
+  display metadata/images and live values, EV/RTP, season/event availability, rarity,
+  pool_type, open price, top-tier disclosure, favorite flag.
+- `GET /api/games/cases` (optional dedicated list/cursor alias) — same cards/filter/sort
+  contract if list scale warrants pagination.
 - `GET /api/games/upgrader/targets` — public/session-optional searchable target list
-  (`q`, `min_value_cents`, `max_value_cents`, `category`, cursor/limit bounded) returning
-  SKU display data and current server value; supports existing catalog image metadata.
+  (`q`, `min_value_cents`, `max_value_cents`, `category`, preset/multiplier/chance
+  filter, favorites filter, cursor/limit bounded) returning SKU display data and current
+  server expected value; supports existing catalog image metadata.
 - `POST /api/games/upgrader/preview` — session; request `{instance_ids, stacks:
-  [{sku, qty}], target_sku}`; validates and returns stake/target values, raw/chance bps,
-  capped flag, validation errors as structured errors or preview validity.
-- `POST /api/games/upgrader/execute` — session + idempotency; executes `{instance_ids,
-  stacks, target_sku}`; returns result including roll/chance/won/delivered item data.
+  [{sku, qty}], target_sku}` for single upgrade or `{instance_ids, stacks, steps:
+  [{target_sku}, ...], stop_on_win}` for a 1..=5-step plan (mutually exclusive forms);
+  validates and returns stake/target values, raw/chance bps, capped flag, per-step plan
+  chances/EV, validation errors as structured errors or preview validity.
+- `POST /api/games/upgrader/execute` — session + idempotency; executes either form;
+  returns result including step rolls/chances/won/delivered item data.
 - `POST /api/games/cases/{case_id}/open` — session + idempotency; `{qty: 1..=100}`
   (default 1); returns all outcomes, spend, rolls, messages (compact persisted history as
   6.3).
-- `POST /api/games/battles/quote` — session; `{case_ids, opponents}`; returns entry fee,
-  selected/eligible bots preview, availability/errors, case rarity/cards (no mutation).
+- `POST /api/games/battles/quote` — session; `{case_ids, opponents, mode}`; returns entry
+  fee, selected/eligible bots preview, availability/errors, case rarity/pool_type/cards,
+  mode rules (no mutation).
 - `POST /api/games/battles` — session + idempotency; same request; executes and returns
-  seats/outcomes/winner/rolls/entry fee, case rarity metadata.
+  mode, seats/outcomes/winner/rolls/entry fee, case rarity/pool_type metadata.
 - `GET /api/games/history?cursor=&limit=` — session; bounded profile history (compact
-  bulk records as 6.3).
-- `GET /api/games/stats` — session; personal lifetime game stats.
-- `GET /api/games/feed` — public; bounded live-drop feed with case/item/value/case rarity/
-  actor display/season info.
+  bulk records as 6.3; includes mode/steps/rolls for replay).
+- `GET /api/games/stats` — session; personal lifetime game stats (incl. mode splits/
+  per-family/per-pool counts).
+- `GET /api/games/preferences` / `PATCH /api/games/preferences` — session (+
+  idempotency for mutation); bounded favorites, saved views, instant-resolve, default
+  battle mode, auto-sell threshold.
+- `GET /api/games/progression` — session; current season Arcade Pass XP/tiers,
+  missions progress, lifetime achievements/titles status.
+- `POST /api/games/progression/claim` — session + idempotency; claims eligible pass tier
+  or mission reward idempotently (cosmetic title/badge only).
+- `GET /api/games/leaderboards?scope=lifetime|season&board=<board>&limit=` — public;
+  bounded top-20 entries per board (pull value, upgrader win, battle wins, underdog wins,
+  season XP) with stable tie-break.
+- `GET /api/games/feed` — public; bounded live-drop feed with case/item/value/rarity/
+  pool_type/battle mode/actor display/season info.
+- Result actions (Keep / Sell to VAULT / List on Market / Sell all below $X) reuse the
+  existing Vault buyback and Market listing endpoints; no game-specific settlement
+  bypass is added. EV calculator uses public case/upgrader endpoints (read-only).
 
 Error handling: reuse existing error codes (`insufficient_funds`, validation/auth/
 idempotency codes) where possible; add documented game-specific codes such as
 `games_unavailable`, `game_case_not_found`, `game_case_unavailable_season`,
-`invalid_game_request`, `upgrade_target_invalid`, `upgrade_target_too_cheap`,
-`upgrade_chance_too_low`, `upgrade_too_many_items`, `upgrade_item_unavailable`,
-`insufficient_battle_bots`; map to appropriate 400/404/409/503 envelopes. No panics on
+`game_case_unavailable_event`, `invalid_game_request`, `upgrade_target_invalid`,
+`upgrade_target_too_cheap`, `upgrade_chance_too_low`, `upgrade_too_many_items`,
+`upgrade_item_unavailable`, `invalid_upgrade_plan`, `insufficient_battle_bots`,
+`invalid_game_preferences`; map to appropriate 400/404/409/503 envelopes. No panics on
 bad input.
 
 ### 7.4 Web UI
@@ -538,39 +690,62 @@ bad input.
   (or tabbed hub preserving deep links), using existing `AppShell`, theme, components
   (`SkinCard`, image helpers, formatUsd, SkuLookup/search pickers, query hooks,
   accessible dialogs/drawers).
-- **Cases**: grid/list with family/season/price/availability/**rarity/pool_type** filters
-  **and shared sorting controls including case rarity (`common`…`mythic`, asc/desc)**,
-  price, family, name and top chance; seasonal banner and countdown; case cards with
-  rarity badge showing price/family/rarity/pool_type/top chance (knife-only/glove-only/
-  sticker-only/agent-only/charm-only/weapon-only badges); detail view with explicit odds
-  table, estimated EV/RTP disclosure; quantity picker up to **100** (quick presets
+- **Cases**: grid/list with family/season/price/availability/**rarity/pool_type/event**
+  filters **and shared sorting controls including case rarity (`common`…`mythic`,
+  asc/desc)**, price, family, name and top chance; saved views/favorites; seasonal banner
+  and countdown, event-case locked/active badges with reasons, **Case of the Day**
+  spotlight (no odds/price change); case cards with rarity badge showing price/family/
+  rarity/pool_type/top chance (knife-only/glove-only/sticker-only/agent-only/charm-only/
+  weapon-only badges); detail view with explicit odds table, estimated EV/RTP
+  disclosure and read-only EV calculator; quantity picker up to **100** (quick presets
   1/5/10/25/50/100 plus bounded numeric input, live total cost, disabled if funds
-  insufficient), and animated reveal of server-returned outcomes (respecting
-  `prefers-reduced-motion`, chunked/skippable reveal for large bulk opens); outcome
-  cards link to items/inventory/Market detail.
+  insufficient), optional **instant resolve / skip animation**, and animated reveal of
+  server-returned outcomes (respecting `prefers-reduced-motion`, chunked/skippable
+  reveal for large bulk opens); outcome cards link to items/inventory/Market detail and
+  show **result actions: Keep / Sell to VAULT / List on Market / Sell all below $X**
+  using existing flows with per-item results/errors.
 - **Retry/repeat UX (shared)**: result screens offer quick actions — cases: **Open
   again** (same case+qty) and **Repeat last**; battles: **Rematch** (same case sequence
-  + opponent count, fresh quote) and **Replay reveal**; upgrader: **Replay** and **New
-  upgrade with same target** (inputs cleared because consumed). Transport/unknown-state
-  failures keep the exact request payload + `X-Idempotency-Key` and show **Retry**
+  + opponent count + mode, fresh quote) and **Replay reveal**; upgrader: **Replay** and
+  **New upgrade with same target** (inputs cleared because consumed). Transport/unknown-
+  state failures keep the exact request payload + `X-Idempotency-Key` and show **Retry**
   (same-key replay cannot double-charge); after a confirmed result or validation
   failure, any intentional repeat/rematch uses a fresh key. User-corrected inputs use a
   fresh key. Error states preserve user selections where possible.
 - **Upgrader**: inventory item picker (unique/stack units, count up to 20, disabled if
   locked/escrowed/promo), selected stake list, searchable target picker with current
-  server value, live server-preview chance bar/wheel, clear 5% edge / 80% cap / 1% floor
-  disclosure, disabled states for invalid/too-cheap/too-low/funds, execute with result
-  animation and history entry; loading/error/empty states; accessible labels and keyboard
-  path.
+  server expected value, **favorite targets**, **presets ×1.5/×2/×5/×10 and 50/50**
+  (suggest targets only; exact formula chance remains authoritative), optional 1–5-step
+  **Auto-Upgrade ladder** builder with `stop_on_win` and preview of per-step chances/EV,
+  live server-preview chance bar/wheel, clear 5% edge / 80% cap / 1% floor disclosure,
+  disabled states for invalid/too-cheap/too-low/funds, execute with result animation,
+  replay and history entry; loading/error/empty states (including no promo/locked stake);
+  accessible labels and keyboard path.
 - **Case Battles**: case sequence builder (1–5) using the **same case picker, rarity/
-  pool-type badges and rarity/pool_type/family/price/name sorting and filter controls as
-  the Cases browser**, opponent count selector (1v1/3-way/4-way), entry fee/cases summary,
-  bot roster preview (names/capital status from quote), execute, staged client reveal of
-  rounds/seats/totals/winner, clear no-pending-room semantics; on errors show structured
-  messages; accessible.
-- **History & feed**: personal history with expandable audit details (values/chance/roll/
-  won/serial; compact bulk aggregate/top outcomes/rolls), stats cards; live drop feed
-  with case rarity; responsive 360–1680 px, no horizontal overflow.
+  pool-type badges, favorites and rarity/pool_type/family/price/name sorting and filter
+  controls as the Cases browser**; **mode selector Highest vs Underdog** with clear
+  explanation/winner rule/badge; opponent count selector (1v1/3-way/4-way), entry
+  fee/cases summary, bot roster preview (names/capital status from quote), execute,
+  staged client reveal of rounds/seats/totals/winner (mode-aware winner banner), clear
+  no-pending-room and math-randomness/no-predetermined-winner copy; on errors show
+  structured messages; accessible.
+- **Result actions on rewards**: same Keep / Sell to VAULT / List on Market / Sell all
+  below $X actions on Upgrader wins and Battle winnings (bounded by outcome count),
+  preserving idempotency and showing failures per item.
+- **History, replay & calculator**: personal history with deterministic **Replay** of
+  stored rolls/steps/serial and expandable audit details (values/chance/roll/won/serial;
+  compact bulk aggregate/top outcomes/rolls), stats cards; public live drop feed with
+  case rarity/pool_type/battle mode.
+- **Progression & social**: Arcade Pass season XP/tier track with claim buttons,
+  season missions panel, achievements/titles showcase, public leaderboards
+  (lifetime/season boards) with stable ordering and empty/loading states.
+- **Preferences/favorites**: favorite cases/targets, saved filter/sort views, default
+  battle mode, instant resolve and auto-sell threshold persisted via preferences API
+  (graceful fallback for anonymous/public reads).
+- **Alerts**: watchlist/wanted-match notifications link to the dropped inventory item;
+  shown in notification center/inbox via existing SSE invalidation.
+- Responsive 360–1680 px layouts with no horizontal overflow across all game pages
+  (tables, filters, bulk result grids, battle seats).
 - Queries under a `games` query-key prefix invalidated on mutation success and existing
   tick/revision SSE invalidation. Add Vitest component/lib/API tests; update route chunks,
   nav tests, bundle budgets per documented procedure if the new lazy route chunk needs it;
@@ -586,22 +761,43 @@ bad input.
    duplicate item ids, no minting on failed/dry-run/preview calls.
 3. **No promo arbitrage**: promo_purchase items cannot be upgrader stakes or spec stakes;
    game outcomes are never marked promo_purchase (no discounted basis laundering).
-4. **No locked/escrowed collateral**: reuse unavailable-item checks; lock new outcomes
-   with Game lock (reward duration).
+4. **Locks and result actions**: game prizes are minted unlocked so result-screen
+   Keep / Sell to VAULT / List on Market / Sell all below $X use the existing buyback/
+   listing flows; those flows still enforce their own guards, fees, margins and any
+   existing locks. Upgrader inputs still require unlocked, non-escrowed, non-collateral,
+   non-promo items; no game path bypasses an existing lock or reservation.
 5. **No free bot stakes/loops**: bots only participate if their real Vault balance and
    weekly budget cover entry; their Vault balance is debited and weekly spend recorded;
    no bot subsidy, no replenishment, no fake entries.
 6. **Atomic idempotency**: all validation before mutation; roll serial advances only on
-   committed mutation; server idempotency includes full request/case ids so retries do
-   not double-open/double-buy/double-roll.
+   committed mutation; server idempotency includes full request/case ids/mode/plan steps
+   and preferences so retries do not double-open/double-buy/double-roll or duplicate
+   claims.
 7. **Bounded memory/snapshot**: history 50/profile, feed 50 global, record outcomes
-   bounded (upgrades 20 inputs, battle 20 outcomes, case bulk response max 100 outcomes
-   with compact persisted history: ≤100 rolls, ≤24 SKU counts, ≤10 full top outcomes),
-   strings bounded; retired/purged profiles cleaned.
+   bounded (upgrades 20 inputs and ≤5 plan steps, battle 20 outcomes, case bulk response
+   max 100 outcomes with compact persisted history: ≤100 rolls, ≤24 SKU counts, ≤10 full
+   top outcomes), preferences ≤50 favorite cases/≤50 favorite targets/≤10 saved views,
+   leaderboards ≤20 entries per board, fixed-size pass/mission/achievement state, strings
+   bounded; retired/purged profiles cleaned.
 8. **Determinism**: identical seed/world/serial inputs produce identical results across
    restart, hydration, catch-up and replay; preview never mutates.
 9. **Transparency**: odds/EV/RTP/family/price always shown from server data; audited
    rolls stored; docs accurately call determinism an audit trail, not real-money fairness.
+10. **Mathematically random games**: every case drop, every Upgrader roll and every
+    battle seat/case roll is a deterministic RNG draw through the explicit integer
+    probabilities in the case/plan data; no predetermined winners, no hidden weights, no
+    outcome dependence on actor/seat/leaderboard/bot difficulty. `highest` and `underdog`
+    battles use identical independent rolls for every seat and differ only in the winner
+    rule and documented tie-breaks; bot selection only fixes the table, never results.
+11. **Progression/season economy**: Arcade Pass, season missions, achievements and
+    leaderboards award only cosmetic titles/badges (or no reward) — never cash, items,
+    free cases, credit or EV-bearing bonuses; claims are idempotent; seasonal resets are
+    deterministic; event-linked case availability and Case of the Day are read-derived
+    presentation/availability and never alter odds or prices.
+12. **Alerts and plans**: watchlist/Wanted matches only create private notifications (no
+    auto-buy, no auto-list, no order mutation); auto-upgrade plans are bounded to 1..=5
+    steps, atomic, consume the initial stake once, mint no intermediate items, and stop
+    on loss as specified.
 
 ## 9. Testing and verification expectations
 
@@ -618,28 +814,44 @@ bad input.
 - Engine: upgrader values/formula/cap/floor/20-unit limit/target allowlist/atomicity/
   failed-validation byte-identical state/lock/promo/escrow rejection/basis carry/unique
   attribute generation/history/stats/progression/snapshot roundtrip/hydration/replay;
-  case open probabilities/rolls/bulk 1..=100/serial/delivery/locks/source/provenance/
-  house cash conservation/all-or-nothing insufficient funds/off-season/compact history
-  bounds/top-outcome/outcome-count/roll-array encoding; battle bot eligibility/selection/
-  funds/weekly budget/debits/winner/tie-breaks/outcomes to winner/bot winner/insufficient
-  bots/rematch quote/replay/restart/history bounds; retirement/purge cleanup; empty
+  1..=5-step auto-upgrade plan (per-step chances/rolls/stop_on_win/stop-on-loss/terminal
+  mint/no intermediate mints/atomic consume once/validation failure); case open
+  probabilities/rolls/bulk 1..=100/serial/delivery/unlocked outcomes/source/provenance/
+  house cash conservation/all-or-nothing insufficient funds/off-season/event-lock/compact
+  history bounds/top-outcome/outcome-count/roll-array encoding/Case of Day deterministic
+  rotation; battle bot eligibility/selection/funds/weekly budget/debits/highest mode/
+  underdog mode/tie-breaks/independent random rolls with no predetermined winner/
+  outcomes to winner/bot winner/insufficient bots/rematch quote/replay/restart/history
+  bounds; preferences/favorites validation & bounds; pass XP tiers/missions/claims
+  idempotence/cosmetic-only rewards/season reset/achievements/title grants; leaderboards
+  bounds/ties/retirement cleanup; watchlist/wanted match notifications without mutation;
+  result actions via existing buyback/listing flows; retirement/purge cleanup; empty
   snapshot shape unchanged and golden fixture compatibility.
-- Server: auth, public reads (including server-side sort/filter by rarity/family/price/
-  name/top-chance), CRUD/open/upgrade/battle routes, validation/error envelopes/codes,
-  idempotency per route/path including replay of a 100-outcome bulk open and retry-after-
-  failure semantics, revision envelopes, SSE invalidation, history/stats/feed/unavailable
-  games behavior, docs route/error index parity.
-- Web: component/API/hook tests for case hub/detail/open, rarity/pool_type badges and
-  sorting/filtering in both Cases browser and Case Battle case picker, quantity picker
-  up to 100/live cost/disabled states, retry/repeat/rematch/replay actions and preserved
-  idempotency key on transport retry, upgrader picker/preview/validation/result/new-
-  upgrade-with-target, battle quote/execute/reveal, history/compact bulk audit/stats/feed,
+- Server: auth, public reads (including server-side sort/filter by rarity/pool_type/
+  family/price/name/top-chance and event availability/Case of Day/filter params), CRUD/
+  open/upgrade/single & plan/battle routes, validation/error envelopes/codes,
+  idempotency per route/path including replay of a 100-outcome bulk open, mode-specific
+  battle requests and preference updates, retry-after-failure semantics, preferences/
+  progression/claims/leaderboards endpoints, revision envelopes, SSE invalidation,
+  history/stats/feed/unavailable games behavior, docs route/error index parity.
+- Web: component/API/hook tests for case hub/detail/open, rarity/pool_type/event badges
+  and filtering/sorting in both Cases browser and Case Battle case picker, quantity
+  picker up to 100/live cost/disabled states, instant-resolve setting, result actions
+  (Keep/Sell to VAULT/List on Market/Sell all below $X) with partial error handling,
+  retry/repeat/rematch/replay actions and preserved idempotency key on transport retry,
+  upgrader picker/presets/favorites/preview/validation/result/new-upgrade-with-target/
+  auto-upgrade ladder builder/preview, EV calculator, battle mode selector
+  Highest vs Underdog/quote/execute/reveal, history/replay/compact bulk audit/stats/feed,
+  Arcade Pass tier/missions/claims/achievements/titles/leaderboards, preferences &
+  favorites persistence, watchlist-alert surfacing, Case of the Day/event case UI,
   nav/route tests, reduced motion/accessibility; Vitest/lint/typecheck/build/bundle check.
 - Integration/full data: full-catalog smoke with `data/catalog.json` + `data/games.json`
-  (100 cases, all available families/seasonal rotation/rarities/sorting, bulk 100,
-  retry/rematch), Playwright E2E happy paths and error states; existing workspace tests/
-  clippy/fmt/diff check/validators/golden fixtures must pass.
-- Documentation: `docs/API.md`, `docs/GAMES.md` (odds, rarity tiers/sorting, bulk 100,
+  (100 cases, all available families/seasonal rotation/rarities/pool types/sorting,
+  event tags, bulk 100, underdog and highest battles, auto-upgrade plan, preferences/
+  pass/leaderboards, retry/rematch), Playwright E2E happy paths and error states;
+  existing workspace tests/clippy/fmt/diff check/validators/golden fixtures must pass.
+- Documentation: `docs/API.md`, `docs/GAMES.md` (odds, rarity tiers/pool types/sorting,
+  bulk 100, result actions, underdog mode, mathematical randomness/probability rules,
   retry/idempotency semantics), `docs/ARCHITECTURE.md`/`docs/TESTING.md` updates as
   needed; `validate-games`/docs generator wired into gates.
 
@@ -647,14 +859,18 @@ bad input.
 
 1. Artifact + domain + importer generation/validation + engine catalog/state + skeleton
    routes/UI availability. (No mutations yet; golden fixture stays valid.)
-2. Game cases: generation of all 100 cases (including 56 percentage-based cases and
-   rarities), opening engine + API (bulk up to 100, sorting) + UI (rarity sorting, bulk
-   qty, retry/repeat) + tests/feed/history.
-3. Upgrader: preview/execute + API + UI (replay/new-with-target/retry) + tests/audit.
-4. Case Battles: bot selection/atomic resolution + API + UI (same rarity sorting picker,
-   rematch/replay/retry) + tests.
-5. Seasons, stats, progression events/quests, feed polish, docs; full verification and
-   final combined gate.
+2. Game cases: generation of all 100 cases (including 56 percentage-based cases,
+   rarities, standard pool-type mix, event tags), opening engine + API (bulk up to 100,
+   sorting/filtering, preferences/favorites, Case of the Day, calculator) + UI (rarity/
+   pool_type sorting, bulk qty, instant mode, result actions, retry/repeat) + tests/feed/
+   history.
+3. Upgrader: preview/execute + presets/favorites + 1–5-step auto-upgrade plan + API + UI
+   (replay/new-with-target/retry) + tests/audit.
+4. Case Battles: bot selection/atomic resolution + `highest`/`underdog` modes + API + UI
+   (same rarity/pool_type sorting picker, mode selector, rematch/replay/retry) + tests.
+5. Seasons, preferences/progression (Arcade Pass, season missions, achievements/titles,
+   leaderboards), watchlist/Wanted alerts, event cases/feed polish, docs; full
+   verification and final combined gate.
 
 ## 11. What is explicitly left to the builder
 
@@ -714,3 +930,18 @@ incorporates:
    restrictions — `knife_only`, `glove_only`, `sticker_only`, `agent_only`, `charm_only`,
    `weapon_only`, `mixed` (exact mix 4/3/3/2/1/6/5 across the 24 standard cases); badges,
    filters and shared sorting in Cases and Case Battle pickers.
+6. **Accepted additional package (request items 1–7 and 9; 8 and 10 excluded)**:
+   result Keep/Sell to VAULT/List on Market/Sell all below $X + auto-sell threshold,
+   instant/skip animation + EV calculator + replay, favorites/filter presets, Arcade
+   Pass + season missions + achievements/titles + leaderboards, event-linked cases +
+   Case of the Day, Upgrader presets/favorites/auto-upgrade ladder, watchlist/Wanted
+   match alerts. Excluded: request item 8 battle variants (best-of/themed/difficulty/
+   2v2) and request item 10 responsible-play budget/session limits. Game prizes are
+   minted unlocked so result actions work immediately through existing buyback/listing
+   flows (no new settlement bypass).
+7. **Mathematical randomness + Underdog mode**: every game roll/drop/battle outcome uses
+   explicit integer probabilities and independent deterministic RNG draws with no
+   predetermined winner. Case Battles add `mode: highest | underdog`, where underdog
+   awards all outcome items to the seat with the **lowest** total value (documented
+   tie-breaks); both modes have identical entry cost and identical random outcome
+   probabilities. `highest` remains the default.
