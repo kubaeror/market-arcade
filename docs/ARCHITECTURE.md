@@ -373,14 +373,25 @@ marking the profile retired and bumping the revision:
 | Escrow safety | Any residual Market/Vault escrow balance is refunded with an audit ledger entry; profile escrow ends at zero. |
 
 Retired profiles are retained by default so history and audit context remain
-available. `World::purge_retired_profiles(before_ms, limit)` (operator
-`POST /api/operator/profiles/purge`) removes quiesced retired profiles in
-deterministic oldest-first batches. Each candidate is re-cleaned and skipped
-if any open reference remains; purge removes the profile row and all
-per-profile state (owned inventory, progression, office/guestbook rows, credit
-account, trade journal, offline report, league/rival/Quiet records, profile
-ledger tail, idempotency cache entries and MIB signals) while active/current
-profiles are never touched. Retiring a profile whose active session is in
+available. `World::delete_profile(profile_id, now_ms)` (operator
+`POST /api/operator/profiles/{id}/delete` with typed `confirm_name`) performs
+an atomic retire-cleanup + purge on a trial clone: it ends an active session
+(including deferred catch-up semantics), runs the complete cleanup, returns
+`ProfileDeleteBlocked { blockers }` without mutating if any open reference
+remains, then removes the profile row and private per-profile state while
+preserving terminal public history (Global Tape, public recent trades, ledger
+records, terminal Wanted ads/fills, Lot House records/bids/settlements,
+prediction tape entries, active prediction subject references and terminal
+Exchange offers shared with another local profile). Private state removed:
+owned inventory, progression, office/guestbook rows, credit account, trade
+journal, offline report, league/rival/Quiet records, private Exchange/OTC
+history, idempotency cache entries and MIB signals. Missing/already-deleted
+profiles return `ProfileNotFound`. `World::purge_retired_profiles(before_ms,
+limit)` (operator `POST /api/operator/profiles/purge`) removes quiesced
+retired profiles in deterministic oldest-first batches applying the same
+purge/history policy; each candidate is re-cleaned and skipped if any open
+reference remains, while active/current profiles are never touched. Retiring a
+profile whose active session is in
 deferred catch-up preserves the unprocessed game interval by rebasing the
 real-clock anchor backward before ending the session, so the next session
 processes exactly the remaining deferred ticks (once) plus later elapsed time;
@@ -388,14 +399,16 @@ processes exactly the remaining deferred ticks (once) plus later elapsed time;
 The default retention window is
 `DEFAULT_RETIRED_PROFILE_RETENTION_MS` = 30 days; operator requests may pass
 an explicit `before_ms`/`limit` (max 500) or explicit retired `profile_ids`
-(smoke cleanup). Bounded world histories (Global Tape, per-SKU recent trades
-and other profiles' ledger tail) remain by design. Active prediction markets
+(smoke cleanup). Bounded public histories (Global Tape, per-SKU recent trades,
+ledger records, Wanted/Lot history and prediction tape) remain by design.
+Active prediction markets
 whose self-referential subject (`profile_upper_half`) belonged to a purged
 profile keep their `params.profile_id` reference and resolve `NO` once the
 profile is absent from league tables, matching its post-retirement behavior;
 resolved/voided markets have the subject reference scrubbed. Operator retire
-uses `commit_mutation` and operator purge uses `commit_mutation_if` so failed
-snapshot saves roll back the trial and true no-ops skip persistence.
+and delete use `commit_mutation` (single atomic saved trial) and operator purge
+uses `commit_mutation_if` so failed snapshot saves roll back the trial and true
+no-ops skip persistence.
 
 Bounded structures keep snapshot size and tick scans predictable (windows are
 sized in `data/content/config.json` or module constants): Global Tape retention

@@ -196,7 +196,7 @@ values; only `.env.example` is tracked).
 | --- | --- | --- | --- |
 | `POSTGRES_PASSWORD` | **yes** (secret) | generated, see below | Postgres `vault` role password; must match `DATABASE_URL` |
 | `DATABASE_URL` | **yes** | `postgres://vault:<POSTGRES_PASSWORD>@db:5432/vault` | API connection string inside the compose network (`db:5432`). SQLx/libpq query keys are allowlisted (`sslmode`, `host`/`hostaddr`, `port`, `dbname`, `user`, `password`, `application_name`, `ssl*`, `options`, `options[...]`); unknown query parameters abort startup without reaching SQLx warning logs or echoing values |
-| `OPERATOR_KEY` | **yes** (secret) | generated, see below | Bearer token for `/api/operator/*` (Control Room, codes, retire, reset). Min **16 bytes**, ≥6 distinct byte values; use `openssl rand -hex 32` |
+| `OPERATOR_KEY` | **yes** (secret) | generated, see below | Bearer token for `/api/operator/*` (Control Room, codes, retire, delete, reset). Min **16 bytes**, ≥6 distinct byte values; use `openssl rand -hex 32` |
 | `SESSION_SECRET` | **yes** (secret) | generated, see below | HMAC key for the signed `vault_session` cookie. Min **32 bytes**, ≥6 distinct byte values; use `openssl rand -hex 32` |
 | `POSTGRES_USER` | no | `vault` | Postgres role name (change `DATABASE_URL` to match if overridden) |
 | `POSTGRES_DB` | no | `vault` | Postgres database name (change `DATABASE_URL` to match if overridden) |
@@ -434,10 +434,11 @@ curl -fsS --resolve market.local:80:127.0.0.1 http://market.local/api/health
    ```
 
    The smoke retires and then purges its disposable `Smoke-*` profile (no
-   retired smoke profile remains in world state on success); one exhausted
-   voucher code remains in world history by design. If another profile has an
-   active session the mutating smoke refuses to run (use `SMOKE_READ_ONLY=1`
-   or wait until the player leaves).
+   retired smoke profile row remains in world state on success; terminal
+   ledger/tape history stays by design); one exhausted voucher code remains in
+   world history by design. If another profile has an active session the
+   mutating smoke refuses to run (use `SMOKE_READ_ONLY=1` or wait until the
+   player leaves).
 
 3. **Manual/browser check:** open `http://market.local` in a browser with the
    hosts entry; confirm the profile picker loads, create a profile, Market
@@ -562,6 +563,38 @@ Example authenticated request:
 curl -fsS http://market.local/api/operator/world \
   -H "Authorization: Bearer $OPERATOR_KEY" | jq .
 ```
+
+### Permanently delete a trader (retire + purge, preserve public history)
+
+Use the Control Room → **Profiles & retire** → **Delete** action (typed profile
+name confirmation) or the operator API. Unlike **Retire** (soft delete, keeps
+the profile row until retention purge), Delete runs retire cleanup and permanent
+purge atomically in one request: ends any active session, cancels/refunds open
+orders/offers/ads/lots/quiet/credit/predictions, removes inventory and private
+profile state, and preserves terminal public history (Global Tape, ledger
+records, Wanted fills, Lot records/bid/settlement history, prediction tape).
+The display name becomes reusable and the profile leaves the picker/rankings.
+
+```sh
+# Confirm the exact profile display name (trimmed, case-sensitive).
+curl -fsS -X POST "http://market.local/api/operator/profiles/p_0001/delete" \
+  -H "Authorization: Bearer $OPERATOR_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"confirm_name":"Alice"}' | jq .
+```
+
+- `400 profile_confirmation_mismatch`: `confirm_name` does not match the
+  profile name; nothing changed.
+- `404 profile_not_found`: unknown or already-deleted profile (repeat delete
+  is not success; use `GET /api/operator/profiles` to verify).
+- `409 profile_delete_blocked` with `blockers`: open references remain after
+  cleanup (for example inconsistent legacy state with an active session on a
+  retired profile); nothing changed. Retry after resolving the blocker.
+- Already-retired profiles can be deleted directly; batch
+  `POST /api/operator/profiles/purge` remains available for retention/smoke
+  cleanup and applies the same history-preservation policy.
+- Back up first (`pg_dump`, see Backups) if the world snapshot may be needed;
+  permanent delete is irreversible.
 
 ### Reset world
 
