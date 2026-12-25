@@ -689,6 +689,7 @@ export interface PublicPrintView {
   venue: string
   side: string
   role: string
+  related_ids?: string[]
 }
 
 export interface PublicProfileResponse {

@@ -10,6 +10,7 @@ import { useOffice, useOfficePublic, useVisitOffice } from '../../hooks/officeQu
 import { usePublicProfile, useWorldStatus } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { OfficeGuestbook } from '../../components/office/OfficeGuestbook'
+import { PrintTags } from '../../components/market/PrintTags'
 import { OfficeScene } from '../../components/office/OfficeScene'
 import { Avatar } from '../../components/ui/Avatar'
 import { Badge } from '../../components/ui/Badge'
@@ -228,8 +229,9 @@ export function OfficePublicPage() {
                   >
                     <span className="min-w-0 truncate text-text2">
                       <span className="font-medium text-text">{print.item_name}</span>
-                      <span className="ml-1.5 text-text3">
+                      <span className="ml-1.5 inline-flex flex-wrap items-center gap-1 text-text3">
                         {printRoleLabel(print.role)} · {venueLabel(print.venue)}
+                        <PrintTags side={print.side} relatedIds={print.related_ids} />
                       </span>
                     </span>
                     <span className="num text-text3">

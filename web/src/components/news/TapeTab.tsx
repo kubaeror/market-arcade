@@ -33,6 +33,7 @@ import { Select } from '../ui/Select'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
+import { PrintTags } from '../market/PrintTags'
 import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 
 
@@ -348,6 +349,7 @@ export function TapeTab() {
                               BIG PRINT
                             </Badge>
                           )}
+                          <PrintTags side={entry.side} relatedIds={entry.related_ids} />
                         </div>
                       </TD>
                       <TD>
