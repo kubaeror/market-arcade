@@ -150,12 +150,12 @@ export function BattleSeatReveal({
                       data-testid="battle-reveal-cell"
                       data-seat={seat.seat_index}
                       data-revealed={revealed ? 'true' : 'false'}
-                      data-winner={seat.is_winner ? 'true' : 'false'}
+                      data-winner={revealed && seat.is_winner ? 'true' : 'false'}
                       className="games-reveal-cell min-w-0 space-y-1.5 p-2.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
                         <span className="flex min-w-0 items-center gap-1 truncate font-semibold text-text">
-                          {seat.is_winner && (
+                          {revealed && seat.is_winner && (
                             <Trophy
                               className="games-winner-crown size-3.5 shrink-0"
                               aria-hidden

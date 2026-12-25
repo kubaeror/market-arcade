@@ -1134,6 +1134,16 @@
     box-shadow: 0 0 12px -4px var(--color-game-glow-cyan);
   }
 
+  .games-theme .games-lineup-controls .games-lineup-remove:hover:not(:disabled) {
+    border-color: rgb(255 92 122 / 0.45);
+    color: var(--color-game-loss);
+    box-shadow: 0 0 12px -4px rgb(255 92 122 / 0.5);
+  }
+
+  .games-theme .games-lineup-controls .games-lineup-remove:focus-visible:not(:disabled) {
+    color: var(--color-game-loss);
+  }
+
   .games-theme .games-pinned-panel {
     border-color: rgb(255 209 102 / 0.3);
     border-radius: var(--radius-panel);
@@ -1679,10 +1689,10 @@
   }
 
   .games-theme .games-chance-label {
-    font-size: 0.5625rem;
-    line-height: 0.75rem;
+    font-size: 0.625rem;
+    line-height: 0.8125rem;
     font-weight: 600;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     color: #aeb2d6;
   }

@@ -99,6 +99,7 @@ describe('BattleSeatReveal', () => {
     const cells = screen.getAllByTestId('battle-reveal-cell')
     expect(cells).toHaveLength(2)
     expect(cells[0]).toHaveAttribute('data-seat', '0')
+    expect(cells[0]).toHaveTextContent('Alice')
     expect(cells[0]).toHaveAttribute('data-revealed', 'true')
     expect(cells[0]).toHaveAttribute('data-winner', 'true')
     expect(cells[0]).toHaveClass('games-reveal-cell')
@@ -194,6 +195,8 @@ describe('BattleSeatReveal', () => {
     }
     for (const cell of screen.getAllByTestId('battle-reveal-cell')) {
       expect(cell).toHaveAttribute('data-revealed', 'false')
+      expect(cell).toHaveAttribute('data-winner', 'false')
+      expect(cell.querySelector('.games-winner-crown')).toBeNull()
     }
 
     act(() => {
@@ -209,6 +212,13 @@ describe('BattleSeatReveal', () => {
     expect(screen.queryAllByTestId('battle-reveal-pending')).toHaveLength(0)
     for (const cell of screen.getAllByTestId('battle-reveal-cell')) {
       expect(cell).toHaveAttribute('data-revealed', 'true')
+    }
+    const winnerCells = screen
+      .getAllByTestId('battle-reveal-cell')
+      .filter((cell) => cell.getAttribute('data-winner') === 'true')
+    expect(winnerCells).toHaveLength(2)
+    for (const cell of winnerCells) {
+      expect(cell.querySelector('.games-winner-crown')).not.toBeNull()
     }
     const summary = screen.getByTestId('battle-winner-summary')
     expect(summary).toHaveClass('games-winner-banner')
