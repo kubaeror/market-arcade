@@ -281,6 +281,10 @@ When a `PriceBook` is applied, each resolved catalog SKU gets a compact
 | 4 | `101..=500` | `Deep` | 6 | 36 |
 | 5 | `501+` | `Abundant` | 10 | 80 |
 
+Sticker stackables use a deeper category-aware stackable table
+(`200, 400, 800, 1,600, 3,200, 6,400` units for tiers `0..=5`); unique
+tiers and every other stackable category keep the table above.
+
 - **Virtual stock/target:** mapped SKUs use the fixed tier baseline count as
   their virtual stock and a tier target `S* = baseline + 1` units (so the
   initial derived intake state is `Open` with a mild scarcity price signal).
@@ -288,17 +292,22 @@ When a `PriceBook` is applied, each resolved catalog SKU gets a compact
   baseline count; stack purchases/checkout, buyback, intake soft/hard caps,
   category unit/FVM/share caps, tick target smoothing and quotes all read the
   same tier-derived stock/target. Higher tiers provide deeper virtual supply;
-  tier 0 is a tiny finite floor (1 unit) with no campaign or event restock in
-  virtual mode (promo campaign restock is a no-op; boom supply waves and
-  capsule-flood events skip finite tier-0 SKUs).
-- **Fallback unchanged:** catalog SKUs without a `market_hash_name` or matching
-  `(market_hash_name, phase?)` row keep the existing deterministic
-  seed-derived ranges (`1..=6` unique / `10..=60` stackable) and catalog
-  liquidity target; a rotated artifact that drops rows reverts those SKUs to
-  the same deterministic fallback.
-- **Curated unchanged:** worlds below the 6,000-SKU threshold never use virtual
-  stock; tier metadata may be persisted for diagnostics but curated eager stock,
-  pricing and caps are unchanged.
+  tier 0 is a finite floor with no campaign or event restock in virtual mode
+  (promo campaign restock is a no-op; boom supply waves and capsule-flood
+  events skip finite tier-0 SKUs).
+- **Fallback:** catalog SKUs without a `market_hash_name` or matching
+  `(market_hash_name, phase?)` row keep the existing deterministic seed-derived
+  ranges (`1..=6` unique / `10..=60` stackable) and catalog liquidity target;
+  unmapped sticker stackables use category-aware fallback stock `200..=800`
+  and target `fallback baseline + 1` (never catalog-tier `6..24`, so they stay
+  `Open`); a rotated artifact that drops rows reverts those SKUs to the same
+  deterministic fallback.
+- **Curated:** worlds below the 6,000-SKU threshold never use PriceBook virtual
+  stock; tier metadata may be persisted for diagnostics but curated eager stock
+  otherwise follows config seeding. Curated sticker stackables use the same
+  category-aware `200..=800` stock and `baseline + 1` target with the raised
+  sticker category caps (`100000` units, `80,000,000` cents FVM, `15000` bps
+  relaxed share cap).
 - **Safety:** virtual supply is never cash; existing category caps,
   buyback guards/reserve margins and hard caps remain enforced. Tiered stock
   is deterministic per `(seed, sku, tier, stackable)`, persisted in the

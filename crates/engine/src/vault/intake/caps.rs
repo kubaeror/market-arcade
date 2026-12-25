@@ -8,8 +8,8 @@ use super::{CategoryCapStatus, DAY_MS, IntakeState, NO_SALES_DAYS_OF_SUPPLY};
 use crate::valuation::mul_div_sat;
 use crate::vault::state::SkuVaultState;
 use crate::vault::virtual_stock::{
-    derived_intake_state_with_supply_tier, target_units_micro_for_supply_tier,
-    virtual_base_stock_with_tier,
+    derived_intake_state_with_supply_tier, target_units_micro_for_sku,
+    virtual_base_stock_with_tier_for_category,
 };
 
 /// Committed curated catalog SKU count used as the reference for scaling
@@ -343,11 +343,12 @@ fn compute_category_statuses_virtual<'a>(
             .filter(|(k, _)| k.as_str() == sku_str)
             .map_or_else(
                 || {
-                    virtual_base_stock_with_tier(
+                    virtual_base_stock_with_tier_for_category(
                         seed,
                         &rules.vault,
                         sku_str,
                         meta.stackable,
+                        &meta.category,
                         supply_tier,
                     )
                 },
@@ -380,8 +381,11 @@ fn compute_category_statuses_virtual<'a>(
         let intake_state = stored_intake.unwrap_or_else(|| {
             derived_intake_state_with_supply_tier(
                 &rules.vault,
+                seed,
+                sku_str,
                 &meta.liquidity_tier,
                 meta.stackable,
+                &meta.category,
                 supply_tier,
                 stock,
             )
@@ -431,11 +435,12 @@ fn compute_category_statuses_virtual<'a>(
             continue;
         }
         let stock = vault.stock_units.get(sku).copied().unwrap_or_else(|| {
-            virtual_base_stock_with_tier(
+            virtual_base_stock_with_tier_for_category(
                 seed,
                 &rules.vault,
                 sku,
                 meta.stackable,
+                &meta.category,
                 market.supply_tiers.get(sku).copied(),
             )
         });
@@ -519,11 +524,12 @@ impl crate::world::World {
         if self.vault_virtual_stock_enabled()
             && let Some(meta) = self.catalog.sku(sku)
         {
-            return virtual_base_stock_with_tier(
+            return virtual_base_stock_with_tier_for_category(
                 self.seed,
                 &self.rules.vault,
                 sku,
                 meta.stackable,
+                &meta.category,
                 self.vault_supply_tier(sku),
             );
         }
@@ -565,24 +571,18 @@ impl crate::world::World {
         if let Some(state) = self.vault.skus.get(sku) {
             return state.target_units_micro.max(1_000_000);
         }
-        let meta = self.catalog.sku(sku);
-        if let (Some(meta), Some(tier)) = (meta, self.vault_supply_tier(sku)) {
-            return target_units_micro_for_supply_tier(tier, meta.stackable);
-        }
-        let base = meta
-            .and_then(|meta| {
-                self.rules
-                    .vault
-                    .intake
-                    .base_target_units
-                    .get(&meta.liquidity_tier)
-                    .copied()
-            })
-            .unwrap_or(6);
-        i64::try_from(base)
-            .unwrap_or(6)
-            .max(1)
-            .saturating_mul(1_000_000)
+        let Some(meta) = self.catalog.sku(sku) else {
+            return 6_000_000;
+        };
+        target_units_micro_for_sku(
+            &self.rules.vault,
+            self.seed,
+            sku,
+            meta.stackable,
+            &meta.category,
+            &meta.liquidity_tier,
+            self.vault_supply_tier(sku),
+        )
     }
 
     /// House buyback reserve in cents.
@@ -695,11 +695,12 @@ impl crate::world::World {
                     .filter(|(k, _)| k.as_str() == sku_str)
                     .map_or_else(
                         || {
-                            virtual_base_stock_with_tier(
+                            virtual_base_stock_with_tier_for_category(
                                 self.seed,
                                 &self.rules.vault,
                                 sku_str,
                                 meta.stackable,
+                                &meta.category,
                                 self.vault_supply_tier(sku_str),
                             )
                         },
@@ -1078,6 +1079,28 @@ mod tests {
             10_000,
         );
         assert_eq!(relaxed.max_share_house_bps, 20_000);
+    }
+
+    #[test]
+    fn sticker_category_caps_scale_and_keep_relaxed_share_cap() {
+        let configured = CategoryCapConfig {
+            max_units: 100_000,
+            max_fvm_cents: 80_000_000,
+            max_share_house_bps: 15_000,
+        };
+        let scaled =
+            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_346, 10_000);
+        assert_eq!(scaled.max_units, 14_545_121);
+        assert_eq!(scaled.max_fvm_cents, 80_000_000 * 11_927 / 82);
+        assert_eq!(
+            scaled.max_share_house_bps, 15_000,
+            "explicitly relaxed >100% share cap stays relaxed"
+        );
+        let priced =
+            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_346, 63_700);
+        assert_eq!(priced.max_units, scaled.max_units);
+        assert_eq!(priced.max_fvm_cents, scaled.max_fvm_cents * 63_700 / 10_000);
+        assert_eq!(priced.max_share_house_bps, 15_000);
     }
 
     #[test]

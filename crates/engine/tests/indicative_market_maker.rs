@@ -273,7 +273,10 @@ fn supply_tiers_drive_spread_qty_inventory_skew_and_labels() {
         .indicative_book(BANANA)
         .expect("book result")
         .expect("enabled");
-    assert_eq!(stack.levels[0].qty, SupplyTier::Abundant.base_units(true));
+    assert_eq!(
+        stack.levels[0].qty,
+        SupplyTier::Abundant.base_units_for_category(true, "stickers")
+    );
     assert_eq!(stack.supply_tier.as_deref(), Some("abundant"));
 }
 
@@ -432,7 +435,7 @@ fn spread_clamps_and_level_configuration_are_respected() {
     assert_balanced(&clamped_min.levels, 5);
     assert_eq!(
         clamped_min.levels[0].qty,
-        SupplyTier::Abundant.base_units(true)
+        SupplyTier::Abundant.base_units_for_category(true, "stickers")
     );
     assert_eq!(clamped_min.levels[4].qty, 1, "min qty is 1");
 

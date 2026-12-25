@@ -41,6 +41,29 @@ pub const SUPPLY_TIER_COUNT: usize = 6;
 
 const UNIQUE_BASE_UNITS: [u64; SUPPLY_TIER_COUNT] = [1, 2, 3, 4, 6, 10];
 const STACKABLE_BASE_UNITS: [u64; SUPPLY_TIER_COUNT] = [1, 4, 8, 16, 36, 80];
+const STICKER_STACKABLE_BASE_UNITS: [u64; SUPPLY_TIER_COUNT] = [200, 400, 800, 1_600, 3_200, 6_400];
+
+/// Catalog category id for stickers, which use deeper virtual supply.
+pub const STICKER_CATEGORY: &str = "stickers";
+
+/// Deterministic fallback stock range `[min, max]` for unmapped sticker SKUs.
+pub const STICKER_STACKABLE_FALLBACK_RANGE: (u64, u64) = (200, 800);
+
+const fn category_is_stickers(category: &str) -> bool {
+    let expected = b"stickers";
+    let bytes = category.as_bytes();
+    if bytes.len() != expected.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < expected.len() {
+        if bytes[index] != expected[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
 
 /// Supply tier derived from a `PriceBook` row's active listing quantity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -144,6 +167,19 @@ impl SupplyTier {
         }
     }
 
+    /// Deterministic virtual baseline stock units for one mapped SKU,
+    /// category-aware: sticker stackables use the deeper sticker table while
+    /// every other category and unique SKU keeps its existing baseline.
+    #[must_use]
+    pub const fn base_units_for_category(self, stackable: bool, category: &str) -> u64 {
+        let index = self as usize;
+        if stackable && category_is_stickers(category) {
+            STICKER_STACKABLE_BASE_UNITS[index]
+        } else {
+            self.base_units(stackable)
+        }
+    }
+
     /// Deterministic virtual target stock (`S*`) units for one mapped SKU.
     ///
     /// One unit above the baseline keeps the initial derived intake state
@@ -152,6 +188,15 @@ impl SupplyTier {
     #[must_use]
     pub const fn target_units(self, stackable: bool) -> u64 {
         self.base_units(stackable).saturating_add(1)
+    }
+
+    /// Category-aware deterministic virtual target stock (`S*`) units: one
+    /// unit above the category-aware baseline so the initial derived intake
+    /// state stays `Open`.
+    #[must_use]
+    pub const fn target_units_for_category(self, stackable: bool, category: &str) -> u64 {
+        self.base_units_for_category(stackable, category)
+            .saturating_add(1)
     }
 }
 
@@ -187,7 +232,7 @@ impl<'de> Deserialize<'de> for SupplyTier {
 
 #[cfg(test)]
 mod tests {
-    use super::{SUPPLY_TIER_COUNT, SupplyTier};
+    use super::{STICKER_STACKABLE_BASE_UNITS, SUPPLY_TIER_COUNT, SupplyTier};
 
     #[test]
     fn tier_boundaries_match_plan_v6_quantities() {
@@ -238,6 +283,46 @@ mod tests {
         assert!(SupplyTier::Finite.is_finite());
         assert!(!SupplyTier::Scarce.is_finite());
         assert_eq!(SupplyTier::Finite.label(), "finite");
+    }
+
+    #[test]
+    fn sticker_category_uses_deeper_stackable_tiers_but_unique_tiers_unchanged() {
+        assert_eq!(
+            STICKER_STACKABLE_BASE_UNITS,
+            [200, 400, 800, 1_600, 3_200, 6_400]
+        );
+        for (index, tier) in SupplyTier::ALL.into_iter().enumerate() {
+            assert_eq!(
+                tier.base_units_for_category(true, "stickers"),
+                STICKER_STACKABLE_BASE_UNITS[index]
+            );
+            assert_eq!(
+                tier.target_units_for_category(true, "stickers"),
+                STICKER_STACKABLE_BASE_UNITS[index] + 1
+            );
+            // Unique tiers and non-sticker stackables keep the existing table.
+            assert_eq!(
+                tier.base_units_for_category(false, "stickers"),
+                tier.base_units(false)
+            );
+            assert_eq!(
+                tier.target_units_for_category(false, "stickers"),
+                tier.target_units(false)
+            );
+            assert_eq!(
+                tier.base_units_for_category(true, "rifles"),
+                tier.base_units(true)
+            );
+            assert_eq!(
+                tier.target_units_for_category(true, "rifles"),
+                tier.target_units(true)
+            );
+            assert_eq!(
+                tier.base_units_for_category(true, "sticker"),
+                tier.base_units(true),
+                "only the exact stickers category gets the deeper table"
+            );
+        }
     }
 
     #[test]

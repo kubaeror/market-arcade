@@ -9,7 +9,11 @@ use crate::util::fnv1a;
 use crate::vault::floats::draw_unique_float_attributes;
 use crate::vault::pricing::pattern_for;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
+use crate::vault::supply::STICKER_CATEGORY;
 use crate::vault::unique::sku_is_floatless_unique;
+use crate::vault::virtual_stock::{
+    target_units_micro_for_sku, virtual_base_stock_with_tier_for_category,
+};
 
 fn range_pick(low: u64, high: u64, rng: &mut StreamRng) -> u64 {
     let lo = low.min(high);
@@ -98,7 +102,19 @@ pub fn seed_initial_vault(
         let mut rng = StreamRng::derive(world.seed, "vault_seed", fnv1a(sku.as_bytes()));
         let mut stock = 0u64;
         if meta.stackable {
-            let qty = range_pick(stack_range.0, stack_range.1, &mut rng).max(1);
+            let qty = if meta.category == STICKER_CATEGORY {
+                virtual_base_stock_with_tier_for_category(
+                    world.seed,
+                    &world.rules.vault,
+                    sku,
+                    true,
+                    &meta.category,
+                    None,
+                )
+                .max(1)
+            } else {
+                range_pick(stack_range.0, stack_range.1, &mut rng).max(1)
+            };
             let seed_price = meta.seed_price_cents.max(1);
             let basis = i64::try_from(qty).unwrap_or(1).saturating_mul(seed_price);
             world.mint_stack(
@@ -159,18 +175,15 @@ pub fn seed_initial_vault(
                 stock = stock.saturating_add(1);
             }
         }
-        let base_units = world
-            .rules
-            .vault
-            .intake
-            .base_target_units
-            .get(&meta.liquidity_tier)
-            .copied()
-            .unwrap_or(6)
-            .max(1);
-        let target_micro = i64::try_from(base_units)
-            .unwrap_or(6)
-            .saturating_mul(1_000_000);
+        let target_micro = target_units_micro_for_sku(
+            &world.rules.vault,
+            world.seed,
+            sku,
+            meta.stackable,
+            &meta.category,
+            &meta.liquidity_tier,
+            None,
+        );
         let mut state = SkuVaultState {
             target_units_micro: target_micro,
             demand_bps: 10_000,

@@ -2275,9 +2275,9 @@
             "max_units": 3700
           },
           "stickers": {
-            "max_fvm_cents": 3000000,
-            "max_share_house_bps": 600,
-            "max_units": 4000
+            "max_fvm_cents": 80000000,
+            "max_share_house_bps": 15000,
+            "max_units": 100000
           }
         },
         "initial": {
@@ -2344,8 +2344,8 @@
     "catalog_fingerprint": "b2b61a8c48250b37",
     "catalog_structure_fingerprint": "366edcc2a5ffd537",
     "catalog_version": "1.0.0",
-    "config_fingerprint": "218e75fe1fd65238",
-    "content_fingerprint": "cfea0ea30db44d53",
+    "config_fingerprint": "cc2d8ab1d4bc6e26",
+    "content_fingerprint": "990a001365dd171e",
     "content_version": "1.0.0"
   },
   "speed": 1,

@@ -224,9 +224,9 @@
           "max_share_house_bps": 1500
         },
         "stickers": {
-          "max_units": 4000,
-          "max_fvm_cents": 3000000,
-          "max_share_house_bps": 600
+          "max_units": 100000,
+          "max_fvm_cents": 80000000,
+          "max_share_house_bps": 15000
         }
       },
       "quota": {

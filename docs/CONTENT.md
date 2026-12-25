@@ -202,7 +202,9 @@ default 10000 bps that macro events temporarily change.
   `category_caps` (`max_units`, `max_fvm_cents`, `max_share_house_bps`; the
   committed unit caps are calibrated to the curated catalog variant counts (scaled proportionally in virtual/full-catalog mode, with FVM caps also tracking the category reference price level) so
   seeded initial stock starts open rather than immediately FULL: knives 800,
-  gloves 400, rifles 6200, pistols 5100, smgs 3700, heavy 2600, stickers 4000,
+  gloves 400, rifles 6200, pistols 5100, smgs 3700, heavy 2600, stickers 100000
+  (with a 80,000,000-cent FVM cap and an intentionally relaxed 15000-bps
+  house-share cap for deep sticker stock),
   cases_capsules 1400, keys 950, collectibles 400, charms 1000, agents 800,
   music_kits 1000, pins 1100, patches 900, graffiti 850),
   per-profile rolling 24 h `quota` (units, value, per-SKU, Mina Park bonus

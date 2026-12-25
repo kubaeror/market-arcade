@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use crate::catalog_index::{CatalogIndex, SkuMeta};
 use crate::market::state::SkuMarketState;
 use crate::vault::state::{MetaState, SkuVaultState};
-use crate::vault::supply::SupplyTier;
+use crate::vault::supply::{STICKER_CATEGORY, SupplyTier};
+use crate::vault::virtual_stock::target_units_for_sku;
 
 use super::composite::{
     all_popularity_neutral, base_target_units, composite_by_base, composite_popularity_bps,
@@ -24,8 +25,10 @@ struct MetaTickContext<'a, 'b> {
     base_medium: u64,
     base_low: u64,
     /// Effective supply tiers in virtual mode; always `None` for curated
-    /// worlds so curated target math is unchanged.
+    /// worlds so curated non-sticker target math is unchanged.
     supply_tiers: Option<&'b BTreeMap<String, SupplyTier>>,
+    seed: u64,
+    vault_rules: &'b domain::content::config::VaultConfig,
 }
 
 fn next_sku_meta(
@@ -36,20 +39,24 @@ fn next_sku_meta(
     market_state: Option<&SkuMarketState>,
     ctx: &MetaTickContext<'_, '_>,
 ) -> (i64, i64) {
-    let base_units = ctx
-        .supply_tiers
-        .and_then(|tiers| tiers.get(sku).copied())
-        .map_or_else(
-            || {
-                base_target_units(
-                    meta_sku.liquidity_tier.as_str(),
-                    ctx.base_high,
-                    ctx.base_medium,
-                    ctx.base_low,
-                )
-            },
-            |tier| tier.target_units(meta_sku.stackable),
-        );
+    let base_units = match ctx.supply_tiers.and_then(|tiers| tiers.get(sku).copied()) {
+        Some(tier) => tier.target_units_for_category(meta_sku.stackable, &meta_sku.category),
+        None if meta_sku.category == STICKER_CATEGORY => target_units_for_sku(
+            ctx.vault_rules,
+            ctx.seed,
+            sku,
+            meta_sku.stackable,
+            &meta_sku.category,
+            meta_sku.liquidity_tier.as_str(),
+            None,
+        ),
+        None => base_target_units(
+            meta_sku.liquidity_tier.as_str(),
+            ctx.base_high,
+            ctx.base_medium,
+            ctx.base_low,
+        ),
+    };
     let composite = if ctx.all_neutral {
         NEUTRAL_BPS
     } else if let Some(composite) = ctx
@@ -134,6 +141,8 @@ impl crate::world::World {
         let virtual_tiers = self.vault_virtual_stock_enabled();
         let catalog = &self.catalog;
         let market = &self.market;
+        let seed = self.seed;
+        let vault_rules = &self.rules.vault;
         let vault = &mut self.vault;
         let meta = &vault.meta;
         let skus = &mut vault.skus;
@@ -155,6 +164,8 @@ impl crate::world::World {
             base_medium,
             base_low,
             supply_tiers: virtual_tiers.then_some(&market.supply_tiers),
+            seed,
+            vault_rules,
         };
         let mut seed_iter = market.seeds.iter().peekable();
         let mut market_iter = market.skus.iter().peekable();

@@ -136,7 +136,7 @@ pub fn build() -> ContentEnvelope<Config> {
                         ("pistols".to_owned(), CategoryCap { max_units: 5_100, max_fvm_cents: 10_000_000, max_share_house_bps: 1_500 }),
                         ("smgs".to_owned(), CategoryCap { max_units: 3_700, max_fvm_cents: 8_000_000, max_share_house_bps: 1_500 }),
                         ("heavy".to_owned(), CategoryCap { max_units: 2_600, max_fvm_cents: 8_000_000, max_share_house_bps: 1_500 }),
-                        ("stickers".to_owned(), CategoryCap { max_units: 4_000, max_fvm_cents: 3_000_000, max_share_house_bps: 600 }),
+                        ("stickers".to_owned(), CategoryCap { max_units: 100_000, max_fvm_cents: 80_000_000, max_share_house_bps: 15_000 }),
                         ("cases_capsules".to_owned(), CategoryCap { max_units: 1_400, max_fvm_cents: 4_000_000, max_share_house_bps: 800 }),
                         ("keys".to_owned(), CategoryCap { max_units: 950, max_fvm_cents: 5_000_000, max_share_house_bps: 1_000 }),
                         ("collectibles".to_owned(), CategoryCap { max_units: 400, max_fvm_cents: 6_000_000, max_share_house_bps: 1_200 }),
