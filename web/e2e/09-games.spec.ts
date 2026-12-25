@@ -484,13 +484,11 @@ test.describe('VAULT730 Games Arcade full-catalog flows', () => {
 
     // Ladder: stake 1, add step 2, choose a higher target via ×5 preset and verify cumulative preview.
     await stackQty.fill('1')
-    const restoredPreview = waitForPost(page, '/api/games/upgrader/preview', (body) =>
-      body.target_sku === firstTarget.sku,
-    )
+    // Restoring the same stake/target may be served from the preview query
+    // cache, so assert the rendered preview instead of requiring a new POST.
     await expect(page.getByTestId('upgrader-preview-chance')).toHaveText(
       displayPercent(singleChanceBps),
     )
-    await restoredPreview
     await page.getByRole('button', { name: 'Add step' }).click()
     await expect(page.getByTestId('upgrader-ladder-step')).toHaveCount(2)
     await expect(page.getByTestId('upgrader-ladder-step').nth(1)).toHaveAttribute('data-active', 'true')
