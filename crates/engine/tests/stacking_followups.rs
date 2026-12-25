@@ -140,7 +140,7 @@ fn return_stack_lot_restores_original_locker_metadata_and_merges() {
     assert_eq!(lots.len(), 1);
     let lot = &lots[0];
     assert_eq!(lot.locker_id.as_deref(), Some(locker.as_str()));
-    assert_eq!(lot.promo_purchase, true);
+    assert!(lot.promo_purchase);
     assert_eq!(lot.acquired_at_ms, Some(123));
     assert_eq!(lot.source, "container");
     assert_eq!(lot.origin_source, "container");

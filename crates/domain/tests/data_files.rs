@@ -334,6 +334,7 @@ fn catalog_runtime_validation_rejects_broken_collection_membership() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn catalog_non_tradable_classification_covers_exact_full_catalog_counts() {
     use domain::catalog::{is_base_item_tradable, is_collectible_classification};
 

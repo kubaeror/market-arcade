@@ -608,6 +608,7 @@ async fn hall_of_fame_ranks_raw_float_first_and_keeps_duplicate_float_instances(
     );
 }
 
+#[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn hall_of_fame_best_float_tie_break_matches_board_comparator() {
     let (app, state) = test_app(86).await;

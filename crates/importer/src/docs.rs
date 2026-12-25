@@ -135,6 +135,7 @@ fn push_counts(out: &mut String, summary: &ValidationSummary) {
     out.push('\n');
 }
 
+#[allow(clippy::uninlined_format_args)]
 fn push_tradability_policy(out: &mut String, catalog: &Catalog) {
     let key_base_items = catalog
         .base_items

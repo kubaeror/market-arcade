@@ -653,7 +653,7 @@ impl CatalogIndex {
                 "",
                 None,
                 &meta.category,
-                self.meta_is_souvenir_only(meta),
+                Self::meta_is_souvenir_only(meta),
             ),
         }
     }
@@ -684,7 +684,7 @@ impl CatalogIndex {
                 "",
                 None,
                 &meta.category,
-                self.meta_is_souvenir_only(meta),
+                Self::meta_is_souvenir_only(meta),
             ),
         }
     }
@@ -694,7 +694,7 @@ impl CatalogIndex {
     #[must_use]
     pub fn sku_is_souvenir_only(&self, sku: &str) -> bool {
         self.skus.get(sku).is_some_and(|meta| {
-            self.meta_is_souvenir_only(meta)
+            Self::meta_is_souvenir_only(meta)
                 || self
                     .bases
                     .get(&meta.base_id)
@@ -702,7 +702,7 @@ impl CatalogIndex {
         })
     }
 
-    fn meta_is_souvenir_only(&self, meta: &SkuMeta) -> bool {
+    fn meta_is_souvenir_only(meta: &SkuMeta) -> bool {
         meta.souvenir_only || meta.tags.iter().any(|tag| tag == "souvenir_only")
     }
 

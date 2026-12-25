@@ -338,8 +338,7 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
         .flat_map(|counterparty| {
             counterparty["items"]
                 .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or(&[])
+                .map_or(&[][..], Vec::as_slice)
         })
         .find(|item| item["instance_id"] == quiet_id.as_str())
         .expect("quiet floatless counterparty item");
