@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::WorldError;
 use crate::games::value::{
-    intrinsic_instance_value_cents, unique_authored_bounds, world_usable_reference_price_cents,
+    intrinsic_instance_value_cents_for_meta, unique_authored_bounds,
+    world_usable_reference_price_cents,
 };
 use crate::mib::MibSignal;
 use crate::vault::floats::{draw_unique_float_attributes, resolve_float_bounds};
@@ -245,9 +246,10 @@ pub fn mint_exact_sku_prize_prepared(
     let float_micro = attrs.float_micro.clamp(lo, hi);
     let pattern_seed = attrs.pattern_seed;
     let (pattern_tier, pattern_label) = pattern_for_catalog(&world.catalog, sku, pattern_seed);
-    let value = intrinsic_instance_value_cents(
+    let value = intrinsic_instance_value_cents_for_meta(
         &world.rules.crafting,
         reference,
+        &meta,
         float_micro,
         pattern_tier.as_deref(),
     );

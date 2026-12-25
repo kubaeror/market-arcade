@@ -16,17 +16,18 @@ pub struct ShopGiveStackLine {
 }
 
 /// One Vault retail receive line: exactly one of `instance_id` (unique
-/// instance offer) or `sku` (stackable SKU) plus optional quantity/defaults.
+/// instance offer) or `sku` (stackable or floatless unique SKU) plus optional
+/// quantity/defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ShopReceiveLine {
     /// Unique house retail instance id for a non-stackable SKU.
     #[serde(default)]
     pub instance_id: Option<String>,
-    /// Stackable SKU id for a stackable SKU.
+    /// Stackable or floatless unique SKU id for SKU + qty lines.
     #[serde(default)]
     pub sku: Option<String>,
-    /// Units requested (defaults to 1; unique lines require 1).
+    /// Units requested (defaults to 1; authored-float instance lines require 1).
     #[serde(default)]
     pub qty: Option<u64>,
     /// Unit sale price the client last saw, for conflict detection.
@@ -95,7 +96,7 @@ pub struct ShopGiveLineView {
 pub struct ShopReceiveLineView {
     /// Zero-based position in `receive_items`.
     pub index: usize,
-    /// `instance` or `stack`.
+    /// `instance`, `stack`, or `bulk` (floatless unique SKU + qty).
     pub kind: String,
     /// Unique instance id when applicable.
     #[serde(default)]
@@ -228,9 +229,10 @@ pub struct ShopTradePreview {
 pub struct ShopReceivedLineResult {
     /// Zero-based position in `receive_items`.
     pub index: usize,
-    /// `instance` or `stack`.
+    /// `instance`, `stack`, or `bulk` (floatless unique SKU + qty).
     pub kind: String,
-    /// Received unique instance id when applicable.
+    /// Received unique instance id when applicable (None for bulk lines; new
+    /// ids are returned in [`ShopTradeResult::purchased_instances`]).
     #[serde(default)]
     pub instance_id: Option<String>,
     /// Minted profile stack id when applicable.
@@ -315,7 +317,8 @@ pub struct ShopTradeResult {
     pub lock_until_ms: i64,
     /// Global Tape entry ids recorded (give and receive prints).
     pub tape_entry_ids: Vec<u64>,
-    /// Received unique instance ids (existing house id or newly minted id).
+    /// Received unique instance ids (existing house id, newly minted id, or
+    /// every new id for `bulk` floatless lines).
     pub purchased_instances: Vec<String>,
     /// Received stack lines.
     pub purchased_stacks: Vec<ShopTradeStackResult>,
@@ -459,6 +462,7 @@ pub struct ShopCatalogFacets {
 /// One tradable Vault retail shop card returned by
 /// `GET /api/exchange/shop/items`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct ShopCatalogItem {
     /// SKU id.
     pub sku: String,
@@ -500,6 +504,14 @@ pub struct ShopCatalogItem {
     pub edition_name: Option<String>,
     /// Whether the SKU is stackable.
     pub stackable: bool,
+    /// Whether the SKU is a floatless unique variant (non-stackable with no
+    /// authored float bounds, e.g. vanilla knives).
+    #[serde(default)]
+    pub floatless: bool,
+    /// Whether the SKU supports SKU + quantity purchase/receive lines
+    /// (`stackable` or floatless unique).
+    #[serde(default)]
+    pub bulk_purchasable: bool,
     /// SKU kind (`unique_skin_variant` or `stackable`).
     pub kind: String,
     /// Simulated Steam reference price in cents.

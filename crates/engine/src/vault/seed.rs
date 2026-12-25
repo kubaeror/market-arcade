@@ -9,6 +9,7 @@ use crate::util::fnv1a;
 use crate::vault::floats::draw_unique_float_attributes;
 use crate::vault::pricing::pattern_for;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
+use crate::vault::unique::sku_is_floatless_unique;
 
 fn range_pick(low: u64, high: u64, rng: &mut StreamRng) -> u64 {
     let lo = low.min(high);
@@ -112,16 +113,22 @@ pub fn seed_initial_vault(
             stock = qty;
         } else {
             let count = range_pick(unique_range.0, unique_range.1, &mut rng).max(1);
+            let floatless = sku_is_floatless_unique(&meta);
             let mut seen_attrs = std::collections::BTreeSet::new();
             for _ in 0..count {
-                let (float_micro, pattern_seed) = draw_unique_float_attributes(
-                    &mut rng,
-                    meta.min_float_micro,
-                    meta.max_float_micro,
-                    meta.wear.as_deref(),
-                    |float, seed| seen_attrs.contains(&(float, seed)),
-                );
-                seen_attrs.insert((float_micro, pattern_seed));
+                let (float_micro, pattern_seed) = if floatless {
+                    (0, 0)
+                } else {
+                    let attrs = draw_unique_float_attributes(
+                        &mut rng,
+                        meta.min_float_micro,
+                        meta.max_float_micro,
+                        meta.wear.as_deref(),
+                        |float, seed| seen_attrs.contains(&(float, seed)),
+                    );
+                    seen_attrs.insert(attrs);
+                    attrs
+                };
                 let cost = meta.seed_price_cents.max(1);
                 let id = world.mint_instance(
                     HOUSE_RETAIL_ACTOR,
@@ -134,11 +141,20 @@ pub fn seed_initial_vault(
                     None,
                     None,
                 )?;
-                let (tier, label) = pattern_for(world, sku, pattern_seed);
+                let pattern = if floatless {
+                    None
+                } else {
+                    Some(pattern_for(world, sku, pattern_seed))
+                };
                 if let Some(instance) = world.inventory.instances.get_mut(&id) {
                     instance.pattern_seed = Some(pattern_seed);
-                    instance.pattern_tier = tier;
-                    instance.pattern_label = label;
+                    if let Some((tier, label)) = pattern {
+                        instance.pattern_tier = tier;
+                        instance.pattern_label = label;
+                    } else {
+                        instance.pattern_tier = None;
+                        instance.pattern_label = None;
+                    }
                 }
                 stock = stock.saturating_add(1);
             }

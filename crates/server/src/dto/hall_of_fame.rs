@@ -135,8 +135,10 @@ pub struct HallCraftEntry {
     pub wear_name: Option<String>,
     /// Edition code.
     pub edition: Option<String>,
-    /// Actual float in micro-units.
-    pub float_micro: i64,
+    /// Whether the SKU is a floatless unique variant.
+    pub floatless: bool,
+    /// Actual float in micro-units (`None` for floatless instances).
+    pub float_micro: Option<i64>,
     /// Pattern label when present.
     pub pattern_label: Option<String>,
     /// Pattern tier key when present.

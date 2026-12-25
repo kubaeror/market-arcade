@@ -2446,6 +2446,9 @@ within the SKU variant `[min_float_micro, max_float_micro]` range
 `preview_float_badges[]` carries the deterministic achievement badge ids
 (`min_float`, `top_0_01_pct`, `top_0_1_pct`, `top_1_pct`, `top_5_pct`,
 `top_10_pct`); all three are `null`/`[]` when no instance float is attached.
+`floatless` is `true` for floatless unique SKUs (non-stackable with no authored
+float bounds); their `preview_float_micro`/percentile/tier/badges are suppressed
+(`null`/`[]`) so clients never render a fake `0.0000` float.
 `delivery_lock_ms` is the effective purchase lock applied to fills
 (`purchase_lock_ms × trade-lock multiplier`; Market fills receive
 `lock_scope: non_market`, blocking Platform 2 while relisting on Market stays
@@ -3277,7 +3280,9 @@ HallStats, "viewer": HallViewer | null, "revision", "world_time_ms" }`.
   `[min_float_micro, max_float_micro]` range (`float_percentile_bps` = half-up
   `(float - min) / (max - min) × 10_000`, clamped `0..=10_000`; lower is
   better), then rarity tier descending, display value descending and instance
-  id ascending. Each entry exposes instance/SKU/base names, image, category,
+  id ascending. Floatless unique instances are excluded from float ranking,
+  `best_float_*` stats and float display values (no float/pattern premiums).
+  Each entry exposes instance/SKU/base names, image, category,
   rarity metadata, collection, wear/edition, `float_micro`, range bounds,
   `float_percentile_bps`, `float_tier` (best tier key: `min_float` at exact
   variant minimum / percentile `0`, else `top_0_01_pct` ≤ 1 bp,
@@ -3297,7 +3302,9 @@ HallStats, "viewer": HallViewer | null, "revision", "world_time_ms" }`.
   `sticker_count`, `sticker_slots_total`, `sticker_total_value_cents`,
   `sticker_uplift_cents`, `sticker_premium_bps` (uplift over SKU FVM),
   `four_sticker_combo` (≥ 4 applied stickers) and `full_set_bonus` (all
-  configured slots filled with the same sticker SKU).
+  configured slots filled with the same sticker SKU). Floatless entries carry
+  `floatless: true` and `float_micro: null`, and their display value includes
+  sticker uplift without any float/pattern premium.
 - **`top_collectors`** — non-retired profiles with at least one owned SKU,
   ranked by `collector_score = distinct_skus + owned_instances + 10 ×
   completed_collections` descending, then owned instances, distinct SKUs,
@@ -3589,13 +3596,16 @@ over-Steam/zero-discount rows); no other sort filters rows.
 The default `sort=name` path (without price/discount/promo filters) filters
 and sorts static SKU fields first and only quotes the requested page; dynamic
 sort/filter modes use compact per-SKU pricing keys and still build full
-summaries only for the page. Card enrichment: `preview_float_micro`,
-`preview_wear`, `preview_edition` and `preview_stickers[]` come from a
-deterministic available house retail instance (lowest instance id not
-locked/escrowed) with SKU wear/edition fallback; `preview_float_percentile_bps`,
-`preview_float_tier` and `preview_float_badges[]` project the shared engine
-float rarity metadata for that preview float against the SKU variant range
-(`null`/`[]` without a preview float); `delivery_lock_ms` is the
+summaries only for the page. Summary cards include `floatless` (floatless unique
+SKU) and `bulk_purchasable` (`stackable || floatless`). Card enrichment:
+`preview_float_micro`, `preview_wear`, `preview_edition` and `preview_stickers[]`
+come from a deterministic available house retail instance (lowest instance id
+not locked/escrowed) with SKU wear/edition fallback;
+`preview_float_percentile_bps`, `preview_float_tier` and
+`preview_float_badges[]` project the shared engine float rarity metadata for
+that preview float against the SKU variant range (`null`/`[]` without a preview
+float or for floatless unique SKUs, whose `preview_float_micro` is also
+`null`); `delivery_lock_ms` is the
 checkout purchase lock; `promo_purchase` is `true` when the current price comes
 from an active promo (so a purchase carries the R14 capped-buyback marker);
 `tradable` is `false` for keys and `true` for ordinary items (keys have
@@ -3624,10 +3634,12 @@ Public SKU detail with summary fields flattened at top level, `description`,
 sibling `variants` (hidden five collectible kinds excluded; keys have
 `buyback_cents: null`; `sku`, `name`, `wear`, `edition`, `image`, `sale_cents`,
 `buyback_cents`, `stock_units`, `intake_state`), available house Retail Book
-`instances` (`id`, `float_micro`, `min_float_micro`, `max_float_micro`,
-`float_percentile_bps`, `float_tier`, `float_badges`, `wear`, `edition`,
-`pattern_seed`, `pattern_label`, `pattern_tier`, `stickers`, `provenance`,
-`sale_cents`, `buyback_cents`, `promo_id`), full `quote` (`VaultSkuQuote` fields: caps,
+`instances` (`id`, `float_micro`, `floatless`, `min_float_micro`,
+`max_float_micro`, `float_percentile_bps`, `float_tier`, `float_badges`, `wear`,
+`edition`, `pattern_seed`, `pattern_label`, `pattern_tier`, `stickers`,
+`provenance`, `sale_cents`, `buyback_cents`, `promo_id`; floatless instances
+carry `floatless: true` and `float_micro: null` with suppressed
+percentile/tier/badges), full `quote` (`VaultSkuQuote` fields: caps,
 target, stock health, days of supply, demand, intake/category states, promo,
 `promo_available_units`, `tier_multiplier_bps`, `reserve_multiplier_bps`, margins, `sale_cents`,
 `buyback_cents`, `normal_buyback_cents`, `buyback_suspended`), `quota` (viewer
@@ -3656,7 +3668,7 @@ Requires active session cookie. Previews a cart without mutation. Request body:
 ```
 
 Each line has exactly one of `instance_id` (unique skin, qty 1) or `sku`
-(stackable, qty defaults to 1). `expected_unit_price_cents` and
+(stackable or floatless unique SKU, qty defaults to 1). `expected_unit_price_cents` and
 `expected_total_cents` are optional client snapshots used selectively for
 change detection. Response fields (top level plus `revision`, `world_time_ms`):
 `lines` (`index`, `kind`, `instance_id`, `sku`, `qty`, `unit_price_cents`,
@@ -3669,8 +3681,15 @@ change detection. Response fields (top level plus `revision`, `world_time_ms`):
 `sufficient`, `shortfall_cents`, `item_count`, `requires_confirmation`.
 `available` is the per-line purchasable quantity at stored world time: for
 stack lines it is `min(purchasable retail stock, promo.remaining_qty)` (never
-stock from locked/escrowed/collateral concrete house stacks), and for unique
-instance lines it is `0`/`1` for that exact house offer. `promo_available_units`
+stock from locked/escrowed/collateral concrete house stacks), for floatless
+unique `sku + qty` lines (`kind: "bulk"`) it is the SKU quote unit price with no
+float/pattern premiums and `available = min(purchasable offer instances,
+promo.remaining_qty)`, and for authored-float unique instance lines it is
+`0`/`1` for that exact house offer. Bulk execution deterministically selects
+the first `qty` available offers (`vault_available_offer_instances_at` order),
+applies per-unit locks/basis, consumes promo qty, records one tape print per
+line with `qty`, and returns all new ids in `purchased_instances` (no
+`purchased_stacks` entry); `item_count`/total include bulk quantities. `promo_available_units`
 reports the SKU-level effective promo quantity (`null` when no active promo
 applies; `0` means sold out at the promo price; otherwise `min(purchasable
 retail stock, promo.remaining_qty)` for both stack and unique instance lines,
@@ -4009,6 +4028,7 @@ excluded when set).
     "collection": null,
     "collection_name": null,
     "qty": 3,
+    "floatless": false,
     "float_micro": null,
     "min_float_micro": null,
     "max_float_micro": null,
@@ -4076,7 +4096,9 @@ Stack entries calculate average unit cost, total/unit FVM value and P&L;
 unique instance entries include float/wear/pattern/stickers/provenance and
 certificate fields, plus variant range bounds and deterministic
 `float_percentile_bps`/`float_tier`/`float_badges` metadata computed by the
-shared engine float helper (stack entries carry `null`/`[]`). `stickers` keeps the raw `AppliedSticker[]` contract
+shared engine float helper (stack entries carry `null`/`[]`; floatless unique
+instances carry `floatless: true`, `float_micro: null` and suppressed
+percentile/tier/badges). `stickers` keeps the raw `AppliedSticker[]` contract
 (`slot`, `sticker_sku`, `applied_at_ms`, `cost_basis_cents`) and
 `sticker_previews` adds display previews
 `[{ "slot": 0, "sticker_sku": "sticker-34_stack", "name": "Sticker | Banana", "image": "sticker-34.webp" }]`
@@ -5534,7 +5556,8 @@ or ETag/cache write).
   `ShopCatalogItem`: `sku`, `base_id`, `name`, `base_name`, `image`,
   `category`, `category_name`, `rarity`, `rarity_name`, `rarity_color`,
   `collection?`, `collection_name?`, `wear?`, `wear_name?`, `edition?`,
-  `edition_name?`, `stackable`, `kind`, `reference_price_cents`, `fvm_cents`,
+  `edition_name?`, `stackable`, `floatless`, `bulk_purchasable`, `kind`,
+  `reference_price_cents`, `fvm_cents`,
   `normal_sale_cents`, `sale_cents`, `discount_vs_reference_bps`,
   `promo_savings_cents` (per unit), `promo?` (`PromoView`), `promo_id?`,
   `promo_discount_bps?`, `promo_end_at_ms?`, `promo_ends_in_ms?`,
@@ -5553,8 +5576,14 @@ or ETag/cache write).
   expected_topup_cents? }`.
   Give stacks combine all lines for a SKU (duplicate SKU lines rejected);
   unique instance lines use `give_instances` (qty must be 1). Receive lines
-  need exactly one of `instance_id` (unique house offer; qty 1/default) or
-  `sku` (stackable; qty default 1, positive). Give items must be owned,
+  need exactly one of `instance_id` (authored-float unique house offer; qty
+  1/default) or `sku` (stackable or floatless unique SKU; qty default 1,
+  positive). Floatless unique SKU receive lines preview with `kind: "bulk"` and
+  `instance_id: null`, use the SKU quote (promo included, no premiums), and
+  execute deterministically selecting offers with promo consumption, one tape
+  print with `qty`, `kind: "bulk"`/`instance_id: null`/`stack_id: null` in
+  `receive_lines`, and all new instance ids in `ShopTradeResult.purchased_instances`
+  (no `purchased_stacks` entry). Give items must be owned,
   unlocked, non-collateral, non-escrowed and tradable; receive items must be
   currently available house retail offers/stock and tradable. Stack preview
   availability reflects enforceable house stock: concrete house stacks that

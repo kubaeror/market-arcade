@@ -60,6 +60,12 @@ pub struct VaultItemSummary {
     pub kind: String,
     /// Whether quantity-based.
     pub stackable: bool,
+    /// Whether the SKU is a floatless unique variant (no float/pattern
+    /// attributes; no fake `0.0000` float should be rendered).
+    pub floatless: bool,
+    /// Whether SKU + quantity purchase lines are accepted (stackables and
+    /// floatless uniques).
+    pub bulk_purchasable: bool,
     /// Image filename.
     pub image: String,
     /// Liquidity tier.
@@ -159,8 +165,11 @@ pub struct VaultItemsResponse {
 pub struct VaultInstanceSummary {
     /// Instance id.
     pub id: String,
-    /// Float in micro-units.
-    pub float_micro: i64,
+    /// Float in micro-units (`None` for floatless instances; never render a
+    /// fake `0.0000`).
+    pub float_micro: Option<i64>,
+    /// Whether the SKU is a floatless unique variant.
+    pub floatless: bool,
     /// Variant minimum float in micro-units.
     pub min_float_micro: Option<i64>,
     /// Variant maximum float in micro-units.

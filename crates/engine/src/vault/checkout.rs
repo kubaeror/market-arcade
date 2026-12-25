@@ -8,16 +8,17 @@ use serde::{Deserialize, Serialize};
 mod execute;
 mod preview;
 
-/// One requested cart line: a unique instance id or a stackable SKU + qty.
+/// One requested cart line: a unique instance id or a stackable/floatless
+/// unique SKU + qty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckoutLineRequest {
     /// Unique instance id for unique skin purchases.
     #[serde(default)]
     pub instance_id: Option<String>,
-    /// Stackable SKU id for stack purchases.
+    /// Stackable or floatless unique SKU id for quantity purchases.
     #[serde(default)]
     pub sku: Option<String>,
-    /// Stackable quantity (defaults to 1 when omitted).
+    /// Quantity for stackable/floatless bulk purchases (defaults to 1).
     #[serde(default)]
     pub qty: Option<u64>,
     /// Unit price the client last saw, if any (used for conflict detection).
@@ -44,7 +45,7 @@ pub struct CheckoutRequest {
 pub struct CheckoutLineView {
     /// Zero-based request line index.
     pub index: usize,
-    /// `instance` or `stack`.
+    /// `instance`, `stack`, or `bulk` (floatless unique SKU + qty).
     pub kind: String,
     /// Unique instance id when applicable.
     pub instance_id: Option<String>,

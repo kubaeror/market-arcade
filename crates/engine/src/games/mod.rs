@@ -57,7 +57,8 @@ pub use upgrader::{
 };
 pub use value::{
     expected_float_premium_bps_exact, expected_intrinsic_sku_value_cents,
-    expected_pattern_premium_bps_exact, intrinsic_instance_value_cents, is_games_eligible_sku,
+    expected_pattern_premium_bps_exact, intrinsic_instance_value_cents,
+    intrinsic_instance_value_cents_for_meta, is_games_eligible_sku,
     usable_pricebook_reference_cents, world_expected_sku_value_cents,
     world_intrinsic_instance_value_cents, world_usable_reference_price_cents,
 };

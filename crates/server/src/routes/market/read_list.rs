@@ -11,6 +11,7 @@ use domain::catalog::Sku;
 use engine::items::stickers::sticker_previews_for_instance;
 use engine::market::{Order, OrderSide};
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
+use engine::vault::sku_is_floatless_unique;
 use engine::world::World;
 
 use crate::catalog_index::CatalogIndex;
@@ -86,12 +87,16 @@ pub(crate) fn summary_for(
     let preview_instance = cheapest_ask
         .and_then(|order| order.escrow.instance_ids.first())
         .and_then(|instance_id| world.inventory.instances.get(instance_id));
-    let preview_float_micro = preview_instance.map(|instance| instance.float_micro);
-    let preview_float = FloatViewFields::optional(
-        preview_float_micro,
+    let meta = world.catalog.sku(&sku.id);
+    let floatless = meta.is_some_and(sku_is_floatless_unique);
+    let raw_preview_float = preview_instance.map(|instance| instance.float_micro);
+    let preview_float = FloatViewFields::for_sku(
+        raw_preview_float,
+        meta,
         sku.min_float_micro,
         sku.max_float_micro,
     );
+    let preview_float_micro = preview_float.display_float_micro(raw_preview_float);
     let preview_wear = preview_instance
         .and_then(|instance| instance.wear.clone())
         .or_else(|| sku.wear.clone());
@@ -118,6 +123,7 @@ pub(crate) fn summary_for(
         edition: sku.edition.clone(),
         kind: sku.kind.clone(),
         stackable: sku.stackable,
+        floatless,
         image: sku.image.clone(),
         liquidity_tier: quote.liquidity_tier.clone(),
         tags: sku.tags.clone(),

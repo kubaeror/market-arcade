@@ -5,6 +5,7 @@ use super::{CheckoutLineView, CheckoutPreview, CheckoutRequest};
 use crate::error::WorldError;
 use crate::vault::pricing::{instance_quote, sku_quote};
 use crate::vault::state::{CheckoutChange, HOUSE_RETAIL_ACTOR};
+use crate::vault::unique::{sku_bulk_purchasable, sku_is_floatless_unique};
 use domain::enums::TradePlatform;
 
 #[allow(clippy::too_many_lines)]
@@ -72,6 +73,7 @@ fn price_lines(
                     instance.sku
                 )));
             }
+            *stack_demands.entry(instance.sku.clone()).or_insert(0) += 1;
             let quote = instance_quote(world, &instance, Some(profile_id))?;
             let owned_by_house = instance.owner_id == HOUSE_RETAIL_ACTOR
                 && !instance.is_escrowed()
@@ -113,7 +115,7 @@ fn price_lines(
                 .catalog
                 .sku(&sku)
                 .ok_or_else(|| WorldError::InvalidSku(sku.clone()))?;
-            if !meta.stackable {
+            if !sku_bulk_purchasable(meta) {
                 return Err(WorldError::InvalidQty(format!(
                     "`{sku}` is a unique variant; use instance_id"
                 )));
@@ -124,6 +126,11 @@ fn price_lines(
                     "cart line quantity must be positive".to_string(),
                 ));
             }
+            let kind = if sku_is_floatless_unique(meta) {
+                "bulk"
+            } else {
+                "stack"
+            };
             *stack_demands.entry(sku.clone()).or_insert(0) += qty;
             let quote = sku_quote(world, &sku, Some(profile_id))?;
             let stock = world.vault_purchasable_stock_units_at(&sku, world.world_time_ms);
@@ -147,7 +154,7 @@ fn price_lines(
                 .saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX));
             lines.push(CheckoutLineView {
                 index,
-                kind: "stack".to_string(),
+                kind: kind.to_string(),
                 instance_id: None,
                 sku: sku.clone(),
                 qty,
@@ -164,7 +171,7 @@ fn price_lines(
         }
     }
     for line in &mut lines {
-        if line.kind == "stack"
+        if matches!(line.kind.as_str(), "stack" | "bulk")
             && line.valid
             && let Some(total_demand) = stack_demands.get(&line.sku)
             && *total_demand > line.available

@@ -22,7 +22,7 @@ use engine::items::stickers::{
     StickerPreview, sticker_previews_for_instance, sticker_uplift_cents,
 };
 use engine::vault::HOUSE_TRADE_DESK_ACTOR;
-use engine::vault::unique::{apply_premium, float_premium_bps, pattern_premium_bps};
+use engine::vault::unique::{apply_premium, core_attribute_premium_bps, sku_is_floatless_unique};
 use engine::venues::contact_actor;
 use engine::world::World;
 
@@ -282,6 +282,7 @@ struct FloatSnapshot {
 struct CraftSnapshot {
     instance_id: String,
     sku: String,
+    floatless: bool,
     float_micro: i64,
     wear: Option<String>,
     edition: Option<String>,
@@ -338,14 +339,7 @@ fn display_value_cents(
     base_reference_cents: i64,
     sticker_uplift_cents: i64,
 ) -> i64 {
-    let crafting = &world.rules.crafting;
-    let attr_cap = i64::try_from(crafting.unique_pricing.total_premium_cap_bps).unwrap_or(8_000);
-    let core_bps = float_premium_bps(instance.float_micro, crafting)
-        .saturating_add(pattern_premium_bps(
-            instance.pattern_tier.as_deref(),
-            crafting,
-        ))
-        .clamp(0, attr_cap);
+    let core_bps = core_attribute_premium_bps(world, instance);
     let sticker_bps =
         engine::valuation::mul_div_sat(sticker_uplift_cents.max(0), 10_000, base_reference_cents);
     apply_premium(base_reference_cents, core_bps.saturating_add(sticker_bps))
@@ -455,7 +449,8 @@ fn craft_entry(
         wear: snapshot.wear.or_else(|| meta.wear.clone()),
         wear_name: meta.wear_name.clone(),
         edition: snapshot.edition.or_else(|| meta.edition.clone()),
-        float_micro: snapshot.float_micro,
+        floatless: snapshot.floatless,
+        float_micro: (!snapshot.floatless).then_some(snapshot.float_micro),
         pattern_label: snapshot.pattern_label,
         pattern_tier: snapshot.pattern_tier,
         sticker_count: snapshot.sticker_count,
@@ -522,7 +517,11 @@ fn collect_snapshot(
         };
         let value_cents = display_value_cents(world, instance, base_fvm, sticker_uplift);
         top_value_cents = Some(top_value_cents.map_or(value_cents, |top| top.max(value_cents)));
-        if meta.kind == "unique_skin_variant" {
+        let floatless = world
+            .catalog
+            .sku(&instance.sku)
+            .is_some_and(sku_is_floatless_unique);
+        if meta.kind == "unique_skin_variant" && !floatless {
             let min_float = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
             let max_float = meta
                 .max_float_micro
@@ -630,9 +629,14 @@ fn collect_snapshot(
             let sticker_premium_bps = mul_div_half_up(rank.uplift_cents, 10_000, base_fvm)
                 .unwrap_or(0)
                 .max(0);
+            let floatless = world
+                .catalog
+                .sku(&rank.instance.sku)
+                .is_some_and(sku_is_floatless_unique);
             CraftSnapshot {
                 instance_id: rank.instance.id.clone(),
                 sku: rank.instance.sku.clone(),
+                floatless,
                 float_micro: rank.instance.float_micro,
                 wear: rank.instance.wear.clone(),
                 edition: rank.instance.edition.clone(),

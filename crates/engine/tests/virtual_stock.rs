@@ -2796,48 +2796,160 @@ fn full_catalog_virtual_stock_manual_verification() {
 fn virtual_offer_pool_attributes_are_unique_bounded_and_deterministic() {
     let fixture = synthetic_virtual_fixture(735);
     let world = &fixture.world;
-    for sku in [&fixture.unique_sku, &fixture.vanilla_sku] {
-        let meta = world.catalog.sku(sku).expect("virtual sku meta");
-        let (lo, hi) = engine::vault::resolve_float_bounds(
-            meta.min_float_micro,
-            meta.max_float_micro,
-            meta.wear.as_deref(),
-        );
-        let offers = engine::vault::virtual_offer_pool(world, sku);
-        assert!(!offers.is_empty(), "virtual pool for {sku}");
-        let mut seen_keys = BTreeSet::new();
-        for offer in &offers {
-            assert!(
-                offer.float_micro >= lo && offer.float_micro <= hi,
-                "{} float {} outside {lo}..={hi}",
-                offer.id,
-                offer.float_micro
-            );
-            let pattern_seed = offer.pattern_seed.expect("virtual pattern seed");
-            assert!(
-                seen_keys.insert((offer.float_micro, pattern_seed)),
-                "duplicate virtual offer attribute key for {}: float {} seed {}",
-                offer.id,
-                offer.float_micro,
-                pattern_seed
-            );
-        }
-        assert_eq!(
-            offers,
-            engine::vault::virtual_offer_pool(world, sku),
-            "virtual pool is deterministic"
-        );
-        let available = world.vault_available_offer_instances(sku);
-        assert_eq!(
-            available,
-            world.vault_available_offer_instances(sku),
-            "available virtual offers are stable"
-        );
+    let sku = &fixture.unique_sku;
+    let meta = world.catalog.sku(sku).expect("virtual sku meta");
+    let (lo, hi) = engine::vault::resolve_float_bounds(
+        meta.min_float_micro,
+        meta.max_float_micro,
+        meta.wear.as_deref(),
+    );
+    let offers = engine::vault::virtual_offer_pool(world, sku);
+    assert!(!offers.is_empty(), "virtual pool for {sku}");
+    let mut seen_keys = BTreeSet::new();
+    for offer in &offers {
         assert!(
-            available
-                .iter()
-                .all(|offer| { offer.float_micro >= lo && offer.float_micro <= hi }),
-            "available virtual offers stay bounded"
+            offer.float_micro >= lo && offer.float_micro <= hi,
+            "{} float {} outside {lo}..={hi}",
+            offer.id,
+            offer.float_micro
+        );
+        let pattern_seed = offer.pattern_seed.expect("virtual pattern seed");
+        assert!(
+            seen_keys.insert((offer.float_micro, pattern_seed)),
+            "duplicate virtual offer attribute key for {}: float {} seed {}",
+            offer.id,
+            offer.float_micro,
+            pattern_seed
         );
     }
+    assert_eq!(
+        offers,
+        engine::vault::virtual_offer_pool(world, sku),
+        "virtual pool is deterministic"
+    );
+    let available = world.vault_available_offer_instances(sku);
+    assert_eq!(
+        available,
+        world.vault_available_offer_instances(sku),
+        "available virtual offers are stable"
+    );
+    assert!(
+        available
+            .iter()
+            .all(|offer| { offer.float_micro >= lo && offer.float_micro <= hi }),
+        "available virtual offers stay bounded"
+    );
+
+    // Floatless uniques bypass the dedupe loop and build identical offers.
+    let vanilla_offers = engine::vault::virtual_offer_pool(world, &fixture.vanilla_sku);
+    assert!(!vanilla_offers.is_empty());
+    assert!(vanilla_offers.iter().all(|offer| {
+        offer.float_micro == 0
+            && offer.pattern_seed == Some(0)
+            && offer.pattern_tier.is_none()
+            && offer.pattern_label.is_none()
+    }));
+    assert_eq!(
+        vanilla_offers,
+        engine::vault::virtual_offer_pool(world, &fixture.vanilla_sku),
+        "floatless virtual pool is deterministic"
+    );
+    let vanilla_slots: BTreeSet<u8> = vanilla_offers
+        .iter()
+        .map(|offer| parse_virtual_instance_id(&offer.id).expect("slot").1)
+        .collect();
+    assert_eq!(vanilla_slots.len(), vanilla_offers.len());
+}
+
+#[test]
+fn virtual_floatless_bulk_checkout_mints_distinct_concrete_instances() {
+    let mut fixture = synthetic_virtual_fixture(737);
+    fixture
+        .world
+        .rules
+        .vault
+        .intake
+        .initial
+        .unique_skin_stock_range = vec![4, 4];
+    let profile = funded_profile(&mut fixture.world, "Virtual Floatless Buyer");
+    let world = &mut fixture.world;
+    let sku = fixture.vanilla_sku.clone();
+    let offers = engine::vault::virtual_offer_pool(world, &sku);
+    assert_eq!(offers.len(), 4);
+    assert!(offers.iter().all(|offer| {
+        offer.float_micro == 0
+            && offer.pattern_seed == Some(0)
+            && offer.pattern_tier.is_none()
+            && offer.pattern_label.is_none()
+    }));
+    let quote = sku_quote(world, &sku, Some(&profile)).expect("sku quote");
+    for offer in &offers {
+        let instance_q = instance_quote(world, offer, Some(&profile)).expect("instance quote");
+        assert_eq!(instance_q.sale_cents, quote.sale_cents);
+        assert_eq!(instance_q.premiums.float_bps, 0);
+        assert_eq!(instance_q.premiums.pattern_bps, 0);
+        assert_eq!(instance_q.premiums.total_bps, 0);
+    }
+    let stock_before = world.vault_stock_units(&sku);
+    assert_eq!(stock_before, 4);
+    let request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(sku.clone()),
+            qty: Some(2),
+            expected_unit_price_cents: Some(quote.sale_cents),
+        }],
+        expected_total_cents: None,
+        accept_changed: false,
+    };
+    let too_many = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(sku.clone()),
+            qty: Some(5),
+            expected_unit_price_cents: None,
+        }],
+        expected_total_cents: None,
+        accept_changed: false,
+    };
+    let oos = world
+        .preview_checkout(&profile, &too_many)
+        .expect("preview");
+    assert!(!oos.all_available);
+    assert_eq!(oos.lines[0].reason.as_deref(), Some("out_of_stock"));
+    assert_eq!(oos.lines[0].available, 4);
+    let preview = world.preview_checkout(&profile, &request).expect("preview");
+    assert!(preview.all_available);
+    assert_eq!(preview.lines[0].kind, "bulk");
+    assert_eq!(preview.lines[0].unit_price_cents, quote.sale_cents);
+    assert_eq!(preview.lines[0].available, 4);
+    assert_eq!(preview.item_count, 2);
+    let result = world
+        .execute_checkout(&profile, &request, world.world_time_ms)
+        .expect("bulk checkout");
+    assert_eq!(result.purchased_instances.len(), 2);
+    assert!(result.purchased_stacks.is_empty());
+    let unique_ids: BTreeSet<&String> = result.purchased_instances.iter().collect();
+    assert_eq!(unique_ids.len(), 2);
+    for id in &result.purchased_instances {
+        assert!(!id.starts_with("vinst_"));
+        let instance = world.instance(id).expect("minted instance");
+        assert_eq!(instance.owner_id, profile);
+        assert_eq!(instance.sku, sku);
+        assert_eq!(instance.float_micro, 0);
+        assert_eq!(instance.pattern_seed, Some(0));
+        assert!(instance.pattern_tier.is_none());
+        assert!(instance.pattern_label.is_none());
+        assert_eq!(instance.cost_basis_cents, quote.sale_cents);
+        assert_eq!(instance.lock_kind, Some(LockKind::Purchase));
+        assert!(!instance.promo_purchase);
+    }
+    assert_eq!(world.vault_stock_units(&sku), stock_before - 2);
+    let sold = world.vault_virtual_sold_slots(&sku);
+    assert_eq!(sold, BTreeSet::from([0, 1]));
+    let remaining = world.vault_available_offer_instances(&sku);
+    assert_eq!(remaining.len(), 2);
+    assert!(remaining.iter().all(|offer| {
+        parse_virtual_instance_id(&offer.id).is_some_and(|(_, slot)| !sold.contains(&slot))
+    }));
 }

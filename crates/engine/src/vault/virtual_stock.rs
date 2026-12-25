@@ -21,6 +21,7 @@ use crate::vault::floats::draw_unique_float_attributes;
 use crate::vault::pricing::pattern_for;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
 use crate::vault::supply::SupplyTier;
+use crate::vault::unique::sku_is_floatless_unique;
 use crate::world::World;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,6 +263,28 @@ pub fn virtual_offer_pool(world: &World, sku: &str) -> Vec<ItemInstance> {
     let cost = meta.seed_price_cents.max(1);
     let take = usize::try_from(count.min(255)).unwrap_or(255);
     let mut offers = Vec::with_capacity(take);
+    if sku_is_floatless_unique(meta) {
+        // Floatless uniques have no float/pattern attributes: build count
+        // identical offers directly instead of the colliding dedupe loop.
+        for index in 0..take {
+            let slot = u8::try_from(index).unwrap_or(0);
+            let mut offer = construct_offer(
+                world,
+                sku,
+                slot,
+                0,
+                0,
+                meta.wear.clone(),
+                meta.edition.clone(),
+                cost,
+            );
+            offer.pattern_seed = Some(0);
+            offer.pattern_tier = None;
+            offer.pattern_label = None;
+            offers.push(offer);
+        }
+        return offers;
+    }
     let mut seen_attrs: BTreeSet<(i64, u32)> = BTreeSet::new();
     for index in 0..take {
         let (float_micro, pattern_seed) = draw_unique_float_attributes(
