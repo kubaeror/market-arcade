@@ -514,5 +514,7 @@ pub fn render_games_doc(artifact: &GamesArtifact, summary: &GamesValidationSumma
          realization so players can compare odds against realistic proceeds.\n"
     );
 
+    out.truncate(out.trim_end().len());
+    out.push('\n');
     out
 }

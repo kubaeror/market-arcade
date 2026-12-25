@@ -394,4 +394,3 @@ reference values; neither is a promise of cash. Actual realization differs:
 
 The EV calculator and UI disclose both the FVM-estimated EV and the rough buyback / fee
 realization so players can compare odds against realistic proceeds.
-

@@ -4632,10 +4632,11 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   `games_upgrader_execute`. Validation errors return `400` structured codes
   (`upgrade_target_invalid`, `upgrade_target_too_cheap`,
   `upgrade_chance_too_low`, `upgrade_too_many_items`,
-  `upgrade_item_unavailable`, `item_not_tradable`, `invalid_upgrade_plan`,
+  `upgrade_item_unavailable`, `invalid_upgrade_plan`,
   `invalid_game_request`)
-  with no mutation and are not cached; unknown fields/`stop_on_win` return
-  `422 invalid_request`; missing/invalid `X-Idempotency-Key` returns
+  with no mutation and are not cached; non-tradable stakes or targets return
+  `409 item_not_tradable` with the `sku` extra; unknown fields/`stop_on_win`
+  return `422 invalid_request`; missing/invalid `X-Idempotency-Key` returns
   `400 invalid_request`; absent artifact or unusable stake/target pricing
   returns `503 games_unavailable`. Replays with the same key/canonical body
   (including after a shared-store restart) return the identical body/revision
