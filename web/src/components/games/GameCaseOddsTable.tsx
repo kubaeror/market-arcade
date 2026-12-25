@@ -1,5 +1,5 @@
 import type { GameCaseDropView } from '../../api/games'
-import { formatPercentBps, formatUsd } from '../../lib/format'
+import { formatPercentBps, formatUsd, humanizeKey } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
@@ -60,7 +60,7 @@ export function GameCaseOddsTable({ entries, lookup }: GameCaseOddsTableProps) {
                 </td>
                 <td className="px-3 py-2">
                   <div className="flex flex-wrap items-center gap-1">
-                    <Badge tone="neutral">{entry.category.replace(/_/g, ' ')}</Badge>
+                    <Badge tone="neutral">{humanizeKey(entry.category)}</Badge>
                     {entry.is_top_tier && <Badge tone="lavender">Top tier</Badge>}
                     {entry.stackable && <Badge tone="outline">Stackable</Badge>}
                   </div>

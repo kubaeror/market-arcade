@@ -13,7 +13,7 @@ import {
 import { vaultApi } from '../../api/endpoints'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useSellGameResults } from '../../hooks/gamesQueries'
-import { centsToInput, formatUsd, parseUsdToCents } from '../../lib/format'
+import { centsToInput, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
 import {
   pendingRequestAfterError,
   resolveGameRequest,
@@ -409,7 +409,7 @@ export function GameResultActions({
           ) : singlePreview.data ? (
             <div className="space-y-2 rounded-card border border-line bg-bg/40 p-3">
               <p className="text-text3">
-                Vault buyback quote · {singlePreview.data.item_count} item(s)
+                Vault buyback quote · {pluralize(singlePreview.data.item_count, 'item')}
               </p>
               <p className="num text-base font-bold text-text" data-testid="game-single-sell-total">
                 {singleTotal != null ? formatUsd(singleTotal) : '—'}
@@ -516,8 +516,8 @@ export function GameResultActions({
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-bg/40 px-3 py-2">
                     <span className="text-text3">
-                      {batchPreviewData.selected_count} selected of {batchPreviewData.lines.length}{' '}
-                      item(s)
+                      {batchPreviewData.selected_count} selected of{' '}
+                      {pluralize(batchPreviewData.lines.length, 'item')}
                     </span>
                     <span className="num font-bold text-text" data-testid="game-batch-sell-total">
                       Total proceeds {formatUsd(batchPreviewData.total_proceeds_cents)}

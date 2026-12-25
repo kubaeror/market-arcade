@@ -1,5 +1,5 @@
 import type { GameOutcomeWire } from '../../api/games'
-import { formatFloatMicro, formatPercentBps, formatUsd } from '../../lib/format'
+import { formatFloatMicro, formatPercentBps, formatUsd, humanizeKey } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { cn } from '../../lib/cn'
 import { Badge } from '../ui/Badge'
@@ -48,7 +48,7 @@ export function GameOutcomeGrid({
           const variant = [
             outcome.kind === 'instance' ? 'Unique' : 'Stack ×1',
             outcome.float_micro != null ? `float ${formatFloatMicro(outcome.float_micro)}` : null,
-            outcome.pattern_tier ? outcome.pattern_tier.replace(/_/g, ' ') : null,
+            outcome.pattern_tier ? humanizeKey(outcome.pattern_tier) : null,
             outcome.pattern_seed != null ? `seed ${outcome.pattern_seed}` : null,
           ]
             .filter(Boolean)
