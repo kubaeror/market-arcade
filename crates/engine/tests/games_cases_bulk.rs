@@ -552,7 +552,7 @@ fn rng_statistical_frequency_and_no_pity_repeat() {
 }
 
 #[test]
-fn exact_sku_delivery_unique_uses_bounds_wear_clamp_and_stack_qty_one() {
+fn exact_sku_delivery_unique_uses_bounds_wear_clamp_and_canonical_stack_merge() {
     let (mut world, profile) = full_world_at(5 * DAY_MS);
 
     // Stack-only case: every prize is a qty-1 stack of the exact chosen SKU.

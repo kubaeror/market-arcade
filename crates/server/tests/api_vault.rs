@@ -416,13 +416,35 @@ async fn public_buyback_json_ignores_internal_stack_id_and_preserves_sku_selecti
         }
         let _ = world.refresh_vault_category_state("stickers");
         let older = world
-            .mint_stack(&alice, STICKER, 1, 50, "test", None, None)
+            .mint_stack_with_metadata(engine::inventory::StackMintSpec {
+                owner_id: alice.clone(),
+                sku: STICKER.to_string(),
+                qty: 1,
+                cost_basis_total_cents: 50,
+                source: "test".to_string(),
+                origin_source: "test_older".to_string(),
+                acquired_at_ms: Some(now - 1_000),
+                ..engine::inventory::StackMintSpec::default()
+            })
             .expect("older stack");
         let newer = world
-            .mint_stack(&alice, STICKER, 1, 70, "test", None, None)
+            .mint_stack_with_metadata(engine::inventory::StackMintSpec {
+                owner_id: alice.clone(),
+                sku: STICKER.to_string(),
+                qty: 1,
+                cost_basis_total_cents: 70,
+                source: "test".to_string(),
+                origin_source: "test_newer".to_string(),
+                acquired_at_ms: Some(now),
+                ..engine::inventory::StackMintSpec::default()
+            })
             .expect("newer stack");
         (older, newer)
     };
+    assert_ne!(
+        older_stack, newer_stack,
+        "fixture lots must stay separate for SKU selection coverage"
+    );
     let body = json!({
         "items": [{ "sku": STICKER, "qty": 1, "stack_id": newer_stack }]
     });

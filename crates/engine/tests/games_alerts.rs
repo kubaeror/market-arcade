@@ -195,17 +195,37 @@ fn watchlist_exact_sku_match_emits_one_aggregated_notification_per_mutation() {
             .take(5)
             .any(|(item_id, _)| notification.message.contains(item_id))
     );
-    // Merged canonical stack ids dedupe repeated drops; only unique fresh
-    // outcomes are listed, so no "more" suffix is needed for the cheap case.
+    // Repeated drops of the same SKU merge into one canonical stack id and
+    // quantity; the summary lists each unique canonical outcome once.
     let unique_ids: BTreeSet<&str> = outcomes
         .iter()
         .map(|(item_id, _)| item_id.as_str())
         .collect();
     assert!(!unique_ids.is_empty());
-    if unique_ids.len() <= 5 {
-        assert!(!notification.message.contains("more)"));
-    } else {
-        assert!(notification.message.contains("more)"));
+    assert!(
+        unique_ids.len() <= 5,
+        "cheap case should have at most five distinct canonical stacks"
+    );
+    assert!(!notification.message.contains("more)"));
+    for item_id in &unique_ids {
+        assert!(
+            notification.message.contains(item_id),
+            "watchlist summary lists canonical stack {item_id}: {}",
+            notification.message
+        );
+        let minted_units = outcomes
+            .iter()
+            .filter(|(outcome_id, _)| outcome_id == item_id)
+            .count() as u64;
+        let stack = world
+            .inventory
+            .stacks
+            .get(*item_id)
+            .expect("canonical stack exists");
+        assert_eq!(
+            stack.qty, minted_units,
+            "canonical stack quantity matches drop count"
+        );
     }
 
     // Exact unique SKU matching also works for delivered instances.
@@ -336,15 +356,44 @@ fn wanted_active_unexpired_match_emits_one_summary_and_no_mutation() {
         .iter()
         .map(|(item_id, _)| item_id.as_str())
         .collect();
+    let unique_skus: BTreeSet<&str> = outcomes.iter().map(|(_, sku)| sku.as_str()).collect();
     let expected_matches = unique_ids.len();
-    assert!(
-        message.contains(&format!("{expected_matches} match")),
-        "total unique canonical match count in message: {message}"
+    let matched_ads = [STACK_SKU_A, STACK_SKU_B]
+        .iter()
+        .filter(|sku| unique_skus.contains(*sku))
+        .count();
+    let expected_prefix = format!(
+        "{expected_matches} match{} across {matched_ads} ad{}: ",
+        if expected_matches == 1 { "" } else { "es" },
+        if matched_ads == 1 { "" } else { "s" }
     );
-    if expected_matches <= 5 {
-        assert!(!message.contains("more)"));
-    } else {
-        assert!(message.contains("more)"));
+    assert!(
+        message.starts_with(&expected_prefix),
+        "aggregated wanted prefix {expected_prefix:?} in message: {message}"
+    );
+    assert!(
+        expected_matches <= 5,
+        "cheap case has at most five distinct canonical stacks"
+    );
+    assert!(!message.contains("more)"));
+    for item_id in &unique_ids {
+        assert!(
+            message.contains(item_id),
+            "wanted summary lists canonical stack {item_id}: {message}"
+        );
+        let minted_units = outcomes
+            .iter()
+            .filter(|(outcome_id, _)| outcome_id == item_id)
+            .count() as u64;
+        let stack = world
+            .inventory
+            .stacks
+            .get(*item_id)
+            .expect("canonical stack exists");
+        assert_eq!(
+            stack.qty, minted_units,
+            "canonical stack quantity matches drop count"
+        );
     }
     assert!(!message.contains(&cancelled.id));
     assert!(!message.contains(&expired.id));
@@ -428,6 +477,13 @@ fn no_alerts_for_non_matching_bot_winner_or_traded_items_and_cap_respected() {
     set_watchlist(&mut world, &profile, &[]);
     clear_notifications(&mut world, &profile);
     let old = open_cases(&mut world, &profile, CHEAP_STACK_CASE, 1, T0 + 2);
+    let canonical_stack_id = old[0].0.clone();
+    let canonical_qty_before = world
+        .inventory
+        .stacks
+        .get(&canonical_stack_id)
+        .expect("old canonical stack")
+        .qty;
     set_watchlist(&mut world, &profile, &[STACK_SKU_A, STACK_SKU_B]);
     clear_notifications(&mut world, &profile);
     assert!(alert_kinds(&world, &profile).is_empty());
@@ -440,10 +496,29 @@ fn no_alerts_for_non_matching_bot_winner_or_traded_items_and_cap_respected() {
         .filter(|notification| notification.kind == "game_watchlist_match")
         .collect();
     assert_eq!(matches.len(), 1);
-    assert!(matches[0].message.contains(&fresh[0].0));
     // A fresh drop of the same SKU merges into the canonical stack id shared
-    // with `old`; only the fresh mutation emits an alert.
-    let _ = &old;
+    // with `old`; only the fresh mutation emits an alert and adds one unit.
+    assert_eq!(
+        fresh[0].0, canonical_stack_id,
+        "fresh drop merges into the existing canonical stack"
+    );
+    let canonical_after = world
+        .inventory
+        .stacks
+        .get(&canonical_stack_id)
+        .expect("canonical stack remains");
+    assert_eq!(
+        canonical_after.qty,
+        canonical_qty_before.saturating_add(1),
+        "only the fresh unit was added"
+    );
+    assert!(
+        matches[0]
+            .message
+            .contains(&format!("{} ({})", fresh[0].1, canonical_stack_id)),
+        "notification lists fresh SKU and canonical stack id: {}",
+        matches[0].message
+    );
 
     // Bot winner: player drops/opens items but all minted outcomes are
     // bot-owned, so the player gets no watchlist/wanted alert.
