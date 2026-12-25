@@ -184,6 +184,37 @@ summary, and uploads `web/coverage` as the `web-coverage` artifact (7-day
 retention). When adding tests, update the baseline table and thresholds
 together; never lower a threshold without a documented reason.
 
+Design-system guard tests live in `web/src/lib/designSystemGuards.test.ts`
+and run with the normal Vitest suite. They scan production source for
+functional text below 10px, raw hex color utility classes, literal inline-style
+hex, arbitrary radii, page-root max-widths, legacy Badge tone aliases in both
+literal and dynamic `tone={…}` expressions/helper maps, hand-rolled
+`role="tablist"` markup and icon-only `<button>` elements without an accessible
+label; they also assert the shared token set in `web/src/index.css`. Legacy
+files queued for later phases are listed in explicit allowlists inside the
+test; shrink those sets as pages migrate and never add new entries for new
+UI. Shared primitives have focused component tests in
+`web/src/components/ui/primitives.test.tsx`,
+`web/src/components/skins/CardParts.test.tsx`,
+`web/src/components/inventory/InventoryPageHeader.test.tsx`, plus the existing
+`FilterPanel`/`SkinCard`/card storefront suites and `layout/TopBar`/
+`MobileNavDrawer`/`TradeOfferBar` responsive controls. Remaining allowlist
+entries are limited to the decorative OfficeScene art, the public
+landing/picker intrinsic widths and the documented SkinCard radius contract.
+
+`web/e2e/06-a11y-responsive.spec.ts` runs axe (wcag2a/2aa/21a/21aa) across
+21 routes (Market, VAULT730, Inventory, Trade, Exchange, Quests, News,
+Sticker Boom, Portfolio, Armory, Credit, Office, Operator, Journal, Replay,
+Trade-Up, Predictions, Hall of Fame, Collections, Screener, Network), keyboard
+tests for Portfolio segmented tabs and the Market/Vault/Trade mobile filter
+drawers, layout assertions at 390/1280 (command-palette entry visible at 1280,
+mobile drawer wallet balances, compact Trade offer bar with visible results,
+desktop sticky rail offset below the offer bar), and the horizontal-overflow
+sweep at 360–1680px. Visual regression is covered by these deterministic
+layout/visibility assertions rather than pixel snapshots so CI does not depend
+on font/GPU rasterisation baselines; add pixel snapshots only with a documented
+baseline/update workflow.
+
 ## Web bundle-size budget
 
 `web/scripts/check-bundle-size.mjs` inspects `web/dist` after `npm run build`

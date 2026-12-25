@@ -1,11 +1,14 @@
 import { ChevronRight } from 'lucide-react'
 
+import { Button } from '../ui/Button'
+import { SectionHeading } from '../ui/SectionHeading'
+
 import type { CampaignItemView, DealSectionView } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { editionLabel, rarityColor, wearLabel } from '../../lib/catalogFacets'
-import { formatDiscountBps } from '../../lib/format'
 import type { SkinCardData } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { CardBadgeSet } from '../skins/CardParts'
 import { SkinCard } from '../skins/SkinCard'
 
 /** Parses the wear/edition tokens encoded in a SKU for display when a row omits them. */
@@ -74,16 +77,14 @@ export function DealCard({ item, onViewItem }: DealCardProps) {
         variantLineOverride={variant || item.category || 'Item'}
         showSteamLine
         testId="deal-card"
-        promoBadge={
+        topBadges={
           item.discount_bps > 0 ? (
-            <span className="num rounded-md bg-lavender px-1.5 py-0.5 text-[11px] leading-none font-extrabold text-[#14121b] shadow-sm">
-              {formatDiscountBps(item.discount_bps)}
-            </span>
+            <CardBadgeSet discountBps={item.discount_bps} />
           ) : null
         }
       >
         {item.promo_remaining > 0 && promo && (
-          <span className="num mt-1 block text-[10px] text-mint/90">
+          <span className="num mt-1 block text-micro text-mint/90">
             {item.promo_remaining} left at promo price
           </span>
         )}
@@ -106,39 +107,35 @@ export function DealRow({ section, onShopLink, onViewItem, className }: DealRowP
   }
   return (
     <section className={cn('min-w-0', className)} aria-labelledby={`deal-row-${section.id}`}>
-      <div className="mb-3 flex items-end justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2
-              id={`deal-row-${section.id}`}
-              className="text-[22px] leading-tight font-bold tracking-tight text-white md:text-[26px]"
-            >
-              {section.title}
-            </h2>
-            {section.badge && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-purple/40 bg-purple/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-lavender uppercase">
-                <span
-                  aria-hidden
-                  className="size-1.5 rounded-full"
-                  style={{ backgroundColor: section.accent || '#ccd2ff' }}
-                />
-                {section.badge}
-              </span>
-            )}
-          </div>
-          {section.subtitle && (
-            <p className="mt-1 line-clamp-1 text-xs text-text2">{section.subtitle}</p>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={() => onShopLink(section.cta.link)}
-          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-line bg-raised px-3 text-[11.5px] font-semibold text-text transition-colors hover:border-line-strong hover:bg-raised2"
-        >
-          See all
-          <ChevronRight className="size-3.5" aria-hidden />
-        </button>
-      </div>
+      <SectionHeading
+        id={`deal-row-${section.id}`}
+        size="lg"
+        title={section.title}
+        badge={
+          section.badge ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-purple/40 bg-purple/15 px-2 py-0.5 text-micro font-bold tracking-wide text-lavender uppercase">
+              <span
+                aria-hidden
+                className="size-1.5 rounded-full"
+                style={{ backgroundColor: section.accent || 'var(--color-lavender)' }}
+              />
+              {section.badge}
+            </span>
+          ) : undefined
+        }
+        subtitle={section.subtitle}
+        action={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => onShopLink(section.cta.link)}
+            rightIcon={<ChevronRight className="size-3.5" aria-hidden />}
+          >
+            See all
+          </Button>
+        }
+        className="mb-3 items-start"
+      />
       <div className="flex gap-2.5 overflow-x-auto pb-2 scrollbar-none">
         {section.items.map((item) => (
           <DealCard key={item.sku} item={item} onViewItem={onViewItem} />

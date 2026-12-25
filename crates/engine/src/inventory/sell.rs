@@ -75,6 +75,39 @@ impl crate::world::World {
                 "quantity must be positive".to_string(),
             ));
         }
+        self.ensure_sku_tradable(sku)?;
+        self.plan_sell_validated(owner_id, sku, stackable, qty, instance_ids)
+    }
+
+    /// Internal house-retail variant used only by Vault checkout supply
+    /// planning: allows retail-sellable keys (which remain purchasable from
+    /// the house at normal price) while still rejecting the hidden collectible
+    /// kinds and all unknown SKUs. Never exposed to public/trade paths.
+    pub(crate) fn plan_sell_house(
+        &self,
+        owner_id: &str,
+        sku: &str,
+        stackable: bool,
+        qty: u64,
+        instance_ids: Option<&[String]>,
+    ) -> Result<SellPlan, WorldError> {
+        if qty == 0 {
+            return Err(WorldError::InvalidQty(
+                "quantity must be positive".to_string(),
+            ));
+        }
+        self.ensure_sku_retail_sellable(sku)?;
+        self.plan_sell_validated(owner_id, sku, stackable, qty, instance_ids)
+    }
+
+    fn plan_sell_validated(
+        &self,
+        owner_id: &str,
+        sku: &str,
+        stackable: bool,
+        qty: u64,
+        instance_ids: Option<&[String]>,
+    ) -> Result<SellPlan, WorldError> {
         if stackable {
             if instance_ids.is_some_and(|ids| !ids.is_empty()) {
                 return Err(WorldError::InvalidQty(

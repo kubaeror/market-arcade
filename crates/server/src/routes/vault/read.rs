@@ -183,6 +183,7 @@ fn summary_for(
             .map(|instance| sticker_previews_for_instance(world, &instance.stickers))
             .unwrap_or_default(),
         delivery_lock_ms: world.purchase_lock_ms(),
+        tradable: world.is_sku_tradable(&sku.id),
     })
 }
 
@@ -235,6 +236,9 @@ pub async fn list_items(
         || filters.sort != "name";
     let mut candidates = Vec::new();
     for sku in &state.catalog.skus {
+        if !world.is_sku_retail_sellable(&sku.id) {
+            continue;
+        }
         if let Some(category) = &filters.category
             && &sku.category != category
         {
@@ -429,7 +433,8 @@ pub async fn list_items(
 ///
 /// # Errors
 ///
-/// Returns `404 sku_not_found` for unknown SKUs.
+/// Returns `404 sku_not_found` for unknown SKUs or hidden non-retail-sellable
+/// collectible kinds (keys remain visible at normal price).
 #[allow(clippy::too_many_lines)]
 pub async fn item_detail(
     State(state): State<AppState>,
@@ -441,6 +446,9 @@ pub async fn item_detail(
         return Err(sku_not_found(&sku_id));
     };
     let world = state.world.lock().await;
+    if !world.is_sku_retail_sellable(&sku.id) {
+        return Err(sku_not_found(&sku_id));
+    }
     let viewer = optional_viewer(&state, &headers, &world);
     let etag = EtagBuilder::new("vault.item_detail")
         .field("catalog_version", state.catalog.catalog_version.as_str())
@@ -475,7 +483,7 @@ pub async fn item_detail(
         .catalog
         .skus
         .iter()
-        .filter(|v| v.base_id == sku.base_id)
+        .filter(|v| v.base_id == sku.base_id && world.is_sku_retail_sellable(&v.id))
     {
         let vq = sku_quote(&world, &variant.id, viewer.as_deref()).map_err(ApiError::from)?;
         variants.push(VaultVariantSummary {
@@ -604,9 +612,10 @@ pub async fn intake(
         .skus
         .iter()
         .filter(|sku| {
-            category
-                .as_ref()
-                .is_none_or(|category| &sku.category == category)
+            world.is_sku_tradable(&sku.id)
+                && category
+                    .as_ref()
+                    .is_none_or(|category| &sku.category == category)
                 && sku_filter
                     .as_ref()
                     .is_none_or(|filter| filter.contains(sku.id.as_str()))

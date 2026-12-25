@@ -10,6 +10,7 @@ import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 import { quotaRemainingUnits, quotaRemainingValueCents } from '../../lib/vault'
 import { Button } from '../ui/Button'
 import { InlineError } from '../ui/States'
+import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 
 export function SellPreviewSection({
   intakeError,
@@ -63,7 +64,7 @@ export function SellPreviewSection({
     <>
 
           {intakeError && (
-            <p className="text-[11px] text-text3">
+            <p className="text-micro text-text3">
               Intake board unavailable — the server will still validate buyback on confirm.
             </p>
           )}
@@ -85,10 +86,10 @@ export function SellPreviewSection({
                     <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
                     <div>
                       <p className="font-semibold">Vault is not buying right now</p>
-                      <p className="mt-0.5 text-[11px]">{blockedMessage}</p>
+                      <p className="mt-0.5 text-micro">{blockedMessage}</p>
                     </div>
                   </div>
-                  <p className="text-[11px] text-text2">
+                  <p className="text-micro text-text2">
                     Alternatives for{' '}
                     <span className="font-medium text-text" title={primaryName ?? undefined}>
                       {primaryName ?? 'this item'}
@@ -100,7 +101,7 @@ export function SellPreviewSection({
                       <Link
                         to={`/market/${encodeURIComponent(primaryCandidate.sku)}?intent=sell`}
                         onClick={onClose}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-purple/40 bg-purple/8 px-3 text-xs font-medium text-lavender-dim hover:bg-purple/12"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-card border border-purple/40 bg-purple/8 px-3 text-xs font-medium text-lavender-dim hover:bg-purple/12"
                       >
                         <ExternalLink className="size-3.5" aria-hidden /> Sell on Market
                       </Link>
@@ -108,7 +109,7 @@ export function SellPreviewSection({
                     <Link
                       to="/exchange?tab=lot-house"
                       onClick={onClose}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:border-lavender/40 hover:text-lavender"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:border-lavender/40 hover:text-lavender"
                     >
                       Create bundle lot
                     </Link>
@@ -138,7 +139,7 @@ export function SellPreviewSection({
                 <InlineError error={previewError} onRetry={() => onRetryPreview()} />
               )}
               {previewBlockingError != null && (
-                <p className="text-[11px] text-text3">
+                <p className="text-micro text-text3">
                   Server check: {formatApiError(previewBlockingError)} — adjust your
                   selection or use an alternative above.
                 </p>
@@ -153,7 +154,7 @@ export function SellPreviewSection({
               )}
 
               {limitedIntake && !blocked && (
-                <p className="flex items-start gap-2 rounded-card border border-warn/25 bg-warn/[0.05] p-3 text-[11px] text-warn">
+                <p className="flex items-start gap-2 rounded-card border border-warn/25 bg-warn/[0.05] p-3 text-micro text-warn">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                   Intake is LIMITED / REOPENING for one or more selected SKUs — buyback quotes are
                   stepped down and the remaining quota may be smaller.
@@ -164,7 +165,7 @@ export function SellPreviewSection({
                 <div className="space-y-2.5 rounded-card border border-lavender/25 bg-lavender/[0.035] p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="micro-label text-lavender">Buyback preview</p>
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-text3">
+                    <div className="flex flex-wrap items-center gap-2 text-micro text-text3">
                       <span className="num">
                         Total{' '}
                         <span className="text-sm font-bold text-lavender">
@@ -177,49 +178,47 @@ export function SellPreviewSection({
                     </div>
                   </div>
 
-                  <div className="overflow-hidden rounded-lg border border-line">
-                    <table className="w-full text-[11px]">
-                      <thead className="bg-raised/60 text-[9px] tracking-wide text-text3 uppercase">
-                        <tr>
-                          <th className="px-2 py-1.5 text-left font-medium">Item</th>
-                          <th className="px-2 py-1.5 text-right font-medium">Qty</th>
-                          <th className="px-2 py-1.5 text-right font-medium">Unit quote</th>
-                          <th className="px-2 py-1.5 text-right font-medium">Line total</th>
-                          <th className="px-2 py-1.5 text-right font-medium">Vault retail</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-line/70">
-                        {preview.lines.map((line) => (
-                          <tr key={`${line.index}-${line.sku}-${line.instance_id ?? ''}`}>
-                            <td
-                              className="max-w-[180px] truncate px-2 py-1.5 text-text2"
-                              title={`${skuDisplayName(line.sku)} · ${line.sku}`}
-                            >
-                              {skuDisplayName(line.sku)}
-                              <span className="ml-1.5 text-[9px] text-text3 uppercase">
-                                {intakeStateLabel(line.intake_state)}
-                              </span>
-                            </td>
-                            <td className="num px-2 py-1.5 text-right text-text2">{line.qty}</td>
-                            <td className="num px-2 py-1.5 text-right text-text">
-                              {formatUsd(line.unit_price_cents)}
-                            </td>
-                            <td className="num px-2 py-1.5 text-right font-semibold text-lavender">
-                              {formatUsd(line.line_total_cents)}
-                            </td>
-                            <td className="num px-2 py-1.5 text-right text-text3">
-                              {formatUsd(line.retail_sale_cents)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <Table wrapperClassName="overflow-hidden rounded-card border border-line" compact>
+                    <THead className="bg-raised/60">
+                      <TR>
+                        <TH className="px-2 py-1.5 font-medium">Item</TH>
+                        <TH className="px-2 py-1.5 text-right font-medium">Qty</TH>
+                        <TH className="px-2 py-1.5 text-right font-medium">Unit quote</TH>
+                        <TH className="px-2 py-1.5 text-right font-medium">Line total</TH>
+                        <TH className="px-2 py-1.5 text-right font-medium">Vault retail</TH>
+                      </TR>
+                    </THead>
+                    <TBody>
+                      {preview.lines.map((line) => (
+                        <TR key={`${line.index}-${line.sku}-${line.instance_id ?? ''}`}>
+                          <TD
+                            className="max-w-[180px] truncate px-2 py-1.5 text-text2"
+                            title={`${skuDisplayName(line.sku)} · ${line.sku}`}
+                          >
+                            {skuDisplayName(line.sku)}
+                            <span className="ml-1.5 text-micro text-text3 uppercase">
+                              {intakeStateLabel(line.intake_state)}
+                            </span>
+                          </TD>
+                          <TD className="num px-2 py-1.5 text-right text-text2">{line.qty}</TD>
+                          <TD className="num px-2 py-1.5 text-right text-text">
+                            {formatUsd(line.unit_price_cents)}
+                          </TD>
+                          <TD className="num px-2 py-1.5 text-right font-semibold text-lavender">
+                            {formatUsd(line.line_total_cents)}
+                          </TD>
+                          <TD className="num px-2 py-1.5 text-right text-text3">
+                            {formatUsd(line.retail_sale_cents)}
+                          </TD>
+                        </TR>
+                      ))}
+                    </TBody>
+                  </Table>
 
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] sm:grid-cols-4">
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-micro sm:grid-cols-4">
                     {shownTierMultiplierBps != null && (
                       <div>
-                        <p className="text-[10px] tracking-wide text-text3 uppercase">
+                        <p className="text-micro tracking-wide text-text3 uppercase">
                           Tier multiplier
                         </p>
                         <p className="num mt-0.5 text-text">
@@ -229,7 +228,7 @@ export function SellPreviewSection({
                     )}
                     {shownReserveMultiplierBps != null && (
                       <div>
-                        <p className="text-[10px] tracking-wide text-text3 uppercase">
+                        <p className="text-micro tracking-wide text-text3 uppercase">
                           Reserve multiplier
                         </p>
                         <p className="num mt-0.5 text-text">
@@ -240,18 +239,18 @@ export function SellPreviewSection({
                     {previewQuota && (
                       <>
                         <div>
-                          <p className="text-[10px] tracking-wide text-text3 uppercase">
+                          <p className="text-micro tracking-wide text-text3 uppercase">
                             Remaining quota
                           </p>
                           <p className="num mt-0.5 text-text">
                             {quotaRemainingUnits(previewQuota)} / {previewQuota.limit_units} units
                           </p>
-                          <p className="num text-[10px] text-text3">
+                          <p className="num text-micro text-text3">
                             {formatUsd(quotaRemainingValueCents(previewQuota))} value left
                           </p>
                         </div>
                         <div>
-                          <p className="text-[10px] tracking-wide text-text3 uppercase">
+                          <p className="text-micro tracking-wide text-text3 uppercase">
                             Quota reset
                           </p>
                           <p className="num mt-0.5 text-text">
@@ -261,7 +260,7 @@ export function SellPreviewSection({
                           </p>
                         </div>
                         <div>
-                          <p className="text-[10px] tracking-wide text-text3 uppercase">Quota used</p>
+                          <p className="text-micro tracking-wide text-text3 uppercase">Quota used</p>
                           <p className="num mt-0.5 text-text2">
                             {previewQuota.used_units} / {previewQuota.limit_units} units
                           </p>
@@ -269,7 +268,7 @@ export function SellPreviewSection({
                       </>
                     )}
                     <div>
-                      <p className="text-[10px] tracking-wide text-text3 uppercase">
+                      <p className="text-micro tracking-wide text-text3 uppercase">
                         Vault Balance after
                       </p>
                       <p className="num mt-0.5 font-semibold text-lavender">
@@ -277,7 +276,7 @@ export function SellPreviewSection({
                       </p>
                     </div>
                     <div>
-                      <p className="text-[10px] tracking-wide text-text3 uppercase">
+                      <p className="text-micro tracking-wide text-text3 uppercase">
                         House reserve after
                       </p>
                       <p className="num mt-0.5 text-text2">
@@ -288,7 +287,7 @@ export function SellPreviewSection({
                 </div>
               )}
 
-              <p className="flex items-start gap-1.5 text-[11px] text-text3">
+              <p className="flex items-start gap-1.5 text-micro text-text3">
                 <ShieldCheck className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                 Selling to VAULT730 is irreversible and credits Vault Balance immediately. Items
                 enter the Retail Book with their attributes; locked or escrowed items cannot be sold.

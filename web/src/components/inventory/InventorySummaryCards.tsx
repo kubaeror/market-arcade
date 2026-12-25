@@ -25,19 +25,19 @@ export function InventorySummaryCards({ summary }: { summary: InventorySummaryDa
   return (
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4" data-testid="inventory-summary">
       <Card className="flex items-center gap-3 p-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-lavender-dim/30 bg-lavender-dim/10 text-lavender-dim">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-card border border-lavender-dim/30 bg-lavender-dim/10 text-lavender-dim">
           <Wallet className="size-4" aria-hidden />
         </span>
         <div className="min-w-0">
           <p className="micro-label text-text3">Total FVM value</p>
           <p className="num mt-0.5 text-lg font-bold text-text">{formatUsd(summary.totalValueCents)}</p>
-          <p className="num text-[10px] text-text3">{formatQty(summary.totalUnits)} units on book</p>
+          <p className="num text-micro text-text3">{formatQty(summary.totalUnits)} units on book</p>
         </div>
       </Card>
       <Card className="flex items-center gap-3 p-3">
         <span
           className={cn(
-            'flex size-9 shrink-0 items-center justify-center rounded-[10px] border',
+            'flex size-9 shrink-0 items-center justify-center rounded-card border',
             pnlPositive
               ? 'border-profit/30 bg-profit/10 text-profit'
               : pnlNegative
@@ -61,13 +61,13 @@ export function InventorySummaryCards({ summary }: { summary: InventorySummaryDa
           >
             {formatSignedUsd(summary.totalPnlCents)}
           </p>
-          <p className="num text-[10px] text-text3">
+          <p className="num text-micro text-text3">
             {pnlPct != null ? `${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}% vs cost basis` : 'Mark-to-FVM'}
           </p>
         </div>
       </Card>
       <Card className="flex items-center gap-3 p-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-warn/30 bg-warn/10 text-warn">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-card border border-warn/30 bg-warn/10 text-warn">
           <Lock className="size-4" aria-hidden />
         </span>
         <div className="min-w-0">
@@ -77,11 +77,11 @@ export function InventorySummaryCards({ summary }: { summary: InventorySummaryDa
             <span className="text-xs font-medium text-text3">locked</span> · {summary.listedCount}{' '}
             <span className="text-xs font-medium text-text3">listed</span>
           </p>
-          <p className="text-[10px] text-text3">Locked rows are blocked; listed rows sit in orders</p>
+          <p className="text-micro text-text3">Locked rows are blocked; listed rows sit in orders</p>
         </div>
       </Card>
       <Card className="flex items-center gap-3 p-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-[10px] border border-lavender/30 bg-lavender/10 text-lavender">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-card border border-lavender/30 bg-lavender/10 text-lavender">
           <Layers className="size-4" aria-hidden />
         </span>
         <div className="min-w-0">
@@ -92,7 +92,7 @@ export function InventorySummaryCards({ summary }: { summary: InventorySummaryDa
             {formatQty(summary.instanceCount)}{' '}
             <span className="text-xs font-medium text-text3">instances</span>
           </p>
-          <p className="text-[10px] text-text3">Unique skins are tracked instance by instance</p>
+          <p className="text-micro text-text3">Unique skins are tracked instance by instance</p>
         </div>
       </Card>
     </div>

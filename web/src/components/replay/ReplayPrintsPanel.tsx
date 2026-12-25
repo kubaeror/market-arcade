@@ -28,7 +28,7 @@ export function ReplayPrintsPanel({
                       icon={<Radio className="size-4" aria-hidden />}
                     >
                       {printsLoading ? (
-                        <SkeletonRows rows={5} />
+                        <SkeletonRows rows={5} label="Loading…" />
                       ) : snapshotPrints.length === 0 ? (
                         <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
                           {activeSku
@@ -55,11 +55,11 @@ export function ReplayPrintsPanel({
                                 </TD>
                                 <TD>
                                   <div className="flex flex-wrap items-center gap-1">
-                                    <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-[9px]">
+                                    <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-micro">
                                       {VENUE_LABEL[entry.venue] ?? entry.venue.toUpperCase()}
                                     </Badge>
                                     {entry.big_print && (
-                                      <Badge tone="lavender" className="text-[9px] font-bold">
+                                      <Badge tone="lavender" className="text-micro font-bold">
                                         BIG
                                       </Badge>
                                     )}

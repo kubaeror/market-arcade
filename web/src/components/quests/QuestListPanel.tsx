@@ -124,7 +124,7 @@ export function QuestListPanel({
         <div className="flex flex-wrap items-center gap-2">
           {activeLimit && (
             <div className="flex items-center gap-2 rounded-xl border border-line bg-bg/50 px-3 py-1.5 text-[11px] text-text2">
-              <span className="micro-label text-[9px] text-text3">{activeLimit.label}</span>
+              <span className="micro-label text-micro text-text3">{activeLimit.label}</span>
               <span className="num font-semibold text-text">
                 {activeLimit.current} / {activeLimit.max}
               </span>

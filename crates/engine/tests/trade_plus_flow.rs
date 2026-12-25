@@ -417,9 +417,9 @@ fn partner_bot_assortment_retry_restores_partial_seed_without_duplicates() {
     // Planned stacks that overlap venue_initial seeding must still be minted by
     // the partner-bot seeder rather than skipped by the dedupe lookup.
     for (owner, sku) in [
-        ("bot_collector", "sticker-1642_stack"),
-        ("contact_mara_voss", "agent-4680_stack"),
-        ("contact_viktor_orlov", "agent-4751_stack"),
+        ("bot_collector", "crate-4669_stack"),
+        ("contact_mara_voss", "collectible-6126_stack"),
+        ("contact_viktor_orlov", "collectible-6102_stack"),
     ] {
         assert!(
             world.inventory.stacks.values().any(|stack| {

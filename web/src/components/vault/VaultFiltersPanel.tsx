@@ -1,99 +1,39 @@
-import { useState } from 'react'
 import { RotateCcw, SlidersHorizontal } from 'lucide-react'
 
 import type { Category, MarketFacetsResponse } from '../../api/types'
-import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { facetVocabularyFromApi } from '../../lib/catalogFacets'
-import { Select } from '../ui/Select'
-import { SearchInput } from '../ui/SearchInput'
+import { cn } from '../../lib/cn'
 import {
+  VAULT_DISCOUNT_OPTIONS,
   activeVaultFilterCount,
   DEFAULT_VAULT_FILTERS,
-  VAULT_DISCOUNT_OPTIONS,
   type VaultFilters,
 } from '../../lib/vaultFilters'
+import {
+  FacetCheckboxGroup,
+  FilterField,
+  FilterSection,
+  PriceField,
+  ToggleRow,
+  type FacetOption,
+} from '../ui/Filters'
+import { SearchInput } from '../ui/SearchInput'
+import { SectionHeading } from '../ui/SectionHeading'
+import { Select } from '../ui/Select'
 
-function PriceField({
-  label,
-  cents,
-  onCommit,
-}: {
-  label: string
-  cents: string
-  onCommit: (cents: string) => void
-}) {
-  const [draft, setDraft] = useState(cents ? (Number(cents) / 100).toFixed(2) : '')
-  useResetOnChange(cents, () => {
-    setDraft(cents ? (Number(cents) / 100).toFixed(2) : '')
-  })
-
-  const commit = () => {
-    const trimmed = draft.trim().replace(/[$,\s]/g, '')
-    if (trimmed === '') {
-      onCommit('')
-      return
-    }
-    const value = Number(trimmed)
-    if (Number.isFinite(value) && value >= 0) {
-      onCommit(String(Math.round(value * 100)))
-    } else {
-      setDraft(cents ? (Number(cents) / 100).toFixed(2) : '')
-    }
+function facetOptions(
+  rows: Array<{ id: string; name: string; count?: number; color?: string }> | undefined,
+  fallback: FacetOption[],
+): FacetOption[] {
+  if (rows && rows.length > 0) {
+    return rows.map((row) => ({
+      value: row.id,
+      label: row.name,
+      count: row.count,
+      color: row.color,
+    }))
   }
-
-  return (
-    <label className="block">
-      <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">{label}</span>
-      <div className="relative">
-        <span className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-xs text-text3">
-          $
-        </span>
-        <input
-          type="text"
-          inputMode="decimal"
-          value={draft}
-          placeholder="0.00"
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              commit()
-              event.currentTarget.blur()
-            }
-          }}
-          aria-label={label}
-          className="num h-8 w-full rounded-control border border-line bg-bg/70 pr-2 pl-6 text-xs text-text outline-none focus:border-purple/60"
-        />
-      </div>
-    </label>
-  )
-}
-
-function ToggleRow({
-  checked,
-  onChange,
-  label,
-  hint,
-}: {
-  checked: boolean
-  onChange: (checked: boolean) => void
-  label: string
-  hint?: string
-}) {
-  return (
-    <label className="flex cursor-pointer items-start gap-2.5 rounded-lg px-1 py-1.5 transition-colors hover:bg-white/[0.03]">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="mt-0.5 size-4 shrink-0 accent-purple"
-      />
-      <span className="min-w-0">
-        <span className="block text-xs font-medium text-text">{label}</span>
-        {hint && <span className="block text-[10px] text-text3">{hint}</span>}
-      </span>
-    </label>
-  )
+  return fallback
 }
 
 export function VaultFiltersPanel({
@@ -112,26 +52,61 @@ export function VaultFiltersPanel({
   const activeCount = activeVaultFilterCount(filters)
   const vocab = facetVocabularyFromApi(facets)
   const sortedCategories = [...categories].sort((a, b) => a.order - b.order)
+
+  const categoryOptions: FacetOption[] =
+    facets?.categories && facets.categories.length > 0
+      ? [...facets.categories]
+          .sort((a, b) => a.order - b.order)
+          .map((category) => ({
+            value: category.id,
+            label: category.name,
+            count: category.count,
+          }))
+      : sortedCategories.map((category) => ({ value: category.id, label: category.name }))
+
+  const wearOptions = facetOptions(facets?.wears, vocab.wears)
+  const editionOptions = facetOptions(facets?.editions, vocab.editions)
+  const rarityOptions = facetOptions(facets?.rarities, vocab.rarities)
+  const collectionOptions = facetOptions(facets?.collections, vocab.collections)
+  const campaignCategories = filters.categories
+    ? filters.categories.split(',').filter(Boolean)
+    : []
+  const categorySelected = (value: string) =>
+    filters.category === value || campaignCategories.includes(value)
+
+  const toggleCategory = (value: string, checked: boolean) => {
+    if (checked) {
+      onChange({ category: value, categories: '' })
+      return
+    }
+    if (filters.category === value) {
+      onChange({ category: '' })
+      return
+    }
+    if (campaignCategories.includes(value)) {
+      const next = campaignCategories.filter((entry) => entry !== value)
+      onChange({ categories: next.join(','), ...(next.length === 1 ? { category: next[0] } : {}) })
+    }
+  }
+
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="micro-label flex items-center gap-1.5 text-text2">
-          <SlidersHorizontal className="size-3.5 text-lavender-dim" aria-hidden /> Filters
-          {activeCount > 0 && (
-            <span className="num rounded-full bg-purple/20 px-1.5 text-[10px] text-lavender-dim">
-              {activeCount}
-            </span>
-          )}
-        </h2>
-        <button
-          type="button"
-          onClick={onReset}
-          disabled={activeCount === 0 && filters.sort === DEFAULT_VAULT_FILTERS.sort}
-          className="inline-flex items-center gap-1 text-[11px] text-text3 transition-colors hover:text-lavender-dim disabled:opacity-40"
-        >
-          <RotateCcw className="size-3" aria-hidden /> Reset
-        </button>
-      </div>
+    <div className="space-y-3.5">
+      <SectionHeading
+        title="Filters"
+        size="sm"
+        icon={<SlidersHorizontal className="size-4" />}
+        count={activeCount}
+        action={
+          <button
+            type="button"
+            onClick={onReset}
+            disabled={activeCount === 0 && filters.sort === DEFAULT_VAULT_FILTERS.sort}
+            className="inline-flex items-center gap-1 text-micro text-text3 transition-colors hover:text-lavender-dim disabled:opacity-40"
+          >
+            <RotateCcw className="size-3" aria-hidden /> Reset
+          </button>
+        }
+      />
 
       <SearchInput
         value={filters.search}
@@ -150,37 +125,18 @@ export function VaultFiltersPanel({
             key={preset.cents}
             type="button"
             onClick={() => onChange({ priceMaxCents: preset.cents })}
-            className={`rounded-full border px-2 py-0.5 text-[10px] transition-colors ${
-              filters.priceMaxCents === preset.cents
-                ? 'border-purple/55 bg-purple/15 text-lavender'
-                : 'border-line text-text2 hover:border-line-strong hover:text-text'
-            }`}
+            className={cn(
+              'rounded-full border px-2 py-0.5 text-micro transition-colors',
+              filters.priceMaxCents === preset.cents ? 'chip-active' : 'chip-idle',
+            )}
           >
             {preset.label}
           </button>
         ))}
       </div>
 
-      <div className="space-y-2.5">
-        <div>
-          <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Category</span>
-          <Select
-            aria-label="Category"
-            size="sm"
-            value={filters.category}
-            onChange={(value) => onChange({ category: value })}
-            placeholder="All categories"
-            options={sortedCategories.map((category) => ({
-              value: category.id,
-              label: category.name,
-            }))}
-          />
-        </div>
-
-        <div>
-          <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
-            Price range (USD)
-          </span>
+      <div className="space-y-1 border-t border-line pt-2">
+        <FilterSection title="Price" defaultOpen>
           <div className="grid grid-cols-2 gap-2">
             <PriceField
               label="Min price"
@@ -193,114 +149,108 @@ export function VaultFiltersPanel({
               onCommit={(cents) => onChange({ priceMaxCents: cents })}
             />
           </div>
-        </div>
+        </FilterSection>
 
-        <div>
-          <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Rarity</span>
-          <Select
-            aria-label="Rarity"
-            size="sm"
-            value={filters.rarity}
-            onChange={(value) => onChange({ rarity: value })}
-            placeholder="Any rarity"
-            options={vocab.rarities.map((option) => ({ value: option.value, label: option.label }))}
+        <FilterSection title="Category / weapon" defaultOpen>
+          <FacetCheckboxGroup
+            ariaLabel="Categories"
+            options={categoryOptions}
+            selected={categorySelected}
+            onToggle={toggleCategory}
+            maxHeightClass="max-h-44"
+            emptyLabel="No categories reported"
           />
-        </div>
+        </FilterSection>
 
-        <div>
-          <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Collection</span>
-          <Select
-            aria-label="Collection"
-            size="sm"
-            value={filters.collection}
-            onChange={(value) => onChange({ collection: value })}
-            placeholder="Any collection"
-            options={vocab.collections.map((option) => ({
-              value: option.value,
-              label: option.label,
-            }))}
+        <FilterSection title="Wear / exterior" defaultOpen>
+          <FacetCheckboxGroup
+            ariaLabel="Wear"
+            options={wearOptions}
+            selected={(value) => filters.wear === value}
+            onToggle={(value, checked) => onChange({ wear: checked ? value : '' })}
           />
-        </div>
+        </FilterSection>
 
-        <div className="grid grid-cols-2 gap-2">
-          <label className="block">
-            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Wear</span>
-            <Select
-              aria-label="Wear"
-              size="sm"
-              value={filters.wear}
-              onChange={(value) => onChange({ wear: value })}
-              placeholder="Any"
-              options={vocab.wears.map((option) => ({ value: option.value, label: option.label }))}
-            />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Edition</span>
-            <Select
-              aria-label="Edition"
-              size="sm"
-              value={filters.edition}
-              onChange={(value) => onChange({ edition: value })}
-              placeholder="Any"
-              options={vocab.editions.map((option) => ({
-                value: option.value,
-                label: option.label,
-              }))}
-            />
-          </label>
-        </div>
+        <FilterSection title="Edition">
+          <FacetCheckboxGroup
+            ariaLabel="Edition"
+            options={editionOptions}
+            selected={(value) => filters.edition === value}
+            onToggle={(value, checked) => onChange({ edition: checked ? value : '' })}
+          />
+        </FilterSection>
 
-        <div className="grid grid-cols-2 gap-2">
-          <label className="block">
-            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">Discount</span>
-            <Select
-              aria-label="Minimum discount vs Steam reference"
-              size="sm"
-              value={filters.minDiscountBps}
-              onChange={(value) => onChange({ minDiscountBps: value })}
-              options={VAULT_DISCOUNT_OPTIONS}
-            />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-[10px] tracking-wide text-text3 uppercase">
-              Intake state
-            </span>
-            <Select
-              aria-label="Intake state"
-              size="sm"
-              value={filters.intakeState}
-              onChange={(value) => onChange({ intakeState: value })}
-              options={[
-                { value: '', label: 'Any intake' },
-                { value: 'open', label: 'Open' },
-                { value: 'limited', label: 'Limited' },
-                { value: 'full', label: 'Full' },
-                { value: 'reopening', label: 'Reopening' },
-              ]}
-            />
-          </label>
-        </div>
-      </div>
+        <FilterSection title="Rarity">
+          <FacetCheckboxGroup
+            ariaLabel="Rarity"
+            options={rarityOptions}
+            selected={(value) => filters.rarity === value}
+            onToggle={(value, checked) => onChange({ rarity: checked ? value : '' })}
+            maxHeightClass="max-h-48"
+          />
+        </FilterSection>
 
-      <div className="-mx-1 space-y-0.5 border-t border-line pt-3">
-        <ToggleRow
-          checked={filters.onlySale}
-          onChange={(checked) => onChange({ onlySale: checked })}
-          label="On sale"
-          hint="SKUs with an active Vault promo right now"
-        />
-        <ToggleRow
-          checked={filters.belowSteam}
-          onChange={(checked) => onChange({ belowSteam: checked })}
-          label="Below Steam"
-          hint="Only SKUs priced below their simulated Steam reference"
-        />
-        <ToggleRow
-          checked={filters.inStock}
-          onChange={(checked) => onChange({ inStock: checked })}
-          label="In stock"
-          hint="Hide sold-out SKUs"
-        />
+        <FilterSection title="Collection">
+          <FacetCheckboxGroup
+            ariaLabel="Collection"
+            options={collectionOptions}
+            selected={(value) => filters.collection === value}
+            onToggle={(value, checked) => onChange({ collection: checked ? value : '' })}
+            maxHeightClass="max-h-48"
+          />
+        </FilterSection>
+
+        <FilterSection title="Deals & intake" defaultOpen>
+          <div className="grid grid-cols-2 gap-2">
+            <FilterField label="Discount">
+              <Select
+                aria-label="Minimum discount vs Steam reference"
+                size="sm"
+                value={filters.minDiscountBps}
+                onChange={(value) => onChange({ minDiscountBps: value })}
+                options={VAULT_DISCOUNT_OPTIONS}
+              />
+            </FilterField>
+            <FilterField label="Intake state">
+              <Select
+                aria-label="Intake state"
+                size="sm"
+                value={filters.intakeState}
+                onChange={(value) => onChange({ intakeState: value })}
+                options={[
+                  { value: '', label: 'Any intake' },
+                  { value: 'open', label: 'Open' },
+                  { value: 'limited', label: 'Limited' },
+                  { value: 'full', label: 'Full' },
+                  { value: 'reopening', label: 'Reopening' },
+                ]}
+              />
+            </FilterField>
+          </div>
+        </FilterSection>
+
+        <FilterSection title="Availability" defaultOpen>
+          <div className="-mx-1 space-y-0.5">
+            <ToggleRow
+              checked={filters.onlySale}
+              onChange={(checked) => onChange({ onlySale: checked })}
+              label="On sale"
+              hint="SKUs with an active Vault promo right now"
+            />
+            <ToggleRow
+              checked={filters.belowSteam}
+              onChange={(checked) => onChange({ belowSteam: checked })}
+              label="Below Steam"
+              hint="Only SKUs priced below their simulated Steam reference"
+            />
+            <ToggleRow
+              checked={filters.inStock}
+              onChange={(checked) => onChange({ inStock: checked })}
+              label="In stock"
+              hint="Hide sold-out SKUs"
+            />
+          </div>
+        </FilterSection>
       </div>
     </div>
   )

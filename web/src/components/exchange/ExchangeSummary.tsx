@@ -1,18 +1,15 @@
-import { ArrowLeftRight, CheckCircle2, Clock3, Sparkles, TriangleAlert } from 'lucide-react'
+import { ArrowLeftRight, Sparkles } from 'lucide-react'
 
 import type { Contact, ExchangePreview, PartnerInfo } from '../../api/types'
 import { cn } from '../../lib/cn'
-import {
-  exchangePreviewDecisionMeta,
-  partnerKindLabel,
-  partnerModelMeta,
-} from '../../lib/exchange'
+import { partnerKindLabel, partnerModelMeta } from '../../lib/exchange'
 import { formatRateBps, formatUsd } from '../../lib/format'
 import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Panel } from '../ui/Card'
 import { InlineError } from '../ui/States'
+import { DecisionBadge } from '../ui/StatusBadge'
 import { PartnerAvatar } from './PartnerSelector'
 
 export interface ExchangeSummaryPanelProps {
@@ -52,11 +49,10 @@ export function ExchangeSummaryPanel({
   isPending,
   onSubmit,
 }: ExchangeSummaryPanelProps) {
-  const decisionMeta = preview ? exchangePreviewDecisionMeta(preview.decision) : null
   const proposerDecision =
     preview && counterId === null && preview.partner.kind === 'profile'
-      ? exchangePreviewDecisionMeta('manual')
-      : decisionMeta
+      ? 'manual'
+      : preview?.decision ?? null
 
   return (
     <Panel
@@ -64,11 +60,11 @@ export function ExchangeSummaryPanel({
       subtitle={selectedPartner ? `${partnerKindLabel(selectedPartner.kind)} · ${partnerModelMeta(selectedPartner.model).label}` : 'Select a partner'}
       icon={<Sparkles className="size-4" />}
       tone="lavender"
-      className="xl:sticky xl:top-24"
+      className="xl:sticky xl:top-[var(--shell-sticky-top)]"
     >
       {selectedPartner ? (
         <div className="space-y-4">
-          <div className="flex items-start gap-3 rounded-xl border border-line bg-bg/50 p-3">
+          <div className="flex items-start gap-3 rounded-card border border-line bg-bg/50 p-3">
             {selectedContact ? (
               <Avatar initials={selectedContact.avatar.initials} color={selectedContact.avatar.color} accent={selectedContact.avatar.accent} size="sm" />
             ) : (
@@ -76,11 +72,11 @@ export function ExchangeSummaryPanel({
             )}
             <div className="min-w-0">
               <p className="font-display text-sm font-semibold text-text">{selectedPartner.name}</p>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-text2">
+              <p className="mt-0.5 text-body-lg leading-relaxed text-text2">
                 {partnerModelMeta(selectedPartner.model).blurb}
               </p>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                <Badge tone="lavender-dim">{partnerKindLabel(selectedPartner.kind)}</Badge>
+                <Badge tone="info">{partnerKindLabel(selectedPartner.kind)}</Badge>
                 <Badge tone="outline">Margin {formatRateBps(selectedPartner.margin_bps, 1)}</Badge>
                 <Badge tone="outline">Counter band {formatRateBps(selectedPartner.counter_max_shortfall_bps, 1)}</Badge>
               </div>
@@ -88,14 +84,14 @@ export function ExchangeSummaryPanel({
           </div>
 
           {counterId && (
-            <div className="flex items-start gap-2 rounded-control border border-lavender/30 bg-lavender/8 px-3 py-2 text-[11px] text-lavender">
+            <div className="flex items-start gap-2 rounded-control border border-lavender/30 bg-lavender/8 px-3 py-2 text-body-lg text-lavender">
               <ArrowLeftRight className="mt-0.5 size-3.5 shrink-0" aria-hidden />
               <span>Countering an existing offer. Sending replaces the old offer with these terms.</span>
             </div>
           )}
 
           {!hasTerms ? (
-            <div className="rounded-xl border border-dashed border-line-strong px-4 py-6 text-center">
+            <div className="rounded-card border border-dashed border-line-strong px-4 py-6 text-center">
               <p className="text-xs leading-relaxed text-text3">
                 Add items or a Vault top-up on either side. The partner valuation, commission, balance
                 after and acceptance result will appear here before you send.
@@ -152,32 +148,13 @@ export function ExchangeSummaryPanel({
               </dl>
 
               {preview.reason && (
-                <p className="rounded-control border border-line bg-bg/60 px-3 py-2 text-[11px] leading-relaxed text-text2">
+                <p className="rounded-control border border-line bg-bg/60 px-3 py-2 text-body-lg leading-relaxed text-text2">
                   {preview.reason}
                 </p>
               )}
 
               {proposerDecision && (
-                <div
-                  className={cn(
-                    'space-y-1 rounded-control border px-3 py-2',
-                    proposerDecision.tone === 'profit' && 'border-profit/35 bg-profit/8',
-                    proposerDecision.tone === 'lavender' && 'border-lavender/35 bg-lavender/8',
-                    proposerDecision.tone === 'loss' && 'border-loss/35 bg-loss/8',
-                    proposerDecision.tone === 'info' && 'border-info/35 bg-info/8',
-                  )}
-                >
-                  <p className="flex items-center gap-1.5 font-display text-xs font-semibold">
-                    {proposerDecision.tone === 'profit' ? (
-                      <CheckCircle2 className="size-3.5" aria-hidden />
-                    ) : proposerDecision.tone === 'loss' ? (
-                      <TriangleAlert className="size-3.5" aria-hidden />
-                    ) : (
-                      <Clock3 className="size-3.5" aria-hidden />
-                    )}
-                    {proposerDecision.label}
-                  </p>
-                  <p className="text-[11px] leading-relaxed text-text2">{proposerDecision.note}</p>
+                <DecisionBadge decision={proposerDecision} block>
                   {preview.counter_profile_topup_cents != null && preview.counter_profile_topup_cents > 0 && (
                     <Button
                       size="xs"
@@ -188,11 +165,11 @@ export function ExchangeSummaryPanel({
                       Set top-up to {formatUsd(preview.counter_profile_topup_cents)}
                     </Button>
                   )}
-                </div>
+                </DecisionBadge>
               )}
 
               {(!preview.items_valid || !preview.profile_can_afford || !preview.partner_can_afford) && (
-                <ul className="space-y-1 text-[11px] text-loss">
+                <ul className="space-y-1 text-body-lg text-loss">
                   {!preview.items_valid && <li>Some selected items are locked, escrowed or no longer available.</li>}
                   {!preview.profile_can_afford && <li>Your Vault Balance cannot cover the top-up and commission.</li>}
                   {!preview.partner_can_afford && <li>The partner cannot cover its Vault top-up.</li>}
@@ -224,7 +201,7 @@ export function ExchangeSummaryPanel({
           >
             {counterId ? 'Send counter offer' : 'Request trade'}
           </Button>
-          <p className="text-center text-[10px] leading-relaxed text-text3">
+          <p className="text-center text-micro leading-relaxed text-text3">
             Offers expire after 12 game hours. Accepted trades settle atomically; received items get a
             30-minute purchase lock.
           </p>
@@ -249,7 +226,7 @@ export function SummaryRow({
 }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <dt className={cn('text-[11px]', strong ? 'font-semibold text-text' : 'text-text3')}>{label}</dt>
+      <dt className={cn('text-body-lg', strong ? 'font-semibold text-text' : 'text-text3')}>{label}</dt>
       <dd
         className={cn(
           'num text-right',

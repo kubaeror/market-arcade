@@ -255,26 +255,26 @@ export function ContainerResultsModal({
       <div className="space-y-3">
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
-            <p className="text-[9px] tracking-wide text-text3 uppercase">Opened</p>
+            <p className="text-micro tracking-wide text-text3 uppercase">Opened</p>
             <p className="num mt-0.5 text-sm font-semibold text-text">
               {result.opened_qty} · {result.consumed_keys} key
               {result.consumed_keys === 1 ? '' : 's'}
             </p>
           </div>
           <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
-            <p className="text-[9px] tracking-wide text-text3 uppercase">Total est. value</p>
+            <p className="text-micro tracking-wide text-text3 uppercase">Total est. value</p>
             <p className="num mt-0.5 text-sm font-semibold text-lavender">
               {formatUsd(result.total_estimated_value_cents)}
             </p>
           </div>
           <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
-            <p className="text-[9px] tracking-wide text-text3 uppercase">Best outcome</p>
+            <p className="text-micro tracking-wide text-text3 uppercase">Best outcome</p>
             <p className="num mt-0.5 text-sm font-semibold text-text">
               {formatUsd(result.best_value_cents)}
             </p>
           </div>
           <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
-            <p className="text-[9px] tracking-wide text-text3 uppercase">Reward lock</p>
+            <p className="text-micro tracking-wide text-text3 uppercase">Reward lock</p>
             <p className="inline-flex items-center gap-1 text-[11px] text-warn">
               <Lock className="size-3" aria-hidden /> Until {formatWorldTime(result.lock_until_ms)}
             </p>

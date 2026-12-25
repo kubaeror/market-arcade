@@ -22,7 +22,7 @@ fn trade_desk_stackables(world: &crate::world::World) -> Vec<(String, String, i6
         .catalog
         .skus
         .iter()
-        .filter(|(_, meta)| meta.stackable)
+        .filter(|(id, meta)| meta.stackable && world.is_sku_tradable(id))
         .map(|(id, meta)| {
             (
                 id.clone(),
@@ -130,8 +130,9 @@ pub fn ensure_trade_desk_assortment(world: &mut crate::world::World) -> Result<(
             .catalog
             .skus
             .iter()
-            .filter(|(_, meta)| {
+            .filter(|(id, meta)| {
                 !meta.stackable
+                    && world.is_sku_tradable(id)
                     && meta.category == category
                     && (world.vault_virtual_stock_enabled() || meta.wear.is_some())
             })

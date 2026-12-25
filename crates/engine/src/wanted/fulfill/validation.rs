@@ -16,6 +16,7 @@ pub(super) struct ValidatedFill {
     pub(super) unlock_at_ms: i64,
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn validate_fulfill_request(
     world: &crate::world::World,
     seller_id: &str,
@@ -25,6 +26,8 @@ pub(super) fn validate_fulfill_request(
 ) -> Result<ValidatedFill, WorldError> {
     let mut seen = BTreeSet::new();
     let mut total_qty = u64::try_from(request.instance_ids.len()).unwrap_or(u64::MAX);
+    let automated_poster = ad.poster_profile_id.is_none() || world.profile(&ad.poster_id).is_none();
+    let mut promo_discount = 0i64;
     for id in &request.instance_ids {
         if !seen.insert(id.as_str()) {
             return Err(WorldError::InvalidWantedAd(format!(
@@ -46,6 +49,7 @@ pub(super) fn validate_fulfill_request(
                 "instance `{id}` is not available from the seller"
             )));
         }
+        world.ensure_sku_tradable(&instance.sku)?;
         if instance.is_locked(now) {
             return Err(WorldError::ItemLocked {
                 item_id: id.clone(),
@@ -57,6 +61,11 @@ pub(super) fn validate_fulfill_request(
                 "instance `{id}` does not match the ad criteria"
             )));
         }
+        if automated_poster && instance.promo_purchase {
+            let cap = world.promo_purchase_guard_cap(instance.cost_basis_cents);
+            promo_discount =
+                promo_discount.saturating_add(ad.price_per_unit_cents.saturating_sub(cap).max(0));
+        }
     }
     let mut stack_totals = BTreeMap::<String, u64>::new();
     for line in &request.stacks {
@@ -64,6 +73,9 @@ pub(super) fn validate_fulfill_request(
             return Err(WorldError::InvalidQty(
                 "stack line quantity must be positive".to_string(),
             ));
+        }
+        if world.catalog.sku(&line.sku).is_some() {
+            world.ensure_sku_tradable(&line.sku)?;
         }
         if !sku_matches_criteria(world, &line.sku, &ad.criteria) {
             return Err(WorldError::WantedCriteriaMismatch(format!(
@@ -76,6 +88,16 @@ pub(super) fn validate_fulfill_request(
     }
     for (sku, qty) in &stack_totals {
         let _ = world.plan_sell(seller_id, sku, true, *qty, None)?;
+        if automated_poster
+            && let Some(discount) = world.promo_purchase_stack_discount_cents(
+                seller_id,
+                sku,
+                *qty,
+                ad.price_per_unit_cents,
+            )
+        {
+            promo_discount = promo_discount.saturating_add(discount);
+        }
     }
     if total_qty == 0 {
         return Err(WorldError::InvalidQty(
@@ -93,7 +115,9 @@ pub(super) fn validate_fulfill_request(
             "ad does not allow partial fills; deliver the full remaining quantity".to_string(),
         ));
     }
-    let payout = payout_for_qty(ad.price_per_unit_cents, total_qty)?;
+    let payout = payout_for_qty(ad.price_per_unit_cents, total_qty)?
+        .saturating_sub(promo_discount)
+        .max(0);
     if ad.escrow_remaining_cents < payout {
         return Err(WorldError::WantedAdClosed);
     }

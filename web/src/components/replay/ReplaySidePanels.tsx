@@ -35,7 +35,7 @@ export function ReplaySidePanels({
                       tone="lavender"
                     >
                       {headlinesLoading ? (
-                        <SkeletonRows rows={4} />
+                        <SkeletonRows rows={4} label="Loading…" />
                       ) : snapshotHeadlines.length === 0 ? (
                         <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
                           No newsroom stories recorded at or before the cursor for this scope.
@@ -45,10 +45,10 @@ export function ReplaySidePanels({
                           {snapshotHeadlines.map((article) => (
                             <li key={article.id} className="rounded-card border border-line bg-bg/35 px-3 py-2 text-xs">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge tone={newsCategoryTone(article.category)} className="text-[9px]">
+                                <Badge tone={newsCategoryTone(article.category)} className="text-micro">
                                   {newsCategoryLabel(article.category)}
                                 </Badge>
-                                {article.is_rumor && <Badge tone="warn" className="text-[9px]">Rumour</Badge>}
+                                {article.is_rumor && <Badge tone="warn" className="text-micro">Rumour</Badge>}
                                 <span className="num text-[10px] text-text3">
                                   {formatWorldTime(article.world_time_ms)}
                                 </span>
@@ -74,7 +74,7 @@ export function ReplaySidePanels({
                       icon={<ClipboardList className="size-4" aria-hidden />}
                     >
                       {ordersLoading ? (
-                        <SkeletonRows rows={4} />
+                        <SkeletonRows rows={4} label="Loading…" />
                       ) : snapshotOrders.length === 0 ? (
                         <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
                           No own orders created at or before the cursor{activeSku ? ` for ${skuDisplayName(activeSku)}` : ''}.
@@ -105,7 +105,7 @@ export function ReplaySidePanels({
                                   {skuDisplayName(order.sku)}
                                 </TD>
                                 <TD>
-                                  <Badge tone={order.side === 'buy' ? 'lavender-dim' : 'lavender'} className="text-[9px] uppercase">
+                                  <Badge tone={order.side === 'buy' ? 'info' : 'lavender'} className="text-micro uppercase">
                                     {order.side}
                                   </Badge>
                                 </TD>
@@ -122,10 +122,10 @@ export function ReplaySidePanels({
                                       order.status === 'filled'
                                         ? 'profit'
                                         : order.status === 'open' || order.status === 'partially_filled'
-                                          ? 'lavender-dim'
+                                          ? 'info'
                                           : 'neutral'
                                     }
-                                    className="text-[9px]"
+                                    className="text-micro"
                                   >
                                     {orderStatusLabel(order.status)}
                                   </Badge>

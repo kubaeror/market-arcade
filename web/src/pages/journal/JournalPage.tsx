@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { ArrowRight, BookOpen, Download, Lock, RefreshCw } from 'lucide-react'
 
 import { errorMessage, isApiError } from '../../api/client'
@@ -20,7 +19,9 @@ import {
 } from '../../lib/journal'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
-import { buttonClasses } from '../../components/ui/buttonClasses'
+import { PageHeader } from '../../components/layout/PageHeader'
+import { PageShell } from '../../components/layout/PageShell'
+import { ButtonLink } from '../../components/ui/ButtonLink'
 import { useToast } from '../../components/ui/ToastContext'
 import { JournalEntriesTable } from '../../components/journal/JournalEntriesTable'
 import { JournalEntryEditor } from '../../components/journal/JournalEntryEditor'
@@ -140,45 +141,31 @@ export function JournalPage() {
     tagFilter !== 'all' || venueFilter !== 'all' || range !== 'all' || search.trim() !== ''
 
   return (
-    <div className="mx-auto max-w-[1520px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
-      <section className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(60% 120% at 4% 0%, rgba(183,167,255,0.14), transparent 58%), radial-gradient(50% 110% at 96% 0%, rgba(128,108,245,0.11), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
-          }}
-        />
-        <div className="relative flex flex-wrap items-start justify-between gap-4 p-4 lg:p-5">
-          <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-lavender-dim/35 bg-lavender-dim/10 text-lavender-dim shadow-[0_0_28px_-10px_rgba(183,167,255,0.8)]">
-              <BookOpen className="size-5" aria-hidden />
-            </span>
-            <div>
-              <p className="micro-label text-lavender-dim/80">Private Trade Journal</p>
-              <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
-                Your trades, tags, notes and thesis.
-              </h1>
-              <p className="mt-1 max-w-3xl text-xs leading-relaxed text-text2">
-                Built from public Global Tape fills involving your profile plus private Quiet Desk
-                history — entirely private. Overlay strategy tags, notes and a thesis; filter by
-                tag, venue, date range or text; track per-tag win rate, P&amp;L and ROI; export any
-                view to CSV.
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <Badge tone="lavender-dim">{entries.length} trade entr{entries.length === 1 ? 'y' : 'ies'}</Badge>
-                <Badge tone="lavender">{annotationList.length} annotated</Badge>
-                <Badge tone="neutral" className="gap-1">
-                  <Lock className="size-3" aria-hidden /> Private profile data
-                </Badge>
-                {quietLocked && (
-                  <Badge tone="warn">Quiet Desk history locked — unlock Cipher to include private deals</Badge>
-                )}
-              </div>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+    <PageShell width="wide">
+      <PageHeader
+        hero
+        icon={<BookOpen className="size-5" aria-hidden />}
+        eyebrow="Private Trade Journal"
+        title="Your trades, tags, notes and thesis."
+        subtitle="Built from public Global Tape fills involving your profile plus private Quiet Desk history — entirely private. Overlay strategy tags, notes and a thesis; filter by tag, venue, date range or text; track per-tag win rate, P&L and ROI; export any view to CSV."
+        badges={
+          <>
+            <Badge tone="info">
+              {entries.length} trade entr{entries.length === 1 ? 'y' : 'ies'}
+            </Badge>
+            <Badge tone="lavender">{annotationList.length} annotated</Badge>
+            <Badge tone="neutral" className="gap-1">
+              <Lock className="size-3" aria-hidden /> Private profile data
+            </Badge>
+            {quietLocked && (
+              <Badge tone="warn">
+                Quiet Desk history locked — unlock Cipher to include private deals
+              </Badge>
+            )}
+          </>
+        }
+        actions={
+          <>
             <Button
               variant="primary"
               size="sm"
@@ -197,12 +184,12 @@ export function JournalPage() {
             >
               Refresh
             </Button>
-            <Link to="/portfolio?tab=journal" className={buttonClasses('ghost', 'sm')}>
-              Portfolio <ArrowRight className="size-3.5" aria-hidden />
-            </Link>
-          </div>
-        </div>
-      </section>
+            <ButtonLink to="/portfolio?tab=journal" variant="ghost" size="sm" rightIcon={<ArrowRight className="size-3.5" aria-hidden />}>
+              Portfolio
+            </ButtonLink>
+          </>
+        }
+      />
 
       <JournalSummaryCards
         entriesCount={entries.length}
@@ -271,6 +258,6 @@ export function JournalPage() {
           })
         }}
       />
-    </div>
+    </PageShell>
   )
 }

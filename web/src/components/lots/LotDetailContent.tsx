@@ -82,7 +82,7 @@ export function LotDetailContent({
           defaultExpanded
         />
         {lot.preview_locked && lot.bid_requires_trust != null && (
-          <p className="rounded-control border border-warn/25 bg-warn/6 px-3 py-2 text-[11px] text-warn">
+          <p className="rounded-control border border-warn/25 bg-warn/6 px-3 py-2 text-body-lg text-warn">
             Bidding this liquidation lot requires Elias Ward Trust L{lot.bid_requires_trust}. Preview access and
             bid access unlock through his Network perks (Lot Previews L2, Liquidation Auctions L3).
           </p>
@@ -92,7 +92,7 @@ export function LotDetailContent({
       {auctionLike && <LotBidHistory lot={lot} profileId={profileId} live={live} />}
 
       {lot.settlement && (
-        <section className="rounded-xl border border-profit/25 bg-profit/6 p-3 text-[11px]">
+        <section className="rounded-card border border-profit/25 bg-profit/6 p-3 text-body-lg">
           <p className="font-display text-xs font-semibold text-profit">Settlement record</p>
           <div className="mt-1.5 grid gap-1 sm:grid-cols-3">
             <span className="text-text3">
@@ -118,7 +118,7 @@ export function LotDetailContent({
       )}
 
       {lot.status !== 'live' && (
-        <div className="rounded-xl border border-line bg-bg/50 px-3 py-2.5 text-xs text-text2">
+        <div className="rounded-card border border-line bg-bg/50 px-3 py-2.5 text-xs text-text2">
           This lot is <span className="font-semibold text-text">{lotStatusLabel(lot.status)}</span>
           {lot.reason ? ` — ${lot.reason}` : ''}.
           {lot.settlement && lot.owner_profile_id === profileId
@@ -147,7 +147,7 @@ export function LotDetailContent({
       )}
 
       {live && own && (
-        <div className="flex items-start gap-2 rounded-xl border border-lavender/25 bg-lavender/6 px-3 py-2.5 text-[11px] leading-relaxed text-text2">
+        <div className="flex items-start gap-2 rounded-card border border-lavender/25 bg-lavender/6 px-3 py-2.5 text-body-lg leading-relaxed text-text2">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-lavender" aria-hidden />
           <span>
             You own this lot. Self-bidding and self-buying are blocked by the engine.

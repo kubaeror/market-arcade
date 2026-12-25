@@ -6,7 +6,7 @@ import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatPercentBps, formatQty } from '../../lib/format'
 import { Badge, RarityPill } from '../ui/Badge'
 import { EmptyState, ErrorState } from '../ui/States'
-import { ItemImage } from '../ui/ItemImage'
+import { ItemFrame } from '../ui/ItemFrame'
 import { Modal } from '../ui/Modal'
 import { ProgressBar } from '../ui/ProgressBar'
 import { Skeleton, SkeletonRows } from '../ui/Skeleton'
@@ -52,7 +52,7 @@ export function CollectionDetailModal({ collectionId, onClose }: CollectionDetai
       {detailQuery.isLoading && !detail ? (
         <div className="space-y-3">
           <Skeleton className="h-16 w-full" />
-          <SkeletonRows rows={6} />
+          <SkeletonRows rows={6} label="Loading…" />
         </div>
       ) : detailQuery.isError && !detail ? (
         <ErrorState
@@ -74,7 +74,7 @@ export function CollectionDetailModal({ collectionId, onClose }: CollectionDetai
                     {formatQty(progress.owned_distinct)} of{' '}
                     {formatQty(progress.total_distinct)} distinct items owned
                   </p>
-                  <p className="num mt-0.5 text-[11px] text-text3">
+                  <p className="num mt-0.5 text-micro text-text3">
                     {formatQty(progress.owned_units)} total units ·{' '}
                     {formatPercentBps(progress.completion_bps, {
                       signed: false,
@@ -83,7 +83,7 @@ export function CollectionDetailModal({ collectionId, onClose }: CollectionDetai
                     })}
                   </p>
                 </div>
-                {completed && <Badge tone="mint">Completed</Badge>}
+                {completed && <Badge tone="profit">Completed</Badge>}
               </div>
               <ProgressBar
                 value={progress.completion_bps}
@@ -124,7 +124,7 @@ export function CollectionDetailModal({ collectionId, onClose }: CollectionDetai
                       <h3 className="font-display text-xs font-semibold tracking-wide text-text2 uppercase">
                         {category.category_name}
                       </h3>
-                      <span className="num text-[10px] text-text3">{category.count} items</span>
+                      <span className="num text-micro text-text3">{category.count} items</span>
                     </div>
                     <ul className="grid gap-2 sm:grid-cols-2">
                       {items.map((item) => {
@@ -139,14 +139,13 @@ export function CollectionDetailModal({ collectionId, onClose }: CollectionDetai
                             data-testid="collection-item"
                             data-owned={item.owned ? 'true' : 'false'}
                           >
-                            <div
-                              className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line/70"
-                              style={{
-                                background: `radial-gradient(90% 90% at 50% 20%, ${item.rarity_color}2e, #17151f 80%)`,
-                              }}
-                            >
-                              <ItemImage image={item.image} alt="" className="size-full p-1" />
-                            </div>
+                            <ItemFrame
+                              image={item.image}
+                              alt=""
+                              color={item.rarity_color}
+                              className="flex size-12 shrink-0 items-center justify-center rounded-inner"
+                              imageClassName="p-1"
+                            />
                             <div className="min-w-0 flex-1">
                               <p className="truncate text-xs font-semibold text-text" title={displayName}>
                                 {displayName}
@@ -155,10 +154,10 @@ export function CollectionDetailModal({ collectionId, onClose }: CollectionDetai
                                 <RarityPill
                                   label={item.rarity_name}
                                   color={item.rarity_color}
-                                  className="text-[10px]"
+                                  className="text-micro"
                                 />
                                 {item.owned ? (
-                                  <Badge tone="mint">
+                                  <Badge tone="profit">
                                     Owned{item.owned_units > 1 ? ` · ${formatQty(item.owned_units)}` : ''}
                                   </Badge>
                                 ) : (

@@ -10,6 +10,7 @@ import { quietPctLabel } from '../../lib/quiet'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { Panel } from '../ui/Card'
 import { ItemImage } from '../ui/ItemImage'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
@@ -41,7 +42,7 @@ export function QuietIndicationsPanel({
   const details = useSkuLookup(uniqueSkus)
 
   if (loading) {
-    return <SkeletonRows rows={5} />
+    return <SkeletonRows rows={5} label="Loading quiet indications" />
   }
   if (error) {
     return <ErrorState error={error} onRetry={onRetry} />
@@ -68,7 +69,7 @@ export function QuietIndicationsPanel({
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="flex items-center gap-2 text-[11px] leading-relaxed text-text3">
+        <p className="flex items-center gap-2 text-body-lg leading-relaxed text-text3">
           <EyeOff className="size-3.5 text-lavender" aria-hidden />
           Private indications are visible only to you. Accepting executes against the counterparty’s private book —
           no public print or market impact.
@@ -132,25 +133,30 @@ function IndicationTable({
   onOpen: (indication: QuietIndication) => void
 }) {
   return (
-    <section className="panel-surface overflow-hidden">
-      <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <div>
-          <h3 className="flex items-center gap-2 font-display text-sm font-semibold text-text">
-            <span
-              className={cn(
-                'size-2 rounded-full',
-                tone === 'lavender' ? 'bg-lavender shadow-[0_0_8px_#806cf5]' : 'bg-lavender-dim shadow-[0_0_8px_#ccd2ff]',
-              )}
-              aria-hidden
-            />
-            {title}
-            <Badge tone={tone === 'lavender' ? 'lavender' : 'lavender-dim'} className="num">
-              {items.length}
-            </Badge>
-          </h3>
-          <p className="mt-0.5 text-[11px] text-text3">{subtitle}</p>
-        </div>
-      </header>
+    <Panel
+      tone={tone}
+      title={
+        <span className="flex items-center gap-2">
+          <span
+            className={cn(
+              'size-2 rounded-full',
+              tone === 'lavender'
+                ? 'bg-lavender shadow-[0_0_8px_var(--color-lavender)]'
+                : 'bg-lavender-dim shadow-[0_0_8px_var(--color-lavender-dim)]',
+            )}
+            aria-hidden
+          />
+          {title}
+        </span>
+      }
+      subtitle={subtitle}
+      action={
+        <Badge tone={tone === 'lavender' ? 'lavender' : 'info'} className="num">
+          {items.length}
+        </Badge>
+      }
+      bodyClassName="p-0"
+    >
       {items.length === 0 ? (
         <p className="px-4 py-6 text-center text-xs text-text3">{emptyLabel}</p>
       ) : (
@@ -178,10 +184,10 @@ function IndicationTable({
                   <TD>
                     <div className="flex items-center gap-2.5">
                       <div
-                        className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
+                        className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-inner border border-line"
                         style={{
                           background: detail
-                            ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}30, #16141d 80%)`
+                            ? `radial-gradient(circle at 50% 30%, ${detail.rarity_color}30, var(--color-canvas) 80%)`
                             : undefined,
                         }}
                       >
@@ -194,7 +200,7 @@ function IndicationTable({
                         >
                           {displayName}
                         </p>
-                        <p className="text-[10px] text-text3" title={indication.sku}>
+                        <p className="text-micro text-text3" title={indication.sku}>
                           {[
                             detail?.wear_name ?? wearText(detail?.wear ?? null),
                             detail?.edition && detail.edition !== 'normal'
@@ -213,10 +219,10 @@ function IndicationTable({
                   <TD className="num text-right font-semibold text-text">{quietPctLabel(indication.pct_bps)}</TD>
                   <TD className="num text-right text-text2">
                     {impliedCents != null ? formatUsd(impliedCents) : '—'}
-                    {detail && <span className="block text-[9px] text-text3">FVM {formatUsd(detail.fvm_cents)}</span>}
+                    {detail && <span className="block text-micro text-text3">FVM {formatUsd(detail.fvm_cents)}</span>}
                   </TD>
                   <TD>
-                    <span className={cn('num inline-flex items-center gap-1 text-[11px]', expired ? 'text-text3' : 'text-text2')}>
+                    <span className={cn('num inline-flex items-center gap-1 text-body-lg', expired ? 'text-text3' : 'text-text2')}>
                       <Clock3 className="size-3" aria-hidden />
                       {expired ? 'Expired' : formatCountdown(indication.expires_at_ms - nowMs)}
                     </span>
@@ -242,6 +248,6 @@ function IndicationTable({
           </TBody>
         </Table>
       )}
-    </section>
+    </Panel>
   )
 }

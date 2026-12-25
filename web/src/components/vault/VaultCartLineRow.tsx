@@ -51,7 +51,7 @@ export function VaultCartLineRow({
           onClick={onClose}
           className="size-14 shrink-0 overflow-hidden rounded-lg border border-line bg-bg"
           style={{
-            background: `radial-gradient(100% 100% at 50% 0%, ${line.rarityColor}2c, #16141d 72%)`,
+            background: `radial-gradient(100% 100% at 50% 0%, ${line.rarityColor}2c, var(--color-hero-to) 72%)`,
           }}
         >
           <ItemImage image={line.image} alt={displayName} className="size-full p-1" />
@@ -67,7 +67,7 @@ export function VaultCartLineRow({
               >
                 {displayName}
               </Link>
-              <p className="mt-0.5 truncate text-[10px] text-text3">
+              <p className="mt-0.5 truncate text-micro text-text3">
                 {line.kind === 'instance'
                   ? `${line.variantLine || 'Unique instance'} · ${instanceDisplayName(line.instanceId)}`
                   : line.variantLine || 'Stackable'}
@@ -97,23 +97,23 @@ export function VaultCartLineRow({
                   quickMax={false}
                 />
               ) : (
-                <span className="inline-flex items-center rounded-control border border-line bg-bg/60 px-2.5 py-1.5 text-[11px] text-text2">
+                <span className="inline-flex items-center rounded-control border border-line bg-bg/60 px-2.5 py-1.5 text-micro text-text2">
                   Unique · qty 1
                 </span>
               )}
               {line.kind === 'stack' && (
-                <p className="num mt-1 text-[10px] text-text3">
+                <p className="num mt-1 text-micro text-text3">
                   {available} available{previewLine?.promo_id ? ' · promo price' : ''}
                 </p>
               )}
             </div>
-            <div className="text-right text-[11px]">
+            <div className="text-right text-micro">
               <p className="num text-text2">
                 {formatUsd(unitPrice)} <span className="text-text3">× {line.qty}</span>
               </p>
               <p className="num mt-0.5 text-sm font-semibold text-text">{formatUsd(lineTotal)}</p>
               {previewLine?.promo_id && (
-                <Badge tone="mint" className="mt-1">
+                <Badge tone="profit" className="mt-1">
                   Promo applied
                 </Badge>
               )}
@@ -121,20 +121,20 @@ export function VaultCartLineRow({
           </div>
 
           {changed && (
-            <p className="mt-1.5 flex items-start gap-1.5 text-[11px] text-warn">
+            <p className="mt-1.5 flex items-start gap-1.5 text-micro text-warn">
               <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden />
               {changed.message}
             </p>
           )}
           {previewLine && !previewLine.valid && !changed && (
-            <p className="mt-1.5 text-[11px] text-loss">
+            <p className="mt-1.5 text-micro text-loss">
               {previewLine.reason
                 ? `Unavailable (${checkoutReasonLabel(previewLine.reason)})`
                 : 'Unavailable at checkout'}
             </p>
           )}
           {previewLine && previewLine.valid && available < line.qty && (
-            <p className="mt-1.5 text-[11px] text-loss">
+            <p className="mt-1.5 text-micro text-loss">
               Only {available} left — reduce quantity or return to cart.
             </p>
           )}

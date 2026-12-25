@@ -80,10 +80,10 @@ export function predictionPositionStatusLabel(
 
 export function predictionStatusTone(
   status: PredictionStatus | string,
-): 'lavender-dim' | 'warn' | 'profit' | 'neutral' {
+): 'info' | 'warn' | 'profit' | 'neutral' {
   switch (status) {
     case 'open':
-      return 'lavender-dim'
+      return 'info'
     case 'closed':
       return 'warn'
     case 'resolved':

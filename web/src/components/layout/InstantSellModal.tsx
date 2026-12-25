@@ -31,7 +31,7 @@ export function InstantSellModal({ open, onClose }: { open: boolean; onClose: ()
         description="Loading your inventory for an instant Vault Balance quote…"
         size="lg"
       >
-        <SkeletonRows rows={6} />
+        <SkeletonRows rows={6} label="Loading…" />
       </Modal>
     )
   }

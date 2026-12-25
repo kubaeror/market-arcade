@@ -45,11 +45,11 @@ export function FlashDealsStrip({
             <Flame className="size-3.5" aria-hidden />
           </span>
           Flash Deals
-          <span className="text-[11px] font-normal text-text3">
+          <span className="text-micro font-normal text-text3">
             limited unit caps · revalidated at checkout
           </span>
         </h2>
-        <Link to="/vault?only_sale=1" className="text-[11px] font-semibold text-lavender hover:underline">
+        <Link to="/vault?only_sale=1" className="text-micro font-semibold text-lavender hover:underline">
           View all promos
         </Link>
       </div>
@@ -70,7 +70,7 @@ export function FlashDealsStrip({
               <span
                 className="relative flex size-[72px] shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
                 style={{
-                  background: `radial-gradient(100% 100% at 50% 0%, ${item.rarity_color}2e, #16141d 72%)`,
+                  background: `radial-gradient(100% 100% at 50% 0%, ${item.rarity_color}2e, var(--color-hero-to) 72%)`,
                 }}
               >
                 <ItemImage
@@ -79,7 +79,7 @@ export function FlashDealsStrip({
                   className="size-full p-1.5"
                   glowColor={item.rarity_color}
                 />
-                <span className="num absolute top-1 left-1 rounded border border-purple/45 bg-black/70 px-1 text-[10px] font-bold text-lavender">
+                <span className="num absolute top-1 left-1 rounded border border-purple/45 bg-black/70 px-1 text-micro font-bold text-lavender">
                   {formatDiscountBps(promo.discount_bps)}
                 </span>
               </span>
@@ -92,7 +92,7 @@ export function FlashDealsStrip({
                 </span>
                 <span className="mt-0.5 flex items-center gap-1.5">
                   <span className="num text-sm font-bold text-lavender">{formatUsd(item.sale_cents)}</span>
-                  <span className="num text-[10px] text-text3 line-through decoration-text3/60">
+                  <span className="num text-micro text-text3 line-through decoration-text3/60">
                     {formatUsd(item.reference_price_cents)}
                   </span>
                 </span>
@@ -102,7 +102,7 @@ export function FlashDealsStrip({
                     style={{ width: `${width}%` }}
                   />
                 </span>
-                <span className="mt-1 flex items-center justify-between gap-2 text-[10px] text-text3">
+                <span className="mt-1 flex items-center justify-between gap-2 text-micro text-text3">
                   <span className="num">{formatQty(promo.remaining_qty)} left</span>
                   <Countdown targetMs={promo.end_at_ms} nowMs={worldTimeMs} />
                 </span>

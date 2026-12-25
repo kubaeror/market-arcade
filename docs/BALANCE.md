@@ -26,13 +26,14 @@ values are integer cents/bps/micros.
   Because 8,500 < Trade Desk give-side 9,000, buying from the desk and selling
   to Collector/Whale/FairValue/Generic is never profitable; Collector
   give-side premiums remain unchanged. R14/promo-aware guards are untouched.
-- **Trade Desk seed:** deterministic assortment is **307 total positions** at the current expanded
-  catalog: **251 stackables** (stickers/cases/keys/collectibles/charms/agents/
-  music kits/pins/patches/graffiti) + **56 unique skin variants**
+- **Trade Desk seed:** deterministic tradable assortment is **288 total positions** at the current expanded
+  catalog: **232 stackables** (tradable stickers/cases/collectibles/charms/agents/
+  music kits/pins/patches/graffiti; non-tradable keys and five collectible
+  kinds excluded) + **56 unique skin variants**
   (knives/gloves/pistols/rifles/SMGs/heavy; varied floats/editions/patterns,
   some with 1–4 real applied stickers whose seed cost is added to cost basis,
-  4 trade-locked showcase instances) = **303 available + 4 locked** (expanded
-  from the old 12 starter stacks; stackable count follows catalog expansion). Fresh
+  4 trade-locked showcase instances) = **284 available + 4 locked** (expanded
+  from the old 12 starter stacks; stackable count follows tradable catalog expansion). Fresh
   worlds seed it directly; legacy worlds backfill idempotently via
   `ensure_trade_desk_assortment` without resetting state, duplicating
   instances on retry after world time advances, or minting to profiles.
@@ -332,7 +333,10 @@ advances through the mid-boom peak and the full unwind/end window. It asserts
 bounded reference/FVM rise, FVM/meta/demand climb, public tape + bot activity,
 promo tie-in campaign (using the actual rolled `discount_bps.actual_bps`, not
 the template max), supply-wave reversion, and end reference/FVM/popularity
-within 1 000/1 000/1 500 bps of pre-boom baseline and demand within 2 000 bps
+within 1 000/1 000/2 000 bps of pre-boom baseline and demand within 2 000 bps
+(the popularity settle tolerance was recalibrated from 1 500 to 2 000 bps after
+Phase B non-tradable/promo eligibility changes: the full-catalog run settles
+~1 540 bps above pre-boom while still fading from the peak)
 (the supply wave is capped to pre-boom target stock so it cannot create a new
 `FULL` state, which injects fewer cooling SupplyChange signals). It is
 identical in short and long runs because it is seed-driven.

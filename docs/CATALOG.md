@@ -53,6 +53,30 @@ Attribution: CS2 item names, rarities, categories and images are the property of
 | `patches` | Patches | 112 | 10 |
 | `graffiti` | Graffiti | 2144 | 10 |
 
+### Non-tradable classification (marketplace policy)
+
+Single-source helper `domain::catalog::is_tradable_classification` (mirrored by
+`CatalogIndex::base_is_tradable` / `sku_is_tradable`, `is_sku_retail_sellable`
+and `is_sku_promo_eligible`) marks the following catalog items **non-tradable**:
+
+- all keys (`item_type == "key"` or `category == "keys"`): 39 base items in the
+  shipped catalog. Keys stay purchasable from VAULT730 at **normal price only**
+  (no promos, no buyback, no trading) and remain allowed as Armory rewards and
+  container-opening consumables.
+- five collectible medal/trophy kinds: `service_medal` (75),
+  `premier_season_coin` (145), `tournament_finalist_trophy` (100),
+  `old_pick_em_trophy` (33), `fantasy_trophy` (9) — 362 base items. Hidden from
+  Vault retail and excluded from every acquisition/minting source
+  (Armory/quests/containers/events/bot seeds) and all trading venues.
+
+Pins, other coins/collectibles, passes, stars, skins, stickers, cases, capsules,
+charms, agents, music kits, patches and graffiti remain tradable. Server read
+models apply these shared helpers (never duplicated kind lists) so lists,
+facets, totals, search, suggestions, cached rows and ETags stay consistent;
+legacy owned non-tradables remain in inventory with `tradable: false` until a
+reset, and hydration cleanly cancels/refunds legacy trading state referencing
+them (see `docs/API.md`).
+
 ## JSON schema (`schema_version = 1`)
 
 Top-level fields: `schema_version` (integer), `catalog_version` (string), `generated_at`

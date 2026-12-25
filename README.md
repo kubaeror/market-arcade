@@ -259,7 +259,7 @@ cargo run -p server -- reset --confirm RESET --seed 730 --data-dir data \
 
 The operator HTTP routes remain available for runtime admin:
 `POST /api/operator/world/reset` (body `{"confirm":"RESET","seed":...}`),
-code create/list/revoke, profile list/retire, Quiet aggregate summary and
+code create/list/revoke, profile list/retire/permanent delete, Quiet aggregate summary and
 operator lot cancel. Operator routes require `Authorization: Bearer
 <OPERATOR_KEY>`.
 

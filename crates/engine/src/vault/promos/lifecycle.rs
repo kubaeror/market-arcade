@@ -14,8 +14,10 @@ impl crate::world::World {
     ///
     /// # Errors
     ///
-    /// Returns [`WorldError::InvalidSku`] for unknown SKUs or
-    /// [`WorldError::InvalidAmount`] for invalid discount/qty/time ranges.
+    /// Returns [`WorldError::InvalidSku`] for unknown SKUs,
+    /// [`WorldError::ItemNotTradable`] for non-tradable SKUs we do not promote
+    /// (keys and the five collectible kinds), or [`WorldError::InvalidAmount`]
+    /// for invalid discount/qty/time ranges.
     #[allow(clippy::too_many_arguments)]
     pub fn create_vault_promo(
         &mut self,
@@ -28,6 +30,11 @@ impl crate::world::World {
     ) -> Result<Promo, WorldError> {
         if self.catalog.sku(sku).is_none() {
             return Err(WorldError::InvalidSku(sku.to_string()));
+        }
+        if !self.is_sku_promo_eligible(sku) {
+            return Err(WorldError::ItemNotTradable {
+                sku: sku.to_string(),
+            });
         }
         if discount_bps == 0 || discount_bps >= 10_000 {
             return Err(WorldError::InvalidAmount(
@@ -123,7 +130,11 @@ impl crate::world::World {
             .vault
             .promos
             .iter()
-            .filter(|promo| promo.is_active(now) && promo.kind == "clearance")
+            .filter(|promo| {
+                promo.is_active(now)
+                    && promo.kind == "clearance"
+                    && self.is_sku_promo_eligible(&promo.sku)
+            })
             .count();
         let max_concurrent = usize::from(self.rules.promos.max_concurrent.max(1));
         let max_clearance = usize::from(self.rules.promos.max_clearance_concurrent.max(1));

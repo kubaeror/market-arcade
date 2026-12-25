@@ -128,7 +128,7 @@ export function PositionsPanel({
               Shares stay in your position through close and settle automatically at resolution.
             </p>
           </div>
-          <Badge tone="lavender-dim" mono>
+          <Badge tone="info" mono>
             total mark {formatUsd(totalValue)}
           </Badge>
         </header>
@@ -193,7 +193,7 @@ export function PositionsPanel({
                         <Badge
                           tone={
                             position.status === 'open'
-                              ? 'lavender-dim'
+                              ? 'info'
                               : position.status === 'closed'
                                 ? 'warn'
                                 : 'neutral'

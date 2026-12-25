@@ -18,6 +18,7 @@ import {
   selectionUnitCount,
   type ItemSelection,
 } from '../../lib/items'
+import { countNonTradableItems } from '../../lib/tradability'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { Modal } from '../ui/Modal'
@@ -60,6 +61,10 @@ export function CreateBundleLotModal({
   const inventoryQuery = useInventoryList({ group_by: 'none' }, open)
   const inventory = useMemo(
     () => normalizeSelectableInventory(inventoryQuery.data?.items ?? []),
+    [inventoryQuery.data?.items],
+  )
+  const hiddenNonTradableCount = useMemo(
+    () => countNonTradableItems(inventoryQuery.data?.items ?? []),
     [inventoryQuery.data?.items],
   )
   const [step, setStep] = useState(1)
@@ -219,7 +224,7 @@ export function CreateBundleLotModal({
         }
       >
         <div className="space-y-4">
-          <ol className="flex items-center gap-2 text-[11px]">
+          <ol className="flex items-center gap-2 text-body-lg">
             {['Select items', 'Price & duration', 'Review'].map((label, index) => {
               const number = index + 1
               const active = step === number
@@ -228,7 +233,7 @@ export function CreateBundleLotModal({
                 <li key={label} className="flex flex-1 items-center gap-2">
                   <span
                     className={cn(
-                      'flex size-5 items-center justify-center rounded-full border text-[10px] font-bold',
+                      'flex size-5 items-center justify-center rounded-full border text-micro font-bold',
                       active
                         ? 'border-lavender bg-lavender/15 text-lavender'
                         : done
@@ -247,7 +252,7 @@ export function CreateBundleLotModal({
 
           {step === 1 && (
             <div className="space-y-3">
-              <div className="flex items-center justify-between text-[11px] text-text3">
+              <div className="flex items-center justify-between text-body-lg text-text3">
                 <span>Pick unique instances and partial stack quantities to escrow.</span>
                 <span className="num text-text2">
                   {positions} positions · {units} units
@@ -261,6 +266,7 @@ export function CreateBundleLotModal({
                 emptyDescription="Locked, listed or escrowed items cannot enter a bundle lot."
                 heightClass="max-h-[400px]"
                 disabledReason="Unlock or acquire items first."
+                excludedNonTradableCount={hiddenNonTradableCount}
               />
             </div>
           )}

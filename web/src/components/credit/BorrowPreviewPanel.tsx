@@ -44,7 +44,7 @@ export function BorrowPreviewPanel({
 }) {
   const amountValid = amountInput.trim() !== '' && parsedAmount != null
   return (
-      <div className="space-y-3 xl:sticky xl:top-24">
+      <div className="space-y-3 xl:sticky xl:top-[var(--shell-sticky-top)]">
         <section className="panel-surface overflow-hidden">
           <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
             <div>
@@ -230,7 +230,7 @@ function BorrowMetric({
 }) {
   return (
     <div className="rounded-lg border border-line/70 bg-bg/40 px-2.5 py-2">
-      <p className="text-[9px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p className={cn('num mt-0.5 text-xs font-semibold', tone === 'lavender' ? 'text-lavender' : 'text-text')}>
         {value}
       </p>

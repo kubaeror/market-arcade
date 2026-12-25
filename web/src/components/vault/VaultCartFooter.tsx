@@ -101,7 +101,7 @@ export function VaultCartFooter({
             <Link
               to="/inventory"
               onClick={onClose}
-              className="inline-flex h-8 items-center rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:border-purple/50 hover:text-lavender"
+              className="inline-flex h-8 items-center rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:border-purple/50 hover:text-lavender"
             >
               Sell items to VAULT730
             </Link>

@@ -80,7 +80,7 @@ function ItemCard({
           <div className="flex items-center gap-1.5">
             <p className="truncate font-display text-xs font-semibold text-text">{item.name}</p>
             {item.unlocked ? (
-              <Badge tone="profit" className="px-1.5 py-0 text-[9px]">
+              <Badge tone="profit" className="px-1.5 py-0 text-micro">
                 Owned
               </Badge>
             ) : (
@@ -155,7 +155,7 @@ export function OfficeSidebar({
             </p>
           </div>
           <div className="flex items-center gap-1.5">
-            <Badge tone={selectedSlot ? 'lavender-dim' : 'neutral'} mono>
+            <Badge tone={selectedSlot ? 'info' : 'neutral'} mono>
               {selectedSlotLabel}
             </Badge>
             <button
@@ -221,11 +221,11 @@ export function OfficeSidebar({
                     </p>
                     {theme.unlocked ? (
                       active ? (
-                        <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+                        <Badge tone="lavender" className="px-1.5 py-0 text-micro">
                           Active
                         </Badge>
                       ) : (
-                        <Badge tone="profit" className="px-1.5 py-0 text-[9px]">
+                        <Badge tone="profit" className="px-1.5 py-0 text-micro">
                           Owned
                         </Badge>
                       )
@@ -328,7 +328,7 @@ export function OfficeSidebar({
                 <h3 className="text-[10px] font-semibold tracking-[0.12em] text-text3 uppercase">
                   Showcase inventory {activeDisplaySlot != null ? `· placing into display slot ${activeDisplaySlot + 1}` : ''}
                 </h3>
-                <Badge tone="lavender-dim" className="gap-1">
+                <Badge tone="info" className="gap-1">
                   <Sparkles className="size-2.5" aria-hidden /> {inventoryItems.length} owned
                 </Badge>
               </div>

@@ -17,11 +17,11 @@ export function LotBidHistory({ lot, profileId, live }: { lot: LotView; profileI
             <History className="size-3.5 text-text3" aria-hidden /> Bid history
           </h3>
           {lot.bids.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-line px-3 py-4 text-center text-[11px] text-text3">
+            <p className="rounded-card border border-dashed border-line px-3 py-4 text-center text-body-lg text-text3">
               No bids yet. {live ? 'Place the first bid to lead the auction.' : ''}
             </p>
           ) : (
-            <div className="overflow-hidden rounded-xl border border-line">
+            <div className="overflow-hidden rounded-card border border-line">
               <Table>
                 <THead>
                   <TR>
@@ -49,7 +49,7 @@ export function LotBidHistory({ lot, profileId, live }: { lot: LotView; profileI
                           {lotBidStatusLabel(bid.status)}
                         </Badge>
                       </TD>
-                      <TD className="whitespace-nowrap text-[11px] text-text3">{formatWorldTime(bid.at_ms)}</TD>
+                      <TD className="whitespace-nowrap text-body-lg text-text3">{formatWorldTime(bid.at_ms)}</TD>
                     </TR>
                   ))}
                 </TBody>

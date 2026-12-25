@@ -66,7 +66,7 @@ export function StickerSuccessView({
                         : 'border-dashed border-line text-text3',
                   )}
                 >
-                  <span className="micro-label text-[9px] text-text3">Slot {slot + 1}</span>
+                  <span className="micro-label text-micro text-text3">Slot {slot + 1}</span>
                   <span
                     className="mt-1 line-clamp-2 break-all"
                     title={item ? skuDisplayName(item.sticker_sku) : undefined}

@@ -26,7 +26,7 @@ test.describe('profiles, onboarding and shell', () => {
 
     // Market shell loaded with balances and live chrome.
     await expect(
-      page.getByRole('heading', { name: 'Best prices. Instant delivery' }),
+      page.getByRole('heading', { name: 'Market', exact: true }),
     ).toBeVisible()
     await expect(page.getByRole('button', { name: /Open basket/i })).toBeVisible()
     await expect(page.locator('header a[href="/market"]').first()).toBeVisible()

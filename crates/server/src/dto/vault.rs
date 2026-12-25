@@ -125,6 +125,10 @@ pub struct VaultItemSummary {
     /// True when the current price is an active promo price (purchase carries
     /// the promo-purchase buyback guard).
     pub promo_purchase: bool,
+    /// Whether the SKU is tradable at player venues (false for keys and the
+    /// five hidden collectible medal/trophy kinds). Keys remain purchasable
+    /// here at normal price without promos or buyback.
+    pub tradable: bool,
 }
 
 /// Response for `GET /api/vault/items`.

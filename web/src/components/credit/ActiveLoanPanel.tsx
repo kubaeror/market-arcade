@@ -122,7 +122,7 @@ export function ActiveLoanPanel({
           </div>
           {graceActive && loan.margin_deadline_ms != null && (
             <div className="rounded-card border border-current/30 bg-bg/45 px-3 py-1.5 text-right">
-              <p className="text-[9px] tracking-wide uppercase opacity-80">Grace remaining</p>
+              <p className="text-micro tracking-wide uppercase opacity-80">Grace remaining</p>
               <Countdown
                 targetMs={loan.margin_deadline_ms}
                 nowMs={worldNow}
@@ -138,7 +138,7 @@ export function ActiveLoanPanel({
         <section className="panel-surface overflow-hidden">
           <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
             <div className="flex items-center gap-2.5">
-              <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
+              <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender">
                 <Wallet className="size-4" aria-hidden />
               </span>
               <div>
@@ -310,7 +310,7 @@ function LoanStat({
 }) {
   return (
     <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
-      <p className="text-[9px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p className={cn('num mt-0.5 text-sm font-semibold', tone === 'lavender' ? 'text-lavender' : 'text-text')}>
         {value}
       </p>

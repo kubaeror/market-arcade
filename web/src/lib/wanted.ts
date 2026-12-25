@@ -58,10 +58,10 @@ export function formatWantedCriteria(criteria: WantedCriteria): string[] {
   return chips
 }
 
-export function wantedStatusTone(status: string): 'profit' | 'lavender-dim' | 'neutral' | 'outline' | 'loss' {
+export function wantedStatusTone(status: string): 'profit' | 'info' | 'neutral' | 'outline' | 'loss' {
   switch (status) {
     case 'open':
-      return 'lavender-dim'
+      return 'info'
     case 'filled':
       return 'profit'
     case 'cancelled':

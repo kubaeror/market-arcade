@@ -11,8 +11,9 @@ import { ArmoryHistoryPanel } from '../../components/armory/ArmoryHistoryPanel'
 import { ArmoryOffersGrid } from '../../components/armory/ArmoryOffersGrid'
 import { ArmoryPassPanel } from '../../components/armory/ArmoryPassPanel'
 import { RotationHero } from '../../components/armory/RotationHero'
+import { PageShell } from '../../components/layout/PageShell'
 import { Button } from '../../components/ui/Button'
-import { SkeletonCard } from '../../components/ui/Skeleton'
+import { SkeletonGrid } from '../../components/ui/Skeleton'
 import { ErrorState } from '../../components/ui/States'
 
 export function ArmoryPage() {
@@ -26,32 +27,27 @@ export function ArmoryPage() {
 
   if (statusQuery.isLoading && !status) {
     return (
-      <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-5 lg:px-6">
-        <div className="panel-surface h-64 animate-pulse" />
-        <div className="panel-surface h-48 animate-pulse" />
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-          {Array.from({ length: 8 }).map((_, index) => (
-            <SkeletonCard key={index} />
-          ))}
-        </div>
-      </div>
+      <PageShell width="wide">
+        <div className="panel-surface h-56 animate-pulse" aria-hidden />
+        <SkeletonGrid label="Loading Armory…" count={8} />
+      </PageShell>
     )
   }
   if (statusQuery.isError && !status) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10">
+      <PageShell width="wide">
         <ErrorState error={statusQuery.error} onRetry={() => void statusQuery.refetch()} />
-      </div>
+      </PageShell>
     )
   }
   if (!status) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10">
+      <PageShell width="wide">
         <ErrorState
           error={new Error('Armory status unavailable')}
           onRetry={() => void statusQuery.refetch()}
         />
-      </div>
+      </PageShell>
     )
   }
 
@@ -60,7 +56,7 @@ export function ArmoryPage() {
   const creditsPerPass = status.passes.credits_per_pass ?? 40
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
+    <PageShell width="wide">
       <RotationHero
         rotation={status.rotation}
         credits={status.credits}
@@ -71,7 +67,7 @@ export function ArmoryPage() {
       />
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[11px] leading-relaxed text-text3">
+        <p className="text-micro leading-relaxed text-text3">
           Armory Credits come from active passes (1 credit per {formatQty(xpPerCredit)} XP, up to{' '}
           {formatQty(creditsPerPass)} credits per pass across quests, contracts, trades, openings, trade-ups and
           crafts) and Armory challenge rewards. Credits and passes never expire.
@@ -108,7 +104,7 @@ export function ArmoryPage() {
 
       <ArmoryHistoryPanel />
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pb-2 text-[10px] text-text3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pb-2 text-micro text-text3">
         <span>
           Daily XP caps per event type:{' '}
           {Object.entries(status.xp_event_caps_per_day)
@@ -117,6 +113,6 @@ export function ArmoryPage() {
         </span>
         <span>Pass price and rewards follow the world config; all amounts are simulated.</span>
       </div>
-    </div>
+    </PageShell>
   )
 }

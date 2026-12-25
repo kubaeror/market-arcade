@@ -34,7 +34,7 @@ export function NewsUpcomingPanel({
       }
     >
       {loading ? (
-        <SkeletonRows rows={4} />
+        <SkeletonRows rows={4} label="Loading…" />
       ) : activeEvents.length === 0 && upcoming.length === 0 ? (
         <p className="rounded-card border border-dashed border-line px-3 py-4 text-center text-[11px] text-text3">
           No scheduled events in view. The world director can trigger flash events and macro

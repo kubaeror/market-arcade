@@ -116,7 +116,7 @@ describe('pricebook status helpers', () => {
       }),
     ).toMatchObject({
       label: 'PriceBook applied · up to date',
-      tone: 'mint',
+      tone: 'profit',
     })
   })
 

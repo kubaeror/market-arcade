@@ -89,7 +89,9 @@ impl crate::world::World {
             .catalog
             .skus
             .iter()
-            .filter(|(_, meta)| meta.stackable && meta.seed_price_cents <= 3_000)
+            .filter(|(id, meta)| {
+                meta.stackable && self.is_sku_tradable(id) && meta.seed_price_cents <= 3_000
+            })
             .map(|(id, meta)| (id.clone(), meta.seed_price_cents.max(1)))
             .collect();
         stackables.sort();
@@ -98,7 +100,7 @@ impl crate::world::World {
                 .catalog
                 .skus
                 .iter()
-                .filter(|(_, meta)| meta.stackable)
+                .filter(|(id, meta)| meta.stackable && self.is_sku_tradable(id))
                 .map(|(id, meta)| (id.clone(), meta.seed_price_cents.max(1)))
                 .collect();
             stackables.sort();
@@ -107,7 +109,9 @@ impl crate::world::World {
             .catalog
             .skus
             .iter()
-            .filter(|(_, meta)| !meta.stackable && meta.seed_price_cents <= 8_000)
+            .filter(|(id, meta)| {
+                !meta.stackable && self.is_sku_tradable(id) && meta.seed_price_cents <= 8_000
+            })
             .map(|(id, meta)| (id.clone(), meta.clone()))
             .collect();
         if uniques.len() < 5 {
@@ -115,7 +119,7 @@ impl crate::world::World {
                 .catalog
                 .skus
                 .iter()
-                .filter(|(_, meta)| !meta.stackable)
+                .filter(|(id, meta)| !meta.stackable && self.is_sku_tradable(id))
                 .map(|(id, meta)| (id.clone(), meta.clone()))
                 .collect();
         }
@@ -237,7 +241,9 @@ impl crate::world::World {
             .catalog
             .skus
             .iter()
-            .filter(|(_, meta)| meta.stackable && meta.seed_price_cents <= 5_000)
+            .filter(|(id, meta)| {
+                meta.stackable && self.is_sku_tradable(id) && meta.seed_price_cents <= 5_000
+            })
             .map(|(id, _)| id.clone())
             .collect();
         stackables.sort();
@@ -246,7 +252,7 @@ impl crate::world::World {
                 .catalog
                 .skus
                 .iter()
-                .filter(|(_, meta)| meta.stackable)
+                .filter(|(id, meta)| meta.stackable && self.is_sku_tradable(id))
                 .map(|(id, _)| id.clone())
                 .collect();
             stackables.sort();
@@ -267,6 +273,7 @@ impl crate::world::World {
             for stack in self.inventory.stacks.values() {
                 if stack.owner_id == counterparty.actor_id
                     && stack.qty > 0
+                    && self.is_sku_tradable(&stack.sku)
                     && !stack.is_locked(now_ms)
                     && !stack.is_collateral()
                 {
@@ -275,6 +282,7 @@ impl crate::world::World {
             }
             for instance in self.inventory.instances.values() {
                 if instance.owner_id == counterparty.actor_id
+                    && self.is_sku_tradable(&instance.sku)
                     && !instance.is_escrowed()
                     && !instance.is_locked(now_ms)
                 {
@@ -367,7 +375,11 @@ impl crate::world::World {
             .quiet
             .indications
             .values()
-            .filter(|indication| indication.qty_remaining > 0 && indication.expires_at_ms > now)
+            .filter(|indication| {
+                indication.qty_remaining > 0
+                    && indication.expires_at_ms > now
+                    && self.is_sku_tradable(&indication.sku)
+            })
             .cloned()
             .collect();
         items.sort_by(|a, b| {
@@ -401,6 +413,7 @@ impl crate::world::World {
                     || instance.is_escrowed()
                     || instance.is_locked(now)
                     || instance.is_collateral()
+                    || !self.is_sku_tradable(&instance.sku)
                 {
                     continue;
                 }
@@ -422,6 +435,7 @@ impl crate::world::World {
             for stack in self.inventory.stacks.values() {
                 if stack.owner_id == counterparty.actor_id
                     && stack.qty > 0
+                    && self.is_sku_tradable(&stack.sku)
                     && !stack.is_locked(now)
                     && !stack.is_collateral()
                 {
@@ -465,12 +479,19 @@ impl crate::world::World {
         };
         let mut holdings = BTreeMap::new();
         for stack in self.inventory.stacks.values() {
-            if stack.owner_id == counterparty.actor_id && stack.qty > 0 && !stack.is_collateral() {
+            if stack.owner_id == counterparty.actor_id
+                && stack.qty > 0
+                && !stack.is_collateral()
+                && self.is_sku_tradable(&stack.sku)
+            {
                 *holdings.entry(stack.sku.clone()).or_insert(0) += stack.qty;
             }
         }
         for instance in self.inventory.instances.values() {
-            if instance.owner_id == counterparty.actor_id && !instance.is_escrowed() {
+            if instance.owner_id == counterparty.actor_id
+                && !instance.is_escrowed()
+                && self.is_sku_tradable(&instance.sku)
+            {
                 *holdings.entry(instance.sku.clone()).or_insert(0) += 1;
             }
         }

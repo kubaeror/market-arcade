@@ -89,7 +89,7 @@ export function ProfileMenu({
       >
         <span className="sr-only">Profile menu for {me.name}</span>
         <span
-          className="flex size-7 items-center justify-center rounded-full text-[11px] font-bold text-white"
+          className="flex size-7 items-center justify-center rounded-full text-micro font-bold text-white"
           style={{ backgroundColor: me.avatar.color }}
           aria-hidden
         >
@@ -131,7 +131,7 @@ export function ProfileMenu({
                   : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
             items[next]?.focus()
           }}
-          className="absolute top-full right-0 z-50 mt-2 w-64 animate-slide-up rounded-card border border-line-strong bg-[#221f2c] p-1.5 shadow-pop"
+          className="absolute top-full right-0 z-50 mt-2 w-64 animate-slide-up rounded-card border border-line-strong bg-menu p-1.5 shadow-pop"
         >
           <div className="mb-1 flex items-center gap-3 rounded-lg bg-raised/60 px-2.5 py-2">
             <span
@@ -143,11 +143,19 @@ export function ProfileMenu({
             </span>
             <div className="min-w-0">
               <p className="truncate text-xs font-semibold text-text">{me.name}</p>
-              <p className="num text-[10px] text-text3">
+              <p className="num text-micro text-text3">
                 Net worth <span className="text-lavender-dim">{formatUsd(me.net_worth_cents)}</span>
               </p>
+              <p className="num text-micro text-text3">
+                Market Balance{' '}
+                <span className="text-lavender-dim">{formatUsd(me.balances.market_cents)}</span>
+              </p>
+              <p className="num text-micro text-text3">
+                Vault Balance{' '}
+                <span className="text-lavender-dim">{formatUsd(me.balances.vault_cents)}</span>
+              </p>
               {(me.login_streak_days ?? 0) > 0 && (
-                <p className="num text-[10px] text-text3">
+                <p className="num text-micro text-text3">
                   {me.login_streak_days}-day check-in streak
                   {me.best_login_streak_days != null && me.best_login_streak_days > (me.login_streak_days ?? 0)
                     ? ` · best ${me.best_login_streak_days}`

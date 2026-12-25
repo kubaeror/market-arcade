@@ -43,7 +43,7 @@ export function VaultIntakeBar({
           </span>
           <div className="leading-tight">
             <p className="micro-label text-text3">Vault Intake</p>
-            <p className="text-[10px] text-text3">What the house is buying right now</p>
+            <p className="text-micro text-text3">What the house is buying right now</p>
           </div>
         </div>
 
@@ -57,7 +57,7 @@ export function VaultIntakeBar({
                   <span className="block space-y-1">
                     <span className="block font-semibold">{meta.label}</span>
                     <span className="block">{meta.description}</span>
-                    <span className="num block text-[10px] text-text3">
+                    <span className="num block text-micro text-text3">
                       {category.units} / {category.max_units} units · {formatUsd(category.fvm_cents)} FVM
                     </span>
                   </span>
@@ -66,7 +66,7 @@ export function VaultIntakeBar({
                 <Link
                   to={`/vault?category=${encodeURIComponent(category.category)}`}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] transition-colors',
+                    'inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-micro transition-colors',
                     category.state === 'full'
                       ? 'border-loss/35 bg-loss/8 text-loss hover:bg-loss/12'
                       : category.state === 'limited'

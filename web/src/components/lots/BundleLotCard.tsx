@@ -52,7 +52,7 @@ export function BundleLotCard({
             <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
             {own && <Badge tone="lavender">Your lot</Badge>}
           </div>
-          <p className="mt-0.5 text-[10px] text-text3">
+          <p className="mt-0.5 text-micro text-text3">
             <span className="num" title={lot.id}>
               {shortRef(lot.id)}
             </span>{' '}
@@ -61,19 +61,19 @@ export function BundleLotCard({
         </div>
         <div className="shrink-0 text-right">
           <p className="num font-display text-base font-bold text-lavender">{formatUsd(price)}</p>
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Whole lot price</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Whole lot price</p>
         </div>
       </header>
 
       <LotContents items={lot.items} lookup={lookup} collapsedCount={4} />
 
       <div className="grid grid-cols-3 gap-2 text-center">
-        <div className="rounded-lg border border-line bg-bg/50 px-2 py-1.5">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">FVM total</p>
+        <div className="rounded-inner border border-line bg-bg/50 px-2 py-1.5">
+          <p className="text-micro tracking-wide text-text3 uppercase">FVM total</p>
           <p className="num mt-0.5 text-xs font-semibold text-text">{formatUsd(fvmTotal)}</p>
         </div>
-        <div className="rounded-lg border border-line bg-bg/50 px-2 py-1.5">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Discount vs FVM</p>
+        <div className="rounded-inner border border-line bg-bg/50 px-2 py-1.5">
+          <p className="text-micro tracking-wide text-text3 uppercase">Discount vs FVM</p>
           <p
             className={cn(
               'num mt-0.5 inline-flex items-center gap-1 text-xs font-semibold',
@@ -84,8 +84,8 @@ export function BundleLotCard({
             {discountLabel}
           </p>
         </div>
-        <div className="rounded-lg border border-line bg-bg/50 px-2 py-1.5">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Contents</p>
+        <div className="rounded-inner border border-line bg-bg/50 px-2 py-1.5">
+          <p className="text-micro tracking-wide text-text3 uppercase">Contents</p>
           <p className="num mt-0.5 inline-flex items-center gap-1 text-xs font-semibold text-text">
             <Layers className="size-3 text-text3" aria-hidden />
             {lot.item_count} pos · {formatQty(lot.unit_count)}u
@@ -94,7 +94,7 @@ export function BundleLotCard({
       </div>
 
       <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-        <span className="inline-flex items-center gap-1 text-[11px] text-text3">
+        <span className="inline-flex items-center gap-1 text-body-lg text-text3">
           <Clock3 className="size-3.5" aria-hidden />
           {live ? (
             <>

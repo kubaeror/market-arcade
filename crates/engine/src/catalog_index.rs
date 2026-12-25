@@ -589,6 +589,56 @@ impl CatalogIndex {
         self.bases.get(base_id)
     }
 
+    fn sku_base_meta(&self, sku: &str) -> Option<(&SkuMeta, Option<&BaseMeta>)> {
+        let meta = self.skus.get(sku)?;
+        let base = self.bases.get(&meta.base_id);
+        Some((meta, base))
+    }
+
+    /// Whether a base item id is known and tradable. Unknown ids return
+    /// `false`.
+    #[must_use]
+    pub fn base_is_tradable(&self, base_id: &str) -> bool {
+        self.bases.get(base_id).is_some_and(|base| {
+            domain::catalog::is_tradable_classification(
+                &base.item_type,
+                base.kind.as_deref(),
+                &base.category,
+            )
+        })
+    }
+
+    /// Whether a SKU id is known and tradable. Unknown ids return `false`.
+    #[must_use]
+    pub fn sku_is_tradable(&self, sku: &str) -> bool {
+        let Some((meta, base)) = self.sku_base_meta(sku) else {
+            return false;
+        };
+        match base {
+            Some(base) => domain::catalog::is_tradable_classification(
+                &base.item_type,
+                base.kind.as_deref(),
+                &base.category,
+            ),
+            None => meta.category != "keys",
+        }
+    }
+
+    /// Whether a SKU id is known and sellable from Vault retail (ordinary
+    /// tradable items plus keys; the five hidden collectible kinds are not).
+    #[must_use]
+    pub fn sku_is_retail_sellable(&self, sku: &str) -> bool {
+        let Some((_, base)) = self.sku_base_meta(sku) else {
+            return false;
+        };
+        match base {
+            Some(base) => !base.kind.as_deref().is_some_and(|kind| {
+                domain::catalog::NON_TRADABLE_COLLECTIBLE_KINDS.contains(&kind)
+            }),
+            None => true,
+        }
+    }
+
     /// Container metadata by container SKU.
     #[must_use]
     pub fn container_by_sku(&self, sku: &str) -> Option<&ContainerMeta> {

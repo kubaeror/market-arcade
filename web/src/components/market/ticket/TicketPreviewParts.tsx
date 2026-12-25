@@ -4,6 +4,7 @@ import { Info, ShieldAlert, Wallet } from 'lucide-react'
 import type { LadderPreview, OrderPreview } from '../../../api/types'
 import { cn } from '../../../lib/cn'
 import { SkeletonRows } from '../../ui/Skeleton'
+import { Table, TBody, TD, TH, THead, TR } from '../../ui/Table'
 import {
   formatDuration,
   formatPercentBps,
@@ -27,8 +28,8 @@ export function PreviewSection({
       <p className="micro-label mb-2 flex items-center gap-1.5 text-lavender-dim">
         <Info className="size-3.5" aria-hidden /> {title}
       </p>
-      {loading ? <SkeletonRows rows={4} /> : empty ? (
-        <p className="text-[11px] leading-relaxed text-text3">
+      {loading ? <SkeletonRows rows={4} label="Loading preview…" /> : empty ? (
+        <p className="text-micro leading-relaxed text-text3">
           Click Preview to simulate against the live book. Nothing is submitted until you confirm.
         </p>
       ) : (
@@ -39,7 +40,7 @@ export function PreviewSection({
 }
 
 export function MetricGrid({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('grid grid-cols-2 gap-x-3 gap-y-2 text-[11px]', className)}>{children}</div>
+  return <div className={cn('grid grid-cols-2 gap-x-3 gap-y-2 text-micro', className)}>{children}</div>
 }
 
 export function Metric({
@@ -53,7 +54,7 @@ export function Metric({
 }) {
   return (
     <div>
-      <p className="text-[10px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p
         className={cn(
           'num mt-0.5 font-medium',
@@ -138,7 +139,7 @@ export function OrderPreviewSummary({ preview }: { preview: OrderPreview }) {
       </MetricGrid>
 
       {preview.self_match_skipped && (
-        <p className="flex items-start gap-1.5 rounded-lg border border-warn/25 bg-warn/8 px-2.5 py-2 text-[11px] text-warn">
+        <p className="flex items-start gap-1.5 rounded-card border border-warn/25 bg-warn/8 px-2.5 py-2 text-micro text-warn">
           <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           Some resting orders belonged to you and were skipped — self-matching is disabled.
         </p>
@@ -146,27 +147,25 @@ export function OrderPreviewSummary({ preview }: { preview: OrderPreview }) {
 
       {preview.levels.length > 0 && (
         <div>
-          <p className="mb-1 text-[10px] tracking-wide text-text3 uppercase">Immediate fill walk</p>
-          <div className="overflow-hidden rounded-lg border border-line">
-            <table className="w-full text-[11px]">
-              <thead className="bg-raised/60 text-[9px] tracking-wide text-text3 uppercase">
-                <tr>
-                  <th className="px-2 py-1 text-left font-medium">Price</th>
-                  <th className="px-2 py-1 text-right font-medium">Qty</th>
-                  <th className="px-2 py-1 text-right font-medium">Gross</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line/70">
-                {preview.levels.map((level, index) => (
-                  <tr key={`${level.price_cents}_${index}`}>
-                    <td className="num px-2 py-1 text-text">{formatUsd(level.price_cents)}</td>
-                    <td className="num px-2 py-1 text-right text-text2">{formatQty(level.qty)}</td>
-                    <td className="num px-2 py-1 text-right text-text2">{formatUsd(level.gross_cents)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <p className="mb-1 text-micro tracking-wide text-text3 uppercase">Immediate fill walk</p>
+          <Table wrapperClassName="overflow-hidden rounded-card border border-line" compact>
+            <THead className="bg-raised/60">
+              <TR>
+                <TH className="px-2 py-1 font-medium">Price</TH>
+                <TH className="px-2 py-1 text-right font-medium">Qty</TH>
+                <TH className="px-2 py-1 text-right font-medium">Gross</TH>
+              </TR>
+            </THead>
+            <TBody>
+              {preview.levels.map((level, index) => (
+                <TR key={`${level.price_cents}_${index}`}>
+                  <TD className="num px-2 py-1 text-text">{formatUsd(level.price_cents)}</TD>
+                  <TD className="num px-2 py-1 text-right text-text2">{formatQty(level.qty)}</TD>
+                  <TD className="num px-2 py-1 text-right text-text2">{formatUsd(level.gross_cents)}</TD>
+                </TR>
+              ))}
+            </TBody>
+          </Table>
         </div>
       )}
     </div>
@@ -191,39 +190,37 @@ export function LadderPreviewSummary({ preview }: { preview: LadderPreview }) {
         <Metric label="Total gross (limits)" value={formatUsd(preview.total_gross_cents)} />
         <Metric label="Items escrowed" value={`${formatQty(preview.total_escrow_required_units)} units`} />
       </MetricGrid>
-      <div className="overflow-hidden rounded-lg border border-line">
-        <table className="w-full text-[11px]">
-          <thead className="bg-raised/60 text-[9px] tracking-wide text-text3 uppercase">
-            <tr>
-              <th className="px-2 py-1 text-left font-medium">Step</th>
-              <th className="px-2 py-1 text-right font-medium">Price</th>
-              <th className="px-2 py-1 text-right font-medium">Qty</th>
-              <th className="px-2 py-1 text-right font-medium">Fill</th>
-              <th className="px-2 py-1 text-right font-medium">Fee</th>
-              <th className="px-2 py-1 text-right font-medium">Escrow</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line/70">
-            {preview.children.map((child) => (
-              <tr key={child.index}>
-                <td className="num px-2 py-1 text-text3">{child.index + 1}</td>
-                <td className="num px-2 py-1 text-right text-text">{formatUsd(child.price_cents)}</td>
-                <td className="num px-2 py-1 text-right text-text2">{formatQty(child.qty)}</td>
-                <td className="num px-2 py-1 text-right text-text2">{formatQty(child.immediate_fill_qty)}</td>
-                <td className="num px-2 py-1 text-right text-text2">{formatUsd(child.fee_cents)}</td>
-                <td className="num px-2 py-1 text-right text-text2">{formatUsd(child.escrow_required_cents)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <Table wrapperClassName="overflow-hidden rounded-card border border-line" compact>
+        <THead className="bg-raised/60">
+          <TR>
+            <TH className="px-2 py-1 font-medium">Step</TH>
+            <TH className="px-2 py-1 text-right font-medium">Price</TH>
+            <TH className="px-2 py-1 text-right font-medium">Qty</TH>
+            <TH className="px-2 py-1 text-right font-medium">Fill</TH>
+            <TH className="px-2 py-1 text-right font-medium">Fee</TH>
+            <TH className="px-2 py-1 text-right font-medium">Escrow</TH>
+          </TR>
+        </THead>
+        <TBody>
+          {preview.children.map((child) => (
+            <TR key={child.index}>
+              <TD className="num px-2 py-1 text-text3">{child.index + 1}</TD>
+              <TD className="num px-2 py-1 text-right text-text">{formatUsd(child.price_cents)}</TD>
+              <TD className="num px-2 py-1 text-right text-text2">{formatQty(child.qty)}</TD>
+              <TD className="num px-2 py-1 text-right text-text2">{formatQty(child.immediate_fill_qty)}</TD>
+              <TD className="num px-2 py-1 text-right text-text2">{formatUsd(child.fee_cents)}</TD>
+              <TD className="num px-2 py-1 text-right text-text2">{formatUsd(child.escrow_required_cents)}</TD>
+            </TR>
+          ))}
+        </TBody>
+      </Table>
     </div>
   )
 }
 
 export function SellAvailabilityHint({ available }: { available: number }) {
   return (
-    <p className="flex items-center gap-1.5 text-[11px] text-text3">
+    <p className="flex items-center gap-1.5 text-micro text-text3">
       <Wallet className="size-3.5" aria-hidden /> Available to sell:{' '}
       <span className="num font-semibold text-text2">{formatQty(available)}</span>
     </p>

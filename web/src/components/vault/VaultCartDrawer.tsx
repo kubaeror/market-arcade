@@ -219,7 +219,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
               <Link
                 to="/inventory"
                 onClick={onClose}
-                className="inline-flex h-10 items-center rounded-control bg-lavender px-4 text-sm font-semibold text-[#100f14] transition-colors hover:bg-white"
+                className="inline-flex h-10 items-center rounded-control bg-lavender px-4 text-sm font-semibold text-on-accent transition-colors hover:bg-white"
               >
                 View inventory
               </Link>

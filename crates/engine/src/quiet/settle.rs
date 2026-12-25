@@ -7,10 +7,61 @@ use std::collections::BTreeMap;
 
 use domain::enums::{LockKind, Wallet};
 
-use super::state::{QuietDeal, QuietDealSettlement, QuietDealStatus, QuietLedgerEntry};
+use super::state::{
+    QuietDeal, QuietDealEscrow, QuietDealSettlement, QuietDealStatus, QuietLedgerEntry,
+};
 use crate::error::WorldError;
 use crate::ledger::LedgerKind;
 use crate::venues::allocate_proportional;
+
+/// Computes the guarded cap for the profile-given side of a pending Quiet
+/// deal using the actual escrowed stack lots (promo flag/cost basis) plus
+/// live give instances. Returns `0` when no promo-aware/cost-basis cap applies.
+fn guarded_give_value_cap(
+    world: &crate::world::World,
+    deal: &QuietDeal,
+    escrow: &QuietDealEscrow,
+) -> i64 {
+    let pct_bps = deal.give_pct_bps.max(1);
+    let mut components = 0i64;
+    let mut any_capped = false;
+    for id in &deal.give_instances {
+        let Some(instance) = world.inventory.instances.get(id) else {
+            continue;
+        };
+        let fvm = world.venue_unit_fvm_cents(&instance.sku, Some(id)).max(1);
+        let desired = crate::valuation::mul_div_sat(fvm, pct_bps, 10_000).max(1);
+        let mut cap = world.promo_aware_max_buy_price(&instance.sku, desired);
+        if instance.promo_purchase {
+            cap = cap.min(world.promo_purchase_guard_cap(instance.cost_basis_cents));
+        }
+        if cap < desired {
+            any_capped = true;
+        }
+        components = components.saturating_add(cap);
+    }
+    for lot in &escrow.stack_lots {
+        let fvm = world.venue_unit_fvm_cents(&lot.sku, None).max(1);
+        let desired = crate::valuation::mul_div_sat(fvm, pct_bps, 10_000).max(1);
+        let cap = world.promo_aware_max_buy_price(&lot.sku, desired);
+        if cap < desired {
+            any_capped = true;
+        }
+        let qty_i = i64::try_from(lot.qty.max(1)).unwrap_or(i64::MAX);
+        let full = cap.saturating_mul(qty_i);
+        let lot_value = if lot.promo_purchase {
+            let guarded = full.min(world.promo_purchase_guard_cap(lot.cost_basis_cents));
+            if guarded < full {
+                any_capped = true;
+            }
+            guarded
+        } else {
+            full
+        };
+        components = components.saturating_add(lot_value);
+    }
+    if any_capped { components.max(1) } else { 0 }
+}
 
 impl crate::world::World {
     /// Settles an accepted Quiet deal privately.
@@ -48,18 +99,22 @@ impl crate::world::World {
             });
         }
         let cut_paid_by_profile = deal.initiator != "counterparty";
-        let counterparty_required =
-            deal.counterparty_topup_cents
-                .saturating_add(if cut_paid_by_profile {
-                    0
-                } else {
-                    deal.cut_cents
+        // Validate tradability of every transferred item (defense in depth
+        // for legacy escrowed deals) before any mutation.
+        for id in deal
+            .give_instances
+            .iter()
+            .chain(deal.receive_instances.iter())
+        {
+            let Some(instance) = self.inventory.instances.get(id) else {
+                return Err(WorldError::InstanceNotFound {
+                    instance_id: id.clone(),
                 });
-        let counterparty_balance = self.venue_balance(&counterparty_actor, Wallet::Vault);
-        if counterparty_balance < counterparty_required {
-            return Err(WorldError::QuietLimit(
-                "counterparty liquidity is insufficient".to_string(),
-            ));
+            };
+            self.ensure_sku_tradable(&instance.sku)?;
+        }
+        for line in deal.give_stacks.iter().chain(deal.receive_stacks.iter()) {
+            self.ensure_sku_tradable(&line.sku)?;
         }
         // Validate received items from counterparty before mutation.
         for id in &deal.receive_instances {
@@ -70,6 +125,7 @@ impl crate::world::World {
                     .ok_or_else(|| WorldError::InstanceNotFound {
                         instance_id: id.clone(),
                     })?;
+            self.ensure_sku_tradable(&instance.sku)?;
             if instance.owner_id != counterparty_actor
                 || instance.is_escrowed()
                 || instance.is_locked(self.world_time_ms)
@@ -85,6 +141,66 @@ impl crate::world::World {
         }
         for (sku, qty) in &receive_stack_totals {
             let _ = self.plan_sell(&counterparty_actor, sku, true, *qty, None)?;
+        }
+        // Defense in depth for legacy pending deals: settlement must not trust
+        // stored pre-guard values. Recompute the promo-aware/permament cost
+        // basis guards for both sides, cap promo-purchased give payouts to the
+        // guarded value, and reject legacy non-indication terms that no longer
+        // meet the counterparty valuation.
+        let stored_give_value = deal.give_value_cents;
+        let give_guard = guarded_give_value_cap(self, &deal, &escrow);
+        if give_guard > 0 {
+            deal.give_value_cents = deal.give_value_cents.min(give_guard);
+        }
+        let receive_guard = super::plan_helpers::promo_aware_line_value_cents(
+            self,
+            &counterparty_actor,
+            &deal.receive_instances,
+            &deal.receive_stacks,
+            deal.receive_pct_bps,
+        );
+        if receive_guard > 0 {
+            deal.receive_value_cents = deal.receive_value_cents.min(receive_guard);
+        }
+        let give_value_delta = stored_give_value.saturating_sub(deal.give_value_cents);
+        if deal.indication_id.is_some() {
+            // Firm indication payouts (Bid counter-party top-up) are solely the
+            // value of the given items, so a legacy stored top-up can never
+            // exceed the guarded give value.
+            deal.counterparty_topup_cents = deal
+                .counterparty_topup_cents
+                .min(deal.give_value_cents)
+                .max(0);
+        } else if give_value_delta > 0 {
+            deal.counterparty_topup_cents = deal
+                .counterparty_topup_cents
+                .saturating_sub(give_value_delta)
+                .max(0);
+            let penalty = self.quiet_exposure_state(&profile_id).penalty_bps.max(0);
+            let margin = counterparty.archetype.margin_bps().saturating_add(penalty);
+            let gives = deal
+                .receive_value_cents
+                .saturating_add(deal.counterparty_topup_cents);
+            let receives = deal.give_value_cents.saturating_add(effective_topup);
+            let required = crate::valuation::mul_div_sat(gives, 10_000 + margin, 10_000);
+            if receives < required {
+                return Err(WorldError::QuietLimit(
+                    "legacy quiet deal terms exceed promo purchase guard".to_string(),
+                ));
+            }
+        }
+        let counterparty_required =
+            deal.counterparty_topup_cents
+                .saturating_add(if cut_paid_by_profile {
+                    0
+                } else {
+                    deal.cut_cents
+                });
+        let counterparty_balance = self.venue_balance(&counterparty_actor, Wallet::Vault);
+        if counterparty_balance < counterparty_required {
+            return Err(WorldError::QuietLimit(
+                "counterparty liquidity is insufficient".to_string(),
+            ));
         }
         let escrow_required = original_topup.saturating_add(if cut_paid_by_profile {
             deal.cut_cents

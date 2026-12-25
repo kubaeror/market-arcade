@@ -23,6 +23,9 @@ impl crate::world::World {
         if !offer.involves_profile(profile_id) {
             return Err(WorldError::OfferNotFound);
         }
+        if offer.status.is_open() && self.exchange_offer_has_non_tradable(&offer) {
+            return Err(WorldError::OfferNotFound);
+        }
         Ok(offer)
     }
 
@@ -38,6 +41,9 @@ impl crate::world::World {
             .offers
             .values()
             .filter(|offer| offer.involves_profile(profile_id))
+            .filter(|offer| {
+                !(offer.status.is_open() && self.exchange_offer_has_non_tradable(offer))
+            })
             .filter(|offer| match box_filter {
                 Some("incoming") => {
                     offer.initiator == OfferInitiator::Partner && offer.profile_id == profile_id

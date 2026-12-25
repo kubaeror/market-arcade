@@ -50,7 +50,7 @@ export function ScreenerConditionsPanel({
                       aria-pressed={config.logic === logic}
                       onClick={() => updateConfig((current) => ({ ...current, logic }))}
                       className={cn(
-                        'h-7 rounded-[8px] px-2.5 font-display text-[11px] font-semibold uppercase transition-colors',
+                        'h-7 rounded-control px-2.5 font-display text-[11px] font-semibold uppercase transition-colors',
                         config.logic === logic ? 'bg-raised2 text-text' : 'text-text3 hover:text-text2',
                       )}
                     >

@@ -38,6 +38,9 @@ pub(super) fn cash_multiplier(world: &World, profile_id: &str) -> i64 {
 fn resolve_loot_sku(world: &World, spec: &LootSpec, rng: &mut StreamRng) -> Option<(String, bool)> {
     if let Some(sku) = spec.sku.as_deref() {
         let meta = world.catalog.sku(sku)?;
+        if !world.is_sku_tradable(sku) {
+            return None;
+        }
         return Some((sku.to_string(), meta.stackable));
     }
     if let Some(base_id) = spec.base_id.as_deref() {
@@ -45,7 +48,7 @@ fn resolve_loot_sku(world: &World, spec: &LootSpec, rng: &mut StreamRng) -> Opti
             .catalog
             .skus
             .iter()
-            .filter(|(_, meta)| meta.base_id == base_id)
+            .filter(|(sku, meta)| meta.base_id == base_id && world.is_sku_tradable(sku))
             .map(|(sku, meta)| (sku, meta.stackable))
             .collect();
         candidates.sort_by(|a, b| a.0.cmp(b.0));
@@ -60,10 +63,12 @@ fn resolve_loot_sku(world: &World, spec: &LootSpec, rng: &mut StreamRng) -> Opti
         .catalog
         .skus
         .iter()
-        .filter(|(_, meta)| {
-            spec.category
-                .as_deref()
-                .is_none_or(|category| meta.category == category)
+        .filter(|(sku, meta)| {
+            world.is_sku_tradable(sku)
+                && spec
+                    .category
+                    .as_deref()
+                    .is_none_or(|category| meta.category == category)
                 && spec
                     .rarity
                     .as_deref()

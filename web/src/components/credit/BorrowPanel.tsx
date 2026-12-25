@@ -6,6 +6,7 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { collateralRequestFromItems, eligibleCollateralItems } from '../../lib/credit'
 import { formatUsd, parseUsdToCents } from '../../lib/format'
+import { countNonTradableItems } from '../../lib/tradability'
 import { useToast } from '../ui/ToastContext'
 import { BorrowCollateralPanel } from './BorrowCollateralPanel'
 import { BorrowPreviewPanel } from './BorrowPreviewPanel'
@@ -41,6 +42,10 @@ export function BorrowPanel({
   const selectedItems = useMemo(
     () => eligible.filter((item) => selectedIds.includes(item.id)),
     [eligible, selectedIds],
+  )
+  const hiddenNonTradable = useMemo(
+    () => countNonTradableItems(inventoryItems),
+    [inventoryItems],
   )
   const parsedAmount = parseUsdToCents(debouncedAmount)
   const hasAmount = parsedAmount != null && parsedAmount > 0
@@ -143,6 +148,7 @@ export function BorrowPanel({
         selectedIds={selectedIds}
         onToggle={toggleItem}
         onClearSelection={() => setSelectedIds([])}
+        excludedNonTradableCount={hiddenNonTradable}
       />
       <BorrowPreviewPanel
         summary={summary}

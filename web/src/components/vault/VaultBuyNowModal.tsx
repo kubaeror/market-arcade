@@ -167,17 +167,17 @@ export function VaultBuyNowModal({
           </div>
           <div className="grid grid-cols-2 gap-2 rounded-card border border-line bg-bg/50 p-3 text-left text-xs">
             <div>
-              <p className="text-[10px] tracking-wide text-text3 uppercase">Charged</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Charged</p>
               <p className="num mt-0.5 font-semibold text-text">{formatUsd(success.total_cents)}</p>
             </div>
             <div>
-              <p className="text-[10px] tracking-wide text-text3 uppercase">Vault Balance after</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Vault Balance after</p>
               <p className="num mt-0.5 font-semibold text-lavender">
                 {formatUsd(success.balance_after_cents)}
               </p>
             </div>
             <div className="col-span-2">
-              <p className="text-[10px] tracking-wide text-text3 uppercase">Purchase lock</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">Purchase lock</p>
               <p className="num mt-0.5 text-text2">
                 {success.lock_until_ms > success.world_time_ms
                   ? `Locked until ${formatWorldTime(success.lock_until_ms)}`
@@ -200,7 +200,7 @@ export function VaultBuyNowModal({
               <span
                 className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
                 style={{
-                  background: `radial-gradient(100% 100% at 50% 0%, ${target.rarityColor ?? '#8b8b8b'}30, #16141d 72%)`,
+                  background: `radial-gradient(100% 100% at 50% 0%, ${target.rarityColor ?? 'rgb(139 139 139)'}30, var(--color-hero-to) 72%)`,
                 }}
               >
                 <img
@@ -214,7 +214,7 @@ export function VaultBuyNowModal({
               <p className="line-clamp-2 font-display text-sm font-semibold text-text" title={displayName}>
                 {displayName}
               </p>
-              <p className="mt-0.5 text-[11px] text-text3">
+              <p className="mt-0.5 text-micro text-text3">
                 {target.variantLine ? `${target.variantLine} · ` : ''}
                 {target.qty} unit{target.qty === 1 ? '' : 's'}
               </p>
@@ -266,17 +266,17 @@ export function VaultBuyNowModal({
                     <AlertTriangle className="size-3.5" aria-hidden /> Price or stock changed
                   </p>
                   {preview.changed_lines.length > 0 ? (
-                    <ul className="space-y-1 text-[11px]">
+                    <ul className="space-y-1 text-micro">
                       {preview.changed_lines.map((change) => (
                         <li key={`${change.index}-${change.reason}`}>{change.message}</li>
                       ))}
                     </ul>
                   ) : (
-                    <p className="text-[11px]">
+                    <p className="text-micro">
                       The order total is now {formatUsd(preview.total_cents)}.
                     </p>
                   )}
-                  <p className="text-[11px] text-text3">
+                  <p className="text-micro text-text3">
                     Confirm the new total to buy at the updated price; nothing was charged yet.
                   </p>
                 </div>

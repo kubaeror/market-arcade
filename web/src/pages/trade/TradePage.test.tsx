@@ -667,6 +667,36 @@ describe('TradePage', () => {
     expect(hoisted.lastParams?.search).toBe('banana')
   })
 
+  it('offsets sticky sidebars below the measured sticky offer bar', async () => {
+    const rectSpy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ height: 132 } as DOMRect)
+    try {
+      renderPage('/trade')
+      await waitFor(() =>
+        expect(
+          screen.getByTestId('trade-shell').style.getPropertyValue('--trade-offer-bar-height'),
+        ).toBe('132px'),
+      )
+      const inventoryRail = document.querySelector<HTMLElement>(
+        'aside[aria-label="Your inventory"] > div',
+      )
+      const filterRail = document.querySelector<HTMLElement>(
+        'aside[aria-label="Trade filters"] > div',
+      )
+      for (const rail of [inventoryRail, filterRail]) {
+        expect(rail?.className).toContain(
+          'top-[calc(var(--shell-sticky-top)+var(--trade-offer-bar-height)+12px)]',
+        )
+        expect(rail?.className).toContain(
+          'max-h-[calc(100vh-var(--shell-sticky-top)-var(--trade-offer-bar-height)-24px)]',
+        )
+      }
+    } finally {
+      rectSpy.mockRestore()
+    }
+  })
+
   it('merges duplicate available stack rows sharing a SKU into one quantity card', async () => {
     hoisted.inventory = [
       { ...inventoryItem, id: 'stk_1', qty: 2 },

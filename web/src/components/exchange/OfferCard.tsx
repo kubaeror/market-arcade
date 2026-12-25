@@ -45,10 +45,10 @@ function LineList({
   emptyLabel: string
 }) {
   if (instances.length === 0 && stacks.length === 0) {
-    return <p className="text-[11px] text-text3">{emptyLabel}</p>
+    return <p className="text-body-lg text-text3">{emptyLabel}</p>
   }
   return (
-    <ul className="space-y-1 text-[11px]">
+    <ul className="space-y-1 text-body-lg">
       {instances.map((id) => {
         const knownName = inventoryNames.get(id)
         const label = knownName && !isRawItemId(knownName) ? knownName : instanceDisplayName(id)
@@ -57,7 +57,7 @@ function LineList({
             <span className="truncate text-text2" title={label}>
               {label}
             </span>
-            <span className="num shrink-0 text-[10px] text-text3">×1</span>
+            <span className="num shrink-0 text-micro text-text3">×1</span>
           </li>
         )
       })}
@@ -66,7 +66,7 @@ function LineList({
           <span className="truncate text-text2" title={itemDisplayName({ name: inventoryNames.get(line.sku), sku: line.sku })}>
             {itemDisplayName({ name: inventoryNames.get(line.sku), sku: line.sku })}
           </span>
-          <span className="num shrink-0 text-[10px] text-text3">×{line.qty}</span>
+          <span className="num shrink-0 text-micro text-text3">×{line.qty}</span>
         </li>
       ))}
     </ul>
@@ -141,16 +141,16 @@ export function OfferCard({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <h3 className="font-display text-sm font-semibold text-text">{partnerName}</h3>
-              <Badge tone={incoming ? 'lavender-dim' : 'lavender'}>{incoming ? 'Incoming' : 'Outgoing'}</Badge>
+              <Badge tone={incoming ? 'info' : 'lavender'}>{incoming ? 'Incoming' : 'Outgoing'}</Badge>
               <Badge tone={status.tone}>{status.label}</Badge>
             </div>
-            <p className="mt-0.5 text-[10px] text-text3">
+            <p className="mt-0.5 text-micro text-text3">
               <span className="num" title={offer.id}>
                 {shortRef(offer.id)}
               </span>{' '}
               · {partner ? partnerKindLabel(partner.kind) : 'Partner'} · {modelMeta.label}
             </p>
-            <p className="mt-1 flex items-center gap-1 text-[10px] text-text3">
+            <p className="mt-1 flex items-center gap-1 text-micro text-text3">
               <Clock3 className="size-3" aria-hidden />
               {open ? (
                 expired ? (
@@ -172,17 +172,17 @@ export function OfferCard({
             <span className="mx-1 text-text3">→</span>
             {formatUsd(receiveValue)}
           </p>
-          <p className="text-[10px] text-text3">Partner value: you give → you receive</p>
+          <p className="text-micro text-text3">Partner value: you give → you receive</p>
         </div>
       </header>
 
       <div className="grid gap-2 sm:grid-cols-2">
-        <div className="rounded-xl border border-line bg-bg/50 p-3">
+        <div className="rounded-card border border-line bg-bg/50 p-3">
           <div className="mb-2 flex items-center justify-between">
             <span className="micro-label flex items-center gap-1 text-text3">
               <ArrowUpRight className="size-3 text-loss" aria-hidden /> You give
             </span>
-            <span className="num text-[11px] text-text2">{formatUsd(giveValue)}</span>
+            <span className="num text-body-lg text-text2">{formatUsd(giveValue)}</span>
           </div>
           <LineList
             instances={giveInstances}
@@ -191,15 +191,15 @@ export function OfferCard({
             emptyLabel="No items — Vault top-up only"
           />
           {effectiveTopup > 0 && (
-            <p className="num mt-2 text-[11px] text-lavender">+ {formatUsd(effectiveTopup)} Vault top-up</p>
+            <p className="num mt-2 text-body-lg text-lavender">+ {formatUsd(effectiveTopup)} Vault top-up</p>
           )}
         </div>
-        <div className="rounded-xl border border-line bg-bg/50 p-3">
+        <div className="rounded-card border border-line bg-bg/50 p-3">
           <div className="mb-2 flex items-center justify-between">
             <span className="micro-label flex items-center gap-1 text-text3">
               <ArrowDownLeft className="size-3 text-profit" aria-hidden /> You receive
             </span>
-            <span className="num text-[11px] text-text2">{formatUsd(receiveValue)}</span>
+            <span className="num text-body-lg text-text2">{formatUsd(receiveValue)}</span>
           </div>
           <LineList
             instances={receiveInstances}
@@ -208,12 +208,12 @@ export function OfferCard({
             emptyLabel="No items — partner top-up only"
           />
           {theirTopup > 0 && (
-            <p className="num mt-2 text-[11px] text-lavender-dim">+ {formatUsd(theirTopup)} partner top-up</p>
+            <p className="num mt-2 text-body-lg text-lavender-dim">+ {formatUsd(theirTopup)} partner top-up</p>
           )}
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-text3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-body-lg text-text3">
         <span>
           Commission {formatUsd(offer.commission_cents)} ·{' '}
           <Tooltip content="Exchange commission is charged in Vault Balance on the received-side item gross.">
@@ -228,18 +228,18 @@ export function OfferCard({
       </div>
 
       {offer.message && (
-        <p className="flex items-start gap-2 rounded-control border border-line bg-bg/50 px-3 py-2 text-[11px] leading-relaxed text-text2">
+        <p className="flex items-start gap-2 rounded-control border border-line bg-bg/50 px-3 py-2 text-body-lg leading-relaxed text-text2">
           <MessageSquare className="mt-0.5 size-3.5 shrink-0 text-text3" aria-hidden />
           {offer.message}
         </p>
       )}
       {offer.decline_reason && (
-        <p className="rounded-control border border-loss/25 bg-loss/6 px-3 py-2 text-[11px] text-loss">
+        <p className="rounded-control border border-loss/25 bg-loss/6 px-3 py-2 text-body-lg text-loss">
           {offer.decline_reason}
         </p>
       )}
       {offer.settlement && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-control border border-profit/25 bg-profit/6 px-3 py-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-control border border-profit/25 bg-profit/6 px-3 py-2 text-body-lg">
           <span className="inline-flex items-center gap-1 text-profit">
             <ShieldCheck className="size-3.5" aria-hidden /> Settled
           </span>

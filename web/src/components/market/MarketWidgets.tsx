@@ -214,7 +214,7 @@ export function MarketBadges({
       <Badge tone="neutral">{item.category_name}</Badge>
       {item.collection_name && <Badge tone="neutral">{item.collection_name}</Badge>}
       {item.provenance_eligible && (
-        <Badge tone="lavender-dim">
+        <Badge tone="info">
           <ShieldCheck className="size-3" aria-hidden /> Pedigree eligible
         </Badge>
       )}

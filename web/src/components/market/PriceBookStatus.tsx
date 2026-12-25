@@ -36,7 +36,7 @@ const EXPLAINER_SHORT = (
 )
 
 const EXPLAINER_FULL = (
-  <p className="rounded-lg border border-line/70 bg-bg/30 px-2.5 py-2 text-[10px] leading-relaxed text-text2">
+  <p className="rounded-lg border border-line/70 bg-bg/30 px-2.5 py-2 text-micro leading-relaxed text-text2">
     <strong className="text-text">Reference data: live Skinport median</strong> is applied to SKUs
     backed by live PriceBook listings (
     <span className="num">confidence_counts.pricebook_live_median</span>); remaining SKUs use the
@@ -52,7 +52,7 @@ const EXPLAINER_FULL = (
 
 function sectionClasses(className?: string) {
   return cn(
-    'rounded-card border border-line bg-surface/60 px-3 py-2 text-[11px] shadow-card',
+    'rounded-card border border-line bg-surface/60 px-3 py-2 text-micro shadow-card',
     className,
   )
 }
@@ -82,7 +82,7 @@ function ShellIcon({
 function CountCell({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0 rounded-lg border border-line/70 bg-bg/35 px-2 py-1.5">
-      <dt className="truncate text-[10px] text-text3">{label}</dt>
+      <dt className="truncate text-micro text-text3">{label}</dt>
       <dd className="num mt-0.5 font-semibold text-text">{value}</dd>
     </div>
   )
@@ -166,17 +166,17 @@ function StatusContent({ data }: { data: MarketDataStatusResponse }) {
             </Badge>
           )}
           {schemaVersion != null && (
-            <span className="num rounded-md border border-line bg-bg/40 px-1.5 py-0.5 text-[10px] text-text2">
+            <span className="num rounded-md border border-line bg-bg/40 px-1.5 py-0.5 text-micro text-text2">
               schema v{schemaVersion}
             </span>
           )}
           {version && (
-            <span className="num rounded-md border border-line bg-bg/40 px-1.5 py-0.5 text-[10px] text-text2">
+            <span className="num rounded-md border border-line bg-bg/40 px-1.5 py-0.5 text-micro text-text2">
               v{version}
             </span>
           )}
           {source?.name && (
-            <span className="truncate text-[11px] font-medium text-text2">{source.name}</span>
+            <span className="truncate text-micro font-medium text-text2">{source.name}</span>
           )}
           {fetchedFull && fetchedAt && (
             <Tooltip
@@ -198,14 +198,14 @@ function StatusContent({ data }: { data: MarketDataStatusResponse }) {
                 dateTime={fetchedAt}
                 tabIndex={0}
                 data-testid="pricebook-fetched-age"
-                className="inline-flex items-center gap-1 rounded-full border border-line bg-bg/35 px-2 py-0.5 text-[10px] text-text2"
+                className="inline-flex items-center gap-1 rounded-full border border-line bg-bg/35 px-2 py-0.5 text-micro text-text2"
               >
                 <Clock className="size-3" aria-hidden /> {ageText ?? fetchedFull}
               </time>
             </Tooltip>
           )}
           {data.stale && (
-            <span className="text-[10px] text-warn" data-testid="pricebook-stale-threshold">
+            <span className="text-micro text-warn" data-testid="pricebook-stale-threshold">
               older than {staleAge} game time
             </span>
           )}
@@ -228,7 +228,7 @@ function StatusContent({ data }: { data: MarketDataStatusResponse }) {
             aria-controls={detailsId}
             aria-label={expanded ? 'Hide reference data details' : 'Show reference data details'}
             onClick={() => setExpanded((value) => !value)}
-            className="inline-flex h-7 items-center gap-1 rounded-control border border-line bg-raised/60 px-2 text-[11px] font-medium text-text2 transition-colors hover:border-line-strong hover:text-text"
+            className="inline-flex h-7 items-center gap-1 rounded-control border border-line bg-raised/60 px-2 text-micro font-medium text-text2 transition-colors hover:border-line-strong hover:text-text"
           >
             Details
             {expanded ? (
@@ -240,11 +240,11 @@ function StatusContent({ data }: { data: MarketDataStatusResponse }) {
         </div>
       </div>
 
-      <p className="mt-1.5 text-[11px] leading-snug text-text3 sm:pl-9">{status.detail}</p>
+      <p className="mt-1.5 text-micro leading-snug text-text3 sm:pl-9">{status.detail}</p>
 
       {showCoverage && (
         <div
-          className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[10px] text-text3 sm:pl-9"
+          className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-micro text-text3 sm:pl-9"
           data-testid="pricebook-coverage-compact"
         >
           {coverageMetrics.map((metric, index) => (
@@ -333,7 +333,7 @@ function StatusContent({ data }: { data: MarketDataStatusResponse }) {
             {showFallback && (
               <div className="rounded-lg border border-line/70 bg-bg/35 p-2.5">
                 <h3 className="micro-label text-text3">Fallback reasons</h3>
-                <p className="mt-1.5 text-[10px] text-text3">
+                <p className="mt-1.5 text-micro text-text3">
                   <span className="num font-semibold text-text2">
                     {formatQty(data.fallback_counts.total)}
                   </span>{' '}
@@ -350,7 +350,7 @@ function StatusContent({ data }: { data: MarketDataStatusResponse }) {
                     ))}
                   </dl>
                 ) : (
-                  <p className="mt-1.5 text-[10px] text-text3">No nonzero fallback reasons reported.</p>
+                  <p className="mt-1.5 text-micro text-text3">No nonzero fallback reasons reported.</p>
                 )}
               </div>
             )}
@@ -459,15 +459,15 @@ function StatusContent({ data }: { data: MarketDataStatusResponse }) {
                   />
                 </dl>
               ) : (
-                <p className="mt-1.5 text-[10px] text-text3">
+                <p className="mt-1.5 text-micro text-text3">
                   No PriceBook source metadata reported — reference prices use catalog heuristics.
                 </p>
               )}
               {source?.attribution && (
-                <p className="mt-2 text-[10px] leading-relaxed text-text2">{source.attribution}</p>
+                <p className="mt-2 text-micro leading-relaxed text-text2">{source.attribution}</p>
               )}
               {source?.caveats && (
-                <p className="mt-1.5 text-[10px] leading-relaxed text-text3">{source.caveats}</p>
+                <p className="mt-1.5 text-micro leading-relaxed text-text3">{source.caveats}</p>
               )}
             </div>
           </div>
@@ -496,7 +496,7 @@ export function PriceBookStatus() {
           <ShellIcon>
             <Loader2 className="size-3.5 animate-spin" />
           </ShellIcon>
-          <span role="status" className="text-[11px] text-text2">
+          <span role="status" className="text-micro text-text2">
             Checking reference data…
           </span>
         </div>
@@ -517,11 +517,11 @@ export function PriceBookStatus() {
             <AlertTriangle className="size-3.5" />
           </ShellIcon>
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span role="status" className="text-[11px] font-medium text-text">
+            <span role="status" className="text-micro font-medium text-text">
               Reference data status unavailable.
             </span>
             <span
-              className="max-w-full truncate text-[10px] text-text3 sm:max-w-[420px]"
+              className="max-w-full truncate text-micro text-text3 sm:max-w-[420px]"
               title={message}
             >
               {message}

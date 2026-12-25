@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { errorMessage } from '../../api/client'
@@ -15,6 +15,7 @@ import { useToast } from '../../components/ui/ToastContext'
 import { shortRef } from '../../lib/actorLabels'
 import { offerStatusMeta } from '../../lib/exchange'
 import { clearSelection, setSelectionStackQty, type ItemSelection } from '../../lib/items'
+import { filterTradableItems } from '../../lib/tradability'
 import { cardFromTradeItem, type TradeCardData } from '../../lib/trade'
 import {
   activeTradeFilterCount,
@@ -25,6 +26,8 @@ import {
   type TradeFilters,
 } from '../../lib/tradeFilters'
 import { Drawer } from '../../components/ui/Drawer'
+import { FilterDrawer } from '../../components/ui/Filters'
+import { PageShell } from '../../components/layout/PageShell'
 import { TradeActiveChips } from '../../components/trade/TradeActiveChips'
 import { TradeConfirmDialog } from '../../components/trade/TradeConfirmDialog'
 import { TradeFilterSidebar } from '../../components/trade/TradeFilterSidebar'
@@ -102,7 +105,14 @@ export function TradePage() {
   const tradeQuery = useTradeItems(apiParams)
   const inventoryQuery = useInventoryList({ group_by: 'none' })
   const items = tradeQuery.data?.items ?? []
-  const inventoryItems = inventoryQuery.data?.items ?? []
+  const inventoryItems = useMemo(
+    () => inventoryQuery.data?.items ?? [],
+    [inventoryQuery.data?.items],
+  )
+  const tradableInventoryCount = useMemo(
+    () => filterTradableItems(inventoryItems).length,
+    [inventoryItems],
+  )
   const worldTimeMs = tradeQuery.data?.world_time_ms ?? liveNow
   const selectedPartner =
     partners.find((partner) => partner.id === partnerId) ?? tradeQuery.data?.partner ?? null
@@ -113,6 +123,28 @@ export function TradePage() {
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [bulkMode, setBulkMode] = useState(false)
   const [inspect, setInspect] = useState<{ cards: TradeCardData[]; index: number } | null>(null)
+  const offerBarRef = useRef<HTMLElement>(null)
+  const [offerBarHeight, setOfferBarHeight] = useState<number | null>(null)
+
+  useEffect(() => {
+    const bar = offerBarRef.current
+    if (!bar) {
+      return
+    }
+    const measure = () => {
+      const height = Math.ceil(bar.getBoundingClientRect().height)
+      if (height > 0) {
+        setOfferBarHeight(height)
+      }
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      return
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [])
 
   const favoritesQuery = useTradeFavorites(profileId)
   const favoriteSet = useMemo(
@@ -237,15 +269,25 @@ export function TradePage() {
   )
 
   return (
-    <div className="mx-auto max-w-[1780px] space-y-3 px-3 py-3 lg:px-4">
+    <PageShell
+      width="wide"
+      spacing="space-y-3"
+      data-testid="trade-shell"
+      style={
+        offerBarHeight != null
+          ? ({ '--trade-offer-bar-height': `${offerBarHeight}px` } as CSSProperties)
+          : undefined
+      }
+    >
       <TradePageHeader
-        inventoryCount={inventoryItems.length}
+        inventoryCount={tradableInventoryCount}
         activeFilterCount={activeCount}
         onOpenInventory={() => setInventoryOpen(true)}
         onOpenFilters={() => setFiltersOpen(true)}
       />
 
       <TradeOfferBar
+        barRef={offerBarRef}
         vaultBalanceCents={vaultBalanceCents}
         hasTerms={offer.hasTerms}
         giveCount={offer.giveCount}
@@ -298,13 +340,13 @@ export function TradePage() {
 
       <div className="grid gap-3 lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[260px_248px_minmax(0,1fr)]">
         <aside className="hidden xl:block" aria-label="Your inventory">
-          <div className="sticky top-[168px] max-h-[calc(100vh-180px)] overflow-y-auto rounded-panel border border-line bg-surface p-3">
+          <div className="sticky top-[calc(var(--shell-sticky-top)+var(--trade-offer-bar-height)+12px)] max-h-[calc(100vh-var(--shell-sticky-top)-var(--trade-offer-bar-height)-24px)] overflow-y-auto rounded-panel border border-line bg-surface p-3">
             {inventoryPanel}
           </div>
         </aside>
 
         <aside className="hidden lg:block" aria-label="Trade filters">
-          <div className="sticky top-[168px] max-h-[calc(100vh-180px)] overflow-y-auto rounded-panel border border-line bg-surface p-3">
+          <div className="sticky top-[calc(var(--shell-sticky-top)+var(--trade-offer-bar-height)+12px)] max-h-[calc(100vh-var(--shell-sticky-top)-var(--trade-offer-bar-height)-24px)] overflow-y-auto rounded-panel border border-line bg-surface p-3.5">
             {filterPanel}
           </div>
         </aside>
@@ -383,15 +425,17 @@ export function TradePage() {
       >
         {inventoryPanel}
       </Drawer>
-      <Drawer
+      <FilterDrawer
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}
-        side="right"
-        width="sm"
         title="Trade filters"
+        subtitle="Live Trade filters synced with the URL"
+        total={total}
+        totalLabel="items"
+        onReset={resetFilters}
       >
         {filterPanel}
-      </Drawer>
+      </FilterDrawer>
 
       <TradeInspectModal
         open={Boolean(inspect)}
@@ -421,6 +465,6 @@ export function TradePage() {
           }
         }}
       />
-    </div>
+    </PageShell>
   )
 }

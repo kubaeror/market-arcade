@@ -558,6 +558,9 @@ fn build_snapshot(
         .collect();
     let mut rows = Vec::with_capacity(state.catalog.skus.len());
     for sku in &state.catalog.skus {
+        if !world.is_sku_tradable(&sku.id) {
+            continue;
+        }
         let quote = world
             .quote_lite_with_book(&sku.id, viewer, &books)
             .map_err(ApiError::from)?;

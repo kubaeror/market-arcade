@@ -56,26 +56,26 @@ export function RivalCard({
         <p className="line-clamp-2 text-[11px] leading-relaxed text-text2">{rival.bio}</p>
         <div className="grid grid-cols-3 gap-2 text-[10px]">
           <div className="rounded-lg border border-line bg-bg/40 px-2 py-1.5">
-            <p className="text-[8px] tracking-wide text-text3 uppercase">Public prints</p>
+            <p className="text-micro tracking-wide text-text3 uppercase">Public prints</p>
             <p className="num mt-0.5 text-xs font-semibold text-text">{rival.public_prints}</p>
           </div>
           <div className="rounded-lg border border-line bg-bg/40 px-2 py-1.5">
-            <p className="text-[8px] tracking-wide text-text3 uppercase">Tape volume</p>
+            <p className="text-micro tracking-wide text-text3 uppercase">Tape volume</p>
             <p className="num mt-0.5 text-xs font-semibold text-text">{formatUsd(rival.public_volume_cents)}</p>
           </div>
           <div className="rounded-lg border border-line bg-bg/40 px-2 py-1.5">
-            <p className="text-[8px] tracking-wide text-text3 uppercase">Rivalry score</p>
+            <p className="text-micro tracking-wide text-text3 uppercase">Rivalry score</p>
             <p className="num mt-0.5 text-xs font-semibold text-text">{ledger.rivalry_score}</p>
           </div>
         </div>
         <div>
-          <p className="mb-1 text-[9px] tracking-wide text-text3 uppercase">Shared SKUs</p>
+          <p className="mb-1 text-micro tracking-wide text-text3 uppercase">Shared SKUs</p>
           <div className="flex flex-wrap gap-1">
             {ledger.shared_skus.length === 0 ? (
               <span className="text-[10px] text-text3">No overlapping tape activity yet.</span>
             ) : (
               ledger.shared_skus.slice(0, 4).map((sku) => (
-                <Badge key={sku} tone="outline" mono className="text-[9px]" title={sku}>
+                <Badge key={sku} tone="outline" mono className="text-micro" title={sku}>
                   {skuDisplayName(sku)}
                 </Badge>
               ))
@@ -86,7 +86,7 @@ export function RivalCard({
           </div>
         </div>
         <div className="rounded-lg border border-line bg-bg/35 px-2.5 py-2 text-[11px]">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Recent move</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">Recent move</p>
           <p className="mt-0.5 leading-snug text-text2">
             {latestMessage
               ? latestMessage.subject

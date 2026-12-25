@@ -174,9 +174,9 @@ pub(super) fn syndicate() -> Vec<Quest> {
             cash("vault", 2_000),
             xp(1_500),
             loot_sku(
-                "key-1385_stack",
+                "crate-4669_stack",
                 1,
-                "A CS20 Case Key, the broker's usual gift.",
+                "A CS20 Case, the broker's usual gift.",
             ),
         ],
     );

@@ -11,6 +11,7 @@ import { formatUsd } from '../lib/format'
 import { uniqueEscrowOrderIds } from '../lib/inventory'
 import { invalidateInventoryState } from '../lib/invalidation'
 import { sellCandidateFromInventory, type SellCandidate } from '../lib/sell'
+import { NON_TRADABLE_REASON, isItemTradable } from '../lib/tradability'
 import type { MoveSourceItem } from '../components/inventory/MoveToLockerModal'
 import type { MarketLinkEntry } from '../components/inventory/BulkMarketLinksModal'
 import { useToast } from '../components/ui/ToastContext'
@@ -57,6 +58,10 @@ export function useInventoryActions() {
   const [basketBusy, setBasketBusy] = useState(false)
 
   const openSell = (entries: InventoryItem[]) => {
+    if (entries.some((entry) => !isItemTradable(entry))) {
+      toast.error(NON_TRADABLE_REASON, 'Not tradable')
+      return
+    }
     const candidates = entries.map(sellCandidateFromInventory)
     setSellCandidates(candidates)
     setSellInitial(
@@ -125,6 +130,10 @@ export function useInventoryActions() {
   }
 
   const sellToMarket = (entries: InventoryItem[]) => {
+    if (entries.some((entry) => !isItemTradable(entry))) {
+      toast.error(NON_TRADABLE_REASON, 'Not tradable')
+      return
+    }
     const skus = new Set(entries.map((entry) => entry.sku))
     if (skus.size === 1) {
       navigate(`/market/${encodeURIComponent(entries[0].sku)}?intent=sell`)
@@ -141,6 +150,10 @@ export function useInventoryActions() {
 
   const addToBasket = async (entries: InventoryItem[]) => {
     if (entries.length === 0 || basketBusy) {
+      return
+    }
+    if (entries.some((entry) => !isItemTradable(entry))) {
+      toast.error(NON_TRADABLE_REASON, 'Not tradable')
       return
     }
     if (basket.count >= 10) {

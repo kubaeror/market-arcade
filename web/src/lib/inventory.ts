@@ -5,6 +5,7 @@
  */
 
 import type { InventoryItem, MoveInventoryRequest } from '../api/types'
+import { isItemTradable } from './tradability'
 
 export type InventoryChipId =
   | 'cases_capsules'
@@ -113,6 +114,7 @@ export function tradeUpSlotCount(mode: TradeUpMode): number {
 
 export function isTradeUpEligible(item: InventoryItem): boolean {
   return (
+    isItemTradable(item) &&
     item.kind === 'instance' &&
     !item.locked &&
     item.status === 'available' &&
@@ -135,7 +137,7 @@ export function candidateMatchesMode(item: InventoryItem, mode: TradeUpMode): bo
 }
 
 export function isSellCandidate(item: InventoryItem): boolean {
-  return item.status === 'available' && !item.locked && item.pnl_cents > 0
+  return isItemTradable(item) && item.status === 'available' && !item.locked && item.pnl_cents > 0
 }
 
 export function isUnderwater(item: InventoryItem): boolean {

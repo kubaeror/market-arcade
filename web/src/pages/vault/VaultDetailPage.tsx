@@ -15,8 +15,10 @@ import { formatFloatMicro } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { buybackBlockedReason, isBuybackBlocked, promotionProgress } from '../../lib/vault'
 import { sellCandidateFromInventory } from '../../lib/sell'
+import { NON_TRADABLE_REASON, isItemTradable } from '../../lib/tradability'
+import { PageShell } from '../../components/layout/PageShell'
 import { Button } from '../../components/ui/Button'
-import { buttonClasses } from '../../components/ui/buttonClasses'
+import { ButtonLink } from '../../components/ui/ButtonLink'
 import { Badge } from '../../components/ui/Badge'
 import { Panel } from '../../components/ui/Card'
 import { Skeleton, SkeletonRows } from '../../components/ui/Skeleton'
@@ -75,7 +77,7 @@ export function VaultDetailPage() {
     [ownedEntries],
   )
   const sellableCandidates = useMemo(
-    () => sellCandidates.filter((candidate) => !candidate.locked),
+    () => sellCandidates.filter((candidate) => !candidate.locked && isItemTradable(candidate)),
     [sellCandidates],
   )
   const ownedUnits = useMemo(
@@ -85,7 +87,7 @@ export function VaultDetailPage() {
 
   if (detailQuery.isLoading && !detail) {
     return (
-      <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-5 lg:px-6">
+      <PageShell width="wide">
         <Skeleton className="h-4 w-48" />
         <div className="panel-surface grid gap-6 p-5 md:grid-cols-[300px_1fr]">
           <Skeleton className="aspect-square w-full rounded-xl" />
@@ -101,25 +103,36 @@ export function VaultDetailPage() {
             <Skeleton className="h-[240px] w-full" />
           </Panel>
           <Panel title="Loading intake">
-            <SkeletonRows rows={6} />
+            <SkeletonRows rows={6} label="Loading…" />
           </Panel>
         </div>
-      </div>
+      </PageShell>
     )
   }
 
   if (detailQuery.isError || !detail) {
-    const notFound = isApiError(detailQuery.error) && detailQuery.error.code === 'sku_not_found'
+    const errorCode =
+      isApiError(detailQuery.error) ? detailQuery.error.code : null
+    const notFound = errorCode === 'sku_not_found'
+    const notTradable = errorCode === 'item_not_tradable'
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10 lg:px-6">
-        {notFound ? (
+      <PageShell width="wide">
+        {notFound || notTradable ? (
           <EmptyState
-            title="SKU not found on the VAULT730 shelf"
-            description="That SKU does not exist in this world's catalog. It may have been mistyped or belong to a newer catalog version."
+            title={
+              notTradable
+                ? 'This item is not available in VAULT730'
+                : 'SKU not found on the VAULT730 shelf'
+            }
+            description={
+              notTradable
+                ? 'This SKU is not part of the VAULT730 retail or trading catalog.'
+                : "That SKU does not exist in this world's catalog. It may have been mistyped or belong to a newer catalog version."
+            }
             action={
-              <Link to="/vault" className={buttonClasses('primary', 'sm')}>
+              <ButtonLink to="/vault" variant="primary" size="sm">
                 Back to VAULT730
-              </Link>
+              </ButtonLink>
             }
           />
         ) : (
@@ -129,7 +142,7 @@ export function VaultDetailPage() {
             onRetry={() => void detailQuery.refetch()}
           />
         )}
-      </div>
+      </PageShell>
     )
   }
 
@@ -142,15 +155,16 @@ export function VaultDetailPage() {
   const soldOut = orderable <= 0
   const blocked = isBuybackBlocked(detail.intake_state, detail.category_state)
   const blockedReason = buybackBlockedReason(detail.intake_state, detail.category_state)
-  const sellDisabledReason =
-    blockedReason ??
-    (sellableCandidates.length === 0 ? 'All owned copies are locked or listed in open orders.' : null)
+  const sellDisabledReason = !isItemTradable(detail)
+    ? NON_TRADABLE_REASON
+    : blockedReason ??
+      (sellableCandidates.length === 0 ? 'All owned copies are locked or listed in open orders.' : null)
   const quota = detail.quota ?? intakeQuery.data?.user_quota ?? null
   const quotaReset = detail.quota?.reset_at_ms ?? intakeQuery.data?.quota_reset_at_ms ?? null
   const categoryStatus = intakeQuery.data?.categories.find(
     (category) => category.category === detail.category,
   )
-  const promo = detail.promo
+  const promo = isItemTradable(detail) ? detail.promo : null
   const promoProgress = promo ? promotionProgress(promo.qty_sold, promo.qty_limit) : 0
 
   const onToggleWatch = (targetSku: string, next: boolean) => {
@@ -246,8 +260,8 @@ export function VaultDetailPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-5">
-      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
+    <PageShell width="wide">
+      <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-micro text-text3">
         <Link to="/vault" className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-lavender">
           <ArrowLeft className="size-3.5" aria-hidden /> VAULT730
         </Link>
@@ -315,7 +329,7 @@ export function VaultDetailPage() {
               subtitle="Each instance is a separate retail item with its own float, pattern, stickers and price"
               tone="brand"
               action={
-                <Badge tone="brand">
+                <Badge tone="lavender">
                   {detail.instances.length} available
                 </Badge>
               }
@@ -350,7 +364,7 @@ export function VaultDetailPage() {
           <VaultRecentTradesPanel trades={detail.recent_trades} />
         </div>
 
-        <div className="min-w-0 space-y-4 lg:sticky lg:top-[112px]">
+        <div className="min-w-0 space-y-4 lg:sticky lg:top-[var(--shell-sticky-top)]">
           <VaultDetailSidePanels
             detail={detail}
             quota={quota}
@@ -402,7 +416,7 @@ export function VaultDetailPage() {
         reserveMultiplierBps={detail.quote.reserve_multiplier_bps}
         worldTimeMs={worldTimeMs}
       />
-    </div>
+    </PageShell>
   )
 }
 
@@ -442,7 +456,7 @@ function SimilarVaultItems({
         <h2 className="text-[18px] font-bold tracking-tight text-white">Similar items</h2>
         <Link
           to={`/vault?category=${encodeURIComponent(category)}`}
-          className="text-[11px] font-semibold text-lavender hover:underline"
+          className="text-micro font-semibold text-lavender hover:underline"
         >
           View all
         </Link>

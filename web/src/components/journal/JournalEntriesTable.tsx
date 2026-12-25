@@ -14,7 +14,8 @@ import {
 import { VENUE_LABEL, VENUE_TONE } from '../../lib/news'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
-import { buttonClasses } from '../ui/buttonClasses'
+import { ButtonLink } from '../ui/ButtonLink'
+import { SectionHeading } from '../ui/SectionHeading'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
@@ -43,16 +44,14 @@ export function JournalEntriesTable({
   return (
           <section className="panel-surface overflow-hidden">
             <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-              <div>
-                <h2 className="font-display text-sm font-semibold text-text">Trade entries</h2>
-                <p className="text-[11px] text-text3">
-                  {filtered.length} entr{filtered.length === 1 ? 'y' : 'ies'} in view · click edit to
-                  add tags, notes and thesis
-                </p>
-              </div>
+              <SectionHeading
+                size="sm"
+                title="Trade entries"
+                subtitle={`${filtered.length} entr${filtered.length === 1 ? 'y' : 'ies'} in view · click edit to add tags, notes and thesis`}
+              />
               <Link
                 to="/replay"
-                className="inline-flex items-center gap-1 text-[11px] text-lavender-dim hover:underline"
+                className="inline-flex items-center gap-1 text-micro text-lavender-dim hover:underline"
               >
                 Open Tape Replay <ArrowRight className="size-3" aria-hidden />
               </Link>
@@ -60,7 +59,7 @@ export function JournalEntriesTable({
 
             {loading ? (
               <div className="p-4">
-                <SkeletonRows rows={8} />
+                <SkeletonRows rows={8} label="Loading journal entries…" />
               </div>
             ) : anyError ? (
               <div className="p-4">
@@ -78,9 +77,9 @@ export function JournalEntriesTable({
                   title="No trades to journal yet"
                   description="Once your profile fills an order on Market, VAULT730, Exchange for Wanted, Lot House or settles a Quiet Desk deal, the trade appears here automatically with its tags and notes."
                   action={
-                    <Link to="/market" className={buttonClasses('market', 'sm')}>
-                      Open Market <ArrowRight className="size-3.5" aria-hidden />
-                    </Link>
+                    <ButtonLink to="/market" variant="market" size="sm" rightIcon={<ArrowRight className="size-3.5" aria-hidden />}>
+                      Open Market
+                    </ButtonLink>
                   }
                 />
               </div>
@@ -118,15 +117,15 @@ export function JournalEntriesTable({
                     const isQuiet = entry.venue === 'quiet'
                     return (
                       <TR key={entry.id}>
-                        <TD className="num whitespace-nowrap text-[11px] text-text3">
+                        <TD className="num whitespace-nowrap text-micro text-text3">
                           {formatDateTime(entry.atMs)}
                         </TD>
                         <TD>
-                          <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-[9px]">
+                          <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-micro">
                             {VENUE_LABEL[entry.venue] ?? entry.venue.toUpperCase()}
                           </Badge>
                           {entry.isPrivate && (
-                            <span className="mt-1 flex items-center gap-1 text-[9px] text-text3">
+                            <span className="mt-1 flex items-center gap-1 text-micro text-text3">
                               <Lock className="size-2.5" aria-hidden /> private
                             </span>
                           )}
@@ -146,7 +145,7 @@ export function JournalEntriesTable({
                                 {itemDisplayName({ name: lookup.get(entry.sku)?.name, sku: entry.sku })}
                               </Link>
                             )}
-                            <span className="num block max-w-[220px] truncate text-[9px] text-text3">
+                            <span className="num block max-w-[220px] truncate text-micro text-text3">
                               {entry.id}
                             </span>
                           </div>
@@ -155,12 +154,12 @@ export function JournalEntriesTable({
                           <Badge
                             tone={
                               entry.side === 'buy'
-                                ? 'lavender-dim'
+                                ? 'info'
                                 : entry.side === 'sell'
                                   ? 'lavender'
                                   : 'neutral'
                             }
-                            className="text-[9px] uppercase"
+                            className="text-micro uppercase"
                           >
                             {entry.side}
                           </Badge>
@@ -187,24 +186,24 @@ export function JournalEntriesTable({
                         <TD>
                           <div className="flex max-w-[230px] flex-wrap gap-1">
                             {entry.tags.length === 0 && !entry.note && !entry.thesis ? (
-                              <span className="text-[10px] text-text3">No annotations</span>
+                              <span className="text-micro text-text3">No annotations</span>
                             ) : (
                               <>
                                 {entry.tags.slice(0, 3).map((tag) => (
-                                  <Badge key={tag} tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
+                                  <Badge key={tag} tone="info" className="px-1.5 py-0 text-micro">
                                     {tag}
                                   </Badge>
                                 ))}
                                 {entry.tags.length > 3 && (
-                                  <span className="num text-[10px] text-text3">+{entry.tags.length - 3}</span>
+                                  <span className="num text-micro text-text3">+{entry.tags.length - 3}</span>
                                 )}
                                 {entry.note && (
-                                  <span className="block w-full truncate text-[10px] text-text2">
+                                  <span className="block w-full truncate text-micro text-text2">
                                     {entry.note}
                                   </span>
                                 )}
                                 {entry.thesis && !entry.note && (
-                                  <span className="block w-full truncate text-[10px] text-text3">
+                                  <span className="block w-full truncate text-micro text-text3">
                                     Thesis: {entry.thesis}
                                   </span>
                                 )}
@@ -225,7 +224,7 @@ export function JournalEntriesTable({
                             {!isQuiet && (
                               <Link
                                 to={`/replay?sku=${encodeURIComponent(entry.sku)}&at=${entry.atMs}`}
-                                className="inline-flex h-7 items-center rounded-lg border border-line px-2 text-[10px] font-semibold text-lavender-dim hover:border-lavender-dim/40 hover:bg-lavender-dim/10"
+                                className="inline-flex h-7 items-center rounded-lg border border-line px-2 text-micro font-semibold text-lavender-dim hover:border-lavender-dim/40 hover:bg-lavender-dim/10"
                                 title="Replay this trade on the tape timeline"
                               >
                                 Replay

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use crate::model::{BPS_DENOMINATOR, Catalog, Container};
+use crate::model::{BPS_DENOMINATOR, Catalog, Container, NON_TRADABLE_COLLECTIBLE_KINDS};
 use crate::selection::CATEGORIES;
 use crate::validate::{MAX_BASE_ITEMS, MIN_BASE_ITEMS, MIN_CATEGORY_COUNTS, ValidationSummary};
 
@@ -131,6 +131,67 @@ fn push_counts(out: &mut String, summary: &ValidationSummary) {
         );
     }
     out.push('\n');
+}
+
+fn push_tradability_policy(out: &mut String, catalog: &Catalog) {
+    let key_base_items = catalog
+        .base_items
+        .iter()
+        .filter(|base| base.item_type == "key" || base.category == "keys")
+        .count();
+    let kind_count = |kind: &str| {
+        catalog
+            .base_items
+            .iter()
+            .filter(|base| base.kind.as_deref() == Some(kind))
+            .count()
+    };
+    let kind_counts: Vec<(&str, usize)> = NON_TRADABLE_COLLECTIBLE_KINDS
+        .iter()
+        .map(|kind| (*kind, kind_count(kind)))
+        .collect();
+    let collectible_base_items: usize = kind_counts.iter().map(|(_, count)| *count).sum();
+    let get_count = |kind: &str| {
+        kind_counts
+            .iter()
+            .find_map(|(name, count)| (*name == kind).then_some(*count))
+            .unwrap_or(0)
+    };
+    let _ = write!(
+        out,
+        r#"### Non-tradable classification (marketplace policy)
+
+Single-source helper `domain::catalog::is_tradable_classification` (mirrored by
+`CatalogIndex::base_is_tradable` / `sku_is_tradable`, `is_sku_retail_sellable`
+and `is_sku_promo_eligible`) marks the following catalog items **non-tradable**:
+
+- all keys (`item_type == "key"` or `category == "keys"`): {key_base_items} base items in the
+  shipped catalog. Keys stay purchasable from VAULT730 at **normal price only**
+  (no promos, no buyback, no trading) and remain allowed as Armory rewards and
+  container-opening consumables.
+- five collectible medal/trophy kinds: `service_medal` ({service_medal}),
+  `premier_season_coin` ({premier_season_coin}), `tournament_finalist_trophy` ({tournament_finalist_trophy}),
+  `old_pick_em_trophy` ({old_pick_em_trophy}), `fantasy_trophy` ({fantasy_trophy}) — {collectible_base_items} base items. Hidden from
+  Vault retail and excluded from every acquisition/minting source
+  (Armory/quests/containers/events/bot seeds) and all trading venues.
+
+Pins, other coins/collectibles, passes, stars, skins, stickers, cases, capsules,
+charms, agents, music kits, patches and graffiti remain tradable. Server read
+models apply these shared helpers (never duplicated kind lists) so lists,
+facets, totals, search, suggestions, cached rows and ETags stay consistent;
+legacy owned non-tradables remain in inventory with `tradable: false` until a
+reset, and hydration cleanly cancels/refunds legacy trading state referencing
+them (see `docs/API.md`).
+
+"#,
+        key_base_items = key_base_items,
+        service_medal = get_count("service_medal"),
+        premier_season_coin = get_count("premier_season_coin"),
+        tournament_finalist_trophy = get_count("tournament_finalist_trophy"),
+        old_pick_em_trophy = get_count("old_pick_em_trophy"),
+        fantasy_trophy = get_count("fantasy_trophy"),
+        collectible_base_items = collectible_base_items,
+    );
 }
 
 fn push_schema(out: &mut String, catalog: &Catalog) {
@@ -346,6 +407,7 @@ pub fn write_catalog_docs(
     let mut out = String::new();
     push_header(&mut out, catalog, image_files, image_bytes, catalog_bytes);
     push_counts(&mut out, summary);
+    push_tradability_policy(&mut out, catalog);
     push_schema(&mut out, catalog);
     push_containers(&mut out, catalog);
     push_pricing(&mut out);

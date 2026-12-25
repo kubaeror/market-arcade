@@ -74,7 +74,7 @@ export function ChallengeCard({
       </div>
       <div className="mt-2.5 flex flex-wrap gap-1.5">
         {challenge.rewards.map((reward, index) => (
-          <Badge key={index} tone="lavender" className="text-[9px]">
+          <Badge key={index} tone="lavender" className="text-micro">
             {reward.kind === 'cash' && reward.amount_cents != null
               ? `${formatUsd(reward.amount_cents)} ${reward.wallet ?? ''}`
               : reward.title_id

@@ -32,7 +32,7 @@ export function QuietQuoteSummary({ preview, onApplyCounterTopup }: QuietQuoteSu
           <p className="font-display text-xs font-semibold text-text">
             {preview.label} <span className="font-normal text-text3">· {quietArchetypeLabel(preview.archetype)}</span>
           </p>
-          <p className="text-[10px] text-text3">Cipher cut {formatRateBps(preview.cut_bps, 1)} of both sides’ FVM</p>
+          <p className="text-micro text-text3">Cipher cut {formatRateBps(preview.cut_bps, 1)} of both sides’ FVM</p>
         </div>
         <Badge tone={decision.tone}>{decision.label}</Badge>
       </div>
@@ -66,8 +66,8 @@ export function QuietQuoteSummary({ preview, onApplyCounterTopup }: QuietQuoteSu
       </dl>
 
       <div className="grid gap-2 sm:grid-cols-2">
-        <div className="rounded-xl border border-line bg-bg/50 p-2.5">
-          <div className="flex items-center justify-between text-[10px] tracking-wide text-text3 uppercase">
+        <div className="rounded-card border border-line bg-bg/50 p-2.5">
+          <div className="flex items-center justify-between text-micro tracking-wide text-text3 uppercase">
             <span className="flex items-center gap-1">
               <TrendingUp className="size-3" aria-hidden /> Exposure
             </span>
@@ -91,12 +91,12 @@ export function QuietQuoteSummary({ preview, onApplyCounterTopup }: QuietQuoteSu
             className="mt-2"
           />
         </div>
-        <div className="rounded-xl border border-line bg-bg/50 p-2.5">
-          <div className="flex items-center justify-between text-[10px] tracking-wide text-text3 uppercase">
+        <div className="rounded-card border border-line bg-bg/50 p-2.5">
+          <div className="flex items-center justify-between text-micro tracking-wide text-text3 uppercase">
             <span className="flex items-center gap-1">
               <Droplets className="size-3" aria-hidden /> Leak risk
             </span>
-            <Badge tone={risk.tone} className="px-1.5 py-0 text-[9px]">
+            <Badge tone={risk.tone} className="px-1.5 py-0 text-micro">
               {risk.label} · {risk.percentLabel}
             </Badge>
           </div>
@@ -107,13 +107,13 @@ export function QuietQuoteSummary({ preview, onApplyCounterTopup }: QuietQuoteSu
             size="xs"
             className="mt-2"
           />
-          <p className="mt-1 text-[10px] text-text3">
+          <p className="mt-1 text-micro text-text3">
             Leaks emit rumors, Whale Watch or an Exposé after settlement — never a tape print.
           </p>
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-text3">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-micro text-text3">
         <span>
           Daily depth limit <span className="num text-text2">{preview.depth_limit_units}</span>/SKU
         </span>
@@ -126,22 +126,22 @@ export function QuietQuoteSummary({ preview, onApplyCounterTopup }: QuietQuoteSu
       </div>
 
       {preview.reason && (
-        <p className="rounded-control border border-line bg-bg/60 px-3 py-2 text-[11px] leading-relaxed text-text2">
+        <p className="rounded-control border border-line bg-bg/60 px-3 py-2 text-body-lg leading-relaxed text-text2">
           {preview.reason}
         </p>
       )}
 
       <div
         className={cn(
-          'flex items-start gap-2 rounded-control border px-3 py-2 text-[11px] leading-relaxed',
+          'flex items-start gap-2 rounded-control border px-3 py-2 text-body-lg leading-relaxed',
           decision.tone === 'profit' && 'border-profit/30 bg-profit/8 text-profit',
-          decision.tone === 'lavender' && 'border-lavender/30 bg-lavender/8 text-lavender',
+          decision.tone === 'warn' && 'border-warn/30 bg-warn/8 text-warn',
           decision.tone === 'loss' && 'border-loss/30 bg-loss/8 text-loss',
         )}
       >
         {decision.tone === 'profit' ? (
           <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-        ) : decision.tone === 'lavender' ? (
+        ) : decision.tone === 'warn' ? (
           <Clock3 className="mt-0.5 size-3.5 shrink-0" aria-hidden />
         ) : (
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -180,9 +180,9 @@ function Row({
 }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <dt className={cn('text-[11px]', strong ? 'font-semibold text-text' : 'text-text3')}>
+      <dt className={cn('text-body-lg', strong ? 'font-semibold text-text' : 'text-text3')}>
         {label}
-        {sub && <span className="ml-1.5 text-[10px] text-text3">({sub})</span>}
+        {sub && <span className="ml-1.5 text-micro text-text3">({sub})</span>}
       </dt>
       <dd
         className={cn(

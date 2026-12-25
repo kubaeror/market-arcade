@@ -86,6 +86,7 @@ impl World {
                     instance_id: id.clone(),
                 });
             }
+            self.ensure_sku_tradable(&instance.sku)?;
             if instance.is_collateral() {
                 return Err(WorldError::InvalidCollateral(format!(
                     "instance `{id}` is already collateral"
@@ -102,7 +103,7 @@ impl World {
                     unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
                 });
             }
-            let fvm = crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1);
+            let fvm = self.credit_guarded_instance_market_value(instance);
             let (coll, _) = self.credit_collateral_value_for_sku(&instance.sku, fvm);
             value = value.saturating_add(coll);
         }
@@ -116,6 +117,7 @@ impl World {
             let Some(meta) = self.catalog.sku(&line.sku) else {
                 return Err(WorldError::InvalidSku(line.sku.clone()));
             };
+            self.ensure_sku_tradable(&line.sku)?;
             if !meta.stackable {
                 return Err(WorldError::InvalidCollateral(format!(
                     "`{}` is not stackable",
@@ -126,8 +128,7 @@ impl World {
         }
         for (sku, qty) in totals {
             let _ = self.plan_sell(actor_id, &sku, true, qty, None)?;
-            let unit = crate::vault::pricing::stack_unit_value_cents(self, &sku).max(1);
-            let market = unit.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX));
+            let market = self.credit_guarded_stack_line_market_value(actor_id, &sku, qty);
             let (coll, _) = self.credit_collateral_value_for_sku(&sku, market);
             value = value.saturating_add(coll);
         }
@@ -142,17 +143,14 @@ impl World {
     ) -> i64 {
         let mut value = 0i64;
         for id in instance_ids {
-            let _ = actor_id;
             if let Some(instance) = self.inventory.instances.get(id) {
-                value = value.saturating_add(
-                    crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1),
-                );
+                value = value.saturating_add(self.credit_guarded_instance_market_value(instance));
             }
         }
         for line in stacks {
-            let unit = crate::vault::pricing::stack_unit_value_cents(self, &line.sku).max(1);
-            value = value
-                .saturating_add(unit.saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX)));
+            value = value.saturating_add(
+                self.credit_guarded_stack_line_market_value(actor_id, &line.sku, line.qty),
+            );
         }
         value
     }
@@ -180,8 +178,7 @@ impl World {
                 )));
             }
             if let Some(instance) = self.inventory.instances.get(id) {
-                let fvm =
-                    crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1);
+                let fvm = self.credit_guarded_instance_market_value(instance);
                 let (coll, _) = self.credit_collateral_value_for_sku(&instance.sku, fvm);
                 value = value.saturating_add(coll);
             }
@@ -209,12 +206,43 @@ impl World {
                     "not enough pledged stack units of `{sku}`"
                 )));
             }
-            let unit = crate::vault::pricing::stack_unit_value_cents(self, &sku).max(1);
-            let market = unit.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX));
+            let market = self.credit_guarded_collateral_stack_units_value(actor_id, &sku, qty);
             let (coll, _) = self.credit_collateral_value_for_sku(&sku, market);
             value = value.saturating_add(coll);
         }
         Ok(value)
+    }
+
+    /// Guarded market value for `qty` units from an actor's pledged collateral
+    /// stacks of `sku` (used by collateral removal/LTV checks).
+    pub(crate) fn credit_guarded_collateral_stack_units_value(
+        &self,
+        actor_id: &str,
+        sku: &str,
+        qty: u64,
+    ) -> i64 {
+        let Some(account) = self.credit.accounts.get(actor_id) else {
+            return 0;
+        };
+        let mut ids = account.collateral_stacks.clone();
+        ids.sort();
+        let mut left = qty;
+        let mut total = 0i64;
+        for id in ids {
+            if left == 0 {
+                break;
+            }
+            let Some(stack) = self.inventory.stacks.get(&id) else {
+                continue;
+            };
+            if stack.sku != sku {
+                continue;
+            }
+            let take = left.min(stack.qty);
+            total = total.saturating_add(self.credit_guarded_stack_units_market_value(stack, take));
+            left -= take;
+        }
+        total
     }
 
     pub(crate) fn credit_removed_collateral_market_value(
@@ -229,15 +257,13 @@ impl World {
         let mut value = 0i64;
         for id in instance_ids {
             if let Some(instance) = self.inventory.instances.get(id) {
-                value = value.saturating_add(
-                    crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1),
-                );
+                value = value.saturating_add(self.credit_guarded_instance_market_value(instance));
             }
         }
         for line in stacks {
-            let unit = crate::vault::pricing::stack_unit_value_cents(self, &line.sku).max(1);
-            value = value
-                .saturating_add(unit.saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX)));
+            value = value.saturating_add(
+                self.credit_guarded_collateral_stack_units_value(actor_id, &line.sku, line.qty),
+            );
         }
         value
     }

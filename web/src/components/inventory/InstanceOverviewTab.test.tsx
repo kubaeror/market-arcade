@@ -380,6 +380,25 @@ describe('InstanceOverviewTab sticker scraping', () => {
     },
   )
 
+  it('shows a not-tradable note in overview while keeping sticker craft controls independent', () => {
+    renderTab({ entry: makeInstance({ tradable: false }) })
+    expect(screen.getByRole('note')).toHaveTextContent(/Keys and collectible medals\/trophies are not tradable/)
+    expect(screen.getAllByText('Not tradable').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' })).toBeEnabled()
+  })
+
+  it('disables trading actions in the drawer with an explanation while keeping move available', () => {
+    const entry = makeInstance({ tradable: false, stickers: [] })
+    renderDrawer(entry)
+    expect(screen.getAllByText('Not tradable').length).toBeGreaterThanOrEqual(1)
+    fireEvent.click(screen.getByRole('tab', { name: 'Actions' }))
+    expect(screen.getByRole('button', { name: 'Sell to VAULT730' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'List on Market' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Exchange' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Move to locker' })).toBeEnabled()
+    expect(screen.getByRole('note')).toHaveTextContent(/Moving to a locker, stickers and certification stay available/)
+  })
+
   it('blocks scraping when the instance is locked, escrowed or pledged as collateral', () => {
     const cases: Array<{
       label: string

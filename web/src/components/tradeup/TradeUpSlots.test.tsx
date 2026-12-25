@@ -89,6 +89,9 @@ describe('TradeUpSlots', () => {
     expect(slots[1]).toHaveAttribute('data-filled', 'true')
     expect(slots[2]).toHaveAttribute('data-filled', 'false')
     expect(screen.getByText('M4A1-S | Printstream')).toBeInTheDocument()
+    const mediaLink = screen.getByRole('link', { name: /Open AK-47 \| Redline in inventory/ })
+    expect(mediaLink.className).toContain('focus-visible:outline-offset-[-2px]')
+    expect(mediaLink.className).toContain('rounded-inner')
 
     fireEvent.click(screen.getByRole('button', { name: /Remove M4A1-S \| Printstream from slot 2/ }))
     expect(onRemove).toHaveBeenCalledWith(1)

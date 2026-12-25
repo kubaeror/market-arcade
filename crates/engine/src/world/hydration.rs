@@ -88,6 +88,10 @@ impl World {
     ) -> Result<(), WorldError> {
         self.hydrate_rules_from_config(catalog, config);
         let backfill_trade_desk = self.hydrate_catalog_state(catalog, config);
+        // Deterministic legacy cleanup after the catalog index is rebuilt and
+        // before venue seeding so stale non-tradable listings, promos and
+        // escrow cannot survive a load (revision-neutral and idempotent).
+        let _ = self.sanitize_non_tradable_state();
         self.hydrate_seeded_venues(catalog, backfill_trade_desk)?;
         Ok(())
     }

@@ -50,6 +50,7 @@ impl crate::world::World {
             }
             return Err(WorldError::OtcLimit(reason.clone()));
         }
+        self.ensure_sku_tradable(&request.sku)?;
         let meta = self
             .catalog
             .sku(&request.sku)
@@ -258,6 +259,11 @@ impl crate::world::World {
                         requested: request.qty,
                         available: u64::try_from(selected.len()).unwrap_or(0),
                     });
+                }
+                if let Some(cap) = self.promo_purchase_unit_cap_for_instances(&selected)
+                    && quote.unit_price_cents > cap
+                {
+                    return Err(WorldError::OtcPriceOutOfRange);
                 }
                 for id in &selected {
                     let basis = self

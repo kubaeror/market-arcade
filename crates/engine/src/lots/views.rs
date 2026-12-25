@@ -41,6 +41,7 @@ impl crate::world::World {
             .filter(|lot| {
                 !filter.watching || viewer.is_some_and(|viewer| lot.watchers.contains(viewer))
             })
+            .filter(|lot| !(lot.is_live() && self.lot_has_non_tradable(lot)))
             .filter(|lot| {
                 filter.search.as_deref().is_none_or(|query| {
                     lot.title.to_lowercase().contains(query)
@@ -76,6 +77,9 @@ impl crate::world::World {
         lot_id: &str,
     ) -> Result<super::state::LotView, WorldError> {
         let lot = self.lots.lots.get(lot_id).ok_or(WorldError::LotNotFound)?;
+        if lot.is_live() && self.lot_has_non_tradable(lot) {
+            return Err(WorldError::LotNotFound);
+        }
         Ok(self.lot_view(lot, viewer, true))
     }
 
@@ -185,6 +189,7 @@ impl crate::world::World {
             .lots
             .values()
             .filter(|lot| lot.owner_profile_id.as_deref() == Some(profile_id))
+            .filter(|lot| !(lot.is_live() && self.lot_has_non_tradable(lot)))
             .collect();
         lots.sort_by(|a, b| {
             b.created_at_ms
@@ -201,6 +206,9 @@ impl crate::world::World {
     pub fn bids_by_profile(&self, profile_id: &str) -> Vec<super::state::MyBidView> {
         let mut rows = Vec::new();
         for lot in self.lots.lots.values() {
+            if lot.is_live() && self.lot_has_non_tradable(lot) {
+                continue;
+            }
             for bid in &lot.bids {
                 if bid.bidder_id == profile_id {
                     rows.push(super::state::MyBidView {
@@ -230,6 +238,7 @@ impl crate::world::World {
             .lots
             .values()
             .filter(|lot| lot.watchers.contains(profile_id))
+            .filter(|lot| !(lot.is_live() && self.lot_has_non_tradable(lot)))
             .collect();
         lots.sort_by_key(|lot| std::cmp::Reverse(lot.created_at_ms));
         lots.into_iter()

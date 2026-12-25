@@ -27,6 +27,11 @@ import { inventoryLockStatusLabel } from '../../lib/inventory'
 import { instanceDisplayName, itemDisplayName, stackDisplayName } from '../../lib/skuDisplay'
 import { shortRef } from '../../lib/actorLabels'
 import { certificateTierLabel } from '../../lib/vault'
+import {
+  NON_TRADABLE_REASON,
+  NOT_TRADABLE_LABEL,
+  isItemNonTradable,
+} from '../../lib/tradability'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/buttonClasses'
@@ -79,8 +84,14 @@ export function InstanceDetailDrawer({
   const isInstance = entry?.kind === 'instance'
   const instanceId = entry?.instance_id ?? (isInstance ? entry?.id : null) ?? ''
   const isStack = entry?.kind === 'stack'
+  const tradable = entry ? !isItemNonTradable(entry) : true
   const blockedByLock = Boolean(entry && (entry.locked || entry.status !== 'available'))
   const blockedReason = entry ? inventoryLockStatusLabel(entry, worldTimeMs) : ''
+  const tradeDisabledReason = !tradable
+    ? NON_TRADABLE_REASON
+    : blockedByLock
+      ? blockedReason
+      : null
   const stickerCount = entry?.stickers?.length ?? 0
   const freeSlots = Math.max(0, 4 - stickerCount)
   const needsCreditCheck = Boolean(open && isInstance && stickerCount > 0)
@@ -149,7 +160,7 @@ export function InstanceDetailDrawer({
           <RarityPill
             label={entry.rarity_name}
             color={entry.rarity_color}
-            className="px-1.5 py-0 text-[10px]"
+            className="px-1.5 py-0 text-micro"
           />
         </span>
       }
@@ -161,12 +172,17 @@ export function InstanceDetailDrawer({
             tier={entry.float_tier}
             testId="instance-drawer-float-badges"
           />
-          {entry.status === 'listed' && <Badge tone="info" className="px-1.5 py-0 text-[9px]">Listed</Badge>}
+          {entry.status === 'listed' && <Badge tone="info" className="px-1.5 py-0 text-micro">Listed</Badge>}
           {entry.locked && entry.status !== 'listed' && (
-            <Badge tone="warn" className="px-1.5 py-0 text-[9px]">Locked</Badge>
+            <Badge tone="warn" className="px-1.5 py-0 text-micro">Locked</Badge>
+          )}
+          {!tradable && (
+            <Badge tone="neutral" className="px-1.5 py-0 text-micro" title={NON_TRADABLE_REASON}>
+              {NOT_TRADABLE_LABEL}
+            </Badge>
           )}
           {cert && (
-            <Badge tone="profit" className="px-1.5 py-0 text-[9px]">
+            <Badge tone="profit" className="px-1.5 py-0 text-micro">
               <ShieldCheck className="size-2.5" aria-hidden /> {certificateTierLabel(cert.tier)}
             </Badge>
           )}
@@ -177,13 +193,13 @@ export function InstanceDetailDrawer({
         <div
           className="relative flex flex-col gap-3 overflow-hidden rounded-panel border border-line p-3 sm:flex-row sm:items-center"
           style={{
-            background: `radial-gradient(80% 140% at 8% 0%, ${entry.rarity_color}20 0%, transparent 60%), #0f141b`,
+            background: `radial-gradient(80% 140% at 8% 0%, ${entry.rarity_color}20 0%, transparent 60%), var(--color-canvas)`,
           }}
         >
           <div
             className="relative flex h-28 w-full shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line sm:w-36"
             style={{
-              background: `radial-gradient(100% 100% at 50% 0%, ${entry.rarity_color}26, #16141d 72%)`,
+              background: `radial-gradient(100% 100% at 50% 0%, ${entry.rarity_color}26, var(--color-hero-to) 72%)`,
             }}
           >
             <ItemImage
@@ -193,7 +209,7 @@ export function InstanceDetailDrawer({
               glowColor={entry.rarity_color}
             />
             {isStack && (
-              <span className="num absolute top-1.5 right-1.5 rounded-md border border-lavender/45 bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-lavender">
+              <span className="num absolute top-1.5 right-1.5 rounded-md border border-lavender/45 bg-black/70 px-1.5 py-0.5 text-micro font-bold text-lavender">
                 ×{entry.qty}
               </span>
             )}
@@ -202,7 +218,7 @@ export function InstanceDetailDrawer({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge tone="neutral">{entry.category_name}</Badge>
-              <Badge tone={entry.provenance_eligible ? 'lavender-dim' : 'neutral'}>
+              <Badge tone={entry.provenance_eligible ? 'info' : 'neutral'}>
                 <ShieldCheck className="size-3" aria-hidden />
                 {entry.provenance_eligible ? 'Pedigree eligible' : 'Standard item'}
               </Badge>
@@ -211,30 +227,35 @@ export function InstanceDetailDrawer({
                   <Award className="size-3" aria-hidden /> {certificateTierLabel(cert.tier)}
                 </Badge>
               )}
+              {!tradable && (
+                <Badge tone="neutral" title={NON_TRADABLE_REASON}>
+                  {NOT_TRADABLE_LABEL}
+                </Badge>
+              )}
               {entry.is_container && (
                 <Badge tone="lavender">Container</Badge>
               )}
             </div>
-            <p className="mt-1.5 text-[11px] text-text3">
+            <p className="mt-1.5 text-micro text-text3">
               {isInstance
                 ? `${editionLabel(entry.edition) ?? 'Unique instance'} · ${instanceDisplayName(entry.instance_id ?? entry.id)}`
                 : `${stackDisplayName(entry.stack_id ?? entry.id)} · ${entry.qty} unit${entry.qty === 1 ? '' : 's'}`}
             </p>
-            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] sm:grid-cols-4">
+            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-micro sm:grid-cols-4">
               <div>
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Unit FVM</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Unit FVM</p>
                 <p className="num text-text">{formatUsd(entry.unit_value_cents)}</p>
               </div>
               <div>
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Total value</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Total value</p>
                 <p className="num font-semibold text-text">{formatUsd(entry.value_cents)}</p>
               </div>
               <div>
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Cost basis</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Cost basis</p>
                 <p className="num text-text2">{formatUsd(entry.cost_basis_cents)}</p>
               </div>
               <div>
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Unrealized P&amp;L</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">Unrealized P&amp;L</p>
                 <p
                   className={cn(
                     'num font-semibold',
@@ -311,8 +332,8 @@ export function InstanceDetailDrawer({
             <section className="rounded-card border border-line bg-bg/40 p-3">
               <h3 className="micro-label mb-2 text-text3">Sell &amp; trade</h3>
               <div className="flex flex-wrap items-center gap-2">
-                {blockedByLock ? (
-                  <Tooltip content={blockedReason}>
+                {tradeDisabledReason ? (
+                  <Tooltip content={tradeDisabledReason}>
                     <span>
                       <Button variant="primary" size="sm" disabled>
                         Sell to VAULT730
@@ -324,8 +345,8 @@ export function InstanceDetailDrawer({
                     Sell to VAULT730
                   </Button>
                 )}
-                {blockedByLock ? (
-                  <Tooltip content={blockedReason}>
+                {tradeDisabledReason ? (
+                  <Tooltip content={tradeDisabledReason}>
                     <span>
                       <Button variant="secondary" size="sm" disabled leftIcon={<Store className="size-3.5" />}>
                         List on Market
@@ -341,13 +362,23 @@ export function InstanceDetailDrawer({
                     <Store className="size-3.5" aria-hidden /> List on Market
                   </Link>
                 )}
-                <Link
-                  to={`/exchange?give=${encodeURIComponent(`${entry.kind}:${entry.id}`)}`}
-                  onClick={onClose}
-                  className={buttonClasses('secondary', 'sm')}
-                >
-                  <ArrowLeftRight className="size-3.5" aria-hidden /> Exchange
-                </Link>
+                {tradeDisabledReason ? (
+                  <Tooltip content={tradeDisabledReason}>
+                    <span>
+                      <Button variant="secondary" size="sm" disabled leftIcon={<ArrowLeftRight className="size-3.5" />}>
+                        Exchange
+                      </Button>
+                    </span>
+                  </Tooltip>
+                ) : (
+                  <Link
+                    to={`/exchange?give=${encodeURIComponent(`${entry.kind}:${entry.id}`)}`}
+                    onClick={onClose}
+                    className={buttonClasses('secondary', 'sm')}
+                  >
+                    <ArrowLeftRight className="size-3.5" aria-hidden /> Exchange
+                  </Link>
+                )}
                 <Button
                   variant="secondary"
                   size="sm"
@@ -357,16 +388,20 @@ export function InstanceDetailDrawer({
                   Move to locker
                 </Button>
               </div>
-              {blockedByLock && (
-                <p className="mt-2 flex items-start gap-1.5 text-[11px] text-warn">
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                  {blockedByLock
-                    ? `${blockedReason} — selling and listing unlock when the item becomes available.`
-                    : ''}
+              {!tradable && (
+                <p role="note" className="mt-2 flex items-start gap-1.5 text-micro text-text2">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warn" aria-hidden />
+                  {NON_TRADABLE_REASON} Moving to a locker, stickers and certification stay available.
                 </p>
               )}
-              {isStack && (
-                <p className="mt-2 text-[11px] text-text3">
+              {tradable && blockedByLock && (
+                <p className="mt-2 flex items-start gap-1.5 text-micro text-warn">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                  {blockedReason} — selling and listing unlock when the item becomes available.
+                </p>
+              )}
+              {isStack && tradable && (
+                <p className="mt-2 text-micro text-text3">
                   Stack sales support partial quantities ({entry.qty} available) in the sell modal.
                 </p>
               )}
@@ -413,13 +448,13 @@ export function InstanceDetailDrawer({
                 )}
               </div>
               {stickerDisabledReason && (
-                <p className="mt-2 text-[11px] text-text3">{stickerDisabledReason}</p>
+                <p className="mt-2 text-micro text-text3">{stickerDisabledReason}</p>
               )}
               {certifyDisabledReason && (
-                <p className="mt-1 text-[11px] text-text3">{certifyDisabledReason}</p>
+                <p className="mt-1 text-micro text-text3">{certifyDisabledReason}</p>
               )}
               {cert && (
-                <p className="num mt-2 text-[11px] text-profit">
+                <p className="num mt-2 text-micro text-profit">
                   Certificate <span title={cert.id}>{shortRef(cert.id)}</span> ·{' '}
                   {certificateTierLabel(cert.tier)} · +
                   {formatRateBps(cert.premium_bps)} premium · certified{' '}

@@ -16,12 +16,14 @@ import {
   humanizeKey,
 } from '../../lib/format'
 import { SOURCE_LABELS, inventoryLockStatusLabel, sourceLabel } from '../../lib/inventory'
+import { NON_TRADABLE_REASON, NOT_TRADABLE_LABEL, isItemNonTradable } from '../../lib/tradability'
 import { invalidateItemSystems } from '../../lib/invalidation'
 import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 import {
   isStaleStickerScrapeError,
   stickerScrapeErrorMessage,
 } from '../../lib/stickerScrapeErrors'
+import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { FloatBadges } from '../ui/FloatBadges'
@@ -50,6 +52,7 @@ export function InstanceOverviewTab({
   const toast = useToast()
   const blockedHintId = useId()
   const isInstance = entry.kind === 'instance'
+  const nonTradable = isItemNonTradable(entry)
   const blockedByLock = entry.locked || entry.status !== 'available'
   const instanceId = entry.instance_id ?? entry.id
   const instanceName = itemDisplayName({
@@ -152,6 +155,17 @@ export function InstanceOverviewTab({
   return (
     <>
       <div className="space-y-3" data-testid="instance-overview">
+        {nonTradable && (
+          <p
+            role="note"
+            className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-card border border-line bg-bg/50 px-3 py-2 text-[11px] leading-relaxed text-text2"
+          >
+            <Badge tone="neutral" title={NON_TRADABLE_REASON}>
+              {NOT_TRADABLE_LABEL}
+            </Badge>
+            <span>{NON_TRADABLE_REASON}</span>
+          </p>
+        )}
         <section className="rounded-card border border-line bg-bg/40 p-3">
           <h3 className="micro-label mb-2 text-text3">Metadata</h3>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-[11px] sm:grid-cols-3">
@@ -332,7 +346,7 @@ export function InstanceOverviewTab({
                           : 'border-dashed border-line text-text3',
                       )}
                     >
-                      <span className="micro-label text-[9px] text-text3">Slot {slot + 1}</span>
+                      <span className="micro-label text-micro text-text3">Slot {slot + 1}</span>
                       <span
                         className="mt-1 line-clamp-2 break-all"
                         title={sticker ? sticker.sticker_sku : undefined}
@@ -341,7 +355,7 @@ export function InstanceOverviewTab({
                       </span>
                       {sticker && (
                         <>
-                          <span className="num mt-0.5 text-[9px] text-text3">
+                          <span className="num mt-0.5 text-micro text-text3">
                             basis {formatUsd(sticker.cost_basis_cents)}
                           </span>
                           <Button

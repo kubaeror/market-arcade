@@ -313,7 +313,7 @@ export function LotDetailModal({
       >
         {lot && (
           <div className="space-y-1.5 text-xs text-text2">
-            <p className="num text-[11px] text-text3" title={lot.id}>{lot.id}</p>
+            <p className="num text-body-lg text-text3" title={lot.id}>{lot.id}</p>
             {confirm === 'bid' && (
               <>
                 <Row label="Your bid" value={formatUsd(bidCents ?? 0)} />
@@ -325,7 +325,7 @@ export function LotDetailModal({
                   tone={bidShortfall ? 'loss' : 'default'}
                 />
                 {bidShortfall && (
-                  <p className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-[11px] text-loss">
+                  <p className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-body-lg text-loss">
                     Insufficient Vault Balance.
                   </p>
                 )}
@@ -350,7 +350,7 @@ export function LotDetailModal({
                   }
                 />
                 {lot.kind !== 'bundle_buy_now' && lot.bid_count > 0 && (
-                  <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-[11px] text-warn">
+                  <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-body-lg text-warn">
                     A standing leader exists; their escrow is refunded automatically when buy-now settles.
                   </p>
                 )}

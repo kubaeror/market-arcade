@@ -23,7 +23,9 @@ import {
 } from '../../lib/credit'
 import { formatRateBps, formatUsd } from '../../lib/format'
 import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { NON_TRADABLE_REASON, countNonTradableItems } from '../../lib/tradability'
 import { Badge } from '../ui/Badge'
+import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 import { Button } from '../ui/Button'
 import { useToast } from '../ui/ToastContext'
 import { CreditErrorNotice } from './CreditErrorNotice'
@@ -68,6 +70,10 @@ export function CollateralManager({
   const selectedRemoveItems = useMemo(
     () => summary.collateral.filter((item) => selectedIds.includes(item.id)),
     [summary.collateral, selectedIds],
+  )
+  const hiddenNonTradable = useMemo(
+    () => countNonTradableItems(inventoryItems),
+    [inventoryItems],
   )
   const selectionKey = selectedIds.join(',')
 
@@ -144,41 +150,37 @@ export function CollateralManager({
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
         <div>
           <h2 className="font-display text-sm font-semibold text-text">Collateral</h2>
-          <p className="text-[11px] text-text3">
+          <p className="text-micro text-text3">
             Pledged {formatUsd(summary.collateral_value_cents)} value (
             {formatUsd(summary.collateral_market_value_cents)} FVM) · LTV{' '}
             {formatLtvPercent(summary.ltv_bps)}
           </p>
         </div>
-        <div className="inline-flex rounded-control border border-line bg-bg/50 p-0.5" role="group" aria-label="Collateral action">
-          <button
-            type="button"
+        <div className="inline-flex items-center gap-1" role="group" aria-label="Collateral action">
+          <Button
+            variant={mode === 'add' ? 'active' : 'secondary'}
+            size="xs"
             aria-pressed={mode === 'add'}
             onClick={() => setMode('add')}
-            className={cn(
-              'inline-flex h-7 items-center gap-1 rounded-[8px] px-2.5 font-display text-[11px] font-semibold transition-colors',
-              mode === 'add' ? 'bg-raised2 text-text' : 'text-text3 hover:text-text2',
-            )}
+            leftIcon={<ArrowUpFromLine className="size-3" aria-hidden />}
           >
-            <ArrowUpFromLine className="size-3" aria-hidden /> Add
-          </button>
-          <button
-            type="button"
+            Add
+          </Button>
+          <Button
+            variant={mode === 'remove' ? 'active' : 'secondary'}
+            size="xs"
             aria-pressed={mode === 'remove'}
             onClick={() => setMode('remove')}
-            className={cn(
-              'inline-flex h-7 items-center gap-1 rounded-[8px] px-2.5 font-display text-[11px] font-semibold transition-colors',
-              mode === 'remove' ? 'bg-raised2 text-text' : 'text-text3 hover:text-text2',
-            )}
+            leftIcon={<ArrowDownToLine className="size-3" aria-hidden />}
           >
-            <ArrowDownToLine className="size-3" aria-hidden /> Remove
-          </button>
+            Remove
+          </Button>
         </div>
       </header>
       <div className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0 space-y-3">
           <div>
-            <h3 className="mb-1.5 text-[10px] tracking-wide text-text3 uppercase">
+            <h3 className="mb-1.5 text-micro tracking-wide text-text3 uppercase">
               Current collateral ({summary.collateral.length})
             </h3>
             {summary.collateral.length === 0 ? (
@@ -186,34 +188,32 @@ export function CollateralManager({
                 No pledged collateral.
               </p>
             ) : (
-              <div className="overflow-x-auto rounded-card border border-line">
-                <table className="w-full text-left text-[11px]">
-                  <thead className="border-b border-line text-[9px] tracking-wide text-text3 uppercase">
-                    <tr>
-                      {mode === 'remove' && <th className="w-8 px-2 py-1.5" />}
-                      <th className="px-2 py-1.5">Item</th>
-                      <th className="px-2 py-1.5 text-right">FVM</th>
-                      <th className="px-2 py-1.5 text-right">Haircut</th>
-                      <th className="px-2 py-1.5 text-right">Collateral value</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line/70">
-                    {summary.collateral.map((item) => (
-                      <CollateralRow
-                        key={`${item.kind}:${item.id}`}
-                        item={item}
-                        selectable={mode === 'remove'}
-                        checked={selectedIds.includes(item.id)}
-                        disabled={graceActive}
-                        onToggle={() => toggle(item.id)}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Table wrapperClassName="overflow-hidden rounded-card border border-line" compact>
+                <THead>
+                  <TR>
+                    {mode === 'remove' && <TH className="w-8 px-2 py-1.5" />}
+                    <TH className="px-2 py-1.5 font-medium">Item</TH>
+                    <TH className="px-2 py-1.5 text-right font-medium">FVM</TH>
+                    <TH className="px-2 py-1.5 text-right font-medium">Haircut</TH>
+                    <TH className="px-2 py-1.5 text-right font-medium">Collateral value</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {summary.collateral.map((item) => (
+                    <CollateralRow
+                      key={`${item.kind}:${item.id}`}
+                      item={item}
+                      selectable={mode === 'remove'}
+                      checked={selectedIds.includes(item.id)}
+                      disabled={graceActive}
+                      onToggle={() => toggle(item.id)}
+                    />
+                  ))}
+                </TBody>
+              </Table>
             )}
             {mode === 'remove' && graceActive && (
-              <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-warn">
+              <p className="mt-1.5 flex items-center gap-1.5 text-micro text-warn">
                 <Lock className="size-3.5" aria-hidden /> Collateral removal is blocked while a
                 margin-call grace period is active. Repay or add collateral to cure LTV first.
               </p>
@@ -222,9 +222,19 @@ export function CollateralManager({
 
           {mode === 'add' && (
             <div>
-              <h3 className="mb-1.5 text-[10px] tracking-wide text-text3 uppercase">
+              <h3 className="mb-1.5 text-micro tracking-wide text-text3 uppercase">
                 Eligible inventory ({eligible.length})
               </h3>
+              {hiddenNonTradable > 0 && (
+                <p
+                  role="note"
+                  className="mb-2 rounded-control border border-line bg-bg/50 px-2.5 py-1.5 text-[11px] leading-relaxed text-text3"
+                  title={NON_TRADABLE_REASON}
+                >
+                  {hiddenNonTradable} non-tradable item{hiddenNonTradable === 1 ? '' : 's'} excluded
+                  from new collateral.
+                </p>
+              )}
               {eligible.length === 0 ? (
                 <p className="rounded-card border border-dashed border-line px-3 py-4 text-center text-xs text-text3">
                   No free inventory items available to add. Items already pledged or locked are
@@ -259,7 +269,7 @@ export function CollateralManager({
                               {itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })}
                               {item.qty > 1 ? ` ×${item.qty}` : ''}
                             </p>
-                            <p className="num text-[10px] text-text3">{item.category_name}</p>
+                            <p className="num text-micro text-text3">{item.category_name}</p>
                           </div>
                           <span className="num text-xs font-semibold text-text">
                             {formatUsd(item.value_cents)}
@@ -279,7 +289,7 @@ export function CollateralManager({
             {mode === 'add' ? 'Add collateral preview' : 'Remove collateral preview'}
           </p>
           {selectedCount === 0 ? (
-            <p className="text-[11px] leading-relaxed text-text3">
+            <p className="text-micro leading-relaxed text-text3">
               {mode === 'add'
                 ? 'Select free inventory items to see the updated LTV and collateral value before confirming.'
                 : 'Select pledged items to preview the resulting LTV. Removal is rejected if it pushes LTV above the limit.'}
@@ -335,10 +345,10 @@ export function CollateralManager({
               : `Release ${selectedCount || ''} item${selectedCount === 1 ? '' : 's'}`}
           </Button>
           {preview == null && selectedCount > 0 && previewLoading && (
-            <p className="text-center text-[11px] text-text3">Checking LTV with server…</p>
+            <p className="text-center text-micro text-text3">Checking LTV with server…</p>
           )}
           {preview == null && selectedCount > 0 && !previewLoading && error == null && (
-            <p className="text-center text-[11px] text-text3">
+            <p className="text-center text-micro text-text3">
               Preview unavailable — adjust the selection.
             </p>
           )}
@@ -363,9 +373,9 @@ function CollateralRow({
 }) {
   const displayName = skuDisplayName(item.sku)
   return (
-    <tr className={cn(checked && 'bg-lavender-dim/[0.05]')}>
+    <TR className={cn(checked && 'bg-lavender-dim/[0.05]')}>
       {selectable && (
-        <td className="px-2 py-1.5">
+        <TD className="px-2 py-1.5">
           <input
             type="checkbox"
             checked={checked}
@@ -374,24 +384,24 @@ function CollateralRow({
             className="size-4 accent-lavender-dim disabled:opacity-40"
             aria-label={`Release ${displayName}`}
           />
-        </td>
+        </TD>
       )}
-      <td className="px-2 py-1.5">
+      <TD className="px-2 py-1.5">
         <p className="max-w-[220px] truncate font-medium text-text" title={`${displayName} · ${item.sku}`}>
           {displayName}
         </p>
-        <p className="text-[10px] text-text3 capitalize">
+        <p className="text-micro text-text3 capitalize">
           {item.kind} · qty {item.qty}
         </p>
-      </td>
-      <td className="num px-2 py-1.5 text-right">{formatUsd(item.market_value_cents)}</td>
-      <td className="num px-2 py-1.5 text-right text-text2">
+      </TD>
+      <TD className="num px-2 py-1.5 text-right">{formatUsd(item.market_value_cents)}</TD>
+      <TD className="num px-2 py-1.5 text-right text-text2">
         {formatRateBps(item.haircut_bps)}
-      </td>
-      <td className="num px-2 py-1.5 text-right font-medium text-lavender">
+      </TD>
+      <TD className="num px-2 py-1.5 text-right font-medium text-lavender">
         {formatUsd(item.collateral_value_cents)}
-      </td>
-    </tr>
+      </TD>
+    </TR>
   )
 }
 

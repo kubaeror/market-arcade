@@ -52,7 +52,7 @@ export function OrdersTable({
               </div>
             </TD>
             <TD>
-              <Badge tone={order.side === 'buy' ? 'lavender-dim' : 'loss'}>{sideLabel(order.side)}</Badge>
+              <Badge tone={order.side === 'buy' ? 'info' : 'loss'}>{sideLabel(order.side)}</Badge>
             </TD>
             <TD className="text-text2">{orderKindLabel(order.kind)}</TD>
             <TD className="num text-right text-text">
@@ -122,7 +122,7 @@ export function LadderCard({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone={ladder.side === 'buy' ? 'lavender-dim' : 'loss'}>{sideLabel(ladder.side)}</Badge>
+            <Badge tone={ladder.side === 'buy' ? 'info' : 'loss'}>{sideLabel(ladder.side)}</Badge>
             <Link
               to={`/market/${encodeURIComponent(ladder.sku)}`}
               className="truncate text-xs font-semibold text-text hover:text-lavender-dim"
@@ -201,7 +201,7 @@ export function IcebergCard({
     <div className="rounded-card border border-line bg-bg/40 px-3 py-2.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-2">
-          <Badge tone={iceberg.side === 'buy' ? 'lavender-dim' : 'loss'}>
+          <Badge tone={iceberg.side === 'buy' ? 'info' : 'loss'}>
             {sideLabel(iceberg.side)}
           </Badge>
           <Link

@@ -22,7 +22,7 @@ export function quietArchetypeLabel(archetype: string): string {
 
 export interface ExposureBand {
   label: string
-  tone: 'profit' | 'lavender-dim' | 'lavender' | 'warn' | 'loss'
+  tone: 'profit' | 'info' | 'lavender' | 'warn' | 'loss'
   description: string
 }
 
@@ -64,7 +64,7 @@ export function exposureBand(exposure: number, coolingThreshold = 85): ExposureB
 
 export interface LeakRisk {
   label: string
-  tone: 'profit' | 'lavender-dim' | 'lavender' | 'warn' | 'loss'
+  tone: 'profit' | 'info' | 'lavender' | 'warn' | 'loss'
   percentLabel: string
 }
 
@@ -75,7 +75,7 @@ export function leakRiskIndicator(leakChanceBps: number): LeakRisk {
     return { label: 'Minimal', tone: 'profit', percentLabel }
   }
   if (leakChanceBps <= 400) {
-    return { label: 'Low', tone: 'lavender-dim', percentLabel }
+    return { label: 'Low', tone: 'info', percentLabel }
   }
   if (leakChanceBps <= 1_000) {
     return { label: 'Moderate', tone: 'lavender', percentLabel }
@@ -118,7 +118,7 @@ export function quietPctLabel(bps: number): string {
 
 export function quietDecisionMeta(decision: string): {
   label: string
-  tone: 'profit' | 'lavender' | 'loss'
+  tone: 'profit' | 'warn' | 'loss'
   note: string
 } {
   switch (decision) {
@@ -131,7 +131,7 @@ export function quietDecisionMeta(decision: string): {
     case 'counter':
       return {
         label: 'Counterparty will counter',
-        tone: 'lavender',
+        tone: 'warn',
         note: 'They will request an adjusted Vault top-up before settling.',
       }
     default:
@@ -164,12 +164,12 @@ export function quietDealStatusLabel(status: string): string {
   }
 }
 
-export function quietDealStatusTone(status: string): 'profit' | 'lavender-dim' | 'lavender' | 'loss' | 'neutral' | 'outline' {
+export function quietDealStatusTone(status: string): 'profit' | 'info' | 'lavender' | 'loss' | 'neutral' | 'outline' {
   switch (status) {
     case 'settled':
       return 'profit'
     case 'pending_profile':
-      return 'lavender-dim'
+      return 'info'
     case 'countered':
       return 'lavender'
     case 'pending_partner':

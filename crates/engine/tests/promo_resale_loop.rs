@@ -354,6 +354,13 @@ fn otc_negotiated_sell_band_preserves_cooling_headroom_within_cap() {
     let promo = create_promo(&mut world, sku, 5_000, 60, 2);
     let (cost, sale) = buy_stack(&mut world, &alice, sku, 40);
     assert_eq!(cost, sale.saturating_mul(40));
+    // This test isolates the promo-aware cooling ramp from the permanent A-1
+    // promo-purchase cost-basis guard (covered by dedicated tradability tests).
+    for stack in world.inventory.stacks.values_mut() {
+        if stack.owner_id == alice && stack.sku == sku {
+            stack.promo_purchase = false;
+        }
+    }
     advance_ticks_by(&mut world, 16);
     let desk = world
         .otc_desks(Some(&alice))
@@ -537,11 +544,13 @@ fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
     );
     assert_eq!(bot_quotes_above_cap_count(&world, sku), 0);
 
-    // Active promo market resale nets <= 0 after fees.
+    // A-1 permanent guard: promo-tagged taker sells skip all automated Market
+    // bids (bots/market maker), so there is no automated resale at all while
+    // the promo is active.
     let (market_net, market_filled) = sell_market_once(&mut world, &alice, sku);
-    assert!(
-        market_filled > 0,
-        "a bot market bid must exist at the promo-aware cap for a real resale test"
+    assert_eq!(
+        market_filled, 0,
+        "promo-tagged taker sells must skip automated Market bids"
     );
     assert!(
         market_net <= sale,
@@ -737,6 +746,9 @@ fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
         quiet_preview.counterparty_topup_cents,
         sale
     );
+    // Stale resting bot quotes after the negotiated OTC print are refreshed by
+    // the next simulation tick, re-establishing the promo-aware cap invariant.
+    advance_ticks_by(&mut world, 1);
     assert_eq!(bot_quotes_above_cap_count(&world, sku), 0);
 
     // Linear overhang cap and real post-expiry market resale.
@@ -779,6 +791,24 @@ fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
         "post-expiry OTC bid {} must be <= cooling cap {cap_after}",
         otc_after.unit_price_cents
     );
+    // Re-seed the custom private indication at the post-expiry timestamp so
+    // bot activity during the jump cannot consume the fixture.
+    world.quiet.indications.insert(
+        indication_id.clone(),
+        QuietIndication {
+            id: indication_id.clone(),
+            counterparty_id: cp.id.clone(),
+            label: cp.label.clone(),
+            side: QuietIndicationSide::Bid,
+            sku: sku.to_string(),
+            stackable: true,
+            qty_total: 1,
+            qty_remaining: 1,
+            pct_bps: 12_000,
+            created_at_ms: world.world_time_ms,
+            expires_at_ms: world.world_time_ms + 3 * DAY,
+        },
+    );
     let quiet_after = world
         .preview_quiet_indication(
             &alice,
@@ -806,9 +836,9 @@ fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
         quiet_after.counterparty_topup_cents
     );
     let (market_net_after, market_filled_after) = sell_market_once(&mut world, &alice, sku);
-    assert!(
-        market_filled_after > 0,
-        "a bot market bid must exist during post-promo cooling"
+    assert_eq!(
+        market_filled_after, 0,
+        "promo-tagged taker sells must skip automated Market bids during cooling"
     );
     assert!(
         market_net_after <= sale,

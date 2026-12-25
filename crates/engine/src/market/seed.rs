@@ -45,11 +45,15 @@ impl crate::world::World {
                 (rank, sku.clone())
             })
             .collect();
+        candidates.retain(|(_, sku)| self.is_sku_tradable(sku));
         candidates.sort();
         let actor = "bot:seed_maker";
         self.adjust_actor_cash(actor, 1_000_000_000);
         let mut seeded = 0usize;
         for (_, sku) in candidates.into_iter().take(sku_count) {
+            if !self.is_sku_tradable(&sku) {
+                continue;
+            }
             let seed = self
                 .market
                 .seeds

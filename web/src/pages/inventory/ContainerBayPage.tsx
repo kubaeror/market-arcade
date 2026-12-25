@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { Package, Search } from 'lucide-react'
 
@@ -36,8 +36,11 @@ import { ContainerTileCard, type ContainerServerLimits } from '../../components/
 import { BulkMarketLinksModal, type MarketLinkEntry } from '../../components/inventory/BulkMarketLinksModal'
 import { MoveToLockerModal, type MoveSourceItem } from '../../components/inventory/MoveToLockerModal'
 import { SellToVaultModal } from '../../components/vault/SellToVaultModal'
+import { PageShell } from '../../components/layout/PageShell'
 import { Button } from '../../components/ui/Button'
-import { Skeleton } from '../../components/ui/Skeleton'
+import { ButtonLink } from '../../components/ui/ButtonLink'
+import { SectionHeading } from '../../components/ui/SectionHeading'
+import { SkeletonGrid } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { useToast } from '../../components/ui/ToastContext'
 
@@ -240,7 +243,7 @@ export function ContainerBayPage() {
   const hasFilters = Boolean(search.trim() || focusSku)
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
+    <PageShell width="wide">
       <ContainerBayHeader
         search={search}
         onSearchChange={setSearch}
@@ -257,15 +260,11 @@ export function ContainerBayPage() {
       />
 
       {inventoryQuery.isLoading && !inventoryQuery.data ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <div key={index} className="card-surface p-3">
-              <Skeleton className="aspect-[4/3] w-full rounded-xl" />
-              <Skeleton className="mt-3 h-4 w-3/4" />
-              <Skeleton className="mt-2 h-20 w-full" />
-            </div>
-          ))}
-        </div>
+        <SkeletonGrid
+          label="Loading containers…"
+          count={6}
+          columnsClassName="grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 min-[1720px]:grid-cols-5"
+        />
       ) : inventoryQuery.isError && !inventoryQuery.data ? (
         <ErrorState
           error={inventoryQuery.error}
@@ -279,18 +278,12 @@ export function ContainerBayPage() {
           description="Buy cases, capsules or souvenir packages on VAULT730 or the Market, or claim container rewards from quests and the Armory. Containers appear here grouped by type with key requirements and EV."
           action={
             <div className="flex flex-wrap justify-center gap-2">
-              <Link
-                to="/vault?category=cases_capsules"
-                className="inline-flex h-8 items-center rounded-[9px] bg-gradient-to-b from-[#b7a7ff] to-lavender px-3 text-xs font-semibold text-[#100f14]"
-              >
+              <ButtonLink to="/vault?category=cases_capsules" variant="market" size="sm">
                 Browse cases &amp; capsules
-              </Link>
-              <Link
-                to="/inventory"
-                className="inline-flex h-8 items-center rounded-[9px] border border-line px-3 text-xs font-medium text-text2 hover:text-text"
-              >
+              </ButtonLink>
+              <ButtonLink to="/inventory" variant="secondary" size="sm">
                 Back to inventory
-              </Link>
+              </ButtonLink>
             </div>
           }
         />
@@ -320,20 +313,13 @@ export function ContainerBayPage() {
         <div className={cn('space-y-5', inventoryQuery.isFetching && 'opacity-85')}>
           {sections.map((section) => (
             <section key={section.kind} className="space-y-2.5">
-              <header className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-sm font-semibold tracking-tight text-text">
-                  {section.label}
-                  <span className="num ml-2 text-[11px] font-normal text-text3">
-                    {section.tiles.length} container SKU{section.tiles.length === 1 ? '' : 's'}
-                  </span>
-                </h2>
-                <span className="num text-[11px] text-text3">
-                  {formatQty(section.tiles.reduce((sum, tile) => sum + tile.qty, 0))} owned ·{' '}
-                  {formatQty(section.tiles.reduce((sum, tile) => sum + tile.opensAvailable, 0))}{' '}
-                  openable
-                </span>
-              </header>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+              <SectionHeading
+                size="sm"
+                title={section.label}
+                count={`${section.tiles.length} SKU${section.tiles.length === 1 ? '' : 's'}`}
+                subtitle={`${formatQty(section.tiles.reduce((sum, tile) => sum + tile.qty, 0))} owned · ${formatQty(section.tiles.reduce((sum, tile) => sum + tile.opensAvailable, 0))} openable`}
+              />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 min-[1720px]:grid-cols-5">
                 {section.tiles.map((tile) => (
                   <ContainerTileCard
                     key={tile.sku}
@@ -400,6 +386,6 @@ export function ContainerBayPage() {
         title={bulkLinks.title}
         description={bulkLinks.description}
       />
-    </div>
+    </PageShell>
   )
 }

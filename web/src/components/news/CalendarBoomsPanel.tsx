@@ -58,7 +58,7 @@ export function CalendarBoomsPanel({
                   <div className="min-w-0">
                     <p className="flex flex-wrap items-center gap-1.5 font-display text-sm font-semibold text-text">
                       {boom.title}
-                      <Badge tone={boom.is_bust ? 'warn' : 'mint'}>
+                      <Badge tone={boom.is_bust ? 'warn' : 'profit'}>
                         {boom.is_bust ? 'Bust wave' : humanizeKey(boom.phase)}
                       </Badge>
                     </p>
@@ -67,7 +67,7 @@ export function CalendarBoomsPanel({
                     </p>
                   </div>
                   <div className="rounded-card border border-line bg-bg/50 px-2.5 py-1.5 text-right">
-                    <p className="text-[9px] tracking-wide text-text3 uppercase">Ends in</p>
+                    <p className="text-micro tracking-wide text-text3 uppercase">Ends in</p>
                     <Countdown
                       targetMs={boom.ends_at_ms}
                       nowMs={worldNow}
@@ -79,7 +79,7 @@ export function CalendarBoomsPanel({
                   {[...boom.categories, ...boom.collections, ...boom.targets]
                     .slice(0, 5)
                     .map((target) => (
-                      <Badge key={target} tone="outline" className="text-[9px]">
+                      <Badge key={target} tone="outline" className="text-micro">
                         {humanizeKey(target)}
                       </Badge>
                     ))}

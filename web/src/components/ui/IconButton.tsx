@@ -5,7 +5,9 @@ import { cn } from '../../lib/cn'
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string
   tone?: 'default' | 'lavender' | 'lavender-dim' | 'danger' | 'ghost'
-  size?: 'sm' | 'md'
+  size?: 'xs' | 'sm' | 'md'
+  /** `round` for top-bar chrome, `control` (default) for in-page controls. */
+  shape?: 'control' | 'round'
   active?: boolean
 }
 
@@ -17,8 +19,24 @@ const TONES: Record<NonNullable<IconButtonProps['tone']>, string> = {
   ghost: 'text-text3 hover:bg-white/5 hover:text-text',
 }
 
+const SIZES: Record<NonNullable<IconButtonProps['size']>, string> = {
+  xs: 'size-6',
+  sm: 'size-7',
+  md: 'size-9',
+}
+
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, tone = 'default', size = 'md', active = false, className, children, type = 'button', ...rest },
+  {
+    label,
+    tone = 'default',
+    size = 'md',
+    shape = 'control',
+    active = false,
+    className,
+    children,
+    type = 'button',
+    ...rest
+  },
   ref,
 ) {
   return (
@@ -29,8 +47,9 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       title={label}
       aria-pressed={active || undefined}
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-control transition-colors disabled:pointer-events-none disabled:opacity-40',
-        size === 'sm' ? 'size-7' : 'size-9',
+        'inline-flex shrink-0 items-center justify-center transition-colors disabled:pointer-events-none disabled:opacity-40',
+        shape === 'round' ? 'rounded-full' : 'rounded-control',
+        SIZES[size],
         TONES[tone],
         active && 'bg-white/10 text-text',
         className,
