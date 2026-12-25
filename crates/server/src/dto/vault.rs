@@ -135,9 +135,10 @@ pub struct VaultItemSummary {
     /// True when the current price is an active promo price (purchase carries
     /// the promo-purchase buyback guard).
     pub promo_purchase: bool,
-    /// Whether the SKU is tradable at player venues (false for keys and the
-    /// collectibles and souvenir-only stickers are hidden). Keys remain purchasable
-    /// here at normal price without promos or buyback.
+    /// Whether the SKU is tradable at player venues (`false` for keys,
+    /// collectibles and souvenir-only stickers). Collectibles and souvenir-only
+    /// stickers are hidden from Vault retail; keys remain purchasable here at
+    /// normal price without promos or buyback.
     pub tradable: bool,
 }
 
@@ -184,11 +185,11 @@ pub struct VaultInstanceSummary {
     pub wear: Option<String>,
     /// Edition.
     pub edition: Option<String>,
-    /// Pattern seed.
+    /// Pattern seed (`None` for floatless instances).
     pub pattern_seed: Option<u32>,
-    /// Pattern label.
+    /// Pattern label (`None` for floatless instances).
     pub pattern_label: Option<String>,
-    /// Pattern tier.
+    /// Pattern tier (`None` for floatless instances).
     pub pattern_tier: Option<String>,
     /// Applied stickers.
     pub stickers: Vec<AppliedSticker>,

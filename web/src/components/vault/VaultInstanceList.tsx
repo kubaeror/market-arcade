@@ -62,6 +62,7 @@ export function VaultInstanceList({
           float_tier: instance.float_tier,
           float_badges: instance.float_badges,
         })
+        const showPattern = !floats.floatless
         const buyDisabled = promoExhausted
         return (
           <article
@@ -94,12 +95,12 @@ export function VaultInstanceList({
                 <span className="text-xs font-semibold text-text">
                   {variant || detail.base_name}
                 </span>
-                {instance.pattern_label && (
+                {showPattern && instance.pattern_label && (
                   <Badge tone={instance.pattern_tier ? 'lavender' : 'neutral'}>
                     <Sparkles className="size-2.5" aria-hidden /> {instance.pattern_label}
                   </Badge>
                 )}
-                {instance.pattern_seed != null && (
+                {showPattern && instance.pattern_seed != null && (
                   <span className="num text-micro text-text3">seed {instance.pattern_seed}</span>
                 )}
                 {instance.provenance.eligible && (
@@ -128,10 +129,12 @@ export function VaultInstanceList({
                 <span>
                   Wear <span className="text-text2">{wearLabel(instance.wear) ?? '—'}</span>
                 </span>
-                <span>
-                  Pattern seed{' '}
-                  <span className="num text-text2">{instance.pattern_seed ?? '—'}</span>
-                </span>
+                {showPattern && (
+                  <span>
+                    Pattern seed{' '}
+                    <span className="num text-text2">{instance.pattern_seed ?? '—'}</span>
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1">
                   <Tag className="size-3" aria-hidden />
                   {stickers.length === 0 ? (

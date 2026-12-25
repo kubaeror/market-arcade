@@ -111,6 +111,7 @@ describe('VaultInstanceList promo availability', () => {
       </MemoryRouter>,
     )
     expect(screen.getByText('Promo price')).toBeInTheDocument()
+    expect(screen.getByText('seed 1')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Buy · \$120\.00/ })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Add AK-47 | Test to cart' })).toBeEnabled()
     expect(screen.queryByText(/promo allocation is exhausted/i)).not.toBeInTheDocument()
@@ -128,6 +129,9 @@ describe('VaultInstanceList promo availability', () => {
               float_percentile_bps: null,
               float_tier: 'min_float',
               float_badges: ['min_float'],
+              pattern_seed: 0,
+              pattern_label: 'Ruby',
+              pattern_tier: 'ruby',
               promo_id: null,
             }),
           ]}
@@ -139,6 +143,7 @@ describe('VaultInstanceList promo availability', () => {
     const row = screen.getByTestId('vault-instance-row')
     expect(row).not.toHaveTextContent('0.0000')
     expect(row).not.toHaveTextContent(/Float\s/)
+    expect(row).not.toHaveTextContent(/Ruby|seed 0|Pattern seed/i)
     expect(screen.queryByTestId('vault-instance-float-badges')).not.toBeInTheDocument()
   })
 

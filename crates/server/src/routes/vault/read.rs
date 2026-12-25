@@ -530,9 +530,21 @@ pub async fn item_detail(
             float_badges: float_view.badges,
             wear: instance.wear.clone(),
             edition: instance.edition.clone(),
-            pattern_seed: instance.pattern_seed,
-            pattern_label: instance.pattern_label.clone(),
-            pattern_tier: instance.pattern_tier.clone(),
+            pattern_seed: if float_view.floatless {
+                None
+            } else {
+                instance.pattern_seed
+            },
+            pattern_label: if float_view.floatless {
+                None
+            } else {
+                instance.pattern_label.clone()
+            },
+            pattern_tier: if float_view.floatless {
+                None
+            } else {
+                instance.pattern_tier.clone()
+            },
             stickers: instance.stickers.clone(),
             provenance: instance.provenance.clone(),
             sale_cents: iq.sale_cents,

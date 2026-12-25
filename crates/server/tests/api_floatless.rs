@@ -104,13 +104,18 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
         }
         // Simulate legacy floatless rows that still carry random float/pattern
         // data; read models must suppress it consistently across every surface.
-        for instance_id in [&owned_id, &trade_id, &quiet_id] {
+        for instance_id in [&owned_id, &house_id, &trade_id, &quiet_id] {
             if let Some(instance) = world.inventory.instances.get_mut(instance_id) {
                 instance.float_micro = 654_321;
                 instance.pattern_seed = Some(42);
                 instance.pattern_tier = Some("ruby".to_string());
                 instance.pattern_label = Some("Ruby".to_string());
             }
+        }
+        // The Vault house offer also carries the normalized floatless seed 0,
+        // which must not leak as `pattern_seed: 0` in API reads.
+        if let Some(instance) = world.inventory.instances.get_mut(&house_id) {
+            instance.pattern_seed = Some(0);
         }
         let contact = world
             .profile_mut(&alice)
@@ -226,6 +231,9 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
     assert!(house_row["float_percentile_bps"].is_null());
     assert!(house_row["float_tier"].is_null());
     assert_eq!(house_row["float_badges"], json!([]));
+    assert!(house_row["pattern_seed"].is_null());
+    assert!(house_row["pattern_label"].is_null());
+    assert!(house_row["pattern_tier"].is_null());
 
     // Market list summary suppresses preview float fields for floatless SKUs.
     let market = get(
