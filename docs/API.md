@@ -4924,8 +4924,8 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   line reports `insufficient_items`); optional `threshold_cents`
   1..=`MAX_PRICE_CENTS`; unknown fields return `422 invalid_request`;
   empty/oversized/invalid shape returns `400 invalid_game_request`). Selection
-  compares the per-unit intrinsic value with the strict comparator **strictly
-  `< threshold_cents`** (`current_intrinsic_value_cents < threshold_cents`)
+  compares the per-unit intrinsic value with the strictly `< threshold_cents`
+  strict comparator (`current_intrinsic_value_cents < threshold_cents`)
   when a threshold is provided (an absent threshold selects all valid items).
   HTTP 200 `RevisionEnvelope<GameResultSellPreview>` returns per-item `lines`
   (`kind`, `item_id`, `sku`, `qty` = requested stack units / `1` for
@@ -4978,7 +4978,11 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   items, empty/oversized/invalid shape, invalid `qty`/item ids (including
   instance `qty != 1` or stack `qty == 0`) and duplicate instance refs return
   `400 invalid_game_request`; repeated stack refs to the same canonical stack
-  id aggregate instead of failing. Unknown fields return `422 invalid_request`. Unknown/foreign refs are surfaced as `400
+  id aggregate instead of failing: `(kind, item_id)` refs are deduplicated by
+  summing stack quantities (checked `u32` overflow rejects the request; an
+  aggregated quantity above the owned lot qty fails that line with
+  `insufficient_items` and leaves the world unchanged). Unknown fields return
+  `422 invalid_request`. Unknown/foreign refs are surfaced as `400
   game_result_action_failed` with `item_id` and `item_code` carrying the
   underlying code (`instance_not_found` for unknown/foreign instances,
   `insufficient_items` for unknown/foreign stacks, `invalid_game_request` for
