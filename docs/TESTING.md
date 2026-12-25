@@ -87,8 +87,12 @@ coverage wired into the existing fast gates:
   Games docs contract links/strings.
 - **Web:** Games API/hook/component/page tests live under `web/src/` (Games
   hub/cases/detail/upgrader/battles/history/progression/leaderboards, result
-  actions, preferences, replay, notification links); Playwright E2E runs
-  against the isolated in-memory API with `TEST_HELPERS=1`.
+  actions, preferences, replay, notification links); Playwright E2E
+  (`web/e2e/09-games.spec.ts`) runs full-catalog hub/filter/detail/bulk-open,
+  result actions, preferences/favorites persistence, Upgrader single/ladder,
+  seeded-bot Highest/Underdog battles with reveal/rematch, progression claims,
+  leaderboards, notification deep links, axe checks and 360/768/1440 overflow
+  checks against the isolated in-memory API with `TEST_HELPERS=1`.
 
 Focused commands:
 
@@ -108,6 +112,7 @@ cargo run --locked -p importer -- gen-games --data-dir data --docs-dir docs
 git diff --exit-code -- data/games.json docs/GAMES.md
 npm --prefix web test -- --run src/pages/games src/components/games \
   src/api/games.test.ts src/hooks/gamesQueries.test.tsx
+npm --prefix web run e2e -- e2e/09-games.spec.ts
 ```
 
 Gate wiring:
@@ -163,14 +168,14 @@ not imported by tests, and excludes:
 There is no generated runtime code in `web/src/` today; if codegen is added
 later, exclude its output directory explicitly and document it here.
 
-Measured baseline on 2026-12-23 (425 tests / 91 files):
+Measured baseline on 2026-12-25 (630 tests / 144 files):
 
 | Metric | Measured | CI threshold (`vite.config.ts`) |
 | --- | ---: | ---: |
-| Statements | 47.60% (6,972 / 14,644) | 38% |
-| Branches | 40.31% (7,229 / 17,930) | 30% |
-| Functions | 39.11% (1,891 / 4,835) | 30% |
-| Lines | 48.31% (6,636 / 13,735) | 38% |
+| Statements | 72.02% (9,213 / 12,791) | 38% |
+| Branches | 64.07% (9,543 / 14,893) | 30% |
+| Functions | 63.65% (2,546 / 4,000) | 30% |
+| Lines | 72.59% (8,735 / 12,033) | 38% |
 
 The thresholds keep headroom below the measured baseline so small coverage
 drift (e.g. a single statement) does not fail the gate. CI fails if any metric
@@ -202,17 +207,18 @@ including progression/leaderboards pages):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (190 chunks) | 2,317,063 B | 2,335,000 B | 703,339 B | 710,000 B |
-| Total CSS (1 file) | 158,082 B | 165,000 B | 21,146 B | 22,500 B |
-| Largest JS chunk (`assets/index-CWKt4iDt.js`) | 456,596 B | 600,000 B | 141,117 B | 175,000 B |
-| Entry JS (`assets/index-CWKt4iDt.js`) | 456,596 B | 600,000 B | 141,117 B | 175,000 B |
-| Entry CSS (`assets/index-fw5HfKUb.css`) | 158,082 B | 165,000 B | 21,146 B | 22,500 B |
+| Total JS (194 chunks) | 2,334,610 B | 2,360,000 B | 710,768 B | 720,000 B |
+| Total CSS (1 file) | 158,124 B | 165,000 B | 21,153 B | 22,500 B |
+| Largest JS chunk (`assets/index-UQrR4BWc.js`) | 457,912 B | 600,000 B | 141,463 B | 175,000 B |
+| Entry JS (`assets/index-UQrR4BWc.js`) | 457,912 B | 600,000 B | 141,463 B | 175,000 B |
+| Entry CSS (`assets/index-Cs2ErUCZ.css`) | 158,124 B | 165,000 B | 21,153 B | 22,500 B |
 
 Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting
 reduces the entry payload substantially (`543→456 kB` raw) while aggregate
 gzip rises as chunks compress independently; the total-JS raw/gzip budgets
-were raised deliberately to 2,335,000 B / 710,000 B for the Case Battles route
-chunk and shared battle picker/mode/reveal components. To update after an intentional size change: run the build and script,
+were raised deliberately to 2,360,000 B / 720,000 B after merging main
+PR #37–#39 (shared web copy/formatting helpers and UI fixes) and the Games
+Arcade accessibility-label/copy-helper changes from Task 27. To update after an intentional size change: run the build and script,
 confirm the increase is expected/reviewed (e.g. a new dependency or route),
 then update `BUDGETS` in `web/scripts/check-bundle-size.mjs` and the table
 above in the same change.

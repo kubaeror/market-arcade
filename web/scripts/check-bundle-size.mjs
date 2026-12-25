@@ -22,7 +22,7 @@ const DIST_DIR = path.resolve(fileURLToPath(new URL('../dist', import.meta.url))
 // a reviewed change grows the bundle (and record the new numbers here and in
 // docs/TESTING.md).
 const BUDGETS = {
-  totalJs: { raw: 2_335_000, gzip: 710_000 },
+  totalJs: { raw: 2_360_000, gzip: 720_000 },
   totalCss: { raw: 165_000, gzip: 22_500 },
   largestJs: { raw: 600_000, gzip: 175_000 },
   entryJs: { raw: 600_000, gzip: 175_000 },

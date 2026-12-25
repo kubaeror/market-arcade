@@ -146,11 +146,11 @@ describe('GamesCasesPage', () => {
   })
 
   it('updates URL/local state and calls server query with exact filter and sort params', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const seen: string[] = []
-    mockGamesApi({ onOverview: (url) => seen.push(url.search) })
+    mockGamesApi({ cards: makeHundredCases().slice(0, 3), onOverview: (url) => seen.push(url.search) })
     renderCases()
-    await screen.findByText('Showing 100 of 100 cases')
+    await screen.findByText('Showing 3 of 3 cases')
     expect(seen[0]).toBe('?sort=rarity&order=asc')
 
     await user.selectOptions(screen.getByLabelText('Family'), 'chance_10')
@@ -300,11 +300,11 @@ describe('GamesCasesPage', () => {
   })
 
   it('keeps typed event-tag input in URL state and applies only complete tags to the server query', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const seen: string[] = []
-    mockGamesApi({ onOverview: (url) => seen.push(url.search) })
+    mockGamesApi({ cards: makeHundredCases().slice(0, 3), onOverview: (url) => seen.push(url.search) })
     renderCases()
-    await screen.findByText('Showing 100 of 100 cases')
+    await screen.findByText('Showing 3 of 3 cases')
     const input = screen.getByLabelText('Event tag')
 
     await user.type(input, 'w')
