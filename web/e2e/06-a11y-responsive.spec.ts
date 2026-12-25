@@ -250,24 +250,29 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
       ),
     ).toBe(true)
 
-    // On desktop the sticky filter rail stays below the measured offer bar while scrolling.
+    // On desktop the workspace renders two near-equal columns and filters open
+    // from the always-visible trigger in the accessible drawer.
     await page.setViewportSize({ width: 1280, height: 900 })
     await gotoShell(page, '/trade')
     await waitForRouteReady(page)
-    const filterSidebar = page.getByTestId('trade-filter-sidebar')
-    await expect(filterSidebar).toBeVisible()
-    await page.evaluate(() => window.scrollTo(0, 600))
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
-        }),
-    )
-    const desktopBar = await offerBar.boundingBox()
-    const sidebarBox = await filterSidebar.boundingBox()
-    expect(desktopBar).not.toBeNull()
-    expect(sidebarBox).not.toBeNull()
-    expect(sidebarBox!.y).toBeGreaterThanOrEqual(desktopBar!.y + desktopBar!.height - 1)
+    const workspaceGrid = page.getByTestId('trade-workspace-grid')
+    await expect(workspaceGrid).toBeVisible()
+    const inventoryColumn = workspaceGrid.locator(':scope > section[aria-label="Your inventory"]')
+    const resultsColumn = workspaceGrid.locator(':scope > div').first()
+    await expect(inventoryColumn).toBeVisible()
+    await expect(resultsColumn).toBeVisible()
+    const inventoryBox = await inventoryColumn.boundingBox()
+    const resultsBox = await resultsColumn.boundingBox()
+    expect(inventoryBox).not.toBeNull()
+    expect(resultsBox).not.toBeNull()
+    expect(Math.abs(inventoryBox!.width - resultsBox!.width)).toBeLessThanOrEqual(2)
+    expect(inventoryBox!.x + inventoryBox!.width).toBeLessThanOrEqual(resultsBox!.x)
+    await page.getByRole('button', { name: /^Filters/ }).click()
+    const filtersDrawer = page.getByRole('dialog', { name: 'Trade filters' })
+    await expect(filtersDrawer).toBeVisible()
+    await expect(filtersDrawer.getByTestId('trade-filter-sidebar')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(filtersDrawer).toBeHidden()
   })
 
   test('has no horizontal overflow at 360–1680px across key pages', async ({ ctx }) => {

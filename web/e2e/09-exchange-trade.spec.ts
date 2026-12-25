@@ -25,7 +25,6 @@ test.describe('Exchange CS.MONEY trade workspace', () => {
 
     await expect(page.getByRole('heading', { name: 'Exchange', level: 1 })).toBeVisible()
     await expect(page.getByTestId('trade-shell')).toBeVisible()
-    await expect(page.getByTestId('trade-filter-sidebar')).toBeVisible()
     await expect(page.getByTestId('trade-inventory-panel')).toBeVisible()
     await expect(page.getByLabel('Trade partner')).toHaveValue('contact_mara_voss')
     await expect(page).toHaveURL(/tab=trade/)
@@ -37,6 +36,13 @@ test.describe('Exchange CS.MONEY trade workspace', () => {
     await expect(page.getByLabel('Trade partner').locator('optgroup[label="Bot firms"]')).toBeAttached()
     await expect(page.getByLabel('Trade partner').locator('optgroup[label="Contacts"]')).toBeAttached()
 
+    // Filters live in the accessible drawer opened from the header trigger.
+    const filtersTrigger = page.getByRole('button', { name: /^Filters/ })
+    await filtersTrigger.click()
+    const filtersDrawer = page.getByRole('dialog', { name: 'Trade filters' })
+    await expect(filtersDrawer).toBeVisible()
+    await expect(filtersDrawer.getByTestId('trade-filter-sidebar')).toBeVisible()
+
     // Filters, sort, price presets and saved-preset application sync the URL.
     await page.getByRole('button', { name: 'Only below Steam' }).click()
     await expect(page).toHaveURL(/only_below_steam=1/)
@@ -44,14 +50,6 @@ test.describe('Exchange CS.MONEY trade workspace', () => {
     await expect(page).toHaveURL(/sort=below_steam/)
     await page.getByRole('button', { name: 'Under $5' }).click()
     await expect(page).toHaveURL(/max_price_cents=500/)
-    const search = page.getByLabel('Search Trade inventory')
-    await expect(search).toBeVisible()
-    await search.fill('sticker')
-    await expect(page).toHaveURL(/search=sticker/)
-    await search.fill('')
-    await expect(search).toHaveValue('')
-    await expect(page).not.toHaveURL(/search=sticker/)
-    await expect(page).not.toHaveURL(/(?:\?|&)search=/)
     await expect(page.getByLabel('Saved filters')).toBeVisible()
     await page.getByLabel('Saved filters').selectOption('preset_knives')
     await page.getByRole('button', { name: 'Apply' }).click()
@@ -61,6 +59,17 @@ test.describe('Exchange CS.MONEY trade workspace', () => {
     await page.getByRole('button', { name: 'Reset', exact: true }).first().click()
     await expect(page).not.toHaveURL(/category=knives/)
     await expect(page).toHaveURL(/partner=contact_mara_voss/)
+    await page.keyboard.press('Escape')
+    await expect(filtersDrawer).toBeHidden()
+
+    const search = page.getByLabel('Search Trade inventory')
+    await expect(search).toBeVisible()
+    await search.fill('sticker')
+    await expect(page).toHaveURL(/search=sticker/)
+    await search.fill('')
+    await expect(search).toHaveValue('')
+    await expect(page).not.toHaveURL(/search=sticker/)
+    await expect(page).not.toHaveURL(/(?:\?|&)search=/)
 
     // Favorites persist to the server and filter the partner book.
     const star = page
@@ -79,10 +88,18 @@ test.describe('Exchange CS.MONEY trade workspace', () => {
     await expect(
       page.getByTestId('trade-grid').locator('button[aria-label$="favorites"][aria-pressed="true"]').first(),
     ).toBeVisible()
+    await filtersTrigger.click()
+    await expect(filtersDrawer).toBeVisible()
     await page.getByRole('checkbox', { name: /Favorites only/ }).click()
     await expect(page).toHaveURL(/favorites_only=1/)
+    await page.keyboard.press('Escape')
+    await expect(filtersDrawer).toBeHidden()
     await expect(page.getByTestId('trade-grid').getByTestId('trade-item-card').first()).toBeVisible()
+    await filtersTrigger.click()
     await page.getByRole('checkbox', { name: /Favorites only/ }).click()
+    await expect(page).not.toHaveURL(/favorites_only=1/)
+    await page.keyboard.press('Escape')
+    await expect(filtersDrawer).toBeHidden()
 
     // Inspect modal from a partner card navigates with keyboard and Escape.
     await page

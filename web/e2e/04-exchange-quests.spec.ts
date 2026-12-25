@@ -16,16 +16,17 @@ test.describe('Exchange, Quiet Desk, Lot House and progression', () => {
       title: wantedTitle,
     })
 
-    // Second profile has the matching inventory and fulfils from the UI.
+    // Second profile has enough matching inventory for the full-stack trade
+    // plus the wanted ad fulfilment and fulfils from the UI.
     await ctx.createTrader({
       vaultCents: 50_000,
-      items: [{ sku: BANANA_SKU, quantity: 5 }],
+      items: [{ sku: BANANA_SKU, quantity: 10 }],
       goto: '/exchange',
     })
     const { page } = ctx
     await expect(page.getByRole('heading', { name: /Exchange/ }).first()).toBeVisible()
 
-    // CS.MONEY trade builder: give 1 sticker, ask $0.10 partner top-up.
+    // CS.MONEY trade builder: give the full banana stack (5 units), ask $0.10 partner top-up.
     await waitForRouteReady(page)
     await expect(page.getByLabel('Trade partner')).toHaveValue('trade_desk')
     const inventoryCard = page

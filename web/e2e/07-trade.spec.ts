@@ -10,9 +10,16 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
     const { page } = ctx
     await waitForRouteReady(page)
     await expect(page.getByRole('heading', { name: 'Trade', level: 1 })).toBeVisible()
-    await expect(page.getByTestId('trade-filter-sidebar')).toBeVisible()
-    await expect(page.getByLabel('Sort trade items')).toBeVisible()
+    await expect(page.getByTestId('trade-workspace-grid')).toBeVisible()
     await expect(page.getByTestId('trade-grid').getByTestId('trade-item-card').first()).toBeVisible()
+
+    // Filters live in the accessible drawer opened from the header trigger.
+    const filtersTrigger = page.getByRole('button', { name: /^Filters/ })
+    await filtersTrigger.click()
+    const filtersDrawer = page.getByRole('dialog', { name: 'Trade filters' })
+    await expect(filtersDrawer).toBeVisible()
+    await expect(filtersDrawer.getByTestId('trade-filter-sidebar')).toBeVisible()
+    await expect(page.getByLabel('Sort trade items')).toBeVisible()
 
     // Only below Steam + sort + URL sync.
     await page.getByRole('button', { name: 'Only below Steam' }).click()
@@ -38,6 +45,8 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
     await page.getByRole('button', { name: 'Only below Steam' }).click()
     await page.getByRole('button', { name: 'Under $5' }).click()
     await expect(page).toHaveURL(/max_price_cents=500/)
+    await page.keyboard.press('Escape')
+    await expect(filtersDrawer).toBeHidden()
 
     // Partner change resets the offer state; switch back to the Trade Desk.
     await page.getByLabel('Trade partner').selectOption('bot_collector')
@@ -109,6 +118,11 @@ test.describe('Trade+ extras', () => {
     await expect(page.getByTestId('trade-grid').getByTestId('trade-item-card').first()).toBeVisible()
 
     // Lock filters + ending soon window + ending_soon sort sync URL/API.
+    const filtersTrigger = page.getByRole('button', { name: /^Filters/ })
+    await filtersTrigger.click()
+    const filtersDrawer = page.getByRole('dialog', { name: 'Trade filters' })
+    await expect(filtersDrawer).toBeVisible()
+    await expect(filtersDrawer.getByTestId('trade-filter-sidebar')).toBeVisible()
     await page.getByRole('button', { name: 'Locked on Vault/Trade', exact: true }).click()
     await expect(page).toHaveURL(/lock=locked/)
     await page.getByRole('button', { name: 'Ending soon', exact: true }).click()
@@ -119,6 +133,8 @@ test.describe('Trade+ extras', () => {
     await expect(page).toHaveURL(/sort=ending_soon/)
     await page.getByRole('button', { name: 'Reset', exact: true }).first().click()
     await expect(page).not.toHaveURL(/lock=/)
+    await page.keyboard.press('Escape')
+    await expect(filtersDrawer).toBeHidden()
 
     // Bulk select mode + server budget selection.
     await page.getByRole('button', { name: 'Bulk select' }).click()
@@ -152,10 +168,18 @@ test.describe('Trade+ extras', () => {
     await expect(
       page.getByTestId('trade-grid').locator('button[aria-label$="favorites"][aria-pressed="true"]').first(),
     ).toBeVisible()
+    await filtersTrigger.click()
+    await expect(filtersDrawer).toBeVisible()
     await page.getByRole('checkbox', { name: /Favorites only/ }).click()
     await expect(page).toHaveURL(/favorites_only=1/)
+    await page.keyboard.press('Escape')
+    await expect(filtersDrawer).toBeHidden()
     await expect(page.getByTestId('trade-grid').getByTestId('trade-item-card').first()).toBeVisible()
+    await filtersTrigger.click()
     await page.getByRole('checkbox', { name: /Favorites only/ }).click()
+    await expect(page).not.toHaveURL(/favorites_only=1/)
+    await page.keyboard.press('Escape')
+    await expect(filtersDrawer).toBeHidden()
 
     // Inspect modal opens from the zoom button, navigates with arrows and closes on Escape.
     const inspectButton = page.getByTestId('trade-grid').getByRole('button', { name: /^Inspect / }).first()
