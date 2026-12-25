@@ -168,14 +168,15 @@ not imported by tests, and excludes:
 There is no generated runtime code in `web/src/` today; if codegen is added
 later, exclude its output directory explicitly and document it here.
 
-Measured baseline on 2026-12-25 (630 tests / 144 files):
+Measured baseline on 2026-12-25 after merging main PR #40 (marketplace H+B+F):
+714 tests / 162 files.
 
 | Metric | Measured | CI threshold (`vite.config.ts`) |
 | --- | ---: | ---: |
-| Statements | 72.02% (9,213 / 12,791) | 38% |
-| Branches | 64.07% (9,543 / 14,893) | 30% |
-| Functions | 63.65% (2,546 / 4,000) | 30% |
-| Lines | 72.59% (8,735 / 12,033) | 38% |
+| Statements | 73.26% (9,740 / 13,295) | 38% |
+| Branches | 66.11% (10,390 / 15,714) | 30% |
+| Functions | 65.35% (2,698 / 4,128) | 30% |
+| Lines | 73.89% (9,236 / 12,498) | 38% |
 
 The thresholds keep headroom below the measured baseline so small coverage
 drift (e.g. a single statement) does not fail the gate. CI fails if any metric
@@ -232,27 +233,28 @@ job, so a regression fails the PR. The script prints every measured raw/gzip
 size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
-Baseline and budgets on 2026-12-25 (Node 26, Vite production build; includes
-the Auto-Buy / Sniper rules drawer and all VAULT730 Games Arcade route chunks,
-including progression/leaderboards pages):
+Baseline and budgets on 2026-12-25 after merging main PR #40 (Node 26, Vite
+production build; includes the Auto-Buy / Sniper rules drawer, marketplace
+H+B+F integration and all VAULT730 Games Arcade route chunks after the
+design-system token/PageShell migration):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (194 chunks) | 2,334,610 B | 2,360,000 B | 710,768 B | 720,000 B |
-| Total CSS (1 file) | 158,124 B | 165,000 B | 21,153 B | 22,500 B |
-| Largest JS chunk (`assets/index-UQrR4BWc.js`) | 457,912 B | 600,000 B | 141,463 B | 175,000 B |
-| Entry JS (`assets/index-UQrR4BWc.js`) | 457,912 B | 600,000 B | 141,463 B | 175,000 B |
-| Entry CSS (`assets/index-Cs2ErUCZ.css`) | 158,124 B | 165,000 B | 21,153 B | 22,500 B |
+| Total JS (201 chunks) | 2,308,075 B | 2,360,000 B | 711,980 B | 720,000 B |
+| Total CSS (1 file) | 155,871 B | 165,000 B | 21,307 B | 22,500 B |
+| Largest JS chunk (`assets/index-wytXzEdZ.js`) | 461,381 B | 600,000 B | 142,361 B | 175,000 B |
+| Entry JS (`assets/index-wytXzEdZ.js`) | 461,381 B | 600,000 B | 142,361 B | 175,000 B |
+| Entry CSS (`assets/index-CrPi8gJ4.css`) | 155,871 B | 165,000 B | 21,307 B | 22,500 B |
 
 Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting
-reduces the entry payload substantially (`543→456 kB` raw) while aggregate
-gzip rises as chunks compress independently; the total-JS raw/gzip budgets
-were raised deliberately to 2,360,000 B / 720,000 B after merging main
-PR #37–#39 (shared web copy/formatting helpers and UI fixes) and the Games
-Arcade accessibility-label/copy-helper changes from Task 27. To update after an intentional size change: run the build and script,
-confirm the increase is expected/reviewed (e.g. a new dependency or route),
-then update `BUDGETS` in `web/scripts/check-bundle-size.mjs` and the table
-above in the same change.
+keeps the entry payload down (`543→461 kB` raw) while aggregate gzip rises as
+chunks compress independently; the post-PR #40 build fits the existing
+2,360,000 B / 720,000 B total-JS budgets (raw dropped, total gzip +1.2 kB and
+entry gzip +0.9 kB from the merged marketplace/design-system changes), so no
+further budget increase was needed. To update after an intentional size change:
+run the build and script, confirm the increase is expected/reviewed (e.g. a new
+dependency or route), then update `BUDGETS` in
+`web/scripts/check-bundle-size.mjs` and the table above in the same change.
 Chunk filenames are content-hashed, so the script identifies entries from
 `index.html` rather than hard-coding names.
 
