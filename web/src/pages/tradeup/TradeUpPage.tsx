@@ -235,7 +235,7 @@ export function TradeUpPage() {
               : `${TRADE_UP_STANDARD_INPUTS} → 1 · next rarity`}
           </Badge>
         }
-        subtitle="Combine unlocked unique skins of one rarity and edition into a deterministic server-rolled contract. Preview collection shares, float mapping, outcomes and EV before signing."
+        subtitle="Combine unique skins unlocked on Vault/Trade of one rarity and edition into a deterministic server-rolled contract. Preview collection shares, float mapping, outcomes and EV before signing."
         actions={
           <div className="space-y-1.5">
             <SegmentedControl

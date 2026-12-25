@@ -283,13 +283,13 @@ export function TradeFilterSidebar({
         </FilterSection>
       )}
 
-      <FilterSection title="Trade lock" defaultOpen>
+      <FilterSection title="Vault/Trade lock" defaultOpen>
         <div className="grid grid-cols-2 gap-1.5">
           {(
             [
               { value: 'any', label: 'Any' },
               { value: 'instant', label: 'Instant only' },
-              { value: 'locked', label: 'Locked' },
+              { value: 'locked', label: 'Locked on Vault/Trade' },
               { value: 'ending_soon', label: 'Ending soon' },
             ] as const
           ).map((option) => (

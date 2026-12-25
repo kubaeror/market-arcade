@@ -4,8 +4,10 @@ import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { lockAriaLabel, lockShortLabel } from '../../lib/locks'
 import { NON_TRADABLE_REASON } from '../../lib/tradability'
 import { readableAccentText } from '../ui/badgeUtils'
+import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
 import { EmptyState } from '../ui/States'
@@ -36,7 +38,7 @@ export function BorrowCollateralPanel({
             <div>
               <h2 className="font-display text-sm font-semibold text-text">Choose collateral</h2>
               <p className="text-[11px] text-text3">
-                Unlocked, unlisted inventory · item FVM is valued server-side with category haircuts
+                Inventory unlocked on Vault/Trade, unlisted · item FVM is valued server-side with category haircuts
               </p>
             </div>
           </div>
@@ -67,7 +69,7 @@ export function BorrowCollateralPanel({
             <EmptyState
               icon={<PackageOpen className="size-5" />}
               title="No eligible collateral"
-              description="Inventory items must be owned, unlocked, not listed and not escrowed. Buy or unlock items on the Market, VAULT730 or container bay, then return here to borrow against them."
+              description="Inventory items must be owned, unlocked on Vault/Trade, not listed and not escrowed. Market locks do not block collateral; wait out a Vault/Trade lock or release escrow, then return here."
             />
           ) : (
             <ul className="space-y-1.5">
@@ -115,6 +117,15 @@ export function BorrowCollateralPanel({
                           <span className="num">
                             {item.kind === 'stack' ? `stack ×${item.qty}` : 'unique instance'}
                           </span>
+                          {lockShortLabel(item) && (
+                            <Badge
+                              tone="outline"
+                              className="px-1.5 py-0 text-micro"
+                              title={lockAriaLabel(item) ?? undefined}
+                            >
+                              {lockShortLabel(item)}
+                            </Badge>
+                          )}
                         </div>
                       </div>
                       <div className="shrink-0 text-right">

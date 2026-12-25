@@ -108,3 +108,42 @@ describe('selection helpers', () => {
     ])
   })
 })
+
+
+describe('per-platform lock selection', () => {
+  const now = 1_766_210_000_000
+  const unlock = now + 60_000
+  it('keeps Market-only locked items selectable on Platform 2 and hides Vault/Trade locks/listings', () => {
+    const marketLocked = item({
+      id: 'inst_market',
+      instance_id: 'inst_market',
+      sku: 'skin-market',
+      locked: true,
+      lock_scope: 'market',
+      locked_market: true,
+      locked_non_market: false,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    const nonMarketLocked = item({
+      id: 'inst_vault',
+      instance_id: 'inst_vault',
+      sku: 'skin-vault',
+      locked: true,
+      lock_scope: 'non_market',
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    const legacyLocked = item({ id: 'inst_legacy', instance_id: 'inst_legacy', sku: 'skin-legacy', locked: true, unlock_at_ms: unlock, status: 'locked' })
+    const listed = item({ id: 'inst_listed', instance_id: 'inst_listed', sku: 'skin-listed', status: 'listed' })
+    const normalized = normalizeSelectableInventory([
+      marketLocked,
+      nonMarketLocked,
+      legacyLocked,
+      listed,
+    ])
+    expect(normalized.map((entry) => entry.id)).toEqual(['inst_market'])
+  })
+})

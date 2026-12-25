@@ -873,7 +873,7 @@ describe('TradePage', () => {
     expect(hoisted.lastParams?.favorites_only).toBe(true)
 
     // Lock filters: Locked and Ending soon with window + sort.
-    await user.click(screen.getByRole('button', { name: 'Locked' }))
+    await user.click(screen.getByRole('button', { name: 'Locked on Vault/Trade' }))
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('lock=locked'))
     await user.click(screen.getByRole('button', { name: 'Ending soon' }))
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('lock=ending_soon'))

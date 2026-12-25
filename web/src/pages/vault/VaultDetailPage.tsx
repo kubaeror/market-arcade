@@ -16,6 +16,7 @@ import { itemDisplayName } from '../../lib/skuDisplay'
 import { buybackBlockedReason, isBuybackBlocked, promotionProgress } from '../../lib/vault'
 import { sellCandidateFromInventory } from '../../lib/sell'
 import { NON_TRADABLE_REASON, isItemTradable } from '../../lib/tradability'
+import { isAvailableForNonMarket } from '../../lib/locks'
 import { PageShell } from '../../components/layout/PageShell'
 import { Button } from '../../components/ui/Button'
 import { ButtonLink } from '../../components/ui/ButtonLink'
@@ -77,8 +78,12 @@ export function VaultDetailPage() {
     [ownedEntries],
   )
   const sellableCandidates = useMemo(
-    () => sellCandidates.filter((candidate) => !candidate.locked && isItemTradable(candidate)),
-    [sellCandidates],
+    () =>
+      sellCandidates.filter(
+        (candidate) =>
+          isAvailableForNonMarket(candidate, worldTimeMs) && isItemTradable(candidate),
+      ),
+    [sellCandidates, worldTimeMs],
   )
   const ownedUnits = useMemo(
     () => sellCandidates.reduce((sum, candidate) => sum + candidate.available, 0),
@@ -158,7 +163,7 @@ export function VaultDetailPage() {
   const sellDisabledReason = !isItemTradable(detail)
     ? NON_TRADABLE_REASON
     : blockedReason ??
-      (sellableCandidates.length === 0 ? 'All owned copies are locked or listed in open orders.' : null)
+      (sellableCandidates.length === 0 ? 'All owned copies are locked on Vault/Trade or listed in open orders.' : null)
   const quota = detail.quota ?? intakeQuery.data?.user_quota ?? null
   const quotaReset = detail.quota?.reset_at_ms ?? intakeQuery.data?.quota_reset_at_ms ?? null
   const categoryStatus = intakeQuery.data?.categories.find(

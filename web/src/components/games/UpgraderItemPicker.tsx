@@ -3,7 +3,13 @@ import { useMemo } from 'react'
 import type { UpgradeInputSummary } from '../../api/games'
 import type { InventoryItem } from '../../api/types'
 import { useInventory } from '../../hooks/queries'
-import { formatUsd, humanizeKey } from '../../lib/format'
+import { formatUsd } from '../../lib/format'
+import {
+  isListedOrEscrowed,
+  isLockedForNonMarket,
+  lockAriaLabel,
+  lockShortLabel,
+} from '../../lib/locks'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -42,15 +48,17 @@ function itemUnavailableReason(item: InventoryItem): string | null {
   if (item.promo_purchase) {
     return 'Promo purchase cannot be staked'
   }
-  if (item.status === 'listed' || item.escrow_order_id) {
+  if (isListedOrEscrowed(item)) {
     return 'Escrowed / listed on the market'
   }
   const lockKind = (item.lock_kind ?? '').toLowerCase()
   if (lockKind.includes('collateral') || lockKind.includes('pledge')) {
     return 'Pledged as collateral'
   }
-  if (item.locked || item.status === 'locked') {
-    return item.lock_kind ? `Locked (${humanizeKey(item.lock_kind)})` : 'Locked'
+  // Games are Platform 2: a Market-only lock leaves the item stakeable;
+  // only a Vault/Trade lock blocks selection (same-platform actions stay on).
+  if (isLockedForNonMarket(item)) {
+    return lockShortLabel(item) ?? 'Locked on Vault/Trade'
   }
   if (item.qty <= 0) {
     return 'No eligible units'
@@ -126,8 +134,8 @@ function totalStakeUnits(selection: UpgraderStakeSelection): number {
 }
 
 /** Stake picker backed by the profile inventory: unique instances and stack
- * quantities up to the 20-unit cap, with locked/escrowed/collateral/promo items
- * disabled and explained. Server preview remains authoritative for intrinsic
+ * quantities up to the 20-unit cap, with Vault/Trade-locked/escrowed/collateral/
+ * promo items disabled and explained (Market-only locks remain stakeable). Server preview remains authoritative for intrinsic
  * values and chance. */
 export function UpgraderItemPicker({
   value,
@@ -249,8 +257,8 @@ export function UpgraderItemPicker({
         <div>
           <h2 className="font-display text-sm font-semibold text-text">Stake inventory</h2>
           <p className="mt-0.5 text-[11px] text-text3">
-            Select up to {MAX_STAKE_UNITS} units. Locked, escrowed, collateral and promo items
-            cannot be staked.
+            Select up to {MAX_STAKE_UNITS} units. Items locked on Vault/Trade, escrowed,
+            collateral and promo items cannot be staked; Market-only locks do not block staking.
           </p>
         </div>
         <span
@@ -382,8 +390,8 @@ export function UpgraderItemPicker({
               data-testid="upgrader-item-empty-state"
               className="rounded-card border border-warn/30 bg-warn/8 px-3 py-2 text-[11px] text-warn"
             >
-              No eligible stake items — locked, escrowed, collateral and promo-purchase items
-              cannot be staked.
+              No eligible stake items — items locked on Vault/Trade, escrowed, collateral and
+              promo-purchase items cannot be staked.
             </p>
           )}
           <ul className="max-h-[420px] space-y-1.5 overflow-y-auto pr-1">
@@ -439,6 +447,16 @@ export function UpgraderItemPicker({
                           {entry.unavailableReason}
                         </span>
                       )}
+                      {entry.unavailableReason === null &&
+                        lockShortLabel(entry.item) && (
+                          <Badge
+                            tone="outline"
+                            className="px-1.5 py-0 text-micro"
+                            title={lockAriaLabel(entry.item) ?? undefined}
+                          >
+                            {lockShortLabel(entry.item)}
+                          </Badge>
+                        )}
                       {entry.unavailableReason === null &&
                         (entry.kind === 'instance'
                           ? instanceCapReached && !isSelectedInstance && '20-unit cap reached'

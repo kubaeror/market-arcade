@@ -208,3 +208,31 @@ describe('ItemPicker tradability guard', () => {
     expect(screen.queryByText('Service Medal')).not.toBeInTheDocument()
   })
 })
+
+
+describe('ItemPicker per-platform lock copy', () => {
+  it('keeps Market-only locked items selectable with an informational badge', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const marketLocked: InventoryItem = {
+      ...instance,
+      locked: true,
+      lock_scope: 'market',
+      locked_market: true,
+      locked_non_market: false,
+      unlock_at_ms: 1_766_210_000_000 + 42 * 60_000,
+      status: 'locked',
+    }
+    render(
+      <ItemPicker
+        items={[marketLocked]}
+        selection={{ instances: [], stacks: [] }}
+        onChange={onChange}
+      />,
+    )
+    expect(screen.getByText('Locked on Market')).toBeInTheDocument()
+    expect(screen.getByLabelText(/Locked on Market until/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Add AK-47 | Redline' }))
+    expect(onChange).toHaveBeenLastCalledWith({ instances: ['inst_1'], stacks: [] })
+  })
+})

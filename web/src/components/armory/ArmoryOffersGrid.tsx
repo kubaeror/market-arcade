@@ -69,7 +69,7 @@ export function ArmoryOffersGrid({
         subtitle={
           previewLeadDays > 0
             ? `Hana Sato’s EV scanner is active (preview lead ${previewLeadDays}d). Estimated FVM is shown per offer.`
-            : 'Redeem Armory Credits for themed items. Estimated FVM is shown per offer; minted items are reward-locked.'
+            : 'Redeem Armory Credits for themed items. Estimated FVM is shown per offer; minted items lock on Market (available on Vault/Trade immediately).'
         }
         action={
           <div className="flex items-center gap-2">
@@ -220,7 +220,7 @@ export function ArmoryOffersGrid({
           }
         }}
         title={target ? `Redeem ${itemDisplayName({ name: target.name, sku: target.sku })}?` : 'Redeem offer'}
-        description="Credits are spent immediately and are non-refundable. The reward is minted with a reward lock and adds supply pressure to the live market."
+        description="Credits are spent immediately and are non-refundable. The reward is minted with a Market lock (available on Vault/Trade immediately) and adds supply pressure to the live market."
         confirmLabel={target ? `Redeem · ${target.cost_credits} credits` : 'Redeem'}
         variant="primary"
         loading={mutation.isPending}
@@ -262,9 +262,9 @@ export function ArmoryOffersGrid({
               <span className="num text-text2">{formatQty(target.remaining_limit)}</span>
             </div>
             <p className="rounded-control border border-line bg-bg/50 px-3 py-2 text-micro leading-relaxed text-text3">
-              Minted items enter inventory with cost basis equal to FVM at receipt and a 6-game-hour reward lock
-              (scaled by active trade-lock modifiers). Supply and attention signals affect market pricing on later
-              ticks.
+              Minted items enter inventory with cost basis equal to FVM at receipt and a 6-game-hour Market
+              lock (scaled by active trade-lock modifiers; available on Vault/Trade immediately). Supply and
+              attention signals affect market pricing on later ticks.
             </p>
             {actionError != null && <InlineError error={actionError} />}
           </div>
@@ -275,7 +275,7 @@ export function ArmoryOffersGrid({
         open={result != null}
         onClose={() => setResult(null)}
         title="Armory redemption complete"
-        description="The reward was minted to your inventory with a reward lock."
+        description="The reward was minted to your inventory with a Market lock (available on Vault/Trade immediately)."
         size="sm"
         footer={
           <Button variant="primary" onClick={() => setResult(null)}>
@@ -307,7 +307,7 @@ export function ArmoryOffersGrid({
                 <span className="num text-text">{formatUsd(result.cost_basis_cents)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-text3">Unlock at (world time)</span>
+                <span className="text-text3">Market unlock at</span>
                 <span className="text-text">{formatWorldTime(result.redemption.unlock_at_ms)}</span>
               </div>
               {result.redemption.instance_id && (
@@ -328,7 +328,7 @@ export function ArmoryOffersGrid({
               )}
             </div>
             <p className="text-micro text-text3">
-              Find the reward in Inventory. It is visible there with a reward lock until the unlock time; redemption
+              Find the reward in Inventory. It is locked on Market until the unlock time (usable on Vault/Trade immediately); redemption
               history is recorded in Armory history.
             </p>
           </div>

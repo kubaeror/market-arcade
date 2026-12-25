@@ -18,6 +18,12 @@ import {
   humanizeKey,
 } from '../../lib/format'
 import type { InventoryTile } from '../../lib/inventory'
+import {
+  isListedOrEscrowed,
+  isLockedOnAnyPlatform,
+  lockShortLabel,
+  lockStateFor,
+} from '../../lib/locks'
 
 export const SOURCE_ICONS: Record<string, typeof Store> = {
   market: Store,
@@ -36,22 +42,16 @@ export const SOURCE_ICONS: Record<string, typeof Store> = {
 }
 
 export function lockLabel(entry: InventoryItem, worldTimeMs: number): string | null {
-  if (entry.status === 'listed') {
+  if (isListedOrEscrowed(entry)) {
     return 'Listed in order'
   }
-  if (entry.locked) {
-    if (entry.unlock_at_ms != null && entry.unlock_at_ms > worldTimeMs) {
-      return `Locked ${formatCountdown(entry.unlock_at_ms - worldTimeMs)}`
-    }
-    return 'Locked'
-  }
-  return null
+  return lockShortLabel(entry, worldTimeMs)
 }
 
 export function tileLockSummary(tile: InventoryTile, worldTimeMs: number): string | null {
-  const listed = tile.entries.filter((entry) => entry.status === 'listed').length
+  const listed = tile.entries.filter(isListedOrEscrowed).length
   const lockedEntries = tile.entries.filter(
-    (entry) => entry.locked && entry.status !== 'listed',
+    (entry) => !isListedOrEscrowed(entry) && isLockedOnAnyPlatform(entry, worldTimeMs),
   )
   const parts: string[] = []
   if (listed > 0) {
@@ -62,9 +62,22 @@ export function tileLockSummary(tile: InventoryTile, worldTimeMs: number): strin
       .map((entry) => entry.unlock_at_ms)
       .filter((value): value is number => value != null && value > worldTimeMs)
       .sort((a, b) => a - b)[0]
-    const prefix = lockedEntries.length > 1 ? `${lockedEntries.length} locked` : 'Locked'
+    const scopes = lockedEntries.map((entry) => lockStateFor(entry, worldTimeMs).scope)
+    const oneScope = scopes.every((scope) => scope === scopes[0]) ? scopes[0] : null
+    const prefix =
+      lockedEntries.length > 1
+        ? oneScope === 'market'
+          ? `${lockedEntries.length} locked on Market`
+          : oneScope === 'non_market'
+            ? `${lockedEntries.length} locked on Vault/Trade`
+            : `${lockedEntries.length} locked`
+        : oneScope === 'market'
+          ? 'Locked on Market'
+          : oneScope === 'non_market'
+            ? 'Locked on Vault/Trade'
+            : 'Locked'
     parts.push(
-      nextUnlock != null ? `${prefix} ${formatCountdown(nextUnlock - worldTimeMs)}` : prefix,
+      nextUnlock != null ? `${prefix} · ${formatCountdown(nextUnlock - worldTimeMs)}` : prefix,
     )
   }
   return parts.length > 0 ? parts.join(' · ') : null

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -185,5 +186,58 @@ describe('BorrowPanel preview probe', () => {
     expect(screen.getByText('$98.00')).toBeInTheDocument()
     expect(screen.queryByText(/Enter a borrow amount up to/i)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Borrow \$100\.00/i })).toBeEnabled()
+  })
+})
+
+
+describe('BorrowPanel platform lock eligibility', () => {
+  it('keeps Market-only locked inventory selectable as collateral with a badge', async () => {
+    const user = userEvent.setup()
+    previewMock.mockImplementation(async (body: { principal_cents: number }) => ({
+      revision: 2,
+      world_time_ms: 1_000,
+      action: 'borrow',
+      preview: previewFor(body.principal_cents),
+    }))
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const marketLocked: InventoryItem = {
+      ...inventoryFixture(),
+      locked: true,
+      lock_scope: 'market',
+      locked_market: true,
+      locked_non_market: false,
+      unlock_at_ms: 1_766_210_060_000,
+      status: 'locked',
+    }
+    const vaultLocked: InventoryItem = {
+      ...inventoryFixture(),
+      id: 'inst_vault',
+      instance_id: 'inst_vault',
+      locked: true,
+      lock_scope: 'non_market',
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: 1_766_210_060_000,
+      status: 'locked',
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <BorrowPanel
+          summary={summaryFixture()}
+          inventoryItems={[marketLocked, vaultLocked]}
+          inventoryLoading={false}
+        />
+      </QueryClientProvider>,
+    )
+    const checkbox = screen.getByRole('checkbox', {
+      name: /Select AK-47 \| Redline as collateral/i,
+    })
+    expect(checkbox).toBeEnabled()
+    expect(screen.getByText(/Locked on Market/)).toBeInTheDocument()
+    expect(screen.queryByText(/Locked on Vault\/Trade/)).not.toBeInTheDocument()
+    await user.click(checkbox)
+    await waitFor(() => expect(previewMock).toHaveBeenCalled())
   })
 })

@@ -5,6 +5,11 @@ import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { clearSelection, setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
 import { NON_TRADABLE_REASON, countNonTradableItems, filterTradableItems } from '../../lib/tradability'
+import {
+  isAvailableForNonMarket,
+  isListedOrEscrowed,
+  isLockedForNonMarket,
+} from '../../lib/locks'
 import { cardFromInventoryItem, type TradeCardData } from '../../lib/trade'
 import { Button } from '../ui/Button'
 import { SearchInput } from '../ui/SearchInput'
@@ -27,8 +32,8 @@ export interface TradeInventoryPanelProps {
   bulkMode?: boolean
 }
 
-function isInventoryCardAvailable(item: InventoryItem): boolean {
-  return !item.locked && item.status === 'available' && !item.escrow_order_id
+function isInventoryCardAvailable(item: InventoryItem, worldTimeMs: number): boolean {
+  return isAvailableForNonMarket(item, worldTimeMs)
 }
 
 export function TradeInventoryPanel({
@@ -56,7 +61,7 @@ export function TradeInventoryPanel({
     const mergedStacks = new Map<string, InventoryItem>()
     const out: InventoryItem[] = []
     for (const item of tradableItems) {
-      if (item.kind !== 'stack' || !isInventoryCardAvailable(item)) {
+      if (item.kind !== 'stack' || !isInventoryCardAvailable(item, worldTimeMs)) {
         out.push(item)
         continue
       }
@@ -75,32 +80,28 @@ export function TradeInventoryPanel({
       }
     }
     return out
-  }, [tradableItems])
+  }, [tradableItems, worldTimeMs])
 
   const availableStackQty = useMemo(() => {
     const map = new Map<string, number>()
     for (const item of normalizedItems) {
-      if (item.kind === 'stack' && isInventoryCardAvailable(item)) {
+      if (item.kind === 'stack' && isInventoryCardAvailable(item, worldTimeMs)) {
         map.set(item.sku, (map.get(item.sku) ?? 0) + item.qty)
       }
     }
     return map
-  }, [normalizedItems])
+  }, [normalizedItems, worldTimeMs])
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase()
     const list = normalizedItems.filter((item) => {
-      if (statusFilter === 'available' && !isInventoryCardAvailable(item)) {
+      if (statusFilter === 'available' && !isInventoryCardAvailable(item, worldTimeMs)) {
         return false
       }
-      if (statusFilter === 'locked' && !item.locked) {
+      if (statusFilter === 'locked' && !isLockedForNonMarket(item, worldTimeMs)) {
         return false
       }
-      if (
-        statusFilter === 'listed' &&
-        item.status !== 'listed' &&
-        !item.escrow_order_id
-      ) {
+      if (statusFilter === 'listed' && !isListedOrEscrowed(item)) {
         return false
       }
       if (!needle) {
@@ -119,7 +120,7 @@ export function TradeInventoryPanel({
       }
       return b.unit_value_cents - a.unit_value_cents
     })
-  }, [normalizedItems, search, statusFilter, sort])
+  }, [normalizedItems, search, statusFilter, sort, worldTimeMs])
 
   const selectedUnits =
     selection.instances.length + selection.stacks.reduce((sum, line) => sum + line.qty, 0)
@@ -128,7 +129,7 @@ export function TradeInventoryPanel({
     const instances = [...selection.instances]
     const stacks = [...selection.stacks]
     for (const item of filtered) {
-      if (!isInventoryCardAvailable(item)) {
+      if (!isInventoryCardAvailable(item, worldTimeMs)) {
         continue
       }
       if (item.kind === 'instance') {
@@ -198,7 +199,7 @@ export function TradeInventoryPanel({
           options={[
             { value: 'all', label: 'All items' },
             { value: 'available', label: 'Available' },
-            { value: 'locked', label: 'Locked' },
+            { value: 'locked', label: 'Locked on Vault/Trade' },
             { value: 'listed', label: 'Listed' },
           ]}
         />
@@ -251,7 +252,7 @@ export function TradeInventoryPanel({
       ) : (
         <div className="grid grid-cols-2 gap-2">
           {filtered.map((item, index) => {
-            const available = isInventoryCardAvailable(item)
+            const available = isInventoryCardAvailable(item, worldTimeMs)
             const instanceId = item.instance_id ?? item.id
             const isInstance = item.kind === 'instance'
             const selected = isInstance

@@ -217,7 +217,7 @@ export function QuietTermsPanel({
               : 'Send Quiet offer'}
         </Button>
         <p className="text-center text-micro leading-relaxed text-text3">
-          Quiet deals settle privately with a 30-minute lock and zero public tape impact. Accepted terms may
+          Quiet deals settle privately with a 30-minute Market lock (available on Vault/Trade immediately) and zero public tape impact. Accepted terms may
           increase Exposure and risk a leak.
         </p>
       </div>

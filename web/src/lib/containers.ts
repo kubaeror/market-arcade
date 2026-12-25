@@ -2,6 +2,7 @@
 
 import type { ContainerOpenRequest, ContainerOutcome, InventoryItem } from '../api/types'
 import { humanizeKey } from './format'
+import { isLockedOnAnyPlatform } from './locks'
 import { clampCartQty } from './vaultCart'
 
 /** Fallback stepper ceiling until the server preview returns `max_bulk_open`/`max_opens` (which are authoritative). */
@@ -89,7 +90,7 @@ export function containerTileFromStacks(entries: InventoryItem[]): ContainerTile
     if (existing) {
       existing.qty += entry.qty
       existing.stackIds.push(entry.id)
-      existing.locked = existing.locked && entry.locked
+      existing.locked = existing.locked && isLockedOnAnyPlatform(entry)
       existing.keysOwned = Math.max(existing.keysOwned, keysOwned)
       existing.opensAvailable = containerPossibleOpens(existing.qty, existing.keysOwned, existing.requiresKey)
     } else {
@@ -111,7 +112,7 @@ export function containerTileFromStacks(entries: InventoryItem[]): ContainerTile
         opensAvailable: containerPossibleOpens(entry.qty, keysOwned, requiresKey),
         evPerOpenCents: entry.container_ev_per_open_cents ?? null,
         unitValueCents: entry.unit_value_cents,
-        locked: entry.locked,
+        locked: isLockedOnAnyPlatform(entry),
         stackIds: [entry.id],
       })
     }

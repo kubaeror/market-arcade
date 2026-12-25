@@ -77,7 +77,7 @@ export function CreditPage() {
         title="Borrow Vault Balance against your skins."
         subtitle={
           <>
-            Pledge unlocked inventory as collateral, borrow up to{' '}
+            Pledge inventory unlocked on Vault/Trade as collateral, borrow up to{' '}
             {formatLtvPercent(rates.effective_max_ltv_bps)} of its haircut value, and manage your
             LTV before margin calls. Pledged items stay yours and remain in net worth, but are
             locked in place until the loan is repaid.
@@ -163,7 +163,7 @@ export function CreditPage() {
                   <Sparkles className="size-3.5 text-lavender" aria-hidden /> Eligibility
                 </p>
                 <p className="mt-1.5 leading-relaxed text-text2">
-                  Collateral must be owned inventory that is unlocked, unlisted and not escrowed in
+                  Collateral must be owned inventory that is unlocked on Vault/Trade, unlisted and not escrowed in
                   another order or lot. Stacks pledge whole units; unique skins pledge individual
                   instances. Pledged items are locked across Market, VAULT730, Exchange, Quiet,
                   containers, trade-ups and sticker craft.

@@ -244,8 +244,9 @@ export function ContainerPreviewModal({
 
           <p className="text-micro leading-relaxed text-text3">
             EV is estimated from current FVM and does not guarantee any single result. Outcomes are
-            minted with a {formatDuration(preview.lock_ms)} lock and inherit cost basis from the
-            consumed containers{preview.requires_key ? ' and keys' : ''}.
+            locked on Market for {formatDuration(preview.lock_ms)} (available on Vault/Trade
+            immediately) and inherit cost basis from the consumed containers
+            {preview.requires_key ? ' and keys' : ''}.
           </p>
         </div>
       ) : null}

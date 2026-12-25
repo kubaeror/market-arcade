@@ -57,3 +57,57 @@ describe('sellToVaultCtaLabel', () => {
     )
   })
 })
+
+
+describe('sellCandidateFromInventory platform scope', () => {
+  const now = 1_766_210_000_000
+  const unlock = now + 120_000
+  it('allows Market-only locks for Vault sell and blocks Vault/Trade locks, legacy locks and listings', () => {
+    const base = {
+      kind: 'stack',
+      id: 'stk_1',
+      sku: 'sticker-34_stack',
+      name: 'Sticker | Banana',
+      image: 'sticker.png',
+      rarity_color: '#4b69ff',
+      qty: 2,
+      unit_value_cents: 100,
+      edition: null,
+      wear_name: null,
+      float_micro: null,
+      locked: false,
+      status: 'available',
+    } as unknown as InventoryItem
+    const marketLocked = sellCandidateFromInventory({
+      ...base,
+      locked: true,
+      lock_scope: 'market',
+      locked_market: true,
+      locked_non_market: false,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    expect(marketLocked.locked).toBe(false)
+    expect(marketLocked.lockedMarket).toBe(true)
+    expect(marketLocked.lockedNonMarket).toBe(false)
+    expect(marketLocked.unlockAtMs).toBe(unlock)
+
+    const vaultLocked = sellCandidateFromInventory({
+      ...base,
+      locked: true,
+      lock_scope: 'non_market',
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    expect(vaultLocked.locked).toBe(true)
+    expect(vaultLocked.lockedNonMarket).toBe(true)
+
+    const legacyLocked = sellCandidateFromInventory({ ...base, locked: true, unlock_at_ms: unlock, status: 'locked' })
+    expect(legacyLocked.locked).toBe(true)
+
+    const listed = sellCandidateFromInventory({ ...base, status: 'listed' })
+    expect(listed.locked).toBe(true)
+  })
+})

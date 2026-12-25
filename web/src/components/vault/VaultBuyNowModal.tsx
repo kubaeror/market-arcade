@@ -193,8 +193,8 @@ export function VaultBuyNowModal({
               <p className="text-micro tracking-wide text-text3 uppercase">Purchase lock</p>
               <p className="num mt-0.5 text-text2">
                 {success.lock_until_ms > success.world_time_ms
-                  ? `Locked until ${formatWorldTime(success.lock_until_ms)}`
-                  : 'Lock applied'}
+                  ? `Locked on Market until ${formatWorldTime(success.lock_until_ms)} — available on Vault/Trade immediately`
+                  : 'Locked on Market — available on Vault/Trade immediately'}
               </p>
             </div>
           </div>

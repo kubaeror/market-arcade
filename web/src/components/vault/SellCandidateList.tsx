@@ -3,6 +3,12 @@ import { cn } from '../../lib/cn'
 import { formatQty, formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import {
+  isAvailableForNonMarket,
+  isListedOrEscrowed,
+  lockAriaLabel,
+  lockShortLabel,
+} from '../../lib/locks'
+import {
   NON_TRADABLE_REASON,
   NOT_TRADABLE_LABEL,
   isItemTradable,
@@ -15,6 +21,7 @@ import { IntakeStateBadge } from './IntakeParts'
 
 export function SellCandidateList({
   candidates,
+  worldTimeMs = 0,
   visibleCandidates,
   selection,
   selectedCount,
@@ -29,6 +36,7 @@ export function SellCandidateList({
 }: {
   candidates: SellCandidate[]
   visibleCandidates: SellCandidate[]
+  worldTimeMs?: number
   selection: Record<string, number>
   selectedCount: number
   submitting: boolean
@@ -89,14 +97,20 @@ export function SellCandidateList({
                   const qty = selection[candidate.key] ?? 0
                   const selected = qty > 0
                   const tradable = isItemTradable(candidate)
-                  const rowDisabled = candidate.locked || !tradable || submitting
+                  const listed = isListedOrEscrowed(candidate)
+                  const available = isAvailableForNonMarket(candidate, worldTimeMs)
+                  const rowDisabled = !available || !tradable || submitting
+                  const lockLabel = lockShortLabel(candidate, worldTimeMs)
+                  const lockTitle = listed
+                    ? 'Listed in open order'
+                    : lockAriaLabel(candidate, worldTimeMs) ?? undefined
                   const intakeStatus = intakeBySku.get(candidate.sku)
                   return (
                     <div
                       key={candidate.key}
                       className={cn(
                         'rounded-card border p-2 transition-colors',
-                        candidate.locked || !tradable
+                        !available || !tradable
                           ? 'border-line/70 bg-bg/30 opacity-65'
                           : selected
                             ? 'border-lavender/35 bg-lavender/[0.04]'
@@ -109,8 +123,10 @@ export function SellCandidateList({
                           checked={selected}
                           disabled={rowDisabled}
                           onChange={() => toggleCandidate(candidate)}
-                          aria-label={`Select ${displayName}${tradable ? '' : ' (not tradable)'}`}
-                          title={!tradable ? NON_TRADABLE_REASON : undefined}
+                          aria-label={`Select ${displayName}${tradable ? '' : ' (not tradable)'}${
+                            available ? '' : ` (${lockTitle ?? 'unavailable'})`
+                          }`}
+                          title={!tradable ? NON_TRADABLE_REASON : available ? undefined : lockTitle}
                           className="mt-1 size-4 shrink-0 accent-purple disabled:opacity-40"
                         />
                         <span
@@ -145,9 +161,14 @@ export function SellCandidateList({
                                 {NOT_TRADABLE_LABEL}
                               </Badge>
                             )}
-                            {candidate.locked && (
-                              <Badge tone="warn">
-                                {candidate.status === 'listed' ? 'Listed' : 'Locked'}
+                            {listed && <Badge tone="warn">Listed</Badge>}
+                            {!listed && lockLabel && (
+                              <Badge
+                                tone={available ? 'outline' : 'warn'}
+                                title={lockTitle}
+                                aria-label={lockTitle}
+                              >
+                                {lockLabel}
                               </Badge>
                             )}
                           </div>

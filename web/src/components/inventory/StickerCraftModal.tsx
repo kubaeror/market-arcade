@@ -16,6 +16,7 @@ import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd, pluralize } from '../../lib/format'
 import { invalidateItemSystems } from '../../lib/invalidation'
+import { isAvailableForNonMarket } from '../../lib/locks'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { StickerCraftSummary } from './StickerCraftSummary'
 import { StickerSlotPreview } from './StickerSlotPreview'
@@ -68,8 +69,7 @@ export function StickerCraftModal({
           (item) =>
             item.kind === 'stack' &&
             item.category === 'stickers' &&
-            !item.locked &&
-            item.status === 'available' &&
+            isAvailableForNonMarket(item) &&
             item.qty > 0,
         )
         .sort((a, b) => a.name.localeCompare(b.name)),

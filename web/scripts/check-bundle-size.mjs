@@ -9,22 +9,20 @@ import path from 'node:path'
 
 const DIST_DIR = path.resolve(fileURLToPath(new URL('../dist', import.meta.url)))
 
-// Budgets are bytes. Measured baseline on 2026-12-25 after merging main
-// PR #41 (VAULT730 Games Arcade) with Phase D2a (CS.MONEY Exchange/trader
-// parity) and Phase D2b (VAULT730 Shop trade UI) on top of PR #40
-// (marketplace H+B+F + design-system guards), the Auto-Buy / Sniper rules
-// drawer and route/overlay code-splitting:
-//   total JS: 2,357,520 raw / 724,485 gzip (203 files)
+// Budgets are bytes. Measured baseline on 2026-12-25 after Phase E2
+// (platform-scoped lock UI/copy/helpers, per-platform badges and tests) on top
+// of main PR #41 (VAULT730 Games Arcade), Phase D2a/D2b (CS.MONEY
+// Exchange/trader parity + VAULT730 Shop trade UI) and PR #40 (marketplace
+// H+B+F + design-system guards):
+//   total JS: 2,367,623 raw / 727,624 gzip (203 files)
 //   total CSS: 156,302 raw / 21,370 gzip (1 file)
-//   entry JS (index-*.js): 462,342 raw / 142,527 gzip
-//   largest JS (entry): 462,342 raw / 142,527 gzip
-// The Phase D2a/D2b shared trade workspace and Vault Shop UI added ~49 kB raw
-// / ~12.5 kB gzip over the post-games baseline (2,308,075 / 711,980), so the
-// total-JS budgets were deliberately raised to keep ~2% raw / ~1.4% gzip
-// headroom (CSS/entry/largest budgets unchanged). Splitting routes reduces
-// total raw while aggregate gzip rises slightly because each chunk compresses
-// independently. Update budgets deliberately when a reviewed change grows the
-// bundle (and record the new numbers here and in docs/TESTING.md).
+//   entry JS (index-DegLelU4.js): 466,422 raw / 143,589 gzip
+//   largest JS (entry): 466,422 raw / 143,589 gzip
+// Phase E2 added ~10.1 kB raw / ~3.1 kB gzip over the D2 baseline
+// (2,357,520 / 724,485), within the existing total-JS budgets (2,410,000 /
+// 735,000), so budgets stayed unchanged with ~1.8% raw / ~1.0% gzip headroom.
+// Update budgets deliberately when a reviewed change grows the bundle (and
+// record the new numbers here and in docs/TESTING.md).
 const BUDGETS = {
   totalJs: { raw: 2_410_000, gzip: 735_000 },
   totalCss: { raw: 165_000, gzip: 22_500 },

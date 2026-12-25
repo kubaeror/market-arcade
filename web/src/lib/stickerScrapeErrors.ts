@@ -41,7 +41,7 @@ export function stickerScrapeErrorMessage(
       case 'invalid_sticker_craft':
         return `${instanceName} cannot have stickers changed right now. Refresh the item and try again.`
       case 'item_locked':
-        return `${instanceName} is locked, so its stickers cannot be scraped. Refresh the item to see its current status.`
+        return `${instanceName} is locked on Vault/Trade, so its stickers cannot be scraped. Refresh the item to see its current status.`
       case 'collateral_locked':
         return `${instanceName} is pledged as credit collateral, so its stickers cannot be scraped. Release it from collateral first.`
       case 'profile_retired':

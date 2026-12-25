@@ -11,6 +11,7 @@ import { formatUsd } from '../lib/format'
 import { uniqueEscrowOrderIds } from '../lib/inventory'
 import { invalidateInventoryState } from '../lib/invalidation'
 import { sellCandidateFromInventory, type SellCandidate } from '../lib/sell'
+import { isAvailableForMarket, lockBlockedReason } from '../lib/locks'
 import { NON_TRADABLE_REASON, isItemTradable } from '../lib/tradability'
 import type { MoveSourceItem } from '../components/inventory/MoveToLockerModal'
 import type { MarketLinkEntry } from '../components/inventory/BulkMarketLinksModal'
@@ -134,6 +135,15 @@ export function useInventoryActions() {
       toast.error(NON_TRADABLE_REASON, 'Not tradable')
       return
     }
+    const marketLocked = entries.find((entry) => !isAvailableForMarket(entry))
+    if (marketLocked) {
+      toast.error(
+        lockBlockedReason(marketLocked, 'market') ??
+          'A selected item is listed in an open order.',
+        'Locked on Market',
+      )
+      return
+    }
     const skus = new Set(entries.map((entry) => entry.sku))
     if (skus.size === 1) {
       navigate(`/market/${encodeURIComponent(entries[0].sku)}?intent=sell`)
@@ -154,6 +164,15 @@ export function useInventoryActions() {
     }
     if (entries.some((entry) => !isItemTradable(entry))) {
       toast.error(NON_TRADABLE_REASON, 'Not tradable')
+      return
+    }
+    const marketLocked = entries.find((entry) => !isAvailableForMarket(entry))
+    if (marketLocked) {
+      toast.error(
+        lockBlockedReason(marketLocked, 'market') ??
+          'A selected item is listed in an open order.',
+        'Locked on Market',
+      )
       return
     }
     if (basket.count >= 10) {

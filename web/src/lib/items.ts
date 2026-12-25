@@ -1,6 +1,7 @@
 /** Inventory selection helpers shared by Exchange, Wanted, Quiet and Lot House. */
 
 import type { InventoryItem, StackLine } from '../api/types'
+import { isAvailableForNonMarket } from './locks'
 import { isItemTradable } from './tradability'
 
 export interface ItemSelection {
@@ -9,7 +10,9 @@ export interface ItemSelection {
 }
 
 export function isInventoryAvailable(item: InventoryItem): boolean {
-  return !item.locked && item.status === 'available' && !item.escrow_order_id
+  // Secondary venue pickers (Quiet, Lots, Wanted, Trade/Shop give) are
+  // Platform 2: only a Vault/Trade lock, listing or escrow blocks selection.
+  return isAvailableForNonMarket(item)
 }
 
 export function filterInventoryItems(items: InventoryItem[], query: string): InventoryItem[] {

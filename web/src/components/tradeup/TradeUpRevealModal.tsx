@@ -62,7 +62,7 @@ function TradeUpRevealContent({
           <Sparkles className="size-4 text-lavender" aria-hidden /> Trade-Up complete
         </span>
       }
-      description="The contract rolled on the server — inputs were consumed and the forged instance is now locked in your inventory."
+      description="The contract rolled on the server — inputs were consumed and the forged instance is locked on Market in your inventory (available on Vault/Trade immediately)."
       size="md"
       footer={
         <>
@@ -137,7 +137,7 @@ function TradeUpRevealContent({
             </p>
           </div>
           <div>
-            <p className="text-micro tracking-wide text-text3 uppercase">Locked until</p>
+            <p className="text-micro tracking-wide text-text3 uppercase">Locked on Market until</p>
             <p className="num mt-0.5 text-warn">{formatWorldTime(result.lock_until_ms)}</p>
           </div>
           <div className="col-span-2">

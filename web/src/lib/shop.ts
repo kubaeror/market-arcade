@@ -21,6 +21,7 @@ import {
   promoAvailabilityText,
 } from './availability'
 import { formatFloatMicro, formatUsd } from './format'
+import { lockErrorMessage } from './locks'
 import { itemDisplayName, skuDisplayName } from './skuDisplay'
 import type { SkinCardData } from './skinCard'
 import { tradeVariantLine } from './trade'
@@ -419,7 +420,11 @@ export function shopErrorDetails(error: unknown): ShopErrorDetails {
         code: error.code,
       }
     case 'item_locked':
-      return { title: 'Item locked', message: errorMessage(error), code: error.code }
+      return {
+        title: 'Item locked on Vault/Trade',
+        message: lockErrorMessage(error, 'non_market') ?? errorMessage(error),
+        code: error.code,
+      }
     case 'collateral_locked':
       return { title: 'Item collateralized', message: errorMessage(error), code: error.code }
     case 'instance_not_found':

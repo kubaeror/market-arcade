@@ -21,6 +21,11 @@ import {
   tradeUpSlotCount,
 } from '../../lib/inventory'
 import { NON_TRADABLE_REASON, isItemTradable } from '../../lib/tradability'
+import {
+  isAvailableForMarket,
+  isAvailableForNonMarket,
+  lockBlockedReason,
+} from '../../lib/locks'
 import { Button } from '../ui/Button'
 import { Tooltip } from '../ui/Tooltip'
 
@@ -67,6 +72,7 @@ function BulkAction({
 
 export interface InventoryBulkBarProps {
   selectedEntries: InventoryItem[]
+  worldTimeMs?: number
   displayedCount: number
   onSelectAllFiltered: () => void
   onClear: () => void
@@ -84,6 +90,7 @@ export interface InventoryBulkBarProps {
 /** Sticky bulk action bar shown while multi-select mode has a selection. */
 export function InventoryBulkBar({
   selectedEntries,
+  worldTimeMs = 0,
   displayedCount,
   onSelectAllFiltered,
   onClear,
@@ -114,8 +121,11 @@ export function InventoryBulkBar({
   const totalUnits = selectedEntries.reduce((sum, entry) => sum + entry.qty, 0)
   const totalValue = selectedEntries.reduce((sum, entry) => sum + entry.value_cents, 0)
   const uniqueSkus = new Set(selectedEntries.map((entry) => entry.sku))
-  const allAvailable = selectedEntries.every(
-    (entry) => !entry.locked && entry.status === 'available',
+  const allMarketAvailable = selectedEntries.every((entry) =>
+    isAvailableForMarket(entry, worldTimeMs),
+  )
+  const allNonMarketAvailable = selectedEntries.every((entry) =>
+    isAvailableForNonMarket(entry, worldTimeMs),
   )
   const allTradable = selectedEntries.every((entry) => isItemTradable(entry))
   const singleSku = uniqueSkus.size === 1
@@ -138,12 +148,12 @@ export function InventoryBulkBar({
   )
   const tradeUpDisabledReason = !allInstances
     ? 'Trade-up inputs must be unique skin instances (stacks cannot be used).'
-    : !allAvailable
-      ? 'All inputs must be unlocked and available.'
+    : !allNonMarketAvailable
+      ? 'All inputs must be available on Vault/Trade (not locked on Vault/Trade or listed in orders).'
       : !allTradable
         ? NON_TRADABLE_REASON
         : !selectedEntries.every(isTradeUpEligible)
-          ? 'Only eligible weapon skins (not Souvenir, Contraband, knives, gloves or locked) can be used.'
+          ? 'Only eligible weapon skins (not Souvenir, Contraband, knives, gloves or locked on Vault/Trade) can be used.'
           : !sameRarity
             ? 'All inputs must share the same rarity.'
             : !sameStattrak
@@ -154,8 +164,24 @@ export function InventoryBulkBar({
                   ? `This contract accepts at most ${tradeUpSlotCount(tradeUpMode)} inputs.`
                   : null
 
-  const unavailableHint = 'All selected items must be available (not locked or listed in orders).'
-  const tradingHint = !allTradable ? NON_TRADABLE_REASON : unavailableHint
+  const marketUnavailableHint =
+    'All selected items must be available on Market (not locked on Market or listed in orders).'
+  const nonMarketUnavailableHint =
+    'All selected items must be available on Vault/Trade (not locked on Vault/Trade or listed in orders).'
+  const marketHint = !allTradable ? NON_TRADABLE_REASON : marketUnavailableHint
+  const nonMarketHint = !allTradable ? NON_TRADABLE_REASON : nonMarketUnavailableHint
+  const firstMarketLocked = selectedEntries.find((entry) => !isAvailableForMarket(entry, worldTimeMs))
+  const firstNonMarketLocked = selectedEntries.find((entry) =>
+    !isAvailableForNonMarket(entry, worldTimeMs),
+  )
+  const marketBlockedReason = firstMarketLocked
+    ? (lockBlockedReason(firstMarketLocked, 'market', worldTimeMs) ??
+      'A selected item is listed in an open order.')
+    : null
+  const nonMarketBlockedReason = firstNonMarketLocked
+    ? (lockBlockedReason(firstNonMarketLocked, 'non_market', worldTimeMs) ??
+      'A selected item is listed in an open order.')
+    : null
 
   return (
     <div
@@ -195,27 +221,27 @@ export function InventoryBulkBar({
           label="Sell to Market"
           icon={<Store className="size-3.5" />}
           tone="lavender-dim"
-          disabled={!allAvailable || !allTradable || selectedEntries.length === 0}
-          hint={tradingHint}
+          disabled={!allMarketAvailable || !allTradable || selectedEntries.length === 0}
+          hint={marketBlockedReason ?? marketHint}
           onClick={() => onSellToMarket(selectedEntries)}
         />
         <BulkAction
           label="Sell to VAULT730"
           icon={<Tag className="size-3.5" />}
           tone="lavender"
-          disabled={!allAvailable || !allTradable}
-          hint={tradingHint}
+          disabled={!allNonMarketAvailable || !allTradable}
+          hint={nonMarketBlockedReason ?? nonMarketHint}
           onClick={() => onSellToVault(selectedEntries)}
         />
         <BulkAction
           label="List on Market"
           icon={<ListChecks className="size-3.5" />}
-          disabled={!allAvailable || !allTradable || !singleSku}
+          disabled={!allMarketAvailable || !allTradable || !singleSku}
           hint={
             !allTradable
               ? NON_TRADABLE_REASON
-              : !allAvailable
-                ? unavailableHint
+              : !allMarketAvailable
+                ? marketBlockedReason ?? marketHint
                 : 'Select items of a single SKU to list together.'
           }
           onClick={() => onList(selectedEntries)}
@@ -230,8 +256,8 @@ export function InventoryBulkBar({
         <BulkAction
           label="Exchange"
           icon={<ArrowLeftRight className="size-3.5" />}
-          disabled={!allAvailable || !allTradable}
-          hint={tradingHint}
+          disabled={!allNonMarketAvailable || !allTradable}
+          hint={nonMarketBlockedReason ?? nonMarketHint}
           onClick={() => onExchange(selectedEntries)}
         />
         <BulkAction
@@ -259,12 +285,12 @@ export function InventoryBulkBar({
         <BulkAction
           label="Add to basket"
           icon={<ShoppingBasket className="size-3.5" />}
-          disabled={!allAvailable || !allTradable || !singleSku}
+          disabled={!allMarketAvailable || !allTradable || !singleSku}
           hint={
             !allTradable
               ? NON_TRADABLE_REASON
-              : !allAvailable
-                ? unavailableHint
+              : !allMarketAvailable
+                ? marketBlockedReason ?? marketHint
                 : 'Select items of a single SKU to add one Market sell leg to the basket.'
           }
           onClick={() => onAddToBasket(selectedEntries)}

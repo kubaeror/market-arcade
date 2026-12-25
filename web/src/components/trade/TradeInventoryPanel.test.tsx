@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -78,5 +79,84 @@ describe('TradeInventoryPanel', () => {
     expect(screen.getByText('AK-47 | Tradable')).toBeInTheDocument()
     expect(screen.queryByText('CS20 Case Key')).not.toBeInTheDocument()
     expect(screen.getAllByTestId('trade-item-card')).toHaveLength(1)
+  })
+})
+
+
+describe('TradeInventoryPanel platform lock matrix', () => {
+  const now = 1_766_210_000_000
+  const unlock = now + 42 * 60_000
+  it('keeps Market-only locks selectable while Vault/Trade and legacy locks are disabled with copy', async () => {
+    const user = userEvent.setup()
+    const marketLocked = item({
+      id: 'inst_market',
+      instance_id: 'inst_market',
+      sku: 'skin-market',
+      name: 'AK-47 | Market Locked',
+      locked: true,
+      lock_scope: 'market',
+      locked_market: true,
+      locked_non_market: false,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    const vaultLocked = item({
+      id: 'inst_vault',
+      instance_id: 'inst_vault',
+      sku: 'skin-vault',
+      name: 'AK-47 | Vault Locked',
+      locked: true,
+      lock_scope: 'non_market',
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    const legacyLocked = item({
+      id: 'inst_legacy',
+      instance_id: 'inst_legacy',
+      sku: 'skin-legacy',
+      name: 'AK-47 | Legacy Locked',
+      locked: true,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    render(
+      <MemoryRouter>
+        <TradeInventoryPanel
+          items={[marketLocked, vaultLocked, legacyLocked]}
+          selection={{ instances: [], stacks: [] }}
+          onChange={vi.fn()}
+          worldTimeMs={now}
+        />
+      </MemoryRouter>,
+    )
+    expect(
+      screen.getByRole('button', { name: /AK-47 \| Market Locked/ }),
+    ).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: /AK-47 \| Vault Locked/ }),
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: /AK-47 \| Legacy Locked/ }),
+    ).toBeDisabled()
+    expect(screen.getByText('Locked on Market · 42 min')).toBeInTheDocument()
+    expect(screen.getByText('Locked on Vault/Trade · 42 min')).toBeInTheDocument()
+    expect(screen.getByText('Locked · 42 min')).toBeInTheDocument()
+
+    await user.selectOptions(
+      screen.getByLabelText('Filter inventory status'),
+      'locked',
+    )
+    expect(screen.getByText('AK-47 | Vault Locked')).toBeInTheDocument()
+    expect(screen.getByText('AK-47 | Legacy Locked')).toBeInTheDocument()
+    expect(screen.queryByText('AK-47 | Market Locked')).not.toBeInTheDocument()
+
+    await user.selectOptions(
+      screen.getByLabelText('Filter inventory status'),
+      'available',
+    )
+    expect(screen.getByText('AK-47 | Market Locked')).toBeInTheDocument()
+    expect(screen.queryByText('AK-47 | Vault Locked')).not.toBeInTheDocument()
   })
 })

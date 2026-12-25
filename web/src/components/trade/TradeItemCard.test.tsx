@@ -24,7 +24,7 @@ const base: TradeCardData = {
   reference_price_cents: 10_000,
   discount_vs_reference_bps: 300,
   below_steam: true,
-  unlock_at_ms: 1_700_006_400_000 + 42 * 60_000,
+  unlock_at_ms: null,
   locked: false,
 }
 
@@ -45,7 +45,6 @@ describe('TradeItemCard', () => {
     expect(screen.getByText('$97.00')).toBeInTheDocument()
     expect(screen.getByText(/Below Steam/)).toBeInTheDocument()
     expect(screen.getByText(/Steam \$100\.00/)).toBeInTheDocument()
-    expect(screen.getByText('42 min')).toBeInTheDocument()
     expect(screen.getByTitle('Sticker | Banana')).toBeInTheDocument()
     expect(document.querySelector('img[src="/images/sticker-34.png"]')).toBeTruthy()
     expect(document.querySelector('img[src="/images/skin-x.png"]')).toBeTruthy()
@@ -144,17 +143,61 @@ describe('TradeItemCard', () => {
     expect(onInspect).toHaveBeenCalledTimes(2)
   })
 
-  it('disables locked cards and shows locked label', () => {
-    render(
+  it('disables Vault/Trade-locked and legacy-both cards with a per-platform label', () => {
+    const now = 1_700_006_400_000
+    const unlockAt = now + 42 * 60_000
+    const { rerender } = render(
       <TradeItemCard
-        item={{ ...base, locked: true }}
+        item={{ ...base, locked: true, unlock_at_ms: unlockAt }}
         mode="site"
         selected={false}
-        worldTimeMs={1_700_006_400_000}
+        worldTimeMs={now}
         onToggle={vi.fn()}
       />,
     )
     expect(screen.getByRole('button', { name: /Add.*AK-47/ })).toBeDisabled()
-    expect(screen.getByLabelText(/Trade locked/)).toBeInTheDocument()
+    expect(screen.getByText('Locked · 42 min')).toBeInTheDocument()
+    expect(screen.getByLabelText(/Locked until/)).toBeInTheDocument()
+
+    rerender(
+      <TradeItemCard
+        item={{
+          ...base,
+          locked: true,
+          lock_scope: 'non_market',
+          locked_market: false,
+          locked_non_market: true,
+          unlock_at_ms: unlockAt,
+        }}
+        mode="site"
+        selected={false}
+        worldTimeMs={now}
+        onToggle={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('button', { name: /Add.*AK-47/ })).toBeDisabled()
+    expect(screen.getByText('Locked on Vault/Trade · 42 min')).toBeInTheDocument()
+  })
+
+  it('allows a Market-only locked item in the Platform 2 trade workspace with a clear badge', () => {
+    const now = 1_700_006_400_000
+    render(
+      <TradeItemCard
+        item={{
+          ...base,
+          locked: true,
+          lock_scope: 'market',
+          locked_market: true,
+          locked_non_market: false,
+          unlock_at_ms: now + 42 * 60_000,
+        }}
+        mode="inventory"
+        selected={false}
+        worldTimeMs={now}
+        onToggle={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('button', { name: /Add.*AK-47/ })).toBeEnabled()
+    expect(screen.getByText('Locked on Market · 42 min')).toBeInTheDocument()
   })
 })

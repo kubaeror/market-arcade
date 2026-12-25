@@ -64,6 +64,10 @@ export function sellCandidatesFromOutcomes(
         rarityColor: color,
         available: 1,
         locked: false,
+        lockedMarket: false,
+        lockedNonMarket: false,
+        unlockAtMs: null,
+        lockKind: null,
         status: 'available',
         unitValueCents: outcome.estimated_value_cents,
       })

@@ -42,6 +42,10 @@ export interface SkinCardData {
   below_steam?: boolean
   unlock_at_ms?: number | null
   locked?: boolean
+  lock_scope?: string | null
+  locked_market?: boolean | null
+  locked_non_market?: boolean | null
+  lock_kind?: string | null
   status?: string
   promo_purchase?: boolean
 }
@@ -92,6 +96,10 @@ export function cardFromMarketItem(item: MarketItemSummary): SkinCardData {
     discount_vs_reference_bps: item.discount_vs_reference_bps ?? undefined,
     below_steam: Boolean(hasAsk && discount > 0 && price < item.reference_price_cents),
     locked: false,
+    lock_scope: 'both',
+    locked_market: false,
+    locked_non_market: false,
+    lock_kind: null,
     promo_purchase: false,
   }
 }
@@ -131,6 +139,10 @@ export function cardFromVaultItem(item: VaultItemSummary): SkinCardData {
     discount_vs_reference_bps: discount,
     below_steam: Boolean(!soldOut && discount > 0 && item.sale_cents < item.reference_price_cents),
     locked: false,
+    lock_scope: 'both',
+    locked_market: false,
+    locked_non_market: false,
+    lock_kind: null,
     promo_purchase: item.promo_purchase ?? Boolean(item.promo),
   }
 }
@@ -179,6 +191,10 @@ export function cardFromInventoryEntry(
     below_steam: false,
     unlock_at_ms: item.unlock_at_ms,
     locked: item.locked,
+    lock_scope: item.lock_scope,
+    locked_market: item.locked_market,
+    locked_non_market: item.locked_non_market,
+    lock_kind: item.lock_kind,
     status: item.status,
     promo_purchase: item.promo_purchase,
   }

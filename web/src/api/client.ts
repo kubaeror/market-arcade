@@ -6,6 +6,7 @@
  * directly.
  */
 
+import { lockErrorMessage } from '../lib/locks'
 import { NON_TRADABLE_ERROR_MESSAGE } from '../lib/tradability'
 
 export class ApiError extends Error {
@@ -37,6 +38,10 @@ export function isApiError(error: unknown): error is ApiError {
 
 /** User-facing message with a graceful fallback for non-API failures. */
 export function errorMessage(error: unknown): string {
+  const lockMessage = lockErrorMessage(error)
+  if (lockMessage) {
+    return lockMessage
+  }
   if (error instanceof ApiError) {
     if (error.code === 'item_not_tradable') {
       return NON_TRADABLE_ERROR_MESSAGE
@@ -54,6 +59,10 @@ export function errorMessage(error: unknown): string {
  * unknown failure) without prefixing raw error codes into primary copy.
  */
 export function formatApiError(error: unknown): string {
+  const lockMessage = lockErrorMessage(error)
+  if (lockMessage) {
+    return lockMessage
+  }
   if (error instanceof ApiError) {
     if (error.code === 'item_not_tradable') {
       return NON_TRADABLE_ERROR_MESSAGE

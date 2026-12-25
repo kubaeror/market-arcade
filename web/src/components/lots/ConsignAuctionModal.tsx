@@ -216,7 +216,7 @@ export function ConsignAuctionModal({
               selection={selection}
               onChange={handleSelection}
               emptyTitle="No available items"
-              emptyDescription="Locked, listed or escrowed items cannot be consigned."
+              emptyDescription="Items locked on Vault/Trade, listed or escrowed cannot be consigned."
               heightClass="max-h-[320px]"
               excludedNonTradableCount={hiddenNonTradableCount}
             />

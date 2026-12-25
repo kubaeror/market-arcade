@@ -13,6 +13,7 @@ import { useWorldNow } from '../../hooks/useWorldNow'
 
 import { formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { isAvailableForNonMarket } from '../../lib/locks'
 import { isItemTradable } from '../../lib/tradability'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
@@ -82,7 +83,11 @@ export function SellToVaultModal({
       const next: Record<string, number> = {}
       for (const entry of initialSelection ?? []) {
         const candidate = candidates.find((item) => item.key === entry.key)
-        if (!candidate || candidate.locked || !isItemTradable(candidate)) {
+        if (
+          !candidate ||
+          !isAvailableForNonMarket(candidate, now) ||
+          !isItemTradable(candidate)
+        ) {
           continue
         }
         next[candidate.key] =
@@ -114,7 +119,8 @@ export function SellToVaultModal({
       candidates
         .map((candidate) => ({
           candidate,
-          qty: !isItemTradable(candidate)
+          qty:
+            !isItemTradable(candidate) || !isAvailableForNonMarket(candidate, now)
             ? 0
             : candidate.kind === 'stack'
               ? Math.min(candidate.available, Math.max(0, selection[candidate.key] ?? 0))
@@ -123,7 +129,7 @@ export function SellToVaultModal({
                 : 0,
         }))
         .filter((line) => line.qty > 0),
-    [candidates, selection],
+    [candidates, now, selection],
   )
 
   const requestItems = useMemo(
@@ -214,7 +220,11 @@ export function SellToVaultModal({
       : null)
 
   const toggleCandidate = (candidate: SellCandidate) => {
-    if (candidate.locked || !isItemTradable(candidate) || success) {
+    if (
+      !isAvailableForNonMarket(candidate, now) ||
+      !isItemTradable(candidate) ||
+      success
+    ) {
       return
     }
     setSelection((current) => {
@@ -229,7 +239,7 @@ export function SellToVaultModal({
   }
 
   const setStackQty = (candidate: SellCandidate, qty: number) => {
-    if (!isItemTradable(candidate)) {
+    if (!isItemTradable(candidate) || !isAvailableForNonMarket(candidate, now)) {
       return
     }
     setSelection((current) => ({
@@ -241,7 +251,7 @@ export function SellToVaultModal({
   const selectAllAvailable = () => {
     const next: Record<string, number> = {}
     for (const candidate of candidates) {
-      if (!candidate.locked && isItemTradable(candidate)) {
+      if (isAvailableForNonMarket(candidate, now) && isItemTradable(candidate)) {
         next[candidate.key] = candidate.kind === 'stack' ? candidate.available : 1
       }
     }
@@ -341,7 +351,7 @@ export function SellToVaultModal({
       description={
         success
           ? undefined
-          : 'Pick unlocked instances or stack quantities. Quotes, intake and quota are revalidated when you confirm.'
+          : 'Pick instances or stack quantities available on Vault/Trade. Quotes, intake and quota are revalidated when you confirm.'
       }
       size="lg"
       footer={
@@ -377,6 +387,7 @@ export function SellToVaultModal({
       ) : (
         <div className="space-y-4">
           <SellCandidateList
+            worldTimeMs={now}
             candidates={candidates}
             visibleCandidates={visibleCandidates}
             selection={selection}

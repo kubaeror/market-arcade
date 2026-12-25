@@ -6,7 +6,11 @@ import {
   buildInventoryTiles,
   buildMovePayload,
   candidateMatchesMode,
+  inventoryLockStatusLabel,
+  isSellCandidate,
   isTradeUpEligible,
+  itemMatchesChip,
+  summarizeInventory,
   tradeUpModeForRarity,
   tradeUpSlotCount,
   uniqueEscrowOrderIds,
@@ -261,5 +265,64 @@ describe('uniqueEscrowOrderIds', () => {
     ]
     expect(uniqueEscrowOrderIds(entries)).toEqual(['ord_1', 'ord_2'])
     expect(uniqueEscrowOrderIds([])).toEqual([])
+  })
+})
+
+
+describe('per-platform locks in inventory helpers', () => {
+  const now = 1_766_210_000_000
+  const unlock = now + 42 * 60_000
+
+  it('keeps Platform 2 eligibility for Market-only locks and blocks Vault/Trade locks', () => {
+    const base = item({ id: 'inst_market', instance_id: 'inst_market' })
+    const marketLocked = item({
+      ...base,
+      id: 'inst_market_lock',
+      instance_id: 'inst_market_lock',
+      locked: true,
+      lock_scope: 'market',
+      locked_market: true,
+      locked_non_market: false,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    const nonMarketLocked = item({
+      ...base,
+      id: 'inst_vault_lock',
+      instance_id: 'inst_vault_lock',
+      locked: true,
+      lock_scope: 'non_market',
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    const legacyLocked = item({
+      ...base,
+      id: 'inst_legacy_lock',
+      instance_id: 'inst_legacy_lock',
+      locked: true,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    expect(isTradeUpEligible(marketLocked)).toBe(true)
+    expect(isTradeUpEligible(nonMarketLocked)).toBe(false)
+    expect(isTradeUpEligible(legacyLocked)).toBe(false)
+    expect(isSellCandidate({ ...marketLocked, pnl_cents: 200 })).toBe(true)
+    expect(isSellCandidate({ ...nonMarketLocked, pnl_cents: 200 })).toBe(false)
+    expect(itemMatchesChip(marketLocked, 'locked', new Map())).toBe(true)
+    expect(itemMatchesChip({ ...marketLocked, locked: false, locked_market: false, status: 'available' }, 'locked', new Map())).toBe(false)
+    const summary = summarizeInventory([marketLocked, nonMarketLocked, legacyLocked])
+    expect(summary.lockedCount).toBe(3)
+    expect(inventoryLockStatusLabel(marketLocked, now)).toMatch(
+      /^Locked on Market until .+ \(42 min\)$/,
+    )
+    expect(inventoryLockStatusLabel(nonMarketLocked, now)).toMatch(
+      /^Locked on Vault\/Trade until .+ \(42 min\)$/,
+    )
+    expect(inventoryLockStatusLabel(legacyLocked, now)).toMatch(
+      /^Locked until .+ \(42 min\)$/,
+    )
+    expect(inventoryLockStatusLabel({ ...marketLocked, locked_market: false, locked_non_market: false, locked: false, status: 'available' }, now)).toBe('Available')
   })
 })

@@ -1,4 +1,5 @@
 import { asSkinCardData } from '../../lib/skinCard'
+import { isListedOrEscrowed, isLockedOnAnyPlatform } from '../../lib/locks'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import type { TradeCardData } from '../../lib/trade'
 import { QuantityStepper } from '../ui/QuantityControls'
@@ -36,7 +37,12 @@ export function TradeItemCard({
 }: TradeItemCardProps) {
   const isStack = item.kind === 'stack'
   const statusLabel =
-    mode === 'inventory' && item.status && item.status !== 'available' && !item.locked
+    mode === 'inventory' &&
+    item.status &&
+    item.status !== 'available' &&
+    item.status !== 'locked' &&
+    !isLockedOnAnyPlatform(item, worldTimeMs) &&
+    !isListedOrEscrowed(item)
       ? item.status
       : null
   return (

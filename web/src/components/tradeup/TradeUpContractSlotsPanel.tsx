@@ -102,7 +102,7 @@ export function TradeUpContractSlotsPanel({
       <p className="mt-3 flex items-start gap-2 rounded-card border border-warn/25 bg-warn/[0.04] p-2.5 text-micro text-warn">
         <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
         Trade-Up is irreversible: signed inputs are permanently consumed, output float is mapped
-        from normalized input floats and the new instance receives a reward lock. There are no
+        from normalized input floats and the new instance receives a Market lock (available on Vault/Trade immediately). There are no
         refunds.
       </p>
     </section>

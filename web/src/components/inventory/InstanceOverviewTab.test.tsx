@@ -334,7 +334,7 @@ describe('InstanceOverviewTab sticker scraping', () => {
     {
       code: 'item_locked',
       message: 'item `inst_1` is locked until 1766210001000',
-      expected: /AK-47 \| Redline is locked, so its stickers cannot be scraped/i,
+      expected: /AK-47 \| Redline is locked on Vault\/Trade, so its stickers cannot be scraped/i,
       forbidden: /inst_|1766210001000|slot 0/i,
     },
     {
@@ -397,6 +397,49 @@ describe('InstanceOverviewTab sticker scraping', () => {
     expect(screen.getByRole('button', { name: 'Exchange' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Move to locker' })).toBeEnabled()
     expect(screen.getByRole('note')).toHaveTextContent(/Moving to a locker, stickers and certification stay available/)
+  })
+
+  it('gates Market and Vault/Trade actions separately for per-platform locks', async () => {
+    const now = 1_766_210_000_000
+    const unlock = now + 42 * 60_000
+    creditSummaryMock.mockResolvedValue(creditSummary())
+    const marketLocked = makeInstance({
+      locked: true,
+      lock_scope: 'market',
+      locked_market: true,
+      locked_non_market: false,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    const { unmount } = renderDrawer(marketLocked)
+    expect(screen.getAllByText('Locked on Market').length).toBeGreaterThanOrEqual(1)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' }),
+      ).toBeEnabled(),
+    )
+    fireEvent.click(screen.getByRole('tab', { name: 'Actions' }))
+    expect(screen.getByRole('button', { name: 'Sell to VAULT730' })).toBeEnabled()
+    expect(screen.getByRole('link', { name: 'Exchange' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'List on Market' })).toBeDisabled()
+    unmount()
+
+    const nonMarketLocked = makeInstance({
+      locked: true,
+      lock_scope: 'non_market',
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    const second = renderDrawer(nonMarketLocked)
+    expect(screen.getAllByText('Locked on Vault/Trade').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('tab', { name: 'Actions' }))
+    expect(screen.getByRole('button', { name: 'Sell to VAULT730' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Exchange' })).toBeDisabled()
+    expect(screen.getByRole('link', { name: 'List on Market' })).toBeInTheDocument()
+    second.unmount()
   })
 
   it('blocks scraping when the instance is locked, escrowed or pledged as collateral', () => {

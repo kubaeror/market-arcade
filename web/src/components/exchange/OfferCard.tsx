@@ -14,6 +14,7 @@ import {
 import { formatRateBps, formatSignedUsd, formatUsd, pluralWord } from '../../lib/format'
 import { instanceDisplayName, isRawItemId, itemDisplayName } from '../../lib/skuDisplay'
 import { tradeVariantLine } from '../../lib/trade'
+import { lockAriaLabel, lockShortLabel } from '../../lib/locks'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
@@ -34,6 +35,8 @@ export interface OfferItemTileProps {
   rarityColor?: string | null
   rarityName?: string | null
   variant?: string | null
+  lockLabel?: string | null
+  lockTitle?: string | null
 }
 
 /** Compact CS.MONEY-style item tile shared by offer cards and contact inbox. */
@@ -44,6 +47,8 @@ export function OfferItemTile({
   rarityColor,
   rarityName,
   variant,
+  lockLabel,
+  lockTitle,
 }: OfferItemTileProps) {
   const glow = rarityColor ? `${rarityColor}2e` : 'rgb(129 126 143 / 0.14)'
   return (
@@ -71,6 +76,15 @@ export function OfferItemTile({
       {(rarityName || variant) && (
         <p className="num mt-0.5 truncate text-micro text-text3">
           {[rarityName, variant].filter(Boolean).join(' · ')}
+        </p>
+      )}
+      {lockLabel && (
+        <p
+          className="mt-0.5 truncate text-micro font-semibold text-warn"
+          title={lockTitle ?? undefined}
+          aria-label={lockTitle ?? lockLabel}
+        >
+          {lockLabel}
         </p>
       )}
     </article>
@@ -124,6 +138,8 @@ export function OfferLinesGrid({
       rarityColor: inventoryItem?.rarity_color,
       rarityName: inventoryItem?.rarity_name,
       variant: variant && !variant.startsWith('×') ? variant : null,
+      lockLabel: inventoryItem ? lockShortLabel(inventoryItem) : null,
+      lockTitle: inventoryItem ? lockAriaLabel(inventoryItem) : null,
     })
   }
   for (const line of stacks) {
@@ -141,6 +157,8 @@ export function OfferLinesGrid({
       rarityColor: summary?.rarity_color ?? inventoryItem?.rarity_color,
       rarityName: summary?.rarity_name ?? inventoryItem?.rarity_name,
       variant: null,
+      lockLabel: inventoryItem ? lockShortLabel(inventoryItem) : null,
+      lockTitle: inventoryItem ? lockAriaLabel(inventoryItem) : null,
     })
   }
   return (
@@ -154,6 +172,8 @@ export function OfferLinesGrid({
           rarityColor={tile.rarityColor}
           rarityName={tile.rarityName}
           variant={tile.variant}
+          lockLabel={tile.lockLabel}
+          lockTitle={tile.lockTitle}
         />
       ))}
     </div>

@@ -378,7 +378,7 @@ export function QuietDealsPanel({
             </div>
             <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-body-lg text-warn">
               Private settlement: no public tape print or market impact. Exposure may rise and a leak can surface
-              later. Received items get a 30-minute lock.
+              later. Received items get a 30-minute Market lock (available on Vault/Trade immediately).
             </p>
             {actionError != null && <InlineError error={actionError} />}
           </div>

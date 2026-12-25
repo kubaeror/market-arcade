@@ -8,7 +8,6 @@ import { useInventory, useMarketTape, useMe } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { cn } from '../../lib/cn'
 import {
-  humanizeKey,
   formatQty,
   formatSignedUsd,
   formatUsd,
@@ -30,6 +29,7 @@ import { OverviewSidePanels } from './overview/OverviewSidePanels'
 import { BalanceRow } from './overview/overviewParts'
 import { derivedRoiBps } from './overview/derivedRoi'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { isListedOrEscrowed, lockShortLabel } from '../../lib/locks'
 
 const ALLOCATION_COLORS = [
   '#ccd2ff',
@@ -224,17 +224,20 @@ export function OverviewTab() {
                         {formatSignedUsd(item.pnl_cents)}
                       </TD>
                       <TD>
-                        <Badge
-                          tone={
-                            item.status === 'available'
-                              ? 'profit'
-                              : item.status === 'listed'
-                                ? 'warn'
-                                : 'neutral'
-                          }
-                        >
-                          {humanizeKey(item.status)}
-                        </Badge>
+                        {(() => {
+                          const listed = isListedOrEscrowed(item)
+                          const lock = lockShortLabel(item)
+                          const label = listed ? 'Listed' : lock ?? 'Available'
+                          return (
+                            <Badge
+                              tone={
+                                listed ? 'warn' : lock ? 'neutral' : 'profit'
+                              }
+                            >
+                              {label}
+                            </Badge>
+                          )
+                        })()}
                       </TD>
                     </TR>
                     )

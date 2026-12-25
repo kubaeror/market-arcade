@@ -15,6 +15,7 @@ import { cn } from '../../lib/cn'
 import { formatUsd, formatWorldTime, pluralize } from '../../lib/format'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { isHitOutcome } from '../../lib/containers'
+import { normalizeLockScope } from '../../lib/locks'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -86,6 +87,7 @@ export function ContainerResultsModal({
   result,
   bigPullThresholdCents,
   outcomesLocked,
+  lockScope,
   lookup,
   onClose,
   onSellSelected,
@@ -98,6 +100,8 @@ export function ContainerResultsModal({
   result: ContainerOpenResultResponse | null
   bigPullThresholdCents: number
   outcomesLocked: boolean
+  /** Platform scope of the output lock (defaults to `market`). */
+  lockScope?: string | null
   lookup: Map<string, OutcomeLookupEntry>
   onClose: () => void
   onSellSelected: (outcomes: ContainerOutcome[]) => void
@@ -200,8 +204,20 @@ export function ContainerResultsModal({
   }
 
   const selectedCount = selectedOutcomes.length
-  const lockReason = outcomesLocked
-    ? `Outcomes carry a reward lock until ${formatWorldTime(result.lock_until_ms)} — sell to VAULT730 after unlock.`
+  const scope = normalizeLockScope(lockScope) ?? 'market'
+  const marketLocked = outcomesLocked && scope !== 'non_market'
+  const nonMarketLocked = outcomesLocked && scope !== 'market'
+  const lockPlatformCopy =
+    marketLocked && nonMarketLocked
+      ? 'Market and Vault/Trade'
+      : marketLocked
+        ? 'Market'
+        : 'Vault/Trade'
+  const marketLockReason = marketLocked
+    ? `Outcomes are locked on Market until ${formatWorldTime(result.lock_until_ms)} — Market actions unlock after the timer.`
+    : null
+  const nonMarketLockReason = nonMarketLocked
+    ? `Outcomes are locked on Vault/Trade until ${formatWorldTime(result.lock_until_ms)} — Vault/Trade actions unlock after the timer.`
     : null
   const noneSelected = 'Select at least one outcome first.'
 
@@ -274,9 +290,12 @@ export function ContainerResultsModal({
             </p>
           </div>
           <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
-            <p className="text-micro tracking-wide text-text3 uppercase">Reward lock</p>
+            <p className="text-micro tracking-wide text-text3 uppercase">Lock</p>
             <p className="inline-flex items-center gap-1 text-[11px] text-warn">
-              <Lock className="size-3" aria-hidden /> Until {formatWorldTime(result.lock_until_ms)}
+              <Lock className="size-3" aria-hidden />{' '}
+              {outcomesLocked
+                ? `${lockPlatformCopy} until ${formatWorldTime(result.lock_until_ms)}`
+                : 'Unlocked'}
             </p>
           </div>
         </div>
@@ -343,16 +362,16 @@ export function ContainerResultsModal({
             label="Sell selected to VAULT730"
             icon={<Tag className="size-3.5" />}
             tone="lavender"
-            disabled={selectedCount === 0 || outcomesLocked}
-            hint={outcomesLocked ? lockReason : noneSelected}
+            disabled={selectedCount === 0 || nonMarketLocked}
+            hint={nonMarketLocked ? nonMarketLockReason : noneSelected}
             onClick={() => onSellSelected(selectedOutcomes)}
           />
           <ResultAction
             label="List selected"
             icon={<Tag className="size-3.5" />}
             tone="lavender-dim"
-            disabled={selectedCount === 0}
-            hint={noneSelected}
+            disabled={selectedCount === 0 || marketLocked}
+            hint={marketLocked ? marketLockReason : noneSelected}
             onClick={() => onListSelected(selectedOutcomes)}
           />
           <ResultAction
@@ -375,8 +394,11 @@ export function ContainerResultsModal({
         {outcomesLocked && (
           <p className="flex items-start gap-1.5 text-[11px] text-warn">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-            Unboxed items are locked for a reward period. You can move them to a locker or open a
-            Market ticket now; selling to VAULT730 unlocks after the timer.
+            Unboxed items are locked on {lockPlatformCopy} until{' '}
+            {formatWorldTime(result.lock_until_ms)}.
+            {marketLocked
+              ? ' They are available on Vault/Trade immediately (sell to VAULT730 or move to a locker now); Market listings unlock after the timer.'
+              : ' Market actions remain available while they unlock here.'}
           </p>
         )}
 

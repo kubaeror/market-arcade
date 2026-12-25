@@ -13,6 +13,7 @@ import {
   type ItemSelection,
 } from '../../lib/items'
 import { NON_TRADABLE_REASON, filterTradableItems } from '../../lib/tradability'
+import { lockAriaLabel, lockShortLabel } from '../../lib/locks'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemRow } from '../ui/ItemRow'
 import { SearchInput } from '../ui/SearchInput'
@@ -113,6 +114,8 @@ export function ItemPicker({
             const stackLine = !isInstance ? selection.stacks.find((line) => line.sku === item.sku) : undefined
             const stackQty = stackLine?.qty ?? 0
             const rowSelected = isInstance ? selectedInstance : stackQty > 0
+            const lockLabel = lockShortLabel(item)
+            const lockTitle = lockAriaLabel(item) ?? undefined
             return (
               <ItemRow
                 key={item.id}
@@ -131,6 +134,11 @@ export function ItemPicker({
                       color={item.rarity_color}
                       className="px-1.5 py-0 text-micro"
                     />
+                    {lockLabel && (
+                      <Badge tone="outline" title={lockTitle} aria-label={lockTitle}>
+                        {lockLabel}
+                      </Badge>
+                    )}
                     {isInstance ? (
                       <>
                         {item.wear && (

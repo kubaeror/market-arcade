@@ -23,7 +23,13 @@ import {
   formatUsd,
   formatWorldTime,
 } from '../../lib/format'
-import { inventoryLockStatusLabel } from '../../lib/inventory'
+import {
+  isListedOrEscrowed,
+  lockAriaLabel,
+  lockBlockedReason,
+  lockPrefixForItem,
+  lockStateFor,
+} from '../../lib/locks'
 import { instanceDisplayName, itemDisplayName, stackDisplayName } from '../../lib/skuDisplay'
 import { shortRef } from '../../lib/actorLabels'
 import { certificateTierLabel } from '../../lib/vault'
@@ -85,13 +91,28 @@ export function InstanceDetailDrawer({
   const instanceId = entry?.instance_id ?? (isInstance ? entry?.id : null) ?? ''
   const isStack = entry?.kind === 'stack'
   const tradable = entry ? !isItemNonTradable(entry) : true
-  const blockedByLock = Boolean(entry && (entry.locked || entry.status !== 'available'))
-  const blockedReason = entry ? inventoryLockStatusLabel(entry, worldTimeMs) : ''
-  const tradeDisabledReason = !tradable
+  const lockState = lockStateFor(entry, worldTimeMs)
+  const listed = isListedOrEscrowed(entry)
+  const vaultDisabledReason = !tradable
     ? NON_TRADABLE_REASON
-    : blockedByLock
-      ? blockedReason
-      : null
+    : listed
+      ? 'Listed in open order — cancel the order to unlock this item.'
+      : lockState.nonMarket
+        ? lockBlockedReason(entry, 'non_market', worldTimeMs)
+        : null
+  const marketDisabledReason = !tradable
+    ? NON_TRADABLE_REASON
+    : listed
+      ? 'Listed in open order — cancel the order to unlock this item.'
+      : lockState.market
+        ? lockBlockedReason(entry, 'market', worldTimeMs)
+        : null
+  const stickerLockReason =
+    listed
+      ? 'Listed in open order'
+      : lockState.nonMarket
+        ? lockBlockedReason(entry, 'non_market', worldTimeMs)
+        : null
   const stickerCount = entry?.stickers?.length ?? 0
   const freeSlots = Math.max(0, 4 - stickerCount)
   const needsCreditCheck = Boolean(open && isInstance && stickerCount > 0)
@@ -136,8 +157,8 @@ export function InstanceDetailDrawer({
   const cert = entry.certificate ?? null
   const stickerDisabledReason = !isInstance
     ? 'Stickers can only be applied to unique skin instances.'
-    : blockedByLock
-      ? `Cannot apply stickers while ${blockedReason.toLowerCase()}.`
+    : stickerLockReason
+      ? `Cannot apply stickers while ${stickerLockReason.toLowerCase()}.`
       : freeSlots <= 0
         ? 'All 4 sticker slots are already filled. Scrape an applied sticker from Overview to free a slot (destroyed with no refund).'
         : null
@@ -172,9 +193,15 @@ export function InstanceDetailDrawer({
             tier={entry.float_tier}
             testId="instance-drawer-float-badges"
           />
-          {entry.status === 'listed' && <Badge tone="info" className="px-1.5 py-0 text-micro">Listed</Badge>}
-          {entry.locked && entry.status !== 'listed' && (
-            <Badge tone="warn" className="px-1.5 py-0 text-micro">Locked</Badge>
+          {listed && <Badge tone="info" className="px-1.5 py-0 text-micro">Listed</Badge>}
+          {!listed && lockState.any && (
+            <Badge
+              tone="warn"
+              className="px-1.5 py-0 text-micro"
+              title={lockAriaLabel(entry, worldTimeMs) ?? undefined}
+            >
+              {lockPrefixForItem(entry, worldTimeMs)}
+            </Badge>
           )}
           {!tradable && (
             <Badge tone="neutral" className="px-1.5 py-0 text-micro" title={NON_TRADABLE_REASON}>
@@ -332,8 +359,8 @@ export function InstanceDetailDrawer({
             <section className="rounded-card border border-line bg-bg/40 p-3">
               <h3 className="micro-label mb-2 text-text3">Sell &amp; trade</h3>
               <div className="flex flex-wrap items-center gap-2">
-                {tradeDisabledReason ? (
-                  <Tooltip content={tradeDisabledReason}>
+                {vaultDisabledReason ? (
+                  <Tooltip content={vaultDisabledReason}>
                     <span>
                       <Button variant="primary" size="sm" disabled>
                         Sell to VAULT730
@@ -345,8 +372,8 @@ export function InstanceDetailDrawer({
                     Sell to VAULT730
                   </Button>
                 )}
-                {tradeDisabledReason ? (
-                  <Tooltip content={tradeDisabledReason}>
+                {marketDisabledReason ? (
+                  <Tooltip content={marketDisabledReason}>
                     <span>
                       <Button variant="secondary" size="sm" disabled leftIcon={<Store className="size-3.5" />}>
                         List on Market
@@ -362,8 +389,8 @@ export function InstanceDetailDrawer({
                     <Store className="size-3.5" aria-hidden /> List on Market
                   </Link>
                 )}
-                {tradeDisabledReason ? (
-                  <Tooltip content={tradeDisabledReason}>
+                {vaultDisabledReason ? (
+                  <Tooltip content={vaultDisabledReason}>
                     <span>
                       <Button variant="secondary" size="sm" disabled leftIcon={<ArrowLeftRight className="size-3.5" />}>
                         Exchange
@@ -394,10 +421,24 @@ export function InstanceDetailDrawer({
                   {NON_TRADABLE_REASON} Moving to a locker, stickers and certification stay available.
                 </p>
               )}
-              {tradable && blockedByLock && (
+              {tradable && listed && (
                 <p className="mt-2 flex items-start gap-1.5 text-micro text-warn">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                  {blockedReason} — selling and listing unlock when the item becomes available.
+                  Listed in open order — cancel the order to free this item for trading.
+                </p>
+              )}
+              {tradable && !listed && lockState.market && (
+                <p className="mt-2 flex items-start gap-1.5 text-micro text-warn">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                  {lockBlockedReason(entry, 'market', worldTimeMs)} — Market actions unlock when the
+                  Market lock expires; Vault/Trade actions remain available.
+                </p>
+              )}
+              {tradable && !listed && lockState.nonMarket && (
+                <p className="mt-2 flex items-start gap-1.5 text-micro text-warn">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                  {lockBlockedReason(entry, 'non_market', worldTimeMs)} — Vault/Trade actions unlock
+                  when the lock expires; Market actions remain available.
                 </p>
               )}
               {isStack && tradable && (

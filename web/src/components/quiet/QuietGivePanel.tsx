@@ -58,7 +58,7 @@ export function QuietGivePanel({
       subtitle={
         indication?.side === 'bid'
           ? `Indication requires ${indicationQty} unit${indicationQty === 1 ? '' : 's'} of ${indicationName}`
-          : 'Items from your unlocked inventory'
+          : 'Items available on Vault/Trade'
       }
       icon={<Handshake className="size-4" />}
       action={
@@ -146,8 +146,8 @@ export function QuietGivePanel({
               }
               emptyDescription={
                 mode === 'indication'
-                  ? `You need unlocked units of ${indicationName ?? 'the indicated item'} to fulfill this bid.`
-                  : 'Locked, listed or escrowed items cannot be traded quietly.'
+                  ? `You need units of ${indicationName ?? 'the indicated item'} available on Vault/Trade to fulfill this bid.`
+                  : 'Items locked on Vault/Trade, listed or escrowed cannot be traded quietly.'
               }
               heightClass="max-h-[360px]"
               excludedNonTradableCount={mode === 'indication' ? 0 : excludedNonTradableCount}

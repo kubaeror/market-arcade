@@ -358,7 +358,50 @@ describe('GameResultActions', () => {
     expect(screen.getByRole('button', { name: 'Sell to VAULT' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Sell all below $X' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'List on Market' })).toBeDisabled()
-    expect(screen.getByText(/Locked result item/i)).toBeInTheDocument()
+    expect(screen.getAllByText(/Locked/i).length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: 'Keep' })).toBeEnabled()
+  })
+})
+
+
+describe('GameResultActions platform lock matrix', () => {
+  it('blocks only Market listing for a Market-only lock', () => {
+    renderActions(
+      [
+        {
+          ...single[0],
+          locked: true,
+          lock_scope: 'market',
+          locked_market: true,
+          locked_non_market: false,
+          unlock_at_ms: 1_766_210_060_000,
+        },
+      ],
+      { fetchImpl: () => errorResponse('not_found', 'no api', 404) },
+    )
+    expect(screen.getByRole('button', { name: 'Sell to VAULT' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Sell all below $X' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'List on Market' })).toBeDisabled()
+    expect(screen.getAllByText(/Locked on Market/).length).toBeGreaterThan(0)
+  })
+
+  it('blocks only Vault sell actions for a Vault/Trade-only lock', () => {
+    renderActions(
+      [
+        {
+          ...single[0],
+          locked: true,
+          lock_scope: 'non_market',
+          locked_market: false,
+          locked_non_market: true,
+          unlock_at_ms: 1_766_210_060_000,
+        },
+      ],
+      { fetchImpl: () => errorResponse('not_found', 'no api', 404) },
+    )
+    expect(screen.getByRole('button', { name: 'Sell to VAULT' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sell all below $X' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'List on Market' })).toBeEnabled()
+    expect(screen.getAllByText(/Locked on Vault\/Trade/).length).toBeGreaterThan(0)
   })
 })

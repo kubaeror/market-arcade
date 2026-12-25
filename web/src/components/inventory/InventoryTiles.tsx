@@ -172,7 +172,7 @@ export function InventoryTileCard({
       }
       footer={
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <EntryBadges entry={entry} compact />
+          <EntryBadges entry={entry} compact worldTimeMs={worldTimeMs} />
           {isStack && (
             <span className="num text-micro text-text3">
               {formatQty(entry.qty)} in stack

@@ -22,6 +22,7 @@ import {
   type ItemSelection,
 } from '../lib/items'
 import { buildTradeOfferRequest, parseTopupInput, tradeStatusToast } from '../lib/trade'
+import { isLockedForNonMarket } from '../lib/locks'
 
 export interface TradeOfferNotice {
   tone: 'success' | 'info' | 'warning'
@@ -219,7 +220,7 @@ export function useTradeOffer(
   }
 
   const toggleSiteItem = (item: TradeInventoryItem) => {
-    if (item.locked) {
+    if (isLockedForNonMarket(item)) {
       return
     }
     if (item.kind === 'instance') {

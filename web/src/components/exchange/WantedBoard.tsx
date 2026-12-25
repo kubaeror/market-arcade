@@ -189,7 +189,7 @@ export function WantedBoard() {
             view === 'mine'
               ? 'Post a wanted ad with escrowed Vault Balance and let bots and local profiles deliver matching items.'
               : view === 'for_you'
-                ? 'For you shows open ads whose criteria are satisfied by unlocked items in your inventory.'
+                ? 'For you shows open ads whose criteria are satisfied by items available on Vault/Trade in your inventory.'
                 : 'Try clearing the search or status filter, or check back after the next world tick.'
           }
           action={

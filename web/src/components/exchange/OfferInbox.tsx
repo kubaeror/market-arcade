@@ -264,7 +264,7 @@ export function OfferInbox({
         }
         description={
           confirm?.kind === 'accept'
-            ? 'Accepting settles atomically: items, Vault top-ups and commission move immediately. Received items get a 30-minute lock.'
+            ? 'Accepting settles atomically: items, Vault top-ups and commission move immediately. Received items get a 30-minute Market lock (available on Vault/Trade immediately).'
             : confirm?.kind === 'decline'
               ? 'The other side will see this offer as declined.'
               : 'This withdraws your offer before the partner accepts it.'

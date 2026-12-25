@@ -61,7 +61,7 @@ export function BorrowPreviewPanel({
                 <ShieldCheck className="size-3.5 text-lavender-dim" aria-hidden /> How Lombard credit works
               </p>
               <p className="mt-1 text-text3">
-                Pledge unlocked inventory and borrow Vault Balance up to{' '}
+                Pledge inventory unlocked on Vault/Trade and borrow Vault Balance up to{' '}
                 {formatLtvPercent(summary.rates.effective_max_ltv_bps)} of its haircut collateral
                 value. Pledged items stay yours and count in net worth, but cannot be sold, listed
                 or moved until released. Interest accrues daily; a margin call begins at{' '}

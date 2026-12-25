@@ -23,6 +23,11 @@ import {
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import { buildBuybackItems } from '../../lib/sell'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import {
+  isLockedForMarket,
+  isLockedForNonMarket,
+  lockBlockedReason,
+} from '../../lib/locks'
 import { BulkMarketLinksModal } from '../inventory/BulkMarketLinksModal'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -45,11 +50,8 @@ function outcomeName(outcome: GameOutcomeRef): string {
   return itemDisplayName({ sku: outcome.sku })
 }
 
-function blockReasons(outcome: GameOutcomeRef): string[] {
+function commonBlockReasons(outcome: GameOutcomeRef): string[] {
   const reasons: string[] = []
-  if (outcome.locked) {
-    reasons.push('Locked result item')
-  }
   if (outcome.promo) {
     reasons.push('Promo purchase cannot be sold through game result actions')
   }
@@ -58,6 +60,24 @@ function blockReasons(outcome: GameOutcomeRef): string[] {
   }
   if (!outcome.sku?.trim()) {
     reasons.push('Missing SKU')
+  }
+  return reasons
+}
+
+/** Vault sell / batch sell is Platform 2: only Vault/Trade locks block it. */
+function sellBlockReasons(outcome: GameOutcomeRef): string[] {
+  const reasons = commonBlockReasons(outcome)
+  if (isLockedForNonMarket(outcome)) {
+    reasons.push(lockBlockedReason(outcome, 'non_market') ?? 'Locked on Vault/Trade')
+  }
+  return reasons
+}
+
+/** Market listing is Platform 1: only Market locks block it. */
+function marketBlockReasons(outcome: GameOutcomeRef): string[] {
+  const reasons = commonBlockReasons(outcome)
+  if (isLockedForMarket(outcome)) {
+    reasons.push(lockBlockedReason(outcome, 'market') ?? 'Locked on Market')
   }
   return reasons
 }
@@ -93,14 +113,46 @@ export function GameResultActions({
   const [marketLinksOpen, setMarketLinksOpen] = useState(false)
 
   const singleOutcome = outcomes.length === 1 ? outcomes[0] : null
-  const blocked = useMemo(
+  const sellBlocked = useMemo(
     () =>
       outcomes
-        .map((outcome) => ({ outcome, reasons: blockReasons(outcome) }))
+        .map((outcome) => ({ outcome, reasons: sellBlockReasons(outcome) }))
         .filter((entry) => entry.reasons.length > 0),
     [outcomes],
   )
-  const actionsDisabled = outcomes.length === 0 || blocked.length > 0
+  const marketBlocked = useMemo(
+    () =>
+      outcomes
+        .map((outcome) => ({ outcome, reasons: marketBlockReasons(outcome) }))
+        .filter((entry) => entry.reasons.length > 0),
+    [outcomes],
+  )
+  const sellDisabled = outcomes.length === 0 || sellBlocked.length > 0
+  const marketDisabled = outcomes.length === 0 || marketBlocked.length > 0
+  const blockedReasonByKey = useMemo(() => {
+    const map = new Map<string, string[]>()
+    for (const { outcome, reasons } of [...sellBlocked, ...marketBlocked]) {
+      const key = `${outcome.kind}:${outcome.item_id}`
+      const existing = map.get(key) ?? []
+      for (const reason of reasons) {
+        if (!existing.includes(reason)) {
+          existing.push(reason)
+        }
+      }
+      map.set(key, existing)
+    }
+    return map
+  }, [marketBlocked, sellBlocked])
+  const blocked = useMemo(
+    () =>
+      outcomes
+        .map((outcome) => {
+          const reasons = blockedReasonByKey.get(`${outcome.kind}:${outcome.item_id}`) ?? []
+          return { outcome, reasons }
+        })
+        .filter((entry) => entry.reasons.length > 0),
+    [blockedReasonByKey, outcomes],
+  )
 
   const singleRequest = useMemo(
     () =>
@@ -178,7 +230,7 @@ export function GameResultActions({
     (thresholdCents == null || Number.isNaN(thresholdCents))
 
   const openSingle = () => {
-    if (actionsDisabled || !singleOutcome) {
+    if (sellDisabled || !singleOutcome) {
       return
     }
     setDialog({ kind: 'single' })
@@ -188,7 +240,7 @@ export function GameResultActions({
   }
 
   const openBatch = (mode: 'all' | 'below') => {
-    if (actionsDisabled) {
+    if (sellDisabled) {
       return
     }
     setDialog({ kind: 'batch', mode })
@@ -255,7 +307,7 @@ export function GameResultActions({
   }
 
   const listOnMarket = () => {
-    if (actionsDisabled || outcomes.length === 0) {
+    if (marketDisabled || outcomes.length === 0) {
       return
     }
     const uniqueSkus = [...new Set(outcomes.map((outcome) => outcome.sku))]
@@ -312,7 +364,7 @@ export function GameResultActions({
         <Button
           variant="primary"
           size="sm"
-          disabled={actionsDisabled}
+          disabled={sellDisabled}
           onClick={() => {
             if (singleOutcome) {
               openSingle()
@@ -327,7 +379,7 @@ export function GameResultActions({
         <Button
           variant="secondary"
           size="sm"
-          disabled={actionsDisabled}
+          disabled={marketDisabled}
           onClick={listOnMarket}
           leftIcon={<Store className="size-3.5" aria-hidden />}
         >
@@ -336,7 +388,7 @@ export function GameResultActions({
         <Button
           variant="secondary"
           size="sm"
-          disabled={actionsDisabled}
+          disabled={sellDisabled}
           onClick={() => openBatch('below')}
           leftIcon={<Tag className="size-3.5" aria-hidden />}
         >
@@ -359,7 +411,7 @@ export function GameResultActions({
         open={dialog?.kind === 'single'}
         onClose={closeDialog}
         title="Sell to VAULT"
-        description="Preview the existing VAULT buyback quote, then confirm. Locked, promo or unavailable items are rejected by the server."
+        description="Preview the existing VAULT buyback quote, then confirm. Items locked on Vault/Trade, promo or unavailable items are rejected by the server."
         size="md"
         footer={
           singleResult ? (

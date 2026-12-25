@@ -104,6 +104,47 @@ describe('UpgraderItemPicker', () => {
     }
   })
 
+  it('keeps Market-only locks stakeable while Vault/Trade locks stay disabled', async () => {
+    const now = GAME_NOW
+    renderPicker([
+      makeInventoryItem({
+        id: 'inst_market',
+        instance_id: 'inst_market',
+        name: 'Market Locked Skin',
+        locked: true,
+        lock_scope: 'market',
+        locked_market: true,
+        locked_non_market: false,
+        unlock_at_ms: now + 3_600_000,
+        status: 'locked',
+      }),
+      makeInventoryItem({
+        id: 'inst_vault',
+        instance_id: 'inst_vault',
+        name: 'Vault Locked Skin',
+        locked: true,
+        lock_scope: 'non_market',
+        locked_market: false,
+        locked_non_market: true,
+        unlock_at_ms: now + 3_600_000,
+        status: 'locked',
+      }),
+    ])
+    await waitFor(() => {
+      expect(screen.getAllByTestId('upgrader-inventory-item')).toHaveLength(2)
+    })
+    expect(screen.getByRole('checkbox', { name: /inst_market/ })).toBeEnabled()
+    const marketRow = screen
+      .getAllByTestId('upgrader-inventory-item')
+      .find((node) => node.getAttribute('data-item-id') === 'inst_market')!
+    expect(marketRow).toHaveTextContent(/Locked on Market/)
+    expect(screen.getByRole('checkbox', { name: /inst_vault/ })).toBeDisabled()
+    const vaultRow = screen
+      .getAllByTestId('upgrader-inventory-item')
+      .find((node) => node.getAttribute('data-item-id') === 'inst_vault')!
+    expect(vaultRow).toHaveTextContent(/Locked on Vault\/Trade/)
+  })
+
   it('caps unique and stack units at 20 and emits the exact selected payload shape', async () => {
     const user = userEvent.setup()
     const onChange = vi.fn()

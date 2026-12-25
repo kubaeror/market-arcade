@@ -135,7 +135,7 @@ export function NotificationsDrawer({
         <ul className="space-y-2">
           {filtered.map((item) => {
             const read = isRead(item)
-            const link = deepLinkFor(item.kind)
+            const link = deepLinkFor(item.kind, item.lock_scope)
             return (
               <li key={item.id}>
                 <button

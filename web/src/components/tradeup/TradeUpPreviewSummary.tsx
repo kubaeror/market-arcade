@@ -75,7 +75,7 @@ export function TradeUpPreviewSummary({
           <p className="num mt-0.5 text-sm font-semibold text-text">
             {formatDuration(preview.lock_ms)}
           </p>
-          <p className="text-micro text-text3">reward lock applied to output</p>
+          <p className="text-micro text-text3">output is locked on Market (available on Vault/Trade immediately)</p>
         </div>
         <div className="rounded-card border border-line bg-bg/40 px-2.5 py-2">
           <p className="text-micro tracking-wide text-text3 uppercase">Possible outcomes</p>
@@ -181,7 +181,7 @@ export function TradeUpPreviewSummary({
       </p>
       <p className="flex items-start gap-1.5 text-micro leading-relaxed text-text3">
         <ShieldAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
-        All inputs must share rarity and StatTrak status, be unlocked/unescrowed, not Souvenir or
+        All inputs must share rarity and StatTrak status, be unlocked on Vault/Trade and unescrowed, not Souvenir or
         Contraband, and every input collection must have an eligible output.
       </p>
       {preview.possible_outputs.length === 0 && (

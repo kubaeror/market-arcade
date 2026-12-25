@@ -68,7 +68,7 @@ export function QuietDealConfirmDialog({
                 </span>
                 . A
                 leak can surface a Rumor, Whale Watch or named Exposé and move markets later. Received
-                items are locked for 30 game minutes.
+                items are locked on Market for 30 game minutes (available on Vault/Trade immediately).
               </p>
             </div>
           </div>

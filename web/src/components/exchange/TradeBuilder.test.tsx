@@ -723,7 +723,7 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
     const blockers = await screen.findByTestId('trade-offer-blockers')
     expect(blockers).toHaveAttribute('role', 'alert')
     expect(blockers).toHaveTextContent(
-      'Some selected items are locked, escrowed or no longer available.',
+      'Some selected items are locked on Vault/Trade, escrowed or no longer available.',
     )
     expect(blockers).toHaveTextContent(
       'Your Vault Balance cannot cover the top-up and commission.',

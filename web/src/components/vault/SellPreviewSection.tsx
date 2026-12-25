@@ -290,7 +290,7 @@ export function SellPreviewSection({
               <p className="flex items-start gap-1.5 text-micro text-text3">
                 <ShieldCheck className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                 Selling to VAULT730 is irreversible and credits Vault Balance immediately. Items
-                enter the Retail Book with their attributes; locked or escrowed items cannot be sold.
+                enter the Retail Book with their attributes; items locked on Vault/Trade or escrowed cannot be sold.
               </p>
             </div>
           )}

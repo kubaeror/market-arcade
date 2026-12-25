@@ -91,7 +91,7 @@ export function LotDetailModal({
       setConfirm(null)
       setActionError(null)
       toast.success(
-        `${lotTitle(updated)} bought for ${formatUsd(updated.settlement?.hammer_cents ?? updated.current_price_cents)}. Items delivered with a 30-minute lock.`,
+        `${lotTitle(updated)} bought for ${formatUsd(updated.settlement?.hammer_cents ?? updated.current_price_cents)}. Items delivered with a 30-minute Market lock (available on Vault/Trade immediately).`,
         'Lot purchased',
       )
     },
@@ -279,7 +279,7 @@ export function LotDetailModal({
           confirm === 'bid'
             ? 'The full bid amount is escrowed from your Vault Balance. If another trader outbids you, your escrow is refunded automatically.'
             : confirm === 'buy'
-              ? 'Payment settles immediately in Vault Balance. Items transfer to your inventory with a 30-minute purchase lock.'
+              ? 'Payment settles immediately in Vault Balance. Items transfer to your inventory with a 30-minute Market lock (available on Vault/Trade immediately).'
               : 'Escrowed items return to your inventory. Any listing fee is non-refundable.'
         }
         confirmLabel={
