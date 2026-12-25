@@ -222,7 +222,8 @@ database.
 
 ```sh
 # Short CI suite: 1 game day (288 ticks) per difficulty, seed 730.
-cargo run -p importer -- harness --data-dir data
+# Release mode is used for the full 38k-SKU catalog (debug exceeds CI budget).
+cargo run --release -p importer -- harness --data-dir data
 make harness
 
 # Long release suite: 14 game days (4 032 ticks) per difficulty.
@@ -230,7 +231,7 @@ cargo run --release -p importer -- harness --long --data-dir data
 make harness-long
 
 # Explicit override (1..=90 days).
-cargo run -p importer -- harness --data-dir data --days 7
+cargo run --release -p importer -- harness --data-dir data --days 7
 ```
 
 Each difficulty run creates a scripted primary profile and a second collector
