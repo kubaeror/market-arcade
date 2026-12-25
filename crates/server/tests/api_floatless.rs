@@ -9,9 +9,10 @@ mod common;
 use axum::Router;
 use axum::http::{Method, StatusCode};
 use common::{TestResponse, create_profile, select_profile, send_json, test_app_full};
+use domain::enums::ContactId;
 use engine::inventory::{AppliedSticker, InventoryState};
 use engine::market::{Order, OrderEscrow, OrderKind, OrderSide, OrderStatus};
-use engine::vault::HOUSE_RETAIL_ACTOR;
+use engine::vault::{HOUSE_RETAIL_ACTOR, HOUSE_TRADE_DESK_ACTOR};
 use serde_json::{Value, json};
 use server::state::AppState;
 
@@ -38,7 +39,7 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
     let alice = create_profile(&app, "Floatless Reader", "standard").await;
     let (cookie, _) = select_profile(&app, &alice, false).await;
 
-    let (owned_id, house_id, core_premium_bps) = {
+    let (owned_id, house_id, trade_id, quiet_id, core_premium_bps) = {
         let mut world = state.world.lock().await;
         world.inventory = InventoryState::default();
         let owned_id = world
@@ -67,6 +68,32 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
                 None,
             )
             .expect("mint house floatless");
+        let trade_id = world
+            .mint_instance(
+                HOUSE_TRADE_DESK_ACTOR,
+                FLOATLESS,
+                0,
+                None,
+                Some("normal".to_string()),
+                10_000,
+                "test",
+                None,
+                None,
+            )
+            .expect("mint trade desk floatless");
+        let quiet_id = world
+            .mint_instance(
+                "quiet_qc_1",
+                FLOATLESS,
+                0,
+                None,
+                Some("normal".to_string()),
+                10_000,
+                "test",
+                None,
+                None,
+            )
+            .expect("mint quiet floatless");
         if let Some(instance) = world.inventory.instances.get_mut(&owned_id) {
             instance.stickers.push(AppliedSticker {
                 slot: 0,
@@ -74,13 +101,25 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
                 applied_at_ms: 0,
                 cost_basis_cents: 1_000,
             });
-            // Simulate a legacy floatless row that still carries random
-            // float/pattern data; read models must suppress it consistently.
-            instance.float_micro = 654_321;
-            instance.pattern_seed = Some(42);
-            instance.pattern_tier = Some("ruby".to_string());
-            instance.pattern_label = Some("Ruby".to_string());
         }
+        // Simulate legacy floatless rows that still carry random float/pattern
+        // data; read models must suppress it consistently across every surface.
+        for instance_id in [&owned_id, &trade_id, &quiet_id] {
+            if let Some(instance) = world.inventory.instances.get_mut(instance_id) {
+                instance.float_micro = 654_321;
+                instance.pattern_seed = Some(42);
+                instance.pattern_tier = Some("ruby".to_string());
+                instance.pattern_label = Some("Ruby".to_string());
+            }
+        }
+        let contact = world
+            .profile_mut(&alice)
+            .expect("profile")
+            .contacts
+            .get_mut(&ContactId::CipherNowak)
+            .expect("cipher contact");
+        contact.unlocked = true;
+        contact.level = 1;
         let core_premium_bps = engine::vault::unique::core_attribute_premium_bps(
             &world,
             world
@@ -120,7 +159,7 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
                 budget_week: 0,
             },
         );
-        (owned_id, house_id, core_premium_bps)
+        (owned_id, house_id, trade_id, quiet_id, core_premium_bps)
     };
     assert_eq!(
         core_premium_bps, 0,
@@ -260,6 +299,45 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
     assert!(inv_row["float_percentile_bps"].is_null());
     assert!(inv_row["float_tier"].is_null());
     assert_eq!(inv_row["float_badges"], json!([]));
+
+    // Trade inventory DTO suppresses legacy float/pattern data for floatless.
+    let trade = get(
+        &app,
+        &format!("/api/exchange/trade/items?search={FLOATLESS}&per_page=60"),
+        None,
+    )
+    .await;
+    assert_eq!(trade.status, StatusCode::OK, "{:?}", trade.json);
+    let trade_row = trade.json["items"]
+        .as_array()
+        .expect("trade items")
+        .iter()
+        .find(|row| row["instance_id"] == trade_id.as_str())
+        .expect("trade desk floatless row");
+    assert_eq!(trade_row["floatless"], true);
+    assert!(trade_row["float_micro"].is_null());
+    assert!(trade_row["pattern_tier"].is_null());
+    assert!(trade_row["pattern_label"].is_null());
+    assert!(trade_row["pattern_seed"].is_null());
+
+    // Quiet counterparty inventory view suppresses legacy float/pattern data.
+    let quiet = get(&app, "/api/quiet/counterparties", Some(&cookie)).await;
+    assert_eq!(quiet.status, StatusCode::OK, "{:?}", quiet.json);
+    let quiet_item = quiet.json["items"]
+        .as_array()
+        .expect("quiet counterparties")
+        .iter()
+        .flat_map(|counterparty| {
+            counterparty["items"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(&[])
+        })
+        .find(|item| item["instance_id"] == quiet_id.as_str())
+        .expect("quiet floatless counterparty item");
+    assert_eq!(quiet_item["floatless"], true);
+    assert!(quiet_item["float_micro"].is_null());
+    assert!(quiet_item["pattern_tier"].is_null());
 
     // Hall of Fame excludes floatless from the float board and labels crafts.
     let hall = get(&app, "/api/hall-of-fame?limit=25", None).await;

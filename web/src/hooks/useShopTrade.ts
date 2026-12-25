@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { errorMessage, isApiError } from '../api/client'
@@ -216,34 +216,37 @@ export function useShopTrade(): ShopTradeController {
     preview.receive_value_cents > 0 &&
     !mutation.isPending
 
-  const setStackQty = (
-    sku: string,
-    qty: number,
-    maxQty: number,
-    expectedUnitPriceCents?: number | null,
-  ) => {
-    setReceiveStacks((previous) => {
-      const existing = previous.find((line) => line.sku === sku)
-      const safeQty = Math.max(0, Math.min(Math.max(0, maxQty), Math.floor(qty)))
-      if (safeQty <= 0) {
-        return previous.filter((line) => line.sku !== sku)
-      }
-      if (existing) {
-        return previous.map((line) =>
-          line.sku === sku ? { ...line, qty: safeQty } : line,
-        )
-      }
-      return [
-        ...previous,
-        {
-          sku,
-          qty: safeQty,
-          expectedUnitPriceCents:
-            expectedUnitPriceCents != null ? expectedUnitPriceCents : null,
-        },
-      ]
-    })
-  }
+  const setStackQty = useCallback(
+    (
+      sku: string,
+      qty: number,
+      maxQty: number,
+      expectedUnitPriceCents?: number | null,
+    ) => {
+      setReceiveStacks((previous) => {
+        const existing = previous.find((line) => line.sku === sku)
+        const safeQty = Math.max(0, Math.min(Math.max(0, maxQty), Math.floor(qty)))
+        if (safeQty <= 0) {
+          return previous.filter((line) => line.sku !== sku)
+        }
+        if (existing) {
+          return previous.map((line) =>
+            line.sku === sku ? { ...line, qty: safeQty } : line,
+          )
+        }
+        return [
+          ...previous,
+          {
+            sku,
+            qty: safeQty,
+            expectedUnitPriceCents:
+              expectedUnitPriceCents != null ? expectedUnitPriceCents : null,
+          },
+        ]
+      })
+    },
+    [],
+  )
 
   const selectInstance = (item: ShopCatalogItem, instance: VaultInstanceSummary) => {
     setReceiveInstances((previous) => [

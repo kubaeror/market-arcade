@@ -440,7 +440,11 @@ impl crate::world::World {
                     floatless,
                     wear: instance.wear.clone(),
                     edition: instance.edition.clone(),
-                    pattern_tier: instance.pattern_tier.clone(),
+                    pattern_tier: if floatless {
+                        None
+                    } else {
+                        instance.pattern_tier.clone()
+                    },
                     sticker_count: instance.stickers.len(),
                     fvm_cents: fvm,
                 });

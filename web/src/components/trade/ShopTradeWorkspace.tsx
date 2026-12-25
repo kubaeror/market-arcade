@@ -172,18 +172,19 @@ export function ShopTradeWorkspace({
     )
   }
 
+  const { receiveStacks, setStackQty } = shop
   useEffect(() => {
-    for (const line of shop.receiveStacks) {
+    for (const line of receiveStacks) {
       const item = items.find((entry) => entry.sku === line.sku)
       if (!item) {
         continue
       }
       const maxQty = Math.max(0, item.effective_available_units)
       if (maxQty > 0 && line.qty > maxQty) {
-        shop.setStackQty(line.sku, maxQty, maxQty, item.sale_cents)
+        setStackQty(line.sku, maxQty, maxQty, item.sale_cents)
       }
     }
-  }, [items, shop])
+  }, [items, receiveStacks, setStackQty])
 
   const handleQtyChange = (item: ShopCatalogItem, qty: number) => {
     shop.setStackQty(item.sku, qty, item.effective_available_units, item.sale_cents)

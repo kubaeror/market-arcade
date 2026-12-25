@@ -7,8 +7,11 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use domain::enums::{Difficulty, LockKind, Venue};
-use engine::exchange::{ShopGiveStackLine, ShopReceiveLine, ShopTradeRequest};
+use domain::enums::{ContactId, Difficulty, LockKind, Venue};
+use engine::exchange::{
+    ShopGiveStackLine, ShopReceiveLine, ShopTradeRequest, TradeQuery, query_trade_inventory,
+    resolve_partner,
+};
 use engine::tape::TapeFilter;
 use engine::vault::unique::{sku_is_floatless_unique, unique_premiums, unique_premiums_cashout};
 use engine::vault::{
@@ -540,4 +543,94 @@ fn checkout_preview_counts_only_valid_lines_for_floatless_carts() {
     );
     assert_eq!(over_preview.item_count, 0);
     assert_eq!(over_preview.total_cents, 0);
+}
+
+#[test]
+fn trade_and_quiet_views_suppress_legacy_floatless_attributes() {
+    let (mut world, sku, profile) = floatless_world(738);
+    let contact = world
+        .profile_mut(&profile)
+        .expect("profile")
+        .contacts
+        .get_mut(&ContactId::CipherNowak)
+        .expect("cipher contact");
+    contact.unlocked = true;
+    contact.level = 1;
+
+    let trade_desk_actor = engine::vault::HOUSE_TRADE_DESK_ACTOR.to_string();
+    let trade_id = world
+        .mint_instance(
+            &trade_desk_actor,
+            &sku,
+            0,
+            None,
+            Some("normal".to_string()),
+            10_000,
+            "test",
+            None,
+            None,
+        )
+        .expect("mint trade desk floatless");
+    let quiet_actor = world
+        .quiet
+        .counterparties
+        .get("qc_1")
+        .expect("qc_1 seeded")
+        .actor_id
+        .clone();
+    let quiet_id = world
+        .mint_instance(
+            &quiet_actor,
+            &sku,
+            0,
+            None,
+            Some("normal".to_string()),
+            10_000,
+            "test",
+            None,
+            None,
+        )
+        .expect("mint quiet floatless");
+    for instance_id in [&trade_id, &quiet_id] {
+        if let Some(instance) = world.inventory.instances.get_mut(instance_id) {
+            instance.float_micro = 654_321;
+            instance.pattern_seed = Some(42);
+            instance.pattern_tier = Some("ruby".to_string());
+            instance.pattern_label = Some("Ruby".to_string());
+        }
+    }
+
+    let partner = resolve_partner(&world, "trade_desk", Some(&profile)).expect("trade desk");
+    let page = query_trade_inventory(
+        &world,
+        &partner,
+        Some(&profile),
+        &TradeQuery {
+            search: Some(sku.clone()),
+            per_page: 60,
+            ..TradeQuery::default()
+        },
+    );
+    let trade_item = page
+        .items
+        .iter()
+        .find(|item| item.instance_id.as_deref() == Some(trade_id.as_str()))
+        .expect("trade desk floatless item");
+    assert!(trade_item.floatless);
+    assert!(trade_item.float_micro.is_none());
+    assert!(trade_item.pattern_tier.is_none());
+    assert!(trade_item.pattern_label.is_none());
+    assert!(trade_item.pattern_seed.is_none());
+
+    let inventories = world
+        .quiet_counterparty_inventories(&profile)
+        .expect("quiet counterparties");
+    let quiet_item = inventories
+        .iter()
+        .flat_map(|counterparty| counterparty.items.iter())
+        .find(|item| item.instance_id.as_deref() == Some(quiet_id.as_str()))
+        .expect("quiet floatless item");
+    assert!(quiet_item.floatless);
+    assert!(quiet_item.float_micro.is_none());
+    assert!(quiet_item.pattern_tier.is_none());
 }
