@@ -1,12 +1,7 @@
 //! Phase-B games HTTP tests: public case overview/detail + ETags, atomic
 //! idempotent case opens (single/bulk/restart), history/stats/feed and
 //! bounded game preferences.
-#![allow(
-    clippy::assert_is_empty,
-    clippy::doc_markdown,
-    clippy::similar_names,
-    clippy::too_many_lines
-)]
+#![allow(clippy::doc_markdown, clippy::similar_names, clippy::too_many_lines)]
 
 mod common;
 

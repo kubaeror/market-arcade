@@ -199,7 +199,6 @@ fn boards_are_derived_from_stats_and_have_documented_units_and_scopes() {
             season_underdog_wins: 1,
             season_last_battle_win_at_ms: 333,
             season_last_underdog_win_at_ms: 444,
-            ..engine::games::BotGameStats::default()
         },
     );
 

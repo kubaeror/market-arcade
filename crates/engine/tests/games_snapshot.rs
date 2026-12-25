@@ -1,5 +1,4 @@
 //! Games snapshot compatibility, legacy golden fixture and World catalog tests.
-#![allow(clippy::assert_is_empty)]
 
 use std::collections::BTreeMap;
 use std::fs;

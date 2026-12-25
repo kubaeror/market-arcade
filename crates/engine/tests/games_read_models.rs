@@ -1,5 +1,5 @@
 //! Engine game history, stats, feed and preferences read models.
-#![allow(clippy::assert_is_empty, clippy::too_many_lines)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

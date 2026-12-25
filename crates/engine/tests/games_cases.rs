@@ -92,6 +92,7 @@ fn clear_events(world: &mut World) {
     world.world_events.boom_history.clear();
 }
 
+#[allow(clippy::too_many_arguments)]
 fn setting_query(
     family: Option<GameCaseFamily>,
     rarity: Option<GameCaseRarity>,
@@ -450,7 +451,7 @@ fn case_of_day_is_stable_across_event_changes_and_uses_non_event_candidates() {
                 && (case.season_id.is_none() || case.season_id.as_deref() == Some("spring")))
             .count()
     );
-    let idx = (day_index(world.world_time_ms) as usize) % candidates.len();
+    let idx = usize::try_from(day_index(world.world_time_ms)).unwrap_or(0) % candidates.len();
     let expected = candidates[idx].clone();
     let picked = world
         .games_catalog
@@ -503,8 +504,9 @@ fn case_of_day_is_stable_across_event_changes_and_uses_non_event_candidates() {
     // Different day advances deterministically.
     world.world_time_ms = 6 * DAY_MS + 100;
     let candidates_day6 = expected_candidates(&world);
-    let expected_day6 =
-        candidates_day6[(day_index(world.world_time_ms) as usize) % candidates_day6.len()].clone();
+    let expected_day6 = candidates_day6
+        [usize::try_from(day_index(world.world_time_ms)).unwrap_or(0) % candidates_day6.len()]
+    .clone();
     let picked_day6 = world
         .games_catalog
         .case_of_day(&world)
@@ -565,6 +567,26 @@ fn always_purchasable_minimum_is_at_least_80_in_every_season_and_event_state() {
                 "blueprint exact always-purchasable count in season {season_number} day {offset_day}"
             );
         }
+    }
+}
+
+fn assert_no_profile_fields(value: &serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                assert!(
+                    !key.contains("favorite") && !key.contains("preference"),
+                    "unexpected profile field {key}"
+                );
+                assert_no_profile_fields(child);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                assert_no_profile_fields(item);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -638,25 +660,6 @@ fn overview_filters_and_sorts_all_100_cases_with_stable_id_tiebreak() {
 
     // No per-profile favorites/preferences fields anywhere in the payload.
     let json = serde_json::to_value(&overview).expect("serialize overview");
-    fn assert_no_profile_fields(value: &serde_json::Value) {
-        match value {
-            serde_json::Value::Object(map) => {
-                for (key, child) in map {
-                    assert!(
-                        !key.contains("favorite") && !key.contains("preference"),
-                        "unexpected profile field {key}"
-                    );
-                    assert_no_profile_fields(child);
-                }
-            }
-            serde_json::Value::Array(items) => {
-                for item in items {
-                    assert_no_profile_fields(item);
-                }
-            }
-            _ => {}
-        }
-    }
     assert_no_profile_fields(&json);
 
     // Family filter counts.

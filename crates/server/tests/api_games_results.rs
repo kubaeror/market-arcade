@@ -1,7 +1,7 @@
 //! Phase-B games result-action HTTP tests: read-only preview, atomic
 //! idempotent Sell-below-to-Vault execution, error extras, exact stack-lot
 //! identity and docs route parity.
-#![allow(clippy::assert_is_empty, clippy::too_many_lines)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

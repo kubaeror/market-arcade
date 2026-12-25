@@ -31,6 +31,13 @@ struct VerifiedOutcome {
     sku: String,
 }
 
+struct WantedDetail {
+    ad_id: String,
+    title: String,
+    sku: String,
+    item_id: String,
+}
+
 fn verify_outcome(
     world: &World,
     profile_id: &str,
@@ -113,6 +120,7 @@ fn bounded_alert_message(
 /// `outcomes` must contain only fresh outcomes delivered to the player by the
 /// caller's settlement; items not owned by `profile_id` (bot-owned/traded) are
 /// ignored. No ads, watchlist entries, orders or journals are mutated.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn emit_game_alerts(
     world: &mut World,
     profile_id: &str,
@@ -170,12 +178,6 @@ pub(crate) fn emit_game_alerts(
     }
 
     // Wanted Board: only Open, unexpired ads evaluated at game world_time_ms.
-    struct WantedDetail {
-        ad_id: String,
-        title: String,
-        sku: String,
-        item_id: String,
-    }
     let mut wanted_count = 0_usize;
     let mut wanted_ad_ids: BTreeSet<String> = BTreeSet::new();
     let mut wanted_details: Vec<WantedDetail> = Vec::new();

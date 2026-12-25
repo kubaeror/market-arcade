@@ -616,6 +616,7 @@ fn game_case_family_serde_roundtrips_exact_blueprint_strings() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn all_game_enum_wire_strings_are_pinned() {
     let rarities = [
         (GameCaseRarity::Common, "common"),

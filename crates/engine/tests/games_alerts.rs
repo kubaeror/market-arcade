@@ -380,7 +380,7 @@ fn wanted_active_unexpired_match_emits_one_summary_and_no_mutation() {
     assert!(unique_message.contains(&unique_outcomes[0].0));
     assert!(unique_message.contains(&unique_outcomes[0].1));
     assert!(unique_ad_ids.iter().any(|id| unique_message.contains(id)));
-    assert!(unique_message.contains("1"));
+    assert!(unique_message.contains('1'));
 }
 
 #[test]

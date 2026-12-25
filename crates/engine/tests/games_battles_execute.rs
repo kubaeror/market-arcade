@@ -480,7 +480,7 @@ fn execute_debits_all_seats_books_house_and_mints_all_to_winner() {
     let winner_seat = usize::from(result.winner_seat);
     let winner = &result.seats[winner_seat];
     assert!(winner.is_winner);
-    assert!(result.seats.iter().filter(|seat| seat.is_winner).count() == 1);
+    assert_eq!(result.seats.iter().filter(|seat| seat.is_winner).count(), 1);
     for seat in &result.seats {
         assert!(winner.outcome_value_cents >= seat.outcome_value_cents);
     }
@@ -1414,10 +1414,7 @@ fn battle_history_record_bounded_and_rematch_fresh_after_success() {
         .expect("profile games")
         .history[0]
         .clone();
-    assert_eq!(
-        first_record.serialized_len() <= GAME_HISTORY_RECORD_MAX_BYTES,
-        true
-    );
+    assert!(first_record.serialized_len() <= GAME_HISTORY_RECORD_MAX_BYTES);
     assert_eq!(
         serde_json::to_vec(&first_record)
             .expect("record serializes")
@@ -1454,10 +1451,7 @@ fn battle_history_record_bounded_and_rematch_fresh_after_success() {
     let second_winner = second.seats[usize::from(second.winner_seat)]
         .actor_id
         .clone();
-    assert_eq!(
-        game_battle_item_bases(&world, &second_winner).len() >= 20,
-        true
-    );
+    assert!(game_battle_item_bases(&world, &second_winner).len() >= 20);
     for bot in world.bots.bots.values() {
         assert_eq!(bot.weekly_spent_cents, fee * 2);
     }

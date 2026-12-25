@@ -1,12 +1,7 @@
 //! Phase-B Case Battle HTTP tests: read-only quote, idempotent execute,
 //! revalidation, weekly budget exhaustion, route validation, error mapping
 //! and docs route parity.
-#![allow(
-    clippy::assert_is_empty,
-    clippy::doc_markdown,
-    clippy::similar_names,
-    clippy::too_many_lines
-)]
+#![allow(clippy::doc_markdown, clippy::similar_names, clippy::too_many_lines)]
 
 mod common;
 

@@ -1,9 +1,5 @@
 //! Engine games state, preferences, compact records and error/ledger contract.
-#![allow(
-    clippy::assert_is_empty,
-    clippy::field_reassign_with_default,
-    clippy::too_many_lines
-)]
+#![allow(clippy::field_reassign_with_default, clippy::too_many_lines)]
 
 use std::collections::BTreeMap;
 

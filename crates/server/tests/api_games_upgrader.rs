@@ -1,7 +1,7 @@
 //! Phase-B Upgrader HTTP tests: public/session target search, read-only
 //! preview business errors, idempotent execute/replay/restart behavior,
 //! structured error parity and docs route rows.
-#![allow(clippy::assert_is_empty, clippy::too_many_lines)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

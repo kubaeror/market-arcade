@@ -245,10 +245,12 @@ fn cleanup_idempotent_and_preserves_other_profiles() {
     assert!(state.profile(&alice).is_none());
     assert_eq!(state.profile(&bob), Some(&bob_state_before));
     assert_eq!(state.feed.len(), 2);
-    assert!(state.feed.iter().all(|entry| {
-        entry.id != "feed_alice_profile" && entry.id != "feed_alice_bot"
-            || entry.id == "feed_alice_bot"
-    }));
+    assert!(
+        state
+            .feed
+            .iter()
+            .all(|entry| entry.id != "feed_alice_profile")
+    );
 
     // Purging via the batch purge path removes games state even when a
     // profile was marked retired outside retire_profile's cleanup path.
@@ -267,8 +269,8 @@ fn cleanup_idempotent_and_preserves_other_profiles() {
 
 #[test]
 fn bot_stats_cleanup_removes_former_bankrupt_analyst_and_keeps_active() {
-    let (mut world, alice, _bob) = setup();
-    populate_games(&mut world, &alice, &_bob);
+    let (mut world, alice, bob) = setup();
+    populate_games(&mut world, &alice, &bob);
     world
         .games
         .bot_stats

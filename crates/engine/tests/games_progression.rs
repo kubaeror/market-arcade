@@ -1,6 +1,6 @@
 //! Engine Arcade Pass, season missions, lifetime achievements, game-owned
 //! titles and progression claim tests.
-#![allow(clippy::assert_is_empty, clippy::too_many_lines)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

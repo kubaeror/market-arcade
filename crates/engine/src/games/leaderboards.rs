@@ -242,23 +242,23 @@ fn bot_entry(
             stats.last_underdog_win_at_ms.max(0),
         ),
         (GameLeaderboardScope::Season, GameLeaderboardBoard::BattleWins) => {
-            if stats.season_number != season_number {
-                (0, 0)
-            } else {
+            if stats.season_number == season_number {
                 (
                     u64_to_i64(stats.season_battle_wins),
                     stats.season_last_battle_win_at_ms.max(0),
                 )
+            } else {
+                (0, 0)
             }
         }
         (GameLeaderboardScope::Season, GameLeaderboardBoard::UnderdogWins) => {
-            if stats.season_number != season_number {
-                (0, 0)
-            } else {
+            if stats.season_number == season_number {
                 (
                     u64_to_i64(stats.season_underdog_wins),
                     stats.season_last_underdog_win_at_ms.max(0),
                 )
+            } else {
+                (0, 0)
             }
         }
         _ => return None,

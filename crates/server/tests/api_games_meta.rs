@@ -1,12 +1,7 @@
 //! Phase-B games meta HTTP tests: read-only progression, idempotent cosmetic
 //! claims (replay/restart/stale season), public derived leaderboards with
 //! ETag/304, exclusions, curated unavailable behavior and docs route parity.
-#![allow(
-    clippy::assert_is_empty,
-    clippy::doc_markdown,
-    clippy::similar_names,
-    clippy::too_many_lines
-)]
+#![allow(clippy::doc_markdown, clippy::similar_names, clippy::too_many_lines)]
 
 mod common;
 

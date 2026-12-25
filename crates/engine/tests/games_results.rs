@@ -1,6 +1,6 @@
 //! Engine atomic batch Sell-below-to-Vault result actions and exact stack-lot
 //! buyback delegation.
-#![allow(clippy::assert_is_empty, clippy::too_many_lines)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

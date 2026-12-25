@@ -1,6 +1,6 @@
 //! Engine Upgrader validation, stake planning, preview, target search/presets
 //! and exploit resistance tests.
-#![allow(clippy::too_many_lines, clippy::assert_is_empty)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

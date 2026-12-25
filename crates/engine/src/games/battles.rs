@@ -514,6 +514,7 @@ impl World {
     ///
     /// Returns [`WorldError::ProfileNotFound`], [`WorldError::ProfileRetired`]
     /// or [`WorldError::GamesUnavailable`].
+    #[allow(clippy::too_many_lines)]
     pub fn battle_quote(
         &self,
         profile_id: &str,
@@ -593,12 +594,11 @@ impl World {
                     ));
                     continue;
                 }
-                match total.checked_add(i128::from(case.price_cents)) {
-                    Some(next) => total = next,
-                    None => {
-                        cases_ok = false;
-                        sum_ok = false;
-                    }
+                if let Some(next) = total.checked_add(i128::from(case.price_cents)) {
+                    total = next;
+                } else {
+                    cases_ok = false;
+                    sum_ok = false;
                 }
             }
             if cases_ok && sum_ok {
@@ -795,9 +795,10 @@ impl World {
         }
 
         // 4. Debit all seats and book the exact combined fee to the house.
-        // No fallible `?` operations occur after these debits.
+        // Any later failure returns before the trial is committed, keeping
+        // the whole battle atomic.
         let reference = Some(record_id.clone());
-        if let Err(err) = trial.debit_venue_wallet(
+        trial.debit_venue_wallet(
             profile_id,
             Wallet::Vault,
             fee,
@@ -805,11 +806,9 @@ impl World {
             reference.clone(),
             "game battle entry",
             now_ms,
-        ) {
-            return Err(err);
-        }
+        )?;
         for bot in &selected_bots {
-            if let Err(err) = trial.debit_venue_wallet(
+            trial.debit_venue_wallet(
                 &bot.actor_id,
                 Wallet::Vault,
                 fee,
@@ -817,9 +816,7 @@ impl World {
                 reference.clone(),
                 "game battle entry",
                 now_ms,
-            ) {
-                return Err(err);
-            }
+            )?;
         }
         trial.house_record_fee(total_fee);
 
@@ -831,29 +828,17 @@ impl World {
         for seat_index in 0..seat_count {
             for (case_index, case) in cases.iter().enumerate() {
                 let roll_bps = i64::try_from(rng.below(10_000)).unwrap_or(0);
-                let entry = match select_case_drop_entry(case, roll_bps) {
-                    Ok(entry) => entry,
-                    Err(err) => return Err(err),
-                };
-                let reference = match world_usable_reference_price_cents(&trial, &entry.sku) {
-                    Some(reference) => reference,
-                    None => return Err(WorldError::GamesUnavailable),
+                let entry = select_case_drop_entry(case, roll_bps)?;
+                let Some(reference) = world_usable_reference_price_cents(&trial, &entry.sku) else {
+                    return Err(WorldError::GamesUnavailable);
                 };
                 let attrs =
-                    match roll_exact_sku_prize_attrs(&trial, &mut rng, &entry.sku, &mut collisions)
-                    {
-                        Ok(attrs) => attrs,
-                        Err(err) => return Err(err),
-                    };
+                    roll_exact_sku_prize_attrs(&trial, &mut rng, &entry.sku, &mut collisions)?;
                 let value_cents = if let Some(rolled) = attrs {
-                    let meta = match trial.catalog.sku(&entry.sku) {
-                        Some(meta) => meta,
-                        None => return Err(WorldError::InvalidSku(entry.sku.clone())),
+                    let Some(meta) = trial.catalog.sku(&entry.sku) else {
+                        return Err(WorldError::InvalidSku(entry.sku.clone()));
                     };
-                    let (min, max) = match unique_authored_bounds(meta) {
-                        Ok(bounds) => bounds,
-                        Err(err) => return Err(err),
-                    };
+                    let (min, max) = unique_authored_bounds(meta)?;
                     let (lo, hi) = resolve_float_bounds(Some(min), Some(max), meta.wear.as_deref());
                     let float_micro = rolled.float_micro.clamp(lo, hi);
                     let (pattern_tier, _) =
@@ -915,26 +900,26 @@ impl World {
             .map_or_else(String::new, |profile| profile.name.clone());
         let mut seat_actors: Vec<SeatActor> = Vec::with_capacity(seat_count);
         seat_actors.push(SeatActor {
-            actor_id: profile_id.to_string(),
-            actor_kind: "profile".to_string(),
-            actor_name: player_name,
+            id: profile_id.to_string(),
+            kind: "profile".to_string(),
+            name: player_name,
         });
         for bot in &selected_bots {
             seat_actors.push(SeatActor {
-                actor_id: bot.actor_id.clone(),
-                actor_kind: "bot".to_string(),
-                actor_name: bot.name.clone(),
+                id: bot.actor_id.clone(),
+                kind: "bot".to_string(),
+                name: bot.name.clone(),
             });
         }
         let winner_actor = seat_actors
             .get(usize::from(winner_seat))
             .cloned()
             .unwrap_or(SeatActor {
-                actor_id: profile_id.to_string(),
-                actor_kind: "profile".to_string(),
-                actor_name: String::new(),
+                id: profile_id.to_string(),
+                kind: "profile".to_string(),
+                name: String::new(),
             });
-        let winner_owner_id = winner_actor.actor_id.clone();
+        let winner_owner_id = winner_actor.id.clone();
         let planned_values: Vec<i64> = planned.iter().map(|outcome| outcome.value_cents).collect();
         let bases = allocate_battle_basis(fee, &planned_values);
         let mut minted: Vec<GamePrizeOutcome> = Vec::with_capacity(planned.len());
@@ -944,7 +929,7 @@ impl World {
                 .map_or_else(String::new, |case| case.id.clone());
             let opener_actor_id = seat_actors
                 .get(usize::from(outcome.seat_index))
-                .map_or_else(|| profile_id.to_string(), |actor| actor.actor_id.clone());
+                .map_or_else(|| profile_id.to_string(), |actor| actor.id.clone());
             let note = format!(
                 "battle opener {} seat {} case {} winner {} mode {}",
                 profile_id,
@@ -953,23 +938,20 @@ impl World {
                 winner_owner_id,
                 request.mode.as_str()
             );
-            let basis = bases.get(index).copied().unwrap_or(0);
-            let minted_result = mint_exact_sku_prize_prepared(
+            let entry_basis = bases.get(index).copied().unwrap_or(0);
+            let prize = mint_exact_sku_prize_prepared(
                 &mut trial,
                 &winner_owner_id,
                 &outcome.sku,
-                basis,
+                entry_basis,
                 "game_battle",
                 "game_battle",
                 &note,
                 Some(big_pull_threshold),
                 !winner_is_player,
                 outcome.attrs,
-            );
-            match minted_result {
-                Ok(prize) => minted.push(prize),
-                Err(err) => return Err(err),
-            }
+            )?;
+            minted.push(prize);
         }
 
         // 8. Build wire/record structures, increment serial once and push
@@ -1003,9 +985,9 @@ impl World {
             let seat_index_u8 = u8::try_from(seat_index).unwrap_or(0);
             seats_result.push(BattleSeatResult {
                 seat_index: seat_index_u8,
-                actor_id: actor.actor_id.clone(),
-                actor_kind: actor.actor_kind.clone(),
-                actor_name: actor.actor_name.clone(),
+                actor_id: actor.id.clone(),
+                actor_kind: actor.kind.clone(),
+                actor_name: actor.name.clone(),
                 is_winner: seat_index_u8 == winner_seat,
                 entry_fee_cents: fee,
                 outcome_value_cents,
@@ -1013,9 +995,9 @@ impl World {
             });
             seats_record.push(BattleSeatRecord {
                 seat_index: seat_index_u8,
-                actor_id: actor.actor_id.clone(),
-                actor_kind: actor.actor_kind.clone(),
-                actor_name: actor.actor_name.clone(),
+                actor_id: actor.id.clone(),
+                actor_kind: actor.kind.clone(),
+                actor_name: actor.name.clone(),
                 outcome_value_cents,
                 outcomes: outcomes
                     .iter()
@@ -1106,9 +1088,9 @@ impl World {
             at_ms: now_ms,
             world_time_ms,
             kind: "battle_win".to_string(),
-            actor_id: winner_actor.actor_id.clone(),
-            actor_kind: winner_actor.actor_kind.clone(),
-            actor_name: winner_actor.actor_name.clone(),
+            actor_id: winner_actor.id.clone(),
+            actor_kind: winner_actor.kind.clone(),
+            actor_name: winner_actor.name.clone(),
             case_id: first_case.map(|case| case.id.clone()),
             case_rarity: first_case.map(|case| case.rarity),
             pool_type: first_case.map(|case| case.pool_type),
@@ -1121,8 +1103,8 @@ impl World {
             format!(
                 "Won {seat_count}-seat {} case battle as winner {} ({}): entry {} cents, outcomes worth {} cents",
                 request.mode.as_str(),
-                winner_actor.actor_name,
-                winner_actor.actor_id,
+                winner_actor.name,
+                winner_actor.id,
                 fee,
                 total_outcome_value_cents
             )
@@ -1130,8 +1112,8 @@ impl World {
             format!(
                 "Lost {seat_count}-seat {} case battle to winner {} ({}): entry {} cents, outcomes worth {} cents",
                 request.mode.as_str(),
-                winner_actor.actor_name,
-                winner_actor.actor_id,
+                winner_actor.name,
+                winner_actor.id,
                 fee,
                 total_outcome_value_cents
             )
@@ -1190,9 +1172,9 @@ struct PlannedBattleOutcome {
 
 #[derive(Clone)]
 struct SeatActor {
-    actor_id: String,
-    actor_kind: String,
-    actor_name: String,
+    id: String,
+    kind: String,
+    name: String,
 }
 
 /// Validates a battle request for execution and returns the entry fee, case
@@ -1365,14 +1347,11 @@ mod tests {
         assert_eq!(allocate_battle_basis(5, &[2, 0, 3]), vec![2, 0, 3]);
         let values = [1_i64, 0, 3, 7, 11, 2, 19];
         let bases = allocate_battle_basis(12_345, &values);
-        assert_eq!(bases.iter().map(|base| *base).sum::<i64>(), 12_345);
+        assert_eq!(bases.iter().copied().sum::<i64>(), 12_345);
         assert!(bases.iter().all(|base| *base >= 0));
         let huge_values = [1_i64, i64::MAX / 4, i64::MAX / 4, 0, 9];
         let huge_bases = allocate_battle_basis(999_999_999, &huge_values);
-        assert_eq!(
-            huge_bases.iter().map(|base| *base).sum::<i64>(),
-            999_999_999
-        );
+        assert_eq!(huge_bases.iter().copied().sum::<i64>(), 999_999_999);
         assert!(huge_bases.iter().all(|base| *base >= 0));
     }
 
