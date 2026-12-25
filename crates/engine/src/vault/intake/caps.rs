@@ -969,19 +969,6 @@ impl crate::world::World {
         out
     }
 
-    /// Recomputes persisted aggregate `vault.category_states` from current
-    /// category cap accounting without emitting MIB signals or altering SKU
-    /// states. Used after hydration/cleanup and migrations so hidden stock and
-    /// stale category states are reflected immediately.
-    pub(crate) fn recompute_vault_category_states(&mut self) {
-        let statuses = self
-            .vault_all_category_statuses()
-            .into_iter()
-            .map(|(category, status)| (category, status.state))
-            .collect();
-        self.vault.category_states = statuses;
-    }
-
     /// Returns a sorted list of category cap statuses.
     #[must_use]
     pub fn vault_category_statuses(&self) -> Vec<CategoryCapStatus> {

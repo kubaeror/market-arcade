@@ -2724,6 +2724,26 @@ fn inventory_flags_mark_hidden_collectible_non_tradable() {
 }
 
 #[test]
+fn hydration_preserves_persisted_category_states_on_clean_world() {
+    let (world, _alice) = setup("Clean");
+    let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let snapshot = world.to_snapshot_value().expect("snapshot");
+    let mut decoded = World::from_snapshot_value(snapshot).expect("decoded snapshot");
+    let persisted_states = decoded.vault.category_states.clone();
+    assert!(
+        !persisted_states.is_empty(),
+        "clean world seeds category states"
+    );
+    decoded
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("snapshot hydrates");
+    assert_eq!(
+        decoded.vault.category_states, persisted_states,
+        "snapshot hydration must preserve persisted category states"
+    );
+}
+
+#[test]
 fn hydration_cleans_legacy_non_tradable_state_roundtrip_and_validation() {
     let (mut world, alice) = setup("Alice");
     fund_profile(&mut world, &alice, 50_000_000, 5_000_000);

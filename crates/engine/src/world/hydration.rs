@@ -260,10 +260,6 @@ impl World {
         self.ensure_quiet_books();
         self.ensure_quiet_indications();
         self.hydrate_market_maker()?;
-        // Category states derive from current visible stock/caps; recompute
-        // after cleanup/migrations/seeding so stale or hidden-stock states
-        // never persist across hydration.
-        self.recompute_vault_category_states();
         Ok(())
     }
 }
