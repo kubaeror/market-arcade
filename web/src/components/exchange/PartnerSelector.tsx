@@ -1,66 +1,13 @@
-import { ArrowLeftRight, Lock } from 'lucide-react'
-
-import type { Contact, PartnerInfo } from '../../api/types'
-import { cn } from '../../lib/cn'
-import { partnerKindLabel, partnerModelMeta } from '../../lib/exchange'
-import { formatUsd } from '../../lib/format'
+import type { PartnerInfo } from '../../api/types'
 import { Avatar } from '../ui/Avatar'
-import { Badge, Pill } from '../ui/Badge'
-import { Panel } from '../ui/Card'
-import { InlineError } from '../ui/States'
 
-export interface PartnerSelectorPanelProps {
-  partners: PartnerInfo[]
-  selectedId: string
-  contactsById: Map<string, Contact>
-  loading: boolean
-  error: unknown
-  onRetry: () => void
-  onSelect: (partner: PartnerInfo) => void
+export interface PartnerAvatarProps {
+  partner: PartnerInfo
+  size?: 'xs' | 'sm' | 'md'
 }
 
-export function PartnerSelectorPanel({
-  partners,
-  selectedId,
-  contactsById,
-  loading,
-  error,
-  onRetry,
-  onSelect,
-}: PartnerSelectorPanelProps) {
-  return (
-      <Panel
-        title="Choose a partner"
-        subtitle="Every partner has its own inventory, valuation model and finite Vault Balance."
-        icon={<ArrowLeftRight className="size-4" />}
-        tone="lavender-dim"
-      >
-        {loading ? (
-          <p className="text-xs text-text3">Loading partners…</p>
-        ) : error ? (
-          <InlineError error={error} onRetry={onRetry} />
-        ) : (
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-            {partners.map((partner) => (
-              <PartnerSelectorCard
-                key={partner.id}
-                partner={partner}
-                selected={partner.id === selectedId}
-                contact={partner.contact ? contactsById.get(partner.contact) : undefined}
-                onSelect={() => {
-                  if (partner.unlocked) {
-                    onSelect(partner)
-                  }
-                }}
-              />
-            ))}
-          </div>
-        )}
-      </Panel>
-  )
-}
-
-export function PartnerAvatar({ partner, size = 'sm' }: { partner: PartnerInfo; size?: 'xs' | 'sm' | 'md' }) {
+/** Shared partner identity avatar (trade desk, contacts, bot firms, local profiles). */
+export function PartnerAvatar({ partner, size = 'sm' }: PartnerAvatarProps) {
   if (partner.kind === 'contact' && partner.contact) {
     return (
       <Avatar
@@ -72,6 +19,7 @@ export function PartnerAvatar({ partner, size = 'sm' }: { partner: PartnerInfo; 
         color="#2e5d8f"
         accent="#7fb2e5"
         size={size}
+        label={`${partner.name} avatar`}
       />
     )
   }
@@ -85,74 +33,21 @@ export function PartnerAvatar({ partner, size = 'sm' }: { partner: PartnerInfo; 
           : partner.model === 'whale'
             ? { color: '#1f5570', accent: '#b7a7ff' }
             : { color: '#374151', accent: '#9ca3af' }
-  const initials = partner.kind === 'trade_desk'
-    ? 'TD'
-    : partner.name
-        .split(/\s+/)
-        .map((part) => part[0] ?? '')
-        .join('')
-        .slice(0, 2)
-  return <Avatar initials={initials || 'P'} color={palette.color} accent={palette.accent} size={size} />
-}
-
-function PartnerSelectorCard({
-  partner,
-  selected,
-  contact,
-  onSelect,
-}: {
-  partner: PartnerInfo
-  selected: boolean
-  contact?: import('../../api/types').Contact
-  onSelect: () => void
-}) {
-  const unlocked = partner.unlocked
+  const initials =
+    partner.kind === 'trade_desk'
+      ? 'TD'
+      : partner.name
+          .split(/\s+/)
+          .map((part) => part[0] ?? '')
+          .join('')
+          .slice(0, 2)
   return (
-    <button
-      type="button"
-      onClick={onSelect}
-      disabled={!unlocked}
-      aria-pressed={selected}
-      className={cn(
-        'flex items-start gap-2.5 rounded-card border p-2.5 text-left transition-all',
-        selected
-          ? 'border-lavender/50 bg-lavender/8 shadow-[0_0_0_1px_rgba(128,108,245,0.18)]'
-          : 'border-line bg-bg/40 hover:border-line-strong hover:bg-white/[0.02]',
-        !unlocked && 'cursor-not-allowed opacity-55',
-      )}
-    >
-      {contact ? (
-        <Avatar initials={contact.avatar.initials} color={contact.avatar.color} accent={contact.avatar.accent} size="sm" />
-      ) : (
-        <PartnerAvatar partner={partner} size="sm" />
-      )}
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-2">
-          <p className="truncate font-display text-xs font-semibold text-text">{partner.name}</p>
-          {selected && <Pill active className="px-1.5 py-0 text-micro">Selected</Pill>}
-        </div>
-        <p className="mt-0.5 truncate text-micro text-text3">
-          {partnerKindLabel(partner.kind)} · {partnerModelMeta(partner.model).label}
-        </p>
-        <div className="mt-1.5 flex flex-wrap items-center gap-1">
-          {!unlocked ? (
-            <Badge tone="warn" className="gap-1 px-1.5 py-0 text-micro">
-              <Lock className="size-2.5" aria-hidden /> Locked — meet in Network
-            </Badge>
-          ) : contact ? (
-            <Badge tone="lavender" className="px-1.5 py-0 text-micro">
-              Trust L{contact.level}
-            </Badge>
-          ) : (
-            <Badge tone="info" className="px-1.5 py-0 text-micro">
-              {partner.inventory_positions} positions
-            </Badge>
-          )}
-          {unlocked && (
-            <span className="num text-micro text-text3">{formatUsd(partner.vault_balance_cents)} Vault</span>
-          )}
-        </div>
-      </div>
-    </button>
+    <Avatar
+      initials={initials || 'P'}
+      color={palette.color}
+      accent={palette.accent}
+      size={size}
+      label={`${partner.name} avatar`}
+    />
   )
 }

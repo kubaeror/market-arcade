@@ -21,6 +21,7 @@ use crate::routes::market::{
 };
 use crate::state::AppState;
 
+mod shop;
 mod trade;
 
 #[derive(Debug, Deserialize)]
@@ -44,6 +45,9 @@ pub fn router() -> axum::Router<AppState> {
             "/exchange/trade/favorites",
             get(trade::trade_favorites).post(trade::toggle_trade_favorite),
         )
+        .route("/exchange/shop/items", get(shop::shop_items))
+        .route("/exchange/shop/preview", post(shop::shop_preview))
+        .route("/exchange/shop/execute", post(shop::shop_execute))
         .route("/exchange/preview", post(preview_offer))
         .route("/exchange/offers", get(list_offers).post(create_offer))
         .route("/exchange/offers/{id}", get(offer_detail))

@@ -32,6 +32,21 @@ vi.mock('../../api/endpoints', () => ({
     selectBudget: hoisted.selectBudget,
     favorites: hoisted.favorites,
     toggleFavorite: hoisted.toggleFavorites,
+    shopItems: vi.fn(async () => ({
+      items: [],
+      total: 0,
+      page: 1,
+      per_page: 24,
+      total_pages: 1,
+      facets: { categories: [], rarities: [], collections: [], wears: [], editions: [] },
+      revision: 1,
+      world_time_ms: 1_000_000,
+    })),
+    shopPreview: vi.fn(),
+    shopExecute: vi.fn(),
+  },
+  vaultApi: {
+    detail: vi.fn(),
   },
   marketApi: {
     candles: vi.fn(async () => ({
@@ -1014,4 +1029,37 @@ describe('TradePage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Sticker | Banana' })).not.toBeInTheDocument())
   })
 
+  it('switches between partner books and VAULT730 Shop mode with URL sync', async () => {
+    const user = userEvent.setup()
+    renderPage('/trade')
+    expect(screen.getByTestId('trade-filter-sidebar')).toBeInTheDocument()
+    expect(screen.getByLabelText('Trade partner')).toHaveValue('trade_desk')
+
+    await user.selectOptions(screen.getByLabelText('Trade partner'), 'shop')
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toContain('partner=shop'),
+    )
+    expect(screen.getByTestId('shop-filter-sidebar')).toBeInTheDocument()
+    expect(screen.getByTestId('shop-toolbar-hint')).toBeInTheDocument()
+    expect(screen.getByLabelText('Trade partner')).toHaveValue('shop')
+    expect(
+      await screen.findByText('No VAULT730 Shop items match these filters'),
+    ).toBeInTheDocument()
+
+    await user.selectOptions(screen.getByLabelText('Trade partner'), 'trade_desk')
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).not.toContain('partner=shop'),
+    )
+    expect(screen.getByTestId('trade-filter-sidebar')).toBeInTheDocument()
+    expect(screen.getByLabelText('Trade partner')).toHaveValue('trade_desk')
+  })
+
+  it('deep-links VAULT730 Shop mode from /trade?partner=shop', async () => {
+    renderPage('/trade?partner=shop&search=sticker&sort=price_asc')
+    expect(await screen.findByTestId('shop-filter-sidebar')).toBeInTheDocument()
+    expect(screen.getByLabelText('Trade partner')).toHaveValue('shop')
+    expect(screen.getByLabelText('Search VAULT730 Shop')).toHaveValue('sticker')
+    expect(screen.getByLabelText('Sort shop items')).toHaveValue('price_asc')
+    expect(screen.getByTestId('location').textContent).toContain('partner=shop')
+  })
 })

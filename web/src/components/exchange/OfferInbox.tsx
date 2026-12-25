@@ -6,6 +6,7 @@ import { errorMessage } from '../../api/client'
 import { exchangeApi } from '../../api/endpoints'
 import type { ExchangeOffer } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
+import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useExchangeOffers, useExchangePartners } from '../../hooks/venueQueries'
 import { isIncomingOffer, isOfferOpen } from '../../lib/exchange'
@@ -18,7 +19,7 @@ import { EmptyState, ErrorState, InlineError } from '../ui/States'
 import { Tabs } from '../ui/Tabs'
 import { useToast } from '../ui/ToastContext'
 import { shortRef } from '../../lib/actorLabels'
-import { OfferCard } from './OfferCard'
+import { OfferCard, type OfferItemLookups } from './OfferCard'
 
 type BoxFilter = 'incoming' | 'outgoing' | 'closed'
 
@@ -69,6 +70,35 @@ export function OfferInbox({
     }
     return names
   }, [inventoryQuery.data?.items])
+  const offerStackSkus = useMemo(() => {
+    const skus = new Set<string>()
+    for (const offer of offers) {
+      for (const line of [
+        ...offer.profile_gives_stacks,
+        ...offer.profile_receives_stacks,
+      ]) {
+        if (line.sku) {
+          skus.add(line.sku)
+        }
+      }
+    }
+    return [...skus]
+  }, [offers])
+  const skuLookup = useSkuLookup(offerStackSkus)
+  const lookups = useMemo<OfferItemLookups>(() => {
+    const inventoryById = new Map<string, NonNullable<typeof inventoryQuery.data>['items'][number]>()
+    const inventoryBySku = new Map<string, NonNullable<typeof inventoryQuery.data>['items'][number]>()
+    for (const item of inventoryQuery.data?.items ?? []) {
+      const id = item.instance_id ?? item.id
+      if (id) {
+        inventoryById.set(id, item)
+      }
+      if (item.sku && !inventoryBySku.has(item.sku)) {
+        inventoryBySku.set(item.sku, item)
+      }
+    }
+    return { inventoryById, inventoryBySku, skuLookup }
+  }, [inventoryQuery.data?.items, skuLookup])
 
   const buckets = useMemo(() => {
     const incoming: ExchangeOffer[] = []
@@ -193,7 +223,7 @@ export function OfferInbox({
           }
         />
       ) : (
-        <div className="space-y-3">
+        <div className="grid gap-3 2xl:grid-cols-2">
           {visible.map((offer) => (
             <OfferCard
               key={offer.id}
@@ -208,6 +238,7 @@ export function OfferInbox({
               worldTimeMs={worldTimeMs}
               busy={busyId === offer.id}
               inventoryNames={inventoryNames}
+              lookups={lookups}
               onAccept={(target) => openConfirm('accept', target)}
               onDecline={(target) => openConfirm('decline', target)}
               onCancel={(target) => openConfirm('cancel', target)}

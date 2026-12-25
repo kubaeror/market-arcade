@@ -6,6 +6,7 @@ pub mod otc;
 pub mod partners;
 pub mod seed;
 pub mod settlement;
+pub mod shop_trade;
 pub mod state;
 pub mod trade;
 
@@ -18,6 +19,12 @@ pub use partners::{
 pub use seed::{
     backfill_trade_desk_assortment, ensure_partner_bot_assortment, ensure_trade_desk_assortment,
     seed_secondary_venues,
+};
+pub use shop_trade::{
+    ShopCatalogFacets, ShopCatalogItem, ShopCatalogPage, ShopCatalogQuery, ShopCatalogSort,
+    ShopFacetCount, ShopGiveLineView, ShopGiveStackLine, ShopGivenStackResult, ShopReceiveLine,
+    ShopReceiveLineView, ShopReceivedLineResult, ShopTradeIssue, ShopTradePreview,
+    ShopTradeRequest, ShopTradeResult, ShopTradeStackResult, query_shop_catalog, shop_catalog_item,
 };
 pub use state::{
     ExchangeLineQuote, ExchangeOffer, ExchangeOfferRequest, ExchangePreview, ExchangeSettlement,

@@ -59,7 +59,7 @@ export interface DecisionBadgeProps {
 
 /**
  * Single exchange decision tone mapping: accept=profit, counter=warn,
- * decline=loss, manual=info. TradeOfferBar and ExchangeSummary render the
+ * decline=loss, manual=info. TradeOfferBar and TradeConfirmDialog render the
  * same state with the same amber/lavender semantics.
  */
 export function DecisionBadge({ decision, block = false, className, children }: DecisionBadgeProps) {

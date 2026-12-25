@@ -1,4 +1,4 @@
-import { expect, test, waitForToast } from './helpers'
+import { expect, test, waitForRouteReady, waitForToast } from './helpers'
 
 const BANANA_SKU = 'sticker-34_stack'
 
@@ -25,16 +25,18 @@ test.describe('Exchange, Quiet Desk, Lot House and progression', () => {
     const { page } = ctx
     await expect(page.getByRole('heading', { name: /Exchange/ }).first()).toBeVisible()
 
-    // Trade builder: pick the Trade Desk, give 1 sticker, ask $0.10 partner top-up.
-    await page.getByRole('button', { name: /VAULT730 Trade Desk/ }).first().click()
-    const giveQty = page
-      .locator('section')
-      .filter({ hasText: 'You give' })
-      .getByRole('textbox', { name: 'Sticker | Banana quantity' })
-    await giveQty.fill('1')
-    await giveQty.blur()
-    await page.getByLabel('Partner Vault top-up amount').fill('0.10')
-    const requestTrade = page.getByRole('button', { name: 'Request trade', exact: true })
+    // CS.MONEY trade builder: give 1 sticker, ask $0.10 partner top-up.
+    await waitForRouteReady(page)
+    await expect(page.getByLabel('Trade partner')).toHaveValue('trade_desk')
+    const inventoryCard = page
+      .getByTestId('trade-inventory-panel')
+      .getByTestId('trade-item-card')
+      .filter({ hasText: 'Sticker | Banana' })
+      .first()
+    await inventoryCard.locator('button[aria-pressed]').first().click()
+    await page.getByLabel('Partner top-up').fill('0.10')
+    const offerBar = page.getByTestId('trade-offer-bar')
+    const requestTrade = offerBar.getByRole('button', { name: 'Request trade', exact: true })
     await expect(requestTrade).toBeEnabled()
     await requestTrade.click()
     const tradeConfirm = page.getByRole('dialog', { name: /Request trade with VAULT730 Trade Desk/ })

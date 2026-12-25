@@ -283,6 +283,28 @@ pub enum WorldError {
         /// New total in cents at current prices.
         new_total_cents: i64,
     },
+    /// Give-side value exceeds receive-side value in a Vault Shop trade.
+    #[error(
+        "give-side value {give_value_cents} cents exceeds receive-side value {receive_value_cents} cents"
+    )]
+    InsufficientShopValue {
+        /// Give-side `TradeDesk` receive valuation in cents.
+        give_value_cents: i64,
+        /// Receive-side Vault retail sale value in cents.
+        receive_value_cents: i64,
+    },
+    /// Shop trade stock, prices, promos, instances or expected totals changed.
+    #[error("shop trade needs revalidation: items, prices, promos or totals changed")]
+    ShopTradeConflict {
+        /// Changed lines and synthetic total/top-up/give-value entries.
+        changed_lines: Vec<crate::vault::state::CheckoutChange>,
+        /// Current receive-side total in cents.
+        new_total_cents: i64,
+        /// Current give-side value in cents.
+        give_value_cents: i64,
+        /// Current required Vault Balance top-up in cents.
+        required_topup_cents: i64,
+    },
     /// A key-required container lacks enough matching keys.
     #[error("not enough keys for container `{container_sku}`: need {required}, have {available}")]
     MissingKeys {
@@ -721,6 +743,8 @@ impl WorldError {
             Self::VaultBuybackSuspended { .. } => "vault_buyback_suspended",
             Self::VaultOutOfStock { .. } => "vault_out_of_stock",
             Self::VaultCheckoutConflict { .. } => "vault_checkout_conflict",
+            Self::InsufficientShopValue { .. } => "insufficient_shop_value",
+            Self::ShopTradeConflict { .. } => "shop_trade_conflict",
             Self::MissingKeys { .. } => "missing_keys",
             Self::ContainerNotOpenable(_) => "container_not_openable",
             Self::QuestNotFound(_) => "quest_not_found",
