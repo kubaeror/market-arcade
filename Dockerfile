@@ -1,7 +1,7 @@
 # VAULT730 API — Rust multi-stage build (see compose.yaml `api` service).
 # Pin `rust` to the same stable line the workspace targets (edition 2024).
 
-FROM rust:1.98.1-slim@sha256:4cd829461bd5c4d511c32e269da9cb8929223b666519d8004e35fc8d1d771ab7 AS build
+FROM rust:1.100.0-slim@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67 AS build
 WORKDIR /build
 RUN apt-get update \
     && apt-get install -y --no-install-recommends pkg-config binutils \
