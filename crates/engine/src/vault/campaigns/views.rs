@@ -42,7 +42,7 @@ impl World {
                     && promo.is_active(now_ms)
             })
             .map(|promo| {
-                self.vault_purchasable_stock_units(&promo.sku)
+                self.vault_purchasable_stock_units_at(&promo.sku, now_ms)
                     .min(promo.remaining())
             })
             .fold(0u64, u64::saturating_add)
@@ -117,7 +117,7 @@ impl World {
             meta.display_name.clone()
         };
         let promo_available_units = active_promo.map_or(0, |promo| {
-            self.vault_purchasable_stock_units(sku)
+            self.vault_purchasable_stock_units_at(sku, now_ms)
                 .min(promo.remaining())
         });
         CampaignItemView {

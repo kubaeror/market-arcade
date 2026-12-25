@@ -200,15 +200,6 @@ pub(super) fn execute_shop_trade_inner(
             required_topup_cents: preview.required_topup_cents,
         });
     }
-    if !preview.all_available
-        && let Some(line) = preview.receive_lines.iter().find(|line| !line.valid)
-    {
-        return Err(WorldError::VaultOutOfStock {
-            sku: line.sku.clone(),
-            requested: line.qty,
-            available: line.available,
-        });
-    }
     if preview.receive_value_cents <= 0 {
         return Err(WorldError::InvalidAmount(
             "shop trade receive total must be positive".to_string(),
@@ -762,16 +753,23 @@ fn promo_after_state(
 }
 
 impl crate::world::World {
-    /// Executes a Vault Shop trade atomically: revalidates all lines/prices/
-    /// promos/stock/balance, debits only the Vault Balance top-up, moves given
+    /// Executes a Vault Shop trade: revalidates all lines/prices/promos/stock/
+    /// balance up front, debits only the Vault Balance top-up, moves given
     /// items into the house Retail Book, delivers received items with Vault
     /// purchase metadata and records accounting/tape/MIB/progress hooks.
+    ///
+    /// Invalid stock/promo lines are reported as `shop_trade_conflict` with
+    /// `changed_lines` (external contract). The atomicity guarantee for the
+    /// HTTP API comes from the server running this method on a trial world
+    /// clone and committing only on `Ok`; this engine method mutates in place
+    /// once the debit/top-up starts, so direct callers that need rollback on a
+    /// late failure must likewise execute against a clone/trial.
     ///
     /// # Errors
     ///
     /// Returns validation, `insufficient_shop_value`, `shop_trade_conflict`,
-    /// stock/funds/ownership/lock/tradability errors; no state mutates on
-    /// failure.
+    /// stock/funds/ownership/lock/tradability errors. Failed server calls
+    /// leave persisted state unchanged via the trial clone.
     pub fn execute_shop_trade(
         &mut self,
         profile_id: &str,

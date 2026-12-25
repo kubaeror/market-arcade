@@ -10,6 +10,7 @@ use axum::Router;
 use axum::http::{Method, StatusCode, header};
 use common::{TestResponse, create_profile, select_profile, send_json, test_app};
 use engine::market::{Order, OrderEscrow, OrderKind, OrderSide, OrderStatus};
+use engine::vault::HOUSE_RETAIL_ACTOR;
 use engine::vault::state::Promo;
 use engine::world::World;
 use serde_json::{Value, json};
@@ -527,6 +528,205 @@ async fn vault_zero_promo_stock_and_expiry_clear_discounted_availability() {
         .expect("future history row");
     assert_eq!(row["active"], false);
     assert_eq!(row["promo_available_units"], Value::Null);
+
+    // A genuinely past-expired window is equally inactive across reads and
+    // preview.
+    {
+        let mut world = state.world.lock().await;
+        let now = world.world_time_ms;
+        let promo = world
+            .vault
+            .promos
+            .iter_mut()
+            .find(|row| row.id == promo_id)
+            .expect("promo record");
+        promo.start_at_ms = now - 2 * DAY;
+        promo.end_at_ms = now - DAY;
+        promo.qty_limit = 10;
+        promo.qty_sold = 0;
+        world.revision = world.revision.saturating_add(1);
+    }
+    let detail = get(&app, &format!("/api/vault/items/{STACK}")).await;
+    assert_eq!(detail.status, StatusCode::OK);
+    assert_eq!(detail.json["promo"], Value::Null);
+    assert_eq!(detail.json["promo_available_units"], Value::Null);
+    assert_eq!(detail.json["quote"]["promo"], Value::Null);
+    assert_eq!(detail.json["quote"]["promo_available_units"], Value::Null);
+    let active = get(&app, "/api/vault/promos").await;
+    assert!(active.json["items"].as_array().is_some_and(Vec::is_empty));
+    let history = get(&app, "/api/vault/promos?include_history=true").await;
+    let row = history.json["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|row| row["id"] == promo_id.as_str()))
+        .expect("past-expired history row");
+    assert_eq!(row["active"], false);
+    assert_eq!(row["promo_available_units"], Value::Null);
+    let alice = create_profile(&app, "Past Promo Buyer", "standard").await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+    let preview = post(
+        &app,
+        "/api/vault/checkout/preview",
+        &cookie,
+        json!({ "items": [{ "sku": STACK, "qty": 1 }] }),
+    )
+    .await;
+    assert_eq!(preview.status, StatusCode::OK, "{:?}", preview.json);
+    let line = &preview.json["lines"][0];
+    assert_eq!(line["promo_id"], Value::Null);
+    assert_eq!(line["promo_available_units"], Value::Null);
+    assert_eq!(line["available"], 4);
+    assert_eq!(line["valid"], true);
+}
+
+#[tokio::test]
+async fn vault_detail_etag_cache_hit_and_changed_body_returns_fresh_response() {
+    let (app, state) = test_app(816).await;
+    let promo_id;
+    {
+        let mut world = state.world.lock().await;
+        reset_vault_promos(&mut world);
+        world.vault.stock_units.insert(STACK.to_string(), 5);
+        promo_id = create_active_promo(&mut world, STACK, 10).id;
+        world.revision = world.revision.saturating_add(1);
+    }
+    let uri = format!("/api/vault/items/{STACK}");
+    let first = get(&app, &uri).await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.json);
+    assert_eq!(first.json["promo_available_units"], 5);
+    assert_eq!(first.json["stock_units"], 5);
+    assert_eq!(first.json["promo"]["remaining_qty"], 10);
+    assert_eq!(first.json["quote"]["promo_available_units"], 5);
+    let first_etag = etag_of(&first);
+    let cached = get_with_headers(&app, &uri, &[("If-None-Match", &first_etag)]).await;
+    assert_eq!(cached.status, StatusCode::NOT_MODIFIED);
+
+    // Mutating the effective promo quantity changes the detail body/ETag.
+    {
+        let mut world = state.world.lock().await;
+        let promo = world
+            .vault
+            .promos
+            .iter_mut()
+            .find(|row| row.id == promo_id)
+            .expect("promo record");
+        promo.qty_limit = 2;
+        promo.qty_sold = 0;
+        world.revision = world.revision.saturating_add(1);
+    }
+    let refreshed = get_with_headers(&app, &uri, &[("If-None-Match", &first_etag)]).await;
+    assert_eq!(refreshed.status, StatusCode::OK, "{:?}", refreshed.json);
+    assert_eq!(refreshed.json["promo_available_units"], 2);
+    assert_eq!(refreshed.json["stock_units"], 5);
+    assert_eq!(refreshed.json["promo"]["remaining_qty"], 2);
+    assert_eq!(refreshed.json["quote"]["promo_available_units"], 2);
+    let refreshed_etag = etag_of(&refreshed);
+    assert_ne!(refreshed_etag, first_etag);
+    let cached_again = get_with_headers(&app, &uri, &[("If-None-Match", &refreshed_etag)]).await;
+    assert_eq!(cached_again.status, StatusCode::NOT_MODIFIED);
+}
+
+#[tokio::test]
+async fn unique_instance_checkout_preview_reports_sku_level_effective_promo_units() {
+    let (app, state) = test_app(817).await;
+    let alice = create_profile(&app, "Unique Preview Buyer", "standard").await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+    let locked_id;
+    let available_id;
+    let promo_id;
+    let promo_qty_limit;
+    let expected_sku_units;
+    {
+        let mut world = state.world.lock().await;
+        reset_vault_promos(&mut world);
+        let now = world.world_time_ms;
+        let meta = world.catalog.sku(KNIFE).expect("knife meta").clone();
+        let mut house_ids: Vec<String> = world
+            .inventory
+            .instances
+            .values()
+            .filter(|instance| {
+                instance.owner_id == HOUSE_RETAIL_ACTOR
+                    && instance.sku == KNIFE
+                    && instance.unlock_at_ms.is_none_or(|unlock| unlock <= now)
+                    && instance.escrow_order_id.is_none()
+                    && instance.collateral_id.is_none()
+            })
+            .map(|instance| instance.id.clone())
+            .collect();
+        house_ids.sort();
+        while house_ids.len() < 3 {
+            let extra = world
+                .mint_instance(
+                    HOUSE_RETAIL_ACTOR,
+                    KNIFE,
+                    meta.min_float_micro.unwrap_or(0),
+                    meta.wear.clone(),
+                    meta.edition.clone(),
+                    meta.seed_price_cents.max(1),
+                    "vault_initial",
+                    None,
+                    None,
+                )
+                .expect("extra house knife");
+            house_ids.push(extra);
+            house_ids.sort();
+        }
+        let total = u64::try_from(house_ids.len()).expect("count");
+        assert!(total >= 3);
+        locked_id = house_ids[0].clone();
+        available_id = house_ids[1].clone();
+        let locked = world
+            .inventory
+            .instances
+            .get_mut(&locked_id)
+            .expect("house knife");
+        locked.unlock_at_ms = Some(now + DAY);
+        locked.lock_kind = Some(domain::enums::LockKind::Purchase);
+        let promo = create_active_promo(&mut world, KNIFE, total + 5);
+        promo_id = promo.id.clone();
+        promo_qty_limit = promo.qty_limit;
+        expected_sku_units = total - 1;
+        assert!(expected_sku_units > 1);
+        world
+            .profile_mut(&alice)
+            .expect("profile")
+            .balances
+            .vault_cents = 1_000_000;
+        world.revision = world.revision.saturating_add(1);
+    }
+    let locked = post(
+        &app,
+        "/api/vault/checkout/preview",
+        &cookie,
+        json!({ "items": [{ "instance_id": locked_id, "qty": 1 }] }),
+    )
+    .await;
+    assert_eq!(locked.status, StatusCode::OK, "{:?}", locked.json);
+    let line = &locked.json["lines"][0];
+    assert_eq!(line["kind"], "instance");
+    assert_eq!(line["available"], 0);
+    assert_eq!(line["valid"], false);
+    assert_eq!(line["reason"], "instance_unavailable");
+    assert_eq!(line["promo_id"], promo_id.as_str());
+    assert_eq!(line["promo_available_units"], expected_sku_units);
+    assert_eq!(line["promo_qty_limit"], promo_qty_limit);
+
+    let available = post(
+        &app,
+        "/api/vault/checkout/preview",
+        &cookie,
+        json!({ "items": [{ "instance_id": available_id, "qty": 1 }] }),
+    )
+    .await;
+    assert_eq!(available.status, StatusCode::OK, "{:?}", available.json);
+    let line = &available.json["lines"][0];
+    assert_eq!(line["kind"], "instance");
+    assert_eq!(line["available"], 1);
+    assert_eq!(line["valid"], true);
+    assert_eq!(line["reason"], Value::Null);
+    assert_eq!(line["promo_id"], promo_id.as_str());
+    assert_eq!(line["promo_available_units"], expected_sku_units);
+    assert_eq!(line["promo_qty_limit"], promo_qty_limit);
 }
 
 #[tokio::test]

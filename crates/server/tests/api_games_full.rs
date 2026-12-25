@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -755,7 +755,6 @@ async fn full_catalog_games_smoke_cases_upgrader_battles_results_progression_and
     set_full_smoke_vault_balance(&state, &profile_id, 100_000_000).await;
     let (cookie, _) = common::select_profile(&app, &profile_id, false).await;
 
-    let started = Instant::now();
     let target_search = tokio::time::timeout(
         Duration::from_secs(60),
         request_raw_http(
@@ -770,11 +769,6 @@ async fn full_catalog_games_smoke_cases_upgrader_battles_results_progression_and
     .expect("full-data target search completes within timeout");
     assert_eq!(target_search.status, StatusCode::OK);
     assert_eq!(target_search.header("etag"), None);
-    assert!(
-        started.elapsed() < Duration::from_secs(60),
-        "target search took {:?}",
-        started.elapsed()
-    );
     let target_page = target_search.json();
     assert_eq!(target_page["items"].as_array().map(Vec::len), Some(5));
     assert!(target_page["total"].as_u64().unwrap_or(0) > 1_000);

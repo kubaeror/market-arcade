@@ -626,11 +626,19 @@ impl World {
         self.vault_offer_instance(sku, slot)
     }
 
-    /// Lists currently available house retail unique offers for a SKU:
-    /// concrete owned instances plus unsold deterministic virtual offers.
+    /// Lists currently available house retail unique offers for a SKU at the
+    /// stored world time: concrete owned instances plus unsold deterministic
+    /// virtual offers.
     #[must_use]
     pub fn vault_available_offer_instances(&self, sku: &str) -> Vec<ItemInstance> {
-        let now = self.world_time_ms;
+        self.vault_available_offer_instances_at(sku, self.world_time_ms)
+    }
+
+    /// Lists currently available house retail unique offers for a SKU
+    /// evaluated at an explicit time: concrete owned instances unlocked and
+    /// unescrowed at `now_ms`, plus unsold deterministic virtual offers.
+    #[must_use]
+    pub fn vault_available_offer_instances_at(&self, sku: &str, now_ms: i64) -> Vec<ItemInstance> {
         let mut out: Vec<ItemInstance> = self
             .inventory
             .instances
@@ -638,7 +646,7 @@ impl World {
             .filter(|instance| {
                 instance.owner_id == HOUSE_RETAIL_ACTOR
                     && instance.sku == sku
-                    && !instance.is_locked_for(now, TradePlatform::NonMarket)
+                    && !instance.is_locked_for(now_ms, TradePlatform::NonMarket)
                     && !instance.is_escrowed()
             })
             .cloned()

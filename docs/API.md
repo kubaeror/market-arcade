@@ -3435,14 +3435,22 @@ related legacy venue state; legacy owned items remain owned in inventory.
   `qty_sold`, `remaining_qty`, `start_at_ms`, `end_at_ms`, `active`,
   `promo_available_units`, plus `campaign_id` (`camp_00000001`, 8-digit serial)
   / `campaign_kind` when owned by a hero campaign. Expired or exhausted promos
-  are inactive. Effective promo availability is centralized in the engine:
-  for an active eligible promo, `promo_available_units = min(purchasable retail
-  stock, remaining_qty)` (stackable stock from `vault_stock_units`; unique
-  SKUs count unlocked, unescrowed available offer instances and never
-  locked/escrowed non-purchasable slots). `None` means no active eligible
-  promo applies; `Some(0)` means sold out at the promo price. Raw
-  `remaining_qty`/`qty_limit`/`qty_sold` stay available for progress and cap
-  display but are never the authoritative purchasable quantity.
+  are inactive. Effective promo availability is centralized in the engine and
+  evaluated at the read's evaluation time (stored world time for instant
+  surfaces, effective projected idle time for `/api/vault/promos`,
+  `/api/vault/campaigns` and `/api/vault/deals`): for an active eligible promo,
+  `promo_available_units = min(purchasable retail stock, remaining_qty)` where
+  stackable SKUs use enforceable house stock (unlocked, non-collateral concrete
+  house stacks at the evaluated time plus virtual baseline remaining when
+  virtual supply is enabled, capped by tracked stock) and unique SKUs count
+  unlocked, unescrowed available offer instances at the evaluated time and
+  never locked/escrowed/collateral non-purchasable slots. Lock expiry is
+  therefore checked at the evaluated/projected time, not only persisted
+  `world_time_ms`. `None` means no active eligible promo applies; `Some(0)`
+  means sold out at the promo price. Raw `remaining_qty`/`qty_limit`/`qty_sold`
+  (and campaign `stock_left`/`stock_total`, deals `promo_remaining`) are raw
+  promo allocation counters kept for lifecycle, progress bars and cap display
+  only; they are never the authoritative purchasable quantity.
   Fresh and hydrated legacy worlds auto-seed 4–6 active hero campaigns and 1
   upcoming campaign from `events.json` `promo_campaigns` templates (weighted,
   deterministic by seed/serial, duration 6–36 game hours, countdowns, real
@@ -3595,12 +3603,14 @@ from an active promo (so a purchase carries the R14 capped-buyback marker);
 `buyback_available: false` and `buyback_cents: null`).
 `promo_available_units` is the effective purchasable promo quantity at the
 item's active promo price: `null` when there is no active eligible promo;
-otherwise `min(purchasable retail stock, promo.remaining_qty)` where unique
-SKUs use unlocked/unescrowed available offer instances (never non-purchasable
-locked/escrowed slots). `0` means sold out at the promo price. The nested
-`promo` view carries the same `promo_available_units` alongside raw counters.
-Detail flattens the summary fields and `quote` (`VaultSkuQuote`) repeats
-`promo_available_units`.
+otherwise `min(purchasable retail stock, promo.remaining_qty)` where stackable
+SKUs use enforceable house stock (unlocked, non-collateral concrete house
+stacks at the evaluated time plus virtual remaining when enabled, capped by
+tracked stock) and unique SKUs use unlocked/unescrowed available offer
+instances at the evaluated time (never locked/escrowed/collateral slots). `0`
+means sold out at the promo price. The nested `promo` view carries the same
+`promo_available_units` alongside raw counters. Detail flattens the summary
+fields and `quote` (`VaultSkuQuote`) repeats `promo_available_units`.
 
 **Errors:** `400 invalid_sort`, `400 invalid_request`. Responses carry a strong
 `ETag` keyed by normalized filters/search/sort/page/per_page, world
@@ -3657,11 +3667,17 @@ change detection. Response fields (top level plus `revision`, `world_time_ms`):
 `instance_unavailable`, `total_changed`), `total_cents`,
 `expected_total_cents`, `total_changed`, `all_available`, `balance_cents`,
 `sufficient`, `shortfall_cents`, `item_count`, `requires_confirmation`.
-`available` for promo lines is bounded by `min(stock, promo.remaining_qty)`.
-`promo_available_units` explicitly reports that effective promo quantity for
-promo lines (`null` when no active promo applies; `0` means sold out at the
-promo price; for unique instance lines `0`/`1` capped by `remaining_qty`),
-and `promo_qty_limit` carries the raw `qty_limit` for `X of Y` display.
+`available` is the per-line purchasable quantity at stored world time: for
+stack lines it is `min(purchasable retail stock, promo.remaining_qty)` (never
+stock from locked/escrowed/collateral concrete house stacks), and for unique
+instance lines it is `0`/`1` for that exact house offer. `promo_available_units`
+reports the SKU-level effective promo quantity (`null` when no active promo
+applies; `0` means sold out at the promo price; otherwise `min(purchasable
+retail stock, promo.remaining_qty)` for both stack and unique instance lines,
+so an unavailable unique line keeps `available: 0` while reporting remaining
+effective promo units for other offers), and `promo_qty_limit` carries the raw
+`qty_limit` for `X of Y` display. Raw `promo.remaining_qty` counters remain
+progress/lifecycle data, not the authoritative purchasable quantity.
 
 **Errors:** `401 unauthorized`, session/validation errors, `404 sku_not_found`
 /variant shape errors (`invalid_qty`).
@@ -3818,8 +3834,10 @@ Each campaign (`PromoCampaignView`) carries `id`, `template_id`, `kind`,
 `stock_left`, `promo_available_units`, `featured_skus`, `items` and
 `boom_kinds`. `stock_total`/`stock_left` are raw campaign promo allocation sums
 used for lifecycle state; `promo_available_units` is the effective sum of
-`min(purchasable stock, remaining)` across campaign promos active at the
-evaluated time and is the authoritative purchasable quantity for UI. Each item
+`min(enforceable house stock, remaining)` across campaign promos active at the
+evaluated time (locks evaluated at that projected time; raw promo `remaining`
+counters remain progress display only) and is the authoritative purchasable
+quantity for UI. Each item
 has `sku`, `base_id`, `name`, `base_name`, `image`, `category`, `rarity`,
 `collection`, `stackable`, `reference_price_cents`, `fvm_cents`,
 `price_cents` (normal Vault sale), `sale_price_cents` (real promo sale),
@@ -5485,8 +5503,11 @@ tradable VAULT730 Shop (Vault retail) SKUs, with active Vault promos and
 Vault-Balance-only top-up. Give-side items are valued at **TradeDesk receive
 valuation (83% FVM)** plus the permanent A-1 `promo_purchase` cost-basis guard;
 receive-side items use Vault retail sale pricing with active promo discounts,
-effective availability `min(purchasable stock, promo.remaining_qty)` and
-existing Vault stock/promo/unique-slot helpers. Neither keys nor the five
+effective availability `min(purchasable retail stock, promo.remaining_qty)`
+at stored world time (stackable stock is enforceable unlocked/non-collateral
+house stock plus virtual remaining; unique offers exclude
+locked/escrowed/collateral slots) and existing Vault stock/promo/unique-slot
+helpers. Neither keys nor the five
 hidden collectible kinds are tradable: they are excluded from the shop catalog
 and rejected on both give and receive sides with `409 item_not_tradable`
 (`sku` extra); keys remain purchasable only through normal Vault checkout.
@@ -5535,7 +5556,12 @@ or ETag/cache write).
   need exactly one of `instance_id` (unique house offer; qty 1/default) or
   `sku` (stackable; qty default 1, positive). Give items must be owned,
   unlocked, non-collateral, non-escrowed and tradable; receive items must be
-  currently available house retail offers/stock and tradable. Preview returns
+  currently available house retail offers/stock and tradable. Stack preview
+  availability reflects enforceable house stock: concrete house stacks that
+  are locked, collateral-pledged or otherwise unavailable at preview time
+  reduce the reported `available` count (invalid lines report `out_of_stock`
+  and execute returns `shop_trade_conflict` without mutation instead of
+  surfacing a late lock/stock error). Preview returns
   **200 OK** flattened with `revision`, `world_time_ms`: `valid`,
   `can_execute`, `all_available`, `sufficient_balance`, `give_lines[]`,
   `receive_lines[]`, `changed_lines[]`, `issues[]`, `give_value_cents`,
@@ -5557,7 +5583,10 @@ or ETag/cache write).
     `promo_id?`, `promo_discount_bps?`, `promo_end_at_ms?`,
     `promo_remaining_qty?`, `promo_qty_limit?`, `promo_available_units?`
     (effective units at the promo price, `min(purchasable stock, remaining)`
-    for stacks; `0`/`1` line availability for unique instances).
+    for stacks; `0`/`1` line availability for unique instances). Stale
+    unavailable virtual unique offer lines are priced with the deterministic
+    virtual offer's instance quote (attribute premium included) in both the
+    line and `changed_lines.current_unit_price_cents`, matching Vault detail.
   - `changed_lines[]` reuses `CheckoutChange`: receive line index entries for
     `price_changed` (wrong `expected_unit_price_cents`), `out_of_stock`,
     `promo_changed`, `instance_unavailable`; synthetic entries with `index =

@@ -27,6 +27,7 @@ use server::state::AppState;
 use tower::ServiceExt;
 
 const STICKER: &str = "sticker-34_stack";
+const KEY: &str = "key-1385_stack";
 
 struct RawResponse {
     status: StatusCode,
@@ -685,7 +686,7 @@ async fn result_batch_atomic_failure_error_extras_and_missing_price() {
     let sell_uri = "/api/games/result-actions/sell-to-vault";
     let preview_uri = "/api/games/result-actions/sell-to-vault/preview";
 
-    let (good, locked, promo, collateral, older, game_one, game_two) = {
+    let (good, locked, promo, collateral, older, game_one, game_two, non_tradable_game) = {
         let mut world = state.world.lock().await;
         let mut skus = vec![STICKER.to_string()];
         reset_buyback_locked(&mut world, &skus);
@@ -727,13 +728,28 @@ async fn result_batch_atomic_failure_error_extras_and_missing_price() {
         );
         let game_one = mint_stack(&mut world, &profile_id, STICKER, 1, 300, "game_case", None);
         let game_two = mint_stack(&mut world, &profile_id, STICKER, 1, 300, "game_case", None);
-        (good, locked, promo, collateral, older, game_one, game_two)
+        let non_tradable_game = mint_stack(&mut world, &profile_id, KEY, 1, 100, "game_case", None);
+        (
+            good,
+            locked,
+            promo,
+            collateral,
+            older,
+            game_one,
+            game_two,
+            non_tradable_game,
+        )
     };
 
     for (failing_id, expected_code, key) in [
         (locked.as_str(), "item_locked", "exec-locked"),
         (promo.as_str(), "invalid_game_request", "exec-promo"),
         (collateral.as_str(), "collateral_locked", "exec-collateral"),
+        (
+            non_tradable_game.as_str(),
+            "item_not_tradable",
+            "exec-nontradable",
+        ),
     ] {
         let body = json!({
             "items": [
