@@ -347,7 +347,7 @@ describe('MarketDetailPage CS.MONEY layout', () => {
       await screen.findByRole('heading', { name: 'This item is not tradable on the Market' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(/Keys and collectible medals\/trophies are not listed on the Market/),
+      screen.getByText(/Keys, collectibles and souvenir-only stickers are not listed on the Market/),
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add to basket' })).not.toBeInTheDocument()
     expect(screen.queryByTestId('order-ticket')).not.toBeInTheDocument()

@@ -81,7 +81,7 @@ export function ShopResults({
         <EmptyState
           icon={<Store className="size-5" />}
           title="No VAULT730 Shop items match these filters"
-          description="Try clearing a filter, widening the price range or switching off promo-only. Keys and collectible medals/trophies are never tradable."
+          description="Try clearing a filter, widening the price range or switching off promo-only. Keys, collectibles and souvenir-only stickers are never tradable."
           action={
             <Button
               variant="secondary"

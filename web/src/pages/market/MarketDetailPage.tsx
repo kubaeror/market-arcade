@@ -136,7 +136,7 @@ export function MarketDetailPage() {
             title={notTradable ? 'This item is not tradable on the Market' : 'SKU not found'}
             description={
               notTradable
-                ? 'Keys and collectible medals/trophies are not listed on the Market. Keys remain purchasable in VAULT730 at normal price.'
+                ? 'Keys, collectibles and souvenir-only stickers are not listed on the Market. Keys remain purchasable in VAULT730 at normal price.'
                 : "That market SKU does not exist in this world's catalog. It may have been mistyped or belong to a newer catalog version."
             }
             action={

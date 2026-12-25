@@ -138,9 +138,9 @@ pub struct InventoryEntryDto {
     /// True when the entry was bought from VAULT730 at a promo price and
     /// still carries the capped-buyback promo-purchase marker.
     pub promo_purchase: bool,
-    /// Whether the SKU is tradable at player venues (false for keys and the
-    /// five hidden collectible medal/trophy kinds; legacy owned items are
-    /// still returned in inventory).
+    /// Whether the SKU is tradable at player venues (false for keys,
+    /// collectibles and souvenir-only stickers; legacy owned items are still
+    /// returned in inventory).
     pub tradable: bool,
 }
 

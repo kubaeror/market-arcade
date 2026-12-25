@@ -382,7 +382,7 @@ describe('InstanceOverviewTab sticker scraping', () => {
 
   it('shows a non-tradable note in overview while keeping sticker craft controls independent', () => {
     renderTab({ entry: makeInstance({ tradable: false }) })
-    expect(screen.getByRole('note')).toHaveTextContent(/Keys and collectible medals\/trophies are not tradable/)
+    expect(screen.getByRole('note')).toHaveTextContent(/Keys, collectibles and souvenir-only stickers are not tradable/)
     expect(screen.getAllByText('Not tradable').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' })).toBeEnabled()
   })

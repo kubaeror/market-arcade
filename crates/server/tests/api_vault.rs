@@ -41,7 +41,7 @@ async fn public_vault_reads_and_mutation_auth_envelopes() {
     let (app, state) = test_app(11).await;
     let items = get(&app, "/api/vault/items?per_page=5").await;
     assert_eq!(items.status, StatusCode::OK);
-    assert_eq!(items.json["total"], 4108);
+    assert_eq!(items.json["total"], 4100);
     assert_eq!(items.json["per_page"], 5);
     assert_eq!(items.json["items"].as_array().map(Vec::len), Some(5));
     let first = &items.json["items"][0];
@@ -179,7 +179,7 @@ async fn public_vault_reads_and_mutation_auth_envelopes() {
     let intake = get(&app, "/api/vault/intake").await;
     assert_eq!(intake.status, StatusCode::OK);
     assert_eq!(intake.json["categories"].as_array().map(Vec::len), Some(16));
-    assert_eq!(intake.json["total"], 4089);
+    assert_eq!(intake.json["total"], 4081);
     assert!(intake.json["user_quota"].is_null());
     let promos = get(&app, "/api/vault/promos").await;
     assert_eq!(promos.status, StatusCode::OK);

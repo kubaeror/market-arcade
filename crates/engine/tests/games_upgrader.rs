@@ -38,7 +38,7 @@ const STAKE_STACK: &str = "sticker-34_stack";
 const TARGET_STACK_A: &str = "keychain-5_stack";
 const TARGET_STACK_B: &str = "agent-4619_stack";
 const TARGET_STACK_C: &str = "music_kit-29_stack";
-const TARGET_STACK_D: &str = "collectible-6130_stack";
+const TARGET_STACK_D: &str = "sticker-103_stack";
 const TARGET_STACK_E: &str = "patch-4562_stack";
 const UNIQUE_SKU: &str = "skin-24736fc09703_fn_normal";
 
@@ -1047,6 +1047,11 @@ fn target_allowlist_usable_price_non_vanilla_and_strictly_higher() {
         let preview = world
             .preview_upgrade(&profile, &single_request(1, &sku))
             .expect("preview");
+        if category == "collectibles" {
+            assert!(!preview.valid, "collectibles are non-tradable targets");
+            assert_eq!(error_codes(&preview), vec!["item_not_tradable"]);
+            continue;
+        }
         assert!(preview.valid, "category {category}: {:?}", preview.errors);
         assert_eq!(
             preview.preview.expect("data").steps[0].target_category,
@@ -2942,7 +2947,7 @@ fn non_tradable_items_are_rejected_as_stakes_targets_and_search_rows() {
     set_price(&mut world, target, 100_000);
     world
         .mint_stack(&profile, hidden, 1, 1_000, "market", None, None)
-        .expect("mint hidden collectible");
+        .expect("mint collectible");
     world
         .mint_stack(&profile, key, 1, 1_000, "market", None, None)
         .expect("mint key");

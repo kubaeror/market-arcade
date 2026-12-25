@@ -63,19 +63,24 @@ and `is_sku_promo_eligible`) marks the following catalog items **non-tradable**:
   shipped catalog. Keys stay purchasable from VAULT730 at **normal price only**
   (no promos, no buyback, no trading) and remain allowed as Armory rewards and
   container-opening consumables.
-- five collectible medal/trophy kinds: `service_medal` (75),
-  `premier_season_coin` (145), `tournament_finalist_trophy` (100),
-  `old_pick_em_trophy` (33), `fantasy_trophy` (9) — 362 base items. Hidden from
-  Vault retail and excluded from every acquisition/minting source
+- all collectibles (`item_type == "collectible"` or `category == "collectibles"`):
+  604 base items regardless of `kind` (coins, passes, stars,
+  souvenir tokens, medals, trophies and null-kind badges). Hidden from Vault
+  retail and excluded from every acquisition/minting source
   (Armory/quests/containers/events/bot seeds) and all trading venues.
+- all souvenir-only stickers (`souvenir_only == true`): 924 base items.
+  Hidden from Vault retail, promos, intake, buyback, game pools and all trading
+  venues.
 
-Pins, other coins/collectibles, passes, stars, skins, stickers, cases, capsules,
-charms, agents, music kits, patches and graffiti remain tradable. Server read
-models apply these shared helpers (never duplicated kind lists) so lists,
-facets, totals, search, suggestions, cached rows and ETags stay consistent;
-legacy owned non-tradables remain in inventory with `tradable: false` until a
-reset, and hydration cleanly cancels/refunds legacy trading state referencing
-them (see `docs/API.md`).
+1567 base items are non-tradable in total (39 keys +
+604 collectibles + 924 souvenir-only stickers).
+Pins (79 base items, separate `pin` type and `pins` category), skins,
+regular stickers, cases, capsules, charms, agents, music kits, patches and
+graffiti remain tradable. Server read models apply these shared helpers (never
+duplicated kind lists) so lists, facets, totals, search, suggestions, cached
+rows and ETags stay consistent; legacy owned non-tradables remain in inventory
+with `tradable: false` until a reset, and hydration cleanly cancels/refunds
+legacy trading state referencing them (see `docs/API.md`).
 
 ## JSON schema (`schema_version = 1`)
 

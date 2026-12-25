@@ -58,7 +58,7 @@ export function BorrowCollateralPanel({
               title={NON_TRADABLE_REASON}
             >
               {hiddenNonTradable} non-tradable item{hiddenNonTradable === 1 ? '' : 's'} excluded from
-              collateral — keys and collectible medals/trophies cannot be pledged.
+              collateral — keys, collectibles and souvenir-only stickers cannot be pledged.
             </p>
           )}
           {inventoryLoading ? (

@@ -264,8 +264,8 @@ export function ShopFilterSidebar({
 
       {facets && (facets.categories?.length ?? 0) > 0 && (
         <p className="text-micro leading-relaxed text-text3">
-          {facets.categories.reduce((sum, row) => sum + row.count, 0)} tradable shop SKUs · keys
-          and collectibles are never tradable.
+          {facets.categories.reduce((sum, row) => sum + row.count, 0)} tradable shop SKUs · keys,
+          collectibles and souvenir-only stickers are never tradable.
         </p>
       )}
     </div>

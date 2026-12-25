@@ -16,7 +16,7 @@ impl crate::world::World {
     ///
     /// Returns [`WorldError::InvalidSku`] for unknown SKUs,
     /// [`WorldError::ItemNotTradable`] for non-tradable SKUs we do not promote
-    /// (keys and the five collectible kinds), or [`WorldError::InvalidAmount`]
+    /// (keys, collectibles and souvenir-only stickers), or [`WorldError::InvalidAmount`]
     /// for invalid discount/qty/time ranges.
     #[allow(clippy::too_many_arguments)]
     pub fn create_vault_promo(

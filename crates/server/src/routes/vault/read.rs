@@ -436,7 +436,7 @@ pub async fn list_items(
 /// # Errors
 ///
 /// Returns `404 sku_not_found` for unknown SKUs or hidden non-retail-sellable
-/// collectible kinds (keys remain visible at normal price).
+/// collectibles and souvenir-only stickers (keys remain visible at normal price).
 #[allow(clippy::too_many_lines)]
 pub async fn item_detail(
     State(state): State<AppState>,

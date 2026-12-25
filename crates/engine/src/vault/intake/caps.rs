@@ -163,6 +163,13 @@ pub(super) fn compute_category_statuses<'a>(
     let mut state_iter = vault.skus.iter().peekable();
     for (sku, meta) in &catalog.skus {
         let sku_str = sku.as_str();
+        if !catalog.sku_meta_is_retail_sellable(meta) {
+            acc.entry(meta.category.as_str()).or_insert_with(|| Acc {
+                all_full: true,
+                ..Acc::default()
+            });
+            continue;
+        }
         while stock_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
             stock_iter.next();
         }
@@ -317,6 +324,16 @@ fn compute_category_statuses_virtual<'a>(
     let mut state_iter = vault.skus.iter().peekable();
     for (sku, meta) in &catalog.skus {
         let sku_str = sku.as_str();
+        if !catalog.sku_meta_is_retail_sellable(meta) {
+            // Hidden stock is excluded from units/FVM/flags/rows, but the
+            // category denominator remains the full catalog SKU count.
+            let entry = acc.entry(meta.category.as_str()).or_insert_with(|| Acc {
+                all_full: true,
+                ..Acc::default()
+            });
+            entry.skus = entry.skus.saturating_add(1);
+            continue;
+        }
         while stock_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
             stock_iter.next();
         }
@@ -410,6 +427,9 @@ fn compute_category_statuses_virtual<'a>(
         let Some((catalog_sku, meta)) = catalog.skus.get_key_value(sku) else {
             continue;
         };
+        if !catalog.sku_meta_is_retail_sellable(meta) {
+            continue;
+        }
         let stock = vault.stock_units.get(sku).copied().unwrap_or_else(|| {
             virtual_base_stock_with_tier(
                 seed,
@@ -490,6 +510,9 @@ impl crate::world::World {
     /// Current retail stock units for a SKU.
     #[must_use]
     pub fn vault_stock_units(&self, sku: &str) -> u64 {
+        if !self.is_sku_retail_sellable(sku) {
+            return 0;
+        }
         if let Some(stock) = self.vault.stock_units.get(sku) {
             return *stock;
         }
@@ -661,6 +684,9 @@ impl crate::world::World {
             let mut seed_iter = self.market.seeds.iter().peekable();
             for (sku, meta) in &self.catalog.skus {
                 let sku_str = sku.as_str();
+                if !self.catalog.sku_meta_is_retail_sellable(meta) {
+                    continue;
+                }
                 while stock_iter.peek().is_some_and(|(k, _)| k.as_str() < sku_str) {
                     stock_iter.next();
                 }
@@ -706,6 +732,9 @@ impl crate::world::World {
         let mut market_iter = self.market.skus.iter().peekable();
         let mut seed_iter = self.market.seeds.iter().peekable();
         for (sku, qty) in &self.vault.stock_units {
+            if !self.is_sku_retail_sellable(sku) {
+                continue;
+            }
             while market_iter
                 .peek()
                 .is_some_and(|(k, _)| k.as_str() < sku.as_str())
@@ -792,6 +821,9 @@ impl crate::world::World {
         let mut any_sku = false;
         for (sku, meta) in &self.catalog.skus {
             if meta.category != category {
+                continue;
+            }
+            if !self.catalog.sku_meta_is_retail_sellable(meta) {
                 continue;
             }
             any_sku = true;
@@ -935,6 +967,19 @@ impl crate::world::World {
             virtual_seed,
         );
         out
+    }
+
+    /// Recomputes persisted aggregate `vault.category_states` from current
+    /// category cap accounting without emitting MIB signals or altering SKU
+    /// states. Used after hydration/cleanup and migrations so hidden stock and
+    /// stale category states are reflected immediately.
+    pub(crate) fn recompute_vault_category_states(&mut self) {
+        let statuses = self
+            .vault_all_category_statuses()
+            .into_iter()
+            .map(|(category, status)| (category, status.state))
+            .collect();
+        self.vault.category_states = statuses;
     }
 
     /// Returns a sorted list of category cap statuses.

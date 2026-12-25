@@ -149,7 +149,7 @@ async fn shop_catalog_public_query_promo_exclusions_and_cache() {
         assert!(item["promo"].is_null() || item["promo"].is_object());
         assert!(item.get("cost_basis_cents").is_none());
     }
-    // Non-tradable keys and hidden collectible kinds never appear.
+    // Non-tradable keys, collectibles and souvenir-only stickers never appear.
     let keys = get(
         &app,
         "/api/exchange/shop/items?search=key-1385_stack&per_page=10",

@@ -335,7 +335,7 @@ fn catalog_runtime_validation_rejects_broken_collection_membership() {
 
 #[test]
 fn catalog_non_tradable_classification_covers_exact_full_catalog_counts() {
-    use domain::catalog::{NON_TRADABLE_COLLECTIBLE_KINDS, is_base_item_tradable};
+    use domain::catalog::{is_base_item_tradable, is_collectible_classification};
 
     let catalog = load_catalog();
     let non_tradable: Vec<_> = catalog
@@ -343,31 +343,62 @@ fn catalog_non_tradable_classification_covers_exact_full_catalog_counts() {
         .iter()
         .filter(|base| !is_base_item_tradable(base))
         .collect();
-    let keys = non_tradable
+    let keys: Vec<_> = non_tradable
         .iter()
         .filter(|base| base.item_type == "key" || base.category == "keys")
-        .count();
-    assert_eq!(keys, 39, "all 39 key base items are non-tradable");
-    let collectible_counts: std::collections::BTreeMap<&str, usize> = catalog
+        .collect();
+    assert_eq!(keys.len(), 39, "all 39 key base items are non-tradable");
+    let collectibles: Vec<_> = non_tradable
+        .iter()
+        .filter(|base| is_collectible_classification(&base.item_type, &base.category))
+        .collect();
+    assert_eq!(
+        collectibles.len(),
+        604,
+        "all 604 collectible base items are non-tradable"
+    );
+    assert_eq!(
+        collectibles
+            .iter()
+            .filter(|base| base.kind.is_none())
+            .count(),
+        2,
+        "null-kind badges are non-tradable collectibles"
+    );
+    assert!(
+        collectibles.iter().all(|base| !is_base_item_tradable(base)),
+        "every collectible kind is non-tradable"
+    );
+    let souvenir_only: Vec<_> = non_tradable
+        .iter()
+        .filter(|base| base.souvenir_only)
+        .collect();
+    assert_eq!(
+        souvenir_only.len(),
+        924,
+        "all 924 souvenir-only stickers are non-tradable"
+    );
+    assert!(
+        souvenir_only
+            .iter()
+            .all(|base| base.item_type == "sticker" && base.category == "stickers")
+    );
+    assert_eq!(
+        non_tradable.len(),
+        604 + 39 + 924,
+        "1,567 total non-tradable base items"
+    );
+    let without_souvenir_only: Vec<_> = catalog
         .base_items
         .iter()
-        .filter(|base| !is_base_item_tradable(base) && base.item_type != "key")
-        .fold(std::collections::BTreeMap::new(), |mut map, base| {
-            *map.entry(base.kind.as_deref().unwrap_or("")).or_insert(0) += 1;
-            map
-        });
-    let expected = [
-        ("service_medal", 75usize),
-        ("premier_season_coin", 145),
-        ("tournament_finalist_trophy", 100),
-        ("old_pick_em_trophy", 33),
-        ("fantasy_trophy", 9),
-    ];
-    for (kind, count) in expected {
-        assert!(NON_TRADABLE_COLLECTIBLE_KINDS.contains(&kind));
-        assert_eq!(collectible_counts.get(kind).copied().unwrap_or(0), count);
-    }
-    assert_eq!(non_tradable.len(), 39 + 362);
+        .filter(|base| {
+            !base.souvenir_only
+                && (is_collectible_classification(&base.item_type, &base.category)
+                    || base.item_type == "key"
+                    || base.category == "keys")
+        })
+        .collect();
+    assert_eq!(without_souvenir_only.len(), 604 + 39);
     let non_tradable_ids: std::collections::BTreeSet<&str> =
         non_tradable.iter().map(|base| base.id.as_str()).collect();
     let non_tradable_skus = catalog
@@ -375,13 +406,15 @@ fn catalog_non_tradable_classification_covers_exact_full_catalog_counts() {
         .iter()
         .filter(|sku| non_tradable_ids.contains(sku.base_id.as_str()))
         .count();
-    assert_eq!(non_tradable_skus, 39 + 362);
+    assert_eq!(non_tradable_skus, 604 + 39 + 924);
+    let pins: Vec<_> = catalog
+        .base_items
+        .iter()
+        .filter(|base| base.item_type == "pin" || base.category == "pins")
+        .collect();
+    assert_eq!(pins.len(), 79);
     assert!(
-        catalog
-            .base_items
-            .iter()
-            .filter(|base| base.kind.as_deref() == Some("pin"))
-            .all(is_base_item_tradable),
+        pins.iter().all(|base| is_base_item_tradable(base)),
         "pins stay tradable"
     );
     assert!(
@@ -389,6 +422,20 @@ fn catalog_non_tradable_classification_covers_exact_full_catalog_counts() {
             .base_items
             .iter()
             .filter(|base| base.item_type == "key")
+            .all(|base| !is_base_item_tradable(base))
+    );
+    assert!(
+        catalog
+            .base_items
+            .iter()
+            .filter(|base| base.item_type == "collectible" || base.category == "collectibles")
+            .all(|base| !is_base_item_tradable(base))
+    );
+    assert!(
+        catalog
+            .base_items
+            .iter()
+            .filter(|base| base.souvenir_only)
             .all(|base| !is_base_item_tradable(base))
     );
 }

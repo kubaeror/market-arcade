@@ -235,7 +235,7 @@ export function CollateralManager({
                   title={NON_TRADABLE_REASON}
                 >
                   {hiddenNonTradable} non-tradable item{hiddenNonTradable === 1 ? '' : 's'} excluded
-                  from new collateral.
+                  from new collateral — keys, collectibles and souvenir-only stickers cannot be pledged.
                 </p>
               )}
               {eligible.length === 0 ? (

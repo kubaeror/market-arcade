@@ -374,7 +374,7 @@ describe('VaultDetailPage CS.MONEY layout', () => {
     expect(screen.getByRole('button', { name: 'Trade unavailable' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Sell yours' })).toBeDisabled()
     expect(
-      screen.getAllByText(/Keys and collectible medals\/trophies are not tradable/).length,
+      screen.getAllByText(/Keys, collectibles and souvenir-only stickers are not tradable/).length,
     ).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/Buyback, promos, intake and trading are disabled/)).toBeInTheDocument()
     expect(screen.queryByText('Buyback margin')).not.toBeInTheDocument()

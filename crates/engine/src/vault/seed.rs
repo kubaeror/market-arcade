@@ -89,8 +89,8 @@ pub fn seed_initial_vault(
         let Some(meta) = world.catalog.sku(sku).cloned() else {
             continue;
         };
-        // Keys stay sellable at normal price; the five hidden collectible
-        // kinds are never stocked or listed in Vault retail.
+        // Keys stay sellable at normal price; collectibles and souvenir-only
+        // stickers are never stocked or listed in Vault retail.
         if !world.is_sku_retail_sellable(sku) {
             continue;
         }

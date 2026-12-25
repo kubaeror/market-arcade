@@ -34,7 +34,7 @@ export interface SellCandidate {
   lockKind?: string | null
   status: string
   unitValueCents: number
-  /** Explicit false for keys and hidden collectible kinds; missing = tradable. */
+  /** Explicit false for keys, collectibles and souvenir-only stickers; missing = tradable. */
   tradable?: boolean
 }
 

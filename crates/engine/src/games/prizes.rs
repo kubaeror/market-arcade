@@ -180,6 +180,11 @@ pub fn mint_exact_sku_prize_prepared(
     if world.catalog.base(&meta.base_id).is_none() {
         return Err(WorldError::InvalidSku(sku.to_string()));
     }
+    if world.catalog.sku_is_souvenir_only(sku) {
+        return Err(WorldError::InvalidGameRequest(format!(
+            "sku `{sku}` is a souvenir-only sticker and cannot be minted as a game prize"
+        )));
+    }
     if meta.stackable {
         if attrs.is_some() {
             return Err(WorldError::InvalidGameRequest(

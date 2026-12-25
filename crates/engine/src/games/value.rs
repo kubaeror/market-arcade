@@ -452,6 +452,9 @@ pub fn is_games_eligible_sku(world: &World, sku: &str) -> bool {
     let Some(meta) = world.catalog.sku(sku) else {
         return false;
     };
+    if world.catalog.sku_is_souvenir_only(sku) {
+        return false;
+    }
     if !ELIGIBLE_GAME_CATEGORIES.contains(&meta.category.as_str()) {
         return false;
     }

@@ -847,8 +847,15 @@ impl World {
                 };
                 let vanilla_unique = !sku.stackable
                     && (sku.min_float_micro.is_none() || sku.max_float_micro.is_none());
+                let souvenir_only = catalog
+                    .base_items
+                    .iter()
+                    .find(|base| base.id == sku.base_id)
+                    .is_some_and(|base| base.souvenir_only)
+                    || sku.tags.iter().any(|tag| tag == "souvenir_only");
                 if !domain::games::ELIGIBLE_GAME_CATEGORIES.contains(&sku.category.as_str())
                     || vanilla_unique
+                    || souvenir_only
                 {
                     return Err(WorldError::Snapshot(format!(
                         "profile `{profile_id}` favorite game target SKU `{sku_id}` is not an eligible game target"

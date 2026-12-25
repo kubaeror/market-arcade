@@ -5,7 +5,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use crate::model::{BPS_DENOMINATOR, Catalog, Container, NON_TRADABLE_COLLECTIBLE_KINDS};
+use crate::model::{
+    BPS_DENOMINATOR, Catalog, Container, is_collectible_classification, is_key_classification,
+};
 use crate::selection::CATEGORIES;
 use crate::validate::{MAX_BASE_ITEMS, MIN_BASE_ITEMS, MIN_CATEGORY_COUNTS, ValidationSummary};
 
@@ -137,26 +139,26 @@ fn push_tradability_policy(out: &mut String, catalog: &Catalog) {
     let key_base_items = catalog
         .base_items
         .iter()
-        .filter(|base| base.item_type == "key" || base.category == "keys")
+        .filter(|base| is_key_classification(&base.item_type, &base.category))
         .count();
-    let kind_count = |kind: &str| {
-        catalog
-            .base_items
-            .iter()
-            .filter(|base| base.kind.as_deref() == Some(kind))
-            .count()
-    };
-    let kind_counts: Vec<(&str, usize)> = NON_TRADABLE_COLLECTIBLE_KINDS
+    let collectible_base_items = catalog
+        .base_items
         .iter()
-        .map(|kind| (*kind, kind_count(kind)))
-        .collect();
-    let collectible_base_items: usize = kind_counts.iter().map(|(_, count)| *count).sum();
-    let get_count = |kind: &str| {
-        kind_counts
-            .iter()
-            .find_map(|(name, count)| (*name == kind).then_some(*count))
-            .unwrap_or(0)
-    };
+        .filter(|base| is_collectible_classification(&base.item_type, &base.category))
+        .count();
+    let souvenir_only_base_items = catalog
+        .base_items
+        .iter()
+        .filter(|base| base.souvenir_only)
+        .count();
+    let non_tradable_base_items = key_base_items
+        .saturating_add(collectible_base_items)
+        .saturating_add(souvenir_only_base_items);
+    let pin_base_items = catalog
+        .base_items
+        .iter()
+        .filter(|base| base.item_type == "pin" || base.category == "pins")
+        .count();
     let _ = write!(
         out,
         r#"### Non-tradable classification (marketplace policy)
@@ -169,28 +171,31 @@ and `is_sku_promo_eligible`) marks the following catalog items **non-tradable**:
   shipped catalog. Keys stay purchasable from VAULT730 at **normal price only**
   (no promos, no buyback, no trading) and remain allowed as Armory rewards and
   container-opening consumables.
-- five collectible medal/trophy kinds: `service_medal` ({service_medal}),
-  `premier_season_coin` ({premier_season_coin}), `tournament_finalist_trophy` ({tournament_finalist_trophy}),
-  `old_pick_em_trophy` ({old_pick_em_trophy}), `fantasy_trophy` ({fantasy_trophy}) — {collectible_base_items} base items. Hidden from
-  Vault retail and excluded from every acquisition/minting source
+- all collectibles (`item_type == "collectible"` or `category == "collectibles"`):
+  {collectible_base_items} base items regardless of `kind` (coins, passes, stars,
+  souvenir tokens, medals, trophies and null-kind badges). Hidden from Vault
+  retail and excluded from every acquisition/minting source
   (Armory/quests/containers/events/bot seeds) and all trading venues.
+- all souvenir-only stickers (`souvenir_only == true`): {souvenir_only_base_items} base items.
+  Hidden from Vault retail, promos, intake, buyback, game pools and all trading
+  venues.
 
-Pins, other coins/collectibles, passes, stars, skins, stickers, cases, capsules,
-charms, agents, music kits, patches and graffiti remain tradable. Server read
-models apply these shared helpers (never duplicated kind lists) so lists,
-facets, totals, search, suggestions, cached rows and ETags stay consistent;
-legacy owned non-tradables remain in inventory with `tradable: false` until a
-reset, and hydration cleanly cancels/refunds legacy trading state referencing
-them (see `docs/API.md`).
+{non_tradable_base_items} base items are non-tradable in total ({key_base_items} keys +
+{collectible_base_items} collectibles + {souvenir_only_base_items} souvenir-only stickers).
+Pins ({pin_base_items} base items, separate `pin` type and `pins` category), skins,
+regular stickers, cases, capsules, charms, agents, music kits, patches and
+graffiti remain tradable. Server read models apply these shared helpers (never
+duplicated kind lists) so lists, facets, totals, search, suggestions, cached
+rows and ETags stay consistent; legacy owned non-tradables remain in inventory
+with `tradable: false` until a reset, and hydration cleanly cancels/refunds
+legacy trading state referencing them (see `docs/API.md`).
 
 "#,
         key_base_items = key_base_items,
-        service_medal = get_count("service_medal"),
-        premier_season_coin = get_count("premier_season_coin"),
-        tournament_finalist_trophy = get_count("tournament_finalist_trophy"),
-        old_pick_em_trophy = get_count("old_pick_em_trophy"),
-        fantasy_trophy = get_count("fantasy_trophy"),
         collectible_base_items = collectible_base_items,
+        souvenir_only_base_items = souvenir_only_base_items,
+        non_tradable_base_items = non_tradable_base_items,
+        pin_base_items = pin_base_items,
     );
 }
 

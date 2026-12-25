@@ -2426,6 +2426,87 @@ fn pricebook_finite_tier_rejects_boom_and_event_supply_restock() {
 }
 
 #[test]
+fn concrete_hidden_stock_excluded_from_virtual_caps_while_denominator_is_full_catalog() {
+    let data_dir = repository_data_dir();
+    let catalog_text =
+        std::fs::read_to_string(data_dir.join("catalog.json")).expect("read full catalog");
+    let catalog = parse_catalog(&catalog_text).expect("full catalog parses");
+    let (_, content) = common::load_catalog_and_content(&data_dir);
+    let mut world = initialize_new_world(&catalog, &content, &content.config, 730, T0)
+        .expect("full catalog world initializes");
+    assert!(world.vault_virtual_stock_enabled());
+    let sticker_skus = catalog
+        .skus
+        .iter()
+        .filter(|sku| sku.category == "stickers")
+        .count();
+    assert_eq!(sticker_skus, 11_927);
+    let souvenir = catalog
+        .skus
+        .iter()
+        .find(|sku| sku.tags.iter().any(|tag| tag == "souvenir_only"))
+        .expect("souvenir-only sticker SKU");
+    let collectible = catalog
+        .skus
+        .iter()
+        .find(|sku| sku.category == "collectibles")
+        .expect("collectible SKU");
+    let key = catalog
+        .skus
+        .iter()
+        .find(|sku| sku.category == "keys")
+        .expect("key SKU");
+    let baseline = world.vault_all_category_statuses();
+    let stickers_before = baseline["stickers"].clone();
+    let collectibles_before = baseline["collectibles"].clone();
+    let keys_before = baseline["keys"].clone();
+    assert_eq!(world.vault_stock_units(&souvenir.id), 0);
+    assert_eq!(world.vault_stock_units(&collectible.id), 0);
+
+    // Materialized concrete stock overrides on hidden SKUs must not contribute
+    // to units/FVM, while category cap scaling keeps the full catalog count.
+    world.vault.stock_units.insert(souvenir.id.clone(), 123_456);
+    world
+        .vault
+        .stock_units
+        .insert(collectible.id.clone(), 654_321);
+    let after_hidden = world.vault_all_category_statuses();
+    assert_eq!(after_hidden["stickers"].units, stickers_before.units);
+    assert_eq!(
+        after_hidden["stickers"].fvm_cents,
+        stickers_before.fvm_cents
+    );
+    assert_eq!(
+        after_hidden["stickers"].max_units, stickers_before.max_units,
+        "hidden stock exclusion must not change the catalog SKU denominator"
+    );
+    assert_eq!(after_hidden["collectibles"].units, 0);
+    assert_eq!(after_hidden["collectibles"].fvm_cents, 0);
+    assert_eq!(
+        after_hidden["collectibles"].max_units,
+        collectibles_before.max_units
+    );
+    let sticker_cap = world.vault_category_cap_status("stickers");
+    assert_eq!(sticker_cap.units, stickers_before.units);
+    assert_eq!(sticker_cap.fvm_cents, stickers_before.fvm_cents);
+    assert_eq!(sticker_cap.max_units, stickers_before.max_units);
+    assert_eq!(world.vault_category_cap_status("collectibles").units, 0);
+
+    // Keys stay retail-sellable and remain counted in category caps.
+    let key_stock = world.vault_stock_units(&key.id);
+    world
+        .vault
+        .stock_units
+        .insert(key.id.clone(), key_stock.saturating_add(5));
+    let after_key = world.vault_all_category_statuses();
+    assert_eq!(
+        after_key["keys"].units,
+        keys_before.units.saturating_add(5),
+        "keys stay counted in category caps"
+    );
+}
+
+#[test]
 fn full_catalog_virtual_stock_smoke() {
     let data_dir = repository_data_dir();
     let catalog_text =

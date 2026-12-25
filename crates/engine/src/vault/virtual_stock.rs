@@ -382,6 +382,9 @@ impl World {
                 let Some(meta) = catalog.sku(sku) else {
                     continue;
                 };
+                if !catalog.sku_meta_is_retail_sellable(meta) {
+                    continue;
+                }
                 let old_supply_tier = old_supply_tiers.get(sku).copied();
                 let new_supply_tier = new_supply_tiers.get(sku).copied();
                 let old_baseline = virtual_base_stock_with_tier(
@@ -508,7 +511,7 @@ impl World {
             let Some(meta) = self.catalog.sku(sku) else {
                 continue;
             };
-            if !meta.stackable {
+            if !self.catalog.sku_meta_is_retail_sellable(meta) || !meta.stackable {
                 continue;
             }
             let baseline = virtual_base_stock_with_tier(

@@ -117,7 +117,8 @@ impl crate::world::World {
 
     /// Internal house-retail variant used only by Vault checkout supply
     /// planning: allows retail-sellable keys (which remain purchasable from
-    /// the house at normal price) while still rejecting the hidden collectible
+    /// the house at normal price) while still rejecting collectibles and
+    /// souvenir-only stickers
     /// kinds and all unknown SKUs. Never exposed to public/trade paths.
     pub(crate) fn plan_sell_house(
         &self,

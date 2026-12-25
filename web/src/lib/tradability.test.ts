@@ -38,8 +38,9 @@ describe('tradability helpers', () => {
     expect(filterTradableItems(items).map((item) => item.id)).toEqual(['a', 'c', 'd'])
   })
 
-  it('documents the shared user-facing error message for item_not_tradable', () => {
+  it('documents the shared user-facing copy for item_not_tradable', () => {
     expect(NON_TRADABLE_ERROR_MESSAGE).toMatch(/not tradable/i)
-    expect(NON_TRADABLE_ERROR_MESSAGE).toMatch(/keys/i)
+    expect(NON_TRADABLE_ERROR_MESSAGE).toMatch(/keys, collectibles and souvenir-only stickers/i)
+    expect(NON_TRADABLE_REASON).toMatch(/keys, collectibles and souvenir-only stickers/i)
   })
 })

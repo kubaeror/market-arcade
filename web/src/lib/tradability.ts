@@ -3,17 +3,17 @@
  *
  * The server exposes an optional `tradable` flag on inventory entries and
  * Vault items. Missing/undefined keeps fixture and older-server compatibility
- * (treat as tradable); only an explicit `false` marks keys and the five
- * collectible medal/trophy kinds as non-tradable.
+ * (treat as tradable); only an explicit `false` marks keys, collectibles and
+ * souvenir-only stickers as non-tradable.
  */
 
 export const NOT_TRADABLE_LABEL = 'Not tradable'
 
 export const NON_TRADABLE_REASON =
-  'Keys and collectible medals/trophies are not tradable — they cannot be listed, sold, traded or pledged on any venue.'
+  'Keys, collectibles and souvenir-only stickers are not tradable — they cannot be listed, sold, traded or pledged on any venue.'
 
 export const NON_TRADABLE_ERROR_MESSAGE =
-  'This item is not tradable. Keys and collectible medals/trophies cannot be listed, sold or traded.'
+  'This item is not tradable. Keys, collectibles and souvenir-only stickers cannot be listed, sold or traded.'
 
 export function isItemTradable(item: unknown): boolean {
   if (item == null || typeof item !== 'object') {

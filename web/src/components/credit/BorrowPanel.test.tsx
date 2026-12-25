@@ -229,7 +229,7 @@ describe('BorrowPanel credit note copy', () => {
       </QueryClientProvider>,
     )
     expect(screen.getByRole('note')).toHaveTextContent(
-      '1 non-tradable item excluded from collateral — keys and collectible medals/trophies cannot be pledged.',
+      '1 non-tradable item excluded from collateral — keys, collectibles and souvenir-only stickers cannot be pledged.',
     )
     expect(
       screen.getByRole('checkbox', { name: /Select AK-47 \| Redline as collateral/i }),

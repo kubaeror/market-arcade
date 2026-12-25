@@ -1475,6 +1475,172 @@ fn profile_retired_blocks_open() {
     assert_eq!(result.qty, 1);
 }
 
+fn souvenir_only_sku() -> String {
+    let (catalog, _, _, _) = full_data();
+    let base = catalog
+        .base_items
+        .iter()
+        .find(|base| base.souvenir_only)
+        .expect("souvenir-only base");
+    catalog
+        .skus
+        .iter()
+        .find(|sku| sku.base_id == base.id)
+        .expect("souvenir-only SKU")
+        .id
+        .clone()
+}
+
+#[test]
+fn open_game_case_runtime_guard_rejects_souvenir_only_drop_sku() {
+    let (mut world, profile) = full_world_at(5 * DAY_MS);
+    let souvenir = souvenir_only_sku();
+    let (_, _, _, artifact) = full_data();
+    let mut artifact = artifact.clone();
+    let case = artifact
+        .cases
+        .iter_mut()
+        .find(|case| case.season_id.is_none() && case.event_tag.is_none())
+        .expect("unconditional standard case");
+    let old_sku = std::mem::replace(&mut case.drop_table[0].sku, souvenir.clone());
+    for hero in &mut case.theme.hero_skus {
+        if *hero == old_sku {
+            *hero = souvenir.clone();
+        }
+    }
+    case.drop_table.sort_by(|left, right| {
+        right
+            .probability_bps
+            .cmp(&left.probability_bps)
+            .then_with(|| left.sku.cmp(&right.sku))
+    });
+    let case_id = case.id.clone();
+    world
+        .attach_games_catalog(artifact)
+        .expect("games artifact attaches");
+    let before = serde_json::to_value(&world).expect("before");
+    let err = world
+        .open_game_cases(
+            &profile,
+            &case_id,
+            &OpenGameCasesRequest { qty: Some(1) },
+            5 * DAY_MS,
+        )
+        .expect_err("souvenir-only drop SKU rejected");
+    assert!(
+        matches!(err, WorldError::InvalidGameRequest(ref message) if message.contains("souvenir-only")),
+        "unexpected error: {err:?}"
+    );
+    assert_eq!(serde_json::to_value(&world).expect("after"), before);
+}
+
+#[test]
+fn game_prize_mint_guard_rejects_souvenir_only_without_mutation() {
+    let (mut world, profile) = full_world_at(5 * DAY_MS);
+    let souvenir = souvenir_only_sku();
+    let before = serde_json::to_value(&world).expect("before");
+    let err = engine::games::mint_exact_sku_prize_prepared(
+        &mut world,
+        &profile,
+        &souvenir,
+        100,
+        "game_case",
+        "game_case",
+        "test",
+        None,
+        false,
+        None,
+    )
+    .expect_err("souvenir-only prize rejected");
+    assert!(
+        matches!(err, WorldError::InvalidGameRequest(ref message) if message.contains("souvenir-only")),
+        "unexpected error: {err:?}"
+    );
+    assert_eq!(serde_json::to_value(&world).expect("after"), before);
+}
+
+#[test]
+fn games_eligibility_favorites_and_cleanup_reject_souvenir_only_targets() {
+    let (mut world, profile) = full_world_at(5 * DAY_MS);
+    let (catalog, _, _, _) = full_data();
+    let souvenir = catalog
+        .skus
+        .iter()
+        .find(|sku| {
+            catalog
+                .base_items
+                .iter()
+                .any(|base| base.id == sku.base_id && base.souvenir_only)
+                && world.market.pricebook_references.contains_key(&sku.id)
+        })
+        .expect("priced souvenir-only SKU")
+        .id
+        .clone();
+    let valid_target = "sticker-34_stack";
+    assert!(
+        world.market.pricebook_references.contains_key(valid_target),
+        "sticker-34_stack has a live reference price"
+    );
+    assert!(
+        !engine::games::is_games_eligible_sku(&world, &souvenir),
+        "souvenir-only SKU is never a game target"
+    );
+    assert!(
+        engine::games::is_games_eligible_sku(&world, valid_target),
+        "ordinary priced sticker remains eligible"
+    );
+    let before_patch = serde_json::to_value(&world).expect("before patch");
+    let err = world
+        .update_game_preferences(
+            &profile,
+            &engine::games::GamePreferencesPatch {
+                favorite_target_skus: Some(vec![souvenir.clone()]),
+                ..engine::games::GamePreferencesPatch::default()
+            },
+        )
+        .expect_err("souvenir-only favorite rejected");
+    assert!(
+        matches!(err, WorldError::InvalidGamePreferences(_)),
+        "unexpected error: {err:?}"
+    );
+    assert_eq!(
+        serde_json::to_value(&world).expect("after patch"),
+        before_patch
+    );
+
+    // Legacy stored favorites: validation rejects them until cleanup drops them.
+    world
+        .games
+        .profiles
+        .entry(profile.clone())
+        .or_default()
+        .preferences
+        .favorite_target_skus = vec![souvenir.clone(), valid_target.to_string()];
+    let stale = world.clone();
+    let err = stale
+        .validate_against_catalog(catalog)
+        .expect_err("stale souvenir-only favorite rejected by validation");
+    assert!(err.to_string().contains("favorite"), "{err}");
+    let stats = world.sanitize_non_tradable_state();
+    assert_eq!(stats.removed_game_favorite_targets, 1);
+    assert_eq!(
+        world.games.profiles[&profile]
+            .preferences
+            .favorite_target_skus,
+        vec![valid_target.to_string()]
+    );
+    world
+        .validate_against_catalog(catalog)
+        .expect("cleaned world validates");
+    let snapshot_once = serde_json::to_value(&world).expect("snapshot once");
+    let second = world.sanitize_non_tradable_state();
+    assert_eq!(second.removed_game_favorite_targets, 0);
+    assert_eq!(
+        serde_json::to_value(&world).expect("snapshot after second pass"),
+        snapshot_once
+    );
+}
+
 #[test]
 fn open_request_defaults_and_denies_unknown_fields() {
     let default_request: OpenGameCasesRequest =

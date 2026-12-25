@@ -80,8 +80,8 @@ export function ItemPicker({
           role="note"
           className="rounded-control border border-line bg-bg/50 px-2.5 py-1.5 text-micro leading-relaxed text-text3"
         >
-          {hiddenNonTradable} non-tradable item{hiddenNonTradable === 1 ? '' : 's'} hidden — keys and
-          collectible medals/trophies cannot be traded.
+          {hiddenNonTradable} non-tradable item{hiddenNonTradable === 1 ? '' : 's'} hidden — keys,
+          collectibles and souvenir-only stickers cannot be traded.
         </p>
       )}
       <SearchInput
