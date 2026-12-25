@@ -9,14 +9,15 @@ import path from 'node:path'
 
 const DIST_DIR = path.resolve(fileURLToPath(new URL('../dist', import.meta.url)))
 
-// Budgets are bytes. Measured baseline on 2026-12-24 after VAULT730 Games
-// Arcade web UI (hub, cases browser/detail, history/replay/stats/feed,
-// upgrader, preferences/result actions and Case Battles route) on top of the
-// Auto-Buy / Sniper rules drawer and route/overlay code-splitting:
-//   total JS: 2,288,458 raw / 695,589 gzip (187 files)
-//   total CSS: 157,935 raw / 21,116 gzip (1 file)
-//   entry JS (index-*.js): 455,822 raw / 140,901 gzip
-//   largest JS (entry): 455,822 raw / 140,901 gzip
+// Budgets are bytes. Measured baseline on 2026-12-25 after merging main
+// PR #37-#39 and the VAULT730 Games Arcade web UI (hub, cases browser/detail,
+// history/replay/stats/feed, upgrader, preferences/result actions, Case
+// Battles, progression/leaderboards) on top of the Auto-Buy / Sniper rules
+// drawer and route/overlay code-splitting:
+//   total JS: 2,334,610 raw / 710,768 gzip (194 files)
+//   total CSS: 158,124 raw / 21,153 gzip (1 file)
+//   entry JS (index-*.js): 457,912 raw / 141,463 gzip
+//   largest JS (entry): 457,912 raw / 141,463 gzip
 // Splitting routes reduces the entry payload while aggregate gzip rises slightly
 // because each chunk compresses independently; update budgets deliberately when
 // a reviewed change grows the bundle (and record the new numbers here and in
