@@ -25,8 +25,9 @@ Scope: follow-ups discovered during production verification:
    Souvenir Packages) never mapped to `data/pricebook.json` live medians and
    fell back to the $30-capped heuristic. PriceBook has realistic live medians
    (e.g. ESL One Katowice 2015 Cobblestone $968.38; DreamHack 2014 Cobblestone
-   $10,232.86). Fix importer mapping, committed catalog data and boot re-apply
-   so container prices resolve from PriceBook.
+   $10,232.86). Fix importer mapping and committed catalog data so container
+   prices resolve from PriceBook in fresh worlds (boot re-apply/mapping
+   fingerprint deferred under the fresh-world reset deploy assumption; see §9).
 9. Float Museum ranking/display: it ranked by variant-range percentile (so a
    0.060009 Butterfly Ultraviolet at its 0.0600 variant minimum outranked a
    0.000043 Gamma Doppler), rounded floats to 4 decimals (0.060009 → 0.0600,
@@ -74,9 +75,10 @@ inventory panel a narrow sidebar while the partner grid takes most of the
 width, and the offer summary/Trade button are left-aligned.
 
 The fix makes stacking real in the engine (not only cosmetic), preserves
-platform-lock and promo-buyback protections, fixes existing saved inventory
-without a world reset, makes floatless skins honestly floatless and
-bulk-buyable, and keeps the UI compact, accessible and consistent.
+platform-lock and promo-buyback protections, consolidates compatible stacks
+during snapshot hydration (production deploy relies on the approved fresh-world
+reset), makes floatless skins honestly floatless and bulk-buyable, and keeps
+the UI compact, accessible and consistent.
 
 Collectible coins, passes, stars, souvenir tokens, medals, trophies and badges
 are still tradable in Vault retail even though the policy already treats some
@@ -118,9 +120,9 @@ sale/trading.
   and select the whole available stack by default; confirmation/preview shows
   exact quantities.
 - Container SKUs carry `market_hash_name` and resolve live PriceBook references
-  at boot/new world; Cobblestone and other containers stop using the low
-  heuristic fallback. PriceBook boot apply recomputes when catalog mappings
-  change even if the artifact version/sha is unchanged.
+  in fresh worlds at boot; Cobblestone and other containers stop using the low
+  heuristic fallback. Existing-world boot re-apply/mapping fingerprint is
+  deferred under the fresh-world reset deploy assumption (see §9).
 - Float Museum ranks concrete unique instances globally by raw `float_micro`
   ascending (lowest float = rarest), then rarity tier/value/instance id;
   variant-range percentile remains shown as secondary context with precise
@@ -136,8 +138,8 @@ sale/trading.
   0..5) and a `200..800` deterministic fallback for unmapped stickers; sticker
   category unit/FVM caps are raised and the sticker house-share guard is
   intentionally relaxed so the category stays below cap and accepts buybacks.
-  Existing worlds pick up the new sticker baselines at boot while preserving
-  sold units and concrete house stock.
+  Fresh worlds start with the new sticker baselines; existing-world baseline
+  migration is dropped under the fresh-world reset deploy assumption (see §12).
 - Buyback materially moves prices for all tradable items (stackable and unique
   instances across every buyback path): `VaultBuyback` prints use a stronger
   venue weight and buyback-specific size reference (so single and bulk
@@ -248,8 +250,9 @@ basis, keeping earliest `acquired_at_ms`, updating/rebuilding/invalidating the
 transient owner index). It runs during snapshot hydration
 (`hydrate_loaded_snapshot` / `hydrate_legacy_market`) **after catalog rebuild**,
 then `sanitize_non_tradable_state` may return stack lots, then consolidate again
-**before venue seeding**, so a restart/deploy fixes existing compatible stacks
-(including cleanup-returned lots) without a world reset. It is revision-neutral
+**before venue seeding**, so loading an existing snapshot consolidates compatible
+stacks (including cleanup-returned lots); production deploy relies on the
+approved fresh-world reset. It is revision-neutral
 (restores persisted `revision`) like other hydration steps, idempotent, and
 leaves snapshots with no compatible duplicates unchanged.
 
@@ -457,7 +460,8 @@ Root cause:
   `data/pricebook.json`.
 - `apply_pricebook_inner` also returns `Unchanged` early when version + sha +
   supply-tier format match, so a catalog mapping fix with the same pricebook
-  artifact would not re-resolve existing worlds at boot.
+  artifact would not re-resolve existing worlds at boot (the fresh-world reset
+  avoids needing a mapping fingerprint; see Fix).
 
 Fix:
 - Importer passes `krate.market_hash_name.clone()` (and verify other stackable
@@ -793,9 +797,9 @@ game pools must not grant them), so they must not be sold, traded or minted.
   helper and badge rendering; TickerStrip lookup names + rotation/pause; Trade
   layout/offer bar centered markup, Trade/Shop stack selection qty + stepper
   display + payload; existing inventory tile tests unchanged.
-- Rust importer/engine tests: container `market_hash_name` mapping, PriceBook
-  boot re-apply after catalog mapping change, Cobblestone reference/promo
-  prices resolve from live medians, full catalog validation/golden checks.
+- Rust importer/engine tests: container `market_hash_name` mapping, fresh-world
+  PriceBook reference resolution for Cobblestone containers and promo prices
+  derived from live medians, full catalog validation/golden checks.
 - Float Museum tests: raw-float global ordering (0.000043 before 0.060009),
   duplicate-float distinct instances still listed with instance refs, 6-decimal
   display, range-based badge/percentile labels, updated stats.
@@ -805,9 +809,9 @@ game pools must not grant them), so they must not be sold, traded or minted.
   all collectible SKUs, existing owned collectible inventory `tradable: false`,
   hidden stock excluded from category caps, updated copy.
 - Sticker stock tests: sticker tier table/fallback bounds, sticker category cap
-  scaling and relaxed share guard, existing-world reconciliation preserves
-  sold units and concrete house stock, sticker category stays below cap and
-  accepts buyback, stock totals match expected range.
+  scaling and relaxed share guard, fresh-world sticker baseline/cap totals,
+  sticker category stays below cap and accepts buyback, stock totals match
+  expected range.
 - Buyback impact tests: single/bulk buyback reference movement and per-print
   cap, sell-pressure added on stack/unique buybacks, sale/next-buyback quote
   drop, tick decay, promo price unaffected, legacy config defaults.
@@ -817,15 +821,14 @@ game pools must not grant them), so they must not be sold, traded or minted.
   tradability + retail-sellability false, game runtime/eligibility guard rejects
   them, Vault/Market list/detail excludes them, owned legacy inventory
   `tradable: false`, hidden stock excluded from sticker caps.
-- Migration/regression tests: unmapped sticker fallback target keeps intake not
-  `Full`; legacy config migration preserves unrelated overrides; legacy
-  baseline migration scans union of `vault.skus`/`vault.stock_units`, derives
-  legacy `virtual_sold_units`, second hydration no-op/revision-neutral; auto-file
-  never moves pre-existing `locker_id: None` stack; outcome batch-sell/market
-  links dedupe canonical stack IDs; StackLot metadata/collateral ID remap;
-  PriceBook fingerprint transition `None -> Some` and legacy fingerprintless
-  summary re-apply; buyback `plan.rs` suspension interaction and pressure
-  preservation across recomputes.
+- Regression tests: unmapped sticker fallback target keeps intake not `Full`;
+  fresh-world reset uses committed catalog/config/PriceBook directly (no legacy
+  config, baseline or PriceBook fingerprint migrations under the deploy
+  assumption; legacy snapshots still decode via serde defaults); hydration
+  consolidation is idempotent/revision-neutral; auto-file never moves
+  pre-existing `locker_id: None` stack; outcome batch-sell/market links dedupe
+  canonical stack IDs; StackLot metadata/collateral ID remap; buyback
+  `plan.rs` suspension interaction and pressure preservation across recomputes.
 - Run full Rust tests/format/clippy, web lint/typecheck/Vitest/build/bundle
   budget. Full verification parity: `make check` (includes `gen-content-check`,
   `gen-games-check`, compose configs), `cargo run --locked --release -p importer
@@ -851,11 +854,10 @@ game pools must not grant them), so they must not be sold, traded or minted.
   preferences; Trade layout must keep keyboard/filter/inventory access intact.
 - Raising sticker stock and relaxing the sticker share cap changes virtual
   category FVM/capital-share math; verify category state never flips `Full`
-  (which would block buybacks) and that boot reconciliation preserves sold
-  units/concrete house stock on existing snapshots. Legacy config migration
-  (sticker caps + buyback weight) and legacy baseline/virtual_sold_units
-  derivation must be tested; without them existing worlds keep old caps and
-  block sticker buybacks.
+  (which would block buybacks) and that the fresh-world sticker baseline keeps
+  concrete house stock and totals consistent. Deploy relies on the approved
+  fresh-world reset: no legacy config/baseline migrations are implemented, so
+  do not deploy onto an existing non-reset world.
 - Golden snapshot fixtures (`v1_current.json`, `snapshot_migrations.rs`
   fingerprints, `games_snapshot.rs`) must be updated in the same batch as
   catalog/config changes, with legacy serde-default coverage retained.

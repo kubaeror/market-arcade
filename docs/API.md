@@ -3414,8 +3414,8 @@ are not Upgrader stakes/targets or game favorites.
   and dev liquidity seeders): `float_micro = 0`, `pattern_seed = Some(0)`, no
   pattern tier/label, no derived wear (`wear: null`) and no float/pattern
   premium; container outcomes omit wear/range bounds/percentile/tier/badges and
-  report `float_micro: null`, null `pattern_label`/`pattern_tier` (seed
-  normalized to `0`) for floatless drops.
+  report `float_micro: null` and `pattern_label: null` (seed normalized to `0`)
+  for floatless drops.
   Floatless/absent-bound bases are excluded from trade-up
   output pools. Generated
   `(sku, float_micro, pattern_seed)` pairs dedupe within pools/active offers
