@@ -17,7 +17,9 @@ jobs:
   rust:
     name: Rust (fmt, clippy, test)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Workspace tests + validators on the full catalog need more than the old
+    # 45-minute cap on busy CI runners.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -41,8 +43,9 @@ jobs:
         run: |
           cargo run --locked -p importer -- gen-content --data-dir data
           git diff --exit-code -- data/content
-      - name: Balance harness (short suite)
-        run: cargo run --locked -p importer -- harness --data-dir data
+      - name: Balance harness (short suite, release)
+        timeout-minutes: 20
+        run: cargo run --locked --release -p importer -- harness --data-dir data
 
   postgres:
     name: PostgreSQL integration (persistence, server bootstrap)
