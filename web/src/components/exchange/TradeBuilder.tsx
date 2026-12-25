@@ -15,6 +15,7 @@ import {
   writeTradeFiltersToParams,
   type TradeFilters,
 } from '../../lib/tradeFilters'
+import { ShopTradeWorkspace } from '../trade/ShopTradeWorkspace'
 import { TradeWorkspace } from '../trade/TradeWorkspace'
 
 export interface ExchangeDraft {
@@ -85,13 +86,16 @@ export function TradeBuilder({
   const requestedPartner =
     draftPartnerId ??
     (searchParams.get('partner')?.trim() || initialPartnerId || 'trade_desk')
+  const shopMode = !draft && requestedPartner === 'shop'
   const matchedPartner = partners.find(
     (partner) => partner.id === requestedPartner && partner.unlocked,
   )
   const fallbackPartner =
     partners.find((partner) => partner.id === 'trade_desk' && partner.unlocked) ??
     partners.find((partner) => partner.unlocked)
-  const partnerId = matchedPartner?.id ?? fallbackPartner?.id ?? requestedPartner
+  const partnerId = shopMode
+    ? 'shop'
+    : (matchedPartner?.id ?? fallbackPartner?.id ?? requestedPartner)
 
   const handlePartnerChange = (nextId: string) => {
     applyParams((prev) => {
@@ -109,7 +113,7 @@ export function TradeBuilder({
     () => tradeFiltersToApiParams(filters, partnerId),
     [filters, partnerId],
   )
-  const tradeQuery = useTradeItems(apiParams)
+  const tradeQuery = useTradeItems(apiParams, !shopMode)
   const inventoryQuery = useInventoryList({ group_by: 'none' })
   const selectedPartner =
     partners.find((partner) => partner.id === partnerId) ?? tradeQuery.data?.partner ?? null
@@ -178,6 +182,21 @@ export function TradeBuilder({
     offer.preview && offer.counterId === null && offer.preview.partner.kind === 'profile'
       ? 'manual'
       : (offer.preview?.decision ?? null)
+
+  if (shopMode) {
+    return (
+      <ShopTradeWorkspace
+        profileId={profileId}
+        vaultBalanceCents={vaultBalanceCents}
+        partners={partners}
+        partnersError={partnersQuery.isError ? partnersQuery.error : null}
+        onRetryPartners={() => void partnersQuery.refetch()}
+        onPartnerChange={handlePartnerChange}
+        favorites={favoriteSet}
+        onToggleFavorite={handleToggleFavorite}
+      />
+    )
+  }
 
   return (
     <TradeWorkspace

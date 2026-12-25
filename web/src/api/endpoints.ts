@@ -1,6 +1,6 @@
 /** Typed endpoint functions matching docs/API.md. */
 
-import { api, type QueryParams } from './client'
+import { api, request, type QueryParams } from './client'
 import type {
   ActorDirectoryResponse,
   ApplyRulesResponse,
@@ -50,6 +50,11 @@ import type {
   TradeSort,
   TradeSuggestRequest,
   TradeSuggestResponse,
+  ShopCatalogResponse,
+  ShopSort,
+  ShopTradePreview,
+  ShopTradeRequest,
+  ShopTradeResult,
   WantedAd,
   WantedAdRequest,
   WantedAdsResponse,
@@ -218,6 +223,25 @@ export interface TradeItemsParams extends QueryParams {
   ending_within_ms?: number
   favorites_only?: boolean
   sort?: TradeSort
+  page?: number
+  per_page?: number
+}
+
+export interface ShopItemsParams extends QueryParams {
+  search?: string
+  category?: string
+  categories?: string
+  rarity?: string
+  collection?: string
+  wear?: string
+  edition?: string
+  only_promo?: boolean
+  only_sale?: boolean
+  in_stock?: boolean
+  min_price_cents?: number
+  max_price_cents?: number
+  min_discount_bps?: number
+  sort?: ShopSort
   page?: number
   per_page?: number
 }
@@ -487,6 +511,24 @@ export const exchangeApi = {
     ),
   cancelOffer: (id: string) =>
     api.post<ExchangeOffer>(`/exchange/offers/${encodeURIComponent(id)}/cancel`, {}),
+  shopItems: (params: ShopItemsParams = {}) =>
+    request<ShopCatalogResponse>('/exchange/shop/items', {
+      method: 'GET',
+      query: params,
+      // Server sends ETag + no-cache; let the browser revalidate with If-None-Match.
+      cache: 'no-cache',
+    }),
+  shopPreview: (body: ShopTradeRequest) =>
+    request<ShopTradePreview>('/exchange/shop/preview', {
+      method: 'POST',
+      body,
+    }),
+  shopExecute: (body: ShopTradeRequest, idempotencyKey: string) =>
+    request<ShopTradeResult>('/exchange/shop/execute', {
+      method: 'POST',
+      body,
+      headers: { 'X-Idempotency-Key': idempotencyKey },
+    }),
 }
 
 export const boomsApi = {

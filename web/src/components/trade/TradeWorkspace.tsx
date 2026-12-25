@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { SlidersHorizontal, Wallet } from 'lucide-react'
 
 import type {
   InventoryItem,
@@ -17,9 +16,6 @@ import { filterTradableItems } from '../../lib/tradability'
 import { cardFromTradeItem, type TradeCardData } from '../../lib/trade'
 import { activeTradeChips } from '../../lib/tradeChips'
 import { activeTradeFilterCount, type TradeFilters } from '../../lib/tradeFilters'
-import { Button } from '../ui/Button'
-import { Drawer } from '../ui/Drawer'
-import { FilterDrawer } from '../ui/Filters'
 import { useToast } from '../ui/ToastContext'
 import { TradeActiveChips } from './TradeActiveChips'
 import { TradeBulkBar } from './TradeBulkBar'
@@ -31,13 +27,12 @@ import { TradeOfferBar } from './TradeOfferBar'
 import { TradeResults } from './TradeResults'
 import { TradeToolbar } from './TradeToolbar'
 import { TradeUpSuggestions } from './TradeUpSuggestions'
+import {
+  TradeWorkspaceFrame,
+  type TradeWorkspaceHeaderControls,
+} from './TradeWorkspaceFrame'
 
-export interface TradeWorkspaceHeaderControls {
-  inventoryCount: number
-  activeFilterCount: number
-  onOpenInventory: () => void
-  onOpenFilters: () => void
-}
+export type { TradeWorkspaceHeaderControls }
 
 export interface TradeWorkspaceInventoryQuery {
   data?: { items: InventoryItem[] }
@@ -83,36 +78,6 @@ export interface TradeWorkspaceProps {
   showDeclineWarning?: boolean
 }
 
-function TradeMobileActions({
-  inventoryCount,
-  activeFilterCount,
-  onOpenInventory,
-  onOpenFilters,
-}: TradeWorkspaceHeaderControls) {
-  return (
-    <div className="flex flex-wrap items-center gap-2" data-testid="trade-mobile-actions">
-      <Button
-        variant="secondary"
-        size="xs"
-        onClick={onOpenInventory}
-        leftIcon={<Wallet className="size-3.5" aria-hidden />}
-        className="xl:hidden"
-      >
-        Your inventory ({inventoryCount})
-      </Button>
-      <Button
-        variant="secondary"
-        size="xs"
-        onClick={onOpenFilters}
-        leftIcon={<SlidersHorizontal className="size-3.5" aria-hidden />}
-        className="lg:hidden"
-      >
-        Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-      </Button>
-    </div>
-  )
-}
-
 /** Shared CS.MONEY trade workspace used by `/trade` and `/exchange?tab=trade`. */
 export function TradeWorkspace({
   profileId,
@@ -142,32 +107,8 @@ export function TradeWorkspace({
 }: TradeWorkspaceProps) {
   const toast = useToast()
   const liveNow = useWorldNow()
-  const [inventoryOpen, setInventoryOpen] = useState(false)
-  const [filtersOpen, setFiltersOpen] = useState(false)
   const [bulkMode, setBulkMode] = useState(false)
   const [inspect, setInspect] = useState<{ cards: TradeCardData[]; index: number } | null>(null)
-  const offerBarRef = useRef<HTMLElement>(null)
-  const [offerBarHeight, setOfferBarHeight] = useState<number | null>(null)
-
-  useEffect(() => {
-    const bar = offerBarRef.current
-    if (!bar) {
-      return
-    }
-    const measure = () => {
-      const height = Math.ceil(bar.getBoundingClientRect().height)
-      if (height > 0) {
-        setOfferBarHeight(height)
-      }
-    }
-    measure()
-    if (typeof ResizeObserver === 'undefined') {
-      return
-    }
-    const observer = new ResizeObserver(measure)
-    observer.observe(bar)
-    return () => observer.disconnect()
-  }, [])
 
   const items = tradeQuery.data?.items ?? []
   const inventoryItems = useMemo(
@@ -250,141 +191,121 @@ export function TradeWorkspace({
   const total = tradeQuery.data?.total ?? 0
   const facets: TradeFacets | undefined = tradeQuery.data?.facets
 
-  const filterPanel = (
-    <TradeFilterSidebar
-      filters={filters}
-      facets={facets}
-      profileId={profileId}
-      vaultBalanceCents={vaultBalanceCents}
-      onChange={onChangeFilters}
-      onReset={onResetFilters}
-    />
-  )
-  const inventoryPanel = (
-    <TradeInventoryPanel
-      items={inventoryItems}
-      selection={offer.give}
-      onChange={offer.setGive}
-      worldTimeMs={worldTimeMs}
-      loading={inventoryQuery.isLoading}
-      error={inventoryQuery.isError ? inventoryQuery.error : undefined}
-      onRetry={() => void inventoryQuery.refetch()}
-      favorites={favorites}
-      onToggleFavorite={onToggleFavorite}
-      onInspect={setInspectCards}
-      bulkMode={bulkMode}
-    />
-  )
-  const headerControls: TradeWorkspaceHeaderControls = {
-    inventoryCount: tradableInventoryCount,
-    activeFilterCount: activeCount,
-    onOpenInventory: () => setInventoryOpen(true),
-    onOpenFilters: () => setFiltersOpen(true),
-  }
-
   return (
-    <div
-      className="min-w-0 space-y-3"
-      data-testid="trade-shell"
-      style={
-        offerBarHeight != null
-          ? ({ '--trade-offer-bar-height': `${offerBarHeight}px` } as CSSProperties)
-          : undefined
-      }
-    >
-      {renderHeader ? renderHeader(headerControls) : <TradeMobileActions {...headerControls} />}
-
-      <TradeOfferBar
-        barRef={offerBarRef}
-        vaultBalanceCents={vaultBalanceCents}
-        hasTerms={offer.hasTerms}
-        giveCount={offer.giveCount}
-        receiveCount={offer.receiveCount}
-        profileTopup={offer.profileTopup}
-        partnerTopup={offer.partnerTopup}
-        onProfileTopupChange={offer.setProfileTopup}
-        onPartnerTopupChange={offer.setPartnerTopup}
-        profileTopupError={offer.profileTopupParsed.error}
-        partnerTopupError={offer.partnerTopupParsed.error}
-        preview={offer.preview}
-        previewLoading={offer.previewLoading}
-        previewError={offer.previewError}
-        onRetryPreview={offer.retryPreview}
-        autoCover={offer.autoCover}
-        onToggleAutoCover={offer.setAutoCover}
-        onCoverCounter={offer.coverCounter}
-        onClear={offer.clearOffer}
-        canSubmit={offer.canSubmit}
-        isPending={offer.mutation.isPending}
-        onSubmit={() => {
-          offer.setSubmitError(null)
-          offer.setConfirmOpen(true)
-        }}
-        partnerName={partnerName}
-        partnerVaultBalanceCents={selectedPartner?.vault_balance_cents ?? null}
-        submitLabel={offerBarSubmitLabel}
-        message={showMessage ? offer.message : undefined}
-        onMessageChange={showMessage ? offer.setMessage : undefined}
-      />
-
-      {offer.lastOffer && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-panel border border-mint/30 bg-mint/8 px-3 py-2 text-xs text-text"
-        >
-          <span>
-            <span className="font-semibold">{offerStatusMeta(offer.lastOffer.status).label}</span> trade{' '}
-            <span className="num text-text2" title={offer.lastOffer.id}>
-              {shortRef(offer.lastOffer.id)}
-            </span>{' '}
-            with {partnerName}.
-          </span>
-          <span className="flex items-center gap-3">
-            <Link to="/exchange?tab=offers" className="font-semibold text-mint hover:underline">
-              View offers
-            </Link>
-            <Link to="/exchange?tab=history" className="font-semibold text-lavender hover:underline">
-              History
-            </Link>
-          </span>
-        </div>
+    <TradeWorkspaceFrame
+      inventoryCount={tradableInventoryCount}
+      activeFilterCount={activeCount}
+      renderHeader={renderHeader}
+      onResetFilters={onResetFilters}
+      filterDrawerTotal={total}
+      filterDrawerTotalLabel="items"
+      offerBar={(barRef) => (
+        <TradeOfferBar
+          barRef={barRef}
+          vaultBalanceCents={vaultBalanceCents}
+          hasTerms={offer.hasTerms}
+          giveCount={offer.giveCount}
+          receiveCount={offer.receiveCount}
+          profileTopup={offer.profileTopup}
+          partnerTopup={offer.partnerTopup}
+          onProfileTopupChange={offer.setProfileTopup}
+          onPartnerTopupChange={offer.setPartnerTopup}
+          profileTopupError={offer.profileTopupParsed.error}
+          partnerTopupError={offer.partnerTopupParsed.error}
+          preview={offer.preview}
+          previewLoading={offer.previewLoading}
+          previewError={offer.previewError}
+          onRetryPreview={offer.retryPreview}
+          autoCover={offer.autoCover}
+          onToggleAutoCover={offer.setAutoCover}
+          onCoverCounter={offer.coverCounter}
+          onClear={offer.clearOffer}
+          canSubmit={offer.canSubmit}
+          isPending={offer.mutation.isPending}
+          onSubmit={() => {
+            offer.setSubmitError(null)
+            offer.setConfirmOpen(true)
+          }}
+          partnerName={partnerName}
+          partnerVaultBalanceCents={selectedPartner?.vault_balance_cents ?? null}
+          submitLabel={offerBarSubmitLabel}
+          message={showMessage ? offer.message : undefined}
+          onMessageChange={showMessage ? offer.setMessage : undefined}
+        />
       )}
-
-      <div
-        className="grid gap-3 lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[260px_248px_minmax(0,1fr)]"
-        data-testid="trade-workspace-grid"
-      >
-        <aside className="hidden xl:block" aria-label="Your inventory">
-          <div className="sticky top-[calc(var(--shell-sticky-top)+var(--trade-offer-bar-height)+12px)] max-h-[calc(100vh-var(--shell-sticky-top)-var(--trade-offer-bar-height)-24px)] overflow-y-auto rounded-panel border border-line bg-surface p-3">
-            {inventoryPanel}
+      banner={
+        offer.lastOffer && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-panel border border-mint/30 bg-mint/8 px-3 py-2 text-xs text-text"
+          >
+            <span>
+              <span className="font-semibold">{offerStatusMeta(offer.lastOffer.status).label}</span> trade{' '}
+              <span className="num text-text2" title={offer.lastOffer.id}>
+                {shortRef(offer.lastOffer.id)}
+              </span>{' '}
+              with {partnerName}.
+            </span>
+            <span className="flex items-center gap-3">
+              <Link to="/exchange?tab=offers" className="font-semibold text-mint hover:underline">
+                View offers
+              </Link>
+              <Link to="/exchange?tab=history" className="font-semibold text-lavender hover:underline">
+                History
+              </Link>
+            </span>
           </div>
-        </aside>
-
-        <aside className="hidden lg:block" aria-label="Trade filters">
-          <div className="sticky top-[calc(var(--shell-sticky-top)+var(--trade-offer-bar-height)+12px)] max-h-[calc(100vh-var(--shell-sticky-top)-var(--trade-offer-bar-height)-24px)] overflow-y-auto rounded-panel border border-line bg-surface p-3.5">
-            {filterPanel}
-          </div>
-        </aside>
-
-        <div className="min-w-0 space-y-2.5">
-          <TradeToolbar
-            partners={partners}
-            partnerId={partnerId}
-            selectedPartner={selectedPartner}
-            total={total}
-            filters={filters}
-            partnersError={partnersError}
-            onRetryPartners={onRetryPartners}
-            onPartnerChange={onPartnerChange}
-            onFilterChange={onChangeFilters}
-            onCopyLink={() => void copyLink()}
-          />
-          <TradeActiveChips
-            chips={chips}
-            activeCount={activeCount}
-            onClear={onChangeFilters}
-            onReset={onResetFilters}
-          />
+        )
+      }
+      inventoryPanel={
+        <TradeInventoryPanel
+          items={inventoryItems}
+          selection={offer.give}
+          onChange={offer.setGive}
+          worldTimeMs={worldTimeMs}
+          loading={inventoryQuery.isLoading}
+          error={inventoryQuery.isError ? inventoryQuery.error : undefined}
+          onRetry={() => void inventoryQuery.refetch()}
+          favorites={favorites}
+          onToggleFavorite={onToggleFavorite}
+          onInspect={setInspectCards}
+          bulkMode={bulkMode}
+        />
+      }
+      filterPanel={
+        <TradeFilterSidebar
+          filters={filters}
+          facets={facets}
+          profileId={profileId}
+          vaultBalanceCents={vaultBalanceCents}
+          onChange={onChangeFilters}
+          onReset={onResetFilters}
+        />
+      }
+      toolbar={
+        <TradeToolbar
+          partners={partners}
+          partnerId={partnerId}
+          selectedPartner={selectedPartner}
+          total={total}
+          filters={filters}
+          partnersError={partnersError}
+          onRetryPartners={onRetryPartners}
+          onPartnerChange={onPartnerChange}
+          onFilterChange={onChangeFilters}
+          onCopyLink={() => void copyLink()}
+        />
+      }
+      chips={
+        <TradeActiveChips
+          chips={chips}
+          activeCount={activeCount}
+          onClear={onChangeFilters}
+          onReset={onResetFilters}
+        />
+      }
+      extra={
+        <>
           <TradeUpSuggestions
             partnerId={partnerId}
             give={offer.give}
@@ -407,87 +328,73 @@ export function TradeWorkspace({
             }}
             onApplyBudgetSelection={applyBudgetSelection}
           />
-          <TradeResults
-            items={items}
-            receive={offer.receive}
-            setReceive={offer.setReceive}
-            worldTimeMs={worldTimeMs}
-            onToggleItem={offer.toggleSiteItem}
-            loading={tradeQuery.isLoading}
-            error={tradeQuery.isError ? tradeQuery.error : null}
-            hasData={Boolean(tradeQuery.data)}
-            isFetching={tradeQuery.isFetching}
-            onRetry={() => void tradeQuery.refetch()}
-            total={total}
-            page={page}
-            totalPages={totalPages}
-            onPage={(next) => onChangeFilters({ page: next })}
-            onResetFilters={onResetFilters}
-            favorites={favorites}
-            onToggleFavorite={onToggleFavorite}
-            onInspect={inspectFromResults}
-            bulkMode={bulkMode}
+        </>
+      }
+      results={
+        <TradeResults
+          items={items}
+          receive={offer.receive}
+          setReceive={offer.setReceive}
+          worldTimeMs={worldTimeMs}
+          onToggleItem={offer.toggleSiteItem}
+          loading={tradeQuery.isLoading}
+          error={tradeQuery.isError ? tradeQuery.error : null}
+          hasData={Boolean(tradeQuery.data)}
+          isFetching={tradeQuery.isFetching}
+          onRetry={() => void tradeQuery.refetch()}
+          total={total}
+          page={page}
+          totalPages={totalPages}
+          onPage={(next) => onChangeFilters({ page: next })}
+          onResetFilters={onResetFilters}
+          favorites={favorites}
+          onToggleFavorite={onToggleFavorite}
+          onInspect={inspectFromResults}
+          bulkMode={bulkMode}
+        />
+      }
+      overlays={
+        <>
+          <TradeInspectModal
+            open={Boolean(inspect)}
+            item={inspect ? (inspect.cards[inspect.index] ?? null) : null}
+            items={inspect?.cards ?? []}
+            index={inspect?.index ?? 0}
+            onIndexChange={(nextIndex) =>
+              setInspect((current) =>
+                current
+                  ? {
+                      ...current,
+                      index: Math.max(0, Math.min(current.cards.length - 1, nextIndex)),
+                    }
+                  : current,
+              )
+            }
+            onClose={() => setInspect(null)}
           />
-        </div>
-      </div>
-
-      <Drawer
-        open={inventoryOpen}
-        onClose={() => setInventoryOpen(false)}
-        side="left"
-        width="sm"
-        title="Your inventory"
-      >
-        {inventoryPanel}
-      </Drawer>
-      <FilterDrawer
-        open={filtersOpen}
-        onClose={() => setFiltersOpen(false)}
-        title="Trade filters"
-        subtitle="Live Trade filters synced with the URL"
-        total={total}
-        totalLabel="items"
-        onReset={onResetFilters}
-      >
-        {filterPanel}
-      </FilterDrawer>
-
-      <TradeInspectModal
-        open={Boolean(inspect)}
-        item={inspect ? (inspect.cards[inspect.index] ?? null) : null}
-        items={inspect?.cards ?? []}
-        index={inspect?.index ?? 0}
-        onIndexChange={(nextIndex) =>
-          setInspect((current) =>
-            current
-              ? { ...current, index: Math.max(0, Math.min(current.cards.length - 1, nextIndex)) }
-              : current,
-          )
-        }
-        onClose={() => setInspect(null)}
-      />
-
-      <TradeConfirmDialog
-        open={offer.confirmOpen}
-        partnerName={partnerName}
-        preview={offer.preview}
-        submitError={offer.submitError}
-        loading={offer.mutation.isPending}
-        canSubmit={offer.canSubmit}
-        onClose={() => offer.setConfirmOpen(false)}
-        onConfirm={() => {
-          if (offer.requestBody) {
-            offer.setSubmitError(null)
-            offer.mutation.mutate(offer.requestBody)
-          }
-        }}
-        title={confirmTitle}
-        description={confirmDescription}
-        confirmLabel={confirmLabel}
-        decision={confirmDecision}
-        declineWarning={showDeclineWarning && offer.preview?.decision === 'decline'}
-        message={showMessage ? offer.message : undefined}
-      />
-    </div>
+          <TradeConfirmDialog
+            open={offer.confirmOpen}
+            partnerName={partnerName}
+            preview={offer.preview}
+            submitError={offer.submitError}
+            loading={offer.mutation.isPending}
+            canSubmit={offer.canSubmit}
+            onClose={() => offer.setConfirmOpen(false)}
+            onConfirm={() => {
+              if (offer.requestBody) {
+                offer.setSubmitError(null)
+                offer.mutation.mutate(offer.requestBody)
+              }
+            }}
+            title={confirmTitle}
+            description={confirmDescription}
+            confirmLabel={confirmLabel}
+            decision={confirmDecision}
+            declineWarning={showDeclineWarning && offer.preview?.decision === 'decline'}
+            message={showMessage ? offer.message : undefined}
+          />
+        </>
+      }
+    />
   )
 }

@@ -10,20 +10,23 @@ import path from 'node:path'
 const DIST_DIR = path.resolve(fileURLToPath(new URL('../dist', import.meta.url)))
 
 // Budgets are bytes. Measured baseline on 2026-12-25 after merging main
-// PR #40 (marketplace H+B+F + design-system guards) and the VAULT730 Games
-// Arcade web UI design-system migration (PageShell, shared tokens, canonical
-// Badge tones) on top of the Auto-Buy / Sniper rules drawer and route/overlay
-// code-splitting:
-//   total JS: 2,308,075 raw / 711,980 gzip (201 files)
-//   total CSS: 155,871 raw / 21,307 gzip (1 file)
-//   entry JS (index-*.js): 461,381 raw / 142,361 gzip
-//   largest JS (entry): 461,381 raw / 142,361 gzip
-// The existing budgets still cover the post-merge build; splitting routes
-// reduces total raw while aggregate gzip rises slightly because each chunk
-// compresses independently. Update budgets deliberately when a reviewed change
-// grows the bundle (and record the new numbers here and in docs/TESTING.md).
+// PR #41 (VAULT730 Games Arcade) with Phase D2a (CS.MONEY Exchange/trader
+// parity) and Phase D2b (VAULT730 Shop trade UI) on top of PR #40
+// (marketplace H+B+F + design-system guards), the Auto-Buy / Sniper rules
+// drawer and route/overlay code-splitting:
+//   total JS: 2,357,520 raw / 724,485 gzip (203 files)
+//   total CSS: 156,302 raw / 21,370 gzip (1 file)
+//   entry JS (index-*.js): 462,342 raw / 142,527 gzip
+//   largest JS (entry): 462,342 raw / 142,527 gzip
+// The Phase D2a/D2b shared trade workspace and Vault Shop UI added ~49 kB raw
+// / ~12.5 kB gzip over the post-games baseline (2,308,075 / 711,980), so the
+// total-JS budgets were deliberately raised to keep ~2% raw / ~1.4% gzip
+// headroom (CSS/entry/largest budgets unchanged). Splitting routes reduces
+// total raw while aggregate gzip rises slightly because each chunk compresses
+// independently. Update budgets deliberately when a reviewed change grows the
+// bundle (and record the new numbers here and in docs/TESTING.md).
 const BUDGETS = {
-  totalJs: { raw: 2_360_000, gzip: 720_000 },
+  totalJs: { raw: 2_410_000, gzip: 735_000 },
   totalCss: { raw: 165_000, gzip: 22_500 },
   largestJs: { raw: 600_000, gzip: 175_000 },
   entryJs: { raw: 600_000, gzip: 175_000 },

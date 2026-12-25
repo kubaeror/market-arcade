@@ -11,12 +11,19 @@ export interface TradeToolbarProps {
   partnerId: string
   selectedPartner: PartnerInfo | null
   total: number
-  filters: TradeFilters
+  filters?: TradeFilters
   partnersError: unknown
   onRetryPartners: () => void
   onPartnerChange: (id: string) => void
-  onFilterChange: (patch: Partial<TradeFilters>) => void
+  onFilterChange?: (patch: Partial<TradeFilters>) => void
   onCopyLink?: () => void
+  sortOptions?: Array<{ value: string; label: string }>
+  sortValue?: string
+  onSortChange?: (value: string) => void
+  sortAriaLabel?: string
+  showOnlyBelowSteam?: boolean
+  shopMode?: boolean
+  totalLabel?: string
 }
 
 export function TradeToolbar({
@@ -30,6 +37,13 @@ export function TradeToolbar({
   onPartnerChange,
   onFilterChange,
   onCopyLink,
+  sortOptions = TRADE_SORTS,
+  sortValue,
+  onSortChange,
+  sortAriaLabel = 'Sort trade items',
+  showOnlyBelowSteam = true,
+  shopMode = false,
+  totalLabel = 'items',
 }: TradeToolbarProps) {
   const partnerOption = (partner: PartnerInfo) => ({
     value: partner.id,
@@ -39,6 +53,10 @@ export function TradeToolbar({
   const partnerGroups =
     partners.length > 0
       ? [
+          {
+            label: 'Storefront',
+            options: [{ value: 'shop', label: 'VAULT730 Shop' }],
+          },
           {
             label: 'House desk',
             options: partners.filter((partner) => partner.kind === 'trade_desk').map(partnerOption),
@@ -59,6 +77,9 @@ export function TradeToolbar({
           },
         ].filter((group) => group.options.length > 0)
       : undefined
+  const effectiveSort = sortValue ?? filters?.sort ?? 'default'
+  const onlyBelowSteam = filters?.onlyBelowSteam ?? false
+  const canToggleBelowSteam = showOnlyBelowSteam && Boolean(filters) && Boolean(onFilterChange)
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface px-3 py-2">
       <label className="flex min-w-0 items-center gap-2 text-micro text-text3">
@@ -72,7 +93,10 @@ export function TradeToolbar({
           options={
             partners.length > 0
               ? []
-              : [{ value: 'trade_desk', label: 'VAULT730 Trade Desk' }]
+              : [
+                  { value: 'shop', label: 'VAULT730 Shop' },
+                  { value: 'trade_desk', label: 'VAULT730 Trade Desk' },
+                ]
           }
           groups={partnerGroups}
         />
@@ -83,34 +107,49 @@ export function TradeToolbar({
           {formatUsd(selectedPartner.vault_balance_cents)} partner Vault
         </span>
       )}
+      {shopMode && (
+        <span className="hidden text-micro text-lavender sm:inline" data-testid="shop-toolbar-hint">
+          Vault retail prices · promos · Vault Balance top-up
+        </span>
+      )}
       {partnersError != null && <InlineError error={partnersError} onRetry={onRetryPartners} />}
       <div className="ml-auto flex flex-wrap items-center gap-2">
         <span className="text-micro text-text3">
           <span className="num font-semibold text-text2">{total.toLocaleString('en-US')}</span>{' '}
-          items
+          {totalLabel}
         </span>
         <Select
-          aria-label="Sort trade items"
+          aria-label={sortAriaLabel}
           size="sm"
-          value={filters.sort}
-          onChange={(value) => onFilterChange({ sort: value as TradeFilters['sort'], page: 1 })}
+          value={effectiveSort}
+          onChange={(value) => {
+            if (onSortChange) {
+              onSortChange(value)
+            } else if (onFilterChange) {
+              onFilterChange({ sort: value as TradeFilters['sort'], page: 1 })
+            }
+          }}
           containerClassName="w-[190px] sm:w-[230px]"
-          options={TRADE_SORTS.map((option) => ({ value: option.value, label: option.label }))}
+          options={sortOptions.map((option) => ({ value: option.value, label: option.label }))}
         />
         {onCopyLink && (
           <Button variant="secondary" size="sm" onClick={onCopyLink}>
             Copy link
           </Button>
         )}
-        <Button
-          variant={filters.onlyBelowSteam ? 'active' : 'secondary'}
-          size="sm"
-          aria-pressed={filters.onlyBelowSteam}
-          onClick={() => onFilterChange({ onlyBelowSteam: !filters.onlyBelowSteam, page: 1 })}
-          className={cn(filters.onlyBelowSteam && 'font-semibold')}
-        >
-          Only below Steam
-        </Button>
+        {canToggleBelowSteam && (
+          <Button
+            variant={onlyBelowSteam ? 'active' : 'secondary'}
+            size="sm"
+            aria-pressed={onlyBelowSteam}
+            onClick={() =>
+              onFilterChange?.({ onlyBelowSteam: !onlyBelowSteam, page: 1 })
+            }
+            className={cn(onlyBelowSteam && 'font-semibold')}
+          >
+            Only below Steam
+          </Button>
+        )}
       </div>
     </div>
   )

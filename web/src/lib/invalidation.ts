@@ -46,6 +46,19 @@ export function invalidateVenues(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.quests })
 }
 
+/** Invalidate server state after a Vault Shop trade executes. */
+export function invalidateShopTrade(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.exchangeShopRoot })
+  void queryClient.invalidateQueries({ queryKey: ['exchange'] })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryRoot })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.vault.all })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.portfolioHistory })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.status })
+  void queryClient.invalidateQueries({ queryKey: ['tape'] })
+  void queryClient.invalidateQueries({ queryKey: ['pedigree'] })
+}
+
 /** Invalidate progression + contacts after quest/path/journal/trust mutations. */
 export function invalidateProgression(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.quests })

@@ -5548,7 +5548,8 @@ or ETag/cache write).
   - **Effects:** debits only `required_topup_cents` from Vault Balance
     (`VaultPurchase` ledger entry, reference `vault_shop_trade`, note
     `VAULT730 shop trade top-up`); given instances/stack quantities leave
-    player inventory exactly once and enter `vault_retail` inventory/stock
+    player inventory exactly once and enter the house Retail Book
+    (`HOUSE_RETAIL_ACTOR`) inventory and VAULT730 Vault retail stock
     (`source: "vault_buyback"`, `promo_purchase: false`, unlocked, no concrete
     duplicate mint; stack lots split proportionally); received items enter
     player inventory through Vault checkout helpers with source `"vault"`,

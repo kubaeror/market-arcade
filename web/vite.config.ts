@@ -45,15 +45,15 @@ export default defineConfig({
         'src/main.tsx',
       ],
       // Ratchet baseline: full-src coverage on 2026-12-25 was statements
-      // 71.57%, branches 65.30%, functions 62.48%, lines 72.41% (586 tests /
-      // 134 files, including the Phase D2a CS.MONEY Exchange/trader parity
-      // suites). Keep thresholds ~9 points below measured values so small
-      // coverage drift does not fail the gate.
+      // 74.69%, branches 68.34%, functions 66.78%, lines 75.34% (779 tests /
+      // 174 files, after merging Games Arcade + Phase D2a CS.MONEY Exchange
+      // parity + Phase D2b VAULT730 Shop trade UI). Keep thresholds ~9 points
+      // below measured values so small coverage drift does not fail the gate.
       thresholds: {
-        statements: 62,
-        branches: 55,
-        functions: 53,
-        lines: 63,
+        statements: 65,
+        branches: 59,
+        functions: 57,
+        lines: 66,
       },
     },
   },

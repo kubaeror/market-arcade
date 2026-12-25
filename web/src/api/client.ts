@@ -120,6 +120,8 @@ export interface RequestOptions {
   signal?: AbortSignal
   query?: QueryParams
   headers?: Record<string, string>
+  /** Fetch cache mode (e.g. `no-cache` for ETag-revalidated catalog reads). */
+  cache?: RequestCache
 }
 
 const API_BASE = '/api'
@@ -137,7 +139,7 @@ async function parseEnvelope(response: Response): Promise<unknown> {
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, signal, query, headers: extraHeaders } = options
+  const { method = 'GET', body, signal, query, headers: extraHeaders, cache } = options
   const url = `${API_BASE}${path}${buildQuery(query)}`
   const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders }
   const init: RequestInit = {
@@ -145,6 +147,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     credentials: 'same-origin',
     headers,
     signal,
+    ...(cache ? { cache } : {}),
   }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json'

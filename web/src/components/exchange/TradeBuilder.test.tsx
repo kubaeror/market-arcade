@@ -42,6 +42,21 @@ vi.mock('../../api/endpoints', () => ({
     selectBudget: hoisted.selectBudget,
     favorites: vi.fn(),
     toggleFavorite: vi.fn(),
+    shopItems: vi.fn(async () => ({
+      items: [],
+      total: 0,
+      page: 1,
+      per_page: 24,
+      total_pages: 1,
+      facets: { categories: [], rarities: [], collections: [], wears: [], editions: [] },
+      revision: 1,
+      world_time_ms: 1_000_000,
+    })),
+    shopPreview: vi.fn(),
+    shopExecute: vi.fn(),
+  },
+  vaultApi: {
+    detail: vi.fn(),
   },
   marketApi: {
     candles: vi.fn(async () => ({
@@ -883,5 +898,36 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
     await waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'Trade filters' })).not.toBeInTheDocument(),
     )
+  })
+
+  it('switches to VAULT730 Shop mode from /exchange?tab=trade and preserves tab/partner URL sync', async () => {
+    const user = userEvent.setup()
+    renderBuilder({ initialEntry: '/exchange?tab=trade' })
+    await user.selectOptions(screen.getByLabelText('Trade partner'), 'shop')
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toContain('partner=shop'),
+    )
+    expect(screen.getByTestId('location').textContent).toContain('tab=trade')
+    expect(screen.getByTestId('shop-filter-sidebar')).toBeInTheDocument()
+    expect(screen.getByTestId('shop-toolbar-hint')).toBeInTheDocument()
+    expect(
+      await screen.findByText('No VAULT730 Shop items match these filters'),
+    ).toBeInTheDocument()
+
+    await user.selectOptions(screen.getByLabelText('Trade partner'), 'trade_desk')
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).not.toContain('partner=shop'),
+    )
+    expect(screen.getByTestId('location').textContent).toContain('tab=trade')
+    expect(screen.getByTestId('trade-filter-sidebar')).toBeInTheDocument()
+  })
+
+  it('deep-links VAULT730 Shop mode from /exchange?tab=trade&partner=shop', async () => {
+    renderBuilder({ initialEntry: '/exchange?tab=trade&partner=shop&search=sticker' })
+    expect(await screen.findByTestId('shop-filter-sidebar')).toBeInTheDocument()
+    expect(screen.getByLabelText('Trade partner')).toHaveValue('shop')
+    expect(screen.getByLabelText('Search VAULT730 Shop')).toHaveValue('sticker')
+    expect(screen.getByTestId('location').textContent).toContain('tab=trade')
+    expect(screen.getByTestId('location').textContent).toContain('partner=shop')
   })
 })
