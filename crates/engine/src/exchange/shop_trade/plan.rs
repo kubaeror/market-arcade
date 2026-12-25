@@ -342,6 +342,16 @@ fn unavailable_unique_line(
     })
 }
 
+fn instance_offer_is_available(
+    instance: &crate::inventory::ItemInstance,
+    world_time_ms: i64,
+) -> bool {
+    instance.owner_id == HOUSE_RETAIL_ACTOR
+        && !instance.is_escrowed()
+        && !instance.is_collateral()
+        && !instance.is_locked_for(world_time_ms, TradePlatform::NonMarket)
+}
+
 #[allow(clippy::too_many_lines)]
 fn plan_receive(
     world: &crate::world::World,
@@ -355,6 +365,7 @@ fn plan_receive(
     for item in &request.receive_items {
         if let Some(instance_id) = &item.instance_id
             && let Some(instance) = world.vault_lookup_offer_instance(instance_id)
+            && instance_offer_is_available(&instance, world.world_time_ms)
         {
             *reserved_instance_by_sku.entry(instance.sku).or_insert(0) += 1;
         }
@@ -427,10 +438,7 @@ fn plan_receive(
                     instance.sku
                 )));
             }
-            let owned_by_house = instance.owner_id == HOUSE_RETAIL_ACTOR
-                && !instance.is_escrowed()
-                && !instance.is_collateral()
-                && !instance.is_locked_for(world.world_time_ms, TradePlatform::NonMarket);
+            let owned_by_house = instance_offer_is_available(&instance, world.world_time_ms);
             let available = u64::from(owned_by_house);
             let quote = instance_quote(world, &instance, Some(profile_id))?;
             let normal_unit = instance_normal_sale_cents(world, &instance, Some(profile_id))?;

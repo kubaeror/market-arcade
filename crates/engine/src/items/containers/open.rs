@@ -368,11 +368,19 @@ impl crate::world::World {
                 );
                 let (float_micro, pattern_seed) =
                     normalize_unique_attributes(&meta, drawn_float, drawn_seed);
-                let derived_wear = wear_from_float(float_micro);
-                let resolved_sku = resolve_sku_for_float(float_micro);
+                let resolved_sku = if floatless {
+                    output_sku.clone()
+                } else {
+                    resolve_sku_for_float(float_micro)
+                };
                 opened_attrs.insert((resolved_sku.clone(), float_micro, pattern_seed));
                 let resolved_meta = self.catalog.sku(&resolved_sku).cloned().unwrap_or(meta);
-                let resolved_floatless = sku_is_floatless_unique(&resolved_meta);
+                let resolved_floatless = floatless || sku_is_floatless_unique(&resolved_meta);
+                let wear_out = if resolved_floatless {
+                    None
+                } else {
+                    Some(wear_from_float(float_micro).to_string())
+                };
                 let (resolved_min, resolved_max) = resolve_float_bounds(
                     resolved_meta.min_float_micro,
                     resolved_meta.max_float_micro,
@@ -393,7 +401,7 @@ impl crate::world::World {
                     profile_id,
                     &resolved_sku,
                     float_micro,
-                    Some(derived_wear.to_string()),
+                    wear_out.clone(),
                     resolved_meta.edition.clone().or(Some(edition.clone())),
                     basis,
                     "container",
@@ -455,7 +463,7 @@ impl crate::world::World {
                 };
                 outcome.instance_id = Some(instance_id);
                 outcome.float_micro = Some(float_micro);
-                if resolved_floatless || floatless {
+                if resolved_floatless {
                     outcome.min_float_micro = None;
                     outcome.max_float_micro = None;
                     outcome.float_percentile_bps = None;
@@ -468,14 +476,10 @@ impl crate::world::World {
                     outcome.float_tier = rarity.tier;
                     outcome.float_badges = rarity.badges;
                 }
-                outcome.wear = Some(derived_wear.to_string());
+                outcome.wear = wear_out;
                 outcome.edition = resolved_meta.edition.clone().or(Some(edition.clone()));
                 outcome.pattern_seed = Some(pattern_seed);
-                outcome.pattern_label = if resolved_floatless || floatless {
-                    None
-                } else {
-                    label
-                };
+                outcome.pattern_label = if resolved_floatless { None } else { label };
                 outcome.estimated_value_cents = value;
                 outcome.big_pull = big_pull;
             }

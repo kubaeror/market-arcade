@@ -1560,7 +1560,7 @@ fn game_prize_mint_guard_rejects_souvenir_only_without_mutation() {
 }
 
 #[test]
-fn games_eligibility_favorites_and_cleanup_reject_souvenir_only_targets() {
+fn games_eligibility_favorites_and_cleanup_reject_non_tradable_targets() {
     let (mut world, profile) = full_world_at(5 * DAY_MS);
     let (catalog, _, _, _) = full_data();
     let souvenir = catalog

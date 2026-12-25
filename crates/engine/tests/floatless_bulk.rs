@@ -407,6 +407,69 @@ fn floatless_mint_and_seed_paths_normalize_attributes() {
 }
 
 #[test]
+fn shop_trade_reserved_instances_ignore_invalid_lines() {
+    let (mut world, sku, profile) = floatless_world(736);
+    let stock = world.vault_stock_units(&sku);
+    assert!(stock >= 2);
+    world
+        .mint_stack(&profile, STICKER, 1, 33, "test", None, None)
+        .expect("give stack");
+    let invalid_instance = world
+        .mint_instance(
+            &profile,
+            &sku,
+            0,
+            None,
+            Some("normal".to_string()),
+            100,
+            "test",
+            None,
+            None,
+        )
+        .expect("player-owned invalid offer line");
+    let request = ShopTradeRequest {
+        give_instances: Vec::new(),
+        give_stacks: vec![ShopGiveStackLine {
+            sku: STICKER.to_string(),
+            qty: 1,
+        }],
+        receive_items: vec![
+            ShopReceiveLine {
+                instance_id: Some(invalid_instance),
+                sku: None,
+                qty: Some(1),
+                expected_unit_price_cents: None,
+            },
+            ShopReceiveLine {
+                instance_id: None,
+                sku: Some(sku.clone()),
+                qty: Some(stock),
+                expected_unit_price_cents: None,
+            },
+        ],
+        expected_give_value_cents: None,
+        expected_receive_value_cents: None,
+        expected_topup_cents: None,
+    };
+    let preview = world
+        .preview_shop_trade(&profile, &request)
+        .expect("preview");
+    assert_eq!(preview.receive_lines.len(), 2);
+    assert!(!preview.receive_lines[0].valid);
+    assert_eq!(
+        preview.receive_lines[0].reason.as_deref(),
+        Some("instance_unavailable")
+    );
+    assert!(
+        preview.receive_lines[1].valid,
+        "invalid instance line must not reserve floatless bulk stock: {:?}",
+        preview.receive_lines[1]
+    );
+    assert_eq!(preview.receive_lines[1].available, stock);
+    assert_eq!(preview.receive_lines[1].qty, stock);
+}
+
+#[test]
 fn checkout_preview_counts_only_valid_lines_for_floatless_carts() {
     let (world, sku, profile) = floatless_world(735);
     let quote = sku_quote(&world, &sku, Some(&profile)).expect("quote");

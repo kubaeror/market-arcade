@@ -77,13 +77,12 @@ fn normalized_input_micro(
     mul_div_sat((float_micro - min).clamp(0, span), 1_000_000, span).clamp(0, 1_000_000)
 }
 
-fn base_range(base: &BaseMeta) -> (i64, i64) {
-    let min = base.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
-    let max = base
-        .max_float_micro
-        .unwrap_or(1_000_000)
-        .clamp(min, 1_000_000);
-    (min, max)
+fn base_range(base: &BaseMeta) -> Option<(i64, i64)> {
+    let min = base.min_float_micro?;
+    let max = base.max_float_micro?;
+    let min = min.clamp(0, 1_000_000);
+    let max = max.clamp(min, 1_000_000);
+    Some((min, max))
 }
 
 fn resolve_variant(
@@ -183,6 +182,10 @@ fn eligible_output_bases(
             }
         }
     }
+    // Float-mapped trade-up outputs require both authored float bounds. Exclude
+    // floatless/absent-bound bases (for example vanilla knives) consistently
+    // across the shared Covert pool and standard collection pools.
+    bases.retain(|base| base_range(base).is_some());
     bases.sort_by(|a, b| a.id.cmp(&b.id));
     bases
 }
@@ -425,7 +428,9 @@ pub(super) fn plan_trade_up(
             if probability_bps <= 0 {
                 continue;
             }
-            let (min, max) = base_range(&base);
+            let Some((min, max)) = base_range(&base) else {
+                continue;
+            };
             let float_micro = min.saturating_add(mul_div_sat(
                 normalized_avg_micro,
                 max.saturating_sub(min),

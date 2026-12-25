@@ -2519,6 +2519,10 @@ fn concrete_hidden_stock_excluded_from_virtual_caps_while_denominator_is_full_ca
     let stickers_before = baseline["stickers"].clone();
     let collectibles_before = baseline["collectibles"].clone();
     let keys_before = baseline["keys"].clone();
+    assert_eq!(
+        stickers_before.max_units, 14_545_121,
+        "sticker unit cap scales by the full 11,927-SKU catalog denominator / 82 curated baseline: 100,000 * 11,927 / 82"
+    );
     assert_eq!(world.vault_stock_units(&souvenir.id), 0);
     assert_eq!(world.vault_stock_units(&collectible.id), 0);
 

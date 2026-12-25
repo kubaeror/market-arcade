@@ -361,6 +361,79 @@ fn invalid_inputs_mixed_editions_rarity_locks_escrow_and_count() {
 }
 
 #[test]
+fn covert_tradeup_excludes_floatless_absent_bound_output_bases() {
+    let (mut catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let floatless_base_id = "skin-41061f8a5cc4".to_string();
+    let floatless_sku_id = "skin-41061f8a5cc4_fn_normal".to_string();
+    {
+        let base = catalog
+            .base_items
+            .iter_mut()
+            .find(|base| base.id == floatless_base_id)
+            .expect("bayonet base");
+        base.min_float_micro = None;
+        base.max_float_micro = None;
+    }
+    for sku in catalog
+        .skus
+        .iter_mut()
+        .filter(|sku| sku.base_id == floatless_base_id)
+    {
+        sku.min_float_micro = None;
+        sku.max_float_micro = None;
+        sku.wear = None;
+        sku.wear_name = None;
+    }
+    let config = content.config.clone();
+    let mut world = engine::world::initialize_new_world(&catalog, &content, &config, 730, T0)
+        .expect("floatless-tradeup world initializes");
+    let profile = world
+        .create_profile("Alchemy Floatless", Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    let ids = mint_many(&mut world, &profile, COVERT_NORMAL, 5, 250_000);
+    let preview = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: ids.clone(),
+            },
+        )
+        .expect("covert preview");
+    assert!(!preview.possible_outputs.is_empty());
+    assert!(
+        preview
+            .possible_outputs
+            .iter()
+            .all(|out| out.base_id != floatless_base_id),
+        "floatless vanilla base must be excluded from the covert output pool"
+    );
+    for out in &preview.possible_outputs {
+        assert_ne!(out.sku, floatless_sku_id);
+        let base = world.catalog.base(&out.base_id).expect("output base");
+        assert!(base.min_float_micro.is_some() && base.max_float_micro.is_some());
+        let meta = world.catalog.sku(&out.sku).expect("output sku");
+        assert!(!engine::vault::unique::sku_is_floatless_unique(meta));
+        assert!(!out.wear.is_empty());
+    }
+    assert_eq!(
+        preview
+            .possible_outputs
+            .iter()
+            .map(|out| out.probability_bps)
+            .sum::<i64>(),
+        10_000
+    );
+
+    let result = world
+        .execute_trade_up(&profile, &TradeUpRequest { instance_ids: ids }, T0)
+        .expect("covert execute");
+    let output_meta = world.catalog.sku(&result.output_sku).expect("output meta");
+    assert!(!engine::vault::unique::sku_is_floatless_unique(output_meta));
+    assert!(!result.wear.is_empty());
+}
+
+#[test]
 fn covert_contracts_use_knife_glove_pool_and_restrict_st_to_knives() {
     let (mut world, profile) = setup();
     // Normal Covert: 5 inputs -> knife or glove.

@@ -265,10 +265,8 @@ pub fn mint_exact_sku_prize_prepared(
         None,
         None,
     )?;
+    world.apply_instance_attributes(&item_id, pattern_seed, pattern_tier.clone(), pattern_label);
     if let Some(instance) = world.inventory.instances.get_mut(&item_id) {
-        instance.pattern_seed = Some(pattern_seed);
-        instance.pattern_tier.clone_from(&pattern_tier);
-        instance.pattern_label = pattern_label;
         instance.promo_purchase = false;
     } else {
         return Err(WorldError::InstanceNotFound {

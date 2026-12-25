@@ -123,9 +123,16 @@ impl crate::world::World {
         let output_sku = output.sku.clone();
         let output_meta = self.catalog.sku(&output_sku).cloned();
         let float_micro = output.float_micro;
-        let wear = output.wear.clone();
         let edition = plan.edition.clone();
         let pattern_seed = rng.next_u32();
+        let floatless = output_meta
+            .as_ref()
+            .is_some_and(crate::vault::unique::sku_is_floatless_unique);
+        let wear = if floatless {
+            String::new()
+        } else {
+            output.wear.clone()
+        };
         let (float_micro, pattern_seed) = match output_meta.as_ref() {
             Some(meta) => {
                 crate::vault::unique::normalize_unique_attributes(meta, float_micro, pattern_seed)

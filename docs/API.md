@@ -3407,11 +3407,15 @@ are not Upgrader stakes/targets or game favorites.
   normalized consistently across every mint path (seeded retail/venue books,
   container openings, game/progression rewards, campaigns/booms, market-maker
   and dev liquidity seeders): `float_micro = 0`, `pattern_seed = Some(0)`, no
-  pattern tier/label and no float/pattern premium; container outcomes omit
-  range bounds/percentile/tier/badges for floatless drops. Generated
+  pattern tier/label, no derived wear (`wear: null`) and no float/pattern
+  premium; container outcomes omit wear/range bounds/percentile/tier/badges for
+  floatless drops. Floatless/absent-bound bases are excluded from trade-up
+  output pools. Generated
   `(sku, float_micro, pattern_seed)` pairs dedupe within pools/active offers
   via deterministic rerolls and a bounded salt phase; trade-up outputs keep the
-  normalized average float mapping unchanged.
+  normalized average float mapping unchanged. Floatless/absent-bound trade-up
+  output bases (for example vanilla knives) are excluded from eligible output
+  pools.
 - **Difficulty pricing:** anonymous reads and unknown actors use Standard
   difficulty anchors; an authenticated viewer's profile difficulty selects
   `vault_base_markup_bps`, `vault_base_buyback_margin_bps`,
@@ -4309,7 +4313,9 @@ Contraband, unlocked and unescrowed; each input collection must have an
 eligible output. Curated catalog ruling: because the curated catalog gives
 knives/gloves `collection: null`, when all blade/glove bases have no
 collection metadata the Covert pool is shared across all input collections;
-StatTrak Covert contracts only allow knives. Preview response: `instance_ids`,
+StatTrak Covert contracts only allow knives. Output bases must have both
+authored float bounds, so floatless/absent-bound bases (e.g. vanilla knives)
+are excluded from the eligible output pool. Preview response: `instance_ids`,
 `input_skus`, `rarity`, `contract_kind` (`standard|covert`), `output_rarity`,
 `edition`, `stat_trak`, `required_inputs`, `input_cost_basis_cents`,
 `normalized_float_avg_micro`, `lock_ms`, `collections` (`collection`,
