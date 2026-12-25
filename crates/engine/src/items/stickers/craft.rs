@@ -4,6 +4,7 @@
 use crate::error::WorldError;
 use crate::inventory::AppliedSticker;
 use crate::mib::MibSignal;
+use domain::enums::TradePlatform;
 
 use super::types::{StickerCraftPreview, StickerCraftRequest, StickerCraftResult};
 use super::validation::{collect_requested, plan_slots, validate_instance};
@@ -160,7 +161,8 @@ impl crate::world::World {
         // Consume sticker stacks using the standard sell plan, then attribute
         // the consumed proportional basis to each planned sticker.
         for (sku, qty) in &requested {
-            let plan = self.plan_sell(profile_id, sku, true, *qty, None)?;
+            let plan =
+                self.plan_sell_for(TradePlatform::NonMarket, profile_id, sku, true, *qty, None)?;
             if let crate::inventory::SellPlan::Stacks(takes) = &plan {
                 self.apply_stack_plan(profile_id, sku, takes)?;
             }

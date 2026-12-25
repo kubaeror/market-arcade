@@ -18,7 +18,8 @@ pub mod pricebook;
 pub mod rng;
 
 pub use enums::{
-    ContactId, Difficulty, LockKind, ObjectiveKind, RewardKind, SkillPath, Venue, Wallet,
+    ContactId, Difficulty, LockKind, LockScope, ObjectiveKind, RewardKind, SkillPath,
+    TradePlatform, Venue, Wallet,
 };
 pub use error::DomainError;
 pub use money::{Bps, Micro, Money};

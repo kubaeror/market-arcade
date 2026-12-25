@@ -1148,7 +1148,28 @@ fn virtual_stack_checkout_buyback_and_unique_buyback_update_supply() {
     assert_eq!(world.vault_concrete_house_qty(&stack_sku), 0);
     assert_eq!(world.vault_stock_units(&stack_sku), stack_stock_before - 3);
 
-    // Still locked -> buyback rejected.
+    // Vault checkout acquisition blocks Market only: same-platform Vault
+    // buyback is available immediately while a Market sell is locked until
+    // the purchase lock expires.
+    assert_eq!(
+        player_stack.lock_scope,
+        domain::enums::LockScope::Market,
+        "Vault checkout blocks Market only"
+    );
+    assert_eq!(
+        world
+            .plan_sell_for(
+                domain::enums::TradePlatform::Market,
+                &profile,
+                &stack_sku,
+                true,
+                1,
+                None,
+            )
+            .expect_err("market blocked")
+            .code(),
+        "item_locked"
+    );
     let stack_buyback = BuybackRequest {
         items: vec![BuybackLineRequest {
             instance_id: None,
@@ -1157,7 +1178,13 @@ fn virtual_stack_checkout_buyback_and_unique_buyback_update_supply() {
             stack_id: None,
         }],
     };
-    assert!(world.preview_buyback(&profile, &stack_buyback).is_err());
+    let immediate_buyback = world
+        .preview_buyback(&profile, &stack_buyback)
+        .expect("same-platform buyback preview allowed immediately");
+    assert_eq!(
+        immediate_buyback.total_cents,
+        immediate_buyback.lines[0].unit_price_cents * 2
+    );
     world.world_time_ms = T0 + i64::try_from(world.rules.purchase_lock_ms).unwrap_or(0) + 1;
     let category_units_before_buyback = world.vault_category_cap_status(&stack_category).units;
     let preview = world

@@ -2,7 +2,7 @@
 
 mod common;
 
-use domain::enums::{Difficulty, LockKind};
+use domain::enums::{Difficulty, LockKind, TradePlatform};
 use engine::WorldError;
 use engine::market::requests::OrderRequest;
 use engine::market::state::OrderStatus;
@@ -228,6 +228,7 @@ fn price_time_priority_and_self_match_skip() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn ioc_market_orders_partial_slippage_confirm_and_cancel() {
     let (mut world, _) = common::market_world(T0);
     let alice = profile(&mut world, "Alice", Difficulty::Casual);
@@ -309,8 +310,14 @@ fn ioc_market_orders_partial_slippage_confirm_and_cancel() {
         .expect("partial sell");
     assert_eq!(partial_sell.order.status, OrderStatus::Cancelled);
     assert_eq!(partial_sell.order.filled_qty, 1);
-    // Remaining 1 unit of the 2 requested was returned; Bob still has 2 units total after selling 1 of 3.
-    assert_eq!(world.available_units(&bob, STACK, true), 2);
+    // Remaining 1 unit of the 2 requested was returned; Bob's earlier
+    // Market fill is immediately usable on Market (same platform), so all
+    // 3 remaining units are available here while Platform 2 stays locked.
+    assert_eq!(
+        world.available_units_for(TradePlatform::Market, &bob, STACK, true),
+        3
+    );
+    assert_eq!(world.available_units(&bob, STACK, true), 3);
     assert_eq!(balance(&world, &bob), (34_900 + 104, 0));
     assert_eq!(
         world.order_view_by_id(&bid.order.id).expect("bid").status,
@@ -440,25 +447,32 @@ fn validation_errors_and_lock_enforcement() {
         too_expensive,
         WorldError::InsufficientFunds { .. }
     ));
-    // No items owned by Bob yet for UNIQUE (he bought one but it is locked).
-    let locked = world
-        .place_order(&bob, &limit("sell", UNIQUE, 1200, 1, None), T0)
-        .expect_err("locked");
-    match locked {
+    // Bob bought UNIQUE on Market: the purchase lock blocks Platform 2 only,
+    // so it cannot be sold through a non-Market venue until expiry but can be
+    // relisted on Market immediately (same-platform trading is unlocked).
+    let locked_for_platform2 = world
+        .plan_sell_for(TradePlatform::NonMarket, &bob, UNIQUE, false, 1, None)
+        .expect_err("platform2 locked");
+    match locked_for_platform2 {
         WorldError::ItemLocked { unlock_at_ms, .. } => assert_eq!(unlock_at_ms, T0 + 1_800_000),
         other => panic!("unexpected error: {other}"),
     }
     world.advance_ticks(5);
     assert!(matches!(
-        world.place_order(&bob, &limit("sell", UNIQUE, 1200, 1, None), T0),
+        world.plan_sell_for(TradePlatform::NonMarket, &bob, UNIQUE, false, 1, None),
         Err(WorldError::ItemLocked { .. })
     ));
-    world.advance_ticks(1);
     let listed = world
         .place_order(&bob, &limit("sell", UNIQUE, 1200, 1, None), T0)
-        .expect("unlocked after 30 game minutes");
+        .expect("market same-platform sell is unlocked immediately");
     assert_eq!(listed.order.status, OrderStatus::Open);
     assert_eq!(ask.order.qty, 1);
+    world.advance_ticks(1);
+    assert_eq!(
+        world.available_units_for(TradePlatform::NonMarket, &bob, UNIQUE, false),
+        0,
+        "listed instance remains escrowed"
+    );
 }
 
 #[test]

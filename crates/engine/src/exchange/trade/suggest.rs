@@ -1,6 +1,7 @@
 //! Server-authoritative Trade upgrade suggestions ("What you can get" /
 //! "Trade up to") for a selected give basket + Vault top-up budget.
 
+use domain::enums::TradePlatform;
 use std::collections::BTreeSet;
 
 use domain::enums::Wallet;
@@ -148,7 +149,7 @@ fn validate_give(
                 available: 0,
             });
         }
-        if instance.is_locked(now) {
+        if instance.is_locked_for(now, TradePlatform::NonMarket) {
             return Err(WorldError::ItemLocked {
                 item_id: id.clone(),
                 unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
@@ -195,7 +196,8 @@ fn validate_give(
     }
     if let Some(owner) = viewer {
         for (sku, qty) in stack_totals {
-            let plan = world.plan_sell(owner, &sku, true, qty, None)?;
+            let plan =
+                world.plan_sell_for(TradePlatform::NonMarket, owner, &sku, true, qty, None)?;
             if plan.qty() != qty {
                 return Err(WorldError::InsufficientItems {
                     sku,

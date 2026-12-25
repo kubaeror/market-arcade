@@ -1,5 +1,6 @@
 //! Quiet Desk escrow locking/release helpers.
 
+use domain::enums::TradePlatform;
 use std::collections::BTreeMap;
 
 use super::state::{QuietDeal, QuietDealEscrow};
@@ -56,7 +57,7 @@ impl crate::world::World {
                     available: 0,
                 });
             }
-            if instance.is_locked(now) {
+            if instance.is_locked_for(now, TradePlatform::NonMarket) {
                 return Err(WorldError::ItemLocked {
                     item_id: id.clone(),
                     unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
@@ -64,7 +65,14 @@ impl crate::world::World {
             }
         }
         for line in give_stacks {
-            let plan = self.plan_sell(profile_id, &line.sku, true, line.qty, None)?;
+            let plan = self.plan_sell_for(
+                TradePlatform::NonMarket,
+                profile_id,
+                &line.sku,
+                true,
+                line.qty,
+                None,
+            )?;
             if plan.qty() != line.qty {
                 return Err(WorldError::InsufficientItems {
                     sku: line.sku.clone(),
@@ -81,7 +89,14 @@ impl crate::world::World {
         }
         let mut stack_lots = Vec::new();
         for line in give_stacks {
-            let plan = self.plan_sell(profile_id, &line.sku, true, line.qty, None)?;
+            let plan = self.plan_sell_for(
+                TradePlatform::NonMarket,
+                profile_id,
+                &line.sku,
+                true,
+                line.qty,
+                None,
+            )?;
             let takes = match plan {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
@@ -150,6 +165,9 @@ impl crate::world::World {
                     cost_basis_cents: lot.cost_basis_cents,
                     origin_source: lot.origin_source.clone(),
                     promo_purchase: lot.promo_purchase,
+                    unlock_at_ms: None,
+                    lock_kind: None,
+                    lock_scope: domain::enums::LockScope::Both,
                 })
                 .collect();
             self.return_stack_lots(&deal.profile_id, &lots, "quiet");

@@ -72,8 +72,14 @@ pub struct InventoryEntryDto {
     pub stickers: Vec<AppliedSticker>,
     /// Display previews of applied stickers (slot, SKU, name, image).
     pub sticker_previews: Vec<engine::items::stickers::StickerPreview>,
-    /// Whether the entry is locked now.
+    /// Whether the entry is locked now (any active lock, legacy flag).
     pub locked: bool,
+    /// Platform scope of the active lock (`market`, `non_market`, `both`).
+    pub lock_scope: String,
+    /// Whether the entry is locked for Market actions now.
+    pub locked_market: bool,
+    /// Whether the entry is locked for non-Market (Platform 2) actions now.
+    pub locked_non_market: bool,
     /// Lock kind.
     pub lock_kind: Option<String>,
     /// Unlock timestamp in game ms.

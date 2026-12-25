@@ -1,6 +1,7 @@
 #![allow(clippy::wildcard_imports)]
 
 use super::*;
+use domain::enums::TradePlatform;
 
 impl World {
     pub(super) fn bot_create_wanted(
@@ -242,7 +243,7 @@ impl World {
         let mut stacks = Vec::new();
         for instance in owned_instances {
             if !instance.is_escrowed()
-                && !instance.is_locked(self.world_time_ms)
+                && !instance.is_locked_for(self.world_time_ms, TradePlatform::Market)
                 && instance_ids.len() < 2
             {
                 instance_ids.push(instance.id.clone());
@@ -261,7 +262,10 @@ impl World {
                 };
             owned_stacks.sort_by(|a, b| a.id.cmp(&b.id));
             for stack in owned_stacks {
-                if !stack.is_collateral() && !stack.is_locked(self.world_time_ms) && stack.qty > 0 {
+                if !stack.is_collateral()
+                    && !stack.is_locked_for(self.world_time_ms, TradePlatform::Market)
+                    && stack.qty > 0
+                {
                     stacks.push(StackLine {
                         sku: stack.sku.clone(),
                         qty: 1,
@@ -373,7 +377,7 @@ impl World {
             let unit = self.sku_fvm_cents(&sku).max(1);
             let basis = unit.saturating_mul(i64::try_from(qty).unwrap_or(1));
             if self
-                .mint_stack(
+                .mint_stack_scoped(
                     &firm.actor_id,
                     &sku,
                     qty,
@@ -381,6 +385,7 @@ impl World {
                     "care_package",
                     Some(unlock_at),
                     Some(LockKind::Reward),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
                 )
                 .is_ok()
             {
@@ -411,7 +416,9 @@ impl World {
         let owned_stacks: Vec<(String, u64)> = owned_stack_refs
             .into_iter()
             .filter(|stack| {
-                stack.qty > 0 && !stack.is_locked(self.world_time_ms) && !stack.is_collateral()
+                stack.qty > 0
+                    && !stack.is_locked_for(self.world_time_ms, TradePlatform::Market)
+                    && !stack.is_collateral()
             })
             .map(|stack| (stack.sku.clone(), stack.qty))
             .collect();

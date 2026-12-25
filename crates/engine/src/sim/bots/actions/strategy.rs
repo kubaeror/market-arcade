@@ -18,6 +18,7 @@ use crate::sim::bots::{BotBestAsk, BotBookCache};
 use crate::vault::supply::SupplyTier;
 use crate::vault::unique::pattern_from_phase;
 use crate::wanted::{WantedCriteria, WantedStatus};
+use domain::enums::TradePlatform;
 
 /// Maximum cached ordering depth inspected per bot decision.
 const BOT_BOOK_SAMPLE_DEPTH: usize = 256;
@@ -426,7 +427,7 @@ impl World {
                     if let Some(instance) = self.inventory.instances.get(id)
                         && !instance.is_escrowed()
                         && !instance.is_collateral()
-                        && !instance.is_locked(now)
+                        && !instance.is_locked_for(now, TradePlatform::Market)
                     {
                         out.push(instance.clone());
                     }
@@ -462,7 +463,7 @@ impl World {
                     if let Some(stack) = self.inventory.stacks.get(id)
                         && stack.qty > 0
                         && !stack.is_collateral()
-                        && !stack.is_locked(now)
+                        && !stack.is_locked_for(now, TradePlatform::Market)
                     {
                         out.push(stack.clone());
                     }

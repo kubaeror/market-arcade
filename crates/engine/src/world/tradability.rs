@@ -5,6 +5,8 @@
 //! five collectible kinds are hidden from Vault retail. No promotions are
 //! allowed on any non-tradable SKU.
 
+use domain::enums::TradePlatform;
+
 use crate::error::WorldError;
 
 /// Guarded value of a mixed promo/non-promo stack sale.
@@ -131,7 +133,9 @@ impl crate::world::World {
         sku: &str,
         qty: u64,
     ) -> Option<i64> {
-        let plan = self.plan_sell(owner_id, sku, true, qty, None).ok()?;
+        let plan = self
+            .plan_sell_for(TradePlatform::NonMarket, owner_id, sku, true, qty, None)
+            .ok()?;
         match plan {
             crate::inventory::SellPlan::Stacks(takes) => takes
                 .iter()
@@ -162,7 +166,9 @@ impl crate::world::World {
         if qty == 0 {
             return None;
         }
-        let plan = self.plan_sell(owner_id, sku, true, qty, None).ok()?;
+        let plan = self
+            .plan_sell_for(TradePlatform::NonMarket, owner_id, sku, true, qty, None)
+            .ok()?;
         let crate::inventory::SellPlan::Stacks(takes) = plan else {
             return None;
         };

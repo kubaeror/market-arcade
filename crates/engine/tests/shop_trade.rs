@@ -582,7 +582,13 @@ fn execute_transfers_give_items_and_consumes_promo_for_received_items() {
     assert_eq!(given_instance.owner_id, HOUSE_RETAIL_ACTOR);
     assert_eq!(given_instance.source, "vault_buyback");
     assert!(!given_instance.promo_purchase);
-    assert_eq!(given_instance.unlock_at_ms, None);
+    assert_eq!(
+        given_instance.lock_scope,
+        domain::enums::LockScope::Market,
+        "given items entering house retail block Market only"
+    );
+    assert_eq!(given_instance.lock_kind, Some(LockKind::Purchase));
+    assert_eq!(given_instance.unlock_at_ms, Some(result.lock_until_ms));
     assert!(!world.inventory.stacks.contains_key(&give_stack_id));
     assert_eq!(house_stack_qty(&world, STICKER), house_stack_before + 2);
     assert_eq!(
@@ -615,6 +621,7 @@ fn execute_transfers_give_items_and_consumes_promo_for_received_items() {
     assert_eq!(stack.cost_basis_total_cents, received.total_cents);
     assert!(stack.promo_purchase);
     assert_eq!(stack.lock_kind, Some(LockKind::Purchase));
+    assert_eq!(stack.lock_scope, domain::enums::LockScope::Market);
     assert_eq!(stack.unlock_at_ms, Some(result.lock_until_ms));
     assert_eq!(stack.source, "vault");
     assert_eq!(stack.locker_id.as_deref(), Some("locker_2"));
@@ -1874,6 +1881,7 @@ fn virtual_mode_mints_unique_slot_and_deducts_virtual_stack_stock() {
     assert_eq!(minted.source, "vault");
     assert_eq!(minted.origin_source, "vault_initial");
     assert_eq!(minted.lock_kind, Some(LockKind::Purchase));
+    assert_eq!(minted.lock_scope, domain::enums::LockScope::Market);
     assert!(minted.unlock_at_ms.is_some());
     assert!(world.vault_virtual_sold_slots(&unique_sku).contains(&slot));
     assert_eq!(

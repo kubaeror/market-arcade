@@ -5,7 +5,7 @@
 
 mod common;
 
-use domain::enums::{Difficulty, LockKind};
+use domain::enums::{Difficulty, LockKind, LockScope};
 use engine::items::{ContainerOpenRequest, ContainerPreview};
 use engine::mib::MibSignal;
 use engine::world::World;
@@ -156,6 +156,7 @@ fn open_consumes_inputs_inherits_basis_locks_and_emits_signals() {
         assert_eq!(instance.owner_id, profile);
         assert_eq!(instance.source, "container");
         assert_eq!(instance.lock_kind, Some(LockKind::Container));
+        assert_eq!(instance.lock_scope, LockScope::Market);
         assert!(!instance.is_escrowed());
         assert_eq!(instance.unlock_at_ms, Some(result.lock_until_ms));
         assert!(instance.is_locked(world.world_time_ms));
@@ -173,6 +174,7 @@ fn open_consumes_inputs_inherits_basis_locks_and_emits_signals() {
         assert_eq!(stack.owner_id, profile);
         assert_eq!(stack.source, "container");
         assert_eq!(stack.lock_kind, Some(LockKind::Container));
+        assert_eq!(stack.lock_scope, LockScope::Market);
         assert_eq!(stack.unlock_at_ms, Some(result.lock_until_ms));
     }
     assert_eq!(

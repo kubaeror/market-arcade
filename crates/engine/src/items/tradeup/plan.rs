@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 
 use super::CollectionShare;
 use crate::catalog_index::BaseMeta;
+use domain::enums::TradePlatform;
+
 use crate::error::WorldError;
 use crate::valuation::mul_div_sat;
 use crate::vault::pricing::wear_from_float;
@@ -232,12 +234,10 @@ pub(super) fn plan_trade_up(
                 "instance `{id}` is escrowed in an order"
             )));
         }
-        if let Some(unlock) = instance.unlock_at_ms
-            && unlock > now
-        {
+        if instance.is_locked_for(now, TradePlatform::NonMarket) {
             return Err(WorldError::ItemLocked {
                 item_id: id.clone(),
-                unlock_at_ms: unlock,
+                unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
             });
         }
         let meta = world

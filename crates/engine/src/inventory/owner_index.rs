@@ -148,6 +148,7 @@ mod tests {
             acquired_at_ms: 0,
             unlock_at_ms: None,
             lock_kind: None,
+            lock_scope: domain::enums::LockScope::Both,
             cost_basis_cents: 0,
             source: String::new(),
             origin_source: String::new(),

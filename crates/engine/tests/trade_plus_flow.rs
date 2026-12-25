@@ -730,7 +730,7 @@ fn legacy_hydration_marks_expired_locks_without_notification_burst() {
     assert!(
         world
             .trade_lock_notified
-            .contains(&format!("stack:{expired_stack}:{}", now - 1_000))
+            .contains(&format!("stack:{expired_stack}:{}:both", now - 1_000))
     );
 }
 

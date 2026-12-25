@@ -339,7 +339,9 @@ derived catalog/seeds and legacy market anchors/content definitions.
   also validates lightweight intrinsic invariants (positive tick/locks,
   ascending speed presets including 1, offline speed 1, heartbeat bounds,
   required difficulties, unique profile ids, active-session profile/speed
-  consistency).
+  consistency, and lock-scope consistency: concrete `market`/`non_market`
+  scopes require a complete lock record; legacy missing `lock_scope` decodes
+  as `both` and is omitted on serialize to preserve previous snapshot bytes).
 - **Metadata and drift:** new snapshots persist `snapshot_meta` with
   `catalog_version`/`catalog_fingerprint`, `catalog_structure_fingerprint`
   (sorted SKU/base ID sets), `content_version`/`content_fingerprint`

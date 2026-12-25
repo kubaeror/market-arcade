@@ -3,6 +3,7 @@
 //! with active promo/stock caps, top-up computation and structured change
 //! detection.
 
+use domain::enums::TradePlatform;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -109,12 +110,10 @@ fn plan_give(
                 "instance `{instance_id}` is escrowed in an order"
             )));
         }
-        if let Some(unlock) = instance.unlock_at_ms
-            && unlock > world.world_time_ms
-        {
+        if instance.is_locked_for(world.world_time_ms, TradePlatform::NonMarket) {
             return Err(WorldError::ItemLocked {
                 item_id: instance_id.clone(),
-                unlock_at_ms: unlock,
+                unlock_at_ms: instance.unlock_at_ms.unwrap_or(world.world_time_ms),
             });
         }
         world.ensure_sku_tradable(&instance.sku)?;
@@ -189,7 +188,14 @@ fn plan_give(
                 "duplicate give stack sku `{sku}`"
             )));
         }
-        let takes = match world.plan_sell(profile_id, &sku, true, line.qty, None)? {
+        let takes = match world.plan_sell_for(
+            TradePlatform::NonMarket,
+            profile_id,
+            &sku,
+            true,
+            line.qty,
+            None,
+        )? {
             SellPlan::Stacks(takes) => takes,
             SellPlan::Instances(_) => {
                 return Err(WorldError::InvalidQty(format!(
@@ -399,7 +405,7 @@ fn plan_receive(
             let owned_by_house = instance.owner_id == HOUSE_RETAIL_ACTOR
                 && !instance.is_escrowed()
                 && !instance.is_collateral()
-                && !instance.is_locked(world.world_time_ms);
+                && !instance.is_locked_for(world.world_time_ms, TradePlatform::NonMarket);
             let available = u64::from(owned_by_house);
             let quote = instance_quote(world, &instance, Some(profile_id))?;
             let normal_unit = instance_normal_sale_cents(world, &instance, Some(profile_id))?;

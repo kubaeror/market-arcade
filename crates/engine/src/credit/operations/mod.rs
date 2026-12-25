@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::Wallet;
+use domain::enums::TradePlatform;
 
 use super::COLLATERAL_MARKER;
 use super::state::{
@@ -97,7 +98,7 @@ impl World {
                     "instance `{id}` is escrowed"
                 )));
             }
-            if instance.is_locked(now) {
+            if instance.is_locked_for(now, TradePlatform::NonMarket) {
                 return Err(WorldError::ItemLocked {
                     item_id: id.clone(),
                     unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
@@ -127,7 +128,8 @@ impl World {
             *totals.entry(line.sku.clone()).or_insert(0) += line.qty;
         }
         for (sku, qty) in totals {
-            let _ = self.plan_sell(actor_id, &sku, true, qty, None)?;
+            let _ =
+                self.plan_sell_for(TradePlatform::NonMarket, actor_id, &sku, true, qty, None)?;
             let market = self.credit_guarded_stack_line_market_value(actor_id, &sku, qty);
             let (coll, _) = self.credit_collateral_value_for_sku(&sku, market);
             value = value.saturating_add(coll);
@@ -285,11 +287,24 @@ impl World {
         }
         let mut new_stacks = Vec::new();
         for line in stacks {
-            let plan = self.plan_sell(actor_id, &line.sku, true, line.qty, None)?;
+            let plan = self.plan_sell_for(
+                TradePlatform::NonMarket,
+                actor_id,
+                &line.sku,
+                true,
+                line.qty,
+                None,
+            )?;
             let takes = match plan {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
+            let (source_unlock_at_ms, source_lock_kind, source_lock_scope) = takes
+                .first()
+                .and_then(|take| self.inventory.stacks.get(&take.stack_id))
+                .map_or((None, None, domain::enums::LockScope::Both), |stack| {
+                    (stack.unlock_at_ms, stack.lock_kind, stack.lock_scope)
+                });
             let lots = self.apply_stack_plan(actor_id, &line.sku, &takes)?;
             for lot in lots {
                 if lot.qty == 0 {
@@ -300,15 +315,16 @@ impl World {
                 } else {
                     lot.origin_source
                 };
-                let id = self.mint_stack_with_origin(
+                let id = self.mint_stack_with_origin_scoped(
                     actor_id,
                     &lot.sku,
                     lot.qty,
                     lot.cost_basis_cents,
                     "credit_collateral",
                     &origin,
-                    None,
-                    None,
+                    source_unlock_at_ms,
+                    source_lock_kind,
+                    source_lock_scope,
                 )?;
                 if let Some(stack) = self.inventory.stacks.get_mut(&id) {
                     stack.collateral_id = Some(COLLATERAL_MARKER.to_string());

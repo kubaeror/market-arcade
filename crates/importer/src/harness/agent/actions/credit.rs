@@ -1,5 +1,6 @@
 //! Scripted credit collateral, borrowing, repayment and bundle lifecycle.
 
+use domain::enums::TradePlatform;
 use engine::credit::{CreditBorrowRequest, CreditCollateralRequest, CreditRepayRequest};
 use engine::lots::CreateBundleRequest;
 use engine::venues::StackLine;
@@ -20,10 +21,11 @@ pub(in crate::harness::agent) fn attempt_credit_and_bundle(
             .as_ref()
             .and_then(|id| world.inventory.stacks.get(id).cloned());
         if let Some(stack) = candidate
-            && world.available_units(&state.primary, &stack.sku, true) > 0
+            && world.available_units_for(TradePlatform::NonMarket, &state.primary, &stack.sku, true)
+                > 0
         {
             let available = world
-                .available_units(&state.primary, &stack.sku, true)
+                .available_units_for(TradePlatform::NonMarket, &state.primary, &stack.sku, true)
                 .max(1);
             let request = CreditCollateralRequest {
                 instance_ids: Vec::new(),
@@ -102,7 +104,8 @@ pub(in crate::harness::agent) fn attempt_credit_and_bundle(
             .as_ref()
             .and_then(|id| world.inventory.stacks.get(id).cloned());
         if let Some(stack) = candidate
-            && world.available_units(&state.primary, &stack.sku, true) > 0
+            && world.available_units_for(TradePlatform::NonMarket, &state.primary, &stack.sku, true)
+                > 0
         {
             let request = CreateBundleRequest {
                 stacks: vec![StackLine {

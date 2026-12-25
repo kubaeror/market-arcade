@@ -1,6 +1,6 @@
 //! Partner descriptor queries and available inventory projections.
 
-use domain::enums::{ContactId, Wallet};
+use domain::enums::{ContactId, TradePlatform, Wallet};
 
 use super::super::state::PartnerRef;
 use super::resolve::{partner_name, resolve_partner};
@@ -70,7 +70,7 @@ pub fn partner_inventory(
     for instance in world.inventory.instances.values() {
         if instance.owner_id != partner.actor_id
             || instance.is_escrowed()
-            || instance.is_locked(now)
+            || instance.is_locked_for(now, TradePlatform::NonMarket)
         {
             continue;
         }
@@ -127,7 +127,7 @@ pub fn partner_inventory(
     for stack in world.inventory.stacks.values() {
         if stack.owner_id == partner.actor_id
             && stack.qty > 0
-            && !stack.is_locked(now)
+            && !stack.is_locked_for(now, TradePlatform::NonMarket)
             && !stack.is_collateral()
         {
             *stacks.entry(stack.sku.clone()).or_insert(0) += stack.qty;

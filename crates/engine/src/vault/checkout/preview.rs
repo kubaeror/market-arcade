@@ -5,6 +5,7 @@ use super::{CheckoutLineView, CheckoutPreview, CheckoutRequest};
 use crate::error::WorldError;
 use crate::vault::pricing::{instance_quote, sku_quote};
 use crate::vault::state::{CheckoutChange, HOUSE_RETAIL_ACTOR};
+use domain::enums::TradePlatform;
 
 #[allow(clippy::too_many_lines)]
 fn price_lines(
@@ -74,7 +75,7 @@ fn price_lines(
             let quote = instance_quote(world, &instance, Some(profile_id))?;
             let owned_by_house = instance.owner_id == HOUSE_RETAIL_ACTOR
                 && !instance.is_escrowed()
-                && !instance.is_locked(world.world_time_ms);
+                && !instance.is_locked_for(world.world_time_ms, TradePlatform::NonMarket);
             let promo = world.vault_active_promo(&instance.sku);
             let available = u64::from(owned_by_house);
             let promo_available_units =

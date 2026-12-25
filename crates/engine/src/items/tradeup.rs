@@ -10,7 +10,7 @@ use crate::items::containers::reward_lock_until_ms;
 use crate::mib::MibSignal;
 use crate::valuation::mul_div_sat;
 use crate::vault::pricing::pattern_for;
-use domain::enums::LockKind;
+use domain::enums::{LockKind, TradePlatform};
 use domain::rng::StreamRng;
 use plan::{PlannedOutput, plan_trade_up};
 
@@ -134,7 +134,7 @@ impl crate::world::World {
                     .on_instance_removed(&removed.id, &removed.owner_id, &removed.sku);
             }
         }
-        let instance_id = self.mint_instance(
+        let instance_id = self.mint_instance_scoped(
             profile_id,
             &output_sku,
             float_micro,
@@ -144,6 +144,7 @@ impl crate::world::World {
             "trade_up",
             Some(lock_until_ms),
             Some(LockKind::TradeUp),
+            TradePlatform::NonMarket.acquisition_lock_scope(),
         )?;
         let (tier, label) = pattern_for(self, &output_sku, pattern_seed);
         if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {

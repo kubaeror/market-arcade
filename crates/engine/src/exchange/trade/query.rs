@@ -1,6 +1,7 @@
 //! Pure deterministic Trade inventory query: filters, sorting and pagination
 //! over a partner's available (and optionally locked) book.
 
+use domain::enums::TradePlatform;
 use std::cmp::Ordering;
 
 use crate::items::stickers::sticker_previews_for_instance;
@@ -120,7 +121,7 @@ fn collect_trade_items(
         if instance.owner_id != partner.actor_id || instance.is_escrowed() {
             continue;
         }
-        let locked = instance.is_locked(now);
+        let locked = instance.is_locked_for(now, TradePlatform::NonMarket);
         if locked && !include_locked {
             continue;
         }
@@ -150,7 +151,7 @@ fn collect_trade_items(
     for stack in world.inventory.stacks.values() {
         if stack.owner_id == partner.actor_id
             && stack.qty > 0
-            && !stack.is_locked(now)
+            && !stack.is_locked_for(now, TradePlatform::NonMarket)
             && !stack.is_collateral()
         {
             *stacks.entry(stack.sku.clone()).or_insert(0) += stack.qty;

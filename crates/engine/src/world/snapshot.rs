@@ -522,9 +522,38 @@ impl World {
             }
         }
         self.validate_profiles_and_session()?;
+        self.validate_lock_scopes()?;
         self.validate_auto_buy_invariants()?;
         self.games.validate_invariants()?;
         self.validate_market_maker_invariants()
+    }
+
+    /// Validates lock platform scope consistency across inventory records.
+    /// A concrete `Market`/`NonMarket` scope must belong to an active lock
+    /// record (expiry timestamp and lock kind present). Legacy/generic items
+    /// without the field decode as `Both` and remain valid.
+    fn validate_lock_scopes(&self) -> Result<(), WorldError> {
+        for (id, instance) in &self.inventory.instances {
+            if !instance.lock_scope.is_both()
+                && (instance.unlock_at_ms.is_none() || instance.lock_kind.is_none())
+            {
+                return Err(WorldError::Snapshot(format!(
+                    "snapshot instance `{id}` has lock_scope `{}` without a complete lock record",
+                    instance.lock_scope
+                )));
+            }
+        }
+        for (id, stack) in &self.inventory.stacks {
+            if !stack.lock_scope.is_both()
+                && (stack.unlock_at_ms.is_none() || stack.lock_kind.is_none())
+            {
+                return Err(WorldError::Snapshot(format!(
+                    "snapshot stack `{id}` has lock_scope `{}` without a complete lock record",
+                    stack.lock_scope
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn validate_profiles_and_session(&self) -> Result<(), WorldError> {

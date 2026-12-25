@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use domain::content::LootSpec;
-use domain::enums::LockKind;
+use domain::enums::{LockKind, TradePlatform};
 use domain::rng::StreamRng;
 
 use super::rewards::LootGrant;
@@ -111,7 +111,7 @@ pub fn mint_loot(
     let grant = if stackable {
         let unit_fvm = world.sku_fvm_cents(&sku).max(1);
         let basis = unit_fvm.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX));
-        let stack_id = world.mint_stack(
+        let stack_id = world.mint_stack_scoped(
             profile_id,
             &sku,
             qty,
@@ -119,6 +119,7 @@ pub fn mint_loot(
             source,
             Some(unlock_at_ms),
             Some(LockKind::Reward),
+            TradePlatform::NonMarket.acquisition_lock_scope(),
         )?;
         let _ = world.auto_file_stack(profile_id, &stack_id);
         LootGrant {
@@ -156,7 +157,7 @@ pub fn mint_loot(
         seen_attrs.insert((float_micro, pattern_seed));
         let wear = meta.wear.clone();
         let edition = meta.edition.clone();
-        let instance_id = world.mint_instance(
+        let instance_id = world.mint_instance_scoped(
             profile_id,
             &sku,
             float_micro,
@@ -166,6 +167,7 @@ pub fn mint_loot(
             source,
             Some(unlock_at_ms),
             Some(LockKind::Reward),
+            TradePlatform::NonMarket.acquisition_lock_scope(),
         )?;
         let (tier, label) = crate::vault::pricing::pattern_for(world, &sku, pattern_seed);
         if let Some(instance) = world.inventory.instances.get_mut(&instance_id) {

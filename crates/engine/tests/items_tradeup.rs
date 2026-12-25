@@ -5,7 +5,7 @@
 
 mod common;
 
-use domain::enums::{Difficulty, LockKind};
+use domain::enums::{Difficulty, LockKind, LockScope};
 use engine::items::{TradeUpPreview, TradeUpRequest};
 use engine::vault::pricing::wear_from_float;
 use engine::world::World;
@@ -161,6 +161,7 @@ fn execute_consumes_inputs_mints_locked_output_and_is_deterministic() {
     assert_eq!(output.source, "trade_up");
     assert_eq!(output.cost_basis_cents, 1_000);
     assert_eq!(output.lock_kind, Some(LockKind::TradeUp));
+    assert_eq!(output.lock_scope, LockScope::Market);
     assert_eq!(output.unlock_at_ms, Some(result.lock_until_ms));
     assert!(output.is_locked(world.world_time_ms));
     assert_eq!(result.cost_basis_cents, 1_000);

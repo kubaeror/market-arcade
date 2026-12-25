@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use domain::enums::{LockScope, TradePlatform};
 use domain::money::mul_div_half_up;
 
 use crate::error::WorldError;
@@ -70,13 +71,47 @@ impl crate::world::World {
         qty: u64,
         instance_ids: Option<&[String]>,
     ) -> Result<SellPlan, WorldError> {
+        self.plan_sell_with_platform(owner_id, sku, stackable, qty, instance_ids, None)
+    }
+
+    /// Validates and plans a sell for a specific trade platform, enforcing
+    /// only locks whose scope blocks `platform` (same-platform trades stay
+    /// unlocked).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] for malformed selections,
+    /// [`WorldError::InsufficientItems`] when not enough units are available,
+    /// or [`WorldError::ItemLocked`] when a selected unit is locked for
+    /// `platform`.
+    pub fn plan_sell_for(
+        &self,
+        platform: TradePlatform,
+        owner_id: &str,
+        sku: &str,
+        stackable: bool,
+        qty: u64,
+        instance_ids: Option<&[String]>,
+    ) -> Result<SellPlan, WorldError> {
+        self.plan_sell_with_platform(owner_id, sku, stackable, qty, instance_ids, Some(platform))
+    }
+
+    fn plan_sell_with_platform(
+        &self,
+        owner_id: &str,
+        sku: &str,
+        stackable: bool,
+        qty: u64,
+        instance_ids: Option<&[String]>,
+        platform: Option<TradePlatform>,
+    ) -> Result<SellPlan, WorldError> {
         if qty == 0 {
             return Err(WorldError::InvalidQty(
                 "quantity must be positive".to_string(),
             ));
         }
         self.ensure_sku_tradable(sku)?;
-        self.plan_sell_validated(owner_id, sku, stackable, qty, instance_ids)
+        self.plan_sell_validated(owner_id, sku, stackable, qty, instance_ids, platform)
     }
 
     /// Internal house-retail variant used only by Vault checkout supply
@@ -97,7 +132,14 @@ impl crate::world::World {
             ));
         }
         self.ensure_sku_retail_sellable(sku)?;
-        self.plan_sell_validated(owner_id, sku, stackable, qty, instance_ids)
+        self.plan_sell_validated(
+            owner_id,
+            sku,
+            stackable,
+            qty,
+            instance_ids,
+            Some(TradePlatform::NonMarket),
+        )
     }
 
     fn plan_sell_validated(
@@ -107,6 +149,7 @@ impl crate::world::World {
         stackable: bool,
         qty: u64,
         instance_ids: Option<&[String]>,
+        platform: Option<TradePlatform>,
     ) -> Result<SellPlan, WorldError> {
         if stackable {
             if instance_ids.is_some_and(|ids| !ids.is_empty()) {
@@ -114,12 +157,12 @@ impl crate::world::World {
                     "stackable SKUs are sold by quantity, not instance ids".to_string(),
                 ));
             }
-            return self.plan_stack_sell(owner_id, sku, qty);
+            return self.plan_stack_sell(owner_id, sku, qty, platform);
         }
         if let Some(ids) = instance_ids.filter(|ids| !ids.is_empty()) {
-            return self.plan_explicit_instances(owner_id, sku, qty, ids);
+            return self.plan_explicit_instances(owner_id, sku, qty, ids, platform);
         }
-        self.plan_auto_instances(owner_id, sku, qty)
+        self.plan_auto_instances(owner_id, sku, qty, platform)
     }
 
     /// Validates and plans an exact take from one owned stack lot.
@@ -140,6 +183,37 @@ impl crate::world::World {
         sku: &str,
         stack_id: &str,
         qty: u64,
+    ) -> Result<StackTake, WorldError> {
+        self.plan_stack_take_exact_with_platform(owner_id, sku, stack_id, qty, None)
+    }
+
+    /// Validates and plans an exact stack-lot take for actions on `platform`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] for zero quantity,
+    /// [`WorldError::InsufficientItems`] for unknown/wrong-owner/mismatched or
+    /// insufficient stacks, [`WorldError::CollateralLocked`] for pledged
+    /// collateral and [`WorldError::ItemLocked`] for a live lock blocking
+    /// `platform`.
+    pub fn plan_stack_take_exact_for(
+        &self,
+        platform: TradePlatform,
+        owner_id: &str,
+        sku: &str,
+        stack_id: &str,
+        qty: u64,
+    ) -> Result<StackTake, WorldError> {
+        self.plan_stack_take_exact_with_platform(owner_id, sku, stack_id, qty, Some(platform))
+    }
+
+    fn plan_stack_take_exact_with_platform(
+        &self,
+        owner_id: &str,
+        sku: &str,
+        stack_id: &str,
+        qty: u64,
+        platform: Option<TradePlatform>,
     ) -> Result<StackTake, WorldError> {
         if qty == 0 {
             return Err(WorldError::InvalidQty(
@@ -166,12 +240,10 @@ impl crate::world::World {
             });
         }
         let now = self.world_time_ms;
-        if let Some(unlock_at_ms) = stack.unlock_at_ms
-            && unlock_at_ms > now
-        {
+        if stack.is_locked_for_optional(now, platform) {
             return Err(WorldError::ItemLocked {
                 item_id: stack_id.to_string(),
-                unlock_at_ms,
+                unlock_at_ms: stack.unlock_at_ms.unwrap_or(now),
             });
         }
         if stack.qty < qty {
@@ -194,7 +266,13 @@ impl crate::world::World {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn plan_stack_sell(&self, owner_id: &str, sku: &str, qty: u64) -> Result<SellPlan, WorldError> {
+    fn plan_stack_sell(
+        &self,
+        owner_id: &str,
+        sku: &str,
+        qty: u64,
+        platform: Option<TradePlatform>,
+    ) -> Result<SellPlan, WorldError> {
         let now = self.world_time_ms;
         let mut stacks: Vec<&ItemStack> = if let Some(by_sku) = self
             .inventory
@@ -233,7 +311,7 @@ impl crate::world::World {
         });
         let unlocked = stacks
             .iter()
-            .filter(|stack| !stack.is_locked(now))
+            .filter(|stack| !stack.is_locked_for_optional(now, platform))
             .map(|stack| stack.qty)
             .fold(0u64, u64::saturating_add);
         if unlocked < qty {
@@ -268,7 +346,9 @@ impl crate::world::World {
                     item_id: sku.to_string(),
                 });
             }
-            let locked = stacks.iter().find(|stack| stack.is_locked(now));
+            let locked = stacks
+                .iter()
+                .find(|stack| stack.is_locked_for_optional(now, platform));
             let total = stacks
                 .iter()
                 .map(|stack| stack.qty)
@@ -287,7 +367,7 @@ impl crate::world::World {
         let mut left = qty;
         let mut takes = Vec::new();
         for stack in stacks {
-            if left == 0 || stack.is_locked(now) {
+            if left == 0 || stack.is_locked_for_optional(now, platform) {
                 continue;
             }
             let take = left.min(stack.qty);
@@ -312,6 +392,7 @@ impl crate::world::World {
         sku: &str,
         qty: u64,
         ids: &[String],
+        platform: Option<TradePlatform>,
     ) -> Result<SellPlan, WorldError> {
         if u64::try_from(ids.len()).unwrap_or(u64::MAX) != qty {
             return Err(WorldError::InvalidQty(
@@ -346,12 +427,10 @@ impl crate::world::World {
             if instance.escrow_order_id.is_some() {
                 return Err(unavailable);
             }
-            if let Some(unlock_at_ms) = instance.unlock_at_ms
-                && unlock_at_ms > now
-            {
+            if instance.is_locked_for_optional(now, platform) {
                 return Err(WorldError::ItemLocked {
                     item_id: instance.id.clone(),
-                    unlock_at_ms,
+                    unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
                 });
             }
             selected.push(instance.id.clone());
@@ -364,6 +443,7 @@ impl crate::world::World {
         owner_id: &str,
         sku: &str,
         qty: u64,
+        platform: Option<TradePlatform>,
     ) -> Result<SellPlan, WorldError> {
         let now = self.world_time_ms;
         let mut available: Vec<&ItemInstance> = if let Some(by_sku) = self
@@ -395,7 +475,7 @@ impl crate::world::World {
         let unlocked: Vec<&ItemInstance> = available
             .iter()
             .copied()
-            .filter(|instance| !instance.is_locked(now))
+            .filter(|instance| !instance.is_locked_for_optional(now, platform))
             .collect();
         let unlocked_count = u64::try_from(unlocked.len()).unwrap_or(u64::MAX);
         if unlocked_count < qty {
@@ -421,7 +501,9 @@ impl crate::world::World {
                 });
             }
             let total = u64::try_from(available.len()).unwrap_or(u64::MAX);
-            if let Some(locked) = available.iter().find(|instance| instance.is_locked(now))
+            if let Some(locked) = available
+                .iter()
+                .find(|instance| instance.is_locked_for_optional(now, platform))
                 && total >= qty
             {
                 return Err(WorldError::ItemLocked {
@@ -456,13 +538,16 @@ impl crate::world::World {
     ) -> Result<Vec<StackLot>, WorldError> {
         let mut lots = Vec::with_capacity(takes.len());
         for take in takes {
-            let (origin_source, promo_purchase) =
+            let (origin_source, promo_purchase, unlock_at_ms, lock_kind, lock_scope) =
                 self.inventory.stacks.get(&take.stack_id).map_or_else(
-                    || (String::new(), false),
+                    || (String::new(), false, None, None, LockScope::Both),
                     |stack| {
                         (
                             stack.effective_origin_source().to_string(),
                             stack.promo_purchase,
+                            stack.unlock_at_ms,
+                            stack.lock_kind,
+                            stack.lock_scope,
                         )
                     },
                 );
@@ -505,6 +590,9 @@ impl crate::world::World {
                 cost_basis_cents: take.cost_basis_cents,
                 origin_source,
                 promo_purchase,
+                unlock_at_ms,
+                lock_kind,
+                lock_scope,
             });
         }
         Ok(lots)
@@ -546,6 +634,9 @@ impl crate::world::World {
             let sku = first.sku.clone();
             let origin_source = first.origin_source.clone();
             let promo_purchase = first.promo_purchase;
+            let unlock_at_ms = first.unlock_at_ms;
+            let lock_kind = first.lock_kind;
+            let lock_scope = first.lock_scope;
             first.qty -= take;
             first.cost_basis_cents -= basis;
             if first.qty == 0 {
@@ -557,6 +648,9 @@ impl crate::world::World {
                 cost_basis_cents: basis,
                 origin_source,
                 promo_purchase,
+                unlock_at_ms,
+                lock_kind,
+                lock_scope,
             });
             left -= take;
         }

@@ -1,7 +1,7 @@
 //! Atomic live lot settlement: payment, commission, item transfers, tape
 //! prints, allocation rows and settlement record update.
 
-use domain::enums::{LockKind, Wallet};
+use domain::enums::{LockKind, TradePlatform, Wallet};
 
 use super::super::state::{Lot, LotAllocation, LotBidStatus, LotKind, LotSettlement, LotStatus};
 use super::types::LotPayment;
@@ -156,8 +156,11 @@ impl crate::world::World {
                     instance.promo_purchase = false;
                     instance.escrow_order_id = None;
                     instance.acquired_at_ms = self.world_time_ms;
-                    instance.unlock_at_ms = Some(unlock_at_ms);
-                    instance.lock_kind = Some(LockKind::Purchase);
+                    instance.apply_trade_lock(
+                        Some(unlock_at_ms),
+                        Some(LockKind::Purchase),
+                        TradePlatform::NonMarket.acquisition_lock_scope(),
+                    );
                     instance.cost_basis_cents = price;
                     instance.source.clone_from(&source);
                     instance.locker_id = None;
@@ -204,7 +207,7 @@ impl crate::world::World {
                 } else {
                     item.origin_source.as_str()
                 };
-                self.mint_stack_with_origin(
+                self.mint_stack_with_origin_scoped(
                     buyer_id,
                     &item.sku,
                     item.qty,
@@ -213,6 +216,7 @@ impl crate::world::World {
                     origin,
                     Some(unlock_at_ms),
                     Some(LockKind::Purchase),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
                 )?;
                 let entry = self.print_secondary_fill(
                     &item.sku,

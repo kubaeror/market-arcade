@@ -3,7 +3,7 @@
 //! collateral release and house bad-debt accounting.
 
 use domain::Wallet;
-use domain::enums::Venue;
+use domain::enums::{LockKind, TradePlatform, Venue};
 
 use super::HOUSE_LIQUIDATION_ACTOR;
 use super::state::CreditHistoryEntry;
@@ -93,6 +93,7 @@ impl World {
             return 0;
         }
         let old_owner = instance.owner_id.clone();
+        let lock_until_ms = self.purchase_unlock_at_ms();
         if let Some(stored) = self.inventory.instances.get_mut(instance_id) {
             stored.preserve_origin_before_transfer();
             stored.owner_id = HOUSE_LIQUIDATION_ACTOR.to_string();
@@ -100,6 +101,11 @@ impl World {
             stored.escrow_order_id = None;
             stored.locker_id = None;
             stored.acquired_at_ms = self.world_time_ms;
+            stored.apply_trade_lock(
+                Some(lock_until_ms),
+                Some(LockKind::Purchase),
+                TradePlatform::NonMarket.acquisition_lock_scope(),
+            );
             stored.cost_basis_cents = price;
             stored.source = "liquidation".to_string();
             stored.promo_purchase = false;
@@ -174,15 +180,17 @@ impl World {
                 .saturating_sub(basis_take)
                 .max(0);
         }
-        let _ = self.mint_stack_with_origin(
+        let lock_until_ms = self.purchase_unlock_at_ms();
+        let _ = self.mint_stack_with_origin_scoped(
             HOUSE_LIQUIDATION_ACTOR,
             &stack.sku,
             take,
             basis_take,
             "liquidation",
             &origin,
-            None,
-            None,
+            Some(lock_until_ms),
+            Some(LockKind::Purchase),
+            TradePlatform::NonMarket.acquisition_lock_scope(),
         );
         self.liquidation_print(actor_id, &stack.sku, take, price, None, now_ms);
         price.saturating_mul(i64::try_from(take).unwrap_or(i64::MAX))

@@ -224,7 +224,7 @@ impl crate::world::World {
                 stack.qty = remaining_qty;
                 stack.cost_basis_total_cents = remaining_basis;
             }
-            let new_id = self.mint_stack(
+            let new_id = self.mint_stack_scoped(
                 profile_id,
                 &original.sku,
                 qty,
@@ -232,6 +232,7 @@ impl crate::world::World {
                 &original.source,
                 original.unlock_at_ms,
                 original.lock_kind,
+                original.lock_scope,
             )?;
             if let Some(stack) = self.inventory.stacks.get_mut(&new_id) {
                 stack.locker_id.clone_from(&target);

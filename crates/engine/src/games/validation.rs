@@ -1,5 +1,6 @@
 //! Upgrader stake planning, validation, step pricing and consumption helpers.
 
+use domain::enums::TradePlatform;
 use std::collections::BTreeSet;
 
 use domain::games::{
@@ -168,7 +169,7 @@ pub(crate) fn plan_upgrade_stake(
                 sku: instance.sku.clone(),
             });
         }
-        if instance.is_locked(now) {
+        if instance.is_locked_for(now, TradePlatform::NonMarket) {
             return Err(WorldError::UpgradeItemUnavailable(format!(
                 "instance `{instance_id}` is locked"
             )));
@@ -221,7 +222,7 @@ pub(crate) fn plan_upgrade_stake(
                 stack.owner_id == profile_id
                     && stack.sku == stack_request.sku
                     && stack.qty > 0
-                    && !stack.is_locked(now)
+                    && !stack.is_locked_for(now, TradePlatform::NonMarket)
                     && !stack.is_collateral()
                     && !stack.promo_purchase
                     && !stack_lot_reserved(world, profile_id, stack)

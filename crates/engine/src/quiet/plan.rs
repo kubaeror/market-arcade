@@ -1,7 +1,7 @@
 //! Quiet Desk quote planning: access, cooling-off, limits, FVM valuation,
 //! cut, exposure estimate and deterministic counterparty evaluation.
 
-use domain::enums::Wallet;
+use domain::enums::{TradePlatform, Wallet};
 
 pub(super) use super::plan_helpers::{
     check_limits, counter_config, estimate_exposure_after, leak_chance_bps, line_fvm_totals,
@@ -300,7 +300,8 @@ impl crate::world::World {
                             instance.owner_id == counterparty.actor_id
                                 && instance.sku == indication.sku
                                 && !instance.is_escrowed()
-                                && !instance.is_locked(self.world_time_ms)
+                                && !instance
+                                    .is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
                         })
                         .map(|instance| instance.id.clone())
                         .collect();

@@ -1,6 +1,7 @@
 //! Lot House creation: bundle lots, consignment auctions, liquidation hook,
 //! listing fees, item escrow, cancellation and helper calculations.
 
+use domain::enums::TradePlatform;
 use std::collections::BTreeSet;
 
 use domain::enums::ContactId;
@@ -185,7 +186,7 @@ impl crate::world::World {
                 });
             }
             self.ensure_sku_tradable(&instance.sku)?;
-            if instance.is_locked(now) {
+            if instance.is_locked_for(now, TradePlatform::NonMarket) {
                 return Err(WorldError::ItemLocked {
                     item_id: id.clone(),
                     unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
@@ -212,7 +213,8 @@ impl crate::world::World {
             *stack_totals.entry(line.sku.clone()).or_insert(0) += line.qty;
         }
         for (sku, qty) in stack_totals {
-            let plan = self.plan_sell(owner_id, &sku, true, qty, None)?;
+            let plan =
+                self.plan_sell_for(TradePlatform::NonMarket, owner_id, &sku, true, qty, None)?;
             if plan.qty() != qty {
                 return Err(WorldError::InsufficientItems {
                     sku,
@@ -310,7 +312,14 @@ impl crate::world::World {
             });
         }
         for line in stacks {
-            let plan = self.plan_sell(owner_id, &line.sku, true, line.qty, None)?;
+            let plan = self.plan_sell_for(
+                TradePlatform::NonMarket,
+                owner_id,
+                &line.sku,
+                true,
+                line.qty,
+                None,
+            )?;
             let takes = match plan {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
@@ -372,6 +381,9 @@ impl crate::world::World {
                     cost_basis_cents: item.cost_basis_cents,
                     origin_source: item.origin_source.clone(),
                     promo_purchase: item.promo_purchase,
+                    unlock_at_ms: None,
+                    lock_kind: None,
+                    lock_scope: domain::enums::LockScope::Both,
                 });
             }
         }

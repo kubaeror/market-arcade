@@ -1,6 +1,7 @@
 #![allow(clippy::wildcard_imports)]
 
 use super::*;
+use domain::enums::TradePlatform;
 
 impl World {
     pub(super) fn bot_quiet_activity(&mut self, firm: &BotFirm, round: u64, now_ms: i64) -> bool {
@@ -42,7 +43,8 @@ impl World {
                             instance.owner_id == firm.actor_id
                                 && instance.sku == indication.sku
                                 && !instance.is_escrowed()
-                                && !instance.is_locked(self.world_time_ms)
+                                && !instance
+                                    .is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
                         })
                         .min_by(|a, b| a.id.cmp(&b.id))
                         .map(|instance| (instance.id.clone(), instance.sku.clone()))

@@ -7,7 +7,7 @@ mod basic;
 mod contacts;
 mod progression;
 
-pub use basic::{Difficulty, LockKind, SkillPath, Venue, Wallet};
+pub use basic::{Difficulty, LockKind, LockScope, SkillPath, TradePlatform, Venue, Wallet};
 pub use contacts::ContactId;
 pub use progression::{ObjectiveKind, RewardKind};
 

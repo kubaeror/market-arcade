@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use domain::enums::{LockKind, Venue, Wallet};
+use domain::enums::{LockKind, TradePlatform, Venue, Wallet};
 
 use crate::error::WorldError;
 use crate::inventory::{ItemInstance, SellPlan, StackTake};
@@ -100,7 +100,7 @@ fn build_receive_plans(
                 let owned_by_house = lookup.owner_id == HOUSE_RETAIL_ACTOR
                     && !lookup.is_escrowed()
                     && !lookup.is_collateral()
-                    && !lookup.is_locked(world.world_time_ms);
+                    && !lookup.is_locked_for(world.world_time_ms, TradePlatform::NonMarket);
                 if !owned_by_house {
                     return Err(WorldError::VaultOutOfStock {
                         sku: line.sku.clone(),
@@ -243,6 +243,7 @@ pub(super) fn execute_shop_trade_inner(
     let mut give_progress: Vec<(String, i64, i64, Vec<String>)> = Vec::new();
 
     let balance_before_cents = world.venue_balance(profile_id, Wallet::Vault).max(0);
+    let lock_until_ms = world.purchase_unlock_at_ms();
     let mut ledger_entry_id = 0u64;
     if preview.required_topup_cents > 0 {
         world.debit_venue_wallet(
@@ -257,7 +258,6 @@ pub(super) fn execute_shop_trade_inner(
         ledger_entry_id = world.next_ledger_id.saturating_sub(1);
     }
     let balance_after_cents = world.venue_balance(profile_id, Wallet::Vault);
-    let lock_until_ms = world.purchase_unlock_at_ms();
 
     // Give side: transfer inventory into the house Retail Book, add retail
     // stock, record buyback-style tape/pedigree/MIB.
@@ -283,8 +283,11 @@ pub(super) fn execute_shop_trade_inner(
                     instance.escrow_order_id = None;
                     instance.collateral_id = None;
                     instance.acquired_at_ms = world.world_time_ms;
-                    instance.unlock_at_ms = None;
-                    instance.lock_kind = None;
+                    instance.apply_trade_lock(
+                        Some(lock_until_ms),
+                        Some(LockKind::Purchase),
+                        TradePlatform::NonMarket.acquisition_lock_scope(),
+                    );
                     instance.cost_basis_cents = give.line_value_cents;
                     instance.source = "vault_buyback".to_string();
                     instance.promo_purchase = false;
@@ -349,15 +352,16 @@ pub(super) fn execute_shop_trade_inner(
                             .filter(|origin| !origin.is_empty())
                     })
                     .unwrap_or("vault");
-                let house_stack_id = world.mint_stack_with_origin(
+                let house_stack_id = world.mint_stack_with_origin_scoped(
                     HOUSE_RETAIL_ACTOR,
                     &give.sku,
                     give.qty,
                     give.line_value_cents,
                     "vault_buyback",
                     origin,
-                    None,
-                    None,
+                    Some(lock_until_ms),
+                    Some(LockKind::Purchase),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
                 )?;
                 world.vault_adjust_stock(&give.sku, i64::try_from(give.qty).unwrap_or(i64::MAX));
                 let entry = world.record_venue_print(
@@ -441,8 +445,11 @@ pub(super) fn execute_shop_trade_inner(
                         instance.escrow_order_id = None;
                         instance.collateral_id = None;
                         instance.acquired_at_ms = world.world_time_ms;
-                        instance.unlock_at_ms = Some(lock_until_ms);
-                        instance.lock_kind = Some(LockKind::Purchase);
+                        instance.apply_trade_lock(
+                            Some(lock_until_ms),
+                            Some(LockKind::Purchase),
+                            TradePlatform::NonMarket.acquisition_lock_scope(),
+                        );
                         instance.cost_basis_cents = plan.unit_price_cents;
                         instance.source = "vault".to_string();
                         instance.locker_id = None;
@@ -520,7 +527,7 @@ pub(super) fn execute_shop_trade_inner(
                     receive_house_basis_cents.saturating_add(plan.house_basis_cents);
                 let promo_purchase = plan.promo_id.is_some();
                 world.apply_stack_plan(HOUSE_RETAIL_ACTOR, &plan.sku, &plan.takes)?;
-                let stack_id = world.mint_stack_with_origin(
+                let stack_id = world.mint_stack_with_origin_scoped(
                     profile_id,
                     &plan.sku,
                     plan.qty,
@@ -529,6 +536,7 @@ pub(super) fn execute_shop_trade_inner(
                     &plan.origin,
                     Some(lock_until_ms),
                     Some(LockKind::Purchase),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
                 )?;
                 if promo_purchase && let Some(stack) = world.inventory.stacks.get_mut(&stack_id) {
                     stack.promo_purchase = true;

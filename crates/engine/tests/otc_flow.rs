@@ -5,7 +5,7 @@
 
 mod common;
 
-use domain::enums::{ContactId, Difficulty, Venue, Wallet};
+use domain::enums::{ContactId, Difficulty, LockScope, Venue, Wallet};
 use engine::WorldError;
 use engine::exchange::{OtcQuoteRequest, partner_inventory, resolve_partner};
 use engine::tape::TapeFilter;
@@ -210,6 +210,7 @@ fn otc_liquidity_desk_buy_settles_market_wallet_and_prints_otc() {
     );
     assert!(stack.unlock_at_ms.unwrap_or(0) > world.world_time_ms);
     assert_eq!(stack.lock_kind, Some(domain::enums::LockKind::Purchase));
+    assert_eq!(stack.lock_scope, LockScope::Market);
     let tape = world.tape_query(&TapeFilter {
         venue: Some(Venue::Otc),
         ..TapeFilter::default()
@@ -268,6 +269,17 @@ fn otc_whale_desk_sell_settles_vault_and_capitals_never_negative() {
             T0,
         )
         .expect("execute sell");
+    let desk_received = world
+        .inventory
+        .stacks
+        .values()
+        .find(|stack| stack.owner_id == "contact_viktor_orlov" && stack.source == "otc")
+        .expect("desk received OTC stack");
+    assert_eq!(desk_received.lock_scope, LockScope::Market);
+    assert_eq!(
+        desk_received.lock_kind,
+        Some(domain::enums::LockKind::Purchase)
+    );
     assert_eq!(
         world.profile(&alice).expect("alice").balances.vault_cents,
         vault_before + quote.gross_cents - quote.fee_cents

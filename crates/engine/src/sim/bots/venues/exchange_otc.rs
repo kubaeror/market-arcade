@@ -1,6 +1,7 @@
 #![allow(clippy::wildcard_imports)]
 
 use super::*;
+use domain::enums::TradePlatform;
 
 impl World {
     #[allow(clippy::too_many_lines)]
@@ -193,9 +194,9 @@ impl World {
             )
             .unwrap_or(1);
             let available = if side == "buy" {
-                self.available_units(&desk_actor, &sku, true)
+                self.available_units_for(TradePlatform::NonMarket, &desk_actor, &sku, true)
             } else {
-                self.available_units(&firm.actor_id, &sku, true)
+                self.available_units_for(TradePlatform::NonMarket, &firm.actor_id, &sku, true)
             };
             let max_qty = available.min(self.rules.max_order_units).max(1);
             for qty in needed..=needed.saturating_add(3).min(max_qty) {

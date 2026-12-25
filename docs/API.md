@@ -390,11 +390,23 @@ parentheses; all validated at startup by the server):
   atomic); Exchange/Wanted/OTC/Quiet/Lot settlements move cash and items only
   after validation; credit borrow/repay/collateral mutations roll back on
   failure; predictions trade fees/pool/position updates are atomic.
-- **Locking:** trade purchase locks (30 game minutes × active trade-lock
-  multiplier), reward/container/trade-up/Armory locks (6 game hours ×
-  multiplier), collateral locks, escrow and Quiet escrow are enforced
-  consistently across all venues. Items/cash locked or escrowed cannot be
-  double-spent; expired offers/blocks release escrow on expiry or tick.
+- **Locking:** Platform 1 is the Market order book; Platform 2 is VAULT730
+  and every other venue (Vault checkout/buyback, Shop trade, Exchange/Trade,
+  OTC, Quiet Desk, Lot House, Wanted Board, Credit, rewards/quests,
+  containers, trade-up, Armory and Games). Every active lock carries a
+  `lock_scope` of `market` (blocks Market actions), `non_market` (blocks
+  Platform 2 actions) or `both` (legacy/generic default for snapshots missing
+  the field). Acquisition on a platform writes the opposite-platform scope:
+  Market acquisitions lock `non_market` (purchase duration: 30 game minutes ×
+  active trade-lock multiplier); Platform 2 acquisitions lock `market` with
+  the source duration/kind (purchase or reward/container/trade-up/Armory 6
+  game hours × multiplier). Same-platform trades/transfers remain unlocked;
+  transfers re-lock the receiver for the opposite platform without inheriting
+  the seller's opposite-platform lock. Seeded partner/quiet/desk showcase
+  locks stay `both`. Games prizes remain unlocked. Expired locks are inert and
+  non-tradable items stay rejected regardless of lock state. Items/cash
+  locked or escrowed cannot be double-spent; expired offers/blocks release
+  escrow on expiry or tick.
 - **Read purity:** GET endpoints are read-only (including lazy repairs that do
   not bump revision except documented provenance activation); they never
   mutate economic state. Deferred catch-up progress is reported through
@@ -2709,7 +2721,9 @@ Every public fill creates exactly one Global Tape entry (`BIG PRINT` when gross
 ≥ `market.big_print_threshold_cents`, default $500), updates last/mid,
 candles/volume/stats, reference/FVM and MIB signals, and records
 notifications/journal entries for involved profiles. Bought items receive a
-purchase lock (`unlock_at_ms`); locked items cannot be listed or sold.
+purchase lock blocking Platform 2 (`lock_scope: "non_market"`,
+`unlock_at_ms`); they can be relisted on Market immediately, while items
+locked for Market cannot be listed or sold there until expiry.
 
 **200 OK** (fields flattened):
 
@@ -3919,7 +3933,10 @@ action).
 
 ### `GET /api/inventory` and `GET /api/inventory/groups`
 
-Requires active session cookie. Same response shape for both. Query
+Requires active session cookie. Same response shape for both. Each entry
+exposes `lock_scope` (`market`, `non_market`, `both`), per-platform flags
+`locked_market`/`locked_non_market`, and the legacy `locked` bit (any active
+lock) for compatibility. Query
 parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
 `rarity`, `collection`, `locker`, `status`, `source`), `sort` (`name`,
 `rarity`, `unit_fvm`, `value`, `stack_value`, `qty`, `float`, `wear`, `pnl`,
@@ -3967,6 +3984,9 @@ excluded when set).
     "stickers": [],
     "sticker_previews": [],
     "locked": false,
+    "lock_scope": "both",
+    "locked_market": false,
+    "locked_non_market": false,
     "lock_kind": null,
     "unlock_at_ms": null,
     "escrow_order_id": null,

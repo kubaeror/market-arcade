@@ -4,6 +4,7 @@
 //! venue accounts, budgets, locks, fees and limits.
 
 use domain::Wallet;
+use domain::enums::TradePlatform;
 
 use super::BotFirm;
 use crate::exchange::{ExchangeOfferRequest, OtcQuoteRequest, StackLine};
@@ -60,7 +61,7 @@ impl World {
             .into_iter()
             .filter(|stack| {
                 stack.qty > 0
-                    && !stack.is_locked(now)
+                    && !stack.is_locked_for(now, TradePlatform::NonMarket)
                     && !stack.is_collateral()
                     && self.is_sku_tradable(&stack.sku)
                     && sku.is_none_or(|wanted| stack.sku == wanted)
@@ -91,7 +92,7 @@ impl World {
             .into_iter()
             .filter(|instance| {
                 !instance.is_escrowed()
-                    && !instance.is_locked(now)
+                    && !instance.is_locked_for(now, TradePlatform::NonMarket)
                     && self.is_sku_tradable(&instance.sku)
             })
             .min_by(|a, b| a.sku.cmp(&b.sku).then_with(|| a.id.cmp(&b.id)))
@@ -115,7 +116,7 @@ impl World {
             .into_iter()
             .filter(|instance| {
                 !instance.is_escrowed()
-                    && !instance.is_locked(now)
+                    && !instance.is_locked_for(now, TradePlatform::NonMarket)
                     && instance.provenance.certificate.is_none()
                     && self.sku_is_provenance_eligible(&instance.sku)
             })

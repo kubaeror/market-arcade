@@ -1,6 +1,7 @@
 //! Buyback validation and planning with typed intake, quota, reserve, lock
 //! and ownership checks.
 
+use domain::enums::TradePlatform;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::BuybackRequest;
@@ -101,12 +102,10 @@ pub(super) fn plan_buyback(
                     "instance `{instance_id}` is escrowed in an order"
                 )));
             }
-            if let Some(unlock) = instance.unlock_at_ms
-                && unlock > now
-            {
+            if instance.is_locked_for(now, TradePlatform::NonMarket) {
                 return Err(WorldError::ItemLocked {
                     item_id: instance_id.clone(),
-                    unlock_at_ms: unlock,
+                    unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
                 });
             }
             world.ensure_sku_tradable(&instance.sku)?;
@@ -212,7 +211,13 @@ pub(super) fn plan_buyback(
                     )));
                 }
                 seen_exact_skus.insert(sku.clone());
-                vec![world.plan_stack_take_exact(profile_id, &sku, stack_id, qty)?]
+                vec![world.plan_stack_take_exact_for(
+                    TradePlatform::NonMarket,
+                    profile_id,
+                    &sku,
+                    stack_id,
+                    qty,
+                )?]
             } else {
                 if seen_exact_skus.contains(&sku) {
                     return Err(WorldError::InvalidQty(format!(
@@ -227,7 +232,14 @@ pub(super) fn plan_buyback(
                 // Validates ownership, unlocks and availability of stack units. We
                 // inspect the planned takes so promo-purchased units stay capped
                 // to their purchase basis on Vault buyback.
-                match world.plan_sell(profile_id, &sku, true, qty, None)? {
+                match world.plan_sell_for(
+                    TradePlatform::NonMarket,
+                    profile_id,
+                    &sku,
+                    true,
+                    qty,
+                    None,
+                )? {
                     crate::inventory::SellPlan::Stacks(takes) => takes,
                     crate::inventory::SellPlan::Instances(_) => Vec::new(),
                 }

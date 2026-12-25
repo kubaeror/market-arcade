@@ -1,6 +1,6 @@
 //! OTC execution, history and tape printing.
 
-use domain::enums::Venue;
+use domain::enums::{LockKind, TradePlatform, Venue};
 
 use super::{OtcExecution, OtcQuoteRequest, OtcTradeRecord, available_instances};
 use crate::error::WorldError;
@@ -68,7 +68,14 @@ impl crate::world::World {
             profile_id
         };
         if meta.stackable {
-            let _ = self.plan_sell(item_owner, &request.sku, true, request.qty, None)?;
+            let _ = self.plan_sell_for(
+                TradePlatform::NonMarket,
+                item_owner,
+                &request.sku,
+                true,
+                request.qty,
+                None,
+            )?;
         } else {
             let available = available_instances(self, item_owner, &request.sku).len();
             let qty = usize::try_from(request.qty).unwrap_or(usize::MAX);
@@ -124,7 +131,14 @@ impl crate::world::World {
                 now_ms,
             );
             if meta.stackable {
-                let plan = self.plan_sell(&desk_actor, &request.sku, true, request.qty, None)?;
+                let plan = self.plan_sell_for(
+                    TradePlatform::NonMarket,
+                    &desk_actor,
+                    &request.sku,
+                    true,
+                    request.qty,
+                    None,
+                )?;
                 let takes = match plan {
                     crate::inventory::SellPlan::Stacks(takes) => takes,
                     crate::inventory::SellPlan::Instances(_) => Vec::new(),
@@ -135,7 +149,7 @@ impl crate::world::World {
                     .map(|lot| lot.origin_source.as_str())
                     .filter(|origin| !origin.is_empty())
                     .unwrap_or("otc");
-                self.mint_stack_with_origin(
+                self.mint_stack_with_origin_scoped(
                     profile_id,
                     &request.sku,
                     request.qty,
@@ -143,7 +157,8 @@ impl crate::world::World {
                     "otc",
                     origin,
                     Some(unlock_at_ms),
-                    Some(domain::enums::LockKind::Purchase),
+                    Some(LockKind::Purchase),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
                 )?;
             } else {
                 let ids = available_instances(self, &desk_actor, &request.sku);
@@ -178,8 +193,11 @@ impl crate::world::World {
                         instance.owner_id = profile_id.to_string();
                         instance.escrow_order_id = None;
                         instance.acquired_at_ms = self.world_time_ms;
-                        instance.unlock_at_ms = Some(unlock_at_ms);
-                        instance.lock_kind = Some(domain::enums::LockKind::Purchase);
+                        instance.apply_trade_lock(
+                            Some(unlock_at_ms),
+                            Some(LockKind::Purchase),
+                            TradePlatform::NonMarket.acquisition_lock_scope(),
+                        );
                         instance.cost_basis_cents = basis;
                         instance.source = "otc".to_string();
                         instance.promo_purchase = false;
@@ -216,7 +234,14 @@ impl crate::world::World {
             // Profile sells to the desk; desk pays gross, profile pays fee.
             let mut basis_given = 0i64;
             if meta.stackable {
-                let plan = self.plan_sell(profile_id, &request.sku, true, request.qty, None)?;
+                let plan = self.plan_sell_for(
+                    TradePlatform::NonMarket,
+                    profile_id,
+                    &request.sku,
+                    true,
+                    request.qty,
+                    None,
+                )?;
                 if let crate::inventory::SellPlan::Stacks(takes) = &plan {
                     basis_given = takes.iter().map(|take| take.cost_basis_cents).sum();
                 }
@@ -239,15 +264,16 @@ impl crate::world::World {
                     .filter(|origin| !origin.is_empty())
                     .or_else(|| sold_sources.first().map(String::as_str))
                     .unwrap_or("otc");
-                self.mint_stack_with_origin(
+                self.mint_stack_with_origin_scoped(
                     &desk_actor,
                     &request.sku,
                     request.qty,
                     gross,
                     "otc",
                     origin,
-                    None,
-                    None,
+                    Some(unlock_at_ms),
+                    Some(LockKind::Purchase),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
                 )?;
             } else {
                 let ids = available_instances(self, profile_id, &request.sku);
@@ -293,8 +319,11 @@ impl crate::world::World {
                         instance.owner_id.clone_from(&desk_actor);
                         instance.escrow_order_id = None;
                         instance.acquired_at_ms = self.world_time_ms;
-                        instance.unlock_at_ms = None;
-                        instance.lock_kind = None;
+                        instance.apply_trade_lock(
+                            Some(unlock_at_ms),
+                            Some(LockKind::Purchase),
+                            TradePlatform::NonMarket.acquisition_lock_scope(),
+                        );
                         instance.cost_basis_cents = quote.unit_price_cents;
                         instance.source = "otc".to_string();
                         instance.promo_purchase = false;

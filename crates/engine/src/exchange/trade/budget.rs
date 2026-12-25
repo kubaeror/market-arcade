@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use domain::enums::Wallet;
+use domain::enums::{TradePlatform, Wallet};
 use serde::{Deserialize, Serialize};
 
 use super::query::trade_item_base;
@@ -81,7 +81,7 @@ pub(crate) fn actor_trade_items(
         if instance.is_escrowed() {
             continue;
         }
-        let locked = instance.is_locked(now);
+        let locked = instance.is_locked_for(now, TradePlatform::NonMarket);
         if locked && !include_locked {
             continue;
         }
@@ -122,7 +122,7 @@ pub(crate) fn actor_trade_items(
     for stack in world.inventory.stacks.values() {
         if stack.owner_id == actor_id
             && stack.qty > 0
-            && !stack.is_locked(now)
+            && !stack.is_locked_for(now, TradePlatform::NonMarket)
             && !stack.is_collateral()
         {
             *stacks.entry(stack.sku.clone()).or_insert(0) += stack.qty;

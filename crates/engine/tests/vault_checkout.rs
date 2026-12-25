@@ -102,6 +102,7 @@ fn checkout_preview_execute_updates_balance_stock_ledger_tape_and_locks() {
     assert_eq!(stack.source, "vault");
     assert!(stack.unlock_at_ms.unwrap_or(0) > world.world_time_ms);
     assert_eq!(stack.lock_kind, Some(domain::enums::LockKind::Purchase));
+    assert_eq!(stack.lock_scope, domain::enums::LockScope::Market);
     // Ledger, tape, reserve and MIB signals.
     assert!(world.ledger.iter().any(|entry| {
         entry.profile_id == alice
@@ -309,6 +310,7 @@ fn checkout_out_of_stock_insufficient_funds_promo_and_unique_instance() {
     assert_eq!(instance.cost_basis_cents, preview.total_cents);
     assert_eq!(instance.source, "vault");
     assert!(instance.is_locked(world.world_time_ms));
+    assert_eq!(instance.lock_scope, domain::enums::LockScope::Market);
     assert!(!instance.is_escrowed());
 }
 
@@ -410,7 +412,17 @@ fn buyback_moves_items_credits_vault_emits_tape_and_enforces_guards() {
     let knife = world.inventory.instances.get(&knife_id).expect("knife");
     assert_eq!(knife.owner_id, HOUSE_RETAIL_ACTOR);
     assert_eq!(knife.source, "vault_buyback");
-    assert!(knife.unlock_at_ms.is_none());
+    assert_eq!(
+        knife.lock_scope,
+        domain::enums::LockScope::Market,
+        "house-side buyback acquisition blocks Market only"
+    );
+    assert_eq!(knife.lock_kind, Some(domain::enums::LockKind::Purchase));
+    assert!(
+        knife
+            .unlock_at_ms
+            .is_some_and(|until| until > world.world_time_ms)
+    );
     assert!(world.ledger.iter().any(|entry| {
         entry.profile_id == seller
             && entry.kind == LedgerKind::VaultBuyback

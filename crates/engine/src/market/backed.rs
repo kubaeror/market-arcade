@@ -7,6 +7,7 @@
 //! matching pipeline. No orders are synthetic or unbacked; curated worlds
 //! (< `6_000` SKUs) never seed or trade this venue.
 
+use domain::enums::TradePlatform;
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::content::config::MarketMakerConfig;
@@ -807,7 +808,7 @@ impl World {
             };
             if stack.qty == 0
                 || stack.is_collateral()
-                || stack.is_locked(now)
+                || stack.is_locked_for(now, TradePlatform::Market)
                 || stack.locker_id.is_some()
             {
                 continue;
@@ -853,8 +854,7 @@ impl World {
                 if min_acquired != i64::MAX {
                     stack.acquired_at_ms = min_acquired;
                 }
-                stack.unlock_at_ms = None;
-                stack.lock_kind = None;
+                stack.clear_trade_lock();
             }
             for (id, sku) in remove_ids {
                 if let Some(stack) = self.inventory.stacks.remove(&id) {
@@ -1243,7 +1243,8 @@ impl World {
             let category = meta.category.clone();
 
             // Ask side: only real owned unlocked inventory, bounded by config.
-            let available_units = self.available_units(&actor, sku, stackable);
+            let available_units =
+                self.available_units_for(TradePlatform::Market, &actor, sku, stackable);
             let ask_cap = if stackable {
                 config.stack_units.clamp(1, 1_000)
             } else {

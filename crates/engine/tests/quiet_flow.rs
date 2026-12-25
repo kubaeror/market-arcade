@@ -7,7 +7,7 @@
 
 mod common;
 
-use domain::enums::{ContactId, Difficulty, Wallet};
+use domain::enums::{ContactId, Difficulty, LockScope, Wallet};
 use engine::WorldError;
 use engine::quiet::{
     QuietDealRequest, QuietDealStatus, QuietHistoryFilter, QuietIndicationRequest,
@@ -127,6 +127,7 @@ fn quiet_gate_indications_cut_basis_and_no_public_prints() {
         assert_eq!(stack.qty, 1);
         assert_eq!(stack.cost_basis_total_cents, expected_basis);
         assert!(stack.unlock_at_ms.unwrap_or(0) > world.world_time_ms);
+        assert_eq!(stack.lock_scope, LockScope::Market);
     } else {
         let instance = world
             .inventory
@@ -136,6 +137,7 @@ fn quiet_gate_indications_cut_basis_and_no_public_prints() {
             .expect("received instance");
         assert_eq!(instance.cost_basis_cents, expected_basis);
         assert!(instance.unlock_at_ms.unwrap_or(0) > world.world_time_ms);
+        assert_eq!(instance.lock_scope, LockScope::Market);
     }
     // Private ledger/history own only.
     let history = world.quiet_history(&alice).expect("history");

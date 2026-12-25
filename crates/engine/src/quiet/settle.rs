@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use domain::enums::{LockKind, Wallet};
+use domain::enums::{LockKind, TradePlatform, Wallet};
 
 use super::state::{
     QuietDeal, QuietDealEscrow, QuietDealSettlement, QuietDealStatus, QuietLedgerEntry,
@@ -128,7 +128,7 @@ impl crate::world::World {
             self.ensure_sku_tradable(&instance.sku)?;
             if instance.owner_id != counterparty_actor
                 || instance.is_escrowed()
-                || instance.is_locked(self.world_time_ms)
+                || instance.is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
             {
                 return Err(WorldError::QuietLimit(format!(
                     "counterparty item `{id}` is unavailable"
@@ -140,7 +140,14 @@ impl crate::world::World {
             *receive_stack_totals.entry(line.sku.clone()).or_insert(0) += line.qty;
         }
         for (sku, qty) in &receive_stack_totals {
-            let _ = self.plan_sell(&counterparty_actor, sku, true, *qty, None)?;
+            let _ = self.plan_sell_for(
+                TradePlatform::NonMarket,
+                &counterparty_actor,
+                sku,
+                true,
+                *qty,
+                None,
+            )?;
         }
         // Defense in depth for legacy pending deals: settlement must not trust
         // stored pre-guard values. Recompute the promo-aware/permament cost
@@ -335,6 +342,7 @@ impl crate::world::World {
             );
         }
         let give_allocs = allocate_proportional(give_value, &give_weights);
+        let unlock_at_ms = self.purchase_unlock_at_ms();
         let mut basis_given = 0i64;
         let mut sold_sources: Vec<String> = Vec::new();
         let marker = format!("quiet:{}", deal.id);
@@ -361,8 +369,11 @@ impl crate::world::World {
             instance.preserve_origin_before_transfer();
             instance.owner_id.clone_from(&counterparty_actor);
             instance.acquired_at_ms = now_ms.max(self.world_time_ms);
-            instance.unlock_at_ms = None;
-            instance.lock_kind = None;
+            instance.apply_trade_lock(
+                Some(unlock_at_ms),
+                Some(LockKind::Purchase),
+                TradePlatform::NonMarket.acquisition_lock_scope(),
+            );
             instance.cost_basis_cents = alloc;
             instance.source = "quiet".to_string();
             instance.promo_purchase = false;
@@ -387,15 +398,16 @@ impl crate::world::World {
                 sold_sources.push(origin.to_string());
             }
             if lot.qty > 0 {
-                self.mint_stack_with_origin(
+                self.mint_stack_with_origin_scoped(
                     &counterparty_actor,
                     &lot.sku,
                     lot.qty,
                     alloc,
                     "quiet",
                     origin,
-                    None,
-                    None,
+                    Some(unlock_at_ms),
+                    Some(LockKind::Purchase),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
                 )?;
             }
         }
@@ -417,7 +429,6 @@ impl crate::world::World {
             );
         }
         let receive_allocs = allocate_proportional(basis_pool, &receive_weights);
-        let unlock_at_ms = self.purchase_unlock_at_ms();
         let mut allocated_basis_total = 0i64;
         for (index, id) in deal.receive_instances.iter().enumerate() {
             let alloc = receive_allocs.get(index).copied().unwrap_or(0);
@@ -436,8 +447,11 @@ impl crate::world::World {
             instance.owner_id.clone_from(&profile_id);
             instance.escrow_order_id = None;
             instance.acquired_at_ms = self.world_time_ms;
-            instance.unlock_at_ms = Some(unlock_at_ms);
-            instance.lock_kind = Some(LockKind::Purchase);
+            instance.apply_trade_lock(
+                Some(unlock_at_ms),
+                Some(LockKind::Purchase),
+                TradePlatform::NonMarket.acquisition_lock_scope(),
+            );
             instance.cost_basis_cents = alloc;
             instance.source = "quiet".to_string();
             instance.promo_purchase = false;
@@ -456,7 +470,14 @@ impl crate::world::World {
                 .copied()
                 .unwrap_or(0);
             allocated_basis_total = allocated_basis_total.saturating_add(alloc);
-            let plan = self.plan_sell(&counterparty_actor, &line.sku, true, line.qty, None)?;
+            let plan = self.plan_sell_for(
+                TradePlatform::NonMarket,
+                &counterparty_actor,
+                &line.sku,
+                true,
+                line.qty,
+                None,
+            )?;
             let takes = match plan {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
@@ -467,7 +488,7 @@ impl crate::world::World {
                 .map(|lot| lot.origin_source.as_str())
                 .filter(|origin| !origin.is_empty())
                 .unwrap_or("quiet");
-            self.mint_stack_with_origin(
+            self.mint_stack_with_origin_scoped(
                 &profile_id,
                 &line.sku,
                 line.qty,
@@ -476,6 +497,7 @@ impl crate::world::World {
                 origin,
                 Some(unlock_at_ms),
                 Some(LockKind::Purchase),
+                TradePlatform::NonMarket.acquisition_lock_scope(),
             )?;
         }
         let realized_pnl_cents = give_value.saturating_sub(basis_given);

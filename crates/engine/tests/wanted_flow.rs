@@ -5,7 +5,7 @@
 
 mod common;
 
-use domain::enums::{Difficulty, Venue};
+use domain::enums::{Difficulty, LockScope, Venue};
 use engine::WorldError;
 use engine::tape::TapeFilter;
 use engine::wanted::{
@@ -123,6 +123,7 @@ fn wanted_ad_escrow_partial_fill_cancel_expiry_and_no_fee() {
         alice_stack.lock_kind,
         Some(domain::enums::LockKind::Purchase)
     );
+    assert_eq!(alice_stack.lock_scope, LockScope::Market);
     let tape = world.tape_query(&TapeFilter {
         venue: Some(Venue::Wanted),
         ..TapeFilter::default()
