@@ -208,33 +208,47 @@ insert time. Audit all post-mint flag callers: `vault/checkout/execute.rs`,
 `exchange/shop_trade/execute.rs`, `credit/operations/mod.rs`,
 `credit/operations/collateral.rs`, `inventory/mint.rs::return_stack_lots`,
 `inventory/lockers/moves.rs`, and any other `mint_stack*` callers.
+`StackLot` must carry `locker_id`, `collateral_id` and acquisition metadata
+(serde defaults) through detach/return/take/move/escrow paths, and credit
+collateral stack IDs (`Account.collateral_stacks`) must be remapped or kept
+stable when consolidation merges rows; use one metadata-bearing mint
+constructor so callers cannot post-mutate merge-key fields.
 
 ### 4.2 Auto-file ordering
 
-- `auto_file_stack` callers resolve the matching locker before minting (shared
-  helper preserving the existing `stack_unit_value_cents` lookup) and pass
-  `locker_id` into the mint path, so new drops merge directly into an existing
-  stack in that locker and return the canonical stack id. Call sites to update:
-  `progression/quests/loot.rs`, `progression/armory/redeem.rs`,
+- `auto_file_stack` callers resolve the matching locker **before minting**
+  (shared helper preserving the existing `stack_unit_value_cents` lookup) and
+  pass `locker_id` into the mint path, so new drops merge directly into an
+  existing stack in that locker and return the canonical stack id. Call sites
+  to update: `progression/quests/loot.rs`, `progression/armory/redeem.rs`,
   `games/prizes.rs`, `vault/checkout/execute.rs`,
   `exchange/shop_trade/execute.rs`, `items/containers/open.rs`.
-- Bulk container opens and game-case bulk opens defer auto-filing until all
-  outcomes are minted; same-batch stackable outcomes merge with `locker_id:
-  None`, then auto-file runs once per distinct stack id. Container/game result
-  payloads carry the canonical stack id (repeated for multiple drops of the
-  same SKU is acceptable). Web outcome helpers
-  (`web/src/lib/outcomes.ts::marketLinksFromOutcomes` and any game-result
-  equivalents) must dedupe market links by SKU and have a test.
+- **Locker/merge invariant (must not move pre-existing stacks):** never mint a
+  new drop with `locker_id: None` and then call `auto_file_stack` on a merged
+  row, because it could merge into an existing unlocked stack and move
+  pre-existing units. Resolve the destination locker for each SKU up front
+  (including bulk container/game opens) and pass it into the mint path; make
+  `auto_file_stack` a no-op when `locker_id` already matches. For bulk opens,
+  resolve the locker once per SKU/rule before minting (same-batch drops share
+  the resolved locker and merge there); return payloads carry the canonical
+  stack id. Add a regression test: existing `locker_id: None` stack + new
+  droppable/open batch + auto-file rule must not move the existing row.
+- Container/game result payloads carry the canonical stack id (repeated for
+  multiple drops of the same SKU is acceptable). Web outcome helpers must
+  dedupe: `web/src/lib/outcomes.ts::marketLinksFromOutcomes` by SKU,
+  `GameResultActions` batch-sell refs by `(kind, item_id)`, and outcome labels
+  show canonical stack quantity; add tests for repeated canonical IDs.
 
 ### 4.3 Existing inventory consolidation
 
 Add a deterministic, idempotent engine consolidation pass over all stacks
 (owner/SKU/key order, canonical lowest stack id, preserving total qty and cost
-basis, keeping earliest `acquired_at_ms`, updating/rebuilding the transient
-owner index). It runs during snapshot hydration (`hydrate_loaded_snapshot` /
-`hydrate_legacy_market`) **after catalog rebuild and before
-`sanitize_non_tradable_state` / venue seeding**, so a restart/deploy fixes
-existing compatible stacks without a world reset. It is revision-neutral
+basis, keeping earliest `acquired_at_ms`, updating/rebuilding/invalidating the
+transient owner index). It runs during snapshot hydration
+(`hydrate_loaded_snapshot` / `hydrate_legacy_market`) **after catalog rebuild**,
+then `sanitize_non_tradable_state` may return stack lots, then consolidate again
+**before venue seeding**, so a restart/deploy fixes existing compatible stacks
+(including cleanup-returned lots) without a world reset. It is revision-neutral
 (restores persisted `revision`) like other hydration steps, idempotent, and
 leaves snapshots with no compatible duplicates unchanged.
 
@@ -275,6 +289,12 @@ leaves snapshots with no compatible duplicates unchanged.
   (`float_premium_bps`/`pattern_premium_bps`) and
   `crates/engine/src/games/value.rs` (`intrinsic_instance_value_cents`,
   expected premiums, games catalog) and centralize/exclude floatless there too.
+  Add a shared floatless presentation/response rule: `FloatViewFields`
+  (`crates/server/src/float_view.rs`) and card/detail/hall/shop views must not
+  render false `0.0000` floats, range badges or percentiles for floatless
+  instances; expose explicit floatless metadata/suppression consistently across
+  Vault/Market/Inventory/Shop/Hall of Fame (Hall of Fame excludes floatless
+  candidates or labels them separately), with tests per surface.
 - Vault detail for a floatless SKU hides the per-instance picker (gate on
   `bulk_purchasable`, not `detail.stackable`) and shows the same quantity
   control/cart/Buy-now flow as stackables (`VaultDetailHero.tsx`,
@@ -453,10 +473,14 @@ Fix:
   2026-12-20T00:00:00Z`.
 - Make PriceBook boot apply recompute references when catalog mappings change:
   add `AppliedPriceBook.mapping_fingerprint` (additive `#[serde(default)]`
-  string, deterministic SHA-256 over sorted `(sku, market_hash_name, phase?)`
-  catalog mapping rows; empty legacy value forces recompute) and include it in
-  the `Unchanged` early-return comparison in `market/pricebook.rs`. Unchanged
-  artifact + unchanged mapping stays revision-neutral; changed mapping re-applies
+  string, deterministic fingerprint over sorted `(sku, market_hash_name, phase?)`
+  catalog mapping rows including `None` names/phases; empty legacy value forces
+  recompute) and include it in the `Unchanged` early-return comparison in
+  `market/pricebook.rs`. Compute the fingerprint **before** the early return.
+  Engine currently has no `sha2` dependency: either add `sha2` to engine
+  (update Cargo.lock/audit) or use an existing deterministic engine hash and
+  document the choice; do not depend on server-only code. Unchanged artifact +
+  unchanged mapping stays revision-neutral; changed mapping re-applies
   references/supply tiers at boot without a reset; new worlds use PriceBook
   references from creation. Document whether `/api/market-data/status` exposes
   the fingerprint (default: keep existing summary fields unchanged).
@@ -476,9 +500,11 @@ Fix:
   raw float-first: `a.instance.float_micro.cmp(&b.instance.float_micro)`, then
   rarity tier descending, display value descending, instance id ascending.
   Update `best_float` comparison (`hall_of_fame.rs` stats) to raw float first
-  while keeping the selected instance's percentile consistent; variant
-  percentile remains in payloads as secondary info. Update
-  `api_hall_of_fame.rs::assert_float_order` and expected stats/ranks.
+  while retaining the selected instance's percentile unchanged; variant
+  percentile remains in payloads as secondary info. Exclude floatless/absent
+  bound instances from float ranking or label them explicitly (do not default
+  missing bounds to 0..1M and invent rarity). Update `api_hall_of_fame.rs::assert_float_order`
+  and expected stats/ranks.
 - Frontend Float Museum shows float with micro precision (6 decimals, e.g.
   `0.060009`, `0.000043`) via a dedicated formatter (do not globally change
   the 4-decimal formatter used elsewhere); rename/annotate the percentile as
@@ -524,14 +550,18 @@ Fix:
 - Exclude non-retail-sellable SKUs (collectibles and souvenir-only stickers)
   from category cap accounting in **both** concrete and virtual branches:
   ignore their stock/units/FVM in `compute_category_statuses` /
-  `compute_category_statuses_virtual`, `rows`, stock/FVM totals used for house
-  capital, and materialized overrides; keys remain counted. Existing worlds may
-  have concrete house stock/orders/promos for hidden SKUs, so recompute
-  `vault.category_states` at hydration (not only during PriceBook apply).
-  Cap-scaling denominator decision: keep `effective_virtual_category_cap`'s
-  `category_skus` as the full catalog count (11,927 sticker SKUs) so sticker
-  caps stay 14.55M units / ~$454M FVM; hidden stock is excluded from
-  units/FVM/stock sums only. Add tests with concrete hidden stock.
+  `compute_category_statuses_virtual`, `vault_total_stock_fvm_cents`,
+  the duplicate concrete loop in `vault_category_cap_status`, `rows`,
+  stock/FVM totals used for house capital, and materialized overrides; keys
+  remain counted. Prefer one shared accumulation helper to avoid divergent
+  rules. Existing worlds may have concrete house stock/orders/promos for hidden
+  SKUs, so recompute `vault.category_states` at the end of hydration after
+  cleanup/migrations (not only during PriceBook apply). Cap-scaling denominator
+  decision: keep `effective_virtual_category_cap`'s `category_skus` as the full
+  catalog count (11,927 sticker SKUs) so sticker caps stay 14.55M units /
+  ~$454M FVM; hidden stock is excluded from units/FVM/stock sums only. Add
+  tests with concrete hidden stock asserting visible sums exclude it while cap
+  scaling denominator stays the full catalog count.
 - Update user-facing copy from "keys and collectible medals/trophies" to
   "keys, collectibles and souvenir-only stickers" (`NON_TRADABLE_REASON`,
   `NON_TRADABLE_ERROR_MESSAGE`, hardcoded copy in
@@ -556,6 +586,14 @@ production has 143,319 sticker units (top 80).
   0..5) and sticker fallback range `[200, 800]` for unmapped stickers. Sticker
   `target_units` stays `base + 1`. Other stackable categories keep the current
   table; unique tiers unchanged.
+- **Fallback target invariant (P0):** unmapped stickers have no `SupplyTier`;
+  their `200..800` fallback stock must pair with a category-aware fallback
+  target equal to fallback baseline + 1 (not catalog-tier
+  `base_target_units` 6..24, which would put them over `k_hard` and mark them
+  `Full`). Route target computation through the same category-aware helper in
+  `vault_derived_sku_state`, reconcile, `derived_intake_state*`, `intake/caps`,
+  `meta/tick`, `market/indicative` and `seed`. Assert every unmapped sticker has
+  stock below hard cap and intake state not `Full`.
 - Extend the baseline helper with category input (e.g.,
   `virtual_base_stock_with_tier_for_category`) and update **all** callers so
   sticker stock/targets are consistent everywhere: `virtual_stock.rs`
@@ -579,35 +617,43 @@ production has 143,319 sticker units (top 80).
   souvenir-only stock is excluded from units/FVM sums.
 - **Existing config migration (P0):** `hydrate_rules_from_config` only replaces
   whole default sections, so existing snapshots keep old sticker caps and old
-  buyback weight. Add explicit legacy-default migrations in hydration: sticker
-  caps `(4,000, 3,000,000, 600)` → `(100,000, 80,000,000, 15,000)` and
+  buyback weight. Add explicit legacy-value migrations in hydration (only when
+  the loaded value matches the exact old default, preserving unrelated
+  non-default overrides): sticker caps `(4,000, 3,000,000, 600)` →
+  `(100,000, 80,000,000, 15,000)` and
   `venue_weights_bps.vault_buyback 6,000` → `10,000`; give every new config
-  field a serde default (field-level defaults where the struct has no
-  struct-level default). Update golden fixtures/fingerprints
-  (`v1_current.json`, `snapshot_migrations.rs`, `games_snapshot.rs`) in the
-  same batch that changes config/catalog; recompute `vault.category_states` at
-  hydration after migrations/hidden-stock exclusion.
+  field a **field-level** serde default (where the struct has no struct-level
+  default). Update golden fixtures/fingerprints (`v1_current.json`,
+  `snapshot_migrations.rs`, `games_snapshot.rs`) in the same batch that changes
+  config/catalog; recompute `vault.category_states` at the end of hydration
+  after migrations/hidden-stock exclusion. Add migration tests with a snapshot
+  containing non-default unrelated fields.
 - Expected stock: sticker baseline total ~10.0M units across ~11,003 sold
   sticker SKUs after souvenir-only exclusion; per-SKU 200 (tier 0 / fallback
   floor) up to 6,400 (tier 5). Buyback headroom remains in caps.
 - **Existing-world baseline migration (P0):** changing the baseline table must
   not require a reset, and must work for worlds with or without an
   `AppliedPriceBook`. Add a persisted baseline version (e.g.,
-  `VaultState.supply_baseline_version: u32`, serde default 0) — do not rely on
-  bumping `SUPPLY_TIER_FORMAT_VERSION` alone. At hydration when version is old:
-  1. compute the legacy baseline using the old `[1,4,8,16,36,80]` table and
-     old `[10,60]` fallback (not the new helper);
-  2. derive legacy `virtual_sold_units` from the legacy baseline **before**
-     switching to the new baseline (otherwise old stock overrides look like
-     huge sales);
+  `VaultState.supply_baseline_version: u32`, serde default 0; set current
+  version in seed/new-world paths so fresh worlds are not treated as legacy) —
+  do not rely on bumping `SUPPLY_TIER_FORMAT_VERSION` alone. Add a dedicated
+  hydration migration function before/reconciled with PriceBook supply
+  handling. When version is old:
+  1. compute the legacy baseline using a frozen old helper
+     (`[1,4,8,16,36,80]` table, `[10,60]` fallback; not the new helper);
+  2. scan the union of `vault.skus` and `vault.stock_units` (SKUs with only a
+     stock override and no materialized state must migrate too) and derive
+     legacy `virtual_sold_units` from the legacy baseline **before** switching
+     to the new baseline (otherwise old stock overrides look like huge sales);
   3. preserve concrete house stock (buybacks), set `virtual_remaining =
      max(new_baseline - sold_units, 0)`, stock override = concrete + remaining
      (drop override when equal to new baseline);
   4. resync materialized `SkuVaultState.target_units_micro`/intake state and
      recompute category states; set the new baseline version so a second
      hydration is a no-op. Hydration stays deterministic/idempotent and
-     revision-neutral when nothing changes. Test legacy snapshot with a stock
-     override and missing `virtual_sold_units`.
+     revision-neutral when nothing changes. Test legacy snapshot with a
+     stock-only override, missing `vault.skus` entry and missing
+     `virtual_sold_units`.
 - Tests: sticker tier table/fallback and category-aware target callers,
   category cap scaling/relaxed share, existing-world baseline/config migration
   preserves sold units/concrete stock, legacy snapshot derivation, sticker
@@ -697,10 +743,15 @@ SKUs, none appear in any container drop table, 237 have a `market_hash_name`
 and all 237 match PriceBook entries, and 687 have no
 `market_hash_name`/PriceBook entry (heuristic seed price + fallback stock
 10–60). Production Vault lists them for sale (e.g., `sticker-1408_stack` stock
-47 / sale 384 / ref 446; `sticker-1846_stack` stock 40 / state full). The game
-has no acquisition path for standalone souvenir-only stickers (selected sticker
-capsules do not contain them, souvenir package drops do not attach stickers,
-and scraping destroys applied stickers), so they must not be sold or traded.
+47 / sale 384 / ref 446; `sticker-1846_stack` stock 40 / state full).
+Additionally, `data/games.json` still lists souvenir-only `sticker-306_stack`
+and `sticker-20_stack` in game-case drop tables, and game prize minting has no
+tradability guard (`games/cases.rs::open_game_case`, `games/prizes.rs`,
+`games/value.rs::is_games_eligible_sku`), so they are also obtainable as game
+prizes. The game has no acquisition path for standalone souvenir-only stickers
+(selected sticker capsules do not contain them, souvenir package drops do not
+attach stickers, scraping destroys applied stickers, and game pools must not
+grant them), so they must not be sold, traded or minted.
 
 - Importer: centralize a sticker predicate
   (`sticker.crates.is_empty() && sticker.tournament.is_some()`), use it in both
@@ -725,6 +776,15 @@ and scraping destroys applied stickers), so they must not be sold or traded.
   from sticker category cap units/FVM in **both** concrete and virtual cap
   accounting (section 11 hidden-stock exclusion) so sticker caps are not
   polluted; test with concrete hidden stock.
+- Games: exclude `souvenir_only` SKUs in the game generator/blueprint validator
+  (`crates/importer/src/games/`), regenerate `data/games.json` and
+  `docs/GAMES.md`, update EV/RTP/odds tests and game copy; add a defensive
+  runtime guard in `games/cases.rs::open_game_case`, `games/prizes.rs` and
+  `games/value.rs::is_games_eligible_sku`; validate/drop legacy game favorites
+  targeting souvenir-only SKUs. Add data tests asserting no souvenir-only SKU
+  appears in any game drop table/hero SKU. Audit existing collectible/key game
+  targets separately and document the policy if non-tradable collectibles
+  remain valid reward prizes (they are owned rewards, not market items).
 - Counts: 924 souvenir-only stickers non-tradable + non-retail-sellable; Vault
   retail sticker SKUs drop from 11,927 to 11,003; total non-tradable base
   items = 604 collectibles + 39 keys + 924 souvenir-only = 1,567.
@@ -773,10 +833,20 @@ and scraping destroys applied stickers), so they must not be sold or traded.
   cap, sell-pressure added on stack/unique buybacks, sale/next-buyback quote
   drop, tick decay, promo price unaffected, legacy config defaults.
 - Souvenir-only sticker tests: importer detection exactly 924 with
-  representative names, none in container drops, `souvenir_only` catalog
-  flag/tag and validation, engine/API tradability + retail-sellability false,
-  Vault/Market list/detail excludes them, owned legacy inventory `tradable:
-  false`, hidden stock excluded from sticker caps.
+  representative names, none in container drops **or game drop tables/hero
+  SKUs**, `souvenir_only` catalog flag/tag and validation, engine/API
+  tradability + retail-sellability false, game runtime/eligibility guard rejects
+  them, Vault/Market list/detail excludes them, owned legacy inventory
+  `tradable: false`, hidden stock excluded from sticker caps.
+- Migration/regression tests: unmapped sticker fallback target keeps intake not
+  `Full`; legacy config migration preserves unrelated overrides; legacy
+  baseline migration scans union of `vault.skus`/`vault.stock_units`, derives
+  legacy `virtual_sold_units`, second hydration no-op/revision-neutral; auto-file
+  never moves pre-existing `locker_id: None` stack; outcome batch-sell/market
+  links dedupe canonical stack IDs; StackLot metadata/collateral ID remap;
+  PriceBook fingerprint transition `None -> Some` and legacy fingerprintless
+  summary re-apply; buyback `plan.rs` suspension interaction and pressure
+  preservation across recomputes.
 - Run full Rust tests/format/clippy, web lint/typecheck/Vitest/build/bundle
   budget. Full verification parity: `make check` (includes `gen-content-check`,
   `gen-games-check`, compose configs), `cargo run --locked --release -p importer
