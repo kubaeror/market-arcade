@@ -572,6 +572,29 @@ fn validate_games_rejects_souvenir_only_skus_in_pools() {
 }
 
 #[test]
+fn validate_games_rejects_souvenir_only_skus_in_hero_skus() {
+    let source = data_dir();
+    let committed_text = fs::read_to_string(source.join("games.json")).expect("games.json");
+    let mut value: Value = serde_json::from_str(&committed_text).expect("games JSON value");
+    let case = case_mut(&mut value, "gcase_0010");
+    // Domain validation requires hero SKUs to appear in the case drop_table,
+    // so the mutation seeds the souvenir-only sticker in both pools; the
+    // validator must reject the artifact for the souvenir-only SKU reference.
+    let drop_table = case["drop_table"].as_array_mut().expect("drop table");
+    let entry = drop_table
+        .iter_mut()
+        .find(|entry| entry["sku"] == json!("sticker-3410_stack"))
+        .expect("replacement sticker entry");
+    entry["sku"] = json!("sticker-306_stack");
+    case["theme"]["hero_skus"] = json!(["sticker-306_stack"]);
+    let error = mutation_error(&source, &value);
+    assert!(
+        error.contains("souvenir-only") && error.contains("sticker-306_stack"),
+        "expected souvenir-only hero_skus rejection, got: {error}"
+    );
+}
+
+#[test]
 #[allow(clippy::too_many_lines)]
 fn validate_games_accepts_committed_artifact_and_rejects_mutations() {
     let source = data_dir();
