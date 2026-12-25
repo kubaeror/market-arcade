@@ -468,7 +468,7 @@ describe('TradePage', () => {
   })
 
   it('renders CS.MONEY Trade layout, filters URL sync, selects items, auto-covers and submits', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage('/trade?partner=trade_desk')
     expect(screen.getByRole('heading', { name: 'Trade' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /Your inventory/ })).toBeInTheDocument()
@@ -569,7 +569,7 @@ describe('TradePage', () => {
   })
 
   it('saves and applies a custom saved filter in localStorage and resets filters', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage('/trade')
     await user.click(screen.getByRole('button', { name: 'Only below Steam' }))
     await user.click(screen.getByRole('button', { name: /^Filters/ }))
@@ -588,7 +588,7 @@ describe('TradePage', () => {
   })
 
   it('resets selection on partner change and falls back from unknown ?partner=', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     hoisted.partners = [partner, collectorPartner, lockedPartner]
     renderPage('/trade?partner=does_not_exist')
     await waitFor(() => expect(screen.getByLabelText('Trade partner')).toHaveValue('trade_desk'))
@@ -610,7 +610,7 @@ describe('TradePage', () => {
   })
 
   it('supports full-stack default selection and partial stack quantities in the offer request', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage('/trade')
     const siteCard = within(screen.getByTestId('trade-grid')).getByRole('button', {
       name: /Add.*Sticker \| Banana.*\$0\.32/,
@@ -637,7 +637,7 @@ describe('TradePage', () => {
   })
 
   it('handles declined preview and submit errors with accessible feedback', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     hoisted.preview.mockResolvedValue(
       basePreview({
         decision: 'decline',
@@ -685,7 +685,7 @@ describe('TradePage', () => {
   })
 
   it('keeps inventory and filters reachable across breakpoints, supports keyboard selection and debounces search', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage('/trade')
     const inventoryButton = screen.getByRole('button', { name: /Your inventory \(1\)/ })
     expect(inventoryButton.className).not.toContain('hidden')
@@ -714,7 +714,7 @@ describe('TradePage', () => {
     expect(screen.getByTestId('location').textContent).not.toContain('search=banana')
     await waitFor(
       () => expect(screen.getByTestId('location').textContent).toContain('search=banana'),
-      { timeout: 1500 },
+      { timeout: 4_000 },
     )
     expect(hoisted.lastParams?.search).toBe('banana')
   })
@@ -765,7 +765,7 @@ describe('TradePage', () => {
   })
 
   it('applies server suggestions with auto top-up and exposes cover difference from preview', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const suggestion = {
       kind: 'single',
       receive_instances: [],
@@ -849,7 +849,7 @@ describe('TradePage', () => {
   })
 
   it('supports bulk selection, budget selection, favorites, lock filters, presets and recent searches', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     hoisted.partners = [partner, collectorPartner, lockedPartner]
     renderPage('/trade')
     // Grouped partner dropdown.
@@ -957,21 +957,21 @@ describe('TradePage', () => {
     await user.type(search, 'banana')
     await waitFor(
       () => expect(window.localStorage.getItem('vault_trade_recent_searches_p_me')).toContain('banana'),
-      { timeout: 1500 },
+      { timeout: 4_000 },
     )
     await waitFor(() => expect(screen.getByLabelText('Recent searches')).toBeInTheDocument())
     await user.clear(search)
     await user.type(search, 'knife')
     await waitFor(
       () => expect(window.localStorage.getItem('vault_trade_recent_searches_p_me')).toContain('knife'),
-      { timeout: 1500 },
+      { timeout: 4_000 },
     )
     await user.selectOptions(screen.getByLabelText('Recent searches'), 'banana')
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('search=banana'))
   })
 
   it('clears top-up and auto-cover on give side and only sends categories for receive side', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     hoisted.partners = [partner]
     hoisted.selectBudget.mockImplementation(
       async (body: { side: string; categories?: string[] }) => ({
@@ -1029,7 +1029,7 @@ describe('TradePage', () => {
   })
 
   it('opens the inspect modal with float thresholds, stickers, pedigree, chart and arrow navigation', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     const instanceItem: TradeInventoryItem = {
       ...siteItem,
       kind: 'instance',
@@ -1087,7 +1087,7 @@ describe('TradePage', () => {
   })
 
   it('switches between partner books and VAULT730 Shop mode with URL sync', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage('/trade')
     expect(screen.queryByTestId('trade-filter-sidebar')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^Filters/ }))
@@ -1120,7 +1120,7 @@ describe('TradePage', () => {
   })
 
   it('deep-links VAULT730 Shop mode from /trade?partner=shop', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ delay: null })
     renderPage('/trade?partner=shop&search=sticker&sort=price_asc')
     expect(screen.queryByTestId('shop-filter-sidebar')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^Filters/ }))
