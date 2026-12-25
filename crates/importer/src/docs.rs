@@ -228,8 +228,11 @@ fn push_schema(out: &mut String, catalog: &Catalog) {
          `description` (plain text, nullable, ≤360 chars), `min_float_micro`/`max_float_micro`\n\
          (skins only), `wear_available[]`, `editions_available[]`, `stackable`,\n\
          `provenance_class` (`none`, `rare`, `premium`), `provenance_eligible`,\n\
-         optional `pattern` (source finish name) and optional `phase` (source Doppler/Gamma\n\
-         Doppler phase: `Ruby`, `Sapphire`, `Emerald`, `Black Pearl`, `Phase 1`–`Phase 4`).\n\
+         optional `pattern` (source finish name), optional `phase` (source Doppler/Gamma\n\
+         Doppler phase: `Ruby`, `Sapphire`, `Emerald`, `Black Pearl`, `Phase 1`–`Phase 4`) and optional\n\
+         `souvenir_only` (boolean, `true` for no-crate tournament stickers that only exist\n\
+         factory-applied on Souvenir package weapons; omitted when `false` and defaulted for older\n\
+         catalogs/snapshots).\n\
          Optional metadata fields are omitted when absent and serde-defaulted for older snapshots.\n\n\
          ### `skus[]`\n\n\
          `id`, `base_id`, `kind`, `category`, `rarity`, `wear`/`wear_name` (unique variants),\n\

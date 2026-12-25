@@ -261,6 +261,7 @@ pub(super) fn build_skin(
         provenance_eligible: prov_class != "none",
         pattern,
         phase,
+        souvenir_only: false,
     };
     Ok((base, derived.skus, skin.image.clone()))
 }
@@ -488,6 +489,7 @@ pub(super) fn build_skin_full(
         provenance_eligible: prov_class != "none",
         pattern,
         phase,
+        souvenir_only: false,
     };
     Ok((base, derived.skus, skin.image.clone()))
 }

@@ -17,7 +17,7 @@ pub const BLUEPRINT_JSON: &str = include_str!("blueprint.json");
 
 /// Pinned SHA-256 of the committed blueprint copy.
 pub const BLUEPRINT_SHA256: &str =
-    "9a56715d68fdc28f95e3bc4bd6df3f8d4cef7024bb72b91249e5de186c491508";
+    "316e439b0b6895501a8ee57c8fecb7124580e39408754490e7e383b6903f1efd";
 
 /// Blueprint schema consumed by the games artifact generator.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

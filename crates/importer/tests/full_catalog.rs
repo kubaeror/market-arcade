@@ -1084,6 +1084,16 @@ fn full_catalog_includes_every_source_row_and_validates() {
         .unwrap();
     assert_eq!(sticker.kind.as_deref(), Some("autograph"));
     assert_eq!(sticker.collection.as_deref(), Some("collection-test"));
+    assert!(
+        sticker.souvenir_only,
+        "no-crate tournament sticker is souvenir-only"
+    );
+    let no_crate_no_tournament = catalog
+        .base_items
+        .iter()
+        .find(|base| base.id == "sticker-rare-1")
+        .unwrap();
+    assert!(!no_crate_no_tournament.souvenir_only);
     let sticker_sku = catalog
         .skus
         .iter()
@@ -1094,6 +1104,7 @@ fn full_catalog_includes_every_source_row_and_validates() {
         "effect:holo",
         "tournament:katowice_2014",
         "team:natus_vincere",
+        "souvenir_only",
     ] {
         assert!(
             sticker_sku.tags.iter().any(|value| value == tag),

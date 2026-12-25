@@ -22,7 +22,7 @@ use importer::games::{
     validate_games_dir, validate_games_file, write_games_outputs,
 };
 use importer::validate::{load_catalog, load_pricebook_file};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
@@ -550,6 +550,25 @@ fn artifact_counts_and_economic_bounds_match_blueprint() {
             .unwrap();
         assert_eq!(case.top_chance_bps, expected);
     }
+}
+
+#[test]
+fn validate_games_rejects_souvenir_only_skus_in_pools() {
+    let source = data_dir();
+    let committed_text = fs::read_to_string(source.join("games.json")).expect("games.json");
+    let mut value: Value = serde_json::from_str(&committed_text).expect("games JSON value");
+    let case = case_mut(&mut value, "gcase_0010");
+    let drop_table = case["drop_table"].as_array_mut().expect("drop table");
+    let entry = drop_table
+        .iter_mut()
+        .find(|entry| entry["sku"] == json!("sticker-3410_stack"))
+        .expect("replacement sticker entry");
+    entry["sku"] = json!("sticker-306_stack");
+    let error = mutation_error(&source, &value);
+    assert!(
+        error.contains("souvenir-only"),
+        "expected souvenir-only rejection, got: {error}"
+    );
 }
 
 #[test]

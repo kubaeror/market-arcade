@@ -35,6 +35,7 @@ fn minimal_catalog() -> Catalog {
         provenance_eligible: false,
         pattern: None,
         phase: None,
+        souvenir_only: false,
     };
     let sku = Sku {
         id: "skin-test_fn_normal".to_owned(),

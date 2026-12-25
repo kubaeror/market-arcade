@@ -18,7 +18,7 @@ private, non-commercial fan project with no affiliation to Valve or CS.MONEY.
 | Data base URL | `https://raw.githubusercontent.com/ByMykel/CSGO-API/8e67bdd5dde05ed70ff3d00b2683685a5ace21a7/public/api/en/` |
 | Source files | `agents.json`, `collectibles.json`, `collections.json`, `crates.json`, `graffiti.json`, `keychains.json`, `keys.json`, `music_kits.json`, `patches.json`, `skins.json`, `skins_not_grouped.json`, `stickers.json` |
 | Source snapshot SHA-256 | `0077f91ccddd09d845b08ce98e76319521f4df305114ee339e22a4c53ad6d7b2` |
-| Committed `catalog.json` | 54256420 bytes |
+| Committed `catalog.json` | 54322821 bytes |
 | Committed `data/images/` | 17986 files, 244360172 bytes |
 
 Attribution: CS2 item names, rarities, categories and images are the property of Valve Corporation. Catalog data by ByMykel/CSGO-API (MIT license). Private, non-commercial fan project; not affiliated with Valve or CS.MONEY. All prices, odds and balances are simulated.
@@ -126,8 +126,11 @@ deduplicated membership ids; omitted when empty), `image` (filename inside `data
 `description` (plain text, nullable, ≤360 chars), `min_float_micro`/`max_float_micro`
 (skins only), `wear_available[]`, `editions_available[]`, `stackable`,
 `provenance_class` (`none`, `rare`, `premium`), `provenance_eligible`,
-optional `pattern` (source finish name) and optional `phase` (source Doppler/Gamma
-Doppler phase: `Ruby`, `Sapphire`, `Emerald`, `Black Pearl`, `Phase 1`–`Phase 4`).
+optional `pattern` (source finish name), optional `phase` (source Doppler/Gamma
+Doppler phase: `Ruby`, `Sapphire`, `Emerald`, `Black Pearl`, `Phase 1`–`Phase 4`) and optional
+`souvenir_only` (boolean, `true` for no-crate tournament stickers that only exist
+factory-applied on Souvenir package weapons; omitted when `false` and defaulted for older
+catalogs/snapshots).
 Optional metadata fields are omitted when absent and serde-defaulted for older snapshots.
 
 ### `skus[]`

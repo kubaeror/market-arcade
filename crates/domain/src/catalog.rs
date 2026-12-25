@@ -30,6 +30,11 @@ pub const NON_TRADABLE_COLLECTIBLE_KINDS: [&str; 5] = [
     "fantasy_trophy",
 ];
 
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// Whether a base item with the given `(item_type, kind, category)`
 /// classification is tradable.
 ///
@@ -218,6 +223,11 @@ pub struct BaseItem {
     /// `Emerald`, `Black Pearl`, `Phase 1`–`Phase 4`), when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<String>,
+    /// Whether this sticker only exists factory-applied on Souvenir package
+    /// weapons (never sold in capsules). Omitted when false and defaulted for
+    /// older catalogs/snapshots.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub souvenir_only: bool,
 }
 
 /// A tradeable SKU: one unique skin variant or one stackable base item.
@@ -696,7 +706,51 @@ impl Catalog {
 
 #[cfg(test)]
 mod tests {
-    use super::{NON_TRADABLE_COLLECTIBLE_KINDS, is_tradable_classification};
+    use serde_json::json;
+
+    use super::{BaseItem, NON_TRADABLE_COLLECTIBLE_KINDS, is_tradable_classification};
+
+    #[test]
+    fn base_item_souvenir_only_is_additive_serde_default() {
+        let legacy = json!({
+            "id": "sticker-test",
+            "name": "Sticker | Test",
+            "type": "sticker",
+            "weapon": null,
+            "kind": null,
+            "category": "stickers",
+            "rarity": "rarity_rare",
+            "collection": null,
+            "collections": [],
+            "image": "placeholder-item.svg",
+            "description": null,
+            "min_float_micro": null,
+            "max_float_micro": null,
+            "wear_available": [],
+            "editions_available": [],
+            "stackable": true,
+            "provenance_class": "none",
+            "provenance_eligible": false,
+            "pattern": null,
+            "phase": null
+        });
+        let base: BaseItem = serde_json::from_value(legacy).expect("legacy base decodes");
+        assert!(!base.souvenir_only);
+        let serialized = serde_json::to_value(&base).expect("base serializes");
+        assert!(
+            serialized.get("souvenir_only").is_none(),
+            "false souvenir_only must be omitted"
+        );
+
+        let mut flagged = serialized;
+        flagged["souvenir_only"] = json!(true);
+        let base: BaseItem = serde_json::from_value(flagged).expect("flagged base decodes");
+        assert!(base.souvenir_only);
+        assert_eq!(
+            serde_json::to_value(&base).expect("flagged base serializes")["souvenir_only"],
+            json!(true)
+        );
+    }
 
     #[test]
     fn tradable_classification_boundaries_cover_keys_and_five_collectible_kinds() {

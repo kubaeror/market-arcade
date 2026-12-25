@@ -28,6 +28,12 @@ fn normalize_kind(raw: &str) -> Option<String> {
     (!trimmed.is_empty()).then_some(trimmed)
 }
 
+/// Stickers with no crate/capsule source that belong to a tournament exist
+/// only as factory-applied Souvenir package stickers.
+pub(super) fn is_souvenir_only(sticker: &SourceSticker) -> bool {
+    sticker.crates.is_empty() && sticker.tournament.is_some()
+}
+
 fn collectible_kind(item: &SourceCollectible) -> Option<String> {
     if let Some(kind) = &item.collectible_type
         && let Some(normalized) = normalize_kind(kind)
@@ -130,6 +136,7 @@ fn build_stackable_base(
         provenance_eligible: false,
         pattern: None,
         phase: None,
+        souvenir_only: false,
     };
     let sku_id = format!("{}_stack", base.id);
     let price =
@@ -149,7 +156,7 @@ pub(super) fn build_sticker(
     sticker: &SourceSticker,
     rarities: &mut BTreeMap<String, (String, String)>,
 ) -> Result<(BaseItem, Sku)> {
-    build_stackable_base(
+    let (mut base, mut sku) = build_stackable_base(
         StackableInput {
             id: &sticker.id,
             name: &sticker.name,
@@ -162,7 +169,17 @@ pub(super) fn build_sticker(
         },
         &sticker.rarity,
         rarities,
-    )
+    )?;
+    mark_souvenir_only(sticker, &mut base, &mut sku);
+    Ok((base, sku))
+}
+
+fn mark_souvenir_only(sticker: &SourceSticker, base: &mut BaseItem, sku: &mut Sku) {
+    let souvenir_only = is_souvenir_only(sticker);
+    base.souvenir_only = souvenir_only;
+    if souvenir_only {
+        sku.tags.push("souvenir_only".to_owned());
+    }
 }
 
 /// Builds a stackable sticker base item and SKU preserving full source
@@ -178,7 +195,7 @@ pub(super) fn build_sticker_full(
     let kind = normalized_type
         .clone()
         .or_else(|| normalized_effect.clone());
-    let (base, mut sku) = build_stackable_base(
+    let (mut base, mut sku) = build_stackable_base(
         StackableInput {
             id: &sticker.id,
             name: &sticker.name,
@@ -192,6 +209,7 @@ pub(super) fn build_sticker_full(
         &sticker.rarity,
         rarities,
     )?;
+    mark_souvenir_only(sticker, &mut base, &mut sku);
     if let Some(sticker_type) = normalized_type {
         sku.tags.push(format!("sticker_type:{sticker_type}"));
     }
@@ -371,7 +389,7 @@ pub(super) fn build_container_base(
             category: "cases_capsules",
             description: krate.description.as_deref(),
             collection,
-            market_hash_name: None,
+            market_hash_name: krate.market_hash_name.clone(),
         },
         &krate.rarity,
         rarities,
@@ -407,6 +425,7 @@ pub(super) fn build_key(
         provenance_eligible: false,
         pattern: None,
         phase: None,
+        souvenir_only: false,
     };
     let sku_id = format!("{}_stack", base.id);
     let price = stackable_seed_price_cents("keys", None, "rarity_common", &sku_id);

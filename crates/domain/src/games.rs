@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::catalog::{Catalog, Sku};
+use crate::catalog::{BaseItem, Catalog, Sku};
 use crate::content::ContentBundle;
 use crate::error::DomainError;
 use crate::pricebook::{ALLOWED_VERSIONS, Availability, PriceBookEntry};
@@ -1586,6 +1586,11 @@ pub fn validate_games_catalog_refs(
         .iter()
         .map(|sku| (sku.id.as_str(), sku))
         .collect();
+    let bases: BTreeMap<&str, &BaseItem> = catalog
+        .base_items
+        .iter()
+        .map(|base| (base.id.as_str(), base))
+        .collect();
     for case in &artifact.cases {
         let context = format!("games artifact case `{}`", case.id);
         if let Some(season_id) = case.season_id.as_deref()
@@ -1611,7 +1616,7 @@ pub fn validate_games_catalog_refs(
                     entry.sku
                 )));
             }
-            validate_case_reference_sku(case, &entry.sku, &skus, "drop_table")?;
+            validate_case_reference_sku(case, &entry.sku, &skus, &bases, "drop_table")?;
         }
         for hero_sku in &case.theme.hero_skus {
             if !drop_skus.contains(hero_sku.as_str()) {
@@ -1619,7 +1624,7 @@ pub fn validate_games_catalog_refs(
                     "{context} theme.hero_skus sku `{hero_sku}` is not present in the case drop_table"
                 )));
             }
-            validate_case_reference_sku(case, hero_sku, &skus, "theme.hero_skus")?;
+            validate_case_reference_sku(case, hero_sku, &skus, &bases, "theme.hero_skus")?;
         }
     }
     Ok(())
@@ -1629,6 +1634,7 @@ fn validate_case_reference_sku(
     case: &GameCaseDef,
     sku_id: &str,
     skus: &BTreeMap<&str, &Sku>,
+    bases: &BTreeMap<&str, &BaseItem>,
     field: &str,
 ) -> Result<(), DomainError> {
     let context = format!("games artifact case `{}`", case.id);
@@ -1637,6 +1643,14 @@ fn validate_case_reference_sku(
             "{context} {field} references unknown sku `{sku_id}`"
         ))
     })?;
+    if bases
+        .get(sku.base_id.as_str())
+        .is_some_and(|base| base.souvenir_only)
+    {
+        return Err(DomainError::Validation(format!(
+            "{context} {field} sku `{sku_id}` is a souvenir-only sticker excluded from game pools"
+        )));
+    }
     if !ELIGIBLE_GAME_CATEGORIES.contains(&sku.category.as_str()) {
         let reason = if sku.category == "cases_capsules" || sku.category == "keys" {
             "is excluded from game pools"
