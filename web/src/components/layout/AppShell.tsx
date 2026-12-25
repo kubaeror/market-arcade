@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 
@@ -263,6 +263,9 @@ export function AppShell() {
   }
   if (!status) {
     return <FullScreenLoader label="Connecting to the world…" />
+  }
+  if (location.pathname === '/operator' && !status.active_session) {
+    return <Outlet />
   }
   if (!status.active_session) {
     if (statusQuery.isFetching) {

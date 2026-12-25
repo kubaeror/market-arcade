@@ -2,7 +2,8 @@ import { Link } from 'react-router-dom'
 import { History, Radio } from 'lucide-react'
 
 import type { TapeEntry } from '../../api/types'
-import { formatClock, formatQty, formatUsd, humanizeKey } from '../../lib/format'
+import { venueLabel } from '../../lib/enumLabels'
+import { formatClock, formatQty, formatUsd } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
 import { EmptyState } from '../ui/States'
@@ -74,7 +75,7 @@ export function RecentTradesPanel({
                 <TD className="num text-right text-text2">{formatUsd(entry.gross_cents)}</TD>
                 <TD>
                   <span className="rounded bg-white/6 px-1.5 py-0.5 text-[10px] text-text3">
-                    {humanizeKey(entry.venue)}
+                    {venueLabel(entry.venue)}
                   </span>
                 </TD>
               </TR>

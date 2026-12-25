@@ -2,7 +2,8 @@ import { CheckCircle2, Lock } from 'lucide-react'
 
 import type { ContactDetail } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { formatPercentBps } from '../../lib/format'
+import { formatPercentBps, pluralize } from '../../lib/format'
+import { humanizeKey } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 
 export function ContactPerksTab({ contact }: { contact: ContactDetail }) {
@@ -39,7 +40,7 @@ export function ContactPerksTab({ contact }: { contact: ContactDetail }) {
                                 <div className="mt-1.5 flex flex-wrap gap-1">
                                   {perk.feature_tags.map((tag) => (
                                     <Badge key={tag} tone="neutral" className="px-1.5 py-0 text-[9px] font-normal">
-                                      {tag.replace(/_/g, ' ')}
+                                      {humanizeKey(tag)}
                                     </Badge>
                                   ))}
                                   {perk.params.cut_bps != null && (
@@ -72,7 +73,7 @@ export function ContactPerksTab({ contact }: { contact: ContactDetail }) {
                       ))}
                       {contact.effective_perks.length > 0 && (
                         <span className="ml-auto text-profit">
-                          {contact.effective_perks.length} effective perk(s) active from this contact
+                          {pluralize(contact.effective_perks.length, 'effective perk')} active from this contact
                         </span>
                       )}
                     </div>

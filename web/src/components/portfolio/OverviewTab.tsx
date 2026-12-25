@@ -8,6 +8,7 @@ import { useInventory, useMarketTape, useMe } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { cn } from '../../lib/cn'
 import {
+  humanizeKey,
   formatQty,
   formatSignedUsd,
   formatUsd,
@@ -232,7 +233,7 @@ export function OverviewTab() {
                                 : 'neutral'
                           }
                         >
-                          {item.status}
+                          {humanizeKey(item.status)}
                         </Badge>
                       </TD>
                     </TR>

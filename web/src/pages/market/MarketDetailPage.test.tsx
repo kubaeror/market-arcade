@@ -280,7 +280,7 @@ describe('MarketDetailPage CS.MONEY layout', () => {
       }),
     ).toHaveLength(1)
     expect(screen.getByText(/Below Steam/)).toBeInTheDocument()
-    expect(screen.getByText(/\+5\.00%/)).toBeInTheDocument()
+    expect(screen.getByText(/Below Steam 5\.00%/)).toBeInTheDocument()
     expect(screen.getAllByText('$95.00').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('Steam reference')).toBeInTheDocument()
     expect(screen.getByText('0.0420')).toBeInTheDocument()
@@ -293,7 +293,7 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     )
     expect(screen.getAllByRole('button', { name: 'Add to basket' })[0]).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'My orders' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /FT/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Field-Tested/ })).toBeInTheDocument()
     expect(await screen.findByRole('heading', { name: 'Similar items' })).toBeInTheDocument()
     expect(await screen.findByRole('link', { name: /View.*AK-47 \| Similar Skin/ })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Order ticket' })).toBeInTheDocument()

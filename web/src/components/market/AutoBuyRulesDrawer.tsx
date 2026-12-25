@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Crosshair, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import type { AutoBuyRule } from '../../api/types'
 import {
   useAutoBuyRules,
@@ -18,7 +18,9 @@ import {
   ruleToAutoBuyForm,
   type AutoBuyFormState,
 } from '../../lib/autoBuy'
-import { formatCountdown, formatQty, formatUsd, formatWorldTime } from '../../lib/format'
+import { editionText, patternTierLabel, wearText } from '../../lib/enumLabels'
+import { formatCountdown, formatFloatMicro, formatPercentBps, formatQty, formatUsd, formatWorldTime } from '../../lib/format'
+import { skuDisplayName } from '../../lib/skuDisplay'
 import { Badge, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -45,24 +47,28 @@ function statusTone(status: string): BadgeTone {
 
 function predicateSummary(rule: AutoBuyRule): string[] {
   const parts: string[] = []
-  if (rule.wear) parts.push(`Wear ${rule.wear.toUpperCase()}`)
-  if (rule.edition) parts.push(`Edition ${rule.edition}`)
-  if (rule.pattern_tier) parts.push(`Pattern ${rule.pattern_tier.replace(/_/g, ' ')}`)
+  if (rule.wear) parts.push(`Wear ${wearText(rule.wear)}`)
+  if (rule.edition) parts.push(`Edition ${editionText(rule.edition)}`)
+  if (rule.pattern_tier) parts.push(`Pattern ${patternTierLabel(rule.pattern_tier) ?? rule.pattern_tier}`)
   if (rule.phase) parts.push(`Phase ${rule.phase}`)
   if (rule.float_min_micro != null || rule.float_max_micro != null) {
-    const min = rule.float_min_micro != null ? (rule.float_min_micro / 1_000_000).toFixed(4) : '0'
-    const max = rule.float_max_micro != null ? (rule.float_max_micro / 1_000_000).toFixed(4) : '1'
+    const min = rule.float_min_micro != null ? formatFloatMicro(rule.float_min_micro) : '0.0000'
+    const max = rule.float_max_micro != null ? formatFloatMicro(rule.float_max_micro) : '1.0000'
     parts.push(`Float ${min}–${max}`)
   }
   if (rule.float_percentile_max_bps != null) {
-    parts.push(`Top ${rule.float_percentile_max_bps / 100}% float`)
+    parts.push(
+      `Top ${formatPercentBps(rule.float_percentile_max_bps, { signed: false, decimals: 1 })} float`,
+    )
   }
   if (rule.min_stickers != null || rule.max_stickers != null) {
     parts.push(
       `Stickers ${rule.min_stickers ?? 0}–${rule.max_stickers ?? 4}`,
     )
   }
-  if (rule.required_sticker_sku) parts.push(`Sticker ${rule.required_sticker_sku}`)
+  if (rule.required_sticker_sku) {
+    parts.push(`Sticker ${skuDisplayName(rule.required_sticker_sku)}`)
+  }
   if (rule.certified_only) parts.push('Certified')
   if (rule.featured_only) parts.push('Featured')
   if (rule.crafted_only) parts.push('Crafted')
@@ -287,7 +293,7 @@ export function AutoBuyRulesDrawer({
       setEditingId(null)
       setForm(EMPTY_AUTO_BUY_FORM)
     } catch (err) {
-      setFormError(isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err))
+      setFormError(formatApiError(err))
     }
   }
 
@@ -304,7 +310,7 @@ export function AutoBuyRulesDrawer({
       )
     } catch (err) {
       toast.error(
-        isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err),
+        formatApiError(err),
         'Could not update rule',
       )
     } finally {
@@ -328,7 +334,7 @@ export function AutoBuyRulesDrawer({
       }
     } catch (err) {
       toast.error(
-        isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err),
+        formatApiError(err),
         'Could not delete rule',
       )
       setDeleteTarget(null)

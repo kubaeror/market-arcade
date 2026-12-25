@@ -17,6 +17,7 @@ import type {
 export const queryKeys = {
   bootstrap: ['bootstrap'] as const,
   status: ['world', 'status'] as const,
+  actors: ['actors'] as const,
   profiles: ['profiles'] as const,
   calendar: ['calendar'] as const,
   me: ['me'] as const,

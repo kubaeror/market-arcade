@@ -17,6 +17,7 @@ import {
   positionAvgPriceCents,
   predictionErrorGuidance,
   predictionOutcomeLabel,
+  predictionPositionStatusLabel,
 } from '../../lib/predictions'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -198,9 +199,11 @@ export function PositionsPanel({
                                 : 'neutral'
                           }
                         >
-                          {position.status === 'open' && position.close_at_ms <= worldNow
-                            ? 'Closed'
-                            : position.status}
+                          {predictionPositionStatusLabel(
+                            position.status,
+                            position.close_at_ms,
+                            worldNow,
+                          )}
                         </Badge>
                         {(position.status === 'resolved' || position.status === 'void') && (
                           <p className="text-[10px] text-text3">

@@ -1,6 +1,8 @@
 import { Flame, Timer, X } from 'lucide-react'
 
-import type { PromoCampaignView } from '../../api/types'
+import type { Category, PromoCampaignView } from '../../api/types'
+import { collectionLabel } from '../../lib/catalogFacets'
+import { categoryLabel } from '../../lib/enumLabels'
 import { formatDiscountBps, formatUsd } from '../../lib/format'
 import type { VaultFilters } from '../../lib/vaultFilters'
 import { Countdown } from '../ui/Countdown'
@@ -9,26 +11,30 @@ import { Countdown } from '../ui/Countdown'
 export function VaultCampaignBanner({
   campaign,
   filters,
+  categories = [],
   worldTimeMs,
   onClear,
 }: {
   campaign: PromoCampaignView
   filters: VaultFilters
+  categories?: Category[]
   worldTimeMs: number
   onClear: () => void
 }) {
+  const categoryName = (id: string) =>
+    categories.find((category) => category.id === id)?.name ?? categoryLabel(id)
   // Render chips from the effective URL filters, not the campaign definition,
   // so clearing a campaign-derived filter also removes its banner chip.
   const chips: string[] = []
   if (filters.onlySale) chips.push('On sale')
-  if (filters.category) chips.push(filters.category.replace(/_/g, ' '))
+  if (filters.category) chips.push(categoryName(filters.category))
   else if (filters.categories) {
     const list = filters.categories.split(',').filter(Boolean)
     if (list.length > 0) {
-      chips.push(list.map((item) => item.replace(/_/g, ' ')).join(' + '))
+      chips.push(list.map(categoryName).join(' + '))
     }
   }
-  if (filters.collection) chips.push(filters.collection.replace(/^collection-set-/, ''))
+  if (filters.collection) chips.push(collectionLabel(filters.collection))
   if (filters.priceMaxCents) chips.push(`Under ${formatUsd(Number(filters.priceMaxCents))}`)
 
   return (

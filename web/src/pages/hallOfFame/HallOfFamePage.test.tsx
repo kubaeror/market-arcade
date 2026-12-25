@@ -285,7 +285,7 @@ describe('HallOfFamePage', () => {
       'href',
       '/office/public/p_1',
     )
-    expect(firstFloat.getByRole('link', { name: /Inspect skin-awp on Market/ })).toHaveAttribute(
+    expect(firstFloat.getByRole('link', { name: /Inspect on Market/ })).toHaveAttribute(
       'href',
       '/market/skin-awp',
     )

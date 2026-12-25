@@ -4,9 +4,10 @@ import { Clock3, EyeOff, Radio, RefreshCw } from 'lucide-react'
 import type { MarketItemSummary, QuietIndication } from '../../api/types'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { cn } from '../../lib/cn'
+import { editionText, wearText } from '../../lib/enumLabels'
 import { formatCountdown, formatQty, formatUsd } from '../../lib/format'
 import { quietPctLabel } from '../../lib/quiet'
-import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
@@ -194,7 +195,16 @@ function IndicationTable({
                           {displayName}
                         </p>
                         <p className="text-[10px] text-text3" title={indication.sku}>
-                          {skuDisplayName(indication.sku)} · {indication.stackable ? 'Stackable' : 'Unique'}
+                          {[
+                            detail?.wear_name ?? wearText(detail?.wear ?? null),
+                            detail?.edition && detail.edition !== 'normal'
+                              ? editionText(detail.edition)
+                              : null,
+                            detail?.rarity_name,
+                            indication.stackable ? 'Stackable' : 'Unique',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </p>
                       </div>
                     </div>

@@ -253,6 +253,7 @@ async fn order_auth_and_validation_errors_use_envelopes() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn order_flow_preview_execute_book_tape_candles() {
     let (app, _state, alice, bob) = fixture(11, 10).await;
     let (alice_cookie, _) = select_profile(&app, &alice, false).await;

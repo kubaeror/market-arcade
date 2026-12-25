@@ -164,7 +164,7 @@ describe('credit helpers', () => {
     expect(creditErrorGuidance('ltv_exceeded', { ltv_bps: 6200, max_ltv_bps: 5000 }).guidance).toContain('62.0%')
     expect(creditErrorGuidance('ltv_exceeded', { max_ltv_bps: 5000 }).guidance).toContain('50.0%')
     expect(creditErrorGuidance('margin_grace_active').guidance).toMatch(/grace/i)
-    expect(creditErrorGuidance('house_credit_budget_exceeded', { available_cents: 250 }).guidance).toContain('2.50 USD')
+    expect(creditErrorGuidance('house_credit_budget_exceeded', { available_cents: 250 }).guidance).toContain('$2.50')
     expect(creditErrorGuidance('unknown_code').title).toMatch(/failed/i)
   })
 

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ListChecks, Plus, Sparkles } from 'lucide-react'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import { inventoryApi } from '../../api/endpoints'
 import type {
   ApplyRulesResponse,
@@ -26,6 +26,7 @@ import { useToast } from '../ui/ToastContext'
 import { ApplyRulesPreviewModal } from './ApplyRulesPreviewModal'
 import { AutoFileRulesList } from './AutoFileRulesList'
 import { AutoFileRuleForm } from './AutoFileRuleForm'
+import { pluralize } from '../../lib/format'
 
 /**
  * Auto-file rules panel: ordered first-match rules that route new
@@ -116,7 +117,7 @@ export function AutoFileRulesPanel({
       refresh()
     } catch (err) {
       setFormError(
-        isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err),
+        formatApiError(err),
       )
     } finally {
       setCreating(false)
@@ -141,7 +142,7 @@ export function AutoFileRulesPanel({
       refresh()
     } catch (err) {
       toast.error(
-        isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err),
+        formatApiError(err),
         'Rule update failed',
       )
     } finally {
@@ -163,7 +164,7 @@ export function AutoFileRulesPanel({
       refresh()
     } catch (err) {
       toast.error(
-        isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err),
+        formatApiError(err),
         'Could not reorder rules',
       )
     } finally {
@@ -182,7 +183,7 @@ export function AutoFileRulesPanel({
       refresh()
     } catch (err) {
       toast.error(
-        isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err),
+        formatApiError(err),
         'Could not delete rule',
       )
     } finally {
@@ -202,7 +203,7 @@ export function AutoFileRulesPanel({
     } catch (err) {
       setApplyError(err)
       toast.error(
-        isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err),
+        formatApiError(err),
         'Rules preview failed',
       )
     } finally {
@@ -218,7 +219,7 @@ export function AutoFileRulesPanel({
     try {
       const result = await inventoryApi.applyRules(false)
       toast.success(
-        `Moved ${result.moved_instances} instance(s) and ${result.moved_stacks} stack(s) using your ordered rules.`,
+        `Moved ${pluralize(result.moved_instances, 'instance')} and ${pluralize(result.moved_stacks, 'stack')} using your ordered rules.`,
         'Rules applied',
       )
       setApplyPreview(null)
@@ -226,7 +227,7 @@ export function AutoFileRulesPanel({
     } catch (err) {
       setApplyError(err)
       toast.error(
-        isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err),
+        formatApiError(err),
         'Could not apply rules',
       )
     } finally {

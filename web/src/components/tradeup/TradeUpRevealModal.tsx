@@ -143,7 +143,7 @@ function TradeUpRevealContent({
           </div>
           <div className="col-span-2">
             <p className="text-[10px] tracking-wide text-text3 uppercase">Output instance</p>
-            <p className="num mt-0.5 truncate text-text2" title={result.output_instance_id}>
+            <p className="num mt-0.5 truncate text-text2" title={`Instance ID: ${result.output_instance_id}`}>
               {instanceDisplayName(result.output_instance_id)}
             </p>
           </div>

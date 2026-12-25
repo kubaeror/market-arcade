@@ -56,7 +56,7 @@ test:
 	cargo run --locked -p importer -- validate-content --data-dir data
 	cargo run --locked -p importer -- validate-games --data-dir data
 	$(MAKE) gen-games-check
-	cargo run --locked -p importer -- harness --data-dir data
+	cargo run --locked --release -p importer -- harness --data-dir data
 	npm --prefix web run typecheck
 	npm --prefix web run lint
 	npm --prefix web test -- --run
@@ -107,9 +107,9 @@ gen-games-check: gen-games
 
 # Headless balance harness (short CI suite: 1 game day per difficulty).
 harness:
-	cargo run --locked -p importer -- harness --data-dir data
+	cargo run --locked --release -p importer -- harness --data-dir data
 
-# Long balance harness (2 simulated weeks per difficulty; use --release locally).
+# Long balance harness (2 simulated weeks per difficulty).
 harness-long:
 	cargo run --locked --release -p importer -- harness --long --data-dir data
 

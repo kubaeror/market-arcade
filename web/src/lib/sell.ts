@@ -2,7 +2,7 @@
 
 import type { BuybackLineRequest, InventoryItem } from '../api/types'
 import { editionLabel } from './catalogFacets'
-import { formatFloatMicro } from './format'
+import { formatFloatMicro, formatUsd, pluralize } from './format'
 
 export interface SellCandidate {
   key: string
@@ -83,3 +83,29 @@ export const BUYBACK_BLOCKING_ERROR_CODES = [
   'vault_quota_exceeded',
   'vault_reserve_low',
 ]
+
+export interface SellCtaState {
+  selectedCount: number
+  blocked: boolean
+  previewLoading: boolean
+  previewItemCount?: number | null
+  previewTotalCents?: number | null
+}
+
+/** Primary Sell-to-VAULT730 button copy across loading/blocked/ready states. */
+export function sellToVaultCtaLabel(state: SellCtaState): string {
+  const { selectedCount, blocked, previewLoading, previewItemCount, previewTotalCents } = state
+  if (selectedCount <= 0) {
+    return 'Select items to sell'
+  }
+  if (blocked) {
+    return 'Vault is not buying'
+  }
+  if (previewLoading) {
+    return `Quoting ${pluralize(selectedCount, 'item')}…`
+  }
+  if (previewItemCount != null && previewTotalCents != null) {
+    return `Sell ${pluralize(previewItemCount || selectedCount, 'item')} · ${formatUsd(previewTotalCents)}`
+  }
+  return `Sell ${pluralize(selectedCount, 'item')}`
+}

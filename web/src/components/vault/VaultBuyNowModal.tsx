@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { AlertTriangle, CheckCircle2, Gift } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import { vaultApi } from '../../api/endpoints'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
@@ -91,7 +91,7 @@ export function VaultBuyNowModal({
     } catch (error) {
       setCheckoutError(error)
       toast.error(
-        isApiError(error) ? `${error.code}: ${error.message}` : errorMessage(error),
+        formatApiError(error),
         'Checkout failed',
       )
       setReloadNonce((value) => value + 1)
@@ -227,9 +227,7 @@ export function VaultBuyNowModal({
           )}
           {checkoutError != null && (
             <p role="alert" className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss">
-              {isApiError(checkoutError)
-                ? `${checkoutError.code}: ${checkoutError.message}`
-                : errorMessage(checkoutError)}
+              {formatApiError(checkoutError)}
             </p>
           )}
 

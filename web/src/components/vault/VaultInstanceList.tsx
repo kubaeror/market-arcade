@@ -146,7 +146,9 @@ export function VaultInstanceList({
                 </p>
               </div>
               {instance.promo_id && (
-                <Badge tone="lavender">Promo {instance.promo_id}</Badge>
+                <Badge tone="lavender" title={instance.promo_id}>
+                  Promo price
+                </Badge>
               )}
               <div className="flex items-center gap-1.5">
                 <Button

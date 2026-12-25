@@ -285,13 +285,7 @@ export function NewProfileModal({
                       <span className="font-display text-sm font-semibold text-text">
                         {entry.name}
                       </span>
-                      <Badge
-                        tone={
-                          entry.id === 'casual' ? 'profit' : entry.id === 'hardcore' ? 'loss' : 'brand'
-                        }
-                      >
-                        {entry.id}
-                      </Badge>
+                      {selected && <Badge tone="lavender">Selected</Badge>}
                     </div>
                     <p className="mt-1 text-[11px] leading-relaxed text-text2">{entry.description}</p>
 

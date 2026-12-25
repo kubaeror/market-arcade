@@ -12,6 +12,8 @@ import {
 } from '../../hooks/venueQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useToast } from '../../components/ui/ToastContext'
+import { shortRef } from '../../lib/actorLabels'
+import { offerStatusMeta } from '../../lib/exchange'
 import { clearSelection, setSelectionStackQty, type ItemSelection } from '../../lib/items'
 import { cardFromTradeItem, type TradeCardData } from '../../lib/trade'
 import {
@@ -277,8 +279,11 @@ export function TradePage() {
           className="flex flex-wrap items-center justify-between gap-2 rounded-panel border border-mint/30 bg-mint/8 px-3 py-2 text-xs text-text"
         >
           <span>
-            <span className="font-semibold capitalize">{offer.lastOffer.status}</span> trade{' '}
-            <span className="num text-text2">{offer.lastOffer.id}</span> with {partnerName}.
+            <span className="font-semibold">{offerStatusMeta(offer.lastOffer.status).label}</span> trade{' '}
+            <span className="num text-text2" title={offer.lastOffer.id}>
+              {shortRef(offer.lastOffer.id)}
+            </span>{' '}
+            with {partnerName}.
           </span>
           <span className="flex items-center gap-3">
             <Link to="/exchange?tab=offers" className="font-semibold text-mint hover:underline">

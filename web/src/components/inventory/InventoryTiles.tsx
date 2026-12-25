@@ -1,6 +1,6 @@
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { formatQty, formatSignedUsd, formatUsd } from '../../lib/format'
+import { formatQty, humanizeKey, formatSignedUsd, formatUsd } from '../../lib/format'
 import type { InventoryTile } from '../../lib/inventory'
 import { cardFromInventoryEntry } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
@@ -57,7 +57,7 @@ export function InventoryTileCard({
     priceCents: entry.unit_value_cents,
   })
   const variant = isStack
-    ? [entry.category_name, entry.item_type ? entry.item_type.replace(/_/g, ' ') : null]
+    ? [entry.category_name, entry.item_type ? humanizeKey(entry.item_type) : null]
         .filter(Boolean)
         .join(' · ') || 'Stackable'
     : tradeVariantLine({
@@ -106,7 +106,6 @@ export function InventoryTileCard({
           )}
           title="Unrealized P&L vs cost basis"
         >
-          {pnlPositive ? '+' : ''}
           {formatSignedUsd(tile.pnlCents)}
           <span className="text-[9px] font-normal text-text3">P/L</span>
         </p>

@@ -9,7 +9,7 @@ and how to run/update them locally. For dependency/action pins see
 
 | Gate | Where | Trigger | Notes |
 | --- | --- | --- | --- |
-| Rust fmt, clippy, workspace tests, catalog/content/games validators, content/games determinism, short balance harness | `ci.yml` → `rust` | PR, push `main`/`feat/*`, dispatch | Required PR gate |
+| Rust fmt, clippy, workspace tests, catalog/content/games validators, content/games determinism, short balance harness (release) | `ci.yml` → `rust` | PR, push `main`/`feat/*`, dispatch | Required PR gate |
 | PostgreSQL integration (`postgres_store`, `postgres_bootstrap`) | `ci.yml` → `postgres` | same | Pinned Postgres 18 service, throwaway creds |
 | `cargo audit` + `npm audit --omit=dev --audit-level=high` | `ci.yml` → `audit`, `web` | same | See `DEPENDENCIES.md` for audit ignores |
 | Web typecheck, Vitest, **coverage thresholds**, lint, build, **bundle budget** | `ci.yml` → `web` | same | Coverage artifact `web-coverage` + job summary |
@@ -45,6 +45,10 @@ Jobs:
   -p importer -- harness --long --data-dir data` (2 simulated weeks per
   difficulty), step timeout 35 minutes, log artifact
   `nightly-harness-long-logs` (14-day retention).
+
+The short CI harness runs in release mode against the full 38k catalog (debug
+mode exceeds the PR job budget); it runs in ~2.5 minutes once the release
+binary is built, within the 20-minute step limit.
 
 **Web E2E repeat is intentionally not duplicated nightly.** PR CI already runs
 the full Chromium E2E suite on every change; a nightly repeat-each run would

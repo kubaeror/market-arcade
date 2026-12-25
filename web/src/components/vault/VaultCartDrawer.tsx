@@ -3,14 +3,14 @@ import { Link } from 'react-router-dom'
 import { CheckCircle2, ShoppingCart, Trash2 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { formatApiError } from '../../api/client'
 import { vaultApi } from '../../api/endpoints'
 import type { CheckoutResultResponse, CheckoutPreviewResponse } from '../../api/types'
 import { useVaultCart } from '../../context/vaultCart'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useMe } from '../../hooks/queries'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
-import { formatUsd, formatWorldTime } from '../../lib/format'
+import { formatUsd, formatWorldTime, pluralize } from '../../lib/format'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
   buildCheckoutRequest,
@@ -95,18 +95,14 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
         cart.clear()
         toast.success(
           result.message ||
-            `${result.item_count} item(s) purchased for ${formatUsd(result.total_cents)}.`,
+            `${pluralize(result.item_count, 'item')} purchased for ${formatUsd(result.total_cents)}.`,
           'Checkout complete',
         )
         invalidateVaultCommerce(queryClient)
       } catch (error) {
         setConflictOpen(false)
         setCheckoutError(error)
-        const code = isApiError(error) ? error.code : 'checkout_failed'
-        toast.error(
-          isApiError(error) ? `${code}: ${error.message}` : errorMessage(error),
-          'Checkout failed',
-        )
+        toast.error(formatApiError(error), 'Checkout failed')
         setReloadNonce((value) => value + 1)
       } finally {
         setSubmitting(false)

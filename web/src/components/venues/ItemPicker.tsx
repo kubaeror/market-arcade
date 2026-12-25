@@ -3,6 +3,7 @@ import { Check, PackageOpen } from 'lucide-react'
 
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { wearText } from '../../lib/enumLabels'
 import { formatFloatMicro, formatQty, formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import {
@@ -125,7 +126,7 @@ export function ItemPicker({
                         <>
                           {item.wear && (
                             <Badge tone="outline" className="px-1.5 py-0 text-[9px]">
-                              {item.wear.toUpperCase()}
+                              {wearText(item.wear)}
                             </Badge>
                           )}
                           {item.float_micro != null && (

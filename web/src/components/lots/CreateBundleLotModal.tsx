@@ -1,3 +1,4 @@
+import { lotTitle } from '../../lib/actorLabels'
 import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Check, Tag } from 'lucide-react'
@@ -8,7 +9,7 @@ import type { BundlePreview, InventoryItem } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { cn } from '../../lib/cn'
-import { formatQty, formatUsd, parseUsdToCents } from '../../lib/format'
+import { formatQty, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
 import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import { invalidateVenues } from '../../lib/invalidation'
 import {
@@ -129,7 +130,10 @@ export function CreateBundleLotModal({
     onSuccess: (lot) => {
       invalidateVenues(queryClient)
       setConfirmOpen(false)
-      toast.success(`Bundle lot ${lot.id} is live with ${lot.item_count} position(s).`, 'Bundle lot listed')
+      toast.success(
+        `${lotTitle(lot)} is live with ${pluralize(lot.item_count, 'position')}.`,
+        'Bundle lot listed',
+      )
       reset()
       onCreated?.()
       onClose()

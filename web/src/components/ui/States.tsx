@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { AlertCircle, Inbox, RefreshCw, WifiOff } from 'lucide-react'
 
-import { errorMessage, isApiError } from '../../api/client'
+import { apiErrorCode, errorMessage } from '../../api/client'
 import { cn } from '../../lib/cn'
 import { Button } from './Button'
 
@@ -42,7 +42,7 @@ export interface ErrorStateProps {
 }
 
 export function ErrorState({ error, title, onRetry, className, compact = false }: ErrorStateProps) {
-  const code = isApiError(error) ? error.code : null
+  const code = apiErrorCode(error)
   const offline = code === 'network_error'
   return (
     <div
@@ -61,9 +61,12 @@ export function ErrorState({ error, title, onRetry, className, compact = false }
       </h3>
       <p className="mt-1.5 max-w-md text-xs leading-relaxed text-text2">{errorMessage(error)}</p>
       {code && (
-        <code className="num mt-2 rounded bg-black/30 px-1.5 py-0.5 text-[10px] text-text3">
-          {code}
-        </code>
+        <details className="mt-2 text-[10px] text-text3">
+          <summary className="cursor-pointer select-none hover:text-text2">Error details</summary>
+          <code className="num mt-1 inline-block rounded bg-black/30 px-1.5 py-0.5">
+            {code}
+          </code>
+        </details>
       )}
       {onRetry && (
         <Button

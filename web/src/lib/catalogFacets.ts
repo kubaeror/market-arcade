@@ -103,7 +103,15 @@ export const COLLECTION_OPTIONS: FacetOption[] = [
 ]
 
 export function rarityLabel(id: string, fallback?: string | null): string {
-  return RARITY_OPTIONS.find((item) => item.value === id)?.label ?? fallback ?? id
+  const known = RARITY_OPTIONS.find((item) => item.value === id)?.label
+  if (known) {
+    return known
+  }
+  if (fallback) {
+    return fallback
+  }
+  const cleaned = id.replace(/^rarity_/, '').replace(/[_-]+/g, ' ').trim()
+  return cleaned ? humanizeKey(cleaned) : 'Unknown rarity'
 }
 
 export function rarityColor(id: string, fallback?: string | null): string {
@@ -114,7 +122,7 @@ export function wearLabel(id: string | null | undefined): string | null {
   if (!id) {
     return null
   }
-  return WEAR_OPTIONS.find((item) => item.value === id)?.label ?? id
+  return WEAR_OPTIONS.find((item) => item.value === id)?.label ?? humanizeKey(id)
 }
 
 export function editionLabel(id: string | null | undefined): string | null {
@@ -124,7 +132,7 @@ export function editionLabel(id: string | null | undefined): string | null {
   if (id === 'stattrak') {
     return 'StatTrak™'
   }
-  return EDITION_OPTIONS.find((item) => item.value === id)?.label ?? id
+  return EDITION_OPTIONS.find((item) => item.value === id)?.label ?? humanizeKey(id)
 }
 
 export interface FacetVocabulary {

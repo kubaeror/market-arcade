@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { AlertTriangle, Trash2 } from 'lucide-react'
 
 import { cn } from '../../lib/cn'
+import { checkoutReasonLabel } from '../../lib/enumLabels'
 import { formatUsd } from '../../lib/format'
 import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import type { CartPreviewMatch, VaultCartLine } from '../../lib/vaultCart'
@@ -128,7 +129,7 @@ export function VaultCartLineRow({
           {previewLine && !previewLine.valid && !changed && (
             <p className="mt-1.5 text-[11px] text-loss">
               {previewLine.reason
-                ? `Unavailable (${previewLine.reason.replace(/_/g, ' ')})`
+                ? `Unavailable (${checkoutReasonLabel(previewLine.reason)})`
                 : 'Unavailable at checkout'}
             </p>
           )}

@@ -3,6 +3,7 @@
  * the server; this module only formats and maps structured errors. */
 
 import type { CreditRatesView, InventoryItem } from '../api/types'
+import { formatUsd } from './format'
 
 export type LtvTone = 'safe' | 'warn' | 'danger'
 
@@ -107,7 +108,7 @@ export function creditErrorGuidance(
     case 'house_credit_budget_exceeded': {
       const available =
         typeof details.available_cents === 'number'
-          ? ` Only ${(details.available_cents / 100).toFixed(2)} USD of house credit budget remains.`
+          ? ` Only ${formatUsd(details.available_cents)} of house credit budget remains.`
           : ''
       return {
         code,

@@ -2,7 +2,8 @@ import { Link } from 'react-router-dom'
 import { CalendarClock, ChevronLeft, ChevronRight, ClipboardList, Newspaper } from 'lucide-react'
 
 import type { NewsArticle, OrderView } from '../../api/types'
-import { formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
+import { orderStatusLabel } from '../../lib/enumLabels'
+import { formatUsd, formatWorldTime } from '../../lib/format'
 import { skuDisplayName } from '../../lib/skuDisplay'
 import { newsCategoryLabel, newsCategoryTone } from '../../lib/news'
 import { Badge } from '../ui/Badge'
@@ -126,7 +127,7 @@ export function ReplaySidePanels({
                                     }
                                     className="text-[9px]"
                                   >
-                                    {humanizeKey(order.status)}
+                                    {orderStatusLabel(order.status)}
                                   </Badge>
                                 </TD>
                               </TR>

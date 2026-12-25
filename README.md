@@ -316,10 +316,10 @@ cargo run -p importer -- validate-pricebook --data-dir data
 # Network refresh (Skinport public API, 8 req/5 min shared, cached 5 min):
 # cargo run -p importer -- import-pricebook --data-dir data --refresh
 
-# Headless balance harness (no HTTP): scripted profiles + bots, metrics, invariants
+# Headless balance harness (no HTTP, release): scripted profiles + bots, metrics, invariants
 make harness                    # short CI suite: 1 game day per difficulty
-make harness-long               # release: 2 simulated weeks per difficulty
-cargo run -p importer -- harness --data-dir data [--long] [--days N]
+make harness-long               # 2 simulated weeks per difficulty
+cargo run --release -p importer -- harness --data-dir data [--long] [--days N]
 
 # Release performance benchmark (snapshot size/encode/decode, 7-day catch-up, x1000 day)
 make perf

@@ -5,8 +5,9 @@ import { Clock3, EyeOff, HandCoins, Inbox } from 'lucide-react'
 import { errorMessage } from '../../api/client'
 import { quietApi } from '../../api/endpoints'
 import type { MarketItemSummary, QuietDeal } from '../../api/types'
+import { shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
-import { formatCountdown, formatSignedUsd, formatUsd } from '../../lib/format'
+import { formatCountdown, formatSignedUsd, formatUsd, pluralize } from '../../lib/format'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { invalidateVenues } from '../../lib/invalidation'
 import {
@@ -17,7 +18,7 @@ import {
   quietDealStatusTone,
   quietPctLabel,
 } from '../../lib/quiet'
-import { itemDisplayName } from '../../lib/skuDisplay'
+import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
@@ -50,7 +51,7 @@ function LineSummary({
       ))}
       {instances.map((id) => (
         <span key={id} className="block truncate text-[11px] text-text2">
-          Unique instance <span className="num">{id.replace(/^inst_/, '#').slice(0, 10)}</span>
+          <span className="num">{instanceDisplayName(id)}</span>
         </span>
       ))}
     </span>
@@ -111,9 +112,9 @@ export function QuietDealsPanel({
           'Quiet offer updated',
         )
       } else if (action === 'decline') {
-        toast.info(`Quiet offer ${deal.id} declined.`, 'Offer declined')
+        toast.info(`Quiet offer ${shortRef(deal.id)} declined.`, 'Offer declined')
       } else {
-        toast.info(`Quiet offer ${deal.id} cancelled.`, 'Offer cancelled')
+        toast.info(`Quiet offer ${shortRef(deal.id)} cancelled.`, 'Offer cancelled')
       }
     },
     onError: (err, { action }) => {
@@ -177,7 +178,7 @@ export function QuietDealsPanel({
                   </Badge>
                 </div>
                 <p className="mt-0.5 flex items-center gap-1 text-[10px] text-text3">
-                  {deal.id}
+                  <span title={deal.id}>{shortRef(deal.id)}</span>
                   {open && (
                     <>
                       <span aria-hidden>·</span>
@@ -241,7 +242,8 @@ export function QuietDealsPanel({
               <div className="space-y-1">
                 <p className="text-[10px] text-text3">
                   Escrow locked: <span className="num">{formatUsd(deal.escrow.locked_cash_cents)}</span> cash ·{' '}
-                  {deal.escrow.instance_ids.length} instance(s) · {deal.escrow.stack_lots.length} stack line(s)
+                  {pluralize(deal.escrow.instance_ids.length, 'instance')} ·{' '}
+                  {pluralize(deal.escrow.stack_lots.length, 'stack line')}
                 </p>
                 {deal.escrow.stack_lots.some((lot) => lot.promo_purchase) && (
                   <p className="flex flex-wrap items-center gap-1.5 text-[10px] text-text3">
@@ -361,7 +363,9 @@ export function QuietDealsPanel({
       >
         {confirm && (
           <div className="space-y-2 text-xs text-text2">
-            <p className="num text-text3">{confirm.deal.id}</p>
+            <p className="num text-text3" title={confirm.deal.id}>
+              Quiet offer {shortRef(confirm.deal.id)}
+            </p>
             <div className="flex justify-between">
               <span>You give / receive value</span>
               <span className="num text-text">

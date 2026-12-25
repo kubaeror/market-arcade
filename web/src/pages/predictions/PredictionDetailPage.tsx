@@ -9,14 +9,17 @@ import {
   usePredictionPositions,
 } from '../../hooks/predictionsQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
+import { resolveKindLabel } from '../../lib/enumLabels'
 import {
   formatQty,
+  formatRateBps,
   formatUsd,
   formatWorldTime,
   humanizeKey,
 } from '../../lib/format'
 import {
   formatPredictionCents,
+  formatPredictionParam,
   formatPredictionPercent,
   formatSharesMicro,
   predictionOutcomeLabel,
@@ -139,7 +142,7 @@ export function PredictionDetailPage() {
                 {predictionStatusLabel(detail.status)}
               </Badge>
               <span className="num rounded-full border border-line bg-bg/50 px-2 py-0.5 text-[10px] text-text3">
-                resolve kind: {humanizeKey(market.resolve_kind || 'world_state')}
+                resolve kind: {resolveKindLabel(market.resolve_kind)}
               </span>
             </div>
             <h1 className="mt-2.5 font-display text-xl leading-snug font-bold tracking-tight text-text sm:text-2xl">
@@ -242,7 +245,7 @@ export function PredictionDetailPage() {
                 <InfoRow label="Total volume" value={formatUsd(detail.total_volume_cents)} />
                 <InfoRow label="Total fees" value={formatUsd(market.total_fees_cents)} />
                 <InfoRow label="Trade count" value={formatQty(market.trade_count)} />
-                <InfoRow label="Trading fee" value={`${(market.fee_bps / 100).toFixed(2)}%`} />
+                <InfoRow label="Trading fee" value={formatRateBps(market.fee_bps)} />
                 <InfoRow label="Last YES price" value={formatPredictionCents(market.last_price_cents)} />
               </dl>
               <p className="mt-3 text-[11px] leading-relaxed text-text3">
@@ -265,7 +268,7 @@ export function PredictionDetailPage() {
                 <div className="rounded-card border border-line bg-bg/45 px-3 py-2 text-[11px] text-text3">
                   <p className="font-medium text-text2">Resolver explanation</p>
                   <p className="mt-1">
-                    Resolver kind: <span className="num text-text">{market.resolve_kind}</span>.
+                    Resolver kind: <span className="text-text">{resolveKindLabel(market.resolve_kind)}</span>.
                     The world engine snapshots resolver targets when the market is created, so the
                     question text and resolution criteria cannot be changed after trading opens.
                   </p>
@@ -284,11 +287,12 @@ export function PredictionDetailPage() {
                 {market.params && Object.keys(market.params).length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {Object.entries(market.params)
-                      .filter(([, value]) => value != null && value !== '')
+                      .map(([key, value]) => [key, formatPredictionParam(key, value)] as const)
+                      .filter(([, value]) => value != null)
                       .slice(0, 8)
                       .map(([key, value]) => (
                         <Badge key={key} tone="outline" mono>
-                          {humanizeKey(key)}: {String(value)}
+                          {humanizeKey(key)}: {value}
                         </Badge>
                       ))}
                   </div>
@@ -305,7 +309,10 @@ export function PredictionDetailPage() {
             subtitle="Trades and settlements for this market"
             icon={<Gavel className="size-4" aria-hidden />}
           >
-            <PredictionTapeList entries={tape} />
+            <PredictionTapeList
+              entries={tape}
+              marketQuestions={new Map([[detail.market_id, detail.question]])}
+            />
           </Panel>
 
           <RulesExplainer />

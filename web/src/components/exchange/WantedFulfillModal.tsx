@@ -9,10 +9,10 @@ import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useWantedMatches } from '../../hooks/venueQueries'
 import { cn } from '../../lib/cn'
-import { formatFloatMicro, formatQty, formatSignedUsd, formatUsd } from '../../lib/format'
+import { formatFloatMicro, formatQty, formatSignedUsd, formatUsd, pluralWord } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
-import { itemDisplayName } from '../../lib/skuDisplay'
+import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import { formatWantedCriteria } from '../../lib/wanted'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -21,6 +21,7 @@ import { Modal } from '../ui/Modal'
 import { QuantityStepper } from '../ui/QuantityControls'
 import { EmptyState, ErrorState, InlineError } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
+import { fulfillmentStatusLabel, wearText } from '../../lib/enumLabels'
 
 function stackUnitCount(stacks: StackLine[]): number {
   return stacks.reduce((total, line) => total + line.qty, 0)
@@ -206,7 +207,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
               <div className="space-y-1 text-xs">
                 <p className="font-display text-sm font-semibold text-text">{result.message}</p>
                 <p className="text-text2">
-                  Delivered <span className="num text-text">{result.qty}</span> unit{result.qty === 1 ? '' : 's'} ·
+                  Delivered <span className="num text-text">{result.qty}</span> {pluralWord(result.qty, 'unit')} ·
                   payout <span className="num text-profit">{formatUsd(result.payout_cents)}</span> · commission{' '}
                   <span className="num text-text2">{formatUsd(result.commission_cents)}</span>
                 </p>
@@ -215,11 +216,11 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                   <span className={cn('num', result.realized_pnl_cents >= 0 ? 'text-profit' : 'text-loss')}>
                     {formatSignedUsd(result.realized_pnl_cents)}
                   </span>{' '}
-                  · {result.tape_ids.length} public print(s)
+                  · {result.tape_ids.length} public {pluralWord(result.tape_ids.length, 'print')}
                 </p>
                 <p className="text-text3">
                   Remaining on ad: <span className="num">{result.remaining_units}</span> · status{' '}
-                  {result.status}
+                  {fulfillmentStatusLabel(result.status)}
                 </p>
               </div>
             </div>
@@ -289,8 +290,8 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                               {itemDisplayName({ name: item?.name, sku: match.sku })}
                             </p>
                             <p className="mt-0.5 truncate text-[10px] text-text3">
-                              Unique {id.replace(/^inst_/, '#').slice(0, 10)}
-                              {item?.wear ? ` · ${item.wear.toUpperCase()}` : ''}
+                              {instanceDisplayName(id)}
+                              {item?.wear ? ` · ${wearText(item.wear)}` : ''}
                               {item?.float_micro != null ? ` · float ${formatFloatMicro(item.float_micro)}` : ''}
                             </p>
                           </div>

@@ -14,6 +14,7 @@ import type { SellCandidate } from '../../lib/sell'
 import type { MarketLinkEntry } from './BulkMarketLinksModal'
 import type { MoveSourceItem } from './MoveToLockerModal'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { pluralize } from '../../lib/format'
 
 const InventoryFilterDrawer = lazyNamed<{
   open: boolean
@@ -257,7 +258,7 @@ export function InventoryModals({
         onClose={() => onCloseCancel()}
         onConfirm={() => onConfirmCancelOrders()}
         title="Cancel open orders?"
-        description={`Cancel ${uniqueEscrowOrderIds(cancelEntries).length} order(s) and release their escrowed cash/items. Any remaining unfilled quantity returns to your inventory.`}
+        description={`Cancel ${pluralize(uniqueEscrowOrderIds(cancelEntries).length, 'order')} and release their escrowed cash/items. Any remaining unfilled quantity returns to your inventory.`}
         confirmLabel="Cancel orders"
         variant="danger"
         loading={cancelling}

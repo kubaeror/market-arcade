@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
-import { errorMessage, isApiError } from '../../../api/client'
+import { formatApiError } from '../../../api/client'
 import { marketApi } from '../../../api/endpoints'
 import type { OrderPreviewResponse, OrderRequest, PlaceOrderResponse } from '../../../api/types'
 import { useResetOnChange } from '../../../hooks/useResetOnChange'
-import { formatQty } from '../../../lib/format'
+import { orderKindLabel, orderStatusLabel, sideLabel } from '../../../lib/enumLabels'
+import { formatQty, pluralize } from '../../../lib/format'
 import { useToast } from '../../ui/ToastContext'
 import { requestKey } from './validation'
 
@@ -57,7 +58,7 @@ export function useOrderSubmission(sku: string) {
       setPrepared(null)
       setError(err)
       toast.error(
-        isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err),
+        formatApiError(err),
         'Preview rejected',
       )
     },
@@ -68,14 +69,17 @@ export function useOrderSubmission(sku: string) {
     onSuccess: (data) => {
       const filled = data.order.filled_qty
       const total = data.order.qty
+      const side = sideLabel(data.order.side)
+      const kind = orderKindLabel(data.order.kind)
+      const status = orderStatusLabel(data.order.status)
       const summary =
         data.order.status === 'filled'
-          ? `${data.order.side.toUpperCase()} ${data.order.kind} filled ${formatQty(filled)} / ${formatQty(total)}`
+          ? `${side} ${kind} filled ${formatQty(filled)} / ${formatQty(total)}`
           : data.order.status === 'cancelled'
-            ? `${data.order.side.toUpperCase()} ${data.order.kind} IOC finished — ${formatQty(filled)} / ${formatQty(total)} filled, remainder cancelled`
-            : `${data.order.side.toUpperCase()} ${data.order.kind} ${data.order.status.replace('_', ' ')} — ${formatQty(filled)} / ${formatQty(total)} filled`
+            ? `${side} ${kind} IOC finished — ${formatQty(filled)} / ${formatQty(total)} filled, remainder cancelled`
+            : `${side} ${kind} ${status} — ${formatQty(filled)} / ${formatQty(total)} filled`
       toast.success(
-        `${summary}${data.trades.length > 0 ? ` · ${data.trades.length} fill(s) printed to the Tape` : ''}.`,
+        `${summary}${data.trades.length > 0 ? ` · ${pluralize(data.trades.length, 'fill')} printed to the Tape` : ''}.`,
         'Order accepted',
       )
       setPrepared(null)
@@ -86,7 +90,7 @@ export function useOrderSubmission(sku: string) {
     onError: (err) => {
       setError(err)
       toast.error(
-        isApiError(err) ? `${err.code}: ${err.message}` : errorMessage(err),
+        formatApiError(err),
         'Order rejected',
       )
       // Price/book may have moved; drop the stale preview so the user re-previews.

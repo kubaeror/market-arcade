@@ -1,3 +1,4 @@
+import { wearLabel } from '../../lib/catalogFacets'
 import { formatFloatMicro, formatPercentBps, formatUsd } from '../../lib/format'
 import type { TradeFilters } from '../../lib/tradeFilters'
 
@@ -25,7 +26,10 @@ export function activeTradeChips(filters: TradeFilters): TradeChip[] {
   if (filters.wear) {
     chips.push({
       key: 'wear',
-      label: `Exterior: ${filters.wear.split(',').map((w) => w.toUpperCase()).join(', ')}`,
+      label: `Exterior: ${filters.wear
+        .split(',')
+        .map((w) => wearLabel(w.trim()) ?? w.trim())
+        .join(', ')}`,
       clear: { wear: '' },
     })
   }
