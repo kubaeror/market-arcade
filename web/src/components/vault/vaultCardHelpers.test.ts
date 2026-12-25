@@ -39,4 +39,29 @@ describe('vaultCardHelpers', () => {
       } as VaultItemSummary),
     ).toBe(2)
   })
+
+  it('prefers server effective promo_available_units over raw remaining_qty', () => {
+    const item = {
+      stock_units: 12,
+      promo: { remaining_qty: 9, promo_available_units: 9 },
+      promo_available_units: 2,
+    } as VaultItemSummary
+    expect(maxOrderableQty(item)).toBe(2)
+    expect(
+      maxOrderableQty({
+        ...item,
+        promo: { remaining_qty: 9, promo_available_units: 2 },
+        promo_available_units: null,
+      } as VaultItemSummary),
+    ).toBe(2)
+    expect(
+      maxOrderableQty({
+        ...item,
+        stock_units: 0,
+        promo: { remaining_qty: 9, promo_available_units: 0 },
+        promo_available_units: 0,
+      } as VaultItemSummary),
+    ).toBe(0)
+  })
+
 })

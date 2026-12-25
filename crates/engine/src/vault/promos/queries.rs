@@ -5,6 +5,44 @@ use crate::vault::state::Promo;
 use super::types::PromoView;
 
 impl crate::world::World {
+    /// Effective purchasable retail stock for `sku`: stackable SKUs use the
+    /// tracked retail stock; unique SKUs count currently available offer
+    /// instances (unlocked, unescrowed concrete and unsold virtual offers),
+    /// never non-purchasable locked/escrowed slots.
+    #[must_use]
+    pub fn vault_purchasable_stock_units(&self, sku: &str) -> u64 {
+        if !self.is_sku_retail_sellable(sku) {
+            return 0;
+        }
+        let Some(meta) = self.catalog.sku(sku) else {
+            return 0;
+        };
+        if meta.stackable {
+            return self.vault_stock_units(sku);
+        }
+        u64::try_from(self.vault_available_offer_instances(sku).len()).unwrap_or(u64::MAX)
+    }
+
+    /// Effective units purchasable at the active promo price at `now_ms`:
+    /// `min(purchasable retail stock, promo.remaining)` for an active eligible
+    /// promo, `None` when no active eligible promo exists. `Some(0)` means
+    /// sold out at the promo price.
+    #[must_use]
+    pub fn vault_effective_promo_available_units_at(&self, sku: &str, now_ms: i64) -> Option<u64> {
+        let promo = self.vault_active_promo_at(sku, now_ms)?;
+        Some(
+            self.vault_purchasable_stock_units(sku)
+                .min(promo.remaining()),
+        )
+    }
+
+    /// Effective units purchasable at the active promo price at the stored
+    /// world time.
+    #[must_use]
+    pub fn vault_effective_promo_available_units(&self, sku: &str) -> Option<u64> {
+        self.vault_effective_promo_available_units_at(sku, self.world_time_ms)
+    }
+
     /// Returns the active promo for a SKU at the stored world time.
     #[must_use]
     pub fn vault_active_promo(&self, sku: &str) -> Option<Promo> {
@@ -60,7 +98,13 @@ impl crate::world::World {
     pub fn vault_active_promo_views_at(&self, now_ms: i64) -> Vec<PromoView> {
         self.vault_active_promos_at(now_ms)
             .iter()
-            .map(|promo| PromoView::at(promo, now_ms))
+            .map(|promo| {
+                PromoView::at(
+                    promo,
+                    now_ms,
+                    self.vault_purchasable_stock_units(&promo.sku),
+                )
+            })
             .collect()
     }
 
@@ -87,7 +131,14 @@ impl crate::world::World {
         });
         promos
             .iter()
-            .map(|promo| PromoView::at(promo, now_ms))
+            .map(|promo| {
+                let stock = if promo.is_active(now_ms) {
+                    self.vault_purchasable_stock_units(&promo.sku)
+                } else {
+                    0
+                };
+                PromoView::at(promo, now_ms, stock)
+            })
             .collect()
     }
 

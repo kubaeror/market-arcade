@@ -46,7 +46,9 @@ impl World {
                 .items
                 .iter()
                 .filter(|item| {
-                    item.stock_units > 0 && item.sale_price_cents < item.reference_price_cents
+                    item.stock_units > 0
+                        && (item.promo_id.is_none() || item.promo_available_units > 0)
+                        && item.sale_price_cents < item.reference_price_cents
                 })
                 .cloned()
                 .collect();
@@ -125,7 +127,10 @@ impl World {
             let item =
                 self.campaign_item_from_quote(sku, &market_quote, normal_sale, promo, now_ms);
             let discount_bps = mul_div_sat(reference.saturating_sub(sale_price), 10_000, reference);
-            if discount_bps > 0 && item.sale_price_cents < item.reference_price_cents {
+            if discount_bps > 0
+                && item.sale_price_cents < item.reference_price_cents
+                && (item.promo_id.is_none() || item.promo_available_units > 0)
+            {
                 real_deals.push(item);
             }
         }

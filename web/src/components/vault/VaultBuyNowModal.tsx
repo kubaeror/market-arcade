@@ -11,6 +11,10 @@ import type { CheckoutPreviewResponse, CheckoutResultResponse } from '../../api/
 import { cn } from '../../lib/cn'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatUsd, formatWorldTime } from '../../lib/format'
+import {
+  promoAvailabilityLabel,
+  promoAvailabilityText,
+} from '../../lib/availability'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
   buildBuyNowRequest,
@@ -110,6 +114,15 @@ export function VaultBuyNowModal({
   const balance = preview?.balance_cents ?? 0
   const remaining = remainingAfterCents(balance, total)
   const outOfStock = Boolean(previewLine && !previewLine.valid)
+  const promoText = previewLine?.promo_id
+    ? promoAvailabilityText(
+        previewLine.promo_available_units ?? previewLine.available,
+        previewLine.promo_qty_limit,
+      )
+    : null
+  const promoLabel = promoAvailabilityLabel(promoText, unitPrice)
+  const promoHasUnits =
+    previewLine?.promo_available_units != null && previewLine.promo_available_units > 0
   const openRedeem = () => window.dispatchEvent(new CustomEvent('vault:open-redeem'))
 
   return (
@@ -244,6 +257,21 @@ export function VaultBuyNowModal({
                   </span>
                   <span className="num text-text">{formatUsd(unitPrice)}</span>
                 </div>
+                {promoText && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-text3">Promo stock</span>
+                    <span
+                      className={cn(
+                        'num text-right',
+                        promoHasUnits ? 'text-text2' : 'text-warn',
+                      )}
+                      title={promoLabel ?? undefined}
+                      aria-label={promoLabel ?? undefined}
+                    >
+                      {promoText}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-text3">Total</span>
                   <span className="num text-sm font-bold text-text">{formatUsd(total)}</span>

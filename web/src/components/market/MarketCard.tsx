@@ -4,6 +4,7 @@ import { Plus, ShoppingBasket } from 'lucide-react'
 import type { MarketItemSummary } from '../../api/types'
 import { useBasket } from '../../context/basket'
 import { formatPercentBps, formatQty, formatUsd, humanizeKey } from '../../lib/format'
+import { marketBestAskQtyLabel } from '../../lib/availability'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import { cardFromMarketItem } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
@@ -55,6 +56,7 @@ export const MarketCard = memo(function MarketCard({
         float_micro: data.float_micro,
         qty: data.qty,
       })
+  const askQtyLabel = marketBestAskQtyLabel(item)
   const hasDiscountBadge = item.best_ask_cents != null && discountBps != null && discountBps > 0
   const showBadges = hasDiscountBadge || item.provenance_eligible
 
@@ -76,6 +78,16 @@ export const MarketCard = memo(function MarketCard({
       variantExtra={item.stackable ? item.category_name : null}
       priceText={formatUsd(price.primary)}
       showSteamLine
+      belowPrice={
+        askQtyLabel ? (
+          <p
+            className="num mt-1 max-w-full text-micro leading-tight font-semibold break-words text-mint"
+            title={`${askQtyLabel} — ${displayName}`}
+          >
+            {askQtyLabel}
+          </p>
+        ) : undefined
+      }
       topBadges={
         showBadges ? (
           <CardBadgeSet
@@ -144,6 +156,7 @@ export const MarketListRow = memo(function MarketListRow({
     .filter(Boolean)
     .join(' · ')
   const detailPath = `/market/${encodeURIComponent(item.sku)}`
+  const askQtyLabel = marketBestAskQtyLabel(item)
   const discountBps = item.discount_vs_reference_bps
   const hasDiscountBadge = discountBps != null && discountBps > 0
   const showBadges = hasDiscountBadge || item.provenance_eligible
@@ -171,8 +184,9 @@ export const MarketListRow = memo(function MarketListRow({
           <span className="num">
             Bid {item.best_bid_cents != null ? formatUsd(item.best_bid_cents) : '—'}
           </span>
-          <span className="num">
-            Ask {item.best_ask_cents != null ? formatUsd(item.best_ask_cents) : '—'}
+          <span className="num" title={askQtyLabel ?? undefined}>
+            {askQtyLabel ??
+              `Ask ${item.best_ask_cents != null ? formatUsd(item.best_ask_cents) : '—'}`}
           </span>
           <span className="num">
             Spread{' '}

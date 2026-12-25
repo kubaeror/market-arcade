@@ -167,6 +167,7 @@ fn summary_for(
         demand_score_bps: vault_quote.demand_score_bps,
         demand_label: World::demand_label(vault_quote.demand_score_bps).to_string(),
         promo_purchase: vault_quote.promo.is_some(),
+        promo_available_units: vault_quote.promo_available_units,
         promo: vault_quote.promo.clone(),
         discount_vs_reference_bps,
         preview_float_micro,

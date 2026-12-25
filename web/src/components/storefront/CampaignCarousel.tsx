@@ -4,7 +4,8 @@ import { ArrowRight, ChevronLeft, ChevronRight, Flame, Pause, Play, Timer, Zap }
 import type { CampaignItemView, PromoCampaignView } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { itemDisplayName } from '../../lib/skuDisplay'
-import { formatDiscountBps, formatQty } from '../../lib/format'
+import { formatDiscountBps } from '../../lib/format'
+import { promoAvailabilityText } from '../../lib/availability'
 import { rarityColor } from '../../lib/catalogFacets'
 import { PURPLE_HERO_GRADIENT, heroAccentOverlay } from '../../lib/heroTheme'
 import { Countdown } from '../ui/Countdown'
@@ -65,7 +66,10 @@ function fromCampaign(campaign: PromoCampaignView): HeroSlide {
     accent: campaign.accent || '#806cf5',
     discountBps: campaign.discount_bps.actual_bps,
     endsAtMs: campaign.ends_at_ms,
-    stockLeft: campaign.stock_total > 0 ? campaign.stock_left : null,
+    stockLeft:
+      campaign.stock_total > 0
+        ? (campaign.promo_available_units ?? campaign.stock_left)
+        : null,
     stockTotal: campaign.stock_total > 0 ? campaign.stock_total : null,
     items: campaignItems(campaign),
   }
@@ -251,8 +255,12 @@ export function CampaignCarousel({
                   </span>
                 )}
                 {slide.stockLeft != null && slide.stockTotal != null && (
-                  <span className="num rounded-md border border-white/15 bg-black/25 px-2 py-1 backdrop-blur">
-                    {formatQty(slide.stockLeft)} / {formatQty(slide.stockTotal)} units left
+                  <span
+                    className={`num rounded-md border border-white/15 bg-black/25 px-2 py-1 backdrop-blur ${
+                      slide.stockLeft > 0 ? '' : 'text-warn'
+                    }`}
+                  >
+                    {promoAvailabilityText(slide.stockLeft, slide.stockTotal)}
                   </span>
                 )}
               </div>

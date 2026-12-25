@@ -1,0 +1,117 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { CheckoutPreviewResponse } from '../../api/types'
+import { ToastProvider } from '../ui/ToastProvider'
+import { VaultBuyNowModal } from './VaultBuyNowModal'
+
+const { previewMock } = vi.hoisted(() => ({ previewMock: vi.fn() }))
+
+vi.mock('../../api/endpoints', () => ({
+  vaultApi: {
+    checkoutPreview: previewMock,
+    checkout: vi.fn(),
+  },
+}))
+
+function preview(overrides: Partial<CheckoutPreviewResponse> = {}): CheckoutPreviewResponse {
+  return {
+    revision: 5,
+    world_time_ms: 1_766_210_000_000,
+    lines: [
+      {
+        index: 0,
+        kind: 'stack',
+        instance_id: null,
+        sku: 'sticker-34_stack',
+        qty: 1,
+        unit_price_cents: 48,
+        promo_id: 'promo_1',
+        promo_discount_bps: 5_151,
+        promo_available_units: 2,
+        promo_qty_limit: 10,
+        available: 2,
+        valid: true,
+        line_total_cents: 48,
+        reason: null,
+      },
+    ],
+    changed_lines: [],
+    total_cents: 48,
+    expected_total_cents: 48,
+    total_changed: false,
+    all_available: true,
+    balance_cents: 100_000,
+    sufficient: true,
+    shortfall_cents: 0,
+    item_count: 1,
+    requires_confirmation: false,
+    ...overrides,
+  }
+}
+
+function renderModal() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <MemoryRouter>
+          <VaultBuyNowModal
+            open
+            target={{
+              sku: 'sticker-34_stack',
+              qty: 1,
+              unitPriceCents: 48,
+              name: 'Sticker | Banana',
+            }}
+            onClose={() => undefined}
+          />
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
+  )
+}
+
+describe('VaultBuyNowModal promo stock', () => {
+  beforeEach(() => {
+    previewMock.mockReset()
+  })
+
+  it('shows effective promo stock in the checkout preview', async () => {
+    previewMock.mockResolvedValueOnce(preview())
+    renderModal()
+    expect(await screen.findByText('2 of 10 left at promo price')).toBeInTheDocument()
+    expect(screen.queryByText(/remaining/)).not.toBeInTheDocument()
+  })
+
+  it('shows Promo sold out when the preview effective units hit zero', async () => {
+    previewMock.mockResolvedValueOnce(
+      preview({
+        lines: [
+          {
+            index: 0,
+            kind: 'stack',
+            instance_id: null,
+            sku: 'sticker-34_stack',
+            qty: 1,
+            unit_price_cents: 48,
+            promo_id: 'promo_1',
+            promo_discount_bps: 5_151,
+            promo_available_units: 0,
+            promo_qty_limit: 10,
+            available: 0,
+            valid: false,
+            line_total_cents: 48,
+            reason: 'promo_changed',
+          },
+        ],
+        all_available: false,
+        requires_confirmation: true,
+      }),
+    )
+    renderModal()
+    expect(await screen.findAllByText('Promo sold out')).not.toHaveLength(0)
+  })
+})

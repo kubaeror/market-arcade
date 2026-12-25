@@ -5,6 +5,11 @@ import type { VaultItemSummary } from '../../api/types'
 import { useVaultCart } from '../../context/vaultCart'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd, humanizeKey } from '../../lib/format'
+import {
+  effectivePromoAvailableUnits,
+  promoAvailabilityLabel,
+  promoAvailabilityText,
+} from '../../lib/availability'
 import { cardFromVaultItem } from '../../lib/skinCard'
 import {
   NON_TRADABLE_REASON,
@@ -49,6 +54,10 @@ export function VaultCard({
   const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
   const tradable = isItemTradable(item)
   const promo = tradable ? item.promo : null
+  const effectivePromoUnits = promo ? effectivePromoAvailableUnits(item) : null
+  const promoText = promoAvailabilityText(effectivePromoUnits, promo?.qty_limit)
+  const promoLabel = promoAvailabilityLabel(promoText, item.sale_cents)
+  const promoAvailable = effectivePromoUnits != null && effectivePromoUnits > 0
   const orderable = maxOrderableQty(item)
   const soldOut = orderable <= 0
   const intake = intakeMeta(item.intake_state)
@@ -95,7 +104,7 @@ export function VaultCard({
       : 0
     : 0
 
-  const promoBps = promo ? (promo.discount_bps ?? 0) : 0
+  const promoBps = promo && promoAvailable ? (promo.discount_bps ?? 0) : 0
   const effectivePromoBps = promoBps > 0 ? promoBps : undefined
   const effectiveDiscountBps =
     !promo && discount != null && discount > 0 ? discount : undefined
@@ -232,8 +241,15 @@ export function VaultCard({
               style={{ width: `${promoProgressBps / 100}%` }}
             />
           </div>
-          <p className="num mt-1 text-micro text-text3">
-            {formatQty(promo.remaining_qty)} of {formatQty(promo.qty_limit)} promo units left
+          <p
+            className={cn(
+              'num mt-1 text-micro',
+              effectivePromoUnits != null && effectivePromoUnits > 0 ? 'text-text3' : 'text-warn',
+            )}
+            title={promoLabel ?? undefined}
+            aria-label={promoLabel ?? undefined}
+          >
+            {promoText}
           </p>
         </div>
       )}

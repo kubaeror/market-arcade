@@ -78,8 +78,19 @@ pub struct CampaignItemView {
     pub promo_discount_bps: Option<u64>,
     /// Current retail stock units.
     pub stock_units: u64,
-    /// Remaining promo stock units.
+    /// Raw remaining promo allocation units (`qty_limit - qty_sold`).
+    /// Kept for progress/cap context; use `promo_available_units` for
+    /// purchasable low-price availability.
     pub promo_remaining: u64,
+    /// Effective units purchasable at the promo price
+    /// (`min(purchasable retail stock, remaining)`); `0` when no active promo
+    /// or sold out at the promo price. Authoritative for UI display.
+    #[serde(default)]
+    pub promo_available_units: u64,
+    /// Raw promo allocation limit (`qty_limit`) for the active promo; `0` when
+    /// no active promo applies.
+    #[serde(default)]
+    pub promo_qty_limit: u64,
 }
 
 /// Public hero campaign view returned by `/api/vault/campaigns`.
@@ -129,8 +140,12 @@ pub struct PromoCampaignView {
     pub collections: Vec<String>,
     /// Total campaign stock units.
     pub stock_total: u64,
-    /// Remaining campaign stock units.
+    /// Remaining campaign stock units (raw promo allocation sum, lifecycle).
     pub stock_left: u64,
+    /// Sum of effective promo units purchasable at the promo price across
+    /// campaign promos active at the evaluated time.
+    #[serde(default)]
+    pub promo_available_units: u64,
     /// Featured SKU ids.
     pub featured_skus: Vec<String>,
     /// Featured SKU cards (real prices).

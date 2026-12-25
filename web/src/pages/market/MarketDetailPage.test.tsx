@@ -41,7 +41,9 @@ const summary: MarketItemSummary = {
   confidence_bps: 9_000,
   last_price_cents: 9_800,
   best_bid_cents: 9_400,
+  best_bid_qty: 2,
   best_ask_cents: 9_500,
+  best_ask_qty: 4,
   mid_cents: 9_450,
   spread_bps: 100,
   change_24h_bps: 120,
@@ -156,7 +158,7 @@ function jsonResponse(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) } as Response
 }
 
-function stubApi() {
+function stubApi(detailOverride: MarketItemDetail = detail) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
     const url = String(input)
     if (url.startsWith(`/api/market/items/${SKU}/candles`)) {
@@ -192,7 +194,7 @@ function stubApi() {
       return jsonResponse({ items: [], total: 0, next_cursor: null, revision: 3, world_time_ms: 1_766_210_000_000 })
     }
     if (url.startsWith(`/api/market/items/${SKU}`)) {
-      return jsonResponse(detail)
+      return jsonResponse(detailOverride)
     }
     if (url.startsWith('/api/market/items')) {
       return jsonResponse({
@@ -283,6 +285,8 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     expect(screen.getByText(/Below Steam 5\.00%/)).toBeInTheDocument()
     expect(screen.getAllByText('$95.00').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('Steam reference')).toBeInTheDocument()
+    expect(screen.getAllByText('4 available at best ask $95.00').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('2 bid')).toBeInTheDocument()
     expect(screen.getByText('0.0420')).toBeInTheDocument()
     expect(screen.getByTestId('market-detail-float-badges')).toHaveTextContent('Top 1% float')
     expect(screen.getByText('Sticker | Banana')).toBeInTheDocument()
@@ -354,4 +358,16 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
     expect(screen.getByTestId('order-ticket')).toBeVisible()
   })
+
+  it('falls back to price-only detail when best ask quantity is null or zero', async () => {
+    const noQty = { ...detail, best_ask_qty: null, best_bid_qty: 0 }
+    stubApi(noQty)
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'AK-47 | Test Skin' })).toBeInTheDocument()
+    expect(screen.getAllByText('$95.00').length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByText(/available at best ask/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/\d+ available$/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/\d+ bid$/)).not.toBeInTheDocument()
+  })
+
 })

@@ -102,6 +102,10 @@ pub struct VaultItemSummary {
     pub demand_label: String,
     /// Active promo, if any.
     pub promo: Option<PromoView>,
+    /// Effective units purchasable at the active promo price
+    /// (`min(purchasable retail stock, remaining_qty)`). `None` when no active
+    /// eligible promo applies; `Some(0)` means sold out at the promo price.
+    pub promo_available_units: Option<u64>,
     /// Sale discount versus reference in bps (positive = cheaper).
     pub discount_vs_reference_bps: i64,
     /// Representative retail instance float in micro-units, if any.

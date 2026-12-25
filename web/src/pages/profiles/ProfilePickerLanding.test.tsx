@@ -144,6 +144,8 @@ const campaignItem = {
   promo_discount_bps: 5151,
   stock_units: 12,
   promo_remaining: 12,
+  promo_available_units: 8,
+  promo_qty_limit: 12,
 }
 
 const campaigns: CampaignsResponse = {
@@ -183,6 +185,7 @@ const campaigns: CampaignsResponse = {
       collections: [],
       stock_total: 100,
       stock_left: 64,
+      promo_available_units: 40,
       featured_skus: ['sticker-34_stack'],
       items: [campaignItem],
       boom_kinds: ['sticker_boom'],

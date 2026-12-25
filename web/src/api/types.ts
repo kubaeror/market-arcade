@@ -948,7 +948,9 @@ export interface MarketItemSummary {
   confidence_bps: number
   last_price_cents: number | null
   best_bid_cents: number | null
+  best_bid_qty?: number | null
   best_ask_cents: number | null
+  best_ask_qty?: number | null
   mid_cents: number | null
   spread_bps: number | null
   change_24h_bps: number | null
@@ -2027,6 +2029,8 @@ export interface PromoView {
   start_at_ms: number
   end_at_ms: number
   active: boolean
+  /** Effective units purchasable at the promo price at the evaluated time; null when inactive. */
+  promo_available_units?: number | null
   campaign_id?: string | null
   campaign_kind?: string | null
 }
@@ -2071,6 +2075,8 @@ export interface CampaignItemView {
   promo_discount_bps: number | null
   stock_units: number
   promo_remaining: number
+  promo_available_units?: number
+  promo_qty_limit?: number
 }
 
 export interface PromoCampaignView {
@@ -2097,6 +2103,7 @@ export interface PromoCampaignView {
   collections: string[]
   stock_total: number
   stock_left: number
+  promo_available_units?: number
   featured_skus: string[]
   items: CampaignItemView[]
   boom_kinds: string[]
@@ -2173,6 +2180,7 @@ export interface VaultItemSummary {
   demand_score_bps: number
   demand_label: string
   promo: PromoView | null
+  promo_available_units?: number | null
   discount_vs_reference_bps: number
   preview_float_micro?: number | null
   preview_float_percentile_bps?: number | null
@@ -2242,6 +2250,7 @@ export interface VaultSkuQuote {
   category: string
   category_state: IntakeState | string
   promo: PromoView | null
+  promo_available_units?: number | null
   sale_cents: number
   buyback_cents: number | null
   normal_buyback_cents: number | null
@@ -2355,6 +2364,8 @@ export interface CheckoutLineView {
   unit_price_cents: number
   promo_id: string | null
   promo_discount_bps: number | null
+  promo_available_units?: number | null
+  promo_qty_limit?: number | null
   available: number
   valid: boolean
   line_total_cents: number

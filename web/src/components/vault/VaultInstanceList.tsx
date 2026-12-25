@@ -5,6 +5,7 @@ import type { VaultInstanceSummary, VaultItemDetail } from '../../api/types'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import { formatFloatMicro, formatPercentBps, formatUsd } from '../../lib/format'
 import { certificateTierLabel } from '../../lib/vault'
+import { effectivePromoAvailableUnits } from '../../lib/availability'
 import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 import { isItemTradable } from '../../lib/tradability'
 import { Badge } from '../ui/Badge'
@@ -34,7 +35,15 @@ export function VaultInstanceList({
 
   const tradable = isItemTradable(detail)
   const activePromo = tradable ? detail.promo : null
-  const promoExhausted = activePromo != null && activePromo.remaining_qty <= 0
+  const effectivePromoUnits = activePromo
+    ? effectivePromoAvailableUnits({
+        promo: activePromo,
+        promo_available_units: detail.promo_available_units,
+        stock_units: detail.stock_units,
+        tradable: detail.tradable,
+      })
+    : null
+  const promoExhausted = activePromo != null && (effectivePromoUnits ?? 0) <= 0
   const displayName = itemDisplayName({ name: detail.name, base_name: detail.base_name, sku: detail.sku })
 
   return (

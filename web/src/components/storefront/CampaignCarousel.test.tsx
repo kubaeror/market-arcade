@@ -41,6 +41,7 @@ function campaign(overrides: Partial<PromoCampaignView> = {}): PromoCampaignView
     collections: [],
     stock_total: 100,
     stock_left: 64,
+    promo_available_units: 40,
     featured_skus: ['sticker-34_stack'],
     items: [
       {
@@ -62,6 +63,8 @@ function campaign(overrides: Partial<PromoCampaignView> = {}): PromoCampaignView
         promo_discount_bps: 5151,
         stock_units: 12,
         promo_remaining: 12,
+        promo_available_units: 12,
+        promo_qty_limit: 16,
       },
     ],
     boom_kinds: ['sticker_boom'],
@@ -92,7 +95,8 @@ describe('CampaignCarousel', () => {
     expect(screen.getByText('Up to -50% on stickers across the Vault.')).toBeInTheDocument()
     expect(screen.getByText('UP TO -50%')).toBeInTheDocument()
     expect(screen.getByText('LIVE BOOM')).toBeInTheDocument()
-    expect(screen.getByText(/64 \/ 100 units left/i)).toBeInTheDocument()
+    expect(screen.getByText('40 of 100 left at promo price')).toBeInTheDocument()
+    expect(screen.queryByText(/64 \/ 100/)).not.toBeInTheDocument()
     expect(screen.getByText(/Up to -51%/i)).toBeInTheDocument()
     expect(screen.getByText(/\d{2}:\d{2}:\d{2}/)).toBeInTheDocument()
     const slide = document.querySelector('[data-hero-gradient="purple"]') as HTMLElement
@@ -232,4 +236,19 @@ describe('CampaignCarousel', () => {
     expect(screen.getByRole('heading', { name: 'Buy, sell and trade CS2 skins.' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Play now/i })).toBeInTheDocument()
   })
+
+  it('shows Promo sold out when the effective campaign promo units reach zero', () => {
+    render(
+      <CampaignCarousel
+        campaigns={[campaign({ stock_left: 50, promo_available_units: 0 })]}
+        worldTimeMs={1_000}
+        fallback={[]}
+        onShop={vi.fn()}
+        onViewItem={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('Promo sold out')).toBeInTheDocument()
+    expect(screen.queryByText(/left at promo price/)).not.toBeInTheDocument()
+  })
+
 })

@@ -25,8 +25,10 @@ import {
   formatDiscountBps,
   formatFloatMicro,
   formatPercentBps,
+  formatQty,
   formatUsd,
 } from '../../lib/format'
+import { marketBestAskQty, marketBestAskQtyLabel, marketBestBidQty } from '../../lib/availability'
 import { Badge, RarityPill } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { ButtonLink } from '../../components/ui/ButtonLink'
@@ -157,6 +159,9 @@ export function MarketDetailPage() {
   const displayName = itemDisplayName({ name: detail.name, base_name: detail.base_name, sku: detail.sku })
   const bestAsk = detail.best_ask_cents
   const bestBid = detail.best_bid_cents
+  const askQty = marketBestAskQty(detail)
+  const askQtyLabel = marketBestAskQtyLabel(detail)
+  const bidQty = marketBestBidQty(detail)
   const variantLine = [detail.wear_name, editionLabel(detail.edition)].filter(Boolean).join(' · ')
   const currentVariantSku = detail.variants.find((variant) => variant.sku === detail.sku)?.sku ?? detail.sku
   const reference = detail.stats?.reference_price_cents ?? detail.reference_price_cents
@@ -303,6 +308,14 @@ export function MarketDetailPage() {
                 <p className="num text-[32px] leading-none font-extrabold tracking-tight text-white">
                   <PriceFlash valueCents={liveAsk}>{formatUsd(liveAsk)}</PriceFlash>
                 </p>
+                {askQtyLabel && (
+                  <p
+                    className="num mt-1.5 text-micro leading-tight font-semibold break-words text-mint"
+                    title={`${askQtyLabel} — ${displayName}`}
+                  >
+                    {askQtyLabel}
+                  </p>
+                )}
               </div>
               <div className="pb-0.5">
                 <p className="text-micro tracking-wide text-text3 uppercase">Steam reference</p>
@@ -499,13 +512,31 @@ export function MarketDetailPage() {
             <div className="grid grid-cols-2 gap-2">
               <DetailStat label="Best ask">
                 {bestAsk != null ? (
-                  <PriceFlash valueCents={bestAsk}>{formatUsd(bestAsk)}</PriceFlash>
+                  <>
+                    <PriceFlash valueCents={bestAsk}>{formatUsd(bestAsk)}</PriceFlash>
+                    {askQty != null && (
+                      <span className="block text-micro font-normal text-text3">
+                        {formatQty(askQty)} available
+                      </span>
+                    )}
+                  </>
                 ) : (
                   '—'
                 )}
               </DetailStat>
               <DetailStat label="Best bid">
-                {bestBid != null ? formatUsd(bestBid) : '—'}
+                {bestBid != null ? (
+                  <>
+                    {formatUsd(bestBid)}
+                    {bidQty != null && (
+                      <span className="block text-micro font-normal text-text3">
+                        {formatQty(bidQty)} bid
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  '—'
+                )}
               </DetailStat>
               <DetailStat label="FVM">
                 <PriceFlash valueCents={detail.fvm_cents}>
