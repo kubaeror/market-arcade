@@ -61,9 +61,9 @@ export function GameOutcomeGrid({
               data-kind={outcome.kind}
               data-roll-bps={outcome.roll_bps}
               data-item-id={outcome.item_id}
-              className="flex min-w-0 items-start gap-2.5 rounded-card border border-line bg-bg/50 p-2.5"
+              className="games-card games-outcome-card flex min-w-0 items-start gap-2.5 rounded-card border border-line bg-bg/50 p-2.5"
             >
-              <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas/70">
+              <span className="games-outcome-icon flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas/70">
                 <ItemImage
                   image={resolved?.image}
                   alt={name}
@@ -79,10 +79,15 @@ export function GameOutcomeGrid({
                 </p>
                 <p className="mt-1 truncate text-[10px] text-text3">{variant}</p>
                 <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1">
-                  <span className="num text-sm font-bold text-text">
+                  <span className="num games-outcome-value text-sm font-bold text-text">
                     {formatUsd(outcome.estimated_value_cents)}
                   </span>
-                  <Badge tone="outline" mono className="px-1.5 py-0 text-micro">
+                  <Badge
+                    tone="outline"
+                    mono
+                    data-tone="outline"
+                    className="games-chip px-1.5 py-0 text-micro"
+                  >
                     roll {outcome.roll_bps} bps ({formatPercentBps(outcome.roll_bps, { signed: false, trim: true })})
                   </Badge>
                 </div>

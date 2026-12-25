@@ -325,7 +325,7 @@ export function GameResultActions({
     return (
       <div
         data-testid="game-results-kept"
-        className="rounded-card border border-line bg-bg/40 px-3 py-2 text-xs text-text2"
+        className="games-panel rounded-card border border-line bg-bg/40 px-3 py-2 text-xs text-text2"
       >
         Results kept in inventory. Manage them from Inventory or result actions later.
       </div>
@@ -358,15 +358,21 @@ export function GameResultActions({
     <section
       aria-label="Game result actions"
       data-testid="game-result-actions"
-      className="min-w-0 space-y-2.5"
+      className="games-panel min-w-0 space-y-2.5 rounded-panel border border-line bg-surface p-3"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="secondary" size="sm" onClick={() => { setKept(true); onDone?.() }}>
+        <Button
+          variant="secondary"
+          size="sm"
+          className="games-secondary"
+          onClick={() => { setKept(true); onDone?.() }}
+        >
           Keep
         </Button>
         <Button
           variant="primary"
           size="sm"
+          className="games-cta-cool"
           disabled={sellDisabled}
           onClick={() => {
             if (singleOutcome) {
@@ -382,6 +388,7 @@ export function GameResultActions({
         <Button
           variant="secondary"
           size="sm"
+          className="games-secondary"
           disabled={marketDisabled}
           onClick={listOnMarket}
           leftIcon={<Store className="size-3.5" aria-hidden />}
@@ -391,13 +398,16 @@ export function GameResultActions({
         <Button
           variant="secondary"
           size="sm"
+          className="games-secondary"
           disabled={sellDisabled}
           onClick={() => openBatch('below')}
           leftIcon={<Tag className="size-3.5" aria-hidden />}
         >
           Sell all below $X
         </Button>
-        <Badge tone="outline">{outcomes.length} outcome{outcomes.length === 1 ? '' : 's'}</Badge>
+        <Badge tone="outline" data-tone="outline" className="games-chip">
+          {outcomes.length} outcome{outcomes.length === 1 ? '' : 's'}
+        </Badge>
       </div>
 
       {blocked.length > 0 && (

@@ -34,12 +34,12 @@ export function GameCaseFilters({
       aria-label="Game case filters"
       data-testid="game-case-filters"
       className={cn(
-        'grid min-w-0 grid-cols-1 gap-2.5 rounded-panel border border-line bg-surface p-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8',
+        'games-panel grid min-w-0 grid-cols-1 gap-2.5 rounded-panel border border-line bg-surface p-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8',
         className,
       )}
     >
       <div className="min-w-0 space-y-1">
-        <span className="text-[10px] font-semibold tracking-wide text-text3 uppercase">
+        <span className="text-[10px] font-semibold tracking-[0.1em] text-game-cyan/75 uppercase">
           Family
         </span>
         <Select
@@ -51,7 +51,7 @@ export function GameCaseFilters({
         />
       </div>
       <div className="min-w-0 space-y-1">
-        <span className="text-[10px] font-semibold tracking-wide text-text3 uppercase">
+        <span className="text-[10px] font-semibold tracking-[0.1em] text-game-cyan/75 uppercase">
           Rarity
         </span>
         <Select
@@ -63,7 +63,7 @@ export function GameCaseFilters({
         />
       </div>
       <div className="min-w-0 space-y-1">
-        <span className="text-[10px] font-semibold tracking-wide text-text3 uppercase">
+        <span className="text-[10px] font-semibold tracking-[0.1em] text-game-cyan/75 uppercase">
           Pool type
         </span>
         <Select
@@ -75,7 +75,7 @@ export function GameCaseFilters({
         />
       </div>
       <div className="min-w-0 space-y-1">
-        <span className="text-[10px] font-semibold tracking-wide text-text3 uppercase">
+        <span className="text-[10px] font-semibold tracking-[0.1em] text-game-cyan/75 uppercase">
           Season
         </span>
         <Select
@@ -87,7 +87,7 @@ export function GameCaseFilters({
         />
       </div>
       <div className="min-w-0 space-y-1">
-        <span className="text-[10px] font-semibold tracking-wide text-text3 uppercase">
+        <span className="text-[10px] font-semibold tracking-[0.1em] text-game-cyan/75 uppercase">
           Availability
         </span>
         <Select
@@ -102,18 +102,18 @@ export function GameCaseFilters({
           ]}
         />
       </div>
-      <label className="min-w-0 space-y-1 text-[10px] font-semibold tracking-wide text-text3 uppercase">
+      <label className="min-w-0 space-y-1 text-[10px] font-semibold tracking-[0.1em] text-game-cyan/75 uppercase">
         Event tag
         <input
           type="text"
           value={value.event_tag}
           onChange={(event) => patch({ event_tag: event.target.value })}
           placeholder="boom:sticker_boom"
-          className="h-8 w-full rounded-control border border-line bg-bg/70 px-2 text-xs text-text outline-none focus:border-purple/60"
+          className="h-8 w-full rounded-control border border-game-line bg-game-bg/70 px-2 text-xs text-text outline-none transition-colors focus:border-game-cyan/60"
         />
       </label>
       <div className="min-w-0 space-y-1">
-        <span className="text-[10px] font-semibold tracking-wide text-text3 uppercase">
+        <span className="text-[10px] font-semibold tracking-[0.1em] text-game-cyan/75 uppercase">
           Sort
         </span>
         <Select
@@ -125,7 +125,7 @@ export function GameCaseFilters({
         />
       </div>
       <div className="min-w-0 space-y-1">
-        <span className="text-[10px] font-semibold tracking-wide text-text3 uppercase">
+        <span className="text-[10px] font-semibold tracking-[0.1em] text-game-cyan/75 uppercase">
           Order
         </span>
         <Select
@@ -137,7 +137,7 @@ export function GameCaseFilters({
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2 lg:col-span-4 xl:col-span-8">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-game-line/70 pt-2.5 sm:col-span-2 lg:col-span-4 xl:col-span-8">
         <label className="flex cursor-pointer items-center gap-2 text-xs text-text2">
           <input
             type="checkbox"
@@ -147,7 +147,7 @@ export function GameCaseFilters({
           />
           Favorites only
         </label>
-        <div className="inline-flex items-center rounded-control border border-line bg-bg/60 p-0.5">
+        <div className="inline-flex items-center rounded-full border border-game-line bg-game-bg/60 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
           {(['grid', 'list'] as const).map((view) => (
             <button
               key={view}
@@ -155,8 +155,10 @@ export function GameCaseFilters({
               aria-pressed={value.view === view}
               onClick={() => patch({ view })}
               className={cn(
-                'rounded-inner px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors',
-                value.view === view ? 'bg-raised2 text-text' : 'text-text3 hover:text-text2',
+                'rounded-full border px-3 py-1 text-[11px] font-semibold capitalize transition-all',
+                value.view === view
+                  ? 'border-game-cyan/50 bg-gradient-to-r from-game-cyan/20 to-game-violet/25 text-white shadow-[0_0_14px_-2px_rgba(53,231,255,0.55)]'
+                  : 'border-transparent text-text3 hover:text-text2',
               )}
             >
               {view === 'grid' ? 'Grid' : 'List'}

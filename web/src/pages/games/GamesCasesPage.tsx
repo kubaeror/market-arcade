@@ -95,49 +95,56 @@ export function GamesCasesPage() {
   }
 
   return (
-    <PageShell width="wide">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="micro-label flex items-center gap-1.5 text-lavender-dim">
-            <Gamepad2 className="size-3.5" aria-hidden /> Games Arcade
-          </p>
-          <h1 className="mt-1 font-display text-2xl font-extrabold tracking-tight text-white">
-            Game cases
-          </h1>
-          <p className="mt-1 max-w-2xl text-xs text-text2">
-            Browse every game case with explicit odds, reference and live EV/RTP, and season/event
-            availability. Prices, odds and Case of the Day never change per profile.
-          </p>
+    <PageShell width="wide" className="games-theme">
+      <header className="games-hero min-w-0 p-4 sm:p-5 lg:p-6">
+        <div className="relative flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p className="micro-label flex items-center gap-1.5">
+              <Gamepad2 className="size-3.5 text-game-cyan" aria-hidden />
+              <span className="bg-gradient-to-r from-game-cyan via-game-violet to-game-magenta bg-clip-text text-transparent">
+                Games Arcade
+              </span>
+            </p>
+            <h1 className="games-title mt-1.5 text-2xl sm:text-3xl">Game cases</h1>
+            <p className="mt-2 max-w-2xl text-xs leading-relaxed text-text2">
+              Browse every game case with explicit odds, reference and live EV/RTP, and
+              season/event availability. Prices, odds and Case of the Day never change per profile.
+            </p>
+          </div>
+          <Link
+            to="/games"
+            className="inline-flex h-8 items-center rounded-full border border-game-line bg-game-panel/70 px-3 text-xs font-semibold text-game-cyan transition-colors hover:border-game-line-strong hover:bg-game-panel-2 hover:text-white"
+          >
+            Back to Games hub
+          </Link>
         </div>
-        <Link
-          to="/games"
-          className="text-xs font-semibold text-lavender hover:underline"
-        >
-          Back to Games hub
-        </Link>
       </header>
 
       {overviewQuery.isLoading && !overview ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {Array.from({ length: 12 }).map((_, index) => (
-            <SkeletonCard key={index} />
-          ))}
+        <div className="games-panel min-w-0 p-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+            {Array.from({ length: 12 }).map((_, index) => (
+              <SkeletonCard key={index} />
+            ))}
+          </div>
         </div>
       ) : overviewQuery.isError && !overview ? (
         <ErrorState
+          className="games-panel"
           error={overviewQuery.error}
           title="Could not load game cases"
           onRetry={() => void overviewQuery.refetch()}
         />
       ) : overview && !overview.available ? (
         <EmptyState
+          className="games-panel"
           icon={<Gamepad2 className="size-5" />}
           title="Games are unavailable"
           description="The game cases artifact is not loaded on this world server. Existing history, stats and preferences remain readable, but cases cannot be opened until the artifact is present."
           action={
             <Link
               to="/games"
-              className="inline-flex h-8 items-center rounded-card border border-line bg-raised px-3 text-xs font-semibold text-text hover:border-line-strong"
+              className="inline-flex h-8 items-center rounded-full border border-game-line bg-game-panel-2 px-3 text-xs font-semibold text-game-cyan hover:border-game-line-strong hover:text-white"
             >
               Back to Games hub
             </Link>
@@ -155,6 +162,7 @@ export function GamesCasesPage() {
 
           {overviewQuery.isError && overview && (
             <ErrorState
+              className="games-panel"
               error={overviewQuery.error}
               title="Refresh failed — showing cached cases"
               onRetry={() => void overviewQuery.refetch()}
@@ -164,6 +172,7 @@ export function GamesCasesPage() {
 
           {visibleCards.length === 0 ? (
             <EmptyState
+              className="games-panel"
               icon={<SearchX className="size-5" />}
               title={
                 filters.favorites
@@ -179,6 +188,7 @@ export function GamesCasesPage() {
                 <Button
                   variant="secondary"
                   size="sm"
+                  className="games-secondary"
                   onClick={clearFilters}
                   leftIcon={<RotateCcw className="size-3.5" />}
                 >
@@ -188,7 +198,7 @@ export function GamesCasesPage() {
             />
           ) : (
             <>
-              <p className="num text-[11px] text-text3">
+              <p className="num text-[11px] tracking-[0.08em] text-game-cyan/75 uppercase">
                 Showing {formatQty(visibleCards.length)} of {formatQty(totalCases)} cases
               </p>
               <div

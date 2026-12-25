@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { Gamepad2, Lock, Star } from 'lucide-react'
 
@@ -44,10 +45,10 @@ export function GameCaseCard({
       disabled={favoritePending}
       onClick={() => onToggleFavorite()}
       className={cn(
-        'flex size-7 items-center justify-center rounded-md border bg-canvas/85 transition-colors disabled:opacity-50',
+        'flex size-7 items-center justify-center rounded-md border transition-all disabled:opacity-50',
         favorite
-          ? 'border-warn/55 text-warn'
-          : 'border-line text-text2 hover:border-warn/50 hover:text-warn',
+          ? 'border-game-gold/60 bg-game-panel/80 text-game-gold shadow-[0_0_16px_-4px_rgba(255,209,102,0.7)]'
+          : 'border-game-line bg-game-panel/80 text-text2 hover:border-game-gold/55 hover:text-game-gold hover:shadow-[0_0_14px_-4px_rgba(255,209,102,0.55)]',
       )}
     >
       <Star className="size-3.5" fill={favorite ? 'currentColor' : 'none'} aria-hidden />
@@ -57,7 +58,7 @@ export function GameCaseCard({
       data-testid="game-case-favorite"
       aria-label="Favorite case"
       title="Favorite case"
-      className="flex size-7 items-center justify-center rounded-md border border-warn/55 bg-canvas/85 text-warn"
+      className="flex size-7 items-center justify-center rounded-md border border-game-gold/60 bg-game-panel/80 text-game-gold shadow-[0_0_16px_-4px_rgba(255,209,102,0.7)]"
     >
       <Star className="size-3.5" fill="currentColor" aria-hidden />
     </span>
@@ -73,8 +74,9 @@ export function GameCaseCard({
       data-available={card.available ? 'true' : 'false'}
       data-favorite={favorite ? 'true' : 'false'}
       data-layout={layout}
+      style={{ '--games-accent': accent } as CSSProperties}
       className={cn(
-        'group relative flex min-w-0 flex-col overflow-hidden rounded-panel border border-line bg-surface p-3 shadow-card transition-colors hover:border-lavender-dim/55',
+        'games-card games-card-accent group relative flex min-w-0 flex-col overflow-hidden rounded-panel border border-line bg-surface p-3 shadow-card transition-colors hover:border-lavender-dim/55',
         layout === 'list' && 'sm:flex-row sm:items-stretch sm:gap-4',
       )}
     >
@@ -84,17 +86,17 @@ export function GameCaseCard({
       <Link
         to={`/games/cases/${encodeURIComponent(card.id)}`}
         className={cn(
-          'flex min-w-0 flex-1 outline-none',
+          'relative z-[2] flex min-w-0 flex-1 outline-none',
           layout === 'list' ? 'gap-3' : 'flex-col',
         )}
       >
         <div
           className={cn(
-            'relative flex shrink-0 items-center justify-center overflow-hidden rounded-card border border-line/70',
+            'games-art-stage relative flex shrink-0 items-center justify-center overflow-hidden rounded-card border border-line/70',
             layout === 'list' ? 'h-24 w-24 sm:h-28 sm:w-32' : 'aspect-[16/10] w-full',
           )}
           style={{
-            background: `radial-gradient(100% 100% at 50% 20%, ${accent}33, var(--color-hero-to) 78%)`,
+            background: `radial-gradient(100% 100% at 50% 20%, ${accent}33, var(--games-art-bg, var(--color-hero-to)) 78%)`,
           }}
         >
           {heroImage ? (
@@ -115,7 +117,7 @@ export function GameCaseCard({
             </span>
           )}
           {card.season_id && (
-            <span className="absolute top-2 left-2 rounded-full border border-white/15 bg-black/55 px-2 py-0.5 text-[10px] font-medium text-text2 capitalize">
+            <span className="games-chip absolute top-2 left-2 capitalize">
               {card.season_id}
             </span>
           )}
@@ -123,7 +125,7 @@ export function GameCaseCard({
 
         <div className="min-w-0 flex-1 pt-2.5 sm:pt-0">
           <div className="min-w-0 pr-9">
-            <h3 className="line-clamp-2 font-display text-sm leading-snug font-semibold text-text">
+            <h3 className="line-clamp-2 font-display text-sm leading-snug font-bold text-white sm:text-[15px]">
               {card.name}
             </h3>
             <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-text3">
@@ -132,15 +134,25 @@ export function GameCaseCard({
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <Badge tone="info">{gameRarityLabel(card.rarity)}</Badge>
-            <Badge tone="outline">{gameFamilyLabel(card.family)}</Badge>
-            <Badge tone="neutral">{gamePoolLabel(card.pool_type)}</Badge>
-            <Badge tone="lavender" mono>
+            <Badge tone="info" data-tone="info" className="games-chip">
+              {gameRarityLabel(card.rarity)}
+            </Badge>
+            <Badge tone="outline" data-tone="outline" className="games-chip">
+              {gameFamilyLabel(card.family)}
+            </Badge>
+            <Badge tone="neutral" data-tone="outline" className="games-chip">
+              {gamePoolLabel(card.pool_type)}
+            </Badge>
+            <Badge tone="lavender" mono data-tone="lavender" className="games-chip">
               <span>Top</span>{' '}
               <span>{formatPercentBps(card.top_chance_bps, { signed: false })}</span>
             </Badge>
             {card.event_tag && (
-              <Badge tone="warn" className="max-w-full truncate normal-case">
+              <Badge
+                tone="warn"
+                data-tone="warn"
+                className="games-chip max-w-full truncate normal-case"
+              >
                 Event: {card.event_tag}
               </Badge>
             )}
@@ -148,25 +160,31 @@ export function GameCaseCard({
 
           <div className="mt-3 flex flex-wrap items-end justify-between gap-2">
             <div>
-              <p className="num text-lg leading-none font-bold text-text">
+              <p className="num games-outcome-value text-xl leading-none font-bold">
                 {formatUsd(card.price_cents)}
               </p>
-              <p className="mt-1 text-[10px] tracking-wide text-text3 uppercase">
+              <p className="mt-1 text-[10px] tracking-[0.08em] text-text3 uppercase">
                 <span>Reference EV</span>{' '}
-                <span className="num">{formatUsd(card.reference_ev_cents)}</span>
+                <span className="num text-text2">{formatUsd(card.reference_ev_cents)}</span>
               </p>
               <p className="text-[10px] text-text3">
-                Live EV <span className="num">{formatUsd(card.live_ev_cents)}</span> ·{' '}
-                <span className="num">
+                Live EV <span className="num text-text2">{formatUsd(card.live_ev_cents)}</span> ·{' '}
+                <span className="num text-text2">
                   {formatPercentBps(card.reference_rtp_bps, { signed: false })} RTP
                 </span>
               </p>
             </div>
             <div className="text-right">
               {card.available ? (
-                <Badge tone="profit">Available</Badge>
+                <Badge tone="profit" data-tone="profit" className="games-chip">
+                  Available
+                </Badge>
               ) : (
-                <Badge tone="warn" className="whitespace-normal">
+                <Badge
+                  tone="warn"
+                  data-tone="warn"
+                  className="games-chip whitespace-normal"
+                >
                   <Lock className="size-3 shrink-0" aria-hidden /> {lockLabel}
                 </Badge>
               )}
@@ -188,53 +206,62 @@ export function GameCaseSpotlight({ card }: { card: GameCaseCardModel }) {
       data-testid="case-of-day"
       data-case-id={card.id}
       aria-label="Case of the Day"
-      className="relative min-w-0 overflow-hidden rounded-panel border border-line-strong bg-surface p-4 shadow-card"
-      style={{
-        background: `radial-gradient(110% 130% at 0% 0%, ${accent}2e, transparent 62%), var(--color-surface)`,
-      }}
+      className="games-card games-card-accent games-panel-glow relative min-w-0 overflow-hidden rounded-panel border border-line-strong bg-surface p-4 shadow-card"
+      style={
+        {
+          '--games-accent': accent,
+          background: `var(--games-spotlight-bg, radial-gradient(110% 130% at 0% 0%, ${accent}2e, transparent 62%), var(--color-surface))`,
+        } as CSSProperties
+      }
     >
-      <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center">
+      <div className="relative z-[2] flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center">
         <div
-          className="flex size-20 shrink-0 items-center justify-center rounded-2xl border border-white/10"
+          className="games-art-stage games-spotlight-art flex size-20 shrink-0 items-center justify-center rounded-2xl border border-white/10"
           style={{
-            background: `radial-gradient(100% 100% at 50% 30%, ${accent}44, var(--color-hero-to) 80%)`,
+            background: `radial-gradient(100% 100% at 50% 30%, ${accent}44, var(--games-art-bg, var(--color-hero-to)) 80%)`,
           }}
         >
           <Gamepad2 className="size-10" style={{ color: accent }} aria-hidden />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-[10px] font-semibold tracking-[0.14em] text-lavender uppercase">
+          <p className="games-kicker text-[10px] font-semibold tracking-[0.14em] text-lavender uppercase">
             Case of the Day
           </p>
-          <h2 className="mt-1 font-display text-xl font-bold tracking-tight text-white">
+          <h2 className="games-title mt-1 font-display text-xl font-bold tracking-tight text-white">
             {card.name}
           </h2>
           <p className="mt-1 line-clamp-2 text-xs text-text2">{card.description}</p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <Badge tone="info">{gameRarityLabel(card.rarity)}</Badge>
-            <Badge tone="outline">{gameFamilyLabel(card.family)}</Badge>
-            <Badge tone="neutral">{gamePoolLabel(card.pool_type)}</Badge>
-            <Badge tone="lavender" mono>
+            <Badge tone="info" data-tone="info" className="games-chip">
+              {gameRarityLabel(card.rarity)}
+            </Badge>
+            <Badge tone="outline" data-tone="outline" className="games-chip">
+              {gameFamilyLabel(card.family)}
+            </Badge>
+            <Badge tone="neutral" data-tone="outline" className="games-chip">
+              {gamePoolLabel(card.pool_type)}
+            </Badge>
+            <Badge tone="lavender" mono data-tone="lavender" className="games-chip">
               <span>Top</span>{' '}
               <span>{formatPercentBps(card.top_chance_bps, { signed: false })}</span>
             </Badge>
           </div>
           <dl className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-            <div>
+            <div className="games-stat-tile">
               <dt className="text-[10px] tracking-wide text-text3 uppercase">Price</dt>
               <dd className="num font-bold text-text">{formatUsd(card.price_cents)}</dd>
             </div>
-            <div>
+            <div className="games-stat-tile">
               <dt className="text-[10px] tracking-wide text-text3 uppercase">Reference EV</dt>
               <dd className="num font-semibold text-text2">
                 {formatUsd(card.reference_ev_cents)}
               </dd>
             </div>
-            <div>
+            <div className="games-stat-tile">
               <dt className="text-[10px] tracking-wide text-text3 uppercase">Live EV</dt>
               <dd className="num font-semibold text-text2">{formatUsd(card.live_ev_cents)}</dd>
             </div>
-            <div>
+            <div className="games-stat-tile">
               <dt className="text-[10px] tracking-wide text-text3 uppercase">RTP (ref / live)</dt>
               <dd className="num font-semibold text-text2">
                 {formatPercentBps(card.reference_rtp_bps, { signed: false })} /{' '}
@@ -245,7 +272,7 @@ export function GameCaseSpotlight({ card }: { card: GameCaseCardModel }) {
         </div>
         <Link
           to={`/games/cases/${encodeURIComponent(card.id)}`}
-          className="inline-flex h-10 shrink-0 items-center justify-center rounded-control gradient-primary px-4 font-display text-sm font-semibold text-on-primary transition-all hover:brightness-110"
+          className="games-cta inline-flex h-10 shrink-0 items-center justify-center rounded-control gradient-primary px-4 font-display text-sm font-semibold text-on-primary transition-all hover:brightness-110"
         >
           Open case page
         </Link>

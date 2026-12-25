@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, ExternalLink, Gamepad2, Package, RefreshCw, Sparkles, Star } from 'lucide-react'
 
@@ -30,6 +30,7 @@ import { formatPercentBps, formatUsd } from '../../lib/format'
 import { GameCaseOddsTable } from '../../components/games/GameCaseOddsTable'
 import { GameCaseOpenPanel } from '../../components/games/GameCaseOpenPanel'
 import { GameEvCalculator } from '../../components/games/GameEvCalculator'
+import { GameOpeningReel } from '../../components/games/GameOpeningReel'
 import { GameOutcomeGrid } from '../../components/games/GameOutcomeGrid'
 import { GamePreferencesPanel } from '../../components/games/GamePreferencesPanel'
 import { GameResultActions } from '../../components/games/GameResultActions'
@@ -139,9 +140,9 @@ export function GameCaseDetailPage() {
 
   if (detailQuery.isLoading && !detail) {
     return (
-      <PageShell width="wide">
+      <PageShell width="wide" className="games-theme">
         <Skeleton className="h-5 w-40" />
-        <div className="panel-surface space-y-3 p-5">
+        <div className="games-panel games-panel-glow space-y-3 p-5">
           <Skeleton className="h-8 w-72" />
           <Skeleton className="h-4 w-96 max-w-full" />
           <Skeleton className="h-28 w-full" />
@@ -153,11 +154,15 @@ export function GameCaseDetailPage() {
 
   if (detailQuery.isError && !detail) {
     return (
-      <PageShell width="wide">
-        <Link to="/games/cases" className="inline-flex items-center gap-1.5 text-xs text-text2 hover:text-lavender">
+      <PageShell width="wide" className="games-theme">
+        <Link
+          to="/games/cases"
+          className="inline-flex h-8 w-fit items-center gap-1.5 rounded-full border border-game-line bg-game-panel/70 px-3 text-xs font-semibold text-game-cyan transition-colors hover:border-game-line-strong hover:text-white"
+        >
           <ArrowLeft className="size-3.5" aria-hidden /> Case browser
         </Link>
         <ErrorState
+          className="games-panel"
           error={detailQuery.error}
           title={
             isApiError(detailQuery.error) && detailQuery.error.code === 'game_case_not_found'
@@ -202,13 +207,13 @@ export function GameCaseDetailPage() {
   }
 
   return (
-    <PageShell width="wide">
+    <PageShell width="wide" className="games-theme">
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
-        <Link to="/games" className="inline-flex items-center gap-1 text-text2 hover:text-lavender">
+        <Link to="/games" className="inline-flex items-center gap-1 text-text2 hover:text-game-cyan">
           <ArrowLeft className="size-3.5" aria-hidden /> Games
         </Link>
         <span aria-hidden>·</span>
-        <Link to="/games/cases" className="text-text2 hover:text-lavender">
+        <Link to="/games/cases" className="text-text2 hover:text-game-cyan">
           Cases
         </Link>
         <span aria-hidden>·</span>
@@ -218,20 +223,21 @@ export function GameCaseDetailPage() {
       <section
         data-testid="game-case-detail-card"
         data-case-id={card.id}
-        className="relative min-w-0 overflow-hidden rounded-panel border border-line-strong bg-surface p-4 shadow-card lg:p-5"
-        style={{
-          background: `radial-gradient(90% 130% at 0% 0%, ${accent}2b, transparent 58%), var(--color-surface)`,
-        }}
+        className="games-card games-card-accent games-panel-glow relative min-w-0 overflow-hidden rounded-panel border border-line-strong bg-surface p-4 shadow-card lg:p-5"
+        style={{ '--games-accent': accent } as CSSProperties}
       >
-        <div className="relative flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="relative z-[2] flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 max-w-3xl">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="flex size-10 items-center justify-center rounded-xl border border-white/10 bg-black/25" style={{ color: accent }}>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                className="games-art-stage flex size-11 items-center justify-center rounded-xl border border-white/10 bg-black/25"
+                style={{ color: accent }}
+              >
                 <Gamepad2 className="size-5" aria-hidden />
               </span>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="font-display text-2xl font-extrabold tracking-tight text-white">
+                  <h1 className="games-title text-2xl font-extrabold tracking-tight sm:text-3xl">
                     {card.name}
                   </h1>
                   {preferencesQuery.data && (
@@ -246,10 +252,10 @@ export function GameCaseDetailPage() {
                       }
                       disabled={toggleFavorite.isPending}
                       onClick={toggleCaseFavorite}
-                      className={`flex size-8 items-center justify-center rounded-lg border transition-colors disabled:opacity-50 ${
+                      className={`flex size-8 items-center justify-center rounded-lg border transition-all disabled:opacity-50 ${
                         isFavorite
-                          ? 'border-warn/55 bg-warn/10 text-warn'
-                          : 'border-line bg-black/20 text-text2 hover:border-warn/50 hover:text-warn'
+                          ? 'border-game-gold/60 bg-game-gold/10 text-game-gold shadow-[0_0_16px_-4px_rgba(255,209,102,0.7)]'
+                          : 'border-game-line bg-game-bg/45 text-text2 hover:border-game-gold/55 hover:text-game-gold'
                       }`}
                     >
                       <Star className="size-4" fill={isFavorite ? 'currentColor' : 'none'} aria-hidden />
@@ -261,18 +267,36 @@ export function GameCaseDetailPage() {
             </div>
             <p className="mt-3 text-xs leading-relaxed text-text2">{card.description}</p>
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              <Badge tone="info">{gameRarityLabel(card.rarity)}</Badge>
-              <Badge tone="outline">{gameFamilyLabel(card.family)}</Badge>
-              <Badge tone="neutral">{gamePoolLabel(card.pool_type)}</Badge>
-              <Badge tone="lavender" mono>
+              <Badge tone="info" data-tone="info" className="games-chip">
+                {gameRarityLabel(card.rarity)}
+              </Badge>
+              <Badge tone="outline" data-tone="outline" className="games-chip">
+                {gameFamilyLabel(card.family)}
+              </Badge>
+              <Badge tone="neutral" data-tone="outline" className="games-chip">
+                {gamePoolLabel(card.pool_type)}
+              </Badge>
+              <Badge tone="lavender" mono data-tone="lavender" className="games-chip">
                 Top {formatPercentBps(card.top_chance_bps, { signed: false })}
               </Badge>
-              {card.season_id && <Badge tone="info">Season: {card.season_id}</Badge>}
-              {card.event_tag && <Badge tone="warn">Event: {card.event_tag}</Badge>}
+              {card.season_id && (
+                <Badge tone="info" data-tone="info" className="games-chip">
+                  Season: {card.season_id}
+                </Badge>
+              )}
+              {card.event_tag && (
+                <Badge tone="warn" data-tone="warn" className="games-chip">
+                  Event: {card.event_tag}
+                </Badge>
+              )}
               {card.available ? (
-                <Badge tone="profit">Available</Badge>
+                <Badge tone="profit" data-tone="profit" className="games-chip">
+                  Available
+                </Badge>
               ) : (
-                <Badge tone="warn">{lockLabel || 'Unavailable'}</Badge>
+                <Badge tone="warn" data-tone="warn" className="games-chip">
+                  {lockLabel || 'Unavailable'}
+                </Badge>
               )}
             </div>
             {card.tags.length > 0 && (
@@ -281,22 +305,22 @@ export function GameCaseDetailPage() {
           </div>
 
           <dl className="grid w-full max-w-xl shrink-0 grid-cols-2 gap-2 text-xs sm:grid-cols-3">
-            <div className="rounded-card border border-line bg-canvas/45 p-2.5">
+            <div className="games-stat-tile rounded-card border border-game-line bg-game-bg/45 p-2.5">
               <dt className="text-[10px] tracking-wide text-text3 uppercase">Price per open</dt>
-              <dd className="num mt-0.5 text-base font-bold text-text">
+              <dd className="num mt-0.5 text-base font-bold text-game-cyan">
                 {formatUsd(card.price_cents)}
               </dd>
             </div>
-            <div className="rounded-card border border-line bg-canvas/45 p-2.5">
+            <div className="games-stat-tile rounded-card border border-game-line bg-game-bg/45 p-2.5">
               <dt className="text-[10px] tracking-wide text-text3 uppercase">Reference EV / RTP</dt>
               <dd className="num mt-0.5 font-semibold text-text2">
                 {formatUsd(card.reference_ev_cents)} ·{' '}
                 {formatPercentBps(card.reference_rtp_bps, { signed: false })}
               </dd>
             </div>
-            <div className="rounded-card border border-line bg-canvas/45 p-2.5">
+            <div className="games-stat-tile rounded-card border border-game-line bg-game-bg/45 p-2.5">
               <dt className="text-[10px] tracking-wide text-text3 uppercase">Live EV / RTP</dt>
-              <dd className="num mt-0.5 font-semibold text-lavender">
+              <dd className="num mt-0.5 font-semibold text-game-cyan">
                 {formatUsd(card.live_ev_cents)} ·{' '}
                 {formatPercentBps(card.live_rtp_bps, { signed: false })}
               </dd>
@@ -309,10 +333,10 @@ export function GameCaseDetailPage() {
         <div className="min-w-0 space-y-4">
           <section className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-sm font-semibold text-text">
+              <h2 className="font-display text-sm font-semibold text-white">
                 Explicit drop table
               </h2>
-              <span className="text-[11px] text-text3">
+              <span className="num text-[11px] text-text3">
                 {dropTable.length} entries · probabilities sum to 100.00%
               </span>
             </div>
@@ -323,12 +347,12 @@ export function GameCaseDetailPage() {
             <section
               data-testid="game-open-result"
               aria-label="Case opening results"
-              className="min-w-0 space-y-3 rounded-panel border border-line bg-surface p-4 shadow-card"
+              className="games-panel games-panel-glow min-w-0 space-y-3 rounded-panel border border-line bg-surface p-4 shadow-card"
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <h2 className="flex items-center gap-2 font-display text-base font-semibold text-text">
-                    <Sparkles className="size-4 text-lavender" aria-hidden />
+                  <h2 className="flex items-center gap-2 font-display text-base font-semibold text-white">
+                    <Sparkles className="size-4 text-game-cyan" aria-hidden />
                     Opened {result.qty} case{result.qty === 1 ? '' : 's'} · {card.name}
                   </h2>
                   <p className="mt-1 text-[11px] text-text3">{result.message}</p>
@@ -338,6 +362,7 @@ export function GameCaseDetailPage() {
                     <Button
                       variant="secondary"
                       size="xs"
+                      className="games-secondary"
                       onClick={() => setSkippedRecordId(result.record_id)}
                     >
                       Skip reveal
@@ -346,6 +371,7 @@ export function GameCaseDetailPage() {
                   <Button
                     variant="secondary"
                     size="xs"
+                    className="games-secondary"
                     disabled={submitting}
                     onClick={() => void performOpen(qty)}
                     leftIcon={<RefreshCw className="size-3" />}
@@ -355,6 +381,7 @@ export function GameCaseDetailPage() {
                   <Button
                     variant="primary"
                     size="xs"
+                    className="games-cta-cool"
                     disabled={submitting}
                     onClick={() => void performOpen(lastQty ?? qty)}
                     leftIcon={<RefreshCw className="size-3" />}
@@ -365,27 +392,27 @@ export function GameCaseDetailPage() {
               </div>
 
               <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-                <div className="rounded-card border border-line bg-bg/40 p-2.5">
+                <div className="games-stat-tile rounded-card border border-game-line bg-game-bg/45 p-2.5">
                   <p className="text-[10px] tracking-wide text-text3 uppercase">Total cost</p>
                   <p className="num mt-0.5 font-semibold text-text">
                     {formatUsd(result.total_cost_cents)}
                   </p>
                 </div>
-                <div className="rounded-card border border-line bg-bg/40 p-2.5">
+                <div className="games-stat-tile rounded-card border border-game-line bg-game-bg/45 p-2.5">
                   <p className="text-[10px] tracking-wide text-text3 uppercase">
                     Estimated prizes
                   </p>
-                  <p className="num mt-0.5 font-semibold text-profit">
+                  <p className="num mt-0.5 font-semibold text-game-win">
                     {formatUsd(result.total_estimated_value_cents)}
                   </p>
                 </div>
-                <div className="rounded-card border border-line bg-bg/40 p-2.5">
+                <div className="games-stat-tile rounded-card border border-game-line bg-game-bg/45 p-2.5">
                   <p className="text-[10px] tracking-wide text-text3 uppercase">Best outcome</p>
-                  <p className="num mt-0.5 font-semibold text-text">
+                  <p className="num mt-0.5 font-semibold text-game-gold">
                     {formatUsd(result.best_value_cents)}
                   </p>
                 </div>
-                <div className="rounded-card border border-line bg-bg/40 p-2.5">
+                <div className="games-stat-tile rounded-card border border-game-line bg-game-bg/45 p-2.5">
                   <p className="text-[10px] tracking-wide text-text3 uppercase">Big pulls</p>
                   <p className="num mt-0.5 font-semibold text-text">{result.big_pull_count}</p>
                 </div>
@@ -394,6 +421,12 @@ export function GameCaseDetailPage() {
               <div role="status" className="sr-only">
                 {revealedCount} of {totalOutcomes} outcomes revealed
               </div>
+              <GameOpeningReel
+                outcomes={outcomes}
+                lookup={outcomeLookup}
+                revealedCount={revealedCount}
+                animated={animateReveal}
+              />
               <GameOutcomeGrid
                 outcomes={outcomes}
                 lookup={outcomeLookup}
@@ -419,14 +452,14 @@ export function GameCaseDetailPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <Link
                     to="/inventory"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-game-line bg-game-panel-2 px-3 text-xs font-medium text-text2 transition-colors hover:border-game-line-strong hover:text-white"
                   >
                     <Package className="size-3.5" aria-hidden /> Open inventory
                   </Link>
                   {firstOutcome && (
                     <Link
                       to={`/market/${encodeURIComponent(firstOutcome.sku)}`}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-game-line bg-game-panel-2 px-3 text-xs font-medium text-text2 transition-colors hover:border-game-line-strong hover:text-white"
                     >
                       <ExternalLink className="size-3.5" aria-hidden /> Open on Market
                     </Link>
