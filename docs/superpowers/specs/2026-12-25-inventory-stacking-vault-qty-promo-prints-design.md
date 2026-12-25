@@ -754,9 +754,11 @@ game pools must not grant them), so they must not be sold, traded or minted.
   runtime guard in `games/cases.rs::open_game_case`, `games/prizes.rs` and
   `games/value.rs::is_games_eligible_sku`; validate/drop legacy game favorites
   targeting souvenir-only SKUs. Add data tests asserting no souvenir-only SKU
-  appears in any game drop table/hero SKU. Audit existing collectible/key game
-  targets separately and document the policy if non-tradable collectibles
-  remain valid reward prizes (they are owned rewards, not market items).
+  appears in any game drop table/hero SKU. Policy for other non-tradables:
+  non-tradable collectibles may remain valid game prize rewards (owned,
+  non-tradable, e.g. `collectible-5110_stack` in `data/games.json`) but are not
+  stakeable in Upgrader; keep `is_games_eligible_sku`/favorites consistent with
+  that policy and document it (Batch 10).
 - Counts: 924 souvenir-only stickers non-tradable + non-retail-sellable; Vault
   retail sticker SKUs drop from 11,927 to 11,003; total non-tradable base
   items = 604 collectibles + 39 keys + 924 souvenir-only = 1,567.
