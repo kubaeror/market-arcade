@@ -208,7 +208,7 @@ describe('GameResultActions', () => {
     expect(requests[0].method).toBe('POST')
     expect(requests[0].key).toBeNull()
     expect(requests[0].body).toEqual({
-      items: multiple.map((item) => ({ kind: item.kind, item_id: item.item_id })),
+      items: multiple.map((item) => ({ kind: item.kind, item_id: item.item_id, qty: 1 })),
       threshold_cents: 5_000,
     })
     await waitFor(() => {
@@ -250,6 +250,7 @@ describe('GameResultActions', () => {
     await waitFor(() => {
       expect(screen.getByTestId('game-batch-sell-total')).toHaveTextContent('$15.00')
     })
+    expect(screen.getAllByTestId('game-sell-line')[0]).toHaveTextContent('qty ×1')
     await user.click(screen.getByRole('button', { name: /Confirm sell/i }))
     await waitFor(() => {
       expect(
@@ -389,12 +390,12 @@ describe('GameResultActions', () => {
                   kind: 'stack',
                   item_id: 'stk_1',
                   sku: 'sticker-mystery',
-                  qty: 1,
+                  qty: 2,
                   current_intrinsic_value_cents: 600,
                   selected: true,
                   skip_reason: null,
                   buyback_unit_cents: 450,
-                  buyback_total_cents: 450,
+                  buyback_total_cents: 900,
                   error: null,
                 },
                 {
@@ -410,13 +411,31 @@ describe('GameResultActions', () => {
                   error: null,
                 },
               ],
-              total_proceeds_cents: 975,
+              total_proceeds_cents: 1_425,
             }),
           })
         }
         if (url.pathname === '/api/games/result-actions/sell-to-vault') {
           bodies.push({ path: url.pathname, body: JSON.parse(String(init?.body)) })
-          return jsonResponse({ revision: 4, world_time_ms: 1_766_210_000_000, ...makeSellResult() })
+          return jsonResponse({
+            revision: 4,
+            world_time_ms: 1_766_210_000_000,
+            ...makeSellResult({
+              sold: [
+                {
+                  kind: 'stack',
+                  item_id: 'stk_1',
+                  sku: 'sticker-mystery',
+                  qty: 2,
+                  current_intrinsic_value_cents: 600,
+                  proceeds_cents: 900,
+                  ledger_entry_id: 77,
+                },
+              ],
+              skipped: [],
+              total_proceeds_cents: 900,
+            }),
+          })
         }
         return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
       },
@@ -426,19 +445,23 @@ describe('GameResultActions', () => {
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]?.body).toEqual({
       items: [
-        { kind: 'stack', item_id: 'stk_1' },
-        { kind: 'stack', item_id: 'stk_2' },
+        { kind: 'stack', item_id: 'stk_1', qty: 2 },
+        { kind: 'stack', item_id: 'stk_2', qty: 1 },
       ],
     })
     expect(screen.getAllByTestId('game-sell-line')).toHaveLength(2)
+    expect(screen.getAllByTestId('game-sell-line')[0]).toHaveTextContent('qty ×2')
     await user.click(screen.getByRole('button', { name: /Confirm sell/i }))
     await waitFor(() => expect(bodies).toHaveLength(2))
     expect(bodies[1]?.body).toEqual({
       items: [
-        { kind: 'stack', item_id: 'stk_1' },
-        { kind: 'stack', item_id: 'stk_2' },
+        { kind: 'stack', item_id: 'stk_1', qty: 2 },
+        { kind: 'stack', item_id: 'stk_2', qty: 1 },
       ],
     })
+    expect(await screen.findByTestId('game-result-sell-success')).toHaveTextContent(
+      '2 units sold',
+    )
   })
 
   it('shows repeated canonical stack quantity in outcome labels and dedupes Market ticket SKUs', async () => {

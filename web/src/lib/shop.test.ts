@@ -13,7 +13,6 @@ import {
   shopNoPayoutWarning,
   shopPreviewWarnings,
   shopItemBulkPurchasable,
-  shopItemBulkUnique,
   shopPromoEffectiveUnits,
   shopPromoText,
   shopVariantLine,
@@ -165,7 +164,6 @@ describe('shop helpers', () => {
 
   it('adapts floatless bulk items as quantity cards instead of instance cards', () => {
     expect(shopItemBulkPurchasable(floatlessItem)).toBe(true)
-    expect(shopItemBulkUnique(floatlessItem)).toBe(true)
     expect(shopVariantLine(floatlessItem)).toBe('Bulk')
     const card = cardFromShopItem(floatlessItem)
     expect(card).toMatchObject({
@@ -176,7 +174,6 @@ describe('shop helpers', () => {
       price_cents: 10_000,
     })
     expect(shopItemBulkPurchasable(promoItem)).toBe(true)
-    expect(shopItemBulkUnique(promoItem)).toBe(false)
     expect(shopItemBulkPurchasable({ stackable: false, bulk_purchasable: false })).toBe(false)
     expect(shopVariantLine({ ...floatlessItem, stackable: true, floatless: false, bulk_purchasable: true })).toBe(
       'Stackable',

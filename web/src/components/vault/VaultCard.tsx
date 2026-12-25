@@ -36,8 +36,8 @@ import {
   isBulkPurchasable,
   isBulkUnique,
   maxOrderableQty,
-  variantLineFor,
   vaultCartLineKind,
+  vaultVariantLine,
 } from './vaultCardHelpers'
 import { VaultQtySlider } from './VaultQtySlider'
 
@@ -93,7 +93,7 @@ export function VaultCard({
   const variant = item.stackable
     ? 'Stackable'
     : bulkUnique
-      ? variantLineFor(item) || 'Bulk'
+      ? vaultVariantLine(item)
       : tradeVariantLine({
           kind: data.kind,
           edition: data.edition,

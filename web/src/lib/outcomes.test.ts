@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ContainerOutcome } from '../api/types'
-import { marketLinksFromOutcomes, moveSourcesFromOutcomes, sellCandidatesFromOutcomes } from './outcomes'
+import {
+  marketLinksFromOutcomes,
+  moveSourcesFromOutcomes,
+  sellCandidatesFromOutcomes,
+} from './outcomes'
 
 function outcome(overrides: Partial<ContainerOutcome> = {}): ContainerOutcome {
   return {
@@ -57,5 +61,25 @@ describe('outcome helpers', () => {
     const moves = moveSourcesFromOutcomes(outcomes, lookup)
     expect(moves).toHaveLength(1)
     expect(moves[0]?.availableQty).toBe(2)
+  })
+
+  it('suppresses false float labels for floatless/absent-bound unique outcomes', () => {
+    const outcomes = [
+      outcome({
+        sku: 'knife-vanilla_fn_normal',
+        base_id: 'knife-vanilla',
+        display_name: '★ Knife',
+        instance_id: 'inst_1',
+        stack_id: null,
+        float_micro: 0,
+        min_float_micro: null,
+        max_float_micro: null,
+        float_badges: ['min_float'],
+      }),
+    ]
+    const sell = sellCandidatesFromOutcomes(outcomes, new Map())
+    expect(sell[0]?.variantLine).not.toContain('0.0000')
+    const moves = moveSourcesFromOutcomes(outcomes, new Map())
+    expect(moves[0]?.variantLine).not.toContain('0.0000')
   })
 })

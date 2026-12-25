@@ -102,7 +102,9 @@ export function ShopItemCard({
       ? item.discount_vs_reference_bps
       : undefined
   const disabled = soldOut && !selected
-  const stepperMax = Math.max(1, maxQty ?? item.effective_available_units)
+  const stepperMax = Math.max(0, maxQty ?? item.effective_available_units)
+  const clampedSelectedQty =
+    stepperMax > 0 ? Math.max(1, Math.min(stepperMax, selectedQty || 1)) : 0
   const selectedInstanceLine = selectedInstance
     ? [
         selectedInstance.wear ? selectedInstance.wear.toUpperCase() : null,
@@ -258,13 +260,13 @@ export function ShopItemCard({
         </p>
       )}
 
-      {bulkPurchasable && selected && onQtyChange && (
+      {bulkPurchasable && selected && onQtyChange && stepperMax > 0 && (
         <div className="mt-2 border-t border-line/70 pt-1.5">
           <p className="num mb-1 text-micro text-text3" data-testid="shop-selected-qty">
-            Selected {Math.max(1, Math.min(stepperMax, selectedQty || 1))} of {stepperMax}
+            Selected {clampedSelectedQty} of {stepperMax}
           </p>
           <QuantityStepper
-            value={Math.max(1, Math.min(stepperMax, selectedQty || 1))}
+            value={clampedSelectedQty}
             min={1}
             max={stepperMax}
             onChange={onQtyChange}

@@ -2,8 +2,12 @@
 //!
 //! Full-catalog worlds must not materialize per-SKU house instances/stacks or
 //! per-SKU vault state maps upfront. Instead deterministic virtual stock is
-//! derived on demand from `(world.seed, sku)` using the same ranges as the
-//! curated eager seeder; only SKUs whose ownership or intake state changes
+//! derived on demand from `(world.seed, sku)`: mapped `PriceBook` supply tiers
+//! use fixed per-tier baselines (with category-aware sticker stackable tiers
+//! and deeper sticker fallback `200..=800` whose target is fallback baseline
+//! `+ 1`), while other unmapped SKUs keep the curated eager seeder's config
+//! ranges and targets. Curated worlds below the virtual threshold stay on the
+//! eager concrete seeder. Only SKUs whose ownership or intake state changes
 //! receive sparse persisted entries, and concrete inventory is minted
 //! atomically when ownership actually changes.
 
@@ -39,8 +43,8 @@ struct VirtualReconcilePlan {
 }
 
 /// Cascades to virtual stock when the loaded catalog has at least this many
-/// SKUs. The curated catalog (4,108 SKUs) stays on the eager concrete path;
-/// the full catalog (38,346 SKUs) uses virtual stock.
+/// SKUs. Small curated fixtures stay on the eager concrete path; the full
+/// catalog (38,346 SKUs) uses virtual stock.
 pub const VIRTUAL_STOCK_SKU_THRESHOLD: usize = 6_000;
 
 /// Prefix of deterministic virtual unique offer ids (`vinst_<slot>_<sku>`).

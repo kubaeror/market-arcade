@@ -1,5 +1,6 @@
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { floatView } from '../../lib/floatView'
 import { formatQty, humanizeKey, formatSignedUsd, formatUsd } from '../../lib/format'
 import type { InventoryTile } from '../../lib/inventory'
 import { cardFromInventoryEntry } from '../../lib/skinCard'
@@ -64,7 +65,10 @@ export function InventoryTileCard({
         kind: entry.kind,
         edition: entry.edition,
         wear: entry.wear,
-        float_micro: entry.float_micro,
+        float_micro: floatView({
+          floatless: entry.floatless,
+          float_micro: entry.float_micro,
+        }).float_micro,
         qty: 1,
       })
 

@@ -11,6 +11,7 @@ use super::books_state::{QuietCounterpartyInventoryView, QuietCounterpartyItemVi
 use super::state::{QuietArchetype, QuietCounterparty, QuietIndication, QuietIndicationSide};
 use crate::error::WorldError;
 use crate::vault::floats::draw_unique_float_attributes_with_fallback;
+use crate::vault::unique::sku_is_floatless_unique;
 
 /// Cipher contact id gating the Quiet Desk.
 pub const QUIET_CONTACT: ContactId = ContactId::CipherNowak;
@@ -422,12 +423,21 @@ impl crate::world::World {
                     continue;
                 }
                 let fvm = self.venue_unit_fvm_cents(&instance.sku, Some(&instance.id));
+                let floatless = self
+                    .catalog
+                    .sku(&instance.sku)
+                    .is_some_and(sku_is_floatless_unique);
                 items.push(QuietCounterpartyItemView {
                     kind: "instance".to_string(),
                     instance_id: Some(instance.id.clone()),
                     sku: instance.sku.clone(),
                     qty: 1,
-                    float_micro: Some(instance.float_micro),
+                    float_micro: if floatless {
+                        None
+                    } else {
+                        Some(instance.float_micro)
+                    },
+                    floatless,
                     wear: instance.wear.clone(),
                     edition: instance.edition.clone(),
                     pattern_tier: instance.pattern_tier.clone(),
@@ -454,6 +464,7 @@ impl crate::world::World {
                     sku: sku.clone(),
                     qty,
                     float_micro: None,
+                    floatless: false,
                     wear: None,
                     edition: None,
                     pattern_tier: None,

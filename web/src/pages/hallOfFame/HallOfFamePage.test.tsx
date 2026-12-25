@@ -114,6 +114,7 @@ const fixture: HallOfFameResponse = {
       wear: 'fn',
       wear_name: 'Factory New',
       edition: 'normal',
+      floatless: false,
       float_micro: 12_345,
       pattern_label: 'Phase 2',
       pattern_tier: 'phase_2',
@@ -319,6 +320,12 @@ describe('HallOfFamePage', () => {
     expect(craftMediaLink.className).toContain('focus-visible:outline-offset-[-2px]')
     expect(craftMediaLink.className).toContain('rounded-card')
     expect(craft.getByText('M4A1-S | Printstream (Factory New)')).toBeInTheDocument()
+    expect(craft.getByTestId('hall-craft-instance-ref')).toHaveTextContent('Ref inst_3')
+    expect(craft.getByTestId('hall-craft-instance-ref')).toHaveAttribute('tabIndex', '0')
+    expect(craft.getByTestId('hall-craft-instance-ref')).toHaveAttribute(
+      'aria-label',
+      'Instance reference inst_3',
+    )
     expect(craft.getByText('4-sticker combo')).toBeInTheDocument()
     expect(craft.getByText('Full-set bonus')).toBeInTheDocument()
     expect(craft.getByText('$360.00')).toBeInTheDocument()
@@ -403,6 +410,14 @@ describe('HallOfFamePage', () => {
     expect(second.getByTestId('hall-instance-ref')).toHaveTextContent('Ref …00000043')
     expect(first.getByTestId('hall-instance-ref')).toHaveAttribute('title', 'inst_000000000042')
     expect(second.getByTestId('hall-instance-ref')).toHaveAttribute('title', 'inst_000000000043')
+    expect(first.getByTestId('hall-instance-ref')).toHaveAttribute('tabIndex', '0')
+    expect(first.getByTestId('hall-instance-ref')).toHaveAttribute(
+      'aria-label',
+      'Instance reference inst_000000000042',
+    )
+    expect(second.getByTestId('hall-instance-ref')).toHaveAccessibleName(
+      'Instance reference inst_000000000043',
+    )
   })
 
   it('suppresses float, badges and percentiles for floatless/absent-bound rows', async () => {
@@ -432,6 +447,33 @@ describe('HallOfFamePage', () => {
     expect(card.queryByText(/Top .* of range/)).toBeNull()
     expect(card.queryByText('0.000000')).toBeNull()
     expect(card.getAllByText('—').length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('suppresses craft float and pattern metadata for floatless craft entries', async () => {
+    const floatlessCraft: HallOfFameResponse = {
+      ...fixture,
+      top_crafts: [
+        {
+          ...fixture.top_crafts[0],
+          floatless: true,
+          float_micro: null,
+          pattern_label: null,
+          pattern_tier: null,
+        },
+      ],
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(floatlessCraft)),
+    )
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByTestId('hall-float-grid')
+    await user.click(screen.getByRole('tab', { name: /Top Crafts/ }))
+    const card = within((await screen.findAllByTestId('hall-craft-card'))[0])
+    expect(card.queryByText('0.000000')).toBeNull()
+    expect(card.getByText('—')).toBeInTheDocument()
+    expect(card.queryByText('Phase 2')).toBeNull()
   })
 
   it('shows a loading skeleton, then the loaded boards', async () => {

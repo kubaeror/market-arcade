@@ -11,6 +11,7 @@ use super::facets::{build_facets, wear_name};
 use super::types::{TradeInventoryItem, TradeInventoryPage, TradeQuery, TradeSort};
 use crate::exchange::partners::{PartnerItemSide, partner_line_value_cents};
 use crate::exchange::state::PartnerRef;
+use crate::vault::unique::sku_is_floatless_unique;
 
 pub(crate) fn trade_item_base(
     world: &crate::world::World,
@@ -23,6 +24,7 @@ pub(crate) fn trade_item_base(
         return None;
     }
     let meta = world.catalog.sku(sku)?;
+    let floatless = sku_is_floatless_unique(meta);
     let base = world.catalog.base(&meta.base_id);
     let name = if meta.display_name.is_empty() {
         base.map_or_else(|| meta.base_id.clone(), |b| b.name.clone())
@@ -97,6 +99,7 @@ pub(crate) fn trade_item_base(
         pattern_label: None,
         pattern_seed: None,
         float_micro: None,
+        floatless,
         stickers: Vec::new(),
         sticker_count: 0,
         fvm_cents: world.venue_unit_fvm_cents(sku, instance_id).max(1),
@@ -135,10 +138,31 @@ fn collect_trade_items(
             continue;
         };
         item.kind = "instance".to_string();
-        item.pattern_tier.clone_from(&instance.pattern_tier);
-        item.pattern_label.clone_from(&instance.pattern_label);
-        item.pattern_seed = instance.pattern_seed;
-        item.float_micro = Some(instance.float_micro);
+        let floatless = world
+            .catalog
+            .sku(&instance.sku)
+            .is_some_and(sku_is_floatless_unique);
+        item.floatless = floatless;
+        item.pattern_tier = if floatless {
+            None
+        } else {
+            instance.pattern_tier.clone()
+        };
+        item.pattern_label = if floatless {
+            None
+        } else {
+            instance.pattern_label.clone()
+        };
+        item.pattern_seed = if floatless {
+            None
+        } else {
+            instance.pattern_seed
+        };
+        item.float_micro = if floatless {
+            None
+        } else {
+            Some(instance.float_micro)
+        };
         item.wear = instance.wear.clone().or(item.wear);
         item.wear_name = item.wear.as_deref().map(wear_name).map(str::to_string);
         item.edition = instance.edition.clone().or(item.edition);

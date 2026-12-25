@@ -347,5 +347,19 @@ describe('ShopItemCard', () => {
     expect(screen.getByLabelText('★ Knife quantity')).toHaveValue('2')
     await user.click(screen.getByRole('button', { name: /Increase ★ knife quantity/i }))
     expect(onQtyChange).toHaveBeenCalledWith(3)
+
+    rerender(
+      <ShopItemCard
+        item={{ ...floatlessItem, effective_available_units: 0, in_stock: false }}
+        selected
+        selectedQty={2}
+        maxQty={0}
+        worldTimeMs={1_000_000}
+        onToggle={vi.fn()}
+        onQtyChange={onQtyChange}
+      />,
+    )
+    expect(screen.queryByTestId('shop-selected-qty')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('★ Knife quantity')).not.toBeInTheDocument()
   })
 })

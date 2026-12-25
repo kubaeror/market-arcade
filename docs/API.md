@@ -3391,9 +3391,14 @@ are not Upgrader stakes/targets or game favorites.
   additionally scale with the category reference-price level (including live
   `PriceBook` medians), and share caps scale with SKU growth under an 80% ceiling.
   Virtual baseline stock is deterministic from the seed/SKU ranges, or from the
-  applied `PriceBook` supply tier when mapped (tier 0 finite 1 unit through tier
-  5 deeper stock; tier 0 is never restocked by campaigns/events; unmapped SKUs
-  keep the seed-range fallback). Curated worlds keep eager stock unchanged.
+  applied `PriceBook` supply tier when mapped (unique tiers 1/2/3/4/6/10 units
+  and stackable tiers 1/4/8/16/36/80 units; sticker stackables use the deeper
+  category-aware `200/400/800/1600/3200/6400` tiers, and unmapped sticker
+  stackables use a deterministic `200..=800` fallback with fallback target
+  baseline + 1 so their initial intake state stays `Open`; tier 0 is never
+  restocked by campaigns/events. Other unmapped SKUs keep the seed-range
+  fallback and configured catalog-tier target). Curated worlds below the
+  6,000-SKU threshold keep eager stock unchanged.
   Generated unique floats (seeded stock, virtual offers, container opens,
   seeded venue/partner/quiet/market-maker books, campaigns/booms and
   rewards/trade-desk items) use the shared engine deterministic generator:
@@ -3408,8 +3413,9 @@ are not Upgrader stakes/targets or game favorites.
   container openings, game/progression rewards, campaigns/booms, market-maker
   and dev liquidity seeders): `float_micro = 0`, `pattern_seed = Some(0)`, no
   pattern tier/label, no derived wear (`wear: null`) and no float/pattern
-  premium; container outcomes omit wear/range bounds/percentile/tier/badges for
-  floatless drops. Floatless/absent-bound bases are excluded from trade-up
+  premium; container outcomes omit wear/range bounds/percentile/tier/badges and
+  report `float_micro: null` and null pattern metadata for floatless drops.
+  Floatless/absent-bound bases are excluded from trade-up
   output pools. Generated
   `(sku, float_micro, pattern_seed)` pairs dedupe within pools/active offers
   via deterministic rerolls and a bounded salt phase; trade-up outputs keep the
@@ -3646,7 +3652,7 @@ float or for floatless unique SKUs, whose `preview_float_micro` is also
 `null`); `delivery_lock_ms` is the
 checkout purchase lock; `promo_purchase` is `true` when the current price comes
 from an active promo (so a purchase carries the R14 capped-buyback marker);
-`tradable` is `false` for keys and `true` for ordinary items (keys have
+`tradable` is `false` for keys and `true` for ordinary tradable items (keys have
 `promo: null`, `promo_available_units: null`, `promo_purchase: false`,
 `buyback_available: false` and `buyback_cents: null`).
 `promo_available_units` is the effective purchasable promo quantity at the
@@ -4290,8 +4296,9 @@ emits `SupplyChange`/`AttentionSignal` (`big_pull`), records `unboxed`
 provenance (BIG PULL flag) for eligible instances and returns `revision`,
 `world_time_ms`, `sku`, `opened_qty`, `consumed_containers`, `consumed_keys`,
 `key_sku`, `results` (`sku`, `base_id`, `rarity`, `group`,
-`is_rare_special`, `instance_id`, `stack_id`, `float_micro`,
-`min_float_micro`, `max_float_micro`, `float_percentile_bps`, `float_tier`,
+`is_rare_special`, `instance_id`, `stack_id`, `float_micro` (`null` for
+floatless unique outcomes), `min_float_micro`, `max_float_micro`,
+`float_percentile_bps`, `float_tier`,
 `float_badges`, `wear`, `edition`, `pattern_seed`, `pattern_label`,
 `stat_trak`, `estimated_value_cents`, `cost_basis_cents`, `big_pull`),
 `total_estimated_value_cents`, `best_value_cents`, `big_pulls`,
@@ -5418,7 +5425,9 @@ collectibles and souvenir-only stickers are excluded; see
   `name`, `base_name`, `image`, `category`, `category_name`, `rarity`,
   `rarity_name`, `rarity_color`, `collection?`, `collection_name?`, `wear?`,
   `wear_name?`, `edition?`, `pattern_tier?`, `pattern_label?`, `pattern_seed?`,
-  `float_micro?`, `stickers[{slot, sticker_sku, name, image, value_cents}]`,
+  `float_micro?` (with additive `floatless: bool`; floatless uniques expose
+  `float_micro: null` and null pattern metadata),
+  `stickers[{slot, sticker_sku, name, image, value_cents}]`,
   `sticker_count`, `fvm_cents`, `reference_price_cents`,
   `partner_value_cents` (unit `PartnerGives` price), `discount_vs_reference_bps`,
   `below_steam`, `unlock_at_ms?`, `locked`, `lock_scope` (`market`,
@@ -5885,7 +5894,8 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
   Quiet deal builder `{ items: QuietCounterpartyInventoryView[], total, revision,
   world_time_ms }`. Each row exposes opaque `id`, anonymous `label`, `archetype`,
   finite `capital_cents` and available `items` (`kind`, `instance_id?`, `sku`,
-  `qty`, `float_micro?`, `wear?`, `edition?`, `pattern_tier?`, `sticker_count`,
+  `qty`, `float_micro?`, additive `floatless: bool` with `float_micro: null` for
+  floatless uniques, `wear?`, `edition?`, `pattern_tier?`, `sticker_count`,
   `fvm_cents`). Own-profile only; `?profile_id=` for another profile returns
   `403 forbidden`.
 - `GET /api/quiet/exposure` — auth; `QuietExposureView` (`profile_id`,

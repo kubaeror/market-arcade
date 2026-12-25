@@ -28,6 +28,8 @@ export interface TradeCardData {
   wear_name?: string | null
   edition: string | null
   float_micro: number | null
+  /** Floatless unique SKU (suppress false 0.0000 floats). */
+  floatless?: boolean
   pattern_tier?: string | null
   pattern_label?: string | null
   pattern_seed?: number | null
@@ -98,6 +100,7 @@ export function cardFromTradeItem(item: TradeInventoryItem): TradeCardData {
     wear_name: item.wear_name ?? null,
     edition: item.edition,
     float_micro: item.float_micro,
+    floatless: item.floatless,
     pattern_tier: item.pattern_tier,
     pattern_label: item.pattern_label ?? null,
     pattern_seed: item.pattern_seed ?? null,
@@ -144,6 +147,7 @@ export function cardFromInventoryItem(item: InventoryItem): TradeCardData {
     wear_name: item.wear_name ?? null,
     edition: item.edition,
     float_micro: item.float_micro,
+    floatless: item.floatless,
     pattern_tier: item.pattern_tier,
     pattern_label: item.pattern_label ?? null,
     stickers,

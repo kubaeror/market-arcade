@@ -27,6 +27,7 @@ import {
   shortInstanceRef,
   type HallTab,
 } from '../../lib/hallOfFame'
+import { floatView } from '../../lib/floatView'
 import { editionLabel, patternTierLabel } from '../../lib/enumLabels'
 import { formatPercentBps, formatQty, formatUsd, humanizeKey } from '../../lib/format'
 import { Avatar } from '../../components/ui/Avatar'
@@ -140,9 +141,11 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
                 #{entry.rank}
               </Badge>
               <span
-                className="num text-micro text-text3"
+                className="num rounded-sm text-micro text-text3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
                 data-testid="hall-instance-ref"
+                tabIndex={0}
                 title={entry.instance_id}
+                aria-label={`Instance reference ${entry.instance_id}`}
               >
                 Ref {shortInstanceRef(entry.instance_id)}
               </span>
@@ -242,6 +245,10 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
 function CraftCard({ entry }: { entry: HallCraftEntry }) {
   const itemPath = marketItemPath(entry.sku)
   const comboLabels = craftComboLabels(entry)
+  const floats = floatView({
+    floatless: entry.floatless,
+    float_micro: entry.float_micro,
+  })
   return (
     <article
       className="group flex min-w-0 flex-col gap-3 overflow-hidden rounded-panel border border-line bg-surface p-3 shadow-card transition-colors hover:border-purple/45 sm:flex-row"
@@ -275,6 +282,15 @@ function CraftCard({ entry }: { entry: HallCraftEntry }) {
                   {label}
                 </Badge>
               ))}
+              <span
+                className="num rounded-sm text-micro text-text3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lavender"
+                data-testid="hall-craft-instance-ref"
+                tabIndex={0}
+                title={entry.instance_id}
+                aria-label={`Instance reference ${entry.instance_id}`}
+              >
+                Ref {shortInstanceRef(entry.instance_id)}
+              </span>
             </div>
             <Link
               to={itemPath}
@@ -309,11 +325,11 @@ function CraftCard({ entry }: { entry: HallCraftEntry }) {
           <div>
             <dt className="text-text3">Float</dt>
             <dd className="num mt-0.5 text-text2">
-              {entry.float_micro != null ? formatMuseumFloatMicro(entry.float_micro) : '—'}
+              {floats.float_micro != null ? formatMuseumFloatMicro(floats.float_micro) : '—'}
             </dd>
           </div>
         </dl>
-        {entry.pattern_label && (
+        {!floats.floatless && entry.pattern_label && (
           <p className="flex items-center gap-1 text-micro text-text2">
             <Sparkles className="size-3 text-lavender-dim" aria-hidden />
             {entry.pattern_label}

@@ -10,6 +10,7 @@ use axum::Router;
 use axum::http::{Method, StatusCode};
 use common::{TestResponse, create_profile, select_profile, send_json, test_app_full};
 use engine::inventory::{AppliedSticker, InventoryState};
+use engine::market::{Order, OrderEscrow, OrderKind, OrderSide, OrderStatus};
 use engine::vault::HOUSE_RETAIL_ACTOR;
 use serde_json::{Value, json};
 use server::state::AppState;
@@ -87,6 +88,37 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
                 .instances
                 .get(&owned_id)
                 .expect("owned floatless instance"),
+        );
+        // Seed an actual Market ask whose escrowed preview instance carries the
+        // legacy non-zero raw float, so preview suppression is exercised.
+        let now = world.world_time_ms;
+        let order_id = "ord_floatless_preview".to_string();
+        world.market.orders.insert(
+            order_id.clone(),
+            Order {
+                id: order_id,
+                owner_id: HOUSE_RETAIL_ACTOR.to_string(),
+                sku: FLOATLESS.to_string(),
+                side: OrderSide::Sell,
+                kind: OrderKind::Limit,
+                price_cents: Some(10_000),
+                qty: 1,
+                remaining_qty: 1,
+                filled_qty: 0,
+                filled_notional_cents: 0,
+                status: OrderStatus::Open,
+                created_at_ms: now,
+                updated_at_ms: now,
+                seq: 1,
+                ladder_id: None,
+                iceberg_id: None,
+                escrow: OrderEscrow {
+                    instance_ids: vec![owned_id.clone()],
+                    ..OrderEscrow::default()
+                },
+                budget_charged_cents: 0,
+                budget_week: 0,
+            },
         );
         (owned_id, house_id, core_premium_bps)
     };
@@ -170,6 +202,7 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
     );
     assert_eq!(market_row["floatless"], true);
     assert_eq!(market_row["stackable"], false);
+    assert_eq!(market_row["best_ask_cents"], 10_000);
     assert!(market_row["preview_float_micro"].is_null());
     assert!(market_row["preview_float_percentile_bps"].is_null());
     assert!(market_row["preview_float_tier"].is_null());

@@ -13,6 +13,26 @@ export function variantLineFor(item: {
   return [item.wear_name, editionLabel(item.edition)].filter(Boolean).join(' · ')
 }
 
+/**
+ * Vault card/list/detail variant line: stackables show Stackable; floatless
+ * bulk uniques always keep an explicit Bulk label alongside wear/edition.
+ */
+export function vaultVariantLine(item: {
+  wear_name?: string | null
+  edition?: string | null
+  stackable?: boolean
+  bulk_purchasable?: boolean
+}): string {
+  if (item.stackable) {
+    return 'Stackable'
+  }
+  const base = variantLineFor(item)
+  if (isBulkUnique(item)) {
+    return base ? `${base} · Bulk` : 'Bulk'
+  }
+  return base
+}
+
 export function maxOrderableQty(item: VaultItemSummary): number {
   const promoUnits = effectivePromoAvailableUnits(item)
   if (promoUnits != null) {

@@ -226,7 +226,7 @@ export function GameResultActions({
     if (dialog?.kind !== 'batch') {
       return null
     }
-    const refs: Array<{ kind: GameOutcomeRef['kind']; item_id: string }> = []
+    const refs: GameResultSellRequest['items'] = []
     const seen = new Set<string>()
     for (const outcome of outcomes) {
       const key = canonicalOutcomeKey(outcome)
@@ -234,7 +234,8 @@ export function GameResultActions({
         continue
       }
       seen.add(key)
-      refs.push({ kind: outcome.kind, item_id: outcome.item_id })
+      const qty = outcome.kind === 'stack' ? (outcomeCounts.get(key) ?? 1) : 1
+      refs.push({ kind: outcome.kind, item_id: outcome.item_id, qty })
     }
     if (dialog.mode === 'below') {
       if (thresholdCents == null || Number.isNaN(thresholdCents) || thresholdCents < 1) {
@@ -243,7 +244,7 @@ export function GameResultActions({
       return { items: refs, threshold_cents: thresholdCents }
     }
     return { items: refs }
-  }, [dialog, outcomes, thresholdCents])
+  }, [dialog, outcomes, thresholdCents, outcomeCounts])
 
   const batchBodyKey = batchBody ? JSON.stringify(batchBody) : ''
   const batchPreviewKey =
@@ -364,6 +365,7 @@ export function GameResultActions({
   const singleTotal = singlePreview.data?.total_cents
   const batchError = batchPreview.error
   const batchPreviewData = batchPreview.data
+  const batchSoldUnits = batchResult?.sold.reduce((sum, line) => sum + line.qty, 0) ?? 0
   const batchCanConfirm = Boolean(
     batchPreviewData?.can_execute && !batchPreview.loading && !batchSubmitting,
   )
@@ -579,6 +581,9 @@ export function GameResultActions({
               </p>
               <p className="num text-[11px] text-text2">
                 Sold {batchResult.sold.length} · Skipped {batchResult.skipped.length}
+                {batchSoldUnits > batchResult.sold.length
+                  ? ` · ${batchSoldUnits} units sold`
+                  : ''}
               </p>
               <p className="num text-[11px] text-text3">
                 Vault balance after {formatUsd(batchResult.wallet_vault_after_cents)}
@@ -621,7 +626,7 @@ export function GameResultActions({
                               {itemDisplayName({ sku: line.sku })}
                             </p>
                             <p className="num truncate text-[10px] text-text3">
-                              {line.item_id} · {line.sku}
+                              {line.item_id} · {line.sku} · qty ×{line.qty}
                             </p>
                           </div>
                           <div className="shrink-0 text-right">

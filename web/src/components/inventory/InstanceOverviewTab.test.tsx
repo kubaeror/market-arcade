@@ -262,6 +262,26 @@ describe('InstanceOverviewTab sticker scraping', () => {
     expect(screen.queryByRole('button', { name: /from slot 4/ })).not.toBeInTheDocument()
   })
 
+  it('suppresses raw float, badges and pattern for floatless instances', () => {
+    renderTab({
+      entry: makeInstance({
+        floatless: true,
+        float_micro: 0,
+        min_float_micro: null,
+        max_float_micro: null,
+        float_percentile_bps: null,
+        float_tier: 'min_float',
+        float_badges: ['min_float'],
+        pattern_label: 'Ruby',
+        pattern_tier: 'ruby',
+      }),
+    })
+
+    expect(screen.queryByText('0.0000')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('instance-float-badges')).not.toBeInTheDocument()
+    expect(screen.queryByText('Ruby')).not.toBeInTheDocument()
+  })
+
   it('asks for confirmation with the destructive warning including cost basis and no refund', () => {
     renderTab()
 

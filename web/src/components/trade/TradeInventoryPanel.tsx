@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Eraser, ListChecks, PackageOpen, Search } from 'lucide-react'
 
 import type { InventoryItem } from '../../api/types'
@@ -91,6 +91,19 @@ export function TradeInventoryPanel({
     }
     return map
   }, [normalizedItems, worldTimeMs])
+
+  useEffect(() => {
+    let next = selection
+    for (const line of selection.stacks) {
+      const maxQty = Math.max(0, availableStackQty.get(line.sku) ?? 0)
+      if (line.qty > maxQty) {
+        next = setSelectionStackQty(next, line.sku, maxQty, maxQty)
+      }
+    }
+    if (next !== selection) {
+      onChange(next)
+    }
+  }, [availableStackQty, onChange, selection])
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase()

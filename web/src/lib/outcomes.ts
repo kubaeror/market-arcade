@@ -2,7 +2,7 @@
 
 import type { ContainerOutcome } from '../api/types'
 import { rarityColor } from './catalogFacets'
-import { formatFloatMicro } from './format'
+import { floatDisplayText } from './floatView'
 import { itemDisplayName } from './skuDisplay'
 import type { SellCandidate } from './sell'
 
@@ -34,10 +34,17 @@ export interface OutcomeMoveSource {
 }
 
 function outcomeVariant(outcome: ContainerOutcome): string {
+  const floatText = floatDisplayText({
+    floatless:
+      outcome.instance_id != null &&
+      outcome.min_float_micro == null &&
+      outcome.max_float_micro == null,
+    float_micro: outcome.float_micro,
+  })
   return [
     outcome.wear,
     outcome.edition && outcome.edition !== 'normal' ? outcome.edition : null,
-    outcome.float_micro != null ? `float ${formatFloatMicro(outcome.float_micro)}` : null,
+    floatText ? `float ${floatText}` : null,
   ]
     .filter(Boolean)
     .join(' · ')

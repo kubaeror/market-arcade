@@ -441,7 +441,10 @@ export interface HallCraftEntry {
   wear: string | null
   wear_name: string | null
   edition: string | null
-  float_micro: number
+  /** Whether the SKU is a floatless unique variant. */
+  floatless: boolean
+  /** Actual float in micro-units (`null` for floatless instances). */
+  float_micro: number | null
   pattern_label: string | null
   pattern_tier: string | null
   sticker_count: number
@@ -2970,6 +2973,8 @@ export interface TradeInventoryItem {
   pattern_label?: string | null
   pattern_seed?: number | null
   float_micro: number | null
+  /** Floatless unique SKU (suppress false 0.0000 floats). */
+  floatless?: boolean
   stickers: StickerPreview[]
   sticker_count: number
   fvm_cents: number
@@ -3799,6 +3804,8 @@ export interface QuietCounterpartyItem {
   sku: string
   qty: number
   float_micro: number | null
+  /** Floatless unique SKU (suppress false 0.0000 floats). */
+  floatless?: boolean
   wear: string | null
   edition: string | null
   pattern_tier: string | null

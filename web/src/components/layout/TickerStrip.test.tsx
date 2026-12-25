@@ -74,6 +74,39 @@ function printEntry(id: number, sku: string, side: TapeEntry['side'] = 'buy'): T
 
 const originalMatchMedia = window.matchMedia
 
+function setReactiveReducedMotion(initial: boolean) {
+  let reduced = initial
+  const listeners = new Set<() => void>()
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    get matches() {
+      return query.includes('prefers-reduced-motion') ? reduced : false
+    },
+    media: query,
+    onchange: null,
+    addEventListener: (_event: string, listener: () => void) => {
+      if (query.includes('prefers-reduced-motion')) {
+        listeners.add(listener)
+      }
+    },
+    removeEventListener: (_event: string, listener: () => void) => {
+      if (query.includes('prefers-reduced-motion')) {
+        listeners.delete(listener)
+      }
+    },
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })) as unknown as typeof window.matchMedia
+  return {
+    set(next: boolean) {
+      reduced = next
+      for (const listener of listeners) {
+        listener()
+      }
+    },
+  }
+}
+
 function setReducedMotion(matches: boolean) {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
     matches: query.includes('prefers-reduced-motion') ? matches : false,
@@ -238,5 +271,51 @@ describe('TickerStrip', () => {
     expect(screen.getByText('Sticker | One')).toBeInTheDocument()
     expect(screen.getByText('Sticker | Two')).toBeInTheDocument()
     expect(screen.queryByText('Sticker | Three')).not.toBeInTheDocument()
+  })
+
+  it('reacts to prefers-reduced-motion changes while mounted', () => {
+    const reducedMotion = setReactiveReducedMotion(false)
+    vi.useFakeTimers()
+    render(
+      <MemoryRouter>
+        <TickerStrip status={status} worldTime={1_000} />
+      </MemoryRouter>,
+    )
+    act(() => {
+      reducedMotion.set(true)
+    })
+    act(() => {
+      vi.advanceTimersByTime(20_000)
+    })
+    expect(screen.getByText('Sticker | One')).toBeInTheDocument()
+    expect(screen.queryByText('Sticker | Three')).not.toBeInTheDocument()
+  })
+
+  it('does not repeat the first entry when an odd tape count wraps to the final page', () => {
+    hoisted.tapeItems = [
+      printEntry(1, 'sticker-1_stack', 'buy'),
+      printEntry(2, 'sticker-2_stack', 'sell'),
+      printEntry(3, 'sticker-3_stack', 'buy'),
+    ]
+    vi.useFakeTimers()
+    render(
+      <MemoryRouter>
+        <TickerStrip status={status} worldTime={1_000} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Sticker | One')).toBeInTheDocument()
+    expect(screen.getByText('Sticker | Two')).toBeInTheDocument()
+
+    act(() => {
+      vi.advanceTimersByTime(5_000)
+    })
+    expect(screen.getByText('Sticker | Three')).toBeInTheDocument()
+    expect(screen.queryByText('Sticker | One')).not.toBeInTheDocument()
+
+    act(() => {
+      vi.advanceTimersByTime(5_000)
+    })
+    expect(screen.getByText('Sticker | One')).toBeInTheDocument()
+    expect(screen.getByText('Sticker | Two')).toBeInTheDocument()
   })
 })

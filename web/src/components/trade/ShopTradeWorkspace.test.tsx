@@ -1283,8 +1283,36 @@ describe('ShopTradeWorkspace', () => {
     expect(resultLine.querySelector('[data-kind="bulk"]')).toBeTruthy()
     expect(resultBanner).toHaveTextContent('★ Knife')
     expect(screen.getByTestId('shop-result-purchased-instances')).toHaveTextContent(
-      'inst_bulk_0_1, inst_bulk_0_2, inst_bulk_0_3',
+      'Added 3 new items to your inventory.',
     )
+    expect(screen.getByTestId('shop-result-purchased-instances')).not.toHaveTextContent(
+      'inst_bulk_0_1',
+    )
+  })
+
+  it('clamps a selected bulk quantity when shop stock drops after refresh', async () => {
+    const user = userEvent.setup()
+    hoisted.catalog = [floatlessItem]
+    renderWorkspace()
+    await screen.findByTestId('shop-grid')
+    await user.click(
+      cardMainButton(screen.getByTestId('shop-grid'), 'shop-item-card', floatlessItem.sku),
+    )
+    expect(screen.getByTestId('shop-selected-qty')).toHaveTextContent('Selected 4 of 4')
+
+    hoisted.catalog = [
+      {
+        ...floatlessItem,
+        stock_units: 2,
+        purchasable_stock_units: 2,
+        effective_available_units: 2,
+      },
+    ]
+    await user.selectOptions(screen.getByLabelText('Sort shop items'), 'price_desc')
+    await waitFor(() => {
+      expect(screen.getByTestId('shop-selected-qty')).toHaveTextContent('Selected 2 of 2')
+    })
+    expect(screen.getByLabelText('★ Knife quantity')).toHaveValue('2')
   })
 
   it('lets a selected sold-out stack be deselected from the refreshed shop card', async () => {

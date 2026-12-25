@@ -10,6 +10,7 @@ import {
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
+import { floatView } from '../../lib/floatView'
 import {
   formatFloatMicro,
   formatQty,
@@ -230,6 +231,12 @@ export function InventoryBundleCard({
             const entryLock = lockLabel(entry, worldTimeMs)
             const entryPnlPositive = entry.pnl_cents > 0
             const entryPnlNegative = entry.pnl_cents < 0
+            const floats = floatView({
+              floatless: entry.floatless,
+              float_micro: entry.float_micro,
+            })
+            const floatText =
+              floats.float_micro != null ? formatFloatMicro(floats.float_micro) : null
             return (
               <div
                 key={entry.id}
@@ -244,7 +251,7 @@ export function InventoryBundleCard({
                   type="button"
                   onClick={() => onOpenEntry(entry)}
                   className="absolute inset-0 z-10 rounded-lg focus-visible:outline-2 focus-visible:outline-lavender"
-                  aria-label={`Open ${itemDisplayName({ name: entry.name, sku: entry.sku })} (${formatFloatMicro(entry.float_micro)})`}
+                  aria-label={`Open ${itemDisplayName({ name: entry.name, sku: entry.sku })} (${floatText ?? 'floatless'})`}
                 />
                 {selectMode && (
                   <span className="relative z-20" data-no-open>
@@ -256,12 +263,16 @@ export function InventoryBundleCard({
                   </span>
                 )}
                 <span className="num w-[68px] shrink-0 font-semibold text-text">
-                  {formatFloatMicro(entry.float_micro)}
+                  {floatText ?? '—'}
                 </span>
                 <span className="shrink-0 text-text2">
                   {[wearLabel(entry.wear), editionLabel(entry.edition)].filter(Boolean).join(' · ') || '—'}
                 </span>
-                {entry.pattern_label && <Badge tone="lavender" className="px-1.5 py-0 text-micro">{entry.pattern_label}</Badge>}
+                {!floats.floatless && entry.pattern_label && (
+                  <Badge tone="lavender" className="px-1.5 py-0 text-micro">
+                    {entry.pattern_label}
+                  </Badge>
+                )}
                 {entry.certificate && (
                   <Badge tone="profit" className="px-1.5 py-0 text-micro">
                     <ShieldCheck className="size-2.5" aria-hidden /> {certificateTierLabel(entry.certificate.tier)}

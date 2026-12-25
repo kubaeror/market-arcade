@@ -37,8 +37,8 @@ import {
   isBulkPurchasable,
   isBulkUnique,
   maxOrderableQty,
-  variantLineFor,
   vaultCartLineKind,
+  vaultVariantLine,
 } from '../../components/vault/vaultCardHelpers'
 import { VaultCard } from '../../components/vault/VaultCard'
 
@@ -163,7 +163,7 @@ export function VaultDetailPage() {
 
   const displayName = itemDisplayName({ name: detail.name, base_name: detail.base_name, sku: detail.sku })
   const watched = (watchlist.data?.items ?? []).includes(detail.sku)
-  const variantLine = variantLineFor(detail)
+  const variantLine = vaultVariantLine(detail)
   const discount = detail.discount_vs_reference_bps
   const orderable = maxOrderableQty(detail)
   const effectiveQty = Math.min(Math.max(1, qty), Math.max(1, orderable))
@@ -415,7 +415,7 @@ export function VaultDetailPage() {
             name: item.name,
             image: item.image,
             rarityColor: item.rarity_color,
-            variantLine: variantLineFor(item),
+            variantLine: vaultVariantLine(item),
             bulk: isBulkUnique(item),
           })
         }}

@@ -303,6 +303,32 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     expect(screen.getByRole('tab', { name: 'Order ticket' })).toBeInTheDocument()
   })
 
+  it('suppresses false float, percentile and range badges for floatless market detail', async () => {
+    const floatlessDetail: MarketItemDetail = {
+      ...detail,
+      sku: 'knife-vanilla_fn_normal',
+      name: '★ Knife',
+      base_name: '★ Knife',
+      stackable: false,
+      floatless: true,
+      preview_float_micro: 0,
+      preview_float_percentile_bps: 0,
+      preview_float_tier: 'min_float',
+      preview_float_badges: ['min_float'],
+      min_float_micro: null,
+      max_float_micro: null,
+    }
+    stubApi(floatlessDetail)
+    renderPage()
+    expect(await screen.findByRole('heading', { name: '★ Knife' })).toBeInTheDocument()
+    expect(screen.getByText('Floatless')).toBeInTheDocument()
+    expect(screen.queryByText('Range')).not.toBeInTheDocument()
+    expect(screen.queryByText('0.0000')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Min float/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Top .* of range/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('market-detail-float-badges')).not.toBeInTheDocument()
+  })
+
   it('renders a clean empty state for direct non-tradable or missing SKU errors', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
       const url = String(input)

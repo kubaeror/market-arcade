@@ -23,6 +23,26 @@ describe('sellCandidateFromInventory', () => {
     expect(sellCandidateFromInventory(base).tradable).toBe(true)
     expect(sellCandidateFromInventory({ ...base, tradable: false }).tradable).toBe(false)
   })
+
+  it('omits raw floats for floatless inventory candidates', () => {
+    const candidate = sellCandidateFromInventory({
+      kind: 'instance',
+      id: 'inst_1',
+      sku: 'knife-vanilla_fn_normal',
+      name: '★ Knife',
+      image: 'knife.png',
+      rarity_color: '#eb4b4b',
+      qty: 1,
+      unit_value_cents: 10_000,
+      edition: null,
+      wear_name: null,
+      float_micro: 0,
+      floatless: true,
+      locked: false,
+      status: 'available',
+    } as unknown as InventoryItem)
+    expect(candidate.variantLine).not.toContain('0.0000')
+  })
 })
 
 describe('sellToVaultCtaLabel', () => {

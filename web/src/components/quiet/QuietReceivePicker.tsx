@@ -4,7 +4,8 @@ import { PackageOpen, Search } from 'lucide-react'
 import type { QuietCounterpartyItem } from '../../api/types'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { wearText } from '../../lib/enumLabels'
-import { formatFloatMicro, formatQty, formatUsd } from '../../lib/format'
+import { floatDisplayText } from '../../lib/floatView'
+import { formatQty, formatUsd } from '../../lib/format'
 import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge, RarityPill } from '../ui/Badge'
@@ -107,8 +108,16 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
                             {wearText(item.wear)}
                           </Badge>
                         )}
-                        {item.float_micro != null && (
-                          <span className="num text-micro text-text3">{formatFloatMicro(item.float_micro)}</span>
+                        {floatDisplayText({
+                          floatless: item.floatless,
+                          float_micro: item.float_micro,
+                        }) && (
+                          <span className="num text-micro text-text3">
+                            {floatDisplayText({
+                              floatless: item.floatless,
+                              float_micro: item.float_micro,
+                            })}
+                          </span>
                         )}
                       </>
                     ) : (

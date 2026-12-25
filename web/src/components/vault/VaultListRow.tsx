@@ -32,8 +32,8 @@ import {
   isBulkPurchasable,
   isBulkUnique,
   maxOrderableQty,
-  variantLineFor,
   vaultCartLineKind,
+  vaultVariantLine,
 } from './vaultCardHelpers'
 import { VaultQtySlider } from './VaultQtySlider'
 
@@ -67,7 +67,7 @@ export function VaultListRow({
   })
   const qty = Math.min(Math.max(1, selectedQty), Math.max(1, orderable))
   const showQtyControl = bulkPurchasable && orderable > 1
-  const variantLine = bulkUnique ? variantLineFor(item) || 'Bulk' : variantLineFor(item)
+  const variantLine = vaultVariantLine(item)
   const discount = item.discount_vs_reference_bps
   const data = cardFromVaultItem(item)
   const promoBadgeBps = promoAvailable ? promo?.discount_bps : undefined
@@ -160,8 +160,8 @@ export function VaultListRow({
             />
           )}
           <Badge tone="neutral">{item.category_name}</Badge>
-          {item.stackable === false && (
-            <Badge tone="outline">{bulkPurchasable ? 'Bulk' : 'Instance'}</Badge>
+          {item.stackable === false && !bulkUnique && (
+            <Badge tone="outline">Instance</Badge>
           )}
         </div>
         </>

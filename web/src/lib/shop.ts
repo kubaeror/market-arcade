@@ -214,18 +214,6 @@ export function shopItemBulkPurchasable(item: {
   return item.stackable === true
 }
 
-/** True for floatless unique shop SKUs (bulk quantity, no instance picker). */
-export function shopItemBulkUnique(item: {
-  stackable?: boolean
-  bulk_purchasable?: boolean
-  floatless?: boolean
-}): boolean {
-  if (item.floatless === true) {
-    return true
-  }
-  return shopItemBulkPurchasable(item) && item.stackable !== true
-}
-
 /** CS.MONEY card adapter for a shop catalog SKU. */
 export function cardFromShopItem(item: ShopCatalogItem): SkinCardData {
   const name = itemDisplayName({

@@ -359,7 +359,7 @@ fn floatless_container_drop_normalizes_attributes_and_omits_wear() {
     assert_eq!(result.results.len(), 1);
     let outcome = &result.results[0];
     assert_eq!(outcome.sku, floatless_sku_id);
-    assert_eq!(outcome.float_micro, Some(0));
+    assert_eq!(outcome.float_micro, None);
     assert_eq!(outcome.wear, None);
     assert_eq!(outcome.min_float_micro, None);
     assert_eq!(outcome.max_float_micro, None);

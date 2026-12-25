@@ -116,6 +116,32 @@ describe('VaultInstanceList promo availability', () => {
     expect(screen.queryByText(/promo allocation is exhausted/i)).not.toBeInTheDocument()
   })
 
+  it('suppresses float overlays, labels and badges for floatless instances', () => {
+    render(
+      <MemoryRouter>
+        <VaultInstanceList
+          detail={detail({ floatless: true, promo: null, promo_available_units: null })}
+          instances={[
+            instance({
+              floatless: true,
+              float_micro: null,
+              float_percentile_bps: null,
+              float_tier: 'min_float',
+              float_badges: ['min_float'],
+              promo_id: null,
+            }),
+          ]}
+          onAdd={vi.fn()}
+          onBuy={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+    const row = screen.getByTestId('vault-instance-row')
+    expect(row).not.toHaveTextContent('0.0000')
+    expect(row).not.toHaveTextContent(/Float\s/)
+    expect(screen.queryByTestId('vault-instance-float-badges')).not.toBeInTheDocument()
+  })
+
   it('shows Promo sold out and disables instance actions when effective promo units hit zero', () => {
     const exhausted = detail({
       promo_available_units: 0,

@@ -166,11 +166,24 @@ export function ShopTradeWorkspace({
     const currentQty = shop.stackQty(item.sku)
     shop.setStackQty(
       item.sku,
-      currentQty > 0 ? 0 : unavailable ? Math.max(1, currentQty) : item.effective_available_units,
-      unavailable ? Math.max(1, currentQty) : item.effective_available_units,
+      currentQty > 0 ? 0 : item.effective_available_units,
+      item.effective_available_units,
       item.sale_cents,
     )
   }
+
+  useEffect(() => {
+    for (const line of shop.receiveStacks) {
+      const item = items.find((entry) => entry.sku === line.sku)
+      if (!item) {
+        continue
+      }
+      const maxQty = Math.max(0, item.effective_available_units)
+      if (maxQty > 0 && line.qty > maxQty) {
+        shop.setStackQty(line.sku, maxQty, maxQty, item.sale_cents)
+      }
+    }
+  }, [items, shop])
 
   const handleQtyChange = (item: ShopCatalogItem, qty: number) => {
     shop.setStackQty(item.sku, qty, item.effective_available_units, item.sale_cents)
@@ -341,7 +354,8 @@ export function ShopTradeWorkspace({
             )}
             {shop.lastResult.purchased_instances.length > 0 && (
               <p className="num text-micro text-text3" data-testid="shop-result-purchased-instances">
-                Purchased instances: {shop.lastResult.purchased_instances.join(', ')}
+                Added {formatQty(shop.lastResult.purchased_instances.length)} new item
+                {shop.lastResult.purchased_instances.length === 1 ? '' : 's'} to your inventory.
               </p>
             )}
           </section>

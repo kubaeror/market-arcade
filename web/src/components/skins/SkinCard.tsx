@@ -293,7 +293,9 @@ export function SkinCard({
       <p className="num mt-1 truncate text-micro font-medium tracking-wide text-text3 uppercase">
         {variant}
         {variantExtra ? ` · ${variantExtra}` : ''}
-        {item.pattern_tier ? ` · ${patternTierLabel(item.pattern_tier) ?? item.pattern_tier}` : ''}
+        {!floats.floatless && item.pattern_tier
+          ? ` · ${patternTierLabel(item.pattern_tier) ?? item.pattern_tier}`
+          : ''}
       </p>
       <FloatBadges
         badges={floats.float_badges}

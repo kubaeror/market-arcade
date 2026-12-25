@@ -215,7 +215,7 @@ describe('ShopInstancePicker', () => {
     expect(screen.getByText('No instances available')).toBeInTheDocument()
   })
 
-  it('suppresses false float, percentile and badge metadata for floatless instances', () => {
+  it('suppresses false float and badge metadata for floatless instances', () => {
     const floatlessItem: ShopCatalogItem = {
       ...item,
       floatless: true,

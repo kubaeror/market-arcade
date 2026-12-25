@@ -17,12 +17,16 @@
 //! | 5 `Abundant` | `501+` | deepest listing depth |
 //!
 //! Mapped SKUs get a deterministic fixed baseline stock count per tier
-//! (unique instances vs stackable units) and a slightly higher target stock
-//! (`baseline + 1`) so the initial derived intake state stays `Open` with a
-//! small scarcity pressure. Unmapped/missing rows keep the existing
-//! seed-derived stock ranges unchanged. Curated (<6,000 SKUs) worlds never
-//! use virtual stock, so their behavior is unchanged even when tier metadata
-//! is persisted.
+//! (unique instances vs stackable units; sticker stackables use the deeper
+//! `[200, 400, 800, 1600, 3200, 6400]` table) and a slightly higher target
+//! stock (`baseline + 1`) so the initial derived intake state stays `Open`
+//! with a small scarcity pressure. Unmapped sticker stackables use the
+//! deterministic `200..=800` fallback stock with a matching category-aware
+//! fallback target (`fallback baseline + 1`), never catalog-tier targets;
+//! other unmapped/missing rows keep the existing seed-derived stock ranges and
+//! configured catalog-tier targets unchanged. Curated (<6,000 SKUs) worlds
+//! never use virtual stock, so their behavior is unchanged even when tier
+//! metadata is persisted.
 
 use std::fmt;
 

@@ -462,7 +462,11 @@ impl crate::world::World {
                     resolved_meta.image.clone()
                 };
                 outcome.instance_id = Some(instance_id);
-                outcome.float_micro = Some(float_micro);
+                outcome.float_micro = if resolved_floatless {
+                    None
+                } else {
+                    Some(float_micro)
+                };
                 if resolved_floatless {
                     outcome.min_float_micro = None;
                     outcome.max_float_micro = None;

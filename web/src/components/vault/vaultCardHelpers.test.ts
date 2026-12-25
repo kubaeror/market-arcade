@@ -7,6 +7,7 @@ import {
   maxOrderableQty,
   variantLineFor,
   vaultCartLineKind,
+  vaultVariantLine,
 } from './vaultCardHelpers'
 
 describe('vaultCardHelpers', () => {
@@ -16,6 +17,26 @@ describe('vaultCardHelpers', () => {
       'Field-Tested · StatTrak™',
     )
     expect(variantLineFor({ stackable: false, wear_name: null, edition: null })).toBe('')
+    expect(vaultVariantLine({ stackable: true })).toBe('Stackable')
+    expect(
+      vaultVariantLine({ stackable: false, bulk_purchasable: true, wear_name: null, edition: null }),
+    ).toBe('Bulk')
+    expect(
+      vaultVariantLine({
+        stackable: false,
+        bulk_purchasable: true,
+        wear_name: null,
+        edition: 'stattrak',
+      }),
+    ).toBe('StatTrak™ · Bulk')
+    expect(
+      vaultVariantLine({
+        stackable: false,
+        bulk_purchasable: false,
+        wear_name: 'Field-Tested',
+        edition: 'normal',
+      }),
+    ).toBe('Field-Tested · Normal')
   })
 
   it('ignores promo remaining qty for non-tradable keys and returns stock units', () => {

@@ -138,6 +138,60 @@ describe('TradeInventoryPanel stack quantities', () => {
     expect(onChange).toHaveBeenLastCalledWith({ instances: [], stacks: [] })
   })
 
+  it('clamps a selected stack quantity when available stock drops after refetch', () => {
+    const onChange = vi.fn()
+    const stack = item({
+      kind: 'stack',
+      id: 'stk_1',
+      instance_id: null,
+      stack_id: 'stk_1',
+      sku: 'sticker-34_stack',
+      name: 'Sticker | Banana',
+      qty: 5,
+    })
+    const selection = { instances: [], stacks: [{ sku: 'sticker-34_stack', qty: 5 }] }
+    const { rerender } = render(
+      <MemoryRouter>
+        <TradeInventoryPanel
+          items={[stack]}
+          selection={selection}
+          onChange={onChange}
+          worldTimeMs={1_000_000}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByTestId('trade-selected-qty')).toHaveTextContent('Selected 5 of 5')
+
+    rerender(
+      <MemoryRouter>
+        <TradeInventoryPanel
+          items={[{ ...stack, qty: 2 }]}
+          selection={selection}
+          onChange={onChange}
+          worldTimeMs={1_000_000}
+        />
+      </MemoryRouter>,
+    )
+    expect(onChange).toHaveBeenLastCalledWith({
+      instances: [],
+      stacks: [{ sku: 'sticker-34_stack', qty: 2 }],
+    })
+    expect(screen.getByTestId('trade-selected-qty')).toHaveTextContent('Selected 2 of 2')
+
+    onChange.mockClear()
+    rerender(
+      <MemoryRouter>
+        <TradeInventoryPanel
+          items={[{ ...stack, qty: 0 }]}
+          selection={{ instances: [], stacks: [{ sku: 'sticker-34_stack', qty: 2 }] }}
+          onChange={onChange}
+          worldTimeMs={1_000_000}
+        />
+      </MemoryRouter>,
+    )
+    expect(onChange).toHaveBeenLastCalledWith({ instances: [], stacks: [] })
+  })
+
   it('selects all visible stacks at their full available quantities', async () => {
     const user = userEvent.setup()
     const onChange = vi.fn()

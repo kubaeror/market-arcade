@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowUpRight, Flame, Radio, Sparkles, Tag, TrendingUp, Zap } from 'lucide-react'
 
@@ -44,6 +44,25 @@ function prefersReducedMotion(): boolean {
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
   )
+}
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(prefersReducedMotion)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return
+    }
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const update = () => setReduced(query.matches)
+    update()
+    if (typeof query.addEventListener === 'function') {
+      query.addEventListener('change', update)
+      return () => query.removeEventListener('change', update)
+    }
+    query.addListener?.(update)
+    return () => query.removeListener?.(update)
+  }, [])
+  return reduced
 }
 
 /** Slim ticker strip: index, regime, movers, campaign headline/booms, tape and events. */
@@ -112,7 +131,7 @@ export function TickerStrip({
   ]
   const skuLookup = useSkuLookup(lookupSkus)
 
-  const tapeWindowRef = useRef<HTMLDivElement>(null)
+  const reducedMotion = usePrefersReducedMotion()
   const [tapePage, setTapePage] = useState(0)
   const [tapeHovered, setTapeHovered] = useState(false)
   const [tapeFocused, setTapeFocused] = useState(false)
@@ -124,23 +143,21 @@ export function TickerStrip({
     if (tapeEntries.length <= TAPE_PAGE_SIZE || tapePageCount <= 1 || tapePaused) {
       return
     }
-    if (prefersReducedMotion()) {
+    if (reducedMotion) {
       return
     }
     const timer = window.setInterval(() => {
       setTapePage((page) => (page + 1) % tapePageCount)
     }, TAPE_ROTATE_MS)
     return () => window.clearInterval(timer)
-  }, [tapeEntries.length, tapePageCount, tapePaused])
+  }, [tapeEntries.length, tapePageCount, tapePaused, reducedMotion])
 
   const tapeStart = safeTapePage * TAPE_PAGE_SIZE
   const visiblePrints = useMemo(() => {
     if (tapeEntries.length <= TAPE_PAGE_SIZE || tapePageCount <= 1) {
       return tapeEntries
     }
-    return Array.from({ length: TAPE_PAGE_SIZE }, (_, offset) =>
-      tapeEntries[(tapeStart + offset) % tapeEntries.length],
-    )
+    return tapeEntries.slice(tapeStart, tapeStart + TAPE_PAGE_SIZE)
   }, [tapeEntries, tapePageCount, tapeStart])
 
   return (
@@ -247,7 +264,6 @@ export function TickerStrip({
         <span className="h-3.5 w-px shrink-0 bg-line" aria-hidden />
 
         <div
-          ref={tapeWindowRef}
           className="flex shrink-0 items-center gap-2"
           data-testid="ticker-tape-window"
           onPointerEnter={() => setTapeHovered(true)}
