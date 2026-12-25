@@ -3,6 +3,7 @@ import { RotateCcw, Store } from 'lucide-react'
 import type { TradeInventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { cardFromTradeItem } from '../../lib/trade'
+import { isLockedForNonMarket } from '../../lib/locks'
 import { setSelectionStackQty, type ItemSelection } from '../../lib/items'
 import { Button } from '../ui/Button'
 import { Pagination } from '../ui/Pagination'
@@ -110,7 +111,7 @@ export function TradeResults({
                 item={cardFromTradeItem(item)}
                 mode="site"
                 selected={selected}
-                disabled={item.locked}
+                disabled={isLockedForNonMarket(item, worldTimeMs)}
                 worldTimeMs={worldTimeMs}
                 onToggle={() => onToggleItem(item)}
                 onQtyChange={(qty) =>

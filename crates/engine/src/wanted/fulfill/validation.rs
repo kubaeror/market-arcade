@@ -1,5 +1,6 @@
 //! Wanted fulfillment request validation and payout/commission math.
 
+use domain::enums::TradePlatform;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::ads::{instance_matches_criteria, sku_matches_criteria};
@@ -50,10 +51,11 @@ pub(super) fn validate_fulfill_request(
             )));
         }
         world.ensure_sku_tradable(&instance.sku)?;
-        if instance.is_locked(now) {
+        if instance.is_locked_for(now, TradePlatform::NonMarket) {
             return Err(WorldError::ItemLocked {
                 item_id: id.clone(),
                 unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
+                lock_scope: instance.lock_scope,
             });
         }
         if !instance_matches_criteria(world, instance, &ad.criteria) {
@@ -87,7 +89,7 @@ pub(super) fn validate_fulfill_request(
         total_qty = total_qty.saturating_add(line.qty);
     }
     for (sku, qty) in &stack_totals {
-        let _ = world.plan_sell(seller_id, sku, true, *qty, None)?;
+        let _ = world.plan_sell_for(TradePlatform::NonMarket, seller_id, sku, true, *qty, None)?;
         if automated_poster
             && let Some(discount) = world.promo_purchase_stack_discount_cents(
                 seller_id,

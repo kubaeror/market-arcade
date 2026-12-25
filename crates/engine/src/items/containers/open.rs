@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use domain::enums::LockKind;
+use domain::enums::{LockKind, TradePlatform};
 use domain::rng::StreamRng;
 
 use super::{
@@ -101,6 +101,10 @@ pub struct ContainerOpenResult {
     pub big_pulls: u64,
     /// Unlock timestamp applied to all outputs.
     pub lock_until_ms: i64,
+    /// Platform scope of the output lock (`market` blocks Market only;
+    /// outputs remain available on Vault/Trade immediately).
+    #[serde(default)]
+    pub lock_scope: domain::enums::LockScope,
     /// Human-readable English message.
     pub message: String,
 }
@@ -109,6 +113,11 @@ impl crate::world::World {
     #[allow(clippy::too_many_lines)]
     /// Opens containers atomically, consuming containers and matching keys,
     /// rolling deterministic RNG outcomes and minting locked outputs.
+    ///
+    /// Input containers/keys intentionally do not enforce trade locks (legacy
+    /// behavior: even a locked container remains openable); outputs receive a
+    /// fresh `LockKind::Container` lock with `LockScope::Market` (blocking
+    /// Market, allowed within Platform 2).
     ///
     /// # Errors
     ///
@@ -276,7 +285,7 @@ impl crate::world::World {
                 big_pull: false,
             };
             if meta.stackable || row.target_kind == "stackable" {
-                let stack_id = self.mint_stack(
+                let stack_id = self.mint_stack_scoped(
                     profile_id,
                     &output_sku,
                     1,
@@ -284,6 +293,7 @@ impl crate::world::World {
                     "container",
                     Some(lock_until_ms),
                     Some(LockKind::Container),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
                 )?;
                 self.auto_file_stack(profile_id, &stack_id);
                 outcome.stack_id = Some(stack_id.clone());
@@ -356,7 +366,7 @@ impl crate::world::World {
                     resolved_meta.max_float_micro,
                 );
                 let (tier, label) = pattern_for(self, &resolved_sku, pattern_seed);
-                let instance_id = self.mint_instance(
+                let instance_id = self.mint_instance_scoped(
                     profile_id,
                     &resolved_sku,
                     float_micro,
@@ -366,6 +376,7 @@ impl crate::world::World {
                     "container",
                     Some(lock_until_ms),
                     Some(LockKind::Container),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
                 )?;
                 {
                     if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
@@ -524,6 +535,7 @@ impl crate::world::World {
             best_value_cents: best_value,
             big_pulls,
             lock_until_ms,
+            lock_scope: domain::enums::LockScope::Market,
             message: format!("Opened {opened_qty} container(s)"),
         })
     }

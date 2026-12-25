@@ -27,7 +27,7 @@ use domain::DomainError;
 use domain::catalog::Catalog;
 use domain::content::config::GameConfig;
 use domain::content::{CONTENT_FILES, CONTENT_SCHEMA_VERSION, ContentBundle};
-use domain::enums::{ContactId, Difficulty};
+use domain::enums::{ContactId, Difficulty, LockKind, LockScope};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -420,6 +420,20 @@ pub fn validate_runtime_data(
     Ok(())
 }
 
+fn validate_lock_record(
+    location: &str,
+    lock_scope: LockScope,
+    unlock_at_ms: Option<i64>,
+    lock_kind: Option<LockKind>,
+) -> Result<(), WorldError> {
+    if !lock_scope.is_both() && (unlock_at_ms.is_none() || lock_kind.is_none()) {
+        return Err(WorldError::Snapshot(format!(
+            "snapshot {location} has lock_scope `{lock_scope}` without a complete lock record"
+        )));
+    }
+    Ok(())
+}
+
 impl World {
     /// Compares this snapshot's recorded metadata with `expected`.
     #[must_use]
@@ -522,9 +536,81 @@ impl World {
             }
         }
         self.validate_profiles_and_session()?;
+        self.validate_lock_scopes()?;
         self.validate_auto_buy_invariants()?;
         self.games.validate_invariants()?;
         self.validate_market_maker_invariants()
+    }
+
+    /// Validates lock platform scope consistency across inventory and escrow
+    /// records. A concrete `Market`/`NonMarket` scope must belong to a
+    /// complete lock record (expiry timestamp and lock kind present).
+    /// Legacy/generic records without the field decode as `Both` and remain
+    /// valid.
+    fn validate_lock_scopes(&self) -> Result<(), WorldError> {
+        for (id, instance) in &self.inventory.instances {
+            validate_lock_record(
+                &format!("instance `{id}`"),
+                instance.lock_scope,
+                instance.unlock_at_ms,
+                instance.lock_kind,
+            )?;
+        }
+        for (id, stack) in &self.inventory.stacks {
+            validate_lock_record(
+                &format!("stack `{id}`"),
+                stack.lock_scope,
+                stack.unlock_at_ms,
+                stack.lock_kind,
+            )?;
+        }
+        for order in self.market.orders.values() {
+            for (index, lot) in order.escrow.stack_lots.iter().enumerate() {
+                validate_lock_record(
+                    &format!("order `{}` stack_lot[{index}] `{}`", order.id, lot.sku),
+                    lot.lock_scope,
+                    lot.unlock_at_ms,
+                    lot.lock_kind,
+                )?;
+            }
+        }
+        for iceberg in self.market.icebergs.values() {
+            for (index, lot) in iceberg.hidden_escrow.stack_lots.iter().enumerate() {
+                validate_lock_record(
+                    &format!(
+                        "iceberg `{}` hidden_escrow stack_lot[{index}] `{}`",
+                        iceberg.id, lot.sku
+                    ),
+                    lot.lock_scope,
+                    lot.unlock_at_ms,
+                    lot.lock_kind,
+                )?;
+            }
+        }
+        for deal in self.quiet.deals.values() {
+            let Some(escrow) = &deal.escrow else {
+                continue;
+            };
+            for (index, lot) in escrow.stack_lots.iter().enumerate() {
+                validate_lock_record(
+                    &format!("quiet deal `{}` stack_lot[{index}] `{}`", deal.id, lot.sku),
+                    lot.lock_scope,
+                    lot.unlock_at_ms,
+                    lot.lock_kind,
+                )?;
+            }
+        }
+        for lot in self.lots.lots.values() {
+            for (index, item) in lot.items.iter().enumerate() {
+                validate_lock_record(
+                    &format!("lot `{}` item[{index}] `{}`", lot.id, item.sku),
+                    item.lock_scope,
+                    item.unlock_at_ms,
+                    item.lock_kind,
+                )?;
+            }
+        }
+        Ok(())
     }
 
     fn validate_profiles_and_session(&self) -> Result<(), WorldError> {

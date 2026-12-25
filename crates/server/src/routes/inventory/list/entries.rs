@@ -70,6 +70,10 @@ pub(super) fn build_entries(
                 .find(|c| c.id == id)
                 .map(|c| c.name.clone())
         });
+        // Legacy status contract: `locked` means locked on any platform
+        // (any-lock bit), not venue-specific. Per-platform flags
+        // (`locked_market`/`locked_non_market`) are authoritative for venue
+        // actions; `status=` and group-by keep this legacy any-lock value.
         let status = if item.escrow_order_id.is_some() {
             "listed".to_string()
         } else if item.locked {
@@ -118,6 +122,9 @@ pub(super) fn build_entries(
                 &item.stickers,
             ),
             locked: item.locked,
+            lock_scope: item.lock_scope.as_str().to_string(),
+            locked_market: item.locked_market,
+            locked_non_market: item.locked_non_market,
             lock_kind: item.lock_kind.map(|kind| kind.as_str().to_string()),
             unlock_at_ms: item.unlock_at_ms,
             escrow_order_id: item.escrow_order_id.clone(),
@@ -167,6 +174,7 @@ pub(super) fn build_entries(
                 .find(|c| c.id == id)
                 .map(|c| c.name.clone())
         });
+        // Legacy any-platform lock status; see instance entry note above.
         let status = if stack.locked {
             "locked".to_string()
         } else {
@@ -219,6 +227,9 @@ pub(super) fn build_entries(
             stickers: Vec::new(),
             sticker_previews: Vec::new(),
             locked: stack.locked,
+            lock_scope: stack.lock_scope.as_str().to_string(),
+            locked_market: stack.locked_market,
+            locked_non_market: stack.locked_non_market,
             lock_kind: stack.lock_kind.map(|kind| kind.as_str().to_string()),
             unlock_at_ms: stack.unlock_at_ms,
             escrow_order_id: None,

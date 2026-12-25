@@ -4,6 +4,11 @@
 
 import type { CreditRatesView, InventoryItem } from '../api/types'
 import { formatUsd } from './format'
+import {
+  isAvailableForNonMarket,
+  isListedOrEscrowed,
+  isLockedForNonMarket,
+} from './locks'
 import { isItemTradable } from './tradability'
 
 export type LtvTone = 'safe' | 'warn' | 'danger'
@@ -88,7 +93,7 @@ export function creditErrorGuidance(
         code,
         title: 'Collateral is locked',
         guidance:
-          'That item is locked, listed, escrowed or already pledged. Pick free inventory or release it from its current escrow first.',
+          'That item is locked on Vault/Trade, listed, escrowed or already pledged. Pick inventory available on Vault/Trade or release it from its current escrow first.',
       }
     case 'ltv_exceeded': {
       const ltv = typeof details.ltv_bps === 'number' ? formatLtvPercent(details.ltv_bps) : null
@@ -141,13 +146,13 @@ export function creditErrorGuidance(
       return {
         code,
         title: 'Item is locked',
-        guidance: 'One selected item is trade-locked, listed or in another escrow. Choose free inventory instead.',
+        guidance: 'One selected item is locked on Vault/Trade, listed or in another escrow. Choose inventory available on Vault/Trade instead.',
       }
     case 'invalid_collateral':
       return {
         code,
         title: 'Select eligible collateral',
-        guidance: 'Pick at least one unlocked, unlisted inventory item that is not already pledged.',
+        guidance: 'Pick at least one inventory item unlocked on Vault/Trade, unlisted and not already pledged.',
       }
     case 'invalid_credit_amount':
       return {
@@ -168,14 +173,15 @@ export function creditErrorGuidance(
 export function eligibleCollateralItems(
   items: InventoryItem[],
   pledgedIds: string[],
+  nowMs?: number | null,
 ): InventoryItem[] {
   const pledged = new Set(pledgedIds)
   return items.filter(
     (item) =>
       !pledged.has(item.id) &&
-      !item.locked &&
-      !item.escrow_order_id &&
-      item.status === 'available' &&
+      !isLockedForNonMarket(item, nowMs) &&
+      !isListedOrEscrowed(item) &&
+      isAvailableForNonMarket(item, nowMs) &&
       isItemTradable(item),
   )
 }

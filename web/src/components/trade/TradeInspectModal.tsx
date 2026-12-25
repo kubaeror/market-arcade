@@ -11,6 +11,7 @@ import { formatFloatMicro, formatPercentBps, formatUsd, formatWorldTime, humaniz
 import { certificateTierLabel } from '../../lib/vault'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import type { TradeCardData } from '../../lib/trade'
+import { lockAriaLabel, lockFullLabel } from '../../lib/locks'
 import { ItemImage } from '../ui/ItemImage'
 import { Modal } from '../ui/Modal'
 import { Sparkline } from '../ui/Sparkline'
@@ -128,6 +129,7 @@ export interface TradeInspectModalProps {
   item: TradeCardData | null
   items: TradeCardData[]
   index: number
+  worldTimeMs?: number
   onIndexChange: (nextIndex: number) => void
   onClose: () => void
 }
@@ -138,6 +140,7 @@ export function TradeInspectModal({
   item,
   items,
   index,
+  worldTimeMs = 0,
   onIndexChange,
   onClose,
 }: TradeInspectModalProps) {
@@ -269,10 +272,12 @@ export function TradeInspectModal({
                 <Layers className="size-3" aria-hidden /> ×{item.qty}
               </span>
             )}
-            {item.locked && (
-              <span className="rounded-full border border-warn/40 bg-warn/10 px-2 py-1 text-warn">
-                Locked
-                {item.unlock_at_ms ? ` · unlocks ${formatWorldTime(item.unlock_at_ms)}` : ''}
+            {lockFullLabel(item, worldTimeMs) && (
+              <span
+                className="rounded-full border border-warn/40 bg-warn/10 px-2 py-1 text-warn"
+                title={lockAriaLabel(item, worldTimeMs) ?? undefined}
+              >
+                {lockFullLabel(item, worldTimeMs)}
               </span>
             )}
           </div>

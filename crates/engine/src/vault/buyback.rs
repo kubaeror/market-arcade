@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::market::OrderSide;
-use domain::enums::{Venue, Wallet};
+use domain::enums::{LockKind, TradePlatform, Venue, Wallet};
 
 use crate::error::WorldError;
 use crate::ledger::LedgerKind;
@@ -211,6 +211,7 @@ impl crate::world::World {
             direction: "inflow".to_string(),
             source: "vault_buyback".to_string(),
         });
+        let lock_until_ms = self.purchase_unlock_at_ms();
         let mut sold_instances = Vec::new();
         let mut sold_stacks = Vec::new();
         let mut mutated_skus = BTreeSet::new();
@@ -249,8 +250,11 @@ impl crate::world::World {
                     instance.owner_id = HOUSE_RETAIL_ACTOR.to_string();
                     instance.escrow_order_id = None;
                     instance.acquired_at_ms = self.world_time_ms;
-                    instance.unlock_at_ms = None;
-                    instance.lock_kind = None;
+                    instance.apply_trade_lock(
+                        Some(lock_until_ms),
+                        Some(LockKind::Purchase),
+                        TradePlatform::NonMarket.acquisition_lock_scope(),
+                    );
                     instance.cost_basis_cents = line.unit_price_cents;
                     instance.preserve_origin_before_transfer();
                     instance.source = "vault_buyback".to_string();
@@ -304,9 +308,22 @@ impl crate::world::World {
                 sold_instances.push(instance_id);
             } else {
                 let takes = if let Some(stack_id) = line.stack_id.as_deref() {
-                    vec![self.plan_stack_take_exact(profile_id, &sku, stack_id, line.qty)?]
+                    vec![self.plan_stack_take_exact_for(
+                        TradePlatform::NonMarket,
+                        profile_id,
+                        &sku,
+                        stack_id,
+                        line.qty,
+                    )?]
                 } else {
-                    match self.plan_sell(profile_id, &sku, true, line.qty, None)? {
+                    match self.plan_sell_for(
+                        TradePlatform::NonMarket,
+                        profile_id,
+                        &sku,
+                        true,
+                        line.qty,
+                        None,
+                    )? {
                         crate::inventory::SellPlan::Stacks(takes) => takes,
                         crate::inventory::SellPlan::Instances(_) => Vec::new(),
                     }
@@ -331,15 +348,16 @@ impl crate::world::World {
                     sources
                 };
                 self.apply_stack_plan(profile_id, &sku, &takes)?;
-                let _ = self.mint_stack_with_origin(
+                let _ = self.mint_stack_with_origin_scoped(
                     HOUSE_RETAIL_ACTOR,
                     &sku,
                     line.qty,
                     line.line_total_cents,
                     "vault_buyback",
                     sold_sources.first().map_or("vault", String::as_str),
-                    None,
-                    None,
+                    Some(lock_until_ms),
+                    Some(LockKind::Purchase),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
                 )?;
                 self.vault_adjust_stock(&sku, i64::try_from(line.qty).unwrap_or(i64::MAX));
                 let _ = self.record_venue_print(

@@ -1,7 +1,7 @@
 //! Atomic Wanted fulfillment settlement: escrow payout, item delivery, tape
 //! prints, ad state update and progress hooks.
 
-use domain::enums::{LockKind, Venue, Wallet};
+use domain::enums::{LockKind, TradePlatform, Venue, Wallet};
 
 use super::super::state::{WantedFill, WantedFulfillRequest, WantedFulfillResult, WantedStatus};
 use super::validation::{ValidatedFill, validate_fulfill_request};
@@ -103,8 +103,11 @@ impl crate::world::World {
                 instance.owner_id.clone_from(&buyer_id);
                 instance.escrow_order_id = None;
                 instance.acquired_at_ms = now;
-                instance.unlock_at_ms = Some(unlock_at_ms);
-                instance.lock_kind = Some(LockKind::Purchase);
+                instance.apply_trade_lock(
+                    Some(unlock_at_ms),
+                    Some(LockKind::Purchase),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                );
                 instance.cost_basis_cents = price;
                 instance.source = "wanted".to_string();
                 instance.promo_purchase = false;
@@ -135,7 +138,14 @@ impl crate::world::World {
         }
         for line in &request.stacks {
             let price = ad.price_per_unit_cents;
-            let plan = self.plan_sell(seller_id, &line.sku, true, line.qty, None)?;
+            let plan = self.plan_sell_for(
+                TradePlatform::NonMarket,
+                seller_id,
+                &line.sku,
+                true,
+                line.qty,
+                None,
+            )?;
             let takes = match plan {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
@@ -157,7 +167,7 @@ impl crate::world::World {
                 .filter(|origin| !origin.is_empty())
                 .or_else(|| sold_sources.first().map(String::as_str))
                 .unwrap_or("wanted");
-            self.mint_stack_with_origin(
+            self.mint_stack_with_origin_scoped(
                 &buyer_id,
                 &line.sku,
                 line.qty,
@@ -166,6 +176,7 @@ impl crate::world::World {
                 origin,
                 Some(unlock_at_ms),
                 Some(LockKind::Purchase),
+                TradePlatform::NonMarket.acquisition_lock_scope(),
             )?;
             let gross = price.saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX));
             let entry = self.print_secondary_fill(

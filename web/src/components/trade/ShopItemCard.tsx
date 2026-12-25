@@ -55,7 +55,7 @@ export function ShopItemCard({
     base_name: item.base_name,
     sku: item.sku,
   })
-  const baseData = cardFromShopItem(item)
+  const baseData = { ...cardFromShopItem(item), ...(selected ? { locked: false } : {}) }
   const effectivePrice = selectedInstance?.sale_cents ?? item.sale_cents
   const data = selectedInstance
     ? {
@@ -92,7 +92,7 @@ export function ShopItemCard({
     !item.promo && item.discount_vs_reference_bps > 0
       ? item.discount_vs_reference_bps
       : undefined
-  const disabled = soldOut
+  const disabled = soldOut && !selected
   const stepperMax = Math.max(1, maxQty ?? item.effective_available_units)
   const selectedInstanceLine = selectedInstance
     ? [
@@ -164,12 +164,12 @@ export function ShopItemCard({
                   : 'border-line bg-raised/70 text-text2 hover:border-lavender-dim/55 hover:text-text',
             )}
             aria-label={
-              soldOut
+              soldOut && !selected
                 ? `Sold out — ${displayName}`
                 : `${selected ? 'Change' : 'Choose'} instance — ${displayName}`
             }
           >
-            {soldOut ? 'Sold out' : selected ? 'Change instance' : 'Choose instance'}
+            {soldOut && !selected ? 'Sold out' : selected ? 'Change instance' : 'Choose instance'}
           </button>
         )
       }

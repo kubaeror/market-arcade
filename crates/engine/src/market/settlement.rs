@@ -1,7 +1,7 @@
 //! Fill settlement: fees, escrow, item transfer, tape print, candles, MIB
 //! signals and profile notifications.
 
-use domain::enums::{LockKind, Venue};
+use domain::enums::{LockKind, TradePlatform, Venue};
 
 use crate::error::WorldError;
 use crate::market::candles::update_candle;
@@ -82,8 +82,11 @@ impl crate::world::World {
                     instance.owner_id = params.buyer_id.to_string();
                     instance.escrow_order_id = None;
                     instance.acquired_at_ms = self.world_time_ms;
-                    instance.unlock_at_ms = Some(unlock_at_ms);
-                    instance.lock_kind = Some(LockKind::Purchase);
+                    instance.apply_trade_lock(
+                        Some(unlock_at_ms),
+                        Some(LockKind::Purchase),
+                        TradePlatform::Market.acquisition_lock_scope(),
+                    );
                     instance.cost_basis_cents = params.unit_price_cents;
                     instance.preserve_origin_before_transfer();
                     instance.source = "market".to_string();
@@ -107,7 +110,7 @@ impl crate::world::World {
                     .map(|lot| lot.origin_source.as_str())
                     .filter(|origin| !origin.is_empty())
                     .unwrap_or("market");
-                self.mint_stack_with_origin(
+                self.mint_stack_with_origin_scoped(
                     params.buyer_id,
                     params.sku,
                     params.qty,
@@ -116,6 +119,7 @@ impl crate::world::World {
                     origin,
                     Some(unlock_at_ms),
                     Some(LockKind::Purchase),
+                    TradePlatform::Market.acquisition_lock_scope(),
                 )?;
             }
         }

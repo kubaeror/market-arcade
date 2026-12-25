@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use domain::enums::Wallet;
+use domain::enums::{TradePlatform, Wallet};
 use domain::games::GAME_RESULT_ACTION_MAX_ITEMS;
 use domain::pricebook::MAX_PRICE_CENTS;
 use serde::{Deserialize, Serialize};
@@ -268,13 +268,12 @@ impl World {
                         Some(sku),
                     ));
                 }
-                if let Some(unlock_at_ms) = instance.unlock_at_ms
-                    && unlock_at_ms > self.world_time_ms
-                {
+                if instance.is_locked_for(self.world_time_ms, TradePlatform::NonMarket) {
                     return Err(RefError::validation(
                         WorldError::ItemLocked {
                             item_id: item.item_id.clone(),
-                            unlock_at_ms,
+                            unlock_at_ms: instance.unlock_at_ms.unwrap_or(self.world_time_ms),
+                            lock_scope: instance.lock_scope,
                         },
                         Some(sku),
                     ));
@@ -357,13 +356,12 @@ impl World {
                         Some(sku),
                     ));
                 }
-                if let Some(unlock_at_ms) = stack.unlock_at_ms
-                    && unlock_at_ms > self.world_time_ms
-                {
+                if stack.is_locked_for(self.world_time_ms, TradePlatform::NonMarket) {
                     return Err(RefError::validation(
                         WorldError::ItemLocked {
                             item_id: item.item_id.clone(),
-                            unlock_at_ms,
+                            unlock_at_ms: stack.unlock_at_ms.unwrap_or(self.world_time_ms),
+                            lock_scope: stack.lock_scope,
                         },
                         Some(sku),
                     ));

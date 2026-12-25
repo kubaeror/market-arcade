@@ -8,7 +8,7 @@ use crate::ledger::LedgerKind;
 use crate::market::OrderSide;
 use crate::mib::MibSignal;
 use crate::vault::state::HOUSE_RETAIL_ACTOR;
-use domain::enums::{LockKind, Venue, Wallet};
+use domain::enums::{LockKind, TradePlatform, Venue, Wallet};
 
 struct StackPlan {
     takes: Vec<crate::inventory::StackTake>,
@@ -166,8 +166,11 @@ impl crate::world::World {
                         instance.owner_id = profile_id.to_string();
                         instance.escrow_order_id = None;
                         instance.acquired_at_ms = self.world_time_ms;
-                        instance.unlock_at_ms = Some(lock_until_ms);
-                        instance.lock_kind = Some(LockKind::Purchase);
+                        instance.apply_trade_lock(
+                            Some(lock_until_ms),
+                            Some(LockKind::Purchase),
+                            TradePlatform::NonMarket.acquisition_lock_scope(),
+                        );
                         instance.cost_basis_cents = line.unit_price_cents;
                         instance.preserve_origin_before_transfer();
                         instance.source = "vault".to_string();
@@ -263,7 +266,7 @@ impl crate::world::World {
                 } else {
                     stack_origin.as_str()
                 };
-                let stack_id = self.mint_stack_with_origin(
+                let stack_id = self.mint_stack_with_origin_scoped(
                     profile_id,
                     &sku,
                     qty,
@@ -272,6 +275,7 @@ impl crate::world::World {
                     origin,
                     Some(lock_until_ms),
                     Some(LockKind::Purchase),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
                 )?;
                 if line.promo_id.is_some()
                     && let Some(stack) = self.inventory.stacks.get_mut(&stack_id)

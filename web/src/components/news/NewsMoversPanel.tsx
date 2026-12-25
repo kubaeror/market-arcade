@@ -36,7 +36,7 @@ export function NewsMoversPanel({
       }
     >
       {loading ? (
-        <SkeletonRows rows={4} label="Loading…" />
+        <SkeletonRows rows={4} label="Loading market movers…" />
       ) : gainers.length === 0 && losers.length === 0 ? (
         <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
           No 24h movers recorded yet — prices update as ticks and trades print marks.

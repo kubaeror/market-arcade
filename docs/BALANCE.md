@@ -131,8 +131,9 @@ values are integer cents/bps/micros.
   exact preview valuation/margin/commission math (test asserts server preview
   parity for every returned suggestion) and never uses client totals.
 - **Trade lock sweep:** `sweep_trade_lock_notifications` writes one
-  `trade_lock_expired` notification per `(instance_id, unlock_at_ms)` /
-  `stack:stack_id:unlock_at_ms` key for both locked instances **and stacks**
+  `trade_lock_expired` notification per `(instance_id, unlock_at_ms, scope)` /
+  `stack:stack_id:unlock_at_ms:scope` key (legacy pre-scope keys are recognized),
+  with platform-aware copy and optional `lock_scope` extra for both locked instances **and stacks**
   (own items/stacks to owner; Trade Desk showcase to all profiles; other listed
   Trade partner actors — contacts and legacy bot firms — to profiles tracking
   the SKU in watchlist/favorites). Legacy hydration pre-marks already-expired

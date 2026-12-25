@@ -11,7 +11,7 @@ import type {
 } from '../../../api/types'
 import { ToastProvider } from '../../ui/ToastProvider'
 import { OrderTicket } from './OrderTicket'
-import { LadderPreviewSummary, OrderPreviewSummary } from './TicketParts'
+import { LadderPreviewSummary, OrderPreviewSummary, SellAvailabilityHint } from './TicketParts'
 
 const preview: OrderPreviewResponse = {
   revision: 12,
@@ -129,6 +129,19 @@ describe('ticket preview rendering', () => {
     expect(screen.getByText('$65.90')).toBeInTheDocument()
     expect(screen.getAllByText('$11.00').length).toBeGreaterThan(0)
     expect(screen.getByText('Items escrowed')).toBeInTheDocument()
+  })
+
+  it('renders explicit Market lock reason/countdown in the sell availability hint', () => {
+    render(
+      <SellAvailabilityHint
+        available={0}
+        reason="Locked on Market until Sat, 20 Dec · 06:35 (42 min)"
+      />,
+    )
+    expect(screen.getByText(/Available to sell/)).toBeInTheDocument()
+    expect(
+      screen.getByText('Locked on Market until Sat, 20 Dec · 06:35 (42 min)'),
+    ).toBeInTheDocument()
   })
 })
 

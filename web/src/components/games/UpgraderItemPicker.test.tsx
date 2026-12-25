@@ -30,7 +30,11 @@ function mockInventory(items: InventoryItem[]) {
   return fetchMock
 }
 
-function renderPicker(items: InventoryItem[], onChange?: (value: UpgraderStakeSelection) => void) {
+function renderPicker(
+  items: InventoryItem[],
+  onChange?: (value: UpgraderStakeSelection) => void,
+  worldTimeMs?: number,
+) {
   mockInventory(items)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   function Harness() {
@@ -45,6 +49,7 @@ function renderPicker(items: InventoryItem[], onChange?: (value: UpgraderStakeSe
           setValue(next)
           onChange?.(next)
         }}
+        worldTimeMs={worldTimeMs}
       />
     )
   }
@@ -102,6 +107,75 @@ describe('UpgraderItemPicker', () => {
       expect(within(row).getByRole('checkbox')).toBeDisabled()
       expect(row).toHaveTextContent(pattern)
     }
+  })
+
+  it('keeps Market-only locks stakeable while Vault/Trade locks stay disabled', async () => {
+    const now = GAME_NOW
+    renderPicker([
+      makeInventoryItem({
+        id: 'inst_market',
+        instance_id: 'inst_market',
+        name: 'Market Locked Skin',
+        locked: true,
+        lock_scope: 'market',
+        locked_market: true,
+        locked_non_market: false,
+        unlock_at_ms: now + 3_600_000,
+        status: 'locked',
+      }),
+      makeInventoryItem({
+        id: 'inst_vault',
+        instance_id: 'inst_vault',
+        name: 'Vault Locked Skin',
+        locked: true,
+        lock_scope: 'non_market',
+        locked_market: false,
+        locked_non_market: true,
+        unlock_at_ms: now + 3_600_000,
+        status: 'locked',
+      }),
+    ])
+    await waitFor(() => {
+      expect(screen.getAllByTestId('upgrader-inventory-item')).toHaveLength(2)
+    })
+    expect(screen.getByRole('checkbox', { name: /inst_market/ })).toBeEnabled()
+    const marketRow = screen
+      .getAllByTestId('upgrader-inventory-item')
+      .find((node) => node.getAttribute('data-item-id') === 'inst_market')!
+    expect(marketRow).toHaveTextContent(/Locked on Market/)
+    expect(screen.getByRole('checkbox', { name: /inst_vault/ })).toBeDisabled()
+    const vaultRow = screen
+      .getAllByTestId('upgrader-inventory-item')
+      .find((node) => node.getAttribute('data-item-id') === 'inst_vault')!
+    expect(vaultRow).toHaveTextContent(/Locked on Vault\/Trade/)
+  })
+
+  it('treats expired cached Vault/Trade locks as inert when world time is supplied', async () => {
+    const now = GAME_NOW
+    renderPicker(
+      [
+        makeInventoryItem({
+          id: 'inst_expired',
+          instance_id: 'inst_expired',
+          name: 'Expired Lock Skin',
+          locked: true,
+          lock_scope: 'non_market',
+          locked_market: false,
+          locked_non_market: true,
+          unlock_at_ms: now - 1_000,
+          status: 'locked',
+        }),
+      ],
+      undefined,
+      now,
+    )
+    await waitFor(() => {
+      expect(screen.getAllByTestId('upgrader-inventory-item')).toHaveLength(1)
+    })
+    const row = screen.getByTestId('upgrader-inventory-item')
+    expect(within(row).getByRole('checkbox')).toBeEnabled()
+    expect(row).not.toHaveTextContent(/Locked/)
+    expect(row).not.toHaveTextContent(/No eligible units/)
   })
 
   it('caps unique and stack units at 20 and emits the exact selected payload shape', async () => {

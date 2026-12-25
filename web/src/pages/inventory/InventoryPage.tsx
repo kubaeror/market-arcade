@@ -267,6 +267,7 @@ export function InventoryPage() {
           {selectMode && (
             <InventoryBulkBar
               selectedEntries={selectedEntries}
+              worldTimeMs={worldTimeMs}
               displayedCount={filteredEntries.length}
               onSelectAllFiltered={selectAllFiltered}
               onClear={() => setSelectedIds(new Set())}

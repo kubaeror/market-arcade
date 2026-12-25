@@ -808,3 +808,175 @@ async fn shop_execute_idempotency_commit_replay_conflicts_and_errors() {
     assert_eq!(locked.json["error"]["item_id"], locked_instance);
     assert!(locked.json["error"]["unlock_at_ms"].is_i64());
 }
+
+fn facet_sum(facets: &Value, dimension: &str) -> u64 {
+    facets[dimension]
+        .as_array()
+        .unwrap_or_else(|| panic!("missing facet dimension {dimension}"))
+        .iter()
+        .map(|facet| facet["count"].as_u64().expect("facet count"))
+        .fold(0u64, u64::saturating_add)
+}
+
+#[tokio::test]
+async fn shop_catalog_filters_wear_edition_collection_rarity_discount_and_facet_counts() {
+    let (app, state) = test_app(306).await;
+    {
+        let mut world = state.world.lock().await;
+        reset_promos(&mut world);
+        let now = world.world_time_ms;
+        world
+            .create_vault_promo(HIGH_STICKER, "scheduled", 5_000, 20, now, now + 3_600_000)
+            .expect("promo");
+    }
+    let all = get(&app, "/api/exchange/shop/items?per_page=1&page=1", None).await;
+    assert_eq!(all.status, StatusCode::OK, "{:?}", all.json);
+    let total = all.json["total"].as_u64().expect("total");
+    assert!(total > 0);
+    let facets = &all.json["facets"];
+    assert_eq!(facet_sum(facets, "categories"), total);
+    assert_eq!(facet_sum(facets, "rarities"), total);
+    assert!(facet_sum(facets, "wears") > 0);
+    assert!(facet_sum(facets, "wears") <= total);
+    assert!(facet_sum(facets, "editions") > 0);
+    assert!(facet_sum(facets, "editions") <= total);
+    assert!(facet_sum(facets, "collections") > 0);
+    assert!(facet_sum(facets, "collections") <= total);
+    assert!(
+        facets["categories"]
+            .as_array()
+            .expect("categories")
+            .iter()
+            .all(|row| row["id"] != "keys")
+    );
+
+    for (dimension, param, field) in [
+        ("rarities", "rarity", "rarity"),
+        ("wears", "wear", "wear"),
+        ("editions", "edition", "edition"),
+        ("collections", "collection", "collection"),
+    ] {
+        let facet = facets[dimension]
+            .as_array()
+            .unwrap_or_else(|| panic!("missing {dimension}"))
+            .iter()
+            .find(|row| row["count"].as_u64().unwrap_or(0) > 0)
+            .unwrap_or_else(|| panic!("no non-empty {dimension} facet"));
+        let id = facet["id"].as_str().expect("facet id");
+        let count = facet["count"].as_u64().expect("facet count");
+        let uri = format!("/api/exchange/shop/items?{param}={id}&per_page=60&page=1");
+        let filtered = get(&app, &uri, None).await;
+        assert_eq!(
+            filtered.status,
+            StatusCode::OK,
+            "{dimension} {id}: {:?}",
+            filtered.json
+        );
+        assert_eq!(
+            filtered.json["total"].as_u64(),
+            Some(count),
+            "{dimension} {id} total must match facet count"
+        );
+        assert_eq!(
+            filtered.json["total_pages"].as_u64(),
+            Some(count.div_ceil(60)),
+            "{dimension} {id} total_pages"
+        );
+        let items = filtered.json["items"].as_array().expect("filtered items");
+        assert!(!items.is_empty());
+        for item in items {
+            assert_eq!(
+                item[field].as_str(),
+                Some(id),
+                "{dimension} filter leaked row {item}"
+            );
+        }
+        // Facets stay global over all tradable retail SKUs regardless of filters.
+        assert_eq!(filtered.json["facets"], *facets);
+    }
+
+    for params in [
+        "wear=exterior",
+        "edition=limited",
+        "min_discount_bps=-1",
+        "min_price_cents=-1",
+        "min_price_cents=1000&max_price_cents=100",
+        "collection=not-a-real-collection",
+    ] {
+        let uri = format!("/api/exchange/shop/items?{params}");
+        let response = get(&app, &uri, None).await;
+        if params.starts_with("collection=") {
+            // Unknown collections simply match zero rows.
+            assert_eq!(response.status, StatusCode::OK, "{params}");
+            assert_eq!(response.json["total"], 0, "{params}");
+        } else {
+            assert_eq!(
+                response.status,
+                StatusCode::BAD_REQUEST,
+                "{params}: {:?}",
+                response.json
+            );
+            assert_eq!(
+                response.json["error"]["code"], "invalid_request",
+                "{params}"
+            );
+        }
+    }
+
+    // min_discount_bps filters exactly by the discount-sorted top row and
+    // excludes everything above the maximum discount.
+    let top = get(
+        &app,
+        "/api/exchange/shop/items?sort=discount_desc&per_page=1&page=1",
+        None,
+    )
+    .await;
+    assert_eq!(top.status, StatusCode::OK, "{:?}", top.json);
+    let top_item = &top.json["items"][0];
+    let top_discount = top_item["discount_vs_reference_bps"]
+        .as_i64()
+        .expect("top discount");
+    assert!(
+        top_discount >= 0,
+        "promo must produce a non-negative top discount"
+    );
+    let threshold = u64::try_from(top_discount).expect("threshold");
+    let filtered = get(
+        &app,
+        &format!("/api/exchange/shop/items?min_discount_bps={threshold}&per_page=60&page=1"),
+        None,
+    )
+    .await;
+    assert_eq!(filtered.status, StatusCode::OK, "{:?}", filtered.json);
+    let filtered_total = filtered.json["total"].as_u64().expect("filtered total");
+    assert!(filtered_total >= 1);
+    assert!(filtered_total <= total);
+    let filtered_items = filtered.json["items"].as_array().expect("filtered items");
+    assert!(!filtered_items.is_empty());
+    for item in filtered_items {
+        let reference = item["reference_price_cents"].as_i64().expect("reference");
+        let sale = item["sale_cents"].as_i64().expect("sale");
+        let discount = engine::valuation::mul_div_sat(
+            reference.saturating_sub(sale).max(0),
+            10_000,
+            reference.max(1),
+        );
+        assert!(
+            discount >= top_discount,
+            "row {} discount {discount} below threshold {top_discount}",
+            item["sku"]
+        );
+    }
+    let above = get(
+        &app,
+        &format!(
+            "/api/exchange/shop/items?min_discount_bps={}&per_page=60&page=1",
+            threshold + 1
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(above.status, StatusCode::OK, "{:?}", above.json);
+    assert_eq!(above.json["total"], 0);
+    assert_eq!(above.json["items"], json!([]));
+}

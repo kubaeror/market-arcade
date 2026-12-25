@@ -7,6 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
+use domain::enums::TradePlatform;
 use engine::inventory::ItemInstance;
 use engine::items::stickers::sticker_previews_for_instance;
 use engine::tape::TapeFilter;
@@ -78,7 +79,7 @@ fn preview_instances_by_sku(world: &World) -> BTreeMap<&str, &ItemInstance> {
     let mut previews: BTreeMap<&str, &ItemInstance> = BTreeMap::new();
     for instance in world.inventory.instances.values() {
         if instance.owner_id != engine::vault::HOUSE_RETAIL_ACTOR
-            || instance.is_locked(world.world_time_ms)
+            || instance.is_locked_for(world.world_time_ms, TradePlatform::NonMarket)
             || instance.is_escrowed()
         {
             continue;

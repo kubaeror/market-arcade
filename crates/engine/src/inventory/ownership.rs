@@ -1,5 +1,7 @@
 //! Inventory ownership queries, escrow markers and actor cash helpers.
 
+use domain::enums::TradePlatform;
+
 use super::state::{ItemInstance, ItemStack};
 
 impl crate::world::World {
@@ -46,10 +48,48 @@ impl crate::world::World {
             .collect()
     }
 
-    /// Counts unlocked, unescrowed units of `sku` owned by `owner_id`.
+    /// Counts unlocked (for every platform), unescrowed units of `sku` owned
+    /// by `owner_id` (legacy/generic compatibility helper).
     #[must_use]
     pub fn available_units(&self, owner_id: &str, sku: &str, stackable: bool) -> u64 {
-        let now = self.world_time_ms;
+        self.available_units_with_platform(owner_id, sku, stackable, None, self.world_time_ms)
+    }
+
+    /// Counts unescrowed units of `sku` owned by `owner_id` that are not
+    /// locked for actions on `platform`.
+    #[must_use]
+    pub fn available_units_for(
+        &self,
+        platform: TradePlatform,
+        owner_id: &str,
+        sku: &str,
+        stackable: bool,
+    ) -> u64 {
+        self.available_units_for_at(platform, owner_id, sku, stackable, self.world_time_ms)
+    }
+
+    /// Counts unescrowed units of `sku` owned by `owner_id` that are not
+    /// locked for actions on `platform` at an explicit time.
+    #[must_use]
+    pub fn available_units_for_at(
+        &self,
+        platform: TradePlatform,
+        owner_id: &str,
+        sku: &str,
+        stackable: bool,
+        now_ms: i64,
+    ) -> u64 {
+        self.available_units_with_platform(owner_id, sku, stackable, Some(platform), now_ms)
+    }
+
+    fn available_units_with_platform(
+        &self,
+        owner_id: &str,
+        sku: &str,
+        stackable: bool,
+        platform: Option<TradePlatform>,
+        now_ms: i64,
+    ) -> u64 {
         if stackable {
             if let Some(by_sku) = self
                 .inventory
@@ -64,7 +104,9 @@ impl crate::world::World {
                     .iter()
                     .filter_map(|id| self.inventory.stacks.get(id))
                     .filter(|stack| {
-                        stack.qty > 0 && !stack.is_locked(now) && !stack.is_collateral()
+                        stack.qty > 0
+                            && !stack.is_locked_for_optional(now_ms, platform)
+                            && !stack.is_collateral()
                     })
                     .map(|stack| stack.qty)
                     .fold(0u64, u64::saturating_add);
@@ -76,7 +118,7 @@ impl crate::world::World {
                     stack.owner_id == owner_id
                         && stack.sku == sku
                         && stack.qty > 0
-                        && !stack.is_locked(now)
+                        && !stack.is_locked_for_optional(now_ms, platform)
                         && !stack.is_collateral()
                 })
                 .map(|stack| stack.qty)
@@ -94,7 +136,10 @@ impl crate::world::World {
                 return u64::try_from(
                     ids.iter()
                         .filter_map(|id| self.inventory.instances.get(id))
-                        .filter(|instance| !instance.is_escrowed() && !instance.is_locked(now))
+                        .filter(|instance| {
+                            !instance.is_escrowed()
+                                && !instance.is_locked_for_optional(now_ms, platform)
+                        })
                         .count(),
                 )
                 .unwrap_or(u64::MAX);
@@ -107,7 +152,7 @@ impl crate::world::World {
                         instance.owner_id == owner_id
                             && instance.sku == sku
                             && !instance.is_escrowed()
-                            && !instance.is_locked(now)
+                            && !instance.is_locked_for_optional(now_ms, platform)
                     })
                     .count(),
             )

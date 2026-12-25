@@ -251,4 +251,32 @@ describe('CampaignCarousel', () => {
     expect(screen.queryByText(/left at promo price/)).not.toBeInTheDocument()
   })
 
+  it('uses stock-capped item fallback instead of raw stock_left when effective units are absent', () => {
+    const legacy = campaign({
+      stock_left: 50,
+      stock_total: 100,
+      promo_available_units: undefined,
+      items: [
+        {
+          ...campaign().items[0],
+          stock_units: 12,
+          promo_remaining: 30,
+          promo_available_units: undefined,
+        },
+      ],
+    })
+    const { container } = render(
+      <CampaignCarousel
+        campaigns={[legacy]}
+        worldTimeMs={1_000}
+        fallback={[]}
+        onShop={vi.fn()}
+        onViewItem={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('12 of 100 left at promo price')).toBeInTheDocument()
+    expect(screen.queryByText(/50 \/ 100|50 of 100/)).not.toBeInTheDocument()
+    expect(container).not.toBeEmptyDOMElement()
+  })
+
 })

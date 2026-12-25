@@ -1,7 +1,7 @@
 //! Atomic Exchange settlement: items, top-ups, commission, 30m locks, cost
 //! basis per design §5.6, ledger, pedigree and public Exchange tape prints.
 
-use domain::enums::{Venue, Wallet};
+use domain::enums::{LockKind, TradePlatform, Venue, Wallet};
 
 use super::offer_quote::{validate_and_quote, validate_and_quote_actor};
 use super::state::{ExchangeOfferRequest, ExchangeSettlement, OfferStatus};
@@ -115,10 +115,24 @@ impl crate::world::World {
             self.ensure_sku_tradable(&line.sku)?;
         }
         for line in &offer.profile_gives_stacks {
-            let _ = self.plan_sell(&profile_id, &line.sku, true, line.qty, None)?;
+            let _ = self.plan_sell_for(
+                TradePlatform::NonMarket,
+                &profile_id,
+                &line.sku,
+                true,
+                line.qty,
+                None,
+            )?;
         }
         for line in &offer.profile_receives_stacks {
-            let _ = self.plan_sell(&partner.actor_id, &line.sku, true, line.qty, None)?;
+            let _ = self.plan_sell_for(
+                TradePlatform::NonMarket,
+                &partner.actor_id,
+                &line.sku,
+                true,
+                line.qty,
+                None,
+            )?;
         }
         let give_value_total = preview.profile_gives_value_cents;
         let partner_gives_value_total = preview.partner_gives_value_cents;
@@ -229,8 +243,11 @@ impl crate::world::World {
                 instance.owner_id.clone_from(&partner.actor_id);
                 instance.escrow_order_id = None;
                 instance.acquired_at_ms = self.world_time_ms;
-                instance.unlock_at_ms = None;
-                instance.lock_kind = None;
+                instance.apply_trade_lock(
+                    Some(unlock_at_ms),
+                    Some(LockKind::Purchase),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                );
                 instance.cost_basis_cents = value;
                 instance.source = "exchange".to_string();
                 instance.promo_purchase = false;
@@ -264,7 +281,14 @@ impl crate::world::World {
         // Profile gives stack lines.
         for (index, line) in offer.profile_gives_stacks.iter().enumerate() {
             let value = validated.give_stack_values[index];
-            let plan = self.plan_sell(&profile_id, &line.sku, true, line.qty, None)?;
+            let plan = self.plan_sell_for(
+                TradePlatform::NonMarket,
+                &profile_id,
+                &line.sku,
+                true,
+                line.qty,
+                None,
+            )?;
             basis_given_total =
                 basis_given_total.saturating_add(stack_basis_from_plan(self, &plan));
             let takes = match plan {
@@ -286,15 +310,16 @@ impl crate::world::World {
                 .filter(|origin| !origin.is_empty())
                 .or_else(|| sold_sources.first().map(String::as_str))
                 .unwrap_or("exchange");
-            self.mint_stack_with_origin(
+            self.mint_stack_with_origin_scoped(
                 &partner.actor_id,
                 &line.sku,
                 line.qty,
                 value,
                 "exchange",
                 origin,
-                None,
-                None,
+                Some(unlock_at_ms),
+                Some(LockKind::Purchase),
+                TradePlatform::NonMarket.acquisition_lock_scope(),
             )?;
             let entry = self.print_secondary_fill(
                 &line.sku,
@@ -340,8 +365,11 @@ impl crate::world::World {
                 instance.owner_id.clone_from(&profile_id);
                 instance.escrow_order_id = None;
                 instance.acquired_at_ms = self.world_time_ms;
-                instance.unlock_at_ms = Some(unlock_at_ms);
-                instance.lock_kind = Some(domain::enums::LockKind::Purchase);
+                instance.apply_trade_lock(
+                    Some(unlock_at_ms),
+                    Some(LockKind::Purchase),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                );
                 instance.cost_basis_cents = basis;
                 instance.source = "exchange".to_string();
                 instance.promo_purchase = false;
@@ -384,7 +412,14 @@ impl crate::world::World {
                 .copied()
                 .unwrap_or(0);
             allocated_basis_total = allocated_basis_total.saturating_add(basis);
-            let plan = self.plan_sell(&partner.actor_id, &line.sku, true, line.qty, None)?;
+            let plan = self.plan_sell_for(
+                TradePlatform::NonMarket,
+                &partner.actor_id,
+                &line.sku,
+                true,
+                line.qty,
+                None,
+            )?;
             let takes = match plan {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
@@ -395,7 +430,7 @@ impl crate::world::World {
                 .map(|lot| lot.origin_source.as_str())
                 .filter(|origin| !origin.is_empty())
                 .unwrap_or("exchange");
-            self.mint_stack_with_origin(
+            self.mint_stack_with_origin_scoped(
                 &profile_id,
                 &line.sku,
                 line.qty,
@@ -403,7 +438,8 @@ impl crate::world::World {
                 "exchange",
                 origin,
                 Some(unlock_at_ms),
-                Some(domain::enums::LockKind::Purchase),
+                Some(LockKind::Purchase),
+                TradePlatform::NonMarket.acquisition_lock_scope(),
             )?;
             let entry = self.print_secondary_fill(
                 &line.sku,

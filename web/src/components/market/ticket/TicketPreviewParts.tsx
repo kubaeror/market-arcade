@@ -128,7 +128,7 @@ export function OrderPreviewSummary({ preview }: { preview: OrderPreview }) {
           value={`${formatQty(preview.escrow_required_units)} units`}
         />
         <Metric
-          label="Purchase lock"
+          label="Market purchase lock"
           value={formatDuration(preview.lock_ms)}
           tone="lavender-dim"
         />
@@ -218,11 +218,24 @@ export function LadderPreviewSummary({ preview }: { preview: LadderPreview }) {
   )
 }
 
-export function SellAvailabilityHint({ available }: { available: number }) {
+export function SellAvailabilityHint({
+  available,
+  reason,
+}: {
+  available: number
+  reason?: string | null
+}) {
   return (
-    <p className="flex items-center gap-1.5 text-micro text-text3">
-      <Wallet className="size-3.5" aria-hidden /> Available to sell:{' '}
-      <span className="num font-semibold text-text2">{formatQty(available)}</span>
-    </p>
+    <div>
+      <p className="flex items-center gap-1.5 text-micro text-text3">
+        <Wallet className="size-3.5" aria-hidden /> Available to sell:{' '}
+        <span className="num font-semibold text-text2">{formatQty(available)}</span>
+      </p>
+      {reason && (
+        <p className="mt-0.5 flex items-start gap-1 text-micro font-medium text-warn">
+          <span>{reason}</span>
+        </p>
+      )}
+    </div>
   )
 }

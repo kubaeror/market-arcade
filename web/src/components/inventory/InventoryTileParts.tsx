@@ -11,6 +11,12 @@ import {
 } from '../../lib/tradability'
 import { SOURCE_ICONS } from './inventoryTileHelpers'
 import { certificateTierLabel } from '../../lib/vault'
+import {
+  isListedOrEscrowed,
+  isLockedOnAnyPlatform,
+  lockAriaLabel,
+  lockPrefixForItem,
+} from '../../lib/locks'
 import { Badge } from '../ui/Badge'
 import { skuDisplayName } from '../../lib/skuDisplay'
 
@@ -83,7 +89,15 @@ export function StickerDots({ entry }: { entry: InventoryItem }) {
   )
 }
 
-export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; compact?: boolean }) {
+export function EntryBadges({
+  entry,
+  compact = false,
+  worldTimeMs,
+}: {
+  entry: InventoryItem
+  compact?: boolean
+  worldTimeMs?: number
+}) {
   const badges: Array<{
     key: string
     tone: 'lavender' | 'profit' | 'warn' | 'info' | 'loss' | 'neutral'
@@ -99,11 +113,16 @@ export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; 
       title: NON_TRADABLE_REASON,
     })
   }
-  if (entry.status === 'listed') {
+  if (isListedOrEscrowed(entry)) {
     badges.push({ key: 'listed', tone: 'info', label: 'Listed' })
   }
-  if (entry.locked && entry.status !== 'listed') {
-    badges.push({ key: 'locked', tone: 'warn', label: 'Locked' })
+  if (!isListedOrEscrowed(entry) && isLockedOnAnyPlatform(entry, worldTimeMs)) {
+    badges.push({
+      key: 'locked',
+      tone: 'warn',
+      label: lockPrefixForItem(entry),
+      title: lockAriaLabel(entry, worldTimeMs) ?? undefined,
+    })
   }
   if (entry.certificate) {
     badges.push({

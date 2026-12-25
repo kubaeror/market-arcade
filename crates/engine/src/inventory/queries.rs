@@ -11,6 +11,7 @@ use crate::vault::pricing;
 
 /// One unique instance with cost basis, FVM value and P&L.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct InventoryInstanceView {
     /// Instance id.
     pub id: String,
@@ -42,8 +43,14 @@ pub struct InventoryInstanceView {
     pub unlock_at_ms: Option<i64>,
     /// Lock kind.
     pub lock_kind: Option<domain::enums::LockKind>,
-    /// Whether the instance is locked now.
+    /// Whether the instance is locked now (any active lock, legacy flag).
     pub locked: bool,
+    /// Platform scope of the active lock (`both` for legacy/unlocked records).
+    pub lock_scope: domain::enums::LockScope,
+    /// Whether the instance is locked for Market actions now.
+    pub locked_market: bool,
+    /// Whether the instance is locked for non-Market (Platform 2) actions now.
+    pub locked_non_market: bool,
     /// Escrow order id when listed.
     pub escrow_order_id: Option<String>,
     /// Cost basis in cents.
@@ -107,8 +114,14 @@ pub struct InventoryStackView {
     pub unlock_at_ms: Option<i64>,
     /// Lock kind.
     pub lock_kind: Option<domain::enums::LockKind>,
-    /// Whether the stack is locked now.
+    /// Whether the stack is locked now (any active lock, legacy flag).
     pub locked: bool,
+    /// Platform scope of the active lock (`both` for legacy/unlocked records).
+    pub lock_scope: domain::enums::LockScope,
+    /// Whether the stack is locked for Market actions now.
+    pub locked_market: bool,
+    /// Whether the stack is locked for non-Market (Platform 2) actions now.
+    pub locked_non_market: bool,
     /// Source label.
     pub source: String,
     /// Locker assignment (`None` = Main Shelf).
@@ -218,6 +231,10 @@ impl crate::world::World {
                 unlock_at_ms: instance.unlock_at_ms,
                 lock_kind: instance.lock_kind,
                 locked: instance.is_locked(now),
+                lock_scope: instance.lock_scope,
+                locked_market: instance.is_locked_for(now, domain::enums::TradePlatform::Market),
+                locked_non_market: instance
+                    .is_locked_for(now, domain::enums::TradePlatform::NonMarket),
                 escrow_order_id: instance.escrow_order_id.clone(),
                 cost_basis_cents: instance.cost_basis_cents,
                 value_cents: value,
@@ -286,6 +303,10 @@ impl crate::world::World {
                 unlock_at_ms: stack.unlock_at_ms,
                 lock_kind: stack.lock_kind,
                 locked: stack.is_locked(now),
+                lock_scope: stack.lock_scope,
+                locked_market: stack.is_locked_for(now, domain::enums::TradePlatform::Market),
+                locked_non_market: stack
+                    .is_locked_for(now, domain::enums::TradePlatform::NonMarket),
                 source: stack.source.clone(),
                 locker_id: stack.locker_id.clone(),
                 tags: meta.tags.clone(),

@@ -424,15 +424,30 @@ async fn order_locks_cancel_foreign_and_insufficient_funds() {
     )
     .await;
 
-    let locked = post_json(
+    // Bob's Market purchase lock blocks Platform 2 only, so relisting on
+    // Market (same platform) is allowed immediately.
+    let relist = post_json(
         &app,
         "/api/market/orders",
         &bob_cookie,
         json!({ "kind": "limit", "side": "sell", "sku": STACK, "price_cents": 200, "qty": 1 }),
     )
     .await;
-    assert_eq!(locked.status, StatusCode::BAD_REQUEST);
-    assert_eq!(locked.json["error"]["code"], "item_locked");
+    assert_eq!(relist.status, StatusCode::OK);
+    assert_eq!(relist.json["order"]["status"], "open");
+    let relist_id = relist.json["order"]["id"]
+        .as_str()
+        .expect("relist id")
+        .to_string();
+    let cancel_relist = request(
+        &app,
+        Method::DELETE,
+        &format!("/api/market/orders/{relist_id}"),
+        Some(&bob_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(cancel_relist.status, StatusCode::OK);
 
     let bid = post_json(
         &app,

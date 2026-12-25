@@ -23,6 +23,7 @@ import {
 } from '../../lib/credit'
 import { formatRateBps, formatUsd } from '../../lib/format'
 import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { lockAriaLabel, lockShortLabel } from '../../lib/locks'
 import { NON_TRADABLE_REASON, countNonTradableItems } from '../../lib/tradability'
 import { Badge } from '../ui/Badge'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
@@ -35,9 +36,11 @@ type CollateralMode = 'add' | 'remove'
 export function CollateralManager({
   summary,
   inventoryItems,
+  worldTimeMs = 0,
 }: {
   summary: CreditSummaryView
   inventoryItems: InventoryItem[]
+  worldTimeMs?: number
 }) {
   const toast = useToast()
   const previewMutation = useCreditPreview()
@@ -58,10 +61,10 @@ export function CollateralManager({
   )
   const eligible = useMemo(
     () =>
-      eligibleCollateralItems(inventoryItems, pledgedIds).sort(
+      eligibleCollateralItems(inventoryItems, pledgedIds, worldTimeMs).sort(
         (a, b) => b.value_cents - a.value_cents,
       ),
-    [inventoryItems, pledgedIds],
+    [inventoryItems, pledgedIds, worldTimeMs],
   )
   const selectedAddItems = useMemo(
     () => eligible.filter((item) => selectedIds.includes(item.id)),
@@ -237,8 +240,7 @@ export function CollateralManager({
               )}
               {eligible.length === 0 ? (
                 <p className="rounded-card border border-dashed border-line px-3 py-4 text-center text-xs text-text3">
-                  No free inventory items available to add. Items already pledged or locked are
-                  excluded.
+                  No free inventory items available to add. Items already pledged, listed or locked on Vault/Trade are excluded.
                 </p>
               ) : (
                 <ul className="max-h-[280px] space-y-1.5 overflow-y-auto pr-1">
@@ -269,7 +271,17 @@ export function CollateralManager({
                               {itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })}
                               {item.qty > 1 ? ` ×${item.qty}` : ''}
                             </p>
-                            <p className="num text-micro text-text3">{item.category_name}</p>
+                            <p className="num text-micro text-text3">
+                              {item.category_name}
+                              {lockShortLabel(item, worldTimeMs) ? (
+                                <span
+                                  className="ml-1.5 inline-flex rounded-chip border border-line px-1.5 py-0 font-semibold text-text2"
+                                  title={lockAriaLabel(item, worldTimeMs) ?? undefined}
+                                >
+                                  {lockShortLabel(item, worldTimeMs)}
+                                </span>
+                              ) : null}
+                            </p>
                           </div>
                           <span className="num text-xs font-semibold text-text">
                             {formatUsd(item.value_cents)}

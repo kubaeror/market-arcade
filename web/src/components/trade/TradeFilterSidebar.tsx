@@ -51,10 +51,23 @@ export function TradeFilterSidebar({
   const [searchDraft, setSearchDraft] = useState(filters.search)
   const [recent, setRecent] = useState<string[]>(() => readRecentTradeSearches(profileId))
   const [recentSelection, setRecentSelection] = useState('')
-
-  useResetOnChange(filters.search, () => {
-    setSearchDraft(filters.search)
+  const [searchSync, setSearchSync] = useState({
+    observed: filters.search,
+    committed: filters.search,
   })
+
+  // Sync external URL changes (reset/preset/recent) into the draft, but never
+  // let a delayed echo of our own debounced commit overwrite a newer local edit.
+  if (searchSync.observed !== filters.search) {
+    const isOwnEcho = filters.search === searchSync.committed
+    setSearchSync({
+      observed: filters.search,
+      committed: isOwnEcho ? searchSync.committed : filters.search,
+    })
+    if (!isOwnEcho && searchDraft !== filters.search) {
+      setSearchDraft(filters.search)
+    }
+  }
   useResetOnChange(profileId, () => {
     setRecent(readRecentTradeSearches(profileId))
     setRecentSelection('')
@@ -66,6 +79,7 @@ export function TradeFilterSidebar({
       return
     }
     const timer = window.setTimeout(() => {
+      setSearchSync((current) => ({ ...current, committed: searchDraft }))
       onChange({ search: searchDraft, page: 1 })
       if (searchDraft.trim()) {
         setRecent(addRecentTradeSearch(profileId, searchDraft))
@@ -80,6 +94,7 @@ export function TradeFilterSidebar({
       return
     }
     setSearchDraft(value)
+    setSearchSync((current) => ({ ...current, committed: value }))
     setRecent(addRecentTradeSearch(profileId, value))
     onChange({ search: value, page: 1 })
   }
@@ -283,13 +298,13 @@ export function TradeFilterSidebar({
         </FilterSection>
       )}
 
-      <FilterSection title="Trade lock" defaultOpen>
+      <FilterSection title="Vault/Trade lock" defaultOpen>
         <div className="grid grid-cols-2 gap-1.5">
           {(
             [
               { value: 'any', label: 'Any' },
               { value: 'instant', label: 'Instant only' },
-              { value: 'locked', label: 'Locked' },
+              { value: 'locked', label: 'Locked on Vault/Trade' },
               { value: 'ending_soon', label: 'Ending soon' },
             ] as const
           ).map((option) => (

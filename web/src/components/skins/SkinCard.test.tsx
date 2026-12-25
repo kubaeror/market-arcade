@@ -26,7 +26,7 @@ const base: SkinCardData = {
   reference_price_cents: 10_000,
   discount_vs_reference_bps: 300,
   below_steam: true,
-  unlock_at_ms: 1_700_006_400_000 + 42 * 60_000,
+  unlock_at_ms: null,
   locked: false,
 }
 
@@ -167,7 +167,6 @@ describe('shared SkinCard', () => {
     expect(screen.getByText('$97.00')).toBeInTheDocument()
     expect(screen.getByText(/Below Steam/)).toBeInTheDocument()
     expect(screen.getByText(/Steam \$100\.00/)).toBeInTheDocument()
-    expect(screen.getByText('42 min')).toBeInTheDocument()
     expect(screen.getByTitle('Sticker | Banana')).toBeInTheDocument()
     expect(document.querySelector('[class*="aspect-[4/3]"]')).toBeTruthy()
     expect(screen.getByTestId('trade-card-checkbox')).toBeInTheDocument()
@@ -378,7 +377,9 @@ describe('shared SkinCard', () => {
     expect(screen.queryByLabelText(/Trade locked/)).not.toBeInTheDocument()
 
     rerender(<SkinCard mode="inventory" item={{ ...base, locked: true, unlock_at_ms: null }} />)
-    expect(screen.getByLabelText(/Status: Locked/)).toBeInTheDocument()
+    expect(
+      screen.getByLabelText(/Locked — Market and Vault\/Trade actions are disabled/i),
+    ).toBeInTheDocument()
     expect(screen.queryByLabelText(/Trade locked/)).not.toBeInTheDocument()
   })
 })

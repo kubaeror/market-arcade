@@ -723,7 +723,7 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
     const blockers = await screen.findByTestId('trade-offer-blockers')
     expect(blockers).toHaveAttribute('role', 'alert')
     expect(blockers).toHaveTextContent(
-      'Some selected items are locked, escrowed or no longer available.',
+      'Some selected items are locked on Vault/Trade, escrowed or no longer available.',
     )
     expect(blockers).toHaveTextContent(
       'Your Vault Balance cannot cover the top-up and commission.',
@@ -815,6 +815,78 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
     })
     expect(hoisted.createOffer).not.toHaveBeenCalled()
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+  })
+
+  it('sanitizes non-tradable and missing counter draft give lines before prefilling', async () => {
+    hoisted.inventory = [
+      inventoryItem,
+      {
+        ...inventoryItem,
+        id: 'stk_key',
+        stack_id: 'stk_key',
+        sku: 'key-cs20_stack',
+        name: 'CS20 Case Key',
+        base_name: 'CS20 Case Key',
+        qty: 5,
+        tradable: false,
+      },
+    ]
+    const draftOffer: ExchangeOffer = {
+      id: 'xoff_000002',
+      profile_id: 'p_me',
+      partner_id: 'contact_iris',
+      partner_actor: 'contact_iris',
+      model: 'collector',
+      initiator: 'profile',
+      status: 'countered',
+      profile_gives_instances: ['inst_missing'],
+      profile_gives_stacks: [
+        { sku: 'key-cs20_stack', qty: 2 },
+        { sku: 'sticker-34_stack', qty: 5 },
+        { sku: 'gone-sku_stack', qty: 1 },
+      ],
+      profile_receives_instances: [],
+      profile_receives_stacks: [{ sku: 'sticker-34_stack', qty: 1 }],
+      profile_topup_cents: 0,
+      partner_topup_cents: 0,
+      commission_bps: 300,
+      commission_cents: 1,
+      profile_gives_value_cents: 33,
+      partner_gives_value_cents: 32,
+      message: '',
+      decline_reason: null,
+      counter_profile_topup_cents: null,
+      counter_of: null,
+      created_at_ms: 0,
+      expires_at_ms: 2_000_000,
+      settlement: null,
+    }
+    const onDraftConsumed = vi.fn()
+    renderBuilder({
+      initialEntry: '/exchange?tab=trade&partner=trade_desk',
+      draft: { offer: draftOffer, counterId: 'xoff_000002' },
+      onDraftConsumed,
+    })
+    await waitFor(() => expect(onDraftConsumed).toHaveBeenCalled())
+    const selectedGive = screen
+      .getByTestId('trade-inventory-panel')
+      .querySelectorAll('button[aria-pressed="true"]')
+    expect(selectedGive).toHaveLength(1)
+    expect(
+      within(screen.getByTestId('trade-inventory-panel')).getByRole('button', {
+        name: /Remove.*Sticker \| Banana/,
+      }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByText('CS20 Case Key')).not.toBeInTheDocument()
+    // Valid stack quantity is clamped to owned inventory (3) and missing/non-tradable lines dropped.
+    expect(screen.getByTestId('trade-inventory-panel')).toHaveTextContent('3 selected')
+    await waitFor(() => expect(hoisted.preview).toHaveBeenCalled())
+    const previewBody = hoisted.preview.mock.calls.at(-1)?.[0] as {
+      give_stacks: Array<{ sku: string; qty: number }>
+      give_instances: string[]
+    }
+    expect(previewBody.give_instances).toEqual([])
+    expect(previewBody.give_stacks).toEqual([{ sku: 'sticker-34_stack', qty: 3 }])
   })
 
   it('shows loading, error, empty and retry states for the partner book', async () => {

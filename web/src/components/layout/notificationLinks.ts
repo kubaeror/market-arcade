@@ -1,5 +1,8 @@
 /** Deep links into the destination that owns each notification kind. */
-export function deepLinkFor(kind: string): { to: string; label: string } {
+export function deepLinkFor(
+  kind: string,
+  lockScope?: string | null,
+): { to: string; label: string } {
   const value = kind.toLowerCase()
   // Progression claims open the Arcade Pass; watchlist/wanted matches, case
   // opens, upgrader and battle results belong to game history. These branches
@@ -65,6 +68,9 @@ export function deepLinkFor(kind: string): { to: string; label: string } {
     return { to: '/vault', label: 'Open VAULT730' }
   }
   if (value.includes('trade_lock')) {
+    if ((lockScope ?? '').toLowerCase() === 'market') {
+      return { to: '/market', label: 'Open Market' }
+    }
     return { to: '/trade', label: 'Open Trade' }
   }
   if (value.includes('market') || value.includes('order') || value.includes('trade') || value.includes('fill')) {

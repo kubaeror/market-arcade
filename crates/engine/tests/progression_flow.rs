@@ -11,7 +11,7 @@ const TICK: i64 = 300_000;
 const T0: i64 = 7 * DAY * 1000;
 
 use domain::content::{ObjectiveDef, ObjectiveFilters};
-use domain::enums::{ContactId, Difficulty, LockKind, ObjectiveKind, Wallet};
+use domain::enums::{ContactId, Difficulty, LockKind, LockScope, ObjectiveKind, Wallet};
 use engine::WorldError;
 use engine::progression::armory::{self, armory_offers};
 use engine::progression::contacts as contacts_api;
@@ -960,6 +960,7 @@ fn armory_pass_xp_parallel_completion_credits_redemption_and_rotation() {
             .expect("instance");
         assert_eq!(instance.owner_id, alice);
         assert_eq!(instance.lock_kind, Some(LockKind::Armory));
+        assert_eq!(instance.lock_scope, LockScope::Market);
         assert_eq!(instance.unlock_at_ms, Some(T0 + 21_600_000));
         assert_eq!(instance.cost_basis_cents, result.cost_basis_cents);
     }
@@ -1182,6 +1183,7 @@ fn reward_loot_minting_is_deterministic_with_reward_lock() {
         .expect("stack");
     assert_eq!(stack.unlock_at_ms, Some(T0 + 21_600_000));
     assert_eq!(stack.lock_kind, Some(LockKind::Reward));
+    assert_eq!(stack.lock_scope, LockScope::Market);
     let _ = (Wallet::Market, T0);
 }
 

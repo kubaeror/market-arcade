@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use domain::enums::LockKind;
+use domain::enums::{LockKind, TradePlatform};
 use domain::rng::StreamRng;
 
 use super::super::events::ProgressEvent;
@@ -41,7 +41,7 @@ fn mint_offer_reward(
     if offer.stackable {
         let unit_fvm = world.sku_fvm_cents(&offer.sku).max(1);
         let basis = unit_fvm.saturating_mul(i64::try_from(minted_qty).unwrap_or(i64::MAX));
-        let stack_id = world.mint_stack(
+        let stack_id = world.mint_stack_scoped(
             actor_id,
             &offer.sku,
             minted_qty,
@@ -49,6 +49,7 @@ fn mint_offer_reward(
             "armory",
             Some(unlock_at_ms),
             Some(LockKind::Armory),
+            TradePlatform::NonMarket.acquisition_lock_scope(),
         )?;
         if is_profile {
             let _ = world.auto_file_stack(actor_id, &stack_id);
@@ -81,7 +82,7 @@ fn mint_offer_reward(
             |float, seed| seen_attrs.contains(&(float, seed)),
         );
         seen_attrs.insert((float_micro, pattern_seed));
-        let instance_id = world.mint_instance(
+        let instance_id = world.mint_instance_scoped(
             actor_id,
             &offer.sku,
             float_micro,
@@ -91,6 +92,7 @@ fn mint_offer_reward(
             "armory",
             Some(unlock_at_ms),
             Some(LockKind::Armory),
+            TradePlatform::NonMarket.acquisition_lock_scope(),
         )?;
         let (tier, label) = crate::vault::pricing::pattern_for(world, &offer.sku, pattern_seed);
         if let Some(instance) = world.inventory.instances.get_mut(&instance_id) {

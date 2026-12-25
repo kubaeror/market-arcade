@@ -17,6 +17,11 @@ import {
 } from '../../lib/format'
 import { SOURCE_LABELS, inventoryLockStatusLabel, sourceLabel } from '../../lib/inventory'
 import { NON_TRADABLE_REASON, NOT_TRADABLE_LABEL, isItemNonTradable } from '../../lib/tradability'
+import {
+  isListedOrEscrowed,
+  isLockedForNonMarket,
+  isLockedOnAnyPlatform,
+} from '../../lib/locks'
 import { invalidateItemSystems } from '../../lib/invalidation'
 import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
 import {
@@ -53,7 +58,9 @@ export function InstanceOverviewTab({
   const blockedHintId = useId()
   const isInstance = entry.kind === 'instance'
   const nonTradable = isItemNonTradable(entry)
-  const blockedByLock = entry.locked || entry.status !== 'available'
+  const listed = isListedOrEscrowed(entry)
+  const nonMarketLocked = isLockedForNonMarket(entry, worldTimeMs)
+  const blockedByLock = listed || isLockedOnAnyPlatform(entry, worldTimeMs)
   const instanceId = entry.instance_id ?? entry.id
   const instanceName = itemDisplayName({
     name: entry.name,
@@ -77,9 +84,8 @@ export function InstanceOverviewTab({
     setRemovedSlots(new Set())
   })
 
-  const escrowed = entry.status === 'listed' || entry.escrow_order_id != null
-  const locked =
-    entry.locked || entry.status === 'locked' || (!escrowed && entry.status !== 'available')
+  const escrowed = listed
+  const locked = nonMarketLocked
   const collateralBlockedReason =
     collateralStatus === 'pending'
       ? 'Checking credit collateral status… Scraping is disabled until verification completes.'
@@ -319,7 +325,8 @@ export function InstanceOverviewTab({
           </dl>
           <p className="mt-2 text-[10px] leading-relaxed text-text3">
             Per-item realized P&amp;L is recorded on the portfolio ledger and trade journal when a
-            sale settles; locked or listed rows cannot be sold until they unlock/leave escrow.
+            sale settles. Market locks block Market actions only; Vault/Trade locks block
+            Vault/Trade actions only. Listed rows stay in escrow until filled or cancelled.
             Sources: {SOURCE_LABELS[entry.source] ?? entry.source}.
           </p>
         </section>

@@ -3,6 +3,12 @@
 import type { BuybackLineRequest, InventoryItem } from '../api/types'
 import { editionLabel } from './catalogFacets'
 import { formatFloatMicro, formatUsd, pluralize } from './format'
+import {
+  isAvailableForNonMarket,
+  isListedOrEscrowed,
+  isLockedForMarket,
+  isLockedForNonMarket,
+} from './locks'
 import { isItemTradable } from './tradability'
 
 export interface SellCandidate {
@@ -17,7 +23,15 @@ export interface SellCandidate {
   rarityColor: string
   /** Maximum units selectable (stack qty or 1 for unique instances). */
   available: number
+  /**
+   * Blocked for Vault sell (Platform 2): NonMarket lock or listed/escrowed.
+   * Market-only locks remain selectable for Vault sell.
+   */
   locked: boolean
+  lockedMarket?: boolean
+  lockedNonMarket?: boolean
+  unlockAtMs?: number | null
+  lockKind?: string | null
   status: string
   unitValueCents: number
   /** Explicit false for keys and hidden collectible kinds; missing = tradable. */
@@ -44,8 +58,12 @@ export function sellCandidateFromInventory(item: InventoryItem): SellCandidate {
     image: item.image,
     rarityColor: item.rarity_color,
     available: item.kind === 'stack' ? Math.max(1, item.qty) : 1,
-    locked: item.locked || item.status !== 'available',
-    status: item.status,
+    locked: !isAvailableForNonMarket(item),
+    lockedMarket: isLockedForMarket(item),
+    lockedNonMarket: isLockedForNonMarket(item),
+    unlockAtMs: item.unlock_at_ms,
+    lockKind: item.lock_kind,
+    status: isListedOrEscrowed(item) ? 'listed' : item.status,
     unitValueCents: item.unit_value_cents,
     tradable: isItemTradable(item),
   }

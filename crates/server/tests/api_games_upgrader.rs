@@ -35,6 +35,7 @@ const TARGET_OTHER: &str = "agent-4619_stack";
 const TARGET_CHEAP: &str = "music_kit-29_stack";
 const TARGET_LOW: &str = "collectible-6130_stack";
 const TARGET_VANILLA: &str = "skin-vanilla-weapon_bayonet_normal";
+const KEY: &str = "key-1385_stack";
 
 struct RawResponse {
     status: StatusCode,
@@ -430,6 +431,7 @@ async fn upgrader_preview_business_invalid_returns_200_valid_false_and_no_mutati
             .get_mut(&promo)
             .expect("promo stack")
             .promo_purchase = true;
+        let _key = mint_stack(&mut world, &profile_id, KEY, 1, 100, None);
     }
 
     let preview_uri = "/api/games/upgrader/preview";
@@ -516,6 +518,22 @@ async fn upgrader_preview_business_invalid_returns_200_valid_false_and_no_mutati
                 "stacks": [{ "sku": STAKE_STACK, "qty": 1 }]
             }),
             "invalid_upgrade_plan",
+        ),
+        (
+            "non_tradable_stake",
+            json!({
+                "stacks": [{ "sku": KEY, "qty": 1 }],
+                "target_sku": TARGET_WIN
+            }),
+            "item_not_tradable",
+        ),
+        (
+            "non_tradable_target",
+            json!({
+                "stacks": [{ "sku": STAKE_STACK, "qty": 1 }],
+                "target_sku": KEY
+            }),
+            "item_not_tradable",
         ),
     ];
     for (label, body, expected_code) in invalid_cases {
@@ -639,6 +657,7 @@ async fn upgrader_execute_requires_key_replays_after_restart_and_errors_structur
         set_reference(&mut world, TARGET_OTHER, 20_000);
         set_reference(&mut world, TARGET_CHEAP, 10_000);
         set_reference(&mut world, TARGET_LOW, 1_000_000_000);
+        let _key_stack = mint_stack(&mut world, &profile_id, KEY, 2, 100, None);
         mint_stack(&mut world, &profile_id, STAKE_STACK, 5, 5_000, None)
     };
 
@@ -918,6 +937,53 @@ async fn upgrader_execute_requires_key_replays_after_restart_and_errors_structur
             world_snapshot(&state).await,
             snapshot_after_first,
             "{label}: failed execute must not mutate world"
+        );
+    }
+
+    // Non-tradable stakes/targets return 409 item_not_tradable with the `sku`
+    // extra, never cached or mutating.
+    for (label, key, body) in [
+        (
+            "execute_non_tradable_stake",
+            "err-nontradable-stake",
+            json!({
+                "stacks": [{ "sku": KEY, "qty": 1 }],
+                "target_sku": TARGET_WIN
+            }),
+        ),
+        (
+            "execute_non_tradable_target",
+            "err-nontradable-target",
+            json!({
+                "stacks": [{ "sku": STAKE_STACK, "qty": 1 }],
+                "target_sku": KEY
+            }),
+        ),
+    ] {
+        let response = send_json(
+            &app,
+            Method::POST,
+            execute_uri,
+            &[("Cookie", cookie.as_str()), ("X-Idempotency-Key", key)],
+            Some(body),
+        )
+        .await;
+        assert_eq!(
+            response.status,
+            StatusCode::CONFLICT,
+            "{label}: {:?}",
+            response.json
+        );
+        assert_eq!(
+            response.json["error"]["code"], "item_not_tradable",
+            "{label}: {:?}",
+            response.json
+        );
+        assert_eq!(response.json["error"]["sku"], KEY, "{label}");
+        assert_eq!(
+            world_snapshot(&state).await,
+            snapshot_after_first,
+            "{label}: rejected execute must not mutate world"
         );
     }
 

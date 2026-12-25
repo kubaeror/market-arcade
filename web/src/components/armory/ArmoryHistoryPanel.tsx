@@ -39,7 +39,7 @@ export function ArmoryHistoryPanel() {
       }
     >
       {historyQuery.isLoading ? (
-        <SkeletonRows rows={4} label="Loading…" />
+        <SkeletonRows rows={4} label="Loading Armory history…" />
       ) : historyQuery.isError ? (
         <ErrorState error={historyQuery.error} compact onRetry={() => void historyQuery.refetch()} />
       ) : !history ? (
@@ -57,7 +57,7 @@ export function ArmoryHistoryPanel() {
             <EmptyState
               icon={<Ticket className="size-5" />}
               title="No Armory redemptions yet"
-              description="Redeem an offer with Armory Credits and it will appear here with credits spent, minted item, cost basis and reward-lock expiry."
+              description="Redeem an offer with Armory Credits and it will appear here with credits spent, minted item, cost basis and Market-lock expiry."
               className="py-8"
             />
           ) : (
@@ -70,7 +70,7 @@ export function ArmoryHistoryPanel() {
                     <TH className="text-right">Qty</TH>
                     <TH className="text-right">Credits</TH>
                     <TH>Minted</TH>
-                    <TH>Unlock at</TH>
+                    <TH>Market unlock</TH>
                   </TR>
                 </THead>
                 <TBody>

@@ -363,14 +363,12 @@ fn assert_basket_preview(preview: &engine::market::views::BasketPreview) {
             .immediate_fill_qty,
         1
     );
-    assert!(!preview.legs[1].ok);
-    assert_eq!(
-        preview.legs[1].error.as_ref().expect("err").code,
-        "item_locked"
-    );
+    // Same-platform Market sell is unlocked immediately after a Market fill,
+    // so the follow-up sell leg is valid too.
+    assert!(preview.legs[1].ok);
     assert!(preview.legs[2].ok);
-    assert_eq!(preview.failure_count, 1);
-    assert!(!preview.all_ok);
+    assert_eq!(preview.failure_count, 0);
+    assert!(preview.all_ok);
     assert!(preview.total_estimated_cost_cents > 0);
 }
 
@@ -419,15 +417,15 @@ fn basket_sequential_results_stop_on_failure_and_cancel_leg() {
     assert_basket_preview(&preview);
 
     let executed = world.execute_basket(&bob, &basket, T0).expect("execute");
-    assert_eq!(executed.executed, 2);
-    assert_eq!(executed.failed, 1);
+    assert_eq!(executed.executed, 3);
+    assert_eq!(executed.failed, 0);
     assert_eq!(executed.skipped, 0);
     assert_eq!(executed.legs[0].status, "executed");
     assert_eq!(executed.legs[0].trades.len(), 1);
-    assert_eq!(executed.legs[1].status, "failed");
+    assert_eq!(executed.legs[1].status, "executed");
     assert_eq!(
-        executed.legs[1].error.as_ref().expect("err").code,
-        "item_locked"
+        executed.legs[1].order.as_ref().expect("sell order").status,
+        OrderStatus::Open
     );
     assert_eq!(executed.legs[2].status, "executed");
     let rest_id = executed.legs[2].order.as_ref().expect("order").id.clone();

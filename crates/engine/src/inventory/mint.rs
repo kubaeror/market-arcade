@@ -1,6 +1,6 @@
 //! Minting helpers for unique items and stackable lots.
 
-use domain::enums::LockKind;
+use domain::enums::{LockKind, LockScope};
 
 use crate::error::WorldError;
 use crate::items::provenance::InstanceProvenance;
@@ -26,6 +26,41 @@ impl crate::world::World {
         source: &str,
         unlock_at_ms: Option<i64>,
         lock_kind: Option<LockKind>,
+    ) -> Result<String, WorldError> {
+        self.mint_instance_scoped(
+            owner_id,
+            sku,
+            float_micro,
+            wear,
+            edition,
+            cost_basis_cents,
+            source,
+            unlock_at_ms,
+            lock_kind,
+            LockScope::Both,
+        )
+    }
+
+    /// Mints a unique instance with an explicit lock platform scope. Legacy
+    /// callers use [`Self::mint_instance`] which defaults to `Both`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] when the owner or SKU is empty or
+    /// when cost basis is negative.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mint_instance_scoped(
+        &mut self,
+        owner_id: &str,
+        sku: &str,
+        float_micro: i64,
+        wear: Option<String>,
+        edition: Option<String>,
+        cost_basis_cents: i64,
+        source: &str,
+        unlock_at_ms: Option<i64>,
+        lock_kind: Option<LockKind>,
+        lock_scope: LockScope,
     ) -> Result<String, WorldError> {
         if owner_id.trim().is_empty() || sku.trim().is_empty() {
             return Err(WorldError::InvalidQty(
@@ -58,6 +93,11 @@ impl crate::world::World {
                 acquired_at_ms: self.world_time_ms,
                 unlock_at_ms,
                 lock_kind,
+                lock_scope: if unlock_at_ms.is_some() && lock_kind.is_some() {
+                    lock_scope
+                } else {
+                    LockScope::Both
+                },
                 cost_basis_cents,
                 source: source.to_string(),
                 origin_source: source.to_string(),
@@ -102,6 +142,36 @@ impl crate::world::World {
         unlock_at_ms: Option<i64>,
         lock_kind: Option<LockKind>,
     ) -> Result<String, WorldError> {
+        self.mint_stack_scoped(
+            owner_id,
+            sku,
+            qty,
+            cost_basis_total_cents,
+            source,
+            unlock_at_ms,
+            lock_kind,
+            LockScope::Both,
+        )
+    }
+
+    /// Mints a stack with an explicit lock platform scope. Legacy callers
+    /// use [`Self::mint_stack`] which defaults to `Both`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] for zero quantity or negative basis.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mint_stack_scoped(
+        &mut self,
+        owner_id: &str,
+        sku: &str,
+        qty: u64,
+        cost_basis_total_cents: i64,
+        source: &str,
+        unlock_at_ms: Option<i64>,
+        lock_kind: Option<LockKind>,
+        lock_scope: LockScope,
+    ) -> Result<String, WorldError> {
         if owner_id.trim().is_empty() || sku.trim().is_empty() {
             return Err(WorldError::InvalidQty(
                 "owner_id and sku must not be empty".to_string(),
@@ -117,7 +187,7 @@ impl crate::world::World {
                 "cost basis must not be negative".to_string(),
             ));
         }
-        self.mint_stack_with_origin(
+        self.mint_stack_with_origin_scoped(
             owner_id,
             sku,
             qty,
@@ -126,6 +196,7 @@ impl crate::world::World {
             source,
             unlock_at_ms,
             lock_kind,
+            lock_scope,
         )
     }
 
@@ -146,6 +217,38 @@ impl crate::world::World {
         origin_source: &str,
         unlock_at_ms: Option<i64>,
         lock_kind: Option<LockKind>,
+    ) -> Result<String, WorldError> {
+        self.mint_stack_with_origin_scoped(
+            owner_id,
+            sku,
+            qty,
+            cost_basis_total_cents,
+            source,
+            origin_source,
+            unlock_at_ms,
+            lock_kind,
+            LockScope::Both,
+        )
+    }
+
+    /// Mints a stack preserving provenance while applying an explicit lock
+    /// platform scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] for invalid owner/SKU/quantity/basis.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mint_stack_with_origin_scoped(
+        &mut self,
+        owner_id: &str,
+        sku: &str,
+        qty: u64,
+        cost_basis_total_cents: i64,
+        source: &str,
+        origin_source: &str,
+        unlock_at_ms: Option<i64>,
+        lock_kind: Option<LockKind>,
+        lock_scope: LockScope,
     ) -> Result<String, WorldError> {
         if owner_id.trim().is_empty() || sku.trim().is_empty() {
             return Err(WorldError::InvalidQty(
@@ -176,6 +279,7 @@ impl crate::world::World {
             origin,
             unlock_at_ms,
             lock_kind,
+            lock_scope,
         ))
     }
 
@@ -190,6 +294,7 @@ impl crate::world::World {
         origin_source: &str,
         unlock_at_ms: Option<i64>,
         lock_kind: Option<LockKind>,
+        lock_scope: LockScope,
     ) -> String {
         let id = loop {
             let serial = self.inventory.next_stack_serial;
@@ -210,6 +315,11 @@ impl crate::world::World {
                 acquired_at_ms: self.world_time_ms,
                 unlock_at_ms,
                 lock_kind,
+                lock_scope: if unlock_at_ms.is_some() && lock_kind.is_some() {
+                    lock_scope
+                } else {
+                    LockScope::Both
+                },
                 source: source.to_string(),
                 origin_source: origin_source.to_string(),
                 locker_id: None,
@@ -221,7 +331,9 @@ impl crate::world::World {
         id
     }
 
-    /// Returns stack lots to `owner_id` as fresh unlocked stacks.
+    /// Returns stack lots to `owner_id`, preserving each lot's lock fields
+    /// (`unlock_at_ms`, `lock_kind`, `lock_scope`) along with provenance and
+    /// promo marker.
     pub fn return_stack_lots(&mut self, owner_id: &str, lots: &[StackLot], source: &str) {
         for lot in lots {
             if lot.qty == 0 {
@@ -239,8 +351,9 @@ impl crate::world::World {
                 lot.cost_basis_cents,
                 source,
                 origin,
-                None,
-                None,
+                lot.unlock_at_ms,
+                lot.lock_kind,
+                lot.lock_scope,
             );
             if lot.promo_purchase
                 && let Some(stack) = self.inventory.stacks.get_mut(&id)

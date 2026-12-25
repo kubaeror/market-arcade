@@ -108,3 +108,97 @@ describe('selection helpers', () => {
     ])
   })
 })
+
+
+describe('per-platform lock selection', () => {
+  const now = 1_766_210_000_000
+  const unlock = now + 60_000
+  it('keeps Market-only locked items selectable on Platform 2 and hides Vault/Trade locks/listings', () => {
+    const marketLocked = item({
+      id: 'inst_market',
+      instance_id: 'inst_market',
+      sku: 'skin-market',
+      locked: true,
+      lock_scope: 'market',
+      locked_market: true,
+      locked_non_market: false,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    const nonMarketLocked = item({
+      id: 'inst_vault',
+      instance_id: 'inst_vault',
+      sku: 'skin-vault',
+      locked: true,
+      lock_scope: 'non_market',
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: unlock,
+      status: 'locked',
+    })
+    const legacyLocked = item({ id: 'inst_legacy', instance_id: 'inst_legacy', sku: 'skin-legacy', locked: true, unlock_at_ms: unlock, status: 'locked' })
+    const listed = item({ id: 'inst_listed', instance_id: 'inst_listed', sku: 'skin-listed', status: 'listed' })
+    const normalized = normalizeSelectableInventory([
+      marketLocked,
+      nonMarketLocked,
+      legacyLocked,
+      listed,
+    ])
+    expect(normalized.map((entry) => entry.id)).toEqual(['inst_market'])
+  })
+
+  it('treats expired Vault/Trade locks as available when world time is passed', () => {
+    const expired = item({
+      id: 'inst_expired',
+      instance_id: 'inst_expired',
+      sku: 'skin-expired',
+      locked: true,
+      lock_scope: 'non_market',
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: now - 1_000,
+      status: 'locked',
+    })
+    expect(normalizeSelectableInventory([expired], now).map((entry) => entry.id)).toEqual([
+      'inst_expired',
+    ])
+  })
+
+  it('merges market-lock metadata across stack lots like the server aggregation', () => {
+    const unlockedLot = item({
+      kind: 'stack',
+      id: 'stk_a',
+      instance_id: null,
+      stack_id: 'stk_a',
+      sku: 'sticker-34_stack',
+      qty: 2,
+      locked_market: false,
+      locked_non_market: false,
+    })
+    const marketLockedLot = item({
+      kind: 'stack',
+      id: 'stk_b',
+      instance_id: null,
+      stack_id: 'stk_b',
+      sku: 'sticker-34_stack',
+      qty: 3,
+      locked: true,
+      lock_scope: 'market',
+      locked_market: true,
+      locked_non_market: false,
+      lock_kind: 'trade',
+      unlock_at_ms: now + 120_000,
+      status: 'locked',
+    })
+    const normalized = normalizeSelectableInventory([unlockedLot, marketLockedLot], now)
+    expect(normalized).toHaveLength(1)
+    expect(normalized[0]).toMatchObject({
+      qty: 5,
+      locked: true,
+      locked_market: true,
+      lock_scope: 'market',
+      lock_kind: 'trade',
+      unlock_at_ms: now + 120_000,
+    })
+  })
+})

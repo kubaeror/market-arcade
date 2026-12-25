@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use domain::enums::TradePlatform;
+
 use crate::error::WorldError;
 use crate::inventory::ItemInstance;
 
@@ -44,12 +46,11 @@ pub(super) fn validate_instance(
             "instance is escrowed in an order".to_string(),
         ));
     }
-    if let Some(unlock) = instance.unlock_at_ms
-        && unlock > world.world_time_ms
-    {
+    if instance.is_locked_for(world.world_time_ms, TradePlatform::NonMarket) {
         return Err(WorldError::ItemLocked {
             item_id: instance.id.clone(),
-            unlock_at_ms: unlock,
+            unlock_at_ms: instance.unlock_at_ms.unwrap_or(world.world_time_ms),
+            lock_scope: instance.lock_scope,
         });
     }
     Ok(instance.clone())
@@ -121,7 +122,8 @@ pub(super) fn plan_slots(
     let mut planned = Vec::new();
     let mut slot_iter = free.into_iter();
     for (sku, qty) in requested {
-        let plan = world.plan_sell(profile_id, sku, true, *qty, None)?;
+        let plan =
+            world.plan_sell_for(TradePlatform::NonMarket, profile_id, sku, true, *qty, None)?;
         let basis = match plan {
             crate::inventory::SellPlan::Stacks(takes) => takes
                 .iter()

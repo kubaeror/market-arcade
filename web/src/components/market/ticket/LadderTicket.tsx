@@ -61,6 +61,7 @@ export function LadderTicket({
         unique,
         selectedIds,
         availableStack: owned.availableStack,
+        availableStackReason: owned.stackBlockedReason,
       }),
     [
       sku,
@@ -74,6 +75,7 @@ export function LadderTicket({
       unique,
       selectedIds,
       owned.availableStack,
+      owned.stackBlockedReason,
     ],
   )
   const request = validation.request
@@ -173,7 +175,14 @@ export function LadderTicket({
             inputMode="numeric"
             error={validation.errors.totalQty}
           />
-          {isSellStack && <div className="mt-1"><SellAvailabilityHint available={owned.availableStack ?? 0} /></div>}
+          {isSellStack && (
+            <div className="mt-1">
+              <SellAvailabilityHint
+                available={owned.availableStack ?? 0}
+                reason={owned.stackBlockedReason}
+              />
+            </div>
+          )}
         </div>
       )}
 

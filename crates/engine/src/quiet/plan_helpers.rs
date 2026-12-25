@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::state::{QuietCounterparty, QuietDecision};
+use domain::enums::TradePlatform;
+
 use crate::error::WorldError;
 use crate::venues::StackLine;
 
@@ -39,10 +41,11 @@ pub(super) fn validate_instances(
                 available: 0,
             });
         }
-        if instance.is_locked(now) {
+        if instance.is_locked_for(now, TradePlatform::NonMarket) {
             return Err(WorldError::ItemLocked {
                 item_id: id.clone(),
                 unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
+                lock_scope: instance.lock_scope,
             });
         }
     }
@@ -74,7 +77,8 @@ pub(super) fn validate_stacks(
         *totals.entry(line.sku.clone()).or_insert(0) += line.qty;
     }
     for (sku, qty) in totals {
-        let plan = world.plan_sell(owner_id, &sku, true, qty, None)?;
+        let plan =
+            world.plan_sell_for(TradePlatform::NonMarket, owner_id, &sku, true, qty, None)?;
         if plan.qty() != qty {
             return Err(WorldError::InsufficientItems {
                 sku,

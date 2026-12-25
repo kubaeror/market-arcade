@@ -72,15 +72,26 @@ pub struct InventoryEntryDto {
     pub stickers: Vec<AppliedSticker>,
     /// Display previews of applied stickers (slot, SKU, name, image).
     pub sticker_previews: Vec<engine::items::stickers::StickerPreview>,
-    /// Whether the entry is locked now.
+    /// Whether the entry is locked now (any active lock, legacy flag).
     pub locked: bool,
+    /// Stored lock platform scope (`market`, `non_market`, `both`). `both`
+    /// is also the neutral default for unlocked/legacy records; use
+    /// `locked_market`/`locked_non_market` or `unlock_at_ms` for active state.
+    pub lock_scope: String,
+    /// Whether the entry is locked for Market actions now.
+    pub locked_market: bool,
+    /// Whether the entry is locked for non-Market (Platform 2) actions now.
+    pub locked_non_market: bool,
     /// Lock kind.
     pub lock_kind: Option<String>,
     /// Unlock timestamp in game ms.
     pub unlock_at_ms: Option<i64>,
     /// Escrow order id when listed.
     pub escrow_order_id: Option<String>,
-    /// Derived status (`available`, `locked`, `listed`).
+    /// Legacy derived status (`available`, `locked`, `listed`). `locked`
+    /// means an active lock on any platform (legacy any-lock semantics) and
+    /// `status=`/group-by filtering uses this same value. Clients must use
+    /// `locked_market`/`locked_non_market` for per-platform actions.
     pub status: String,
     /// Cost basis of this entry in cents.
     pub cost_basis_cents: i64,

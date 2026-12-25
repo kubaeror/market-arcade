@@ -34,7 +34,7 @@ describe('stickerScrapeErrorMessage', () => {
     {
       code: 'item_locked',
       message: 'item `inst_abcdef` is locked until 1766210001000',
-      expected: /AK-47 \| Redline is locked, so its stickers cannot be scraped/,
+      expected: /AK-47 \| Redline is locked on Vault\/Trade, so its stickers cannot be scraped/,
       forbidden: /inst_|1766210001000/,
     },
     {

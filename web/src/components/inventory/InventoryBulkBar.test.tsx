@@ -134,3 +134,97 @@ describe('InventoryBulkBar non-tradable guards', () => {
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 })
+
+
+describe('InventoryBulkBar platform lock matrix', () => {
+  const now = 1_766_210_000_000
+  const unlock = now + 60 * 60_000
+  const handlers = {
+    onSelectAllFiltered: vi.fn(),
+    onClear: vi.fn(),
+    onSellToMarket: vi.fn(),
+    onSellToVault: vi.fn(),
+    onList: vi.fn(),
+    onMove: vi.fn(),
+    onOpenContainers: vi.fn(),
+    onExchange: vi.fn(),
+    onUseInTradeUp: vi.fn(),
+    onCancelOrders: vi.fn(),
+    onAddToBasket: vi.fn(),
+  }
+  function renderBar(selectedEntries: InventoryItem[], worldTimeMs = now) {
+    return render(
+      <InventoryBulkBar
+        selectedEntries={selectedEntries}
+        worldTimeMs={worldTimeMs}
+        displayedCount={selectedEntries.length}
+        {...handlers}
+      />,
+    )
+  }
+
+  it('disables only Market actions for a Market-only lock and keeps Vault/Trade actions enabled', () => {
+    renderBar([
+      entry({
+        locked: true,
+        lock_scope: 'market',
+        locked_market: true,
+        locked_non_market: false,
+        unlock_at_ms: unlock,
+        status: 'locked',
+      }),
+    ])
+    expect(screen.getByRole('button', { name: 'Sell to Market' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'List on Market' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add to basket' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sell to VAULT730' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Exchange' })).toBeEnabled()
+  })
+
+  it('disables only Vault/Trade actions for a Vault/Trade-only lock', () => {
+    renderBar([
+      entry({
+        locked: true,
+        lock_scope: 'non_market',
+        locked_market: false,
+        locked_non_market: true,
+        unlock_at_ms: unlock,
+        status: 'locked',
+      }),
+    ])
+    expect(screen.getByRole('button', { name: 'Sell to VAULT730' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Exchange' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sell to Market' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'List on Market' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Add to basket' })).toBeEnabled()
+  })
+
+  it('blocks all venue actions for legacy Both locks but treats expired locks as inert', () => {
+    const legacy = entry({ locked: true, unlock_at_ms: unlock, status: 'locked' })
+    const { rerender } = renderBar([legacy])
+    expect(screen.getByRole('button', { name: 'Sell to Market' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sell to VAULT730' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Exchange' })).toBeDisabled()
+
+    rerender(
+      <InventoryBulkBar
+        selectedEntries={[
+          entry({
+            locked: true,
+            lock_scope: 'both',
+            locked_market: true,
+            locked_non_market: true,
+            unlock_at_ms: now - 1,
+            status: 'locked',
+          }),
+        ]}
+        worldTimeMs={now}
+        displayedCount={1}
+        {...handlers}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Sell to Market' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Sell to VAULT730' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Exchange' })).toBeEnabled()
+  })
+})

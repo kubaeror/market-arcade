@@ -1,16 +1,40 @@
 //! Active promo lookups, views and affected-SKU queries.
 
-use crate::vault::state::Promo;
+use domain::enums::TradePlatform;
+
+use crate::vault::state::{HOUSE_RETAIL_ACTOR, Promo};
 
 use super::types::PromoView;
 
 impl crate::world::World {
-    /// Effective purchasable retail stock for `sku`: stackable SKUs use the
-    /// tracked retail stock; unique SKUs count currently available offer
-    /// instances (unlocked, unescrowed concrete and unsold virtual offers),
-    /// never non-purchasable locked/escrowed slots.
+    /// Enforceable purchasable retail stack units for `sku` at `now_ms`:
+    /// unlocked, non-collateral concrete house stacks at `now_ms` plus virtual
+    /// baseline remaining stock when virtual supply is enabled, capped by the
+    /// tracked retail stock.
+    fn vault_purchasable_stack_units_at(&self, sku: &str, now_ms: i64) -> u64 {
+        let stock = self.vault_stock_units(sku);
+        let unlocked_concrete = self.available_units_for_at(
+            TradePlatform::NonMarket,
+            HOUSE_RETAIL_ACTOR,
+            sku,
+            true,
+            now_ms,
+        );
+        let virtual_remaining = if self.vault_virtual_stock_enabled() {
+            stock.saturating_sub(self.vault_concrete_house_qty(sku))
+        } else {
+            0
+        };
+        stock.min(unlocked_concrete.saturating_add(virtual_remaining))
+    }
+
+    /// Effective purchasable retail stock for `sku` at `now_ms`: stackable
+    /// SKUs use enforceable unlocked/non-collateral house stock (plus virtual
+    /// remaining when enabled); unique SKUs count currently available offer
+    /// instances at `now_ms` (unlocked, unescrowed concrete and unsold virtual
+    /// offers), never non-purchasable locked/escrowed slots.
     #[must_use]
-    pub fn vault_purchasable_stock_units(&self, sku: &str) -> u64 {
+    pub fn vault_purchasable_stock_units_at(&self, sku: &str, now_ms: i64) -> u64 {
         if !self.is_sku_retail_sellable(sku) {
             return 0;
         }
@@ -18,20 +42,27 @@ impl crate::world::World {
             return 0;
         };
         if meta.stackable {
-            return self.vault_stock_units(sku);
+            return self.vault_purchasable_stack_units_at(sku, now_ms);
         }
-        u64::try_from(self.vault_available_offer_instances(sku).len()).unwrap_or(u64::MAX)
+        u64::try_from(self.vault_available_offer_instances_at(sku, now_ms).len())
+            .unwrap_or(u64::MAX)
+    }
+
+    /// Effective purchasable retail stock for `sku` at the stored world time.
+    #[must_use]
+    pub fn vault_purchasable_stock_units(&self, sku: &str) -> u64 {
+        self.vault_purchasable_stock_units_at(sku, self.world_time_ms)
     }
 
     /// Effective units purchasable at the active promo price at `now_ms`:
-    /// `min(purchasable retail stock, promo.remaining)` for an active eligible
-    /// promo, `None` when no active eligible promo exists. `Some(0)` means
-    /// sold out at the promo price.
+    /// `min(purchasable retail stock at now_ms, promo.remaining)` for an active
+    /// eligible promo, `None` when no active eligible promo exists. `Some(0)`
+    /// means sold out at the promo price.
     #[must_use]
     pub fn vault_effective_promo_available_units_at(&self, sku: &str, now_ms: i64) -> Option<u64> {
         let promo = self.vault_active_promo_at(sku, now_ms)?;
         Some(
-            self.vault_purchasable_stock_units(sku)
+            self.vault_purchasable_stock_units_at(sku, now_ms)
                 .min(promo.remaining()),
         )
     }
@@ -102,7 +133,7 @@ impl crate::world::World {
                 PromoView::at(
                     promo,
                     now_ms,
-                    self.vault_purchasable_stock_units(&promo.sku),
+                    self.vault_purchasable_stock_units_at(&promo.sku, now_ms),
                 )
             })
             .collect()
@@ -133,7 +164,7 @@ impl crate::world::World {
             .iter()
             .map(|promo| {
                 let stock = if promo.is_active(now_ms) {
-                    self.vault_purchasable_stock_units(&promo.sku)
+                    self.vault_purchasable_stock_units_at(&promo.sku, now_ms)
                 } else {
                     0
                 };

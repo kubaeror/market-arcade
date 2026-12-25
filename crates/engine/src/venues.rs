@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use domain::enums::{ContactId, Wallet};
+use domain::enums::{ContactId, LockKind, LockScope, Wallet};
 
 use crate::error::WorldError;
 use crate::ledger::LedgerKind;
@@ -92,6 +92,16 @@ pub struct BasisStackLot {
     /// Promo-purchase marker preserved on quiet escrow returns.
     #[serde(default)]
     pub promo_purchase: bool,
+    /// Trade-lock expiry preserved on Quiet escrow returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlock_at_ms: Option<i64>,
+    /// Trade-lock kind preserved on Quiet escrow returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_kind: Option<LockKind>,
+    /// Trade-lock platform scope preserved on Quiet escrow returns (`Both`
+    /// legacy default omitted on serialize to preserve snapshot bytes).
+    #[serde(default, skip_serializing_if = "LockScope::is_both")]
+    pub lock_scope: LockScope,
 }
 
 pub use crate::venues_alloc::allocate_proportional;

@@ -39,8 +39,9 @@ export function IcebergTicket({
         unique,
         selectedIds,
         availableStack: owned.availableStack,
+        availableStackReason: owned.stackBlockedReason,
       }),
-    [sku, side, price, qty, tipQty, unique, selectedIds, owned.availableStack],
+    [sku, side, price, qty, tipQty, unique, selectedIds, owned.availableStack, owned.stackBlockedReason],
   )
   const request = validation.request
   const freshPreview = submission.freshPreview(request)
@@ -101,7 +102,14 @@ export function IcebergTicket({
             inputMode="numeric"
             error={validation.errors.qty}
           />
-          {isSellStack && <div className="mt-1"><SellAvailabilityHint available={owned.availableStack ?? 0} /></div>}
+          {isSellStack && (
+            <div className="mt-1">
+              <SellAvailabilityHint
+                available={owned.availableStack ?? 0}
+                reason={owned.stackBlockedReason}
+              />
+            </div>
+          )}
         </div>
       )}
 

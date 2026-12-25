@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react'
 import { RotateCcw, SlidersHorizontal } from 'lucide-react'
 
 import type { ShopFacets } from '../../api/types'
-import { useResetOnChange } from '../../hooks/useResetOnChange'
 import {
   activeShopFilterCount,
   DEFAULT_SHOP_FILTERS,
@@ -39,16 +38,28 @@ export function ShopFilterSidebar({
 }: ShopFilterSidebarProps) {
   const activeCount = activeShopFilterCount(filters)
   const [searchDraft, setSearchDraft] = useState(filters.search)
-
-  useResetOnChange(filters.search, () => {
-    setSearchDraft(filters.search)
+  const [searchSync, setSearchSync] = useState({
+    observed: filters.search,
+    committed: filters.search,
   })
+
+  if (searchSync.observed !== filters.search) {
+    const isOwnEcho = filters.search === searchSync.committed
+    setSearchSync({
+      observed: filters.search,
+      committed: isOwnEcho ? searchSync.committed : filters.search,
+    })
+    if (!isOwnEcho && searchDraft !== filters.search) {
+      setSearchDraft(filters.search)
+    }
+  }
 
   useEffect(() => {
     if (searchDraft === filters.search) {
       return
     }
     const timer = window.setTimeout(() => {
+      setSearchSync((current) => ({ ...current, committed: searchDraft }))
       onChange({ search: searchDraft, page: 1 })
     }, 250)
     return () => window.clearTimeout(timer)
@@ -87,7 +98,12 @@ export function ShopFilterSidebar({
           variant="ghost"
           size="xs"
           onClick={onReset}
-          disabled={activeCount === 0 && filters.sort === DEFAULT_SHOP_FILTERS.sort}
+          disabled={
+            activeCount === 0 &&
+            filters.sort === DEFAULT_SHOP_FILTERS.sort &&
+            filters.page === DEFAULT_SHOP_FILTERS.page &&
+            filters.perPage === DEFAULT_SHOP_FILTERS.perPage
+          }
           leftIcon={<RotateCcw className="size-3" aria-hidden />}
         >
           Reset

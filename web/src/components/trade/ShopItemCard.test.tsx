@@ -184,6 +184,49 @@ describe('ShopItemCard', () => {
     expect(onToggle).not.toHaveBeenCalled()
   })
 
+  it('lets a selected sold-out stack card be toggled off and a selected unique card reopen its picker', async () => {
+    const user = userEvent.setup()
+    const onToggle = vi.fn()
+    const soldOutStack = {
+      ...promoItem,
+      in_stock: false,
+      effective_available_units: 0,
+      stock_units: 0,
+      purchasable_stock_units: 0,
+    }
+    const { rerender } = render(
+      <ShopItemCard
+        item={soldOutStack}
+        selected
+        selectedQty={1}
+        worldTimeMs={1_000_000}
+        onToggle={onToggle}
+      />,
+    )
+    const stackToggle = screen
+      .getByTestId('shop-item-card')
+      .querySelector('button[aria-pressed]') as HTMLButtonElement
+    expect(stackToggle).toBeEnabled()
+    await user.click(stackToggle)
+    expect(onToggle).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <ShopItemCard
+        item={{ ...uniqueItem, in_stock: false, effective_available_units: 0, stock_units: 0 }}
+        selected
+        selectedInstance={selectedInstance}
+        worldTimeMs={1_000_000}
+        onToggle={onToggle}
+      />,
+    )
+    const change = screen.getByRole('button', {
+      name: /Change instance — AK-47 \| Redline/,
+    })
+    expect(change).toBeEnabled()
+    await user.click(change)
+    expect(onToggle).toHaveBeenCalledTimes(2)
+  })
+
   it('renders stack quantity stepper when selected and reports quantity changes', async () => {
     const user = userEvent.setup()
     const onQtyChange = vi.fn()

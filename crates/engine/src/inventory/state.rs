@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use domain::enums::LockKind;
+use domain::enums::{LockKind, LockScope, TradePlatform};
 use serde::{Deserialize, Serialize};
 
 use crate::items::provenance::InstanceProvenance;
@@ -54,6 +54,12 @@ pub struct ItemInstance {
     /// Kind of lock currently applied.
     #[serde(default)]
     pub lock_kind: Option<LockKind>,
+    /// Platform scope of the active lock. Legacy snapshots without this
+    /// field decode as `Both` (blocks every platform) for safe compatibility;
+    /// the default value is omitted on serialize so legacy/empty snapshot
+    /// bytes remain unchanged.
+    #[serde(default, skip_serializing_if = "LockScope::is_both")]
+    pub lock_scope: LockScope,
     /// Cost basis in integer USD cents.
     #[serde(default)]
     pub cost_basis_cents: i64,
@@ -111,10 +117,57 @@ impl ItemInstance {
         }
     }
 
-    /// Whether the instance is locked at game time `world_time_ms`.
+    /// Whether the instance is locked at game time `world_time_ms` for any
+    /// platform (legacy/generic compatibility check).
     #[must_use]
     pub fn is_locked(&self, world_time_ms: i64) -> bool {
         self.unlock_at_ms.is_some_and(|until| until > world_time_ms)
+    }
+
+    /// Whether the instance is locked at game time `world_time_ms` for
+    /// actions on `platform`.
+    #[must_use]
+    pub fn is_locked_for(&self, world_time_ms: i64, platform: TradePlatform) -> bool {
+        self.is_locked(world_time_ms) && self.lock_scope.blocks(platform)
+    }
+
+    /// Whether the instance is locked at game time `world_time_ms` for a
+    /// `Some(platform)` check, or for any platform on the legacy `None` path.
+    #[must_use]
+    pub fn is_locked_for_optional(
+        &self,
+        world_time_ms: i64,
+        platform: Option<TradePlatform>,
+    ) -> bool {
+        platform.map_or_else(
+            || self.is_locked(world_time_ms),
+            |platform| self.is_locked_for(world_time_ms, platform),
+        )
+    }
+
+    /// Assigns a trade lock with its platform scope. A lock without an expiry
+    /// or kind is normalized to the legacy `Both` scope.
+    pub fn apply_trade_lock(
+        &mut self,
+        unlock_at_ms: Option<i64>,
+        lock_kind: Option<LockKind>,
+        lock_scope: LockScope,
+    ) {
+        let concrete = unlock_at_ms.is_some() && lock_kind.is_some();
+        self.unlock_at_ms = unlock_at_ms;
+        self.lock_kind = lock_kind;
+        self.lock_scope = if concrete {
+            lock_scope
+        } else {
+            LockScope::Both
+        };
+    }
+
+    /// Clears the trade lock and restores the neutral legacy scope.
+    pub fn clear_trade_lock(&mut self) {
+        self.unlock_at_ms = None;
+        self.lock_kind = None;
+        self.lock_scope = LockScope::Both;
     }
 
     /// Whether the instance is currently escrowed by an order or pledged as
@@ -154,6 +207,10 @@ pub struct ItemStack {
     /// Kind of lock currently applied.
     #[serde(default)]
     pub lock_kind: Option<LockKind>,
+    /// Platform scope of the active lock (`Both` legacy default omitted on
+    /// serialize to preserve snapshot compatibility).
+    #[serde(default, skip_serializing_if = "LockScope::is_both")]
+    pub lock_scope: LockScope,
     /// Source label.
     #[serde(default)]
     pub source: String,
@@ -183,10 +240,57 @@ impl ItemStack {
         }
     }
 
-    /// Whether the stack is locked at game time `world_time_ms`.
+    /// Whether the stack is locked at game time `world_time_ms` for any
+    /// platform (legacy/generic compatibility check).
     #[must_use]
     pub fn is_locked(&self, world_time_ms: i64) -> bool {
         self.unlock_at_ms.is_some_and(|until| until > world_time_ms)
+    }
+
+    /// Whether the stack is locked at game time `world_time_ms` for actions
+    /// on `platform`.
+    #[must_use]
+    pub fn is_locked_for(&self, world_time_ms: i64, platform: TradePlatform) -> bool {
+        self.is_locked(world_time_ms) && self.lock_scope.blocks(platform)
+    }
+
+    /// Whether the stack is locked at game time `world_time_ms` for a
+    /// `Some(platform)` check, or for any platform on the legacy `None` path.
+    #[must_use]
+    pub fn is_locked_for_optional(
+        &self,
+        world_time_ms: i64,
+        platform: Option<TradePlatform>,
+    ) -> bool {
+        platform.map_or_else(
+            || self.is_locked(world_time_ms),
+            |platform| self.is_locked_for(world_time_ms, platform),
+        )
+    }
+
+    /// Assigns a trade lock with its platform scope. A lock without an expiry
+    /// or kind is normalized to the legacy `Both` scope.
+    pub fn apply_trade_lock(
+        &mut self,
+        unlock_at_ms: Option<i64>,
+        lock_kind: Option<LockKind>,
+        lock_scope: LockScope,
+    ) {
+        let concrete = unlock_at_ms.is_some() && lock_kind.is_some();
+        self.unlock_at_ms = unlock_at_ms;
+        self.lock_kind = lock_kind;
+        self.lock_scope = if concrete {
+            lock_scope
+        } else {
+            LockScope::Both
+        };
+    }
+
+    /// Clears the trade lock and restores the neutral legacy scope.
+    pub fn clear_trade_lock(&mut self) {
+        self.unlock_at_ms = None;
+        self.lock_kind = None;
+        self.lock_scope = LockScope::Both;
     }
 
     /// Whether the stack is pledged as credit collateral.
@@ -212,6 +316,16 @@ pub struct StackLot {
     /// Promo-purchase marker preserved across escrow and returns.
     #[serde(default)]
     pub promo_purchase: bool,
+    /// Lock expiry preserved across escrow detach/return.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlock_at_ms: Option<i64>,
+    /// Lock kind preserved across escrow detach/return.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_kind: Option<LockKind>,
+    /// Lock platform scope preserved across escrow detach/return (`Both`
+    /// legacy default is omitted on serialize to preserve snapshot bytes).
+    #[serde(default, skip_serializing_if = "LockScope::is_both")]
+    pub lock_scope: LockScope,
 }
 
 /// All inventory primitives stored in the world snapshot.
@@ -301,6 +415,7 @@ mod tests {
             acquired_at_ms: 1_000,
             unlock_at_ms: Some(2_000),
             lock_kind: Some(LockKind::Purchase),
+            lock_scope: LockScope::NonMarket,
             cost_basis_cents: 500,
             source: "test".to_string(),
             origin_source: "test".to_string(),
@@ -330,6 +445,7 @@ mod tests {
             acquired_at_ms: 1_000,
             unlock_at_ms: None,
             lock_kind: None,
+            lock_scope: LockScope::Both,
             source: "test".to_string(),
             origin_source: "test".to_string(),
             locker_id: None,
@@ -360,6 +476,11 @@ mod tests {
             0
         );
         assert_eq!(value["stacks"]["stk_00000001"]["qty"], 3);
+        assert_eq!(
+            value["instances"]["inst_00000001"]["lock_scope"],
+            "non_market"
+        );
+        assert!(value["stacks"]["stk_00000001"].get("lock_scope").is_none());
         assert!(value.get("owner_index").is_none());
 
         let decoded: InventoryState = serde_json::from_value(value).expect("deserialize inventory");

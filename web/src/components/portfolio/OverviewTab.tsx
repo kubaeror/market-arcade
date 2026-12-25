@@ -8,7 +8,6 @@ import { useInventory, useMarketTape, useMe } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { cn } from '../../lib/cn'
 import {
-  humanizeKey,
   formatQty,
   formatSignedUsd,
   formatUsd,
@@ -30,6 +29,7 @@ import { OverviewSidePanels } from './overview/OverviewSidePanels'
 import { BalanceRow } from './overview/overviewParts'
 import { derivedRoiBps } from './overview/derivedRoi'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { isListedOrEscrowed, lockShortLabel } from '../../lib/locks'
 
 const ALLOCATION_COLORS = [
   '#ccd2ff',
@@ -42,7 +42,7 @@ const ALLOCATION_COLORS = [
   '#f472b6',
 ]
 
-export function OverviewTab() {
+export function OverviewTab({ worldTimeMs }: { worldTimeMs: number }) {
   const meQuery = useMe(true)
   const inventoryQuery = useInventory(true)
   const positionsQuery = usePredictionPositions(true)
@@ -88,7 +88,7 @@ export function OverviewTab() {
   if (meQuery.isLoading && !me) {
     return (
       <div className="panel-surface p-4">
-        <SkeletonRows rows={8} label="Loading…" />
+        <SkeletonRows rows={8} label="Loading portfolio…" />
       </div>
     )
   }
@@ -128,7 +128,7 @@ export function OverviewTab() {
             tone="lavender-dim"
           >
             {inventoryQuery.isLoading && !inventory ? (
-              <SkeletonRows rows={4} label="Loading…" />
+              <SkeletonRows rows={4} label="Loading allocation…" />
             ) : allocation.length === 0 ? (
               <EmptyState
                 title="No inventory to allocate yet"
@@ -224,17 +224,20 @@ export function OverviewTab() {
                         {formatSignedUsd(item.pnl_cents)}
                       </TD>
                       <TD>
-                        <Badge
-                          tone={
-                            item.status === 'available'
-                              ? 'profit'
-                              : item.status === 'listed'
-                                ? 'warn'
-                                : 'neutral'
-                          }
-                        >
-                          {humanizeKey(item.status)}
-                        </Badge>
+                        {(() => {
+                          const listed = isListedOrEscrowed(item)
+                          const lock = lockShortLabel(item, worldTimeMs)
+                          const label = listed ? 'Listed' : lock ?? 'Available'
+                          return (
+                            <Badge
+                              tone={
+                                listed ? 'warn' : lock ? 'neutral' : 'profit'
+                              }
+                            >
+                              {label}
+                            </Badge>
+                          )
+                        })()}
                       </TD>
                     </TR>
                     )
@@ -255,7 +258,7 @@ export function OverviewTab() {
             }
           >
             {tapeQuery.isLoading && !tapeQuery.data ? (
-              <SkeletonRows rows={4} label="Loading…" />
+              <SkeletonRows rows={4} label="Loading transactions…" />
             ) : tapeItems.length === 0 ? (
               <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
                 No public fills involving your profile yet. Market, VAULT730, Exchange and Lot House
@@ -307,7 +310,7 @@ export function OverviewTab() {
           </Panel>
         </div>
 
-        <OverviewSidePanels items={items} />
+        <OverviewSidePanels items={items} worldTimeMs={worldTimeMs} />
       </div>
     </div>
   )

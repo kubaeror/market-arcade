@@ -1,5 +1,6 @@
 //! Market buy/sell action helpers.
 
+use domain::enums::TradePlatform;
 use engine::market::requests::OrderRequest;
 use engine::world::World;
 
@@ -56,7 +57,7 @@ pub(in crate::harness::agent) fn market_sell_if_unlocked(
     candidates.extend(world.catalog.skus.keys().cloned());
     for sku in candidates {
         let stackable = world.catalog.sku(&sku).is_some_and(|meta| meta.stackable);
-        if world.available_units(profile, &sku, stackable) == 0 {
+        if world.available_units_for(TradePlatform::Market, profile, &sku, stackable) == 0 {
             continue;
         }
         let preview_request = OrderRequest {

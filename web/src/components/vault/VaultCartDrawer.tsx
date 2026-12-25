@@ -210,8 +210,8 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
                 <p className="text-[10px] tracking-wide text-text3 uppercase">Purchase lock</p>
                 <p className="num mt-0.5 text-text2">
                   {success.lock_until_ms > success.world_time_ms
-                    ? `Until ${formatWorldTime(success.lock_until_ms)}`
-                    : 'Applied'}
+                    ? `Locked on Market until ${formatWorldTime(success.lock_until_ms)}`
+                    : 'Locked on Market'}
                 </p>
               </div>
             </div>

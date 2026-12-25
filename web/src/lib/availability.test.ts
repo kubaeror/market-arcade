@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { CampaignItemView, PromoView, VaultItemSummary } from '../api/types'
 import {
+  campaignFallbackAvailableUnits,
   campaignPromoAvailableUnits,
   effectivePromoAvailableUnits,
   marketBestAskQty,
@@ -93,11 +94,38 @@ describe('availability helpers', () => {
     expect(campaignPromoAvailableUnits(base)).toBe(2)
     expect(campaignPromoAvailableUnits({ ...base, promo_available_units: 0 })).toBe(0)
     expect(campaignPromoAvailableUnits({ ...base, promo_id: null })).toBeNull()
+    expect(campaignPromoAvailableUnits({ ...base, tradable: false })).toBeNull()
     expect(
       campaignPromoAvailableUnits({
         ...base,
         promo_available_units: undefined,
       }),
     ).toBe(9)
+  })
+
+  it('uses stock-capped campaign fallback and formats large Vault promo quantities', () => {
+    const legacyItems = [
+      {
+        promo_id: 'promo_1',
+        stock_units: 12,
+        promo_remaining: 30,
+      },
+      {
+        promo_id: 'promo_2',
+        stock_units: 5,
+        promo_remaining: 4,
+      },
+      {
+        promo_id: 'promo_key',
+        stock_units: 99,
+        promo_remaining: 99,
+        tradable: false,
+      },
+    ] as CampaignItemView[]
+    expect(campaignFallbackAvailableUnits(legacyItems)).toBe(16)
+    expect(campaignFallbackAvailableUnits([{ ...legacyItems[0], promo_id: null }])).toBeNull()
+    expect(promoAvailabilityText(12_500, 20_000)).toBe(
+      '12,500 of 20,000 left at promo price',
+    )
   })
 })

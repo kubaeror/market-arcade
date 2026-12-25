@@ -31,5 +31,7 @@ describe('MobileNavDrawer', () => {
     expect(within(balances).getByText('$123.45')).toBeInTheDocument()
     expect(within(balances).getByText('Vault Balance')).toBeInTheDocument()
     expect(within(balances).getByText('$678.90')).toBeInTheDocument()
+    // Generic-role wrappers must not carry redundant aria-labels.
+    expect(balances.querySelector('div[aria-label]')).toBeNull()
   })
 })

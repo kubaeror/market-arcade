@@ -77,7 +77,7 @@ export function InventorySummaryCards({ summary }: { summary: InventorySummaryDa
             <span className="text-xs font-medium text-text3">locked</span> · {summary.listedCount}{' '}
             <span className="text-xs font-medium text-text3">listed</span>
           </p>
-          <p className="text-micro text-text3">Locked rows are blocked; listed rows sit in orders</p>
+          <p className="text-micro text-text3">Locked on either platform; listed rows sit in orders</p>
         </div>
       </Card>
       <Card className="flex items-center gap-3 p-3">

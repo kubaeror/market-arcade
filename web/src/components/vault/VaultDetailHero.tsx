@@ -101,7 +101,7 @@ export function VaultDetailHero({
   const promoText = promoAvailabilityText(effectivePromoUnits, activePromo?.qty_limit)
   const promoLabel = promoAvailabilityLabel(promoText, detail.sale_cents)
   const promoHasUnits = effectivePromoUnits != null && effectivePromoUnits > 0
-  const limited = !blocked && (detail.intake_state !== 'open' || detail.category_state !== 'open')
+  const limited = tradable && !blocked && (detail.intake_state !== 'open' || detail.category_state !== 'open')
   return (
     <section
       className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card"
@@ -123,7 +123,7 @@ export function VaultDetailHero({
             glowColor={detail.rarity_color}
             eager
           />
-          {activePromo && (
+          {activePromo && promoHasUnits && (
             <span className="num absolute top-3 left-3 inline-flex items-center gap-1 rounded-md bg-lavender px-2 py-1 text-xs font-extrabold text-on-accent shadow-sm">
               PROMO {formatDiscountBps(activePromo.discount_bps)}
             </span>
@@ -149,8 +149,12 @@ export function VaultDetailHero({
             <RarityPill label={detail.rarity_name} color={detail.rarity_color} />
             <Badge tone="neutral">{detail.category_name}</Badge>
             {detail.collection_name && <Badge tone="outline">{detail.collection_name}</Badge>}
-            <IntakeStateBadge state={detail.intake_state} scope="SKU" />
-            <IntakeStateBadge state={detail.category_state} scope="Category" />
+            {tradable && (
+              <>
+                <IntakeStateBadge state={detail.intake_state} scope="SKU" />
+                <IntakeStateBadge state={detail.category_state} scope="Category" />
+              </>
+            )}
             {!tradable && (
               <Badge tone="neutral" title={NON_TRADABLE_REASON}>
                 {NOT_TRADABLE_LABEL}
@@ -167,7 +171,7 @@ export function VaultDetailHero({
             >
               Demand {humanizeKey(detail.demand_label)}
             </Badge>
-            {detail.quote.buyback_suspended && <Badge tone="loss">Buyback suspended</Badge>}
+            {tradable && detail.quote.buyback_suspended && <Badge tone="loss">Buyback suspended</Badge>}
           </div>
 
           <div className="mt-2 flex items-start justify-between gap-3">
@@ -302,7 +306,7 @@ export function VaultDetailHero({
             <div className="mt-3 max-w-xl rounded-card border border-purple/35 bg-purple/10 px-3 py-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-micro">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-lavender">
-                  <Timer className="size-3.5" aria-hidden /> Flash deal · limit{' '}
+                  <Timer className="size-3.5" aria-hidden /> Flash deal · allocation{' '}
                   {formatQty(activePromo.qty_sold)} / {formatQty(activePromo.qty_limit)} sold
                 </span>
                 <Countdown
@@ -312,7 +316,17 @@ export function VaultDetailHero({
                   className="text-lavender-dim"
                 />
               </div>
-              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+              <div
+                className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10"
+                role="progressbar"
+                aria-label="Promo allocation progress (raw counters)"
+                aria-valuemin={0}
+                aria-valuemax={Math.max(0, activePromo.qty_limit)}
+                aria-valuenow={Math.max(0, Math.min(activePromo.qty_limit, activePromo.qty_sold))}
+                title={`Promo allocation progress: ${formatQty(activePromo.qty_sold)} of ${formatQty(activePromo.qty_limit)} sold (${
+                  effectivePromoUnits != null ? `${formatQty(effectivePromoUnits)} currently purchasable` : 'no effective units'
+                })`}
+              >
                 <div
                   className="h-full rounded-full bg-gradient-to-r from-purple to-lavender"
                   style={{ width: `${Math.max(0, promoProgress)}%` }}
@@ -357,7 +371,8 @@ export function VaultDetailHero({
                   <span className="mb-1 block text-micro font-medium text-text2">
                     Quantity{' '}
                     <span className="font-normal text-text3">
-                      (max {formatQty(orderable)} — bounded by stock / promo cap)
+                      (max {formatQty(orderable)} —{' '}
+                      {tradable ? 'bounded by stock / promo cap' : 'bounded by stock'})
                     </span>
                   </span>
                   <QuantityStepper

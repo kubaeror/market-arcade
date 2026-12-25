@@ -28,7 +28,7 @@ export function ReplayPrintsPanel({
                       icon={<Radio className="size-4" aria-hidden />}
                     >
                       {printsLoading ? (
-                        <SkeletonRows rows={5} label="Loading…" />
+                        <SkeletonRows rows={5} label="Loading replay prints…" />
                       ) : snapshotPrints.length === 0 ? (
                         <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
                           {activeSku

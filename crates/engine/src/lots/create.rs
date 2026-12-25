@@ -1,6 +1,7 @@
 //! Lot House creation: bundle lots, consignment auctions, liquidation hook,
 //! listing fees, item escrow, cancellation and helper calculations.
 
+use domain::enums::TradePlatform;
 use std::collections::BTreeSet;
 
 use domain::enums::ContactId;
@@ -185,10 +186,11 @@ impl crate::world::World {
                 });
             }
             self.ensure_sku_tradable(&instance.sku)?;
-            if instance.is_locked(now) {
+            if instance.is_locked_for(now, TradePlatform::NonMarket) {
                 return Err(WorldError::ItemLocked {
                     item_id: id.clone(),
                     unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
+                    lock_scope: instance.lock_scope,
                 });
             }
         }
@@ -212,7 +214,8 @@ impl crate::world::World {
             *stack_totals.entry(line.sku.clone()).or_insert(0) += line.qty;
         }
         for (sku, qty) in stack_totals {
-            let plan = self.plan_sell(owner_id, &sku, true, qty, None)?;
+            let plan =
+                self.plan_sell_for(TradePlatform::NonMarket, owner_id, &sku, true, qty, None)?;
             if plan.qty() != qty {
                 return Err(WorldError::InsufficientItems {
                     sku,
@@ -285,7 +288,15 @@ impl crate::world::World {
         let marker = format!("lot:{lot_id}");
         let mut items = Vec::new();
         for id in instances {
-            let (sku, origin_source, cost_basis_cents, promo_purchase) = {
+            let (
+                sku,
+                origin_source,
+                cost_basis_cents,
+                promo_purchase,
+                unlock_at_ms,
+                lock_kind,
+                lock_scope,
+            ) = {
                 let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                     WorldError::InstanceNotFound {
                         instance_id: id.clone(),
@@ -297,6 +308,9 @@ impl crate::world::World {
                     instance.effective_origin_source().to_string(),
                     instance.cost_basis_cents,
                     instance.promo_purchase,
+                    instance.unlock_at_ms,
+                    instance.lock_kind,
+                    instance.lock_scope,
                 )
             };
             items.push(LotItem {
@@ -307,44 +321,44 @@ impl crate::world::World {
                 cost_basis_cents,
                 origin_source,
                 promo_purchase,
+                unlock_at_ms,
+                lock_kind,
+                lock_scope,
             });
         }
         for line in stacks {
-            let plan = self.plan_sell(owner_id, &line.sku, true, line.qty, None)?;
+            let plan = self.plan_sell_for(
+                TradePlatform::NonMarket,
+                owner_id,
+                &line.sku,
+                true,
+                line.qty,
+                None,
+            )?;
             let takes = match plan {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
-            let basis: i64 = takes.iter().map(|take| take.cost_basis_cents).sum();
-            let (origin_source, promo_purchase) = takes
-                .first()
-                .and_then(|take| self.inventory.stacks.get(&take.stack_id))
-                .map_or_else(
-                    || (String::new(), false),
-                    |stack| {
-                        (
-                            stack.effective_origin_source().to_string(),
-                            stack.promo_purchase,
-                        )
-                    },
-                );
-            let promo_purchase = promo_purchase
-                || takes.iter().any(|take| {
-                    self.inventory
-                        .stacks
-                        .get(&take.stack_id)
-                        .is_some_and(|stack| stack.promo_purchase)
+            let lots = self.apply_stack_plan(owner_id, &line.sku, &takes)?;
+            // Persist one lot position per detached source stack so exact
+            // per-stack lock metadata is restored on cancel/expiry/unsold.
+            for lot in lots {
+                if lot.qty == 0 {
+                    continue;
+                }
+                items.push(LotItem {
+                    kind: "stack".to_string(),
+                    instance_id: None,
+                    sku: lot.sku.clone(),
+                    qty: lot.qty,
+                    cost_basis_cents: lot.cost_basis_cents,
+                    origin_source: lot.origin_source,
+                    promo_purchase: lot.promo_purchase,
+                    unlock_at_ms: lot.unlock_at_ms,
+                    lock_kind: lot.lock_kind,
+                    lock_scope: lot.lock_scope,
                 });
-            self.apply_stack_plan(owner_id, &line.sku, &takes)?;
-            items.push(LotItem {
-                kind: "stack".to_string(),
-                instance_id: None,
-                sku: line.sku.clone(),
-                qty: line.qty,
-                cost_basis_cents: basis,
-                origin_source,
-                promo_purchase,
-            });
+            }
         }
         Ok(items)
     }
@@ -372,6 +386,9 @@ impl crate::world::World {
                     cost_basis_cents: item.cost_basis_cents,
                     origin_source: item.origin_source.clone(),
                     promo_purchase: item.promo_purchase,
+                    unlock_at_ms: item.unlock_at_ms,
+                    lock_kind: item.lock_kind,
+                    lock_scope: item.lock_scope,
                 });
             }
         }

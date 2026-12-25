@@ -4,14 +4,22 @@ import { Check, Lock, Maximize2, Star } from 'lucide-react'
 
 import type { StickerPreview } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { formatUsd, formatWorldTime } from '../../lib/format'
+import { formatUsd } from '../../lib/format'
 import type { SkinCardData } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
-import { formatTradeLockRemaining, tradeVariantLine } from '../../lib/trade'
+import { tradeVariantLine } from '../../lib/trade'
 import { FloatBadges } from '../ui/FloatBadges'
 import { IconButton } from '../ui/IconButton'
 import { ItemImage } from '../ui/ItemImage'
 import { patternTierLabel } from '../../lib/enumLabels'
+import {
+  isListedOrEscrowed,
+  isLockedForMarket,
+  isLockedForNonMarket,
+  isLockedOnAnyPlatform,
+  lockAriaLabel as lockAriaFor,
+  lockShortLabel,
+} from '../../lib/locks'
 import { PriceBlock } from './CardParts'
 
 export type SkinCardMode = 'trade' | 'market' | 'vault' | 'inventory'
@@ -145,24 +153,15 @@ export function SkinCard({
   tabIndex,
   children,
 }: SkinCardProps) {
-  const remainingLock =
-    item.unlock_at_ms != null && worldTimeMs > 0
-      ? formatTradeLockRemaining(item.unlock_at_ms, worldTimeMs)
-      : ''
   const autoLockLabel =
-    remainingLock ||
-    (item.locked ? 'Locked' : item.status === 'listed' ? 'Listed' : '')
+    lockShortLabel(item, worldTimeMs) ?? (isListedOrEscrowed(item) ? 'Listed' : '')
   const lockLabel = lockLabelOverride !== undefined ? lockLabelOverride : autoLockLabel
   const listedStatus =
-    item.status === 'listed' || Boolean(lockLabel?.toLowerCase().includes('listed'))
+    isListedOrEscrowed(item) || Boolean(lockLabel?.toLowerCase().includes('listed'))
   const lockAriaLabel = lockLabel
     ? listedStatus
       ? 'Listed in open order'
-      : mode === 'trade' && item.locked
-        ? item.unlock_at_ms != null && item.unlock_at_ms > worldTimeMs
-          ? `Trade locked until ${formatWorldTime(item.unlock_at_ms)}`
-          : 'Trade locked'
-        : `Status: ${lockLabel}`
+      : lockAriaFor(item, worldTimeMs) ?? `Status: ${lockLabel}`
     : undefined
   const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
   const variant =
@@ -186,7 +185,16 @@ export function SkinCard({
     referenceDiffers && !below && (item.reference_price_cents ?? 0) < item.price_cents
   const price = priceText ?? formatUsd(item.price_cents)
   const accessibleAction = selected ? 'Remove' : 'Add'
-  const isDisabled = disabled || Boolean(item.locked) || item.status === 'listed'
+  const isDisabled =
+    disabled ||
+    isListedOrEscrowed(item) ||
+    (mode === 'trade'
+      ? isLockedForNonMarket(item, worldTimeMs)
+      : mode === 'market'
+        ? isLockedForMarket(item, worldTimeMs)
+        : mode === 'inventory'
+          ? false
+          : isLockedOnAnyPlatform(item, worldTimeMs))
 
   const topRow = (
     <div className="flex min-h-[22px] items-center justify-between gap-1">

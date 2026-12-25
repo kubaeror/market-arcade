@@ -23,6 +23,7 @@ export function OrderTicket({
   lastCents,
   initialMode,
   initialSide,
+  worldTimeMs = 0,
 }: {
   item: MarketItemSummary
   bestBidCents: number | null
@@ -30,11 +31,12 @@ export function OrderTicket({
   lastCents: number | null
   initialMode?: TicketMode
   initialSide?: OrderSide
+  worldTimeMs?: number
 }) {
   const [mode, setMode] = useState<TicketMode>(initialMode ?? 'limit')
   const [side, setSide] = useState<OrderSide>(initialSide ?? 'buy')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const owned = useOwnedInventory(item.sku, side === 'sell')
+  const owned = useOwnedInventory(item.sku, side === 'sell', worldTimeMs)
 
   useResetOnChange(`${item.sku}:${side}`, () => {
     setSelectedIds([])

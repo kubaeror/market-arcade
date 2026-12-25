@@ -137,7 +137,7 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
     await page.keyboard.press('Home')
     await expect(overview).toBeFocused()
 
-    // Mobile filter bottom sheets trap focus, close on Escape and restore focus.
+    // Mobile filter bottom sheets trap Tab focus, close on Escape and restore focus.
     await page.setViewportSize({ width: 390, height: 844 })
     for (const route of ['/market', '/vault', '/trade']) {
       await gotoShell(page, route)
@@ -147,6 +147,12 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
       await trigger.click()
       const drawer = page.getByRole('dialog', { name: /filters/i })
       await expect(drawer).toBeVisible()
+      for (const key of ['Tab', 'Tab', 'Tab', 'Shift+Tab']) {
+        await page.keyboard.press(key)
+        expect(
+          await drawer.evaluate((node) => node.contains(document.activeElement)),
+        ).toBe(true)
+      }
       await page.keyboard.press('Escape')
       await expect(drawer).toBeHidden()
       await expect(trigger).toBeFocused()
@@ -194,16 +200,30 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
     await page.keyboard.press('Escape')
     await expect(mobileNav).toBeHidden()
 
-    // Trade's mobile offer bar stays compact and results remain visible below it.
+    // Trade's mobile offer bar stays compact with status and collapsible terms,
+    // and results remain fully visible below it while sticky.
     await gotoShell(page, '/trade')
     await waitForRouteReady(page)
     const offerBar = page.getByTestId('trade-offer-bar')
     await expect(offerBar).toBeVisible()
     const viewport = page.viewportSize()
     expect(viewport).not.toBeNull()
+    const statusStrip = page.getByTestId('trade-offer-status')
+    await expect(statusStrip).toBeVisible()
+    await expect(statusStrip).toContainText('Add items or a Vault top-up to start an offer.')
     const barBox = await offerBar.boundingBox()
     expect(barBox).not.toBeNull()
     expect(barBox!.height).toBeLessThanOrEqual(viewport!.height * 0.35)
+    // Expanding the optional mobile terms remains bounded and readable.
+    const termsToggle = offerBar.getByRole('button', { name: 'Terms' })
+    await termsToggle.click()
+    await expect(termsToggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(page.locator('#trade-offer-terms')).toBeVisible()
+    const expandedBox = await offerBar.boundingBox()
+    expect(expandedBox).not.toBeNull()
+    expect(expandedBox!.height).toBeLessThanOrEqual(viewport!.height * 0.6)
+    await offerBar.getByRole('button', { name: 'Hide terms' }).click()
+    await expect(termsToggle).toHaveAttribute('aria-expanded', 'false')
     const grid = page.getByTestId('trade-grid')
     await expect(grid.getByTestId('trade-item-card').first()).toBeVisible()
     await page.evaluate(() => window.scrollTo(0, 500))
@@ -216,6 +236,7 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
     const barAfter = await offerBar.boundingBox()
     expect(barAfter).not.toBeNull()
     expect(barAfter!.height).toBeLessThanOrEqual(viewport!.height * 0.35)
+    await expect(statusStrip).toBeVisible()
     const visibleCards = await grid.getByTestId('trade-item-card').evaluateAll((nodes) =>
       nodes.slice(0, 24).map((node) => {
         const rect = node.getBoundingClientRect()
@@ -224,7 +245,8 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
     )
     expect(
       visibleCards.some(
-        (card) => card.bottom > barAfter!.y + barAfter!.height && card.top < viewport!.height,
+        (card) =>
+          card.top >= barAfter!.y + barAfter!.height - 1 && card.bottom <= viewport!.height + 1,
       ),
     ).toBe(true)
 

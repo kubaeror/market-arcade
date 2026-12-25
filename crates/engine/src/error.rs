@@ -1,6 +1,7 @@
 //! Structured engine errors mapped to API error codes by the server.
 
 use domain::DomainError;
+use domain::enums::LockScope;
 use serde::{Deserialize, Serialize};
 
 /// Machine-readable error payload embedded in basket leg results.
@@ -218,6 +219,8 @@ pub enum WorldError {
         item_id: String,
         /// Game-time unlock timestamp in milliseconds.
         unlock_at_ms: i64,
+        /// Lock platform scope (`market`, `non_market`, `both`).
+        lock_scope: LockScope,
     },
     /// The incoming order would only match the same profile's resting orders.
     #[error("self-match is forbidden; the crossed orders belong to the same owner")]

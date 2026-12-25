@@ -1,6 +1,7 @@
 //! Quiet Desk access gating, deterministic counterparty books and private
 //! indications.
 
+use domain::enums::TradePlatform;
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::enums::ContactId;
@@ -274,7 +275,7 @@ impl crate::world::World {
                 if stack.owner_id == counterparty.actor_id
                     && stack.qty > 0
                     && self.is_sku_tradable(&stack.sku)
-                    && !stack.is_locked(now_ms)
+                    && !stack.is_locked_for(now_ms, TradePlatform::NonMarket)
                     && !stack.is_collateral()
                 {
                     *held_stackables.entry(stack.sku.clone()).or_insert(0) += stack.qty;
@@ -284,7 +285,7 @@ impl crate::world::World {
                 if instance.owner_id == counterparty.actor_id
                     && self.is_sku_tradable(&instance.sku)
                     && !instance.is_escrowed()
-                    && !instance.is_locked(now_ms)
+                    && !instance.is_locked_for(now_ms, TradePlatform::NonMarket)
                 {
                     *held_uniques.entry(instance.sku.clone()).or_insert(0) += 1;
                 }
@@ -411,7 +412,7 @@ impl crate::world::World {
             for instance in self.inventory.instances.values() {
                 if instance.owner_id != counterparty.actor_id
                     || instance.is_escrowed()
-                    || instance.is_locked(now)
+                    || instance.is_locked_for(now, TradePlatform::NonMarket)
                     || instance.is_collateral()
                     || !self.is_sku_tradable(&instance.sku)
                 {
@@ -436,7 +437,7 @@ impl crate::world::World {
                 if stack.owner_id == counterparty.actor_id
                     && stack.qty > 0
                     && self.is_sku_tradable(&stack.sku)
-                    && !stack.is_locked(now)
+                    && !stack.is_locked_for(now, TradePlatform::NonMarket)
                     && !stack.is_collateral()
                 {
                     *stacks.entry(stack.sku.clone()).or_insert(0) += stack.qty;

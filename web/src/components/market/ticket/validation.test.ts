@@ -70,7 +70,7 @@ describe('validateLimitTicket', () => {
     expect(selected.request?.instance_ids).toEqual(['inst_1', 'inst_2'])
   })
 
-  it('caps stack sells at available quantity', () => {
+  it('caps stack sells at available quantity and includes the platform-lock reason', () => {
     const result = validateLimitTicket({
       ...base,
       side: 'sell',
@@ -79,6 +79,34 @@ describe('validateLimitTicket', () => {
     })
     expect(result.valid).toBe(false)
     expect(result.errors.qty).toContain('3')
+
+    const locked = validateLimitTicket({
+      ...base,
+      side: 'sell',
+      qty: '1',
+      availableStack: 0,
+      availableStackReason: 'Locked on Market until Sat, 20 Dec · 06:35 (42 min)',
+    })
+    expect(locked.valid).toBe(false)
+    expect(locked.errors.qty).toBe(
+      'You only have 0 available to sell — Locked on Market until Sat, 20 Dec · 06:35 (42 min).',
+    )
+
+    const ladderLocked = validateLadderTicket({
+      sku: 'sku_1',
+      side: 'sell',
+      totalQty: '2',
+      startPrice: '10.00',
+      endPrice: '12.00',
+      steps: '2',
+      distribution: 'equal',
+      manualQuantities: '',
+      unique: false,
+      selectedIds: [],
+      availableStack: 0,
+      availableStackReason: 'Locked on Market until Sat, 20 Dec · 06:35 (42 min)',
+    })
+    expect(ladderLocked.errors.totalQty).toContain('Locked on Market until')
   })
 })
 

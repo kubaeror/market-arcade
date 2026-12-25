@@ -82,6 +82,7 @@ function renderActions(
     thresholdDefault?: number | null
     fetchImpl: (url: URL, init?: RequestInit) => Promise<Response> | Response
     onDone?: () => void
+    worldTimeMs?: number
   },
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -105,6 +106,7 @@ function renderActions(
                   <GameResultActions
                     outcomes={outcomes}
                     thresholdDefault={options.thresholdDefault}
+                    worldTimeMs={options.worldTimeMs}
                     onDone={options.onDone}
                   />
                   <Probe />
@@ -358,7 +360,77 @@ describe('GameResultActions', () => {
     expect(screen.getByRole('button', { name: 'Sell to VAULT' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Sell all below $X' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'List on Market' })).toBeDisabled()
-    expect(screen.getByText(/Locked result item/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /Promo purchase cannot be sold through game result actions; Locked/,
+      ),
+    ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Keep' })).toBeEnabled()
+  })
+})
+
+
+describe('GameResultActions platform lock matrix', () => {
+  it('blocks only Market listing for a Market-only lock', () => {
+    renderActions(
+      [
+        {
+          ...single[0],
+          locked: true,
+          lock_scope: 'market',
+          locked_market: true,
+          locked_non_market: false,
+          unlock_at_ms: 1_766_210_060_000,
+        },
+      ],
+      { fetchImpl: () => errorResponse('not_found', 'no api', 404) },
+    )
+    expect(screen.getByRole('button', { name: 'Sell to VAULT' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Sell all below $X' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'List on Market' })).toBeDisabled()
+    expect(screen.getAllByText(/Locked on Market/).length).toBeGreaterThan(0)
+  })
+
+  it('blocks only Vault sell actions for a Vault/Trade-only lock', () => {
+    renderActions(
+      [
+        {
+          ...single[0],
+          locked: true,
+          lock_scope: 'non_market',
+          locked_market: false,
+          locked_non_market: true,
+          unlock_at_ms: 1_766_210_060_000,
+        },
+      ],
+      { fetchImpl: () => errorResponse('not_found', 'no api', 404) },
+    )
+    expect(screen.getByRole('button', { name: 'Sell to VAULT' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sell all below $X' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'List on Market' })).toBeEnabled()
+    expect(screen.getAllByText(/Locked on Vault\/Trade/).length).toBeGreaterThan(0)
+  })
+
+  it('treats expired cached locks as inert when world time is supplied', () => {
+    renderActions(
+      [
+        {
+          ...single[0],
+          locked: true,
+          lock_scope: 'non_market',
+          locked_market: false,
+          locked_non_market: true,
+          unlock_at_ms: 1_000,
+        },
+      ],
+      {
+        worldTimeMs: 2_000,
+        fetchImpl: () => errorResponse('not_found', 'no api', 404),
+      },
+    )
+    expect(screen.getByRole('button', { name: 'Sell to VAULT' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Sell all below $X' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'List on Market' })).toBeEnabled()
+    expect(screen.queryByText(/Locked/)).not.toBeInTheDocument()
   })
 })

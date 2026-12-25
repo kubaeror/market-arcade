@@ -5,9 +5,13 @@ import type { CampaignItemView, PromoCampaignView } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatDiscountBps } from '../../lib/format'
-import { promoAvailabilityText } from '../../lib/availability'
+import {
+  campaignFallbackAvailableUnits,
+  promoAvailabilityText,
+} from '../../lib/availability'
 import { rarityColor } from '../../lib/catalogFacets'
 import { PURPLE_HERO_GRADIENT, heroAccentOverlay } from '../../lib/heroTheme'
+import { isItemTradable } from '../../lib/tradability'
 import { Countdown } from '../ui/Countdown'
 import { IconButton } from '../ui/IconButton'
 import { ItemImage } from '../ui/ItemImage'
@@ -42,7 +46,9 @@ interface HeroSlide {
 }
 
 function campaignItems(campaign: PromoCampaignView): CampaignItemView[] {
-  const bySku = new Map(campaign.items.map((item) => [item.sku, item]))
+  const bySku = new Map(
+    campaign.items.filter(isItemTradable).map((item) => [item.sku, item]),
+  )
   const ordered: CampaignItemView[] = []
   for (const sku of campaign.featured_skus) {
     const found = bySku.get(sku)
@@ -55,6 +61,13 @@ function campaignItems(campaign: PromoCampaignView): CampaignItemView[] {
 }
 
 function fromCampaign(campaign: PromoCampaignView): HeroSlide {
+  const items = campaignItems(campaign)
+  const explicitEffective =
+    campaign.promo_available_units != null && Number.isFinite(campaign.promo_available_units)
+      ? Math.max(0, campaign.promo_available_units)
+      : null
+  const legacyFallback = campaignFallbackAvailableUnits(items)
+  const effectiveUnits = explicitEffective ?? legacyFallback
   return {
     id: campaign.id,
     eyebrow: campaign.eyebrow || 'LIVE NOW',
@@ -67,11 +80,11 @@ function fromCampaign(campaign: PromoCampaignView): HeroSlide {
     discountBps: campaign.discount_bps.actual_bps,
     endsAtMs: campaign.ends_at_ms,
     stockLeft:
-      campaign.stock_total > 0
-        ? (campaign.promo_available_units ?? campaign.stock_left)
+      campaign.stock_total > 0 && effectiveUnits != null
+        ? Math.min(campaign.stock_total, effectiveUnits)
         : null,
-    stockTotal: campaign.stock_total > 0 ? campaign.stock_total : null,
-    items: campaignItems(campaign),
+    stockTotal: campaign.stock_total > 0 && effectiveUnits != null ? campaign.stock_total : null,
+    items,
   }
 }
 

@@ -336,6 +336,7 @@ export function GamesUpgraderPage() {
           <UpgraderItemPicker
             value={selection}
             onChange={handleSelectionChange}
+            worldTimeMs={inventoryQuery.data?.world_time_ms ?? 0}
             disabled={submitting}
             inputSummaries={previewModel?.input_summaries}
           />
@@ -443,6 +444,7 @@ export function GamesUpgraderPage() {
                       },
                     ]}
                     thresholdDefault={preferencesQuery.data?.auto_sell_threshold_cents ?? null}
+                    worldTimeMs={result.world_time_ms}
                   />
                 </div>
               ) : (

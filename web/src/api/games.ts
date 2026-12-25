@@ -500,6 +500,10 @@ export interface GameOutcomeRef {
   sku: string
   estimated_value_cents?: number
   locked?: boolean
+  lock_scope?: string | null
+  locked_market?: boolean | null
+  locked_non_market?: boolean | null
+  unlock_at_ms?: number | null
   promo?: boolean
   available?: boolean
   unavailable_reason?: string | null

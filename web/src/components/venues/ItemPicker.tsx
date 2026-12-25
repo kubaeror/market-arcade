@@ -13,6 +13,7 @@ import {
   type ItemSelection,
 } from '../../lib/items'
 import { NON_TRADABLE_REASON, filterTradableItems } from '../../lib/tradability'
+import { lockAriaLabel, lockShortLabel } from '../../lib/locks'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemRow } from '../ui/ItemRow'
 import { SearchInput } from '../ui/SearchInput'
@@ -27,6 +28,7 @@ export interface ItemPickerProps {
   heightClass?: string
   disabledReason?: string
   excludedNonTradableCount?: number
+  worldTimeMs?: number
 }
 
 /**
@@ -43,6 +45,7 @@ export function ItemPicker({
   heightClass = 'max-h-[420px]',
   disabledReason,
   excludedNonTradableCount = 0,
+  worldTimeMs = 0,
 }: ItemPickerProps) {
   const [query, setQuery] = useState('')
   const tradableItems = useMemo(() => filterTradableItems(items), [items])
@@ -60,10 +63,9 @@ export function ItemPicker({
       <EmptyState
         title={hiddenNonTradable > 0 ? 'No tradable items available' : emptyTitle}
         description={
-          disabledReason ??
-          (hiddenNonTradable > 0
+          hiddenNonTradable > 0
             ? `${NON_TRADABLE_REASON} Non-tradable items stay owned in your inventory but cannot be selected for trades.`
-            : emptyDescription)
+            : disabledReason ?? emptyDescription
         }
         icon={<PackageOpen className="size-5" />}
         className="py-8"
@@ -113,6 +115,8 @@ export function ItemPicker({
             const stackLine = !isInstance ? selection.stacks.find((line) => line.sku === item.sku) : undefined
             const stackQty = stackLine?.qty ?? 0
             const rowSelected = isInstance ? selectedInstance : stackQty > 0
+            const lockLabel = lockShortLabel(item, worldTimeMs)
+            const lockTitle = lockAriaLabel(item, worldTimeMs) ?? undefined
             return (
               <ItemRow
                 key={item.id}
@@ -131,6 +135,11 @@ export function ItemPicker({
                       color={item.rarity_color}
                       className="px-1.5 py-0 text-micro"
                     />
+                    {lockLabel && (
+                      <Badge tone="outline" title={lockTitle} aria-label={lockTitle}>
+                        {lockLabel}
+                      </Badge>
+                    )}
                     {isInstance ? (
                       <>
                         {item.wear && (

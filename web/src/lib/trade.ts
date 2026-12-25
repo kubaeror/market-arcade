@@ -8,6 +8,7 @@ import type {
   TradeInventoryItem,
 } from '../api/types'
 import { formatFloatMicro, formatQty, parseUsdToCents } from './format'
+import { formatLockRemaining } from './locks'
 
 export interface TradeCardData {
   kind: string
@@ -39,6 +40,10 @@ export interface TradeCardData {
   below_steam?: boolean
   unlock_at_ms?: number | null
   locked?: boolean
+  lock_scope?: string | null
+  locked_market?: boolean | null
+  locked_non_market?: boolean | null
+  lock_kind?: string | null
   status?: string
 }
 
@@ -71,23 +76,7 @@ export function tradeVariantLine(item: {
 
 /** Compact trade-lock badge (`42 min`, `14h`, `2 days`). */
 export function formatTradeLockRemaining(unlockAtMs: number | null | undefined, nowMs: number): string {
-  if (unlockAtMs == null || !Number.isFinite(unlockAtMs)) {
-    return ''
-  }
-  const remaining = unlockAtMs - nowMs
-  if (remaining <= 0) {
-    return ''
-  }
-  const minutes = Math.ceil(remaining / 60_000)
-  if (minutes < 60) {
-    return `${minutes} min`
-  }
-  const hours = Math.ceil(remaining / 3_600_000)
-  if (hours < 48) {
-    return `${hours}h`
-  }
-  const days = Math.ceil(remaining / 86_400_000)
-  return `${days} days`
+  return formatLockRemaining(unlockAtMs, nowMs)
 }
 
 export function cardFromTradeItem(item: TradeInventoryItem): TradeCardData {
@@ -121,6 +110,10 @@ export function cardFromTradeItem(item: TradeInventoryItem): TradeCardData {
     below_steam: item.below_steam,
     unlock_at_ms: item.unlock_at_ms,
     locked: item.locked,
+    lock_scope: item.lock_scope,
+    locked_market: item.locked_market,
+    locked_non_market: item.locked_non_market,
+    lock_kind: item.lock_kind,
   }
 }
 
@@ -158,6 +151,10 @@ export function cardFromInventoryItem(item: InventoryItem): TradeCardData {
     price_cents: item.unit_value_cents,
     fvm_cents: item.unit_value_cents,
     locked: item.locked,
+    lock_scope: item.lock_scope,
+    locked_market: item.locked_market,
+    locked_non_market: item.locked_non_market,
+    lock_kind: item.lock_kind,
     unlock_at_ms: item.unlock_at_ms,
     status: item.status,
   } as TradeCardData

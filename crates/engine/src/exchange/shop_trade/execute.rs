@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use domain::enums::{LockKind, Venue, Wallet};
+use domain::enums::{LockKind, TradePlatform, Venue, Wallet};
 
 use crate::error::WorldError;
 use crate::inventory::{ItemInstance, SellPlan, StackTake};
@@ -100,7 +100,7 @@ fn build_receive_plans(
                 let owned_by_house = lookup.owner_id == HOUSE_RETAIL_ACTOR
                     && !lookup.is_escrowed()
                     && !lookup.is_collateral()
-                    && !lookup.is_locked(world.world_time_ms);
+                    && !lookup.is_locked_for(world.world_time_ms, TradePlatform::NonMarket);
                 if !owned_by_house {
                     return Err(WorldError::VaultOutOfStock {
                         sku: line.sku.clone(),
@@ -200,15 +200,6 @@ pub(super) fn execute_shop_trade_inner(
             required_topup_cents: preview.required_topup_cents,
         });
     }
-    if !preview.all_available
-        && let Some(line) = preview.receive_lines.iter().find(|line| !line.valid)
-    {
-        return Err(WorldError::VaultOutOfStock {
-            sku: line.sku.clone(),
-            requested: line.qty,
-            available: line.available,
-        });
-    }
     if preview.receive_value_cents <= 0 {
         return Err(WorldError::InvalidAmount(
             "shop trade receive total must be positive".to_string(),
@@ -243,6 +234,7 @@ pub(super) fn execute_shop_trade_inner(
     let mut give_progress: Vec<(String, i64, i64, Vec<String>)> = Vec::new();
 
     let balance_before_cents = world.venue_balance(profile_id, Wallet::Vault).max(0);
+    let lock_until_ms = world.purchase_unlock_at_ms();
     let mut ledger_entry_id = 0u64;
     if preview.required_topup_cents > 0 {
         world.debit_venue_wallet(
@@ -257,7 +249,6 @@ pub(super) fn execute_shop_trade_inner(
         ledger_entry_id = world.next_ledger_id.saturating_sub(1);
     }
     let balance_after_cents = world.venue_balance(profile_id, Wallet::Vault);
-    let lock_until_ms = world.purchase_unlock_at_ms();
 
     // Give side: transfer inventory into the house Retail Book, add retail
     // stock, record buyback-style tape/pedigree/MIB.
@@ -283,8 +274,11 @@ pub(super) fn execute_shop_trade_inner(
                     instance.escrow_order_id = None;
                     instance.collateral_id = None;
                     instance.acquired_at_ms = world.world_time_ms;
-                    instance.unlock_at_ms = None;
-                    instance.lock_kind = None;
+                    instance.apply_trade_lock(
+                        Some(lock_until_ms),
+                        Some(LockKind::Purchase),
+                        TradePlatform::NonMarket.acquisition_lock_scope(),
+                    );
                     instance.cost_basis_cents = give.line_value_cents;
                     instance.source = "vault_buyback".to_string();
                     instance.promo_purchase = false;
@@ -349,15 +343,16 @@ pub(super) fn execute_shop_trade_inner(
                             .filter(|origin| !origin.is_empty())
                     })
                     .unwrap_or("vault");
-                let house_stack_id = world.mint_stack_with_origin(
+                let house_stack_id = world.mint_stack_with_origin_scoped(
                     HOUSE_RETAIL_ACTOR,
                     &give.sku,
                     give.qty,
                     give.line_value_cents,
                     "vault_buyback",
                     origin,
-                    None,
-                    None,
+                    Some(lock_until_ms),
+                    Some(LockKind::Purchase),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
                 )?;
                 world.vault_adjust_stock(&give.sku, i64::try_from(give.qty).unwrap_or(i64::MAX));
                 let entry = world.record_venue_print(
@@ -441,8 +436,11 @@ pub(super) fn execute_shop_trade_inner(
                         instance.escrow_order_id = None;
                         instance.collateral_id = None;
                         instance.acquired_at_ms = world.world_time_ms;
-                        instance.unlock_at_ms = Some(lock_until_ms);
-                        instance.lock_kind = Some(LockKind::Purchase);
+                        instance.apply_trade_lock(
+                            Some(lock_until_ms),
+                            Some(LockKind::Purchase),
+                            TradePlatform::NonMarket.acquisition_lock_scope(),
+                        );
                         instance.cost_basis_cents = plan.unit_price_cents;
                         instance.source = "vault".to_string();
                         instance.locker_id = None;
@@ -520,7 +518,7 @@ pub(super) fn execute_shop_trade_inner(
                     receive_house_basis_cents.saturating_add(plan.house_basis_cents);
                 let promo_purchase = plan.promo_id.is_some();
                 world.apply_stack_plan(HOUSE_RETAIL_ACTOR, &plan.sku, &plan.takes)?;
-                let stack_id = world.mint_stack_with_origin(
+                let stack_id = world.mint_stack_with_origin_scoped(
                     profile_id,
                     &plan.sku,
                     plan.qty,
@@ -529,6 +527,7 @@ pub(super) fn execute_shop_trade_inner(
                     &plan.origin,
                     Some(lock_until_ms),
                     Some(LockKind::Purchase),
+                    TradePlatform::NonMarket.acquisition_lock_scope(),
                 )?;
                 if promo_purchase && let Some(stack) = world.inventory.stacks.get_mut(&stack_id) {
                     stack.promo_purchase = true;
@@ -754,16 +753,23 @@ fn promo_after_state(
 }
 
 impl crate::world::World {
-    /// Executes a Vault Shop trade atomically: revalidates all lines/prices/
-    /// promos/stock/balance, debits only the Vault Balance top-up, moves given
+    /// Executes a Vault Shop trade: revalidates all lines/prices/promos/stock/
+    /// balance up front, debits only the Vault Balance top-up, moves given
     /// items into the house Retail Book, delivers received items with Vault
     /// purchase metadata and records accounting/tape/MIB/progress hooks.
+    ///
+    /// Invalid stock/promo lines are reported as `shop_trade_conflict` with
+    /// `changed_lines` (external contract). The atomicity guarantee for the
+    /// HTTP API comes from the server running this method on a trial world
+    /// clone and committing only on `Ok`; this engine method mutates in place
+    /// once the debit/top-up starts, so direct callers that need rollback on a
+    /// late failure must likewise execute against a clone/trial.
     ///
     /// # Errors
     ///
     /// Returns validation, `insufficient_shop_value`, `shop_trade_conflict`,
-    /// stock/funds/ownership/lock/tradability errors; no state mutates on
-    /// failure.
+    /// stock/funds/ownership/lock/tradability errors. Failed server calls
+    /// leave persisted state unchanged via the trial clone.
     pub fn execute_shop_trade(
         &mut self,
         profile_id: &str,

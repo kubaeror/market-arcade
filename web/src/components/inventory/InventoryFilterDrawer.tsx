@@ -161,8 +161,8 @@ export function InventoryFilterDrawer({
               onChange={(value) => onChange({ status: value })}
               options={[
                 { value: '', label: 'Any status' },
-                { value: 'available', label: 'Available' },
-                { value: 'locked', label: 'Locked' },
+                { value: 'available', label: 'Available (no locks)' },
+                { value: 'locked', label: 'Locked (any platform)' },
                 { value: 'listed', label: 'Listed' },
               ]}
             />

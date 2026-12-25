@@ -184,6 +184,9 @@ pub fn notification_dto(notification: &engine::profile::Notification) -> Notific
         message: notification.message.clone(),
         read: notification.read,
         read_at_ms: notification.read_at_ms,
+        lock_scope: notification
+            .lock_scope
+            .map(|scope| scope.as_str().to_string()),
     }
 }
 

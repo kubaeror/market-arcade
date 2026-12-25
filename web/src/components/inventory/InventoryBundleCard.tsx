@@ -24,6 +24,7 @@ import {
   isItemNonTradable,
 } from '../../lib/tradability'
 import { certificateTierLabel } from '../../lib/vault'
+import { isListedOrEscrowed, isLockedOnAnyPlatform } from '../../lib/locks'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemFrame } from '../ui/ItemFrame'
 import { RarityBar } from '../ui/RarityBar'
@@ -57,7 +58,7 @@ export function InventoryBundleCard({
   const pnlPositive = tile.pnlCents > 0
   const pnlNegative = tile.pnlCents < 0
   const lock = tileLockSummary(tile, worldTimeMs)
-  const lockedCount = tile.entries.filter((entry) => entry.locked || entry.status === 'listed').length
+  const lockedCount = tile.entries.filter((entry) => isListedOrEscrowed(entry) || isLockedOnAnyPlatform(entry, worldTimeMs)).length
   const certifiedCount = tile.entries.filter((entry) => entry.certificate).length
   const nonTradableCount = tile.entries.filter(isItemNonTradable).length
   const rangeLabel =

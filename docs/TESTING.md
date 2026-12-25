@@ -168,16 +168,17 @@ not imported by tests, and excludes:
 There is no generated runtime code in `web/src/` today; if codegen is added
 later, exclude its output directory explicitly and document it here.
 
-Measured baseline on 2026-12-25 after merging main PR #41 (VAULT730 Games
-Arcade) with Phase D2a (CS.MONEY Exchange/trader parity) and Phase D2b
-(VAULT730 Shop trade UI): 779 tests / 174 files.
+Measured baseline on 2026-12-25 after final minor-polish (PB backend
+promo/preview fixes + PW web/UI/tests/E2E polish) on top of Phase E2, main PR
+#41 (VAULT730 Games Arcade), Phase D2a/D2b and the Phase E1 engine lock model:
+839 tests / 185 files.
 
 | Metric | Measured | CI threshold (`vite.config.ts`) |
 | --- | ---: | ---: |
-| Statements | 74.69% (10,539 / 14,109) | 65% |
-| Branches | 68.34% (11,476 / 16,791) | 59% |
-| Functions | 66.78% (2,892 / 4,330) | 57% |
-| Lines | 75.34% (9,989 / 13,257) | 66% |
+| Statements | 74.96% (11,016 / 14,694) | 66% |
+| Branches | 68.88% (12,126 / 17,602) | 60% |
+| Functions | 66.77% (2,990 / 4,478) | 58% |
+| Lines | 75.59% (10,447 / 13,819) | 67% |
 
 The thresholds keep ~9 points of headroom below the measured baseline so
 small coverage drift (e.g. a single statement) does not fail the gate. CI
@@ -209,12 +210,15 @@ landing/picker intrinsic widths and the documented SkinCard radius contract.
 Sticker Boom, Portfolio, Armory, Credit, Office, Operator, Journal, Replay,
 Trade-Up, Predictions, Hall of Fame, Collections, Screener, Network), keyboard
 tests for Portfolio segmented tabs and the Market/Vault/Trade mobile filter
-drawers, layout assertions at 390/1280 (command-palette entry visible at 1280,
-mobile drawer wallet balances, compact Trade offer bar with visible results,
-desktop sticky rail offset below the offer bar), and the horizontal-overflow
-sweep at 360–1680px. `web/e2e/04-exchange-quests.spec.ts` and
+drawers (Tab/Shift+Tab focus trapping + Escape focus restoration), layout
+assertions at 390/1280 (command-palette entry visible at 1280, mobile drawer
+wallet balances, compact Trade offer bar with status strip, expandable terms
+and fully visible results below, desktop sticky rail offset below the offer
+bar), and the horizontal-overflow sweep at 360–1680px.
+`web/e2e/04-exchange-quests.spec.ts` and
 `web/e2e/09-exchange-trade.spec.ts` cover the CS.MONEY Exchange trade builder
-(deep-linked contact/trader books, URL-synced filters/search/sort/favorites,
+(deep-linked contact/trader books, URL-synced filters/search/sort/favorites
+with deterministic search-clear and partner-switch pagination waits,
 inspect modal, mobile drawers, offer create and counter draft/confirm flows).
 `web/e2e/10-shop-trade.spec.ts` covers the shared VAULT730 Shop mode from
 `/trade` and `/exchange?tab=trade&partner=shop`: promo-only/search/sort URL
@@ -223,6 +227,18 @@ exclusion, stackable promo preview/top-up/Vault Balance after, confirm +
 idempotent execute with balance/inventory/promo-stock assertions, no-payout
 disabled state (give > receive), deterministic 409 `shop_trade_conflict`
 revalidation/re-confirm after promo exhaustion, and mobile drawers/overflow.
+`web/e2e/11-platform-locks.spec.ts` proves the platform-scoped lock matrix
+through real Market order fills and Vault checkout: Market-acquired items
+relist/sell on Market immediately while Vault/Trade actions (Vault detail,
+Trade inventory card) stay disabled with per-platform copy; Vault-acquired
+items sell on Vault/Trade immediately while the Market ticket stays blocked
+until expiry; advancing one purchase lock (6 test ticks) unlocks the opposite
+platform; Shop give rejects Vault/Trade-locked inventory with server
+`item_locked`/`lock_scope: non_market`; and the Games upgrader keeps
+Market-only locked items stakeable while disabling Vault/Trade-locked ones.
+Component/unit coverage for the same matrix lives in `web/src/lib/locks.test.ts`
+plus Inventory/Market ticket/Vault sell/Trade panel/Containers/Games/Credit/
+Wanted/Notifications tests.
 Visual regression is covered by these deterministic layout/visibility
 assertions rather than pixel snapshots so CI does not depend on font/GPU
 rasterisation baselines; add pixel snapshots only with a documented
@@ -245,26 +261,28 @@ job, so a regression fails the PR. The script prints every measured raw/gzip
 size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
-Baseline and budgets on 2026-12-25 after merging main PR #41 (VAULT730 Games
-Arcade) with Phase D2a (CS.MONEY Exchange/trader parity) and Phase D2b
-(VAULT730 Shop trade UI) (Node 26, Vite production build; includes the
-Auto-Buy / Sniper rules drawer, marketplace H+B+F integration, Games Arcade
-route chunks and the shared trade workspace/Shop UI):
+Baseline and budgets on 2026-12-25 after final minor-polish (PB backend
+promo/preview fixes + PW web/UI/tests/E2E polish) on top of Phase E2, main PR
+#41 (VAULT730 Games Arcade), Phase D2a/D2b and PR #40 (Node 26, Vite
+production build; includes the Auto-Buy / Sniper rules drawer, marketplace
+H+B+F integration, Games Arcade route chunks and the shared trade
+workspace/Shop UI):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (203 chunks) | 2,357,520 B | 2,410,000 B | 724,485 B | 735,000 B |
+| Total JS (203 chunks) | 2,375,024 B | 2,410,000 B | 729,974 B | 735,000 B |
 | Total CSS (1 file) | 156,302 B | 165,000 B | 21,370 B | 22,500 B |
-| Largest JS chunk (`assets/index-DnN7oZad.js`) | 462,342 B | 600,000 B | 142,527 B | 175,000 B |
-| Entry JS (`assets/index-DnN7oZad.js`) | 462,342 B | 600,000 B | 142,527 B | 175,000 B |
+| Largest JS chunk (`assets/index-BWs14nVr.js`) | 466,422 B | 600,000 B | 143,559 B | 175,000 B |
+| Entry JS (`assets/index-BWs14nVr.js`) | 466,422 B | 600,000 B | 143,559 B | 175,000 B |
 | Entry CSS (`assets/index-DEelDxe4.css`) | 156,302 B | 165,000 B | 21,370 B | 22,500 B |
 
-Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting
-keeps the entry payload down while aggregate gzip rises as chunks compress
-independently. Phase D2a/D2b added ~49 kB raw / ~12.5 kB gzip over the
-post-games baseline (2,308,075 B / 711,980 B), so the total-JS budgets were
-deliberately raised to 2,410,000 B / 735,000 B (CSS/entry/largest budgets
-unchanged). To update after an intentional size change: run the build and
+Budgets carry ~1–8% headroom over the baseline (total JS ~1.45% raw / ~0.68%
+gzip after final minor-polish). Route/overlay code-splitting keeps the entry
+payload down while aggregate gzip rises as chunks compress independently.
+Final minor-polish added ~7.4 kB raw / ~2.35 kB gzip over the Phase E2
+baseline (2,367,623 B / 727,624 B) and stayed within the existing total-JS
+budgets, so budgets were not raised. To update after an intentional size
+change: run the build and
 script, confirm the increase is expected/reviewed (e.g. a new dependency or
 route), then update `BUDGETS` in `web/scripts/check-bundle-size.mjs` and the
 table above in the same change. Chunk filenames are content-hashed, so the

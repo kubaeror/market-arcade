@@ -116,13 +116,16 @@ export function VaultBuyNowModal({
   const outOfStock = Boolean(previewLine && !previewLine.valid)
   const promoText = previewLine?.promo_id
     ? promoAvailabilityText(
-        previewLine.promo_available_units ?? previewLine.available,
+        previewLine.promo_available_units ??
+          (previewLine.kind === 'stack' ? previewLine.available : null),
         previewLine.promo_qty_limit,
       )
     : null
   const promoLabel = promoAvailabilityLabel(promoText, unitPrice)
   const promoHasUnits =
-    previewLine?.promo_available_units != null && previewLine.promo_available_units > 0
+    previewLine?.promo_id != null &&
+    (previewLine.promo_available_units ??
+      (previewLine.kind === 'stack' ? previewLine.available : 0)) > 0
   const openRedeem = () => window.dispatchEvent(new CustomEvent('vault:open-redeem'))
 
   return (
@@ -193,8 +196,8 @@ export function VaultBuyNowModal({
               <p className="text-micro tracking-wide text-text3 uppercase">Purchase lock</p>
               <p className="num mt-0.5 text-text2">
                 {success.lock_until_ms > success.world_time_ms
-                  ? `Locked until ${formatWorldTime(success.lock_until_ms)}`
-                  : 'Lock applied'}
+                  ? `Locked on Market until ${formatWorldTime(success.lock_until_ms)} — available on Vault/Trade immediately`
+                  : 'Locked on Market — available on Vault/Trade immediately'}
               </p>
             </div>
           </div>

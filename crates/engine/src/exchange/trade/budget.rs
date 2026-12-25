@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use domain::enums::Wallet;
+use domain::enums::{LockKind, LockScope, TradePlatform, Wallet};
 use serde::{Deserialize, Serialize};
 
 use super::query::trade_item_base;
@@ -81,7 +81,7 @@ pub(crate) fn actor_trade_items(
         if instance.is_escrowed() {
             continue;
         }
-        let locked = instance.is_locked(now);
+        let locked = instance.is_locked_for(now, TradePlatform::NonMarket);
         if locked && !include_locked {
             continue;
         }
@@ -106,7 +106,11 @@ pub(crate) fn actor_trade_items(
             crate::items::stickers::sticker_previews_for_instance(world, &instance.stickers);
         item.sticker_count = instance.stickers.len();
         item.locked = locked;
-        item.unlock_at_ms = if locked { instance.unlock_at_ms } else { None };
+        item.unlock_at_ms = instance.unlock_at_ms;
+        item.lock_scope = instance.lock_scope;
+        item.locked_market = instance.is_locked_for(now, TradePlatform::Market);
+        item.locked_non_market = locked;
+        item.lock_kind = instance.lock_kind;
         apply_side_value(
             world,
             partner,
@@ -118,17 +122,29 @@ pub(crate) fn actor_trade_items(
         );
         items.push(item);
     }
-    let mut stacks = BTreeMap::<String, u64>::new();
+    let mut stacks =
+        BTreeMap::<String, (u64, bool, LockScope, Option<LockKind>, Option<i64>)>::new();
     for stack in world.inventory.stacks.values() {
         if stack.owner_id == actor_id
             && stack.qty > 0
-            && !stack.is_locked(now)
+            && !stack.is_locked_for(now, TradePlatform::NonMarket)
             && !stack.is_collateral()
         {
-            *stacks.entry(stack.sku.clone()).or_insert(0) += stack.qty;
+            let market_locked = stack.is_locked_for(now, TradePlatform::Market);
+            let entry =
+                stacks
+                    .entry(stack.sku.clone())
+                    .or_insert((0, false, LockScope::Both, None, None));
+            entry.0 += stack.qty;
+            if market_locked && !entry.1 {
+                entry.1 = true;
+                entry.2 = stack.lock_scope;
+                entry.3 = stack.lock_kind;
+                entry.4 = stack.unlock_at_ms;
+            }
         }
     }
-    for (sku, qty) in stacks {
+    for (sku, (qty, locked_market, lock_scope, lock_kind, unlock_at_ms)) in stacks {
         let Some(mut item) = trade_item_base(world, partner, viewer, &sku, None) else {
             continue;
         };
@@ -136,6 +152,10 @@ pub(crate) fn actor_trade_items(
         item.qty = qty;
         item.stickers.clear();
         item.sticker_count = 0;
+        item.locked_market = locked_market;
+        item.lock_scope = lock_scope;
+        item.lock_kind = lock_kind;
+        item.unlock_at_ms = unlock_at_ms;
         apply_side_value(world, partner, actor_id, side, &sku, None, &mut item);
         items.push(item);
     }

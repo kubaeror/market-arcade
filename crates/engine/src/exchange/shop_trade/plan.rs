@@ -3,6 +3,7 @@
 //! with active promo/stock caps, top-up computation and structured change
 //! detection.
 
+use domain::enums::TradePlatform;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
@@ -17,7 +18,9 @@ use crate::vault::pricing::{
     instance_normal_sale_cents, instance_quote, sku_normal_sale_from_reference, sku_quote,
 };
 use crate::vault::state::{CheckoutChange, HOUSE_RETAIL_ACTOR, Promo};
-use crate::vault::virtual_stock::{parse_virtual_instance_id, virtual_instance_id};
+use crate::vault::virtual_stock::{
+    parse_virtual_instance_id, virtual_instance_id, virtual_offer_pool,
+};
 
 use super::types::{
     ShopGiveLineView, ShopReceiveLineView, ShopTradeIssue, ShopTradePreview, ShopTradeRequest,
@@ -109,12 +112,11 @@ fn plan_give(
                 "instance `{instance_id}` is escrowed in an order"
             )));
         }
-        if let Some(unlock) = instance.unlock_at_ms
-            && unlock > world.world_time_ms
-        {
+        if instance.is_locked_for(world.world_time_ms, TradePlatform::NonMarket) {
             return Err(WorldError::ItemLocked {
                 item_id: instance_id.clone(),
-                unlock_at_ms: unlock,
+                unlock_at_ms: instance.unlock_at_ms.unwrap_or(world.world_time_ms),
+                lock_scope: instance.lock_scope,
             });
         }
         world.ensure_sku_tradable(&instance.sku)?;
@@ -189,7 +191,14 @@ fn plan_give(
                 "duplicate give stack sku `{sku}`"
             )));
         }
-        let takes = match world.plan_sell(profile_id, &sku, true, line.qty, None)? {
+        let takes = match world.plan_sell_for(
+            TradePlatform::NonMarket,
+            profile_id,
+            &sku,
+            true,
+            line.qty,
+            None,
+        )? {
             SellPlan::Stacks(takes) => takes,
             SellPlan::Instances(_) => {
                 return Err(WorldError::InvalidQty(format!(
@@ -281,10 +290,24 @@ fn unavailable_unique_line(
     instance_id: &str,
     sku: &str,
 ) -> Result<ShopReceiveLineView, WorldError> {
-    let quote = sku_quote(world, sku, Some(profile_id))?;
-    let reference = world.market_reference_price(sku)?.max(1);
-    let normal_unit =
-        sku_normal_sale_from_reference(world, sku, Some(profile_id), reference)?.max(1);
+    // Stale virtual offers still resolve their deterministic instance
+    // attributes so the shown/changed price matches the instance quote (and
+    // the catalog detail quote) rather than a SKU-level quote without
+    // attribute premiums. Never-existing slots fall back to the SKU quote.
+    let virtual_offer = virtual_offer_pool(world, sku)
+        .into_iter()
+        .find(|offer| offer.id == instance_id);
+    let (unit_price, normal_unit) = if let Some(offer) = virtual_offer.as_ref() {
+        let quote = instance_quote(world, offer, Some(profile_id))?;
+        let normal = instance_normal_sale_cents(world, offer, Some(profile_id))?;
+        (quote.sale_cents, normal.max(1))
+    } else {
+        let quote = sku_quote(world, sku, Some(profile_id))?;
+        let reference = world.market_reference_price(sku)?.max(1);
+        let normal =
+            sku_normal_sale_from_reference(world, sku, Some(profile_id), reference)?.max(1);
+        (quote.sale_cents, normal)
+    };
     let promo = world.vault_active_promo(sku);
     let promo_view = promo.as_ref().map(|promo| {
         PromoView::from_promo(
@@ -293,7 +316,6 @@ fn unavailable_unique_line(
             world.vault_purchasable_stock_units(sku),
         )
     });
-    let unit_price = quote.sale_cents;
     let line_total = unit_price;
     Ok(ShopReceiveLineView {
         index,
@@ -399,7 +421,7 @@ fn plan_receive(
             let owned_by_house = instance.owner_id == HOUSE_RETAIL_ACTOR
                 && !instance.is_escrowed()
                 && !instance.is_collateral()
-                && !instance.is_locked(world.world_time_ms);
+                && !instance.is_locked_for(world.world_time_ms, TradePlatform::NonMarket);
             let available = u64::from(owned_by_house);
             let quote = instance_quote(world, &instance, Some(profile_id))?;
             let normal_unit = instance_normal_sale_cents(world, &instance, Some(profile_id))?;

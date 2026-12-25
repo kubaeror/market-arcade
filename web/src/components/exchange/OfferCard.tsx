@@ -14,6 +14,7 @@ import {
 import { formatRateBps, formatSignedUsd, formatUsd, pluralWord } from '../../lib/format'
 import { instanceDisplayName, isRawItemId, itemDisplayName } from '../../lib/skuDisplay'
 import { tradeVariantLine } from '../../lib/trade'
+import { lockAriaLabel, lockShortLabel } from '../../lib/locks'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
@@ -34,6 +35,8 @@ export interface OfferItemTileProps {
   rarityColor?: string | null
   rarityName?: string | null
   variant?: string | null
+  lockLabel?: string | null
+  lockTitle?: string | null
 }
 
 /** Compact CS.MONEY-style item tile shared by offer cards and contact inbox. */
@@ -44,6 +47,8 @@ export function OfferItemTile({
   rarityColor,
   rarityName,
   variant,
+  lockLabel,
+  lockTitle,
 }: OfferItemTileProps) {
   const glow = rarityColor ? `${rarityColor}2e` : 'rgb(129 126 143 / 0.14)'
   return (
@@ -73,6 +78,15 @@ export function OfferItemTile({
           {[rarityName, variant].filter(Boolean).join(' · ')}
         </p>
       )}
+      {lockLabel && (
+        <p
+          className="mt-0.5 truncate text-micro font-semibold text-warn"
+          title={lockTitle ?? undefined}
+          aria-label={lockTitle ?? lockLabel}
+        >
+          {lockLabel}
+        </p>
+      )}
     </article>
   )
 }
@@ -83,12 +97,14 @@ export function OfferLinesGrid({
   inventoryNames,
   lookups,
   emptyLabel,
+  worldTimeMs = 0,
 }: {
   instances: string[]
   stacks: Array<{ sku: string; qty: number }>
   inventoryNames?: Map<string, string>
   lookups?: OfferItemLookups
   emptyLabel: string
+  worldTimeMs?: number
 }) {
   if (instances.length === 0 && stacks.length === 0) {
     return <p className="text-body-lg text-text3">{emptyLabel}</p>
@@ -124,6 +140,8 @@ export function OfferLinesGrid({
       rarityColor: inventoryItem?.rarity_color,
       rarityName: inventoryItem?.rarity_name,
       variant: variant && !variant.startsWith('×') ? variant : null,
+      lockLabel: inventoryItem ? lockShortLabel(inventoryItem, worldTimeMs) : null,
+      lockTitle: inventoryItem ? lockAriaLabel(inventoryItem, worldTimeMs) : null,
     })
   }
   for (const line of stacks) {
@@ -141,6 +159,8 @@ export function OfferLinesGrid({
       rarityColor: summary?.rarity_color ?? inventoryItem?.rarity_color,
       rarityName: summary?.rarity_name ?? inventoryItem?.rarity_name,
       variant: null,
+      lockLabel: inventoryItem ? lockShortLabel(inventoryItem, worldTimeMs) : null,
+      lockTitle: inventoryItem ? lockAriaLabel(inventoryItem, worldTimeMs) : null,
     })
   }
   return (
@@ -154,6 +174,8 @@ export function OfferLinesGrid({
           rarityColor={tile.rarityColor}
           rarityName={tile.rarityName}
           variant={tile.variant}
+          lockLabel={tile.lockLabel}
+          lockTitle={tile.lockTitle}
         />
       ))}
     </div>
@@ -300,6 +322,7 @@ export function OfferCard({
             inventoryNames={names}
             lookups={lookups}
             emptyLabel="No items — Vault top-up only"
+            worldTimeMs={worldTimeMs}
           />
           {effectiveTopup > 0 && (
             <p className="num mt-2 text-body-lg text-lavender">+ {formatUsd(effectiveTopup)} Vault top-up</p>
@@ -318,6 +341,7 @@ export function OfferCard({
             inventoryNames={names}
             lookups={lookups}
             emptyLabel="No items — partner top-up only"
+            worldTimeMs={worldTimeMs}
           />
           {theirTopup > 0 && (
             <p className="num mt-2 text-body-lg text-lavender-dim">+ {formatUsd(theirTopup)} partner top-up</p>

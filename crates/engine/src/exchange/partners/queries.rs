@@ -1,6 +1,6 @@
 //! Partner descriptor queries and available inventory projections.
 
-use domain::enums::{ContactId, Wallet};
+use domain::enums::{ContactId, LockKind, LockScope, TradePlatform, Wallet};
 
 use super::super::state::PartnerRef;
 use super::resolve::{partner_name, resolve_partner};
@@ -70,7 +70,7 @@ pub fn partner_inventory(
     for instance in world.inventory.instances.values() {
         if instance.owner_id != partner.actor_id
             || instance.is_escrowed()
-            || instance.is_locked(now)
+            || instance.is_locked_for(now, TradePlatform::NonMarket)
         {
             continue;
         }
@@ -120,20 +120,38 @@ pub fn partner_inventory(
             ),
             reference_price_cents: meta.reference_price_cents,
             discount_vs_reference_bps: meta.discount_vs_reference_bps,
-            unlock_at_ms: None,
+            unlock_at_ms: instance.unlock_at_ms,
+            lock_scope: instance.lock_scope,
+            locked_market: instance.is_locked_for(now, TradePlatform::Market),
+            locked_non_market: false,
+            lock_kind: instance.lock_kind,
         });
     }
-    let mut stacks = std::collections::BTreeMap::<String, u64>::new();
+    let mut stacks = std::collections::BTreeMap::<
+        String,
+        (u64, bool, LockScope, Option<LockKind>, Option<i64>),
+    >::new();
     for stack in world.inventory.stacks.values() {
         if stack.owner_id == partner.actor_id
             && stack.qty > 0
-            && !stack.is_locked(now)
+            && !stack.is_locked_for(now, TradePlatform::NonMarket)
             && !stack.is_collateral()
         {
-            *stacks.entry(stack.sku.clone()).or_insert(0) += stack.qty;
+            let market_locked = stack.is_locked_for(now, TradePlatform::Market);
+            let entry =
+                stacks
+                    .entry(stack.sku.clone())
+                    .or_insert((0, false, LockScope::Both, None, None));
+            entry.0 += stack.qty;
+            if market_locked && !entry.1 {
+                entry.1 = true;
+                entry.2 = stack.lock_scope;
+                entry.3 = stack.lock_kind;
+                entry.4 = stack.unlock_at_ms;
+            }
         }
     }
-    for (sku, qty) in stacks {
+    for (sku, (qty, locked_market, lock_scope, lock_kind, unlock_at_ms)) in stacks {
         let fvm = world.venue_unit_fvm_cents(&sku, None);
         let Some(meta) = crate::exchange::trade::trade_item_base(world, partner, None, &sku, None)
         else {
@@ -172,7 +190,11 @@ pub fn partner_inventory(
             stickers: Vec::new(),
             reference_price_cents: meta.reference_price_cents,
             discount_vs_reference_bps: meta.discount_vs_reference_bps,
-            unlock_at_ms: None,
+            unlock_at_ms,
+            lock_scope,
+            locked_market,
+            locked_non_market: false,
+            lock_kind,
         });
     }
     items.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.sku.cmp(&b.sku)));

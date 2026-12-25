@@ -49,7 +49,9 @@ test.describe('Exchange CS.MONEY trade workspace', () => {
     await search.fill('sticker')
     await expect(page).toHaveURL(/search=sticker/)
     await search.fill('')
+    await expect(search).toHaveValue('')
     await expect(page).not.toHaveURL(/search=sticker/)
+    await expect(page).not.toHaveURL(/(?:\?|&)search=/)
     await expect(page.getByLabel('Saved filters')).toBeVisible()
     await page.getByLabel('Saved filters').selectOption('preset_knives')
     await page.getByRole('button', { name: 'Apply' }).click()
@@ -105,7 +107,14 @@ test.describe('Exchange CS.MONEY trade workspace', () => {
     await page.getByLabel('Trade partner').selectOption('trade_desk')
     await expect(page).not.toHaveURL(/partner=/)
     await expect(page).toHaveURL(/tab=trade/)
-    await page.getByRole('button', { name: 'Next page' }).click()
+    await expect(page).not.toHaveURL(/search=|category=|favorites_only|page=/)
+    await expect(
+      page.getByTestId('trade-grid').getByTestId('trade-item-card').first(),
+    ).toBeVisible()
+    const nextPage = page.getByRole('button', { name: 'Next page' })
+    await expect(nextPage).toBeVisible()
+    await expect(nextPage).toBeEnabled()
+    await nextPage.click()
     await expect(page).toHaveURL(/page=2/)
     await expect(page.getByTestId('trade-grid').getByTestId('trade-item-card').first()).toBeVisible()
 

@@ -25,7 +25,6 @@ use engine::wanted::WantedStatus;
 use engine::world::World;
 
 const T0: i64 = 1_700_006_400_000;
-const TICK: i64 = 300_000;
 const DAY: i64 = 86_400_000;
 
 fn load(data_dir: &std::path::Path) -> (World, Catalog, ContentBundle) {
@@ -79,6 +78,34 @@ fn isolate_other_bots(world: &mut World, keep: &[String]) {
         bot.weekly_budget_cents = bot.weekly_budget_cents.max(1);
         bot.weekly_spent_cents = bot.weekly_budget_cents;
     }
+}
+
+/// Units of `sku` currently held by `actor_id`, including stacks sitting in
+/// open resting sell orders (same-platform Market relists are allowed while
+/// the acquisition lock only blocks Platform 2).
+fn bot_specialist_units(world: &World, actor_id: &str, sku: &str) -> u64 {
+    let inventory: u64 = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == actor_id && stack.sku == sku)
+        .map(|stack| stack.qty)
+        .sum();
+    let listed: u64 = world
+        .market
+        .orders
+        .values()
+        .filter(|order| {
+            order.owner_id == actor_id
+                && order.sku == sku
+                && order.side == OrderSide::Sell
+                && order.status.is_open()
+        })
+        .flat_map(|order| order.escrow.stack_lots.iter())
+        .filter(|lot| lot.sku == sku)
+        .map(|lot| lot.qty)
+        .sum();
+    inventory.saturating_add(listed)
 }
 
 fn find_bot(world: &World, archetype: &str) -> engine::sim::bots::BotFirm {
@@ -275,17 +302,15 @@ fn sniper_variant_valuation_respects_cashout_lock_and_fee_floor() {
             .is_some_and(|until| until > world.world_time_ms),
         "purchase lock applies to bought variant"
     );
-    assert!(
-        !world.market.orders.values().any(|order| {
-            order.owner_id == sniper.actor_id
-                && order.sku == sku
-                && order.side == OrderSide::Sell
-                && order.status.is_open()
-        }),
-        "locked variant must not be relisted"
+    assert_eq!(
+        owned.lock_scope,
+        domain::enums::LockScope::NonMarket,
+        "Market acquisition blocks Platform 2 only"
     );
-    let unlock = owned.unlock_at_ms.unwrap_or(world.world_time_ms);
-    while world.world_time_ms <= unlock + 20 * TICK {
+    // Same-platform Market relist is unlocked immediately; no need to wait
+    // for the Platform 2 purchase lock to expire.
+    let mut relisted = false;
+    for _ in 0..20 {
         world.advance_ticks(1);
         if world.market.orders.values().any(|order| {
             order.owner_id == sniper.actor_id
@@ -294,9 +319,11 @@ fn sniper_variant_valuation_respects_cashout_lock_and_fee_floor() {
                 && order.status.is_open()
                 && order.escrow.instance_ids.contains(&instance_id)
         }) {
+            relisted = true;
             break;
         }
     }
+    assert!(relisted, "sniper relists variant on Market");
     let relist = world
         .market
         .orders
@@ -309,7 +336,7 @@ fn sniper_variant_valuation_respects_cashout_lock_and_fee_floor() {
                 && order.escrow.instance_ids.contains(&instance_id)
         })
         .cloned()
-        .expect("sniper relist after lock");
+        .expect("sniper relist");
     let price = relist.price_cents.expect("limit price");
     let fee = world.seller_fee_cents(&sniper.actor_id, price);
     assert!(
@@ -535,18 +562,13 @@ fn unboxer_specialist_buys_underpriced_sticker_and_lists_outputs() {
     let mut bought = false;
     for _ in 0..28 {
         world.advance_ticks(1);
-        if world
-            .inventory
-            .stacks
-            .values()
-            .any(|stack| stack.owner_id == unboxer.actor_id && stack.sku == sku && stack.qty > 0)
-        {
+        if bot_specialist_units(&world, &unboxer.actor_id, &sku) > 0 {
             bought = true;
             break;
         }
     }
     assert!(bought, "unboxer should take underpriced specialist ask");
-    // Advance past the purchase lock so the output is listed at a fee-aware target.
+    // Same-platform Market relist is immediate; wait for the fee-aware listing.
     for _ in 0..20 {
         world.advance_ticks(1);
         if world.market.orders.values().any(|order| {
@@ -942,21 +964,9 @@ fn full_production_catalog_bot_ticks_bounded_deterministic_and_restart_safe() {
         .mint_stack(&seller, &sample_sku, 1, fair, "test", None, None)
         .expect("seller stack");
     let _ = seller_order(&mut original, &seller, &sample_sku, ask, None);
-    let before_units: u64 = original
-        .inventory
-        .stacks
-        .values()
-        .filter(|stack| stack.owner_id == target_bot.actor_id && stack.sku == sample_sku)
-        .map(|stack| stack.qty)
-        .sum();
+    let before_units = bot_specialist_units(&original, &target_bot.actor_id, &sample_sku);
     original.advance_ticks(wait + 1);
-    let after_units: u64 = original
-        .inventory
-        .stacks
-        .values()
-        .filter(|stack| stack.owner_id == target_bot.actor_id && stack.sku == sample_sku)
-        .map(|stack| stack.qty)
-        .sum();
+    let after_units = bot_specialist_units(&original, &target_bot.actor_id, &sample_sku);
     assert!(
         after_units > before_units,
         "full-production category-sampled specialist {sample_sku} must be considered/bought"
@@ -1201,12 +1211,9 @@ fn unboxer_finite_supply_tier_requires_deeper_specialist_discount() {
     for _ in 0..26 {
         world.advance_ticks(1);
     }
-    assert!(
-        !world
-            .inventory
-            .stacks
-            .values()
-            .any(|stack| stack.owner_id == unboxer.actor_id && stack.sku == sku),
+    assert_eq!(
+        bot_specialist_units(&world, &unboxer.actor_id, &sku),
+        0,
         "tier-0 finite supply demands deeper discount than ordinary sticker ask"
     );
     world
@@ -1217,12 +1224,7 @@ fn unboxer_finite_supply_tier_requires_deeper_specialist_discount() {
     let mut bought = false;
     for _ in 0..26 {
         world.advance_ticks(1);
-        if world
-            .inventory
-            .stacks
-            .values()
-            .any(|stack| stack.owner_id == unboxer.actor_id && stack.sku == sku)
-        {
+        if bot_specialist_units(&world, &unboxer.actor_id, &sku) > 0 {
             bought = true;
             break;
         }
@@ -1624,12 +1626,9 @@ fn specialist_buy_respects_seller_fee_and_scarce_guards() {
     for _ in 0..26 {
         world.advance_ticks(1);
     }
-    assert!(
-        !world
-            .inventory
-            .stacks
-            .values()
-            .any(|stack| stack.owner_id == unboxer.actor_id && stack.sku == sku),
+    assert_eq!(
+        bot_specialist_units(&world, &unboxer.actor_id, &sku),
+        0,
         "high seller fee must make the ask unprofitable"
     );
     world
@@ -1640,12 +1639,7 @@ fn specialist_buy_respects_seller_fee_and_scarce_guards() {
     let mut bought = false;
     for _ in 0..26 {
         world.advance_ticks(1);
-        if world
-            .inventory
-            .stacks
-            .values()
-            .any(|stack| stack.owner_id == unboxer.actor_id && stack.sku == sku)
-        {
+        if bot_specialist_units(&world, &unboxer.actor_id, &sku) > 0 {
             bought = true;
             break;
         }
@@ -1704,12 +1698,9 @@ fn specialist_buy_respects_seller_fee_and_scarce_guards() {
     for _ in 0..26 {
         tiered.advance_ticks(1);
     }
-    assert!(
-        !tiered
-            .inventory
-            .stacks
-            .values()
-            .any(|stack| stack.owner_id == unboxer2.actor_id && stack.sku == sku2),
+    assert_eq!(
+        bot_specialist_units(&tiered, &unboxer2.actor_id, &sku2),
+        0,
         "Scarce tier must require a deeper specialist discount"
     );
     assert_bot_finance_invariants(&tiered);

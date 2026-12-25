@@ -5,6 +5,7 @@ use super::{CheckoutLineView, CheckoutPreview, CheckoutRequest};
 use crate::error::WorldError;
 use crate::vault::pricing::{instance_quote, sku_quote};
 use crate::vault::state::{CheckoutChange, HOUSE_RETAIL_ACTOR};
+use domain::enums::TradePlatform;
 
 #[allow(clippy::too_many_lines)]
 fn price_lines(
@@ -74,11 +75,13 @@ fn price_lines(
             let quote = instance_quote(world, &instance, Some(profile_id))?;
             let owned_by_house = instance.owner_id == HOUSE_RETAIL_ACTOR
                 && !instance.is_escrowed()
-                && !instance.is_locked(world.world_time_ms);
+                && !instance.is_locked_for(world.world_time_ms, TradePlatform::NonMarket);
             let promo = world.vault_active_promo(&instance.sku);
             let available = u64::from(owned_by_house);
-            let promo_available_units =
-                promo.as_ref().map(|promo| available.min(promo.remaining()));
+            // SKU-level effective promo units across all available offers, so
+            // a locked/sold line does not report the promo as sold out while
+            // other offers remain. `available` stays per-line (0/1).
+            let promo_available_units = world.vault_effective_promo_available_units(&instance.sku);
             let line_total = quote.sale_cents.max(0);
             lines.push(CheckoutLineView {
                 index,
@@ -123,7 +126,7 @@ fn price_lines(
             }
             *stack_demands.entry(sku.clone()).or_insert(0) += qty;
             let quote = sku_quote(world, &sku, Some(profile_id))?;
-            let stock = world.vault_stock_units(&sku);
+            let stock = world.vault_purchasable_stock_units_at(&sku, world.world_time_ms);
             let promo = quote.promo.as_ref();
             let promo_remaining = promo.map_or(stock, |promo| promo.remaining_qty);
             let effective_available = stock.min(promo_remaining);

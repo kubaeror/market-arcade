@@ -93,7 +93,7 @@ export function LeaderboardTab() {
 
         {leaderboardQuery.isLoading && !data ? (
           <div className="p-4">
-            <SkeletonRows rows={8} label="Loading…" />
+            <SkeletonRows rows={8} label="Loading leaderboard…" />
           </div>
         ) : leaderboardQuery.isError && !data ? (
           <div className="p-4">

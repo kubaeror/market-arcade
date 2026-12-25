@@ -7,21 +7,30 @@ import { shortRef } from '../../../lib/actorLabels'
 import { useCreditSummary } from '../../../hooks/creditQueries'
 import { formatLtvPercent } from '../../../lib/credit'
 import { formatPercentBps, formatUsd } from '../../../lib/format'
+import { isListedOrEscrowed, isLockedOnAnyPlatform } from '../../../lib/locks'
 import { buttonClasses } from '../../ui/buttonClasses'
 import { Panel } from '../../ui/Card'
 import { SkeletonRows } from '../../ui/Skeleton'
 import { ShortcutLink, SmallStat } from './overviewParts'
 
-export function OverviewSidePanels({ items }: { items: InventoryItem[] }) {
+export function OverviewSidePanels({
+  items,
+  worldTimeMs = 0,
+}: {
+  items: InventoryItem[]
+  worldTimeMs?: number
+}) {
   const creditQuery = useCreditSummary(true)
   const credit = creditQuery.data?.summary
   const lockedListed = useMemo(() => {
-    const locked = items.filter((item) => item.locked)
-    const listed = items.filter((item) => item.status === 'listed' || Boolean(item.escrow_order_id))
+    const locked = items.filter(
+      (item) => !isListedOrEscrowed(item) && isLockedOnAnyPlatform(item, worldTimeMs),
+    )
+    const listed = items.filter(isListedOrEscrowed)
     const lockedValue = locked.reduce((sum, item) => sum + item.value_cents, 0)
     const listedValue = listed.reduce((sum, item) => sum + item.value_cents, 0)
     return { locked, listed, lockedValue, listedValue }
-  }, [items])
+  }, [items, worldTimeMs])
 
   return (
     <div className="min-w-0 space-y-4">
@@ -40,7 +49,7 @@ export function OverviewSidePanels({ items }: { items: InventoryItem[] }) {
             }
           >
             {creditQuery.isLoading && !credit ? (
-              <SkeletonRows rows={4} label="Loading…" />
+              <SkeletonRows rows={4} label="Loading credit summary…" />
             ) : credit ? (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-2 text-[11px]">
@@ -84,12 +93,12 @@ export function OverviewSidePanels({ items }: { items: InventoryItem[] }) {
 
           <Panel
             title="Locked & listed"
-            subtitle="Inventory currently unavailable for sale or use"
+            subtitle="Market and Vault/Trade locks plus escrowed listings"
             icon={<Lock className="size-4" aria-hidden />}
           >
             <div className="grid grid-cols-2 gap-2 text-[11px]">
               <SmallStat
-                label="Locked items"
+                label="Locked (any platform)"
                 value={`${lockedListed.locked.length} · ${formatUsd(lockedListed.lockedValue)}`}
               />
               <SmallStat
@@ -98,9 +107,10 @@ export function OverviewSidePanels({ items }: { items: InventoryItem[] }) {
               />
             </div>
             <p className="mt-2 text-[11px] leading-relaxed text-text3">
-              Purchase locks last 30 game minutes; reward, container, trade-up and Armory items use
-              a 6h reward lock (scaled by macro trade-hold policies). Listed items sit in escrow
-              until their order fills or cancels.
+              Market locks block Market only; Vault/Trade locks block Vault/Trade only. Purchase
+              locks last 30 game minutes; reward, container, trade-up and Armory items use a 6h
+              lock (scaled by macro trade-hold policies). Listed items sit in escrow until their
+              order fills or cancels.
             </p>
           </Panel>
 

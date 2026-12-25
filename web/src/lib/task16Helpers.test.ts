@@ -215,8 +215,31 @@ describe('credit helpers', () => {
     const pledged: InventoryItem = { ...base, id: 'inst_2' }
     const locked: InventoryItem = { ...base, id: 'inst_3', locked: true }
     const listed: InventoryItem = { ...base, id: 'inst_4', status: 'listed', escrow_order_id: 'ord_1' }
-    const eligible = eligibleCollateralItems([base, pledged, locked, listed], ['inst_2'])
-    expect(eligible.map((item) => item.id)).toEqual(['inst_1'])
+    const marketLocked: InventoryItem = {
+      ...base,
+      id: 'inst_market',
+      locked: true,
+      lock_scope: 'market',
+      locked_market: true,
+      locked_non_market: false,
+      unlock_at_ms: 1_766_210_060_000,
+      status: 'locked',
+    }
+    const vaultLocked: InventoryItem = {
+      ...base,
+      id: 'inst_vault',
+      locked: true,
+      lock_scope: 'non_market',
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: 1_766_210_060_000,
+      status: 'locked',
+    }
+    const eligible = eligibleCollateralItems(
+      [base, pledged, locked, listed, marketLocked, vaultLocked],
+      ['inst_2'],
+    )
+    expect(eligible.map((item) => item.id)).toEqual(['inst_1', 'inst_market'])
     const key = { ...base, id: 'inst_key', sku: 'key-cs20_stack', tradable: false }
     expect(eligibleCollateralItems([base, key], []).map((item) => item.id)).toEqual(['inst_1'])
     expect(collateralRequestFromItems([base, key])).toEqual({

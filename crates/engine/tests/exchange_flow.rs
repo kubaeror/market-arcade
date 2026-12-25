@@ -6,7 +6,7 @@
 
 mod common;
 
-use domain::enums::{Difficulty, Venue, Wallet};
+use domain::enums::{Difficulty, LockScope, Venue, Wallet};
 use engine::WorldError;
 use engine::exchange::{
     ExchangeOfferRequest, PartnerDecision, PartnerItemSide, PartnerModel, PartnerRef, StackLine,
@@ -185,6 +185,24 @@ fn exchange_gives_items_realized_pnl_and_received_basis() {
         .find(|stack| stack.sku == receive_sku && stack.cost_basis_total_cents == total_cost)
         .expect("received stack basis");
     assert!(stack.unlock_at_ms.is_some());
+    assert_eq!(stack.lock_scope, LockScope::Market);
+    assert_eq!(stack.lock_kind, Some(domain::enums::LockKind::Purchase));
+    let partner = trade_desk(&world, &alice);
+    let partner_received = world
+        .inventory
+        .stacks
+        .values()
+        .find(|stack| {
+            stack.owner_id == partner.actor_id
+                && stack.sku == give_sku
+                && stack.source == "exchange"
+        })
+        .expect("partner received exchange stack");
+    assert_eq!(partner_received.lock_scope, LockScope::Market);
+    assert_eq!(
+        partner_received.lock_kind,
+        Some(domain::enums::LockKind::Purchase)
+    );
     // Two item legs printed (give and receive) on Exchange.
     let tape = world.tape_query(&TapeFilter {
         venue: Some(Venue::Exchange),

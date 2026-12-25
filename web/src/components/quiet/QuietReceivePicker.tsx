@@ -39,7 +39,7 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
       <EmptyState
         icon={<PackageOpen className="size-5" />}
         title="No private inventory"
-        description="This counterparty has no unlocked items in its private book right now."
+        description="This counterparty has no items available on Vault/Trade in its private book right now."
         className="py-8"
       />
     )

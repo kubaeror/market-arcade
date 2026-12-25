@@ -1,6 +1,7 @@
 #![allow(clippy::wildcard_imports)]
 
 use super::*;
+use domain::enums::TradePlatform;
 
 impl World {
     /// Rival capital-war behavior: when a profile outbids a rival it tries to
@@ -85,7 +86,8 @@ impl World {
                         .filter(|stack| {
                             stack.owner_id == firm.actor_id
                                 && stack.qty > 0
-                                && !stack.is_locked(self.world_time_ms)
+                                && !stack
+                                    .is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
                                 && !stack.is_collateral()
                         })
                         .min_by(|a, b| a.id.cmp(&b.id))
@@ -363,7 +365,7 @@ impl World {
             .filter(|stack| {
                 stack.owner_id == firm.actor_id
                     && stack.qty > 0
-                    && !stack.is_locked(self.world_time_ms)
+                    && !stack.is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
                     && !stack.is_collateral()
                     && self.is_sku_tradable(&stack.sku)
             })
@@ -380,7 +382,7 @@ impl World {
             .filter(|instance| {
                 instance.owner_id == firm.actor_id
                     && !instance.is_escrowed()
-                    && !instance.is_locked(self.world_time_ms)
+                    && !instance.is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
                     && self.is_sku_tradable(&instance.sku)
             })
             .map(|instance| instance.id.clone())

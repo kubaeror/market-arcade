@@ -207,4 +207,84 @@ describe('ItemPicker tradability guard', () => {
     expect(screen.getByText('No tradable items available')).toBeInTheDocument()
     expect(screen.queryByText('Service Medal')).not.toBeInTheDocument()
   })
+
+  it('prioritizes the non-tradable reason over disabledReason when only non-tradables are hidden', () => {
+    const key = item({
+      kind: 'stack',
+      id: 'stk_key',
+      instance_id: null,
+      stack_id: 'stk_key',
+      sku: 'key-cs20_stack',
+      name: 'CS20 Case Key',
+      qty: 2,
+      tradable: false,
+    })
+    render(
+      <ItemPicker
+        items={[key]}
+        selection={{ instances: [], stacks: [] }}
+        onChange={vi.fn()}
+        disabledReason="Wait for Vault/Trade locks to expire first."
+      />,
+    )
+    expect(screen.getByText('No tradable items available')).toBeInTheDocument()
+    expect(screen.getByText(/Keys and collectible medals\/trophies are not tradable/)).toBeInTheDocument()
+    expect(screen.queryByText(/Wait for Vault\/Trade locks/)).not.toBeInTheDocument()
+  })
+
+  it('treats expired cached locks as inert when worldTimeMs is supplied', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const now = 1_766_210_000_000
+    const expired = item({
+      id: 'inst_expired',
+      instance_id: 'inst_expired',
+      name: 'AK-47 | Expired Lock',
+      locked: true,
+      lock_scope: 'non_market',
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: now - 1_000,
+      status: 'locked',
+    })
+    render(
+      <ItemPicker
+        items={[expired]}
+        selection={{ instances: [], stacks: [] }}
+        onChange={onChange}
+        worldTimeMs={now}
+      />,
+    )
+    expect(screen.queryByText(/Locked/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Add AK-47 | Expired Lock' }))
+    expect(onChange).toHaveBeenLastCalledWith({ instances: ['inst_expired'], stacks: [] })
+  })
+})
+
+
+describe('ItemPicker per-platform lock copy', () => {
+  it('keeps Market-only locked items selectable with an informational badge', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const marketLocked: InventoryItem = {
+      ...instance,
+      locked: true,
+      lock_scope: 'market',
+      locked_market: true,
+      locked_non_market: false,
+      unlock_at_ms: 1_766_210_000_000 + 42 * 60_000,
+      status: 'locked',
+    }
+    render(
+      <ItemPicker
+        items={[marketLocked]}
+        selection={{ instances: [], stacks: [] }}
+        onChange={onChange}
+      />,
+    )
+    expect(screen.getByText('Locked on Market')).toBeInTheDocument()
+    expect(screen.getByLabelText(/Locked on Market until/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Add AK-47 | Redline' }))
+    expect(onChange).toHaveBeenLastCalledWith({ instances: ['inst_1'], stacks: [] })
+  })
 })

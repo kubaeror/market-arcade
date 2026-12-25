@@ -180,7 +180,7 @@ impl World {
                     } else {
                         stack.origin_source.clone()
                     };
-                    let freed = trial.mint_stack_with_origin(
+                    let freed = trial.mint_stack_with_origin_scoped(
                         actor_id,
                         &sku,
                         take,
@@ -189,6 +189,7 @@ impl World {
                         &origin,
                         stack.unlock_at_ms,
                         stack.lock_kind,
+                        stack.lock_scope,
                     )?;
                     if stack.promo_purchase
                         && let Some(new_stack) = trial.inventory.stacks.get_mut(&freed)

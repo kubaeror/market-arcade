@@ -200,7 +200,7 @@ export function TradeUpCandidatePanel({
         ) : eligibleCandidates.length === 0 ? (
           <EmptyState
             title={`No eligible ${mode} inputs`}
-            description="Trade-up inputs are unlocked unique weapon skins with a trade-up rarity, not Souvenir or Contraband. Open containers or buy eligible skins to build a contract."
+            description="Trade-up inputs are unique weapon skins unlocked on Vault/Trade with a trade-up rarity, not Souvenir or Contraband. Open containers or buy eligible skins to build a contract."
             action={
               <div className="flex flex-wrap justify-center gap-2">
                 <ButtonLink to="/vault" variant="primary" size="sm">

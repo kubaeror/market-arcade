@@ -38,7 +38,7 @@ export function NetWorthHistoryPanel() {
       }
     >
       {loading ? (
-        <SkeletonRows rows={5} label="Loading…" />
+        <SkeletonRows rows={5} label="Loading net worth history…" />
       ) : historyQuery.isError && samples.length === 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-warn/25 bg-warn/[0.04] px-3 py-2.5 text-[11px] text-text2">
           <span>

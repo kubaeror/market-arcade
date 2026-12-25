@@ -118,7 +118,7 @@ export function offerPreviewBlockers(
   }
   const blockers: string[] = []
   if (!preview.items_valid) {
-    blockers.push('Some selected items are locked, escrowed or no longer available.')
+    blockers.push('Some selected items are locked on Vault/Trade, escrowed or no longer available.')
   }
   if (!preview.profile_can_afford) {
     blockers.push('Your Vault Balance cannot cover the top-up and commission.')

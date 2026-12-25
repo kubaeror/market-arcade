@@ -99,7 +99,7 @@ impl From<WorldError> for ApiError {
             WorldError::InsufficientFunds { required_cents, available_cents } => BAD_REQUEST { "required_cents": required_cents, "available_cents": available_cents };
             WorldError::GameResultActionFailed { item_id, code: item_code, message: _ } => BAD_REQUEST { "item_id": item_id, "item_code": item_code };
             WorldError::InsufficientItems { sku, requested, available } => BAD_REQUEST { "sku": sku, "requested": requested, "available": available };
-            WorldError::ItemLocked { item_id, unlock_at_ms } => BAD_REQUEST { "item_id": item_id, "unlock_at_ms": unlock_at_ms };
+            WorldError::ItemLocked { item_id, unlock_at_ms, lock_scope } => BAD_REQUEST { "item_id": item_id, "unlock_at_ms": unlock_at_ms, "lock_scope": lock_scope };
             WorldError::MissingKeys { container_sku, key_sku, required, available } => BAD_REQUEST { "container_sku": container_sku, "key_sku": key_sku, "required": required, "available": available };
             WorldError::ProvenanceIneligible { sku } => BAD_REQUEST { "sku": sku };
             WorldError::LotBidTooLow { minimum_cents } => BAD_REQUEST { "minimum_cents": minimum_cents };

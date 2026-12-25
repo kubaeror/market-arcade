@@ -5,6 +5,12 @@
  */
 
 import type { InventoryItem, MoveInventoryRequest } from '../api/types'
+import {
+  isAvailableForNonMarket,
+  isListedOrEscrowed,
+  isLockedOnAnyPlatform,
+  lockStatusLabel,
+} from './locks'
 import { isItemTradable } from './tradability'
 
 export type InventoryChipId =
@@ -51,7 +57,7 @@ export const INVENTORY_CHIPS: InventoryChipDef[] = [
     label: 'Trade-up eligible',
     title: 'Unlocked unique weapon skins with a valid trade-up rarity',
   },
-  { id: 'locked', label: 'Locked', title: 'Items still inside a trade or reward lock' },
+  { id: 'locked', label: 'Locked', title: 'Items with an active trade lock on Market or Vault/Trade' },
   { id: 'listed', label: 'Listed', title: 'Items escrowed in an open order' },
   {
     id: 'sell_candidates',
@@ -116,8 +122,7 @@ export function isTradeUpEligible(item: InventoryItem): boolean {
   return (
     isItemTradable(item) &&
     item.kind === 'instance' &&
-    !item.locked &&
-    item.status === 'available' &&
+    isAvailableForNonMarket(item) &&
     item.edition !== 'souvenir' &&
     item.category !== 'knives' &&
     item.category !== 'gloves' &&
@@ -137,7 +142,7 @@ export function candidateMatchesMode(item: InventoryItem, mode: TradeUpMode): bo
 }
 
 export function isSellCandidate(item: InventoryItem): boolean {
-  return isItemTradable(item) && item.status === 'available' && !item.locked && item.pnl_cents > 0
+  return isItemTradable(item) && isAvailableForNonMarket(item) && item.pnl_cents > 0
 }
 
 export function isUnderwater(item: InventoryItem): boolean {
@@ -148,8 +153,7 @@ export function isCraftInput(item: InventoryItem): boolean {
   return (
     item.category === 'stickers' &&
     item.kind === 'stack' &&
-    item.status === 'available' &&
-    !item.locked
+    isAvailableForNonMarket(item)
   )
 }
 
@@ -188,9 +192,9 @@ export function itemMatchesChip(
     case 'trade_up_eligible':
       return isTradeUpEligible(item)
     case 'locked':
-      return item.locked || item.status === 'locked'
+      return isLockedOnAnyPlatform(item) || item.status === 'locked'
     case 'listed':
-      return item.status === 'listed' || item.escrow_order_id != null
+      return isListedOrEscrowed(item)
     case 'sell_candidates':
       return isSellCandidate(item)
     case 'underwater':
@@ -246,9 +250,9 @@ export function summarizeInventory(items: InventoryItem[]): {
     } else {
       stackCount += 1
     }
-    if (item.status === 'listed') {
+    if (isListedOrEscrowed(item)) {
       listedCount += 1
-    } else if (item.locked || item.status === 'locked') {
+    } else if (isLockedOnAnyPlatform(item) || item.status === 'locked') {
       lockedCount += 1
     }
   }
@@ -398,21 +402,12 @@ export function humanizeIdentifier(value: string): string {
   return words.length === 0 ? value : words[0].toUpperCase() + words.slice(1)
 }
 
-/** Human-readable lock/listing state used by inventory detail views. */
+/** Human-readable per-platform lock/listing state used by inventory detail views. */
 export function inventoryLockStatusLabel(entry: InventoryItem, worldTimeMs: number): string {
-  if (entry.status === 'listed') {
+  if (entry.status === 'listed' || entry.escrow_order_id != null) {
     return 'Listed in open order'
   }
-  if (entry.locked) {
-    if (entry.unlock_at_ms != null && entry.unlock_at_ms > worldTimeMs) {
-      const totalSeconds = Math.floor((entry.unlock_at_ms - worldTimeMs) / 1000)
-      const hours = Math.floor(totalSeconds / 3600)
-      const minutes = Math.floor((totalSeconds % 3600) / 60)
-      return `Locked · unlocks in ${hours > 0 ? `${hours}h ` : ''}${minutes}m`
-    }
-    return 'Locked'
-  }
-  return 'Available'
+  return lockStatusLabel(entry, worldTimeMs) ?? 'Available'
 }
 
 /** Unique escrow order ids across a multi-entry selection (one order can hold several instances). */

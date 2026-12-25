@@ -1,6 +1,7 @@
 #![allow(clippy::wildcard_imports)]
 
 use super::*;
+use domain::enums::TradePlatform;
 
 impl World {
     pub(crate) fn bot_unboxer(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
@@ -32,7 +33,7 @@ impl World {
             .into_iter()
             .filter(|instance| {
                 !instance.is_escrowed()
-                    && !instance.is_locked(self.world_time_ms)
+                    && !instance.is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
                     && instance.stickers.is_empty()
             })
             .map(|instance| (instance.id.clone(), instance.sku.clone()))
@@ -102,7 +103,7 @@ impl World {
             .into_iter()
             .filter(|stack| {
                 stack.qty > 0
-                    && !stack.is_locked(self.world_time_ms)
+                    && !stack.is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
                     && !stack.is_collateral()
                     && self
                         .catalog
@@ -129,7 +130,7 @@ impl World {
             .into_iter()
             .filter(|instance| {
                 !instance.is_escrowed()
-                    && !instance.is_locked(self.world_time_ms)
+                    && !instance.is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
                     && instance.stickers.len() < 4
             })
             .min_by(|a, b| a.id.cmp(&b.id))

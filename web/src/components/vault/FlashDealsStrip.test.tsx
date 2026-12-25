@@ -98,5 +98,11 @@ describe('FlashDealsStrip', () => {
     expect(screen.getByText('Promo sold out')).toBeInTheDocument()
     expect(screen.queryByText('CS20 Key')).not.toBeInTheDocument()
     expect(screen.getByTitle(/3 of 20 left at promo price — \$0\.48 each/)).toBeInTheDocument()
+    const allocation = screen.getAllByRole('progressbar')[0]
+    expect(allocation).toHaveAttribute('aria-valuenow', '4')
+    expect(allocation).toHaveAttribute('aria-valuemax', '20')
+    expect(allocation.getAttribute('title')).toMatch(
+      /Promo allocation progress: 4 of 20 sold \(3 currently purchasable\)/,
+    )
   })
 })

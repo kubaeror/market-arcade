@@ -51,17 +51,19 @@ export function CreateBundleLotModal({
   open,
   onClose,
   onCreated,
+  worldTimeMs = 0,
 }: {
   open: boolean
   onClose: () => void
   onCreated?: () => void
+  worldTimeMs?: number
 }) {
   const queryClient = useQueryClient()
   const toast = useToast()
   const inventoryQuery = useInventoryList({ group_by: 'none' }, open)
   const inventory = useMemo(
-    () => normalizeSelectableInventory(inventoryQuery.data?.items ?? []),
-    [inventoryQuery.data?.items],
+    () => normalizeSelectableInventory(inventoryQuery.data?.items ?? [], worldTimeMs),
+    [inventoryQuery.data?.items, worldTimeMs],
   )
   const hiddenNonTradableCount = useMemo(
     () => countNonTradableItems(inventoryQuery.data?.items ?? []),
@@ -173,7 +175,7 @@ export function CreateBundleLotModal({
           }
         }}
         title="New bundle lot"
-        description="Escrow any mix of unlocked items into a whole-lot buy-now listing. Buyers pay in Vault Balance; seller commission is 3% on sale."
+        description="Escrow any mix of items available on Vault/Trade into a whole-lot buy-now listing. Buyers pay in Vault Balance; seller commission is 3% on sale."
         size="lg"
         footer={
           <>
@@ -263,10 +265,11 @@ export function CreateBundleLotModal({
                 selection={selection}
                 onChange={setSelection}
                 emptyTitle="No available items to bundle"
-                emptyDescription="Locked, listed or escrowed items cannot enter a bundle lot."
+                emptyDescription="Items locked on Vault/Trade, listed or escrowed cannot enter a bundle lot."
                 heightClass="max-h-[400px]"
-                disabledReason="Unlock or acquire items first."
+                disabledReason="Wait for Vault/Trade locks to expire or acquire tradable items first."
                 excludedNonTradableCount={hiddenNonTradableCount}
+                worldTimeMs={worldTimeMs}
               />
             </div>
           )}

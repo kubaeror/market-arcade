@@ -1,7 +1,7 @@
 //! Wanted Board ad creation, criteria matching, listing filters, cancel and
 //! expiry tick.
 
-use domain::enums::Wallet;
+use domain::enums::{TradePlatform, Wallet};
 
 use super::state::{
     WantedAd, WantedAdRequest, WantedCriteria, WantedFill, WantedInventoryMatch, WantedStatus,
@@ -358,7 +358,7 @@ impl crate::world::World {
             .filter(|instance| {
                 instance.owner_id == profile_id
                     && !instance.is_escrowed()
-                    && !instance.is_locked(now)
+                    && !instance.is_locked_for(now, TradePlatform::NonMarket)
                     && instance_matches_criteria(self, instance, &ad.criteria)
             })
             .collect();
@@ -375,7 +375,7 @@ impl crate::world::World {
         for stack in self.inventory.stacks.values() {
             if stack.owner_id == profile_id
                 && stack.qty > 0
-                && !stack.is_locked(now)
+                && !stack.is_locked_for(now, TradePlatform::NonMarket)
                 && !stack.is_collateral()
                 && sku_matches_criteria(self, &stack.sku, &ad.criteria)
             {

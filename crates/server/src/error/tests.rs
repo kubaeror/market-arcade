@@ -190,12 +190,14 @@ fn world_error_extras_preserve_keys_and_values() {
         WorldError::ItemLocked {
             item_id: "stack-1".to_string(),
             unlock_at_ms: 1_234_567,
+            lock_scope: domain::enums::LockScope::NonMarket,
         },
         StatusCode::BAD_REQUEST,
         "item_locked",
         &[
             ("item_id", json!("stack-1")),
             ("unlock_at_ms", json!(1_234_567)),
+            ("lock_scope", json!("non_market")),
         ],
     );
     assert_world_mapping(

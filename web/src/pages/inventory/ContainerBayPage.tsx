@@ -204,7 +204,7 @@ export function ContainerBayPage() {
       entries: marketLinksFromOutcomes(outcomes, lookup),
       title: 'List selected on Market',
       description:
-        'Market order tickets are per SKU. Open a ticket for each selected outcome SKU to set a limit ask (outcomes remain locked until their reward timer ends).',
+        'Market order tickets are per SKU. Open a ticket for each selected outcome SKU to set a limit ask.',
     })
     setBulkLinksOpen(true)
   }
@@ -355,6 +355,7 @@ export function ContainerBayPage() {
         result={results}
         bigPullThresholdCents={hitThresholdCents}
         outcomesLocked={outcomesLocked}
+        lockScope={results?.lock_scope ?? 'market'}
         lookup={lookup}
         onClose={() => setResultsOpen(false)}
         onSellSelected={sellSelectedOutcomes}

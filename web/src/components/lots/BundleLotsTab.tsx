@@ -62,7 +62,7 @@ export function BundleLotsTab({
       setBuyTarget(null)
       setBuyError(null)
       toast.success(
-        `Bought ${lotTitle(lot)} for ${formatUsd(lot.settlement?.hammer_cents ?? lot.current_price_cents)} — items delivered with a 30-minute lock.`,
+        `Bought ${lotTitle(lot)} for ${formatUsd(lot.settlement?.hammer_cents ?? lot.current_price_cents)} — items delivered with a 30-minute Market lock (available on Vault/Trade immediately).`,
         'Bundle lot purchased',
       )
     },
@@ -140,7 +140,7 @@ export function BundleLotsTab({
           description={
             debouncedSearch
               ? 'Try a different SKU, title or clear the search and status filters.'
-              : 'Fresh worlds start with no lots — other profiles and firms create bundle lots as the world ticks. Bundle any mix of your unlocked items into a whole-lot buy-now listing, or create the first lot now.'
+              : 'Fresh worlds start with no lots — other profiles and firms create bundle lots as the world ticks. Bundle any mix of your items available on Vault/Trade into a whole-lot buy-now listing, or create the first lot now.'
           }
           action={
             debouncedSearch ? (
@@ -176,6 +176,7 @@ export function BundleLotsTab({
       <CreateBundleLotModal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
+        worldTimeMs={worldTimeMs}
         onCreated={() => {
           setStatus('live')
           setSearch('')
@@ -191,7 +192,7 @@ export function BundleLotsTab({
           }
         }}
         title="Buy this bundle lot?"
-        description="The whole lot is bought in one transaction using Vault Balance. All contained items move to your inventory with a 30-minute purchase lock."
+        description="The whole lot is bought in one transaction using Vault Balance. All contained items move to your inventory with a 30-minute Market lock (available on Vault/Trade immediately)."
         confirmLabel={`Buy lot · ${formatUsd(buyPrice)}`}
         variant="primary"
         loading={buyMutation.isPending}

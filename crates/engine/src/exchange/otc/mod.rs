@@ -2,7 +2,7 @@
 //! Desk (Viktor, Vault Balance). Trust-gated negotiated blocks around mid with
 //! public `OTC` tape prints and finite desk books.
 
-use domain::enums::{ContactId, Wallet};
+use domain::enums::{ContactId, TradePlatform, Wallet};
 use serde::{Deserialize, Serialize};
 
 use super::state::OtcTradeRecord;
@@ -245,7 +245,10 @@ fn available_instances(world: &crate::world::World, owner_id: &str, sku: &str) -
         by_sku.get(sku).map_or_else(Vec::new, |ids| {
             ids.iter()
                 .filter_map(|id| world.inventory.instances.get(id))
-                .filter(|instance| !instance.is_escrowed() && !instance.is_locked(now))
+                .filter(|instance| {
+                    !instance.is_escrowed()
+                        && !instance.is_locked_for(now, TradePlatform::NonMarket)
+                })
                 .map(|instance| instance.id.clone())
                 .collect()
         })
@@ -258,7 +261,7 @@ fn available_instances(world: &crate::world::World, owner_id: &str, sku: &str) -
                 instance.owner_id == owner_id
                     && instance.sku == sku
                     && !instance.is_escrowed()
-                    && !instance.is_locked(now)
+                    && !instance.is_locked_for(now, TradePlatform::NonMarket)
             })
             .map(|instance| instance.id.clone())
             .collect()
@@ -269,7 +272,7 @@ fn available_instances(world: &crate::world::World, owner_id: &str, sku: &str) -
 
 fn unit_available(world: &crate::world::World, owner_id: &str, sku: &str, stackable: bool) -> u64 {
     if stackable {
-        world.available_units(owner_id, sku, true)
+        world.available_units_for(TradePlatform::NonMarket, owner_id, sku, true)
     } else {
         u64::try_from(available_instances(world, owner_id, sku).len()).unwrap_or(u64::MAX)
     }

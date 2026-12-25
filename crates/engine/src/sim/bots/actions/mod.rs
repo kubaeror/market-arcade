@@ -2,6 +2,7 @@
 //! cash/budget helpers, two-sided market makers, flippers and snipers using
 //! real engine operations.
 
+use domain::enums::TradePlatform;
 use std::collections::BTreeSet;
 
 use domain::Wallet;
@@ -133,7 +134,7 @@ impl World {
 
     pub(crate) fn bot_available_units(&self, actor_id: &str, sku: &str) -> u64 {
         let stackable = self.catalog.sku(sku).is_some_and(|meta| meta.stackable);
-        self.available_units(actor_id, sku, stackable)
+        self.available_units_for(TradePlatform::Market, actor_id, sku, stackable)
     }
 
     /// Places a non-crossing resting limit/iceberg order for a bot. Escrow

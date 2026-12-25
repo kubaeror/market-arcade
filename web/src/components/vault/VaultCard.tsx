@@ -152,7 +152,7 @@ export function VaultCard({
             {item.buyback_available && item.buyback_cents != null ? (
               <span className="text-mint">{formatUsd(item.buyback_cents)}</span>
             ) : (
-              <span className="text-loss">Off</span>
+              <span className={tradable ? 'text-loss' : 'text-text3'}>Off</span>
             )}
           </p>
           <p className="num mt-0.5">
@@ -235,7 +235,17 @@ export function VaultCard({
               className="text-lavender"
             />
           </div>
-          <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10">
+          <div
+            className="mt-1 h-1 overflow-hidden rounded-full bg-white/10"
+            role="progressbar"
+            aria-label="Promo allocation progress (raw counters)"
+            aria-valuemin={0}
+            aria-valuemax={Math.max(0, promo.qty_limit)}
+            aria-valuenow={Math.max(0, Math.min(promo.qty_limit, promo.qty_sold))}
+            title={`Promo allocation progress: ${promo.qty_sold} of ${promo.qty_limit} sold (${
+              effectivePromoUnits != null ? `${effectivePromoUnits} currently purchasable` : 'no effective units'
+            })`}
+          >
             <div
               className="gradient-primary h-full rounded-full"
               style={{ width: `${promoProgressBps / 100}%` }}

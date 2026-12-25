@@ -390,11 +390,32 @@ parentheses; all validated at startup by the server):
   atomic); Exchange/Wanted/OTC/Quiet/Lot settlements move cash and items only
   after validation; credit borrow/repay/collateral mutations roll back on
   failure; predictions trade fees/pool/position updates are atomic.
-- **Locking:** trade purchase locks (30 game minutes × active trade-lock
-  multiplier), reward/container/trade-up/Armory locks (6 game hours ×
-  multiplier), collateral locks, escrow and Quiet escrow are enforced
-  consistently across all venues. Items/cash locked or escrowed cannot be
-  double-spent; expired offers/blocks release escrow on expiry or tick.
+- **Locking:** Platform 1 is the Market order book; Platform 2 is VAULT730
+  and every other venue (Vault checkout/buyback, Shop trade, Exchange/Trade,
+  OTC, Quiet Desk, Lot House, Wanted Board, Credit, rewards/quests,
+  containers, trade-up, Armory and Games). Every active lock carries a
+  `lock_scope` of `market` (blocks Market actions), `non_market` (blocks
+  Platform 2 actions) or `both` (legacy/generic default for snapshots missing
+  the field). Acquisition on a platform writes the opposite-platform scope:
+  Market acquisitions lock `non_market` (purchase duration: 30 game minutes ×
+  active trade-lock multiplier); Platform 2 acquisitions lock `market` with
+  the source duration/kind (purchase or reward/container/trade-up/Armory 6
+  game hours × multiplier). Same-platform trades/transfers remain unlocked;
+  transfers re-lock the receiver for the opposite platform without inheriting
+  the seller's opposite-platform lock. Seeded partner/quiet/desk showcase
+  locks stay `both`. Games prizes remain unlocked. Expired locks are inert and
+  non-tradable items stay rejected regardless of lock state. Items/cash
+  locked or escrowed cannot be double-spent; expired offers/blocks release
+  escrow on expiry or tick. Internal moves (lockers, partial stack splits,
+  stickers, certification, Market Maker consolidation) preserve the lock
+  record, and every venue escrow return (order/iceberg stacks, Lot House,
+  Quiet Desk, Credit collateral) restores the exact per-stack scope/kind/
+  expiry. Inventory DTOs expose `lock_scope`, `locked_market`,
+  `locked_non_market`, `lock_kind`, `unlock_at_ms` and legacy `locked`;
+  Trade/partner read models expose the same per-platform fields, and
+  container outputs carry `lock_scope: market`. `item_locked` responses
+  include `item_id`, `unlock_at_ms` and `lock_scope` so clients can name the
+  blocked platform.
 - **Read purity:** GET endpoints are read-only (including lazy repairs that do
   not bump revision except documented provenance activation); they never
   mutate economic state. Deferred catch-up progress is reported through
@@ -715,7 +736,7 @@ variable (otherwise `404 not_found`).
 All non-2xx responses (including JSON extractor failures and unknown routes)
 use `{ "error": { "code", "message", ...extras } }`. Codes are stable
 snake_case identifiers. Extras such as `active_profile`, `required_cents`,
-`available_cents`, `item_id`, `unlock_at_ms`, `contact`, `required`, `current`,
+`available_cents`, `item_id`, `unlock_at_ms`, `lock_scope`, `contact`, `required`, `current`,
 `max`, `scope`, `sku`, `changed_lines`, `new_total_cents`, `ltv_bps`,
 `max_ltv_bps`, `exposure` and `resume_below` are attached where documented in
 the domain sections. FastAPI-style validation is not used; malformed/missing
@@ -1476,7 +1497,9 @@ inventory_cost_basis_cents`; `realized_profit_cents` is the lifetime realized
 trading P&L. `recent_notifications` and `recent_journal` keep up to 20 newest
 entries (engine bounds full histories to 100/200 per profile). Notification
 rows include `read` (server-persisted) and `read_at_ms` (real UTC ms or
-`null`). `contacts` is keyed by the twelve fixed contact ids. `lock_rules` are
+`null`); `trade_lock_expired` rows additionally include optional `lock_scope`
+(`market|non_market|both`), omitted for unrelated kinds. `contacts` is keyed
+by the twelve fixed contact ids. `lock_rules` are
 the active game-time lock durations (purchase 30 game minutes, reward 6 game
 hours, offer expiry 12 game hours) plus the default trade-lock multiplier in
 bps.
@@ -1530,7 +1553,7 @@ orders (including supported bot/backed-MM asks) are eligible; own orders,
 Vault, auctions, Exchange and Wanted liquidity are never touched. Purchases
 settle through the normal Market matching pipeline: buyer Market balance is
 debited atomically, the seller pays the normal fee, items transfer into the
-buyer's inventory with the standard purchase lock and cost basis, and a Global
+buyer's inventory with the standard Market-scoped purchase lock (`lock_scope: non_market`) and cost basis, and a Global
 Tape print plus buyer/seller notifications and journal entries are written. An
 additional `auto_buy_fill` profile notification and journal entry are emitted
 for each trigger. Insufficient funds, no qualifying ask, cooldown or price /
@@ -2205,7 +2228,7 @@ In addition to the shared auth/session/persistence codes:
 | 400 | `invalid_iceberg`, `invalid_ladder`, `invalid_basket` | Malformed advanced order request |
 | 400 | `insufficient_funds` | Buyer lacks cash; adds `required_cents`, `available_cents` |
 | 400 | `insufficient_items` | Seller lacks unlocked/un-escrowed units; adds `sku`, `requested`, `available` |
-| 400 | `item_locked` | Selected item is under a trade lock; adds `item_id`, `unlock_at_ms` |
+| 400 | `item_locked` | Selected item is under a trade lock blocking the attempted platform; adds `item_id`, `unlock_at_ms`, `lock_scope` (`market\|non_market\|both`) |
 | 400 | `self_match` | Market IOC order would only match the same owner's resting orders |
 | 400 | `no_liquidity` | Market IOC confirm cap matches no resting liquidity |
 | 400 | `invalid_sort` | Unknown `sort` on `/api/market/items` |
@@ -2424,7 +2447,9 @@ within the SKU variant `[min_float_micro, max_float_micro]` range
 (`min_float`, `top_0_01_pct`, `top_0_1_pct`, `top_1_pct`, `top_5_pct`,
 `top_10_pct`); all three are `null`/`[]` when no instance float is attached.
 `delivery_lock_ms` is the effective purchase lock applied to fills
-(`purchase_lock_ms × trade-lock multiplier`); `promo_purchase` is always
+(`purchase_lock_ms × trade-lock multiplier`; Market fills receive
+`lock_scope: non_market`, blocking Platform 2 while relisting on Market stays
+allowed); `promo_purchase` is always
 `false` on Market cards (capped-buyback promo marker belongs to Vault
 purchases).
 
@@ -2709,7 +2734,9 @@ Every public fill creates exactly one Global Tape entry (`BIG PRINT` when gross
 ≥ `market.big_print_threshold_cents`, default $500), updates last/mid,
 candles/volume/stats, reference/FVM and MIB signals, and records
 notifications/journal entries for involved profiles. Bought items receive a
-purchase lock (`unlock_at_ms`); locked items cannot be listed or sold.
+purchase lock blocking Platform 2 (`lock_scope: "non_market"`,
+`unlock_at_ms`); they can be relisted on Market immediately, while items
+locked for Market cannot be listed or sold there until expiry.
 
 **200 OK** (fields flattened):
 
@@ -3408,14 +3435,22 @@ related legacy venue state; legacy owned items remain owned in inventory.
   `qty_sold`, `remaining_qty`, `start_at_ms`, `end_at_ms`, `active`,
   `promo_available_units`, plus `campaign_id` (`camp_00000001`, 8-digit serial)
   / `campaign_kind` when owned by a hero campaign. Expired or exhausted promos
-  are inactive. Effective promo availability is centralized in the engine:
-  for an active eligible promo, `promo_available_units = min(purchasable retail
-  stock, remaining_qty)` (stackable stock from `vault_stock_units`; unique
-  SKUs count unlocked, unescrowed available offer instances and never
-  locked/escrowed non-purchasable slots). `None` means no active eligible
-  promo applies; `Some(0)` means sold out at the promo price. Raw
-  `remaining_qty`/`qty_limit`/`qty_sold` stay available for progress and cap
-  display but are never the authoritative purchasable quantity.
+  are inactive. Effective promo availability is centralized in the engine and
+  evaluated at the read's evaluation time (stored world time for instant
+  surfaces, effective projected idle time for `/api/vault/promos`,
+  `/api/vault/campaigns` and `/api/vault/deals`): for an active eligible promo,
+  `promo_available_units = min(purchasable retail stock, remaining_qty)` where
+  stackable SKUs use enforceable house stock (unlocked, non-collateral concrete
+  house stacks at the evaluated time plus virtual baseline remaining when
+  virtual supply is enabled, capped by tracked stock) and unique SKUs count
+  unlocked, unescrowed available offer instances at the evaluated time and
+  never locked/escrowed/collateral non-purchasable slots. Lock expiry is
+  therefore checked at the evaluated/projected time, not only persisted
+  `world_time_ms`. `None` means no active eligible promo applies; `Some(0)`
+  means sold out at the promo price. Raw `remaining_qty`/`qty_limit`/`qty_sold`
+  (and campaign `stock_left`/`stock_total`, deals `promo_remaining`) are raw
+  promo allocation counters kept for lifecycle, progress bars and cap display
+  only; they are never the authoritative purchasable quantity.
   Fresh and hydrated legacy worlds auto-seed 4–6 active hero campaigns and 1
   upcoming campaign from `events.json` `promo_campaigns` templates (weighted,
   deterministic by seed/serial, duration 6–36 game hours, countdowns, real
@@ -3568,12 +3603,14 @@ from an active promo (so a purchase carries the R14 capped-buyback marker);
 `buyback_available: false` and `buyback_cents: null`).
 `promo_available_units` is the effective purchasable promo quantity at the
 item's active promo price: `null` when there is no active eligible promo;
-otherwise `min(purchasable retail stock, promo.remaining_qty)` where unique
-SKUs use unlocked/unescrowed available offer instances (never non-purchasable
-locked/escrowed slots). `0` means sold out at the promo price. The nested
-`promo` view carries the same `promo_available_units` alongside raw counters.
-Detail flattens the summary fields and `quote` (`VaultSkuQuote`) repeats
-`promo_available_units`.
+otherwise `min(purchasable retail stock, promo.remaining_qty)` where stackable
+SKUs use enforceable house stock (unlocked, non-collateral concrete house
+stacks at the evaluated time plus virtual remaining when enabled, capped by
+tracked stock) and unique SKUs use unlocked/unescrowed available offer
+instances at the evaluated time (never locked/escrowed/collateral slots). `0`
+means sold out at the promo price. The nested `promo` view carries the same
+`promo_available_units` alongside raw counters. Detail flattens the summary
+fields and `quote` (`VaultSkuQuote`) repeats `promo_available_units`.
 
 **Errors:** `400 invalid_sort`, `400 invalid_request`. Responses carry a strong
 `ETag` keyed by normalized filters/search/sort/page/per_page, world
@@ -3630,11 +3667,17 @@ change detection. Response fields (top level plus `revision`, `world_time_ms`):
 `instance_unavailable`, `total_changed`), `total_cents`,
 `expected_total_cents`, `total_changed`, `all_available`, `balance_cents`,
 `sufficient`, `shortfall_cents`, `item_count`, `requires_confirmation`.
-`available` for promo lines is bounded by `min(stock, promo.remaining_qty)`.
-`promo_available_units` explicitly reports that effective promo quantity for
-promo lines (`null` when no active promo applies; `0` means sold out at the
-promo price; for unique instance lines `0`/`1` capped by `remaining_qty`),
-and `promo_qty_limit` carries the raw `qty_limit` for `X of Y` display.
+`available` is the per-line purchasable quantity at stored world time: for
+stack lines it is `min(purchasable retail stock, promo.remaining_qty)` (never
+stock from locked/escrowed/collateral concrete house stacks), and for unique
+instance lines it is `0`/`1` for that exact house offer. `promo_available_units`
+reports the SKU-level effective promo quantity (`null` when no active promo
+applies; `0` means sold out at the promo price; otherwise `min(purchasable
+retail stock, promo.remaining_qty)` for both stack and unique instance lines,
+so an unavailable unique line keeps `available: 0` while reporting remaining
+effective promo units for other offers), and `promo_qty_limit` carries the raw
+`qty_limit` for `X of Y` display. Raw `promo.remaining_qty` counters remain
+progress/lifecycle data, not the authoritative purchasable quantity.
 
 **Errors:** `401 unauthorized`, session/validation errors, `404 sku_not_found`
 /variant shape errors (`invalid_qty`).
@@ -3645,8 +3688,8 @@ Requires active session cookie. Same request body as preview. Executes
 all-or-nothing: revalidates stock, current prices, active promos and Vault
 Balance; if nothing changed (or `accept_changed` is true and stock is
 available) it debits Vault Balance, transfers stock/ownership, allocates cost
-basis equal to the price paid, applies the purchase lock (`purchase_unlock_at_ms`,
-`lock_kind: purchase`), auto-files acquisitions with the profile's rules,
+basis equal to the price paid, applies the purchase lock (`purchase_unlock_at_ms`, `lock_kind: purchase`,
+`lock_scope: market`), auto-files acquisitions with the profile's rules,
 appends one `vault_retail` Global Tape print per line with promo id related
 ids, decrements promo `qty_sold`, updates stock/intake/house books, writes one
 `VaultPurchase` ledger entry, records public provenance trade entries for
@@ -3791,8 +3834,10 @@ Each campaign (`PromoCampaignView`) carries `id`, `template_id`, `kind`,
 `stock_left`, `promo_available_units`, `featured_skus`, `items` and
 `boom_kinds`. `stock_total`/`stock_left` are raw campaign promo allocation sums
 used for lifecycle state; `promo_available_units` is the effective sum of
-`min(purchasable stock, remaining)` across campaign promos active at the
-evaluated time and is the authoritative purchasable quantity for UI. Each item
+`min(enforceable house stock, remaining)` across campaign promos active at the
+evaluated time (locks evaluated at that projected time; raw promo `remaining`
+counters remain progress display only) and is the authoritative purchasable
+quantity for UI. Each item
 has `sku`, `base_id`, `name`, `base_name`, `image`, `category`, `rarity`,
 `collection`, `stackable`, `reference_price_cents`, `fvm_cents`,
 `price_cents` (normal Vault sale), `sale_price_cents` (real promo sale),
@@ -3919,8 +3964,19 @@ action).
 
 ### `GET /api/inventory` and `GET /api/inventory/groups`
 
-Requires active session cookie. Same response shape for both. Query
-parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
+Requires active session cookie. Same response shape for both. Each entry
+exposes `lock_scope` (`market`, `non_market`, `both`), per-platform flags
+`locked_market`/`locked_non_market`, and the legacy `locked` bit (any active
+lock) for compatibility. `lock_scope` is the stored scope record; `both` is
+also the neutral default on unlocked/legacy records, so clients must use
+`locked_market`/`locked_non_market` (or `unlock_at_ms`) to determine active
+locks. **Final legacy status contract:** `locked` is true when any platform
+lock is active; derived `status` (`available|locked|listed`, listed takes
+precedence) and the `status=` filter/group-by keep any-active-lock semantics
+and do not model per-platform availability. Clients must use
+`locked_market`/`locked_non_market` for venue-specific actions (a Market-only
+lock has `status: "locked"` yet remains available on Vault/Trade, and vice
+versa); expired locks are inert. Query parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
 `rarity`, `collection`, `locker`, `status`, `source`), `sort` (`name`,
 `rarity`, `unit_fvm`, `value`, `stack_value`, `qty`, `float`, `wear`, `pnl`,
 `cost_basis`, `acquired`, `unlock_time`, `collection`, `container_opens`,
@@ -3967,6 +4023,9 @@ excluded when set).
     "stickers": [],
     "sticker_previews": [],
     "locked": false,
+    "lock_scope": "both",
+    "locked_market": false,
+    "locked_non_market": false,
     "lock_kind": null,
     "unlock_at_ms": null,
     "escrow_order_id": null,
@@ -4153,11 +4212,14 @@ bounded by containers, matching keys and `crafting.containers.max_bulk_open`
 `odds` (`target_sku`, `base_id`, `rarity`, `group`, `probability_bps`,
 `is_rare_special`, `stat_trak_chance_bps`, `stat_trak_sku`,
 `estimated_value_cents`, `estimated_stat_trak_value_cents`), `lock_ms`,
-`big_pull_threshold_cents`. EV uses current FVM and configured StatTrak
-chances; key-required containers consume keys. Open is atomic: consumes
-containers and keys (locked containers are openable), rolls deterministic RNG
-(seed + open serial), mints outputs with derived float/wear, pattern
-seed/label, `lock_kind: container` for `reward_lock_ms × trade-lock
+`lock_scope` (`market`), `big_pull_threshold_cents`. EV uses current FVM and
+configured StatTrak chances; key-required containers consume keys. Open is
+atomic: consumes containers and keys (input trade locks are intentionally not
+enforced, so locked containers/keys remain openable; outputs receive
+`lock_kind: container` and `lock_scope: market`, blocking Market for the lock
+duration while remaining available on Vault/Trade immediately), rolls
+deterministic RNG (seed + open serial), mints outputs with derived float/wear,
+pattern seed/label, `lock_kind: container` for `reward_lock_ms × trade-lock
 multiplier`, inherits proportional container + key basis, auto-files outputs,
 emits `SupplyChange`/`AttentionSignal` (`big_pull`), records `unboxed`
 provenance (BIG PULL flag) for eligible instances and returns `revision`,
@@ -4168,7 +4230,7 @@ provenance (BIG PULL flag) for eligible instances and returns `revision`,
 `float_badges`, `wear`, `edition`, `pattern_seed`, `pattern_label`,
 `stat_trak`, `estimated_value_cents`, `cost_basis_cents`, `big_pull`),
 `total_estimated_value_cents`, `best_value_cents`, `big_pulls`,
-`lock_until_ms`, `message`.
+`lock_until_ms`, `lock_scope` (`market`), `message`.
 
 **Errors:** `404 container_not_openable`, `400 missing_keys` (extras
 `container_sku`, `key_sku`, `required`, `available`), `400 insufficient_items`
@@ -4196,7 +4258,8 @@ StatTrak Covert contracts only allow knives. Preview response: `instance_ids`,
 Execute rolls collection share then uniformly among eligible outputs,
 normalized float `(float − min)/(max − min)` average mapped to output
 `min + avg × (max − min)`, derives wear, mints an instance with
-`lock_kind: trade_up` (`reward_lock_ms × multiplier`), basis = sum of input
+`lock_kind: trade_up` and `lock_scope: market` (`reward_lock_ms × multiplier`,
+available on Vault/Trade immediately), basis = sum of input
 bases, source `trade_up`, pattern seed/label, auto-files it, emits MIB
 `SupplyChange`/`DemandSignal`, records `forged` provenance for eligible
 instances and returns `consumed_instance_ids`, `collection`,
@@ -5048,7 +5111,7 @@ edition?, locked? }`. `quantity` defaults to `1` (max 1000): stackable SKUs
 mint one stack of that quantity (default basis = seed price × quantity);
 unique SKUs mint `quantity` instances (default float = midpoint of the SKU
 float range, default wear/edition from catalog, default per-instance basis =
-seed price). `locked: true` applies a 6-hour reward lock. Returns `{ revision,
+seed price). `locked: true` applies a legacy 6-hour `both` reward lock (test-only; production acquisitions write concrete scopes). Returns `{ revision,
 profile_id, sku, quantity, stack_ids: [], instance_ids: [] }`.
 
 ### `POST /api/test/ticks`
@@ -5194,7 +5257,9 @@ anti-snipe 5 min max 6, max 20 active lots, durations, min increment
 `max(50¢, 2%)`). Offer expiry uses `config.locks.offer_expiry_ms` (12 game
 hours). Non-profile partner/desk/quiet actors have finite Vault/Market
 accounts; they are never silently minted money on debit/credit. Received
-items in every public venue get a 30 game-minute purchase lock.
+items in every Platform 2 public venue get a 30 game-minute Market lock
+(`lock_scope: market`; blocked on Market, available on Vault/Trade
+immediately).
 
 ### Exchange (`exchange/`)
 
@@ -5246,7 +5311,8 @@ and the five collectible kinds are excluded; see
   `base_name`, `image`, `category`, `category_name`, `rarity`, `rarity_name`,
   `rarity_color`, `collection?`, `collection_name?`, `wear_name?`,
   `stickers[{slot,sticker_sku,name,image}]`, `reference_price_cents`,
-  `discount_vs_reference_bps` (unit basis) and `unlock_at_ms?`. Partner books,
+  `discount_vs_reference_bps` (unit basis), `unlock_at_ms?`, `lock_scope`,
+  `locked_market`, `locked_non_market` and `lock_kind?`. Partner books,
   trade inventory, suggestions, budget selection and partner counts exclude
   non-tradables (keys and five collectible kinds); corrupted/blank rows are
   skipped. Unknown partner: `404 partner_not_found`.
@@ -5273,7 +5339,14 @@ and the five collectible kinds are excluded; see
   `float_micro?`, `stickers[{slot, sticker_sku, name, image, value_cents}]`,
   `sticker_count`, `fvm_cents`, `reference_price_cents`,
   `partner_value_cents` (unit `PartnerGives` price), `discount_vs_reference_bps`,
-  `below_steam`, `unlock_at_ms?`, `locked`. `lock=instant` excludes locked
+  `below_steam`, `unlock_at_ms?`, `locked`, `lock_scope` (`market`,
+  `non_market`, `both`; `both` is also the neutral default for unlocked
+  records), `locked_market`, `locked_non_market` and `lock_kind?`
+  (`purchase|reward|container|trade_up|armory`). Legacy `locked` is the
+  Platform 2 (NonMarket) trade-lock flag used by the card/`lock=` filters;
+  Market-only locked partner positions stay visible and selectable on
+  Platform 2, while Vault/Trade-locked positions are hidden unless included
+  by `lock=locked`/`ending_soon`. `lock=instant` excludes locked
   positions; `lock=locked` returns only locked positions; `lock=ending_soon`
   returns locked positions unlocking within `ending_within_ms`; `lock=any`
   includes disabled locked cards (preview/create still reject locked
@@ -5299,7 +5372,7 @@ and the five collectible kinds are excluded; see
   default), give_instances[], give_stacks[{sku,qty}], budget_cents?,
   include_topup? (default true), limit? (1..=20, default 6) }`. Validates the
   give basket (`400 invalid_offer` for empty selection/duplicates,
-  `400 item_locked` with `item_id`/`unlock_at_ms` for locked items,
+  `400 item_locked` with `item_id`/`unlock_at_ms`/`lock_scope` for locked items,
   `404 instance_not_found`/`sku_not_found`, `400 invalid_amount` for negative
   budget, `404 partner_not_found`). `vault_balance_cents` reports the effective
   budget balance (viewer Vault Balance for profiles, top-up budget for
@@ -5337,17 +5410,25 @@ and the five collectible kinds are excluded; see
   from list/detail (`404 offer_not_found`) and rejected at settlement.
 - **Trade lock expiry notifications:** `on_venues_tick` calls
   `sweep_trade_lock_notifications(now_ms)`, which scans locked instances **and
-  stacks** whose lock expired and records each `instance_id:unlock_at_ms` /
-  `stack:stack_id:unlock_at_ms` once in `world.trade_lock_notified`
-  (deterministic and idempotent per tick). Owned profile items/stacks notify
-  their owner; Trade Desk locked showcase unlocks notify every non-retired
-  profile; other Trade partner items/stacks notify profiles that track the SKU
-  via watchlist or Trade favorites. Only profiles and listed Trade partner
-  actors (Trade Desk, contacts, four legacy bot firms) are swept, avoiding
-  snapshot growth from unrelated simulation actors. Legacy hydration marks
-  already-expired locks as handled so old locks never trigger a retroactive
-  notification burst on the first tick. Notifications use kind
-  `trade_lock_expired` and deep-link to `/trade`.
+  stacks** whose lock expired and records each scope-aware
+  `instance_id:unlock_at_ms:scope` / `stack:stack_id:unlock_at_ms:scope` key
+  once in `world.trade_lock_notified` (deterministic and idempotent per tick).
+  Legacy pre-scope `instance_id:unlock_at_ms` / `stack:stack_id:unlock_at_ms`
+  keys remain recognized on read so upgraded snapshots do not duplicate
+  notifications. Owned profile items/stacks notify their owner; Trade Desk
+  locked showcase unlocks notify every non-retired profile; other Trade
+  partner items/stacks notify profiles that track the SKU via watchlist or
+  Trade favorites. Only profiles and listed Trade partner actors (Trade Desk,
+  contacts, four legacy bot firms) are swept, avoiding snapshot growth from
+  unrelated simulation actors. Legacy hydration marks already-expired locks
+  as handled so old locks never trigger a retroactive notification burst on
+  the first tick. Notifications keep kind `trade_lock_expired` and include an
+  optional `lock_scope` extra plus platform-aware title/copy: `market` scope
+  says the item is now available on Market (`Market lock expired`, deep-link
+  `/market`), `non_market` says available on Vault/Trade (`Vault/Trade lock
+  expired`, deep-link `/trade`), and legacy `both` says available on Market
+  and Vault/Trade (`Trade lock expired`, deep-link `/trade`); `lock_scope`
+  is omitted from unrelated notification kinds.
 - **Partner bot/contact books:** `ensure_partner_bot_assortment` adds rich
   deterministic stock to `bot_collector|bot_flipper|bot_whale|bot_sniper`
   (18 stacks + 24 varied unique skins, 1–3 applied stickers on every other
@@ -5406,7 +5487,8 @@ profile top-up and commission (all validated upfront); top-ups settle in
 Vault Balance both directions with ledger entries (`ExchangeSettlement`,
 `Fee`). Settlement runs transactionally on a world clone and commits only
 when every cash, item and tape step succeeds (late failures leave state
-unchanged). Received unique instances/stacks get a 30m purchase lock; public
+unchanged). Received unique instances/stacks get a 30m Market-scoped purchase lock
+(blocks Market only; available on Vault/Trade immediately); public
 Exchange pedigree is recorded for unique instances. **Tape prints:** exactly
 one `venue: "exchange"` print per item leg (given and received lines) at
 partner valuation, gross = partner line value, qty = line units, related id =
@@ -5421,8 +5503,11 @@ tradable VAULT730 Shop (Vault retail) SKUs, with active Vault promos and
 Vault-Balance-only top-up. Give-side items are valued at **TradeDesk receive
 valuation (83% FVM)** plus the permanent A-1 `promo_purchase` cost-basis guard;
 receive-side items use Vault retail sale pricing with active promo discounts,
-effective availability `min(purchasable stock, promo.remaining_qty)` and
-existing Vault stock/promo/unique-slot helpers. Neither keys nor the five
+effective availability `min(purchasable retail stock, promo.remaining_qty)`
+at stored world time (stackable stock is enforceable unlocked/non-collateral
+house stock plus virtual remaining; unique offers exclude
+locked/escrowed/collateral slots) and existing Vault stock/promo/unique-slot
+helpers. Neither keys nor the five
 hidden collectible kinds are tradable: they are excluded from the shop catalog
 and rejected on both give and receive sides with `409 item_not_tradable`
 (`sku` extra); keys remain purchasable only through normal Vault checkout.
@@ -5471,7 +5556,12 @@ or ETag/cache write).
   need exactly one of `instance_id` (unique house offer; qty 1/default) or
   `sku` (stackable; qty default 1, positive). Give items must be owned,
   unlocked, non-collateral, non-escrowed and tradable; receive items must be
-  currently available house retail offers/stock and tradable. Preview returns
+  currently available house retail offers/stock and tradable. Stack preview
+  availability reflects enforceable house stock: concrete house stacks that
+  are locked, collateral-pledged or otherwise unavailable at preview time
+  reduce the reported `available` count (invalid lines report `out_of_stock`
+  and execute returns `shop_trade_conflict` without mutation instead of
+  surfacing a late lock/stock error). Preview returns
   **200 OK** flattened with `revision`, `world_time_ms`: `valid`,
   `can_execute`, `all_available`, `sufficient_balance`, `give_lines[]`,
   `receive_lines[]`, `changed_lines[]`, `issues[]`, `give_value_cents`,
@@ -5493,7 +5583,10 @@ or ETag/cache write).
     `promo_id?`, `promo_discount_bps?`, `promo_end_at_ms?`,
     `promo_remaining_qty?`, `promo_qty_limit?`, `promo_available_units?`
     (effective units at the promo price, `min(purchasable stock, remaining)`
-    for stacks; `0`/`1` line availability for unique instances).
+    for stacks; `0`/`1` line availability for unique instances). Stale
+    unavailable virtual unique offer lines are priced with the deterministic
+    virtual offer's instance quote (attribute premium included) in both the
+    line and `changed_lines.current_unit_price_cents`, matching Vault detail.
   - `changed_lines[]` reuses `CheckoutChange`: receive line index entries for
     `price_changed` (wrong `expected_unit_price_cents`), `out_of_stock`,
     `promo_changed`, `instance_unavailable`; synthetic entries with `index =
@@ -5510,7 +5603,7 @@ or ETag/cache write).
   - Typed errors: `400 invalid_qty` (empty side, duplicate refs/SKU,
     zero/overflow qty, missing/both refs, wrong stack/unique shape, escrowed
     instance), `400 invalid_amount`, `400 item_locked` (`item_id`,
-    `unlock_at_ms`), `400/404 sku_not_found`, `404 instance_not_found`,
+    `unlock_at_ms`, `lock_scope`), `400/404 sku_not_found`, `404 instance_not_found`,
     `409 collateral_locked` (`item_id`), `409 item_not_tradable` (`sku`),
     `409 catching_up`/session errors, `401 unauthorized`.
 
@@ -5554,7 +5647,7 @@ or ETag/cache write).
     duplicate mint; stack lots split proportionally); received items enter
     player inventory through Vault checkout helpers with source `"vault"`,
     cost basis = actual sale price paid (promo sale price for promo lines),
-    `promo_purchase: true` for promo-priced lines, normal Vault purchase lock
+    `promo_purchase: true` for promo-priced lines, normal Vault Market-scoped purchase lock
     (`lock_kind: purchase`, `lock_until_ms`), auto-file rules, virtual unique
     slot minting/sold-slot tracking and virtual stack sale accounting; promo
     units are consumed atomically with stock; house books record the receive
@@ -5856,7 +5949,7 @@ commission (`bundle_commission_bps` 300 or `auction_seller_commission_bps`
 500). The lot price is allocated across positions proportionally to FVM
 (`allocate_proportional`, largest-remainder so allocations sum exactly to the
 hammer). Each unique instance enters buyer inventory with basis = allocated
-price, a 30m purchase lock and public `Lot` pedigree at the venue
+price, a 30m Market-scoped purchase lock and public `Lot` pedigree at the venue
 (`bundle|auction|liquidation`); stack lines mint with allocated total basis
 and 30m lock. **Prints:** exactly one tape print per lot position with the
 venue `bundle|auction|liquidation`, qty = position units, gross = allocated
@@ -6031,7 +6124,7 @@ and league membership. Difficulty scaling multiplies `count` and
 `min_value_cents` via `difficulty_scale_micro`; cash rewards multiply by
 `quest_cash_reward_multiplier_micro` (half-up) and are recorded as external
 inflows (`LedgerKind::QuestCashReward`). Claims mint loot deterministically
-with reward lock 6h × multiplier and cost basis = FVM at receipt; XP grants
+with a Market-scoped reward lock (6h × multiplier) and cost basis = FVM at receipt; XP grants
 also progress active Armory passes. Quest claim and choice mutations are
 atomic transactional clones (failed reward/effect application leaves world
 state unchanged, and retries cannot duplicate rewards).

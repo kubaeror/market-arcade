@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use domain::enums::{ContactId, Difficulty, Wallet};
+use domain::enums::{ContactId, Difficulty, LockScope, Wallet};
 use domain::money::Money;
 
 use crate::contacts::ContactTrustState;
@@ -166,6 +166,10 @@ pub struct Notification {
     /// Real UTC timestamp when the notification was marked read.
     #[serde(default)]
     pub read_at_ms: Option<i64>,
+    /// Optional lock platform scope for trade-lock expiry notifications
+    /// (`market`, `non_market`, `both`). Omitted for unrelated notifications.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_scope: Option<LockScope>,
 }
 
 /// User-set price alert target for one watched SKU. Thresholds fire once per
@@ -432,6 +436,20 @@ impl Profile {
         title: &str,
         message: &str,
     ) -> u64 {
+        self.push_notification_scoped(at_ms, world_time_ms, kind, title, message, None)
+    }
+
+    /// Appends a bounded notification with an optional lock platform scope
+    /// extra (used by platform-aware trade-lock expiry notifications).
+    pub fn push_notification_scoped(
+        &mut self,
+        at_ms: i64,
+        world_time_ms: i64,
+        kind: &str,
+        title: &str,
+        message: &str,
+        lock_scope: Option<LockScope>,
+    ) -> u64 {
         let id = self.next_entry_id;
         self.next_entry_id = self.next_entry_id.saturating_add(1);
         self.notifications.push(Notification {
@@ -443,6 +461,7 @@ impl Profile {
             message: message.to_string(),
             read: false,
             read_at_ms: None,
+            lock_scope,
         });
         if self.notifications.len() > MAX_NOTIFICATIONS {
             let overflow = self.notifications.len() - MAX_NOTIFICATIONS;

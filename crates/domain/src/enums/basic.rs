@@ -192,6 +192,150 @@ impl FromStr for Venue {
     }
 }
 
+/// Platform used to evaluate trade locks.
+///
+/// Platform 1 is the Market order book; Platform 2 is VAULT730 and every
+/// other venue (Vault checkout/buyback, Exchange/Trade, OTC, Quiet Desk, Lot
+/// House, Wanted Board, Credit, rewards, containers, trade-up, Armory and
+/// Games). Locks only block cross-platform actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TradePlatform {
+    /// Platform 1: the public Market.
+    Market,
+    /// Platform 2: VAULT730 and every non-Market venue.
+    NonMarket,
+}
+
+impl TradePlatform {
+    /// Both platforms in display order.
+    pub const ALL: [Self; 2] = [Self::Market, Self::NonMarket];
+
+    /// Canonical lowercase key.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Market => "market",
+            Self::NonMarket => "non_market",
+        }
+    }
+
+    /// Scope of the lock written to the receiving side of an acquisition or
+    /// transfer settled on this platform: the lock blocks the opposite
+    /// platform only.
+    #[must_use]
+    pub const fn acquisition_lock_scope(self) -> LockScope {
+        match self {
+            Self::Market => LockScope::NonMarket,
+            Self::NonMarket => LockScope::Market,
+        }
+    }
+}
+
+impl fmt::Display for TradePlatform {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for TradePlatform {
+    type Err = DomainError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|platform| platform.as_str() == s.trim().to_ascii_lowercase())
+            .ok_or_else(|| DomainError::UnknownVocabulary {
+                kind: "trade_platform",
+                value: s.to_string(),
+            })
+    }
+}
+
+/// Platform scope of an active trade lock.
+///
+/// `Market` blocks Platform 1 (Market) actions; `NonMarket` blocks Platform 2
+/// actions; `Both` blocks both platforms. Legacy snapshots and generic locks
+/// default to `Both` (safe compatibility). Acquisitions always write the
+/// concrete opposite-platform scope.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LockScope {
+    /// Blocks Market (Platform 1) actions only.
+    Market,
+    /// Blocks non-Market (Platform 2) actions only.
+    NonMarket,
+    /// Legacy/generic lock blocking both platforms.
+    #[default]
+    Both,
+}
+
+impl LockScope {
+    /// Every lock scope in display order.
+    pub const ALL: [Self; 3] = [Self::Market, Self::NonMarket, Self::Both];
+
+    /// Canonical lowercase key.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Market => "market",
+            Self::NonMarket => "non_market",
+            Self::Both => "both",
+        }
+    }
+
+    /// Whether this scope blocks actions on `platform`.
+    #[must_use]
+    pub const fn blocks(self, platform: TradePlatform) -> bool {
+        matches!(
+            (self, platform),
+            (Self::Both, _)
+                | (Self::Market, TradePlatform::Market)
+                | (Self::NonMarket, TradePlatform::NonMarket)
+        )
+    }
+
+    /// Whether this scope blocks Market (Platform 1) actions.
+    #[must_use]
+    pub const fn blocks_market(self) -> bool {
+        matches!(self, Self::Market | Self::Both)
+    }
+
+    /// Whether this scope blocks non-Market (Platform 2) actions.
+    #[must_use]
+    pub const fn blocks_non_market(self) -> bool {
+        matches!(self, Self::NonMarket | Self::Both)
+    }
+
+    /// Whether this is the legacy/generic `Both` scope.
+    #[must_use]
+    pub const fn is_both(&self) -> bool {
+        matches!(self, Self::Both)
+    }
+}
+
+impl fmt::Display for LockScope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for LockScope {
+    type Err = DomainError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|scope| scope.as_str() == s.trim().to_ascii_lowercase())
+            .ok_or_else(|| DomainError::UnknownVocabulary {
+                kind: "lock_scope",
+                value: s.to_string(),
+            })
+    }
+}
+
 /// Kind of trade lock applied to an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

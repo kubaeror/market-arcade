@@ -26,7 +26,7 @@ import { SectionSkeleton } from '../../components/layout/RouteSkeleton'
 import { PageHeader } from '../../components/layout/PageHeader'
 import { PageShell } from '../../components/layout/PageShell'
 
-const OverviewTab = lazyNamed<Record<string, never>>(
+const OverviewTab = lazyNamed<{ worldTimeMs: number }>(
   () => import('../../components/portfolio/OverviewTab'),
   'OverviewTab',
 )
@@ -185,7 +185,7 @@ export function PortfolioPage() {
       />
 
       <Suspense fallback={<SectionSkeleton label="Loading portfolio section…" />}>
-        {tab === 'overview' && <OverviewTab />}
+        {tab === 'overview' && <OverviewTab worldTimeMs={worldNow} />}
         {tab === 'leaderboard' && <LeaderboardTab />}
         {tab === 'rivals' && <RivalsTab />}
         {tab === 'analyst' && <AnalystTab />}

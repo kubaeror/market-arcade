@@ -213,7 +213,8 @@ pub struct World {
     #[serde(default)]
     pub last_watchlist_tick: Option<u64>,
     /// Locked trade instances/stacks already notified as unlocked
-    /// (`instance_id:unlock_at_ms` or `stack:stack_id:unlock_at_ms`).
+    /// (`instance_id:unlock_at_ms:scope` or `stack:stack_id:unlock_at_ms:scope`;
+    /// legacy pre-scope keys are also recognized on load).
     #[serde(default)]
     pub trade_lock_notified: std::collections::BTreeSet<String>,
     /// Compact catalog metadata index derived from the loaded catalog.

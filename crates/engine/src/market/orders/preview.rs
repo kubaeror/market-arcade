@@ -1,5 +1,6 @@
 //! Order preview computation against the current book.
 
+use domain::enums::TradePlatform;
 use std::collections::BTreeMap;
 
 use crate::error::WorldError;
@@ -72,7 +73,8 @@ impl crate::world::World {
     ) -> Result<OrderPreview, WorldError> {
         let price_limit = order_price_limit(parsed, false)?;
         let sell_plan = if parsed.side == OrderSide::Sell {
-            Some(self.plan_sell(
+            Some(self.plan_sell_for(
+                TradePlatform::Market,
                 owner_id,
                 &parsed.sku,
                 parsed.stackable,

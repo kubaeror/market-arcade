@@ -1,10 +1,22 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { InventoryItem, WantedAdView } from '../../api/types'
 import { ToastProvider } from '../ui/ToastProvider'
 import { WantedFulfillModal } from './WantedFulfillModal'
+
+const hoisted = vi.hoisted(() => ({
+  matches: [] as Array<{
+    kind: 'stack' | 'instance'
+    sku: string
+    instance_id?: string | null
+    qty: number
+  }>,
+  inventory: [] as InventoryItem[],
+  inventoryLoading: false,
+  inventoryError: null as unknown,
+}))
 
 const keyItem = {
   kind: 'stack',
@@ -20,11 +32,25 @@ const keyItem = {
   tradable: false,
 } as unknown as InventoryItem
 
+const stickerItem = {
+  kind: 'stack',
+  id: 'stk_sticker',
+  instance_id: null,
+  stack_id: 'stk_sticker',
+  sku: 'sticker-34_stack',
+  name: 'Sticker | Banana',
+  base_name: 'Sticker | Banana',
+  qty: 2,
+  locked: false,
+  status: 'available',
+  tradable: true,
+} as unknown as InventoryItem
+
 vi.mock('../../hooks/venueQueries', () => ({
   useWantedMatches: () => ({
     data: {
-      matches: [{ kind: 'stack', sku: 'key-cs20_stack', instance_id: null, qty: 3 }],
-      total_units: 3,
+      matches: hoisted.matches,
+      total_units: hoisted.matches.reduce((sum, match) => sum + match.qty, 0),
     },
     isLoading: false,
     isError: false,
@@ -34,9 +60,10 @@ vi.mock('../../hooks/venueQueries', () => ({
 
 vi.mock('../../hooks/inventoryQueries', () => ({
   useInventoryList: () => ({
-    data: { items: [keyItem] },
-    isLoading: false,
-    isError: false,
+    data: hoisted.inventoryLoading ? undefined : { items: hoisted.inventory },
+    isLoading: hoisted.inventoryLoading,
+    isError: Boolean(hoisted.inventoryError),
+    error: hoisted.inventoryError,
     refetch: vi.fn(),
   }),
 }))
@@ -52,21 +79,91 @@ const ad = {
   status: 'open',
 } as unknown as WantedAdView
 
+function renderModal() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <WantedFulfillModal ad={ad} open onClose={vi.fn()} />
+      </ToastProvider>
+    </QueryClientProvider>,
+  )
+}
+
 describe('WantedFulfillModal tradability guard', () => {
   it('does not preselect or display non-tradable matching inventory', () => {
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    })
-    render(
-      <QueryClientProvider client={client}>
+    hoisted.matches = [{ kind: 'stack', sku: 'key-cs20_stack', instance_id: null, qty: 3 }]
+    hoisted.inventory = [keyItem]
+    hoisted.inventoryLoading = false
+    hoisted.inventoryError = null
+    renderModal()
+    expect(screen.getByText('No matching items')).toBeInTheDocument()
+    expect(screen.getByText(/non-tradable/i)).toBeInTheDocument()
+    expect(screen.queryByText('CS20 Case Key')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Fulfill ad' })).toBeDisabled()
+  })
+
+  it('disables submit while inventory is loading and fails closed on missing items', async () => {
+    hoisted.matches = [{ kind: 'stack', sku: 'sticker-34_stack', instance_id: null, qty: 2 }]
+    hoisted.inventory = []
+    hoisted.inventoryLoading = true
+    hoisted.inventoryError = null
+    const { rerender } = renderModal()
+    expect(screen.getByText(/Scanning your inventory for matches/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Fulfill ad' })).toBeDisabled()
+
+    hoisted.inventoryLoading = false
+    // Inventory loaded but the matching SKU is missing: fail closed.
+    rerender(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
         <ToastProvider>
           <WantedFulfillModal ad={ad} open onClose={vi.fn()} />
         </ToastProvider>
       </QueryClientProvider>,
     )
-    expect(screen.getByText('No matching items')).toBeInTheDocument()
-    expect(screen.getByText(/non-tradable/i)).toBeInTheDocument()
-    expect(screen.queryByText('CS20 Case Key')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByText('No matching items')).toBeInTheDocument())
+    expect(screen.queryByText('Sticker | Banana')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Fulfill ad' })).toBeDisabled()
+  })
+
+  it('counts hidden non-tradable match units and prunes selections once inventory changes', async () => {
+    hoisted.matches = [
+      { kind: 'stack', sku: 'sticker-34_stack', instance_id: null, qty: 2 },
+      { kind: 'stack', sku: 'key-cs20_stack', instance_id: null, qty: 2 },
+    ]
+    hoisted.inventory = [stickerItem, { ...keyItem, qty: 2, tradable: true }]
+    hoisted.inventoryLoading = false
+    hoisted.inventoryError = null
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <WantedFulfillModal ad={{ ...ad, remaining: 4 }} open onClose={vi.fn()} />
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Fulfill 4 units' })).toBeEnabled(),
+    )
+
+    hoisted.inventory = [stickerItem, { ...keyItem, qty: 2, tradable: false }]
+    rerender(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <WantedFulfillModal ad={{ ...ad, remaining: 4 }} open onClose={vi.fn()} />
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Fulfill 2 units' })).toBeEnabled(),
+    )
+    expect(screen.getByText('2 non-tradable units hidden')).toBeInTheDocument()
+    expect(screen.getByText(/Selected 2 \/ 4/)).toBeInTheDocument()
   })
 })

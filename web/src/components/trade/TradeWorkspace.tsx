@@ -13,6 +13,7 @@ import { offerStatusMeta } from '../../lib/exchange'
 import { clearSelection, setSelectionStackQty, type ItemSelection } from '../../lib/items'
 import { shortRef } from '../../lib/actorLabels'
 import { filterTradableItems } from '../../lib/tradability'
+import { isLockedForNonMarket } from '../../lib/locks'
 import { cardFromTradeItem, type TradeCardData } from '../../lib/trade'
 import { activeTradeChips } from '../../lib/tradeChips'
 import { activeTradeFilterCount, type TradeFilters } from '../../lib/tradeFilters'
@@ -134,7 +135,7 @@ export function TradeWorkspace({
     const instances = [...offer.receive.instances]
     let next: ItemSelection = { instances, stacks: [...offer.receive.stacks] }
     for (const item of items) {
-      if (item.locked) {
+      if (isLockedForNonMarket(item, worldTimeMs)) {
         continue
       }
       if (item.kind === 'instance') {
@@ -360,6 +361,7 @@ export function TradeWorkspace({
             item={inspect ? (inspect.cards[inspect.index] ?? null) : null}
             items={inspect?.cards ?? []}
             index={inspect?.index ?? 0}
+            worldTimeMs={worldTimeMs}
             onIndexChange={(nextIndex) =>
               setInspect((current) =>
                 current

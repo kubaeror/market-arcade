@@ -791,6 +791,8 @@ export interface NotificationItem {
   message: string
   read: boolean
   read_at_ms?: number | null
+  /** Platform scope for `trade_lock_expired` notifications (`market` | `non_market` | `both`). */
+  lock_scope?: string | null
 }
 
 export interface JournalEntry {
@@ -1569,6 +1571,12 @@ export interface InventoryItem {
   stickers: AppliedSticker[]
   sticker_previews?: StickerPreview[]
   locked: boolean
+  /** Stored lock platform scope (`market` | `non_market` | `both`; `both` is the neutral default). */
+  lock_scope?: string | null
+  /** Active lock for Market actions (authoritative per-platform flag). */
+  locked_market?: boolean
+  /** Active lock for Platform 2 (Vault/Trade) actions (authoritative per-platform flag). */
+  locked_non_market?: boolean
   lock_kind: string | null
   unlock_at_ms: number | null
   escrow_order_id: string | null
@@ -2083,6 +2091,7 @@ export interface CampaignItemView {
   promo_remaining: number
   promo_available_units?: number
   promo_qty_limit?: number
+  tradable?: boolean
 }
 
 export interface PromoCampaignView {
@@ -2575,6 +2584,7 @@ export interface ContainerPreviewResponse {
   ev_total_cents: number
   odds: ContainerOddsEntry[]
   lock_ms: number
+  lock_scope?: string | null
   big_pull_threshold_cents: number
 }
 
@@ -2617,6 +2627,7 @@ export interface ContainerOpenResultResponse {
   best_value_cents: number
   big_pulls: number
   lock_until_ms: number
+  lock_scope?: string | null
   message: string
 }
 
@@ -2906,6 +2917,10 @@ export interface PartnerInventoryItem {
   reference_price_cents?: number
   discount_vs_reference_bps?: number
   unlock_at_ms?: number | null
+  lock_scope?: string | null
+  locked_market?: boolean
+  locked_non_market?: boolean
+  lock_kind?: string | null
 }
 
 export type TradeSort =
@@ -2950,7 +2965,12 @@ export interface TradeInventoryItem {
   discount_vs_reference_bps: number
   below_steam: boolean
   unlock_at_ms: number | null
+  /** Legacy Platform 2 (NonMarket) trade-lock flag; use per-platform flags for UI. */
   locked: boolean
+  lock_scope?: string | null
+  locked_market?: boolean
+  locked_non_market?: boolean
+  lock_kind?: string | null
 }
 
 export interface TradeFacetCount {

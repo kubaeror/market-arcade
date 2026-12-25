@@ -84,7 +84,7 @@ export function ShopInstancePicker({
         ) : instances.length === 0 ? (
           <EmptyState
             title="No instances available"
-            description="No unlocked house retail instances are in stock for this SKU right now. Check back later or pick a different shop item."
+            description="No available house retail instances are in stock for this SKU right now. Check back later or pick a different shop item."
             className="py-8"
           />
         ) : (

@@ -1,5 +1,6 @@
 //! Exchange partner data types, item side and receive-cap constant.
 
+use domain::enums::{LockKind, LockScope};
 use serde::{Deserialize, Serialize};
 
 use super::super::state::PartnerRef;
@@ -92,9 +93,24 @@ pub struct PartnerInventoryItem {
     /// Discount versus reference in bps (positive = below reference).
     #[serde(default)]
     pub discount_vs_reference_bps: i64,
-    /// Trade lock unlock timestamp when locked (partner stock is unlocked).
+    /// Stored trade-lock unlock timestamp when present.
     #[serde(default)]
     pub unlock_at_ms: Option<i64>,
+    /// Stored lock platform scope (`both` is the neutral default for
+    /// unlocked/legacy records).
+    #[serde(default)]
+    pub lock_scope: LockScope,
+    /// Whether the position is currently locked for Market actions.
+    #[serde(default)]
+    pub locked_market: bool,
+    /// Whether the position is currently locked for Platform 2 actions
+    /// (partner book filtering excludes NonMarket-locked positions, so this
+    /// is false for returned rows).
+    #[serde(default)]
+    pub locked_non_market: bool,
+    /// Stored lock kind when present.
+    #[serde(default)]
+    pub lock_kind: Option<LockKind>,
 }
 
 /// Partner descriptor returned by the partners endpoint.

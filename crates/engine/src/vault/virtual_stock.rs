@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::content::config::VaultConfig;
-use domain::enums::LockKind;
+use domain::enums::{LockKind, TradePlatform};
 use domain::rng::StreamRng;
 
 use crate::error::WorldError;
@@ -222,6 +222,7 @@ fn construct_offer(
         acquired_at_ms: world.created_at_ms,
         unlock_at_ms: None,
         lock_kind: None,
+        lock_scope: domain::enums::LockScope::Both,
         cost_basis_cents: cost_cents,
         source: "vault_initial".to_string(),
         origin_source: "vault_initial".to_string(),
@@ -625,11 +626,19 @@ impl World {
         self.vault_offer_instance(sku, slot)
     }
 
-    /// Lists currently available house retail unique offers for a SKU:
-    /// concrete owned instances plus unsold deterministic virtual offers.
+    /// Lists currently available house retail unique offers for a SKU at the
+    /// stored world time: concrete owned instances plus unsold deterministic
+    /// virtual offers.
     #[must_use]
     pub fn vault_available_offer_instances(&self, sku: &str) -> Vec<ItemInstance> {
-        let now = self.world_time_ms;
+        self.vault_available_offer_instances_at(sku, self.world_time_ms)
+    }
+
+    /// Lists currently available house retail unique offers for a SKU
+    /// evaluated at an explicit time: concrete owned instances unlocked and
+    /// unescrowed at `now_ms`, plus unsold deterministic virtual offers.
+    #[must_use]
+    pub fn vault_available_offer_instances_at(&self, sku: &str, now_ms: i64) -> Vec<ItemInstance> {
         let mut out: Vec<ItemInstance> = self
             .inventory
             .instances
@@ -637,7 +646,7 @@ impl World {
             .filter(|instance| {
                 instance.owner_id == HOUSE_RETAIL_ACTOR
                     && instance.sku == sku
-                    && !instance.is_locked(now)
+                    && !instance.is_locked_for(now_ms, TradePlatform::NonMarket)
                     && !instance.is_escrowed()
             })
             .cloned()
@@ -731,7 +740,8 @@ impl World {
         let concrete_total = self.vault_concrete_house_qty(sku);
         let total_stock = self.vault_stock_units(sku);
         let virtual_remaining = total_stock.saturating_sub(concrete_total);
-        let unlocked_concrete = self.available_units(HOUSE_RETAIL_ACTOR, sku, true);
+        let unlocked_concrete =
+            self.available_units_for(TradePlatform::NonMarket, HOUSE_RETAIL_ACTOR, sku, true);
         let take_concrete = qty.min(unlocked_concrete);
         let takes = if take_concrete > 0 {
             match self.plan_sell_house(HOUSE_RETAIL_ACTOR, sku, true, take_concrete, None)? {
@@ -767,7 +777,7 @@ impl World {
         unlock_at_ms: i64,
         promo_purchase: bool,
     ) -> Result<String, WorldError> {
-        let id = self.mint_instance(
+        let id = self.mint_instance_scoped(
             buyer_id,
             &offer.sku,
             offer.float_micro,
@@ -777,6 +787,7 @@ impl World {
             "vault_initial",
             Some(unlock_at_ms),
             Some(LockKind::Purchase),
+            TradePlatform::NonMarket.acquisition_lock_scope(),
         )?;
         if let Some(instance) = self.inventory.instances.get_mut(&id) {
             instance.pattern_seed = offer.pattern_seed;

@@ -6,7 +6,7 @@
 
 mod common;
 
-use domain::enums::{ContactId, Difficulty, LockKind, Venue};
+use domain::enums::{ContactId, Difficulty, LockKind, LockScope, Venue};
 use engine::WorldError;
 use engine::lots::{
     CreateAuctionRequest, CreateBundleRequest, CreateLiquidationRequest, LotFilter, LotKind,
@@ -146,12 +146,14 @@ fn bundle_lot_escrow_buy_tape_sum_basis_and_cancel() {
     let received_instance = world.instance(&instance_id).expect("inst");
     assert_eq!(received_instance.owner_id, bob);
     assert_eq!(received_instance.lock_kind, Some(LockKind::Purchase));
+    assert_eq!(received_instance.lock_scope, LockScope::Market);
     assert!(received_instance.unlock_at_ms.unwrap_or(0) > world.world_time_ms);
     let received_stack = world
         .owned_stacks(&bob)
         .into_iter()
         .find(|stack| stack.sku == stack_sku && stack.qty == 2)
         .expect("buyer stack");
+    assert_eq!(received_stack.lock_scope, LockScope::Market);
     assert_eq!(
         received_instance.cost_basis_cents + received_stack.cost_basis_total_cents,
         1_000

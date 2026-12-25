@@ -582,7 +582,13 @@ fn execute_transfers_give_items_and_consumes_promo_for_received_items() {
     assert_eq!(given_instance.owner_id, HOUSE_RETAIL_ACTOR);
     assert_eq!(given_instance.source, "vault_buyback");
     assert!(!given_instance.promo_purchase);
-    assert_eq!(given_instance.unlock_at_ms, None);
+    assert_eq!(
+        given_instance.lock_scope,
+        domain::enums::LockScope::Market,
+        "given items entering house retail block Market only"
+    );
+    assert_eq!(given_instance.lock_kind, Some(LockKind::Purchase));
+    assert_eq!(given_instance.unlock_at_ms, Some(result.lock_until_ms));
     assert!(!world.inventory.stacks.contains_key(&give_stack_id));
     assert_eq!(house_stack_qty(&world, STICKER), house_stack_before + 2);
     assert_eq!(
@@ -615,6 +621,7 @@ fn execute_transfers_give_items_and_consumes_promo_for_received_items() {
     assert_eq!(stack.cost_basis_total_cents, received.total_cents);
     assert!(stack.promo_purchase);
     assert_eq!(stack.lock_kind, Some(LockKind::Purchase));
+    assert_eq!(stack.lock_scope, domain::enums::LockScope::Market);
     assert_eq!(stack.unlock_at_ms, Some(result.lock_until_ms));
     assert_eq!(stack.source, "vault");
     assert_eq!(stack.locker_id.as_deref(), Some("locker_2"));
@@ -771,6 +778,215 @@ fn execute_unique_receive_mints_virtual_or_transfers_house_instance_with_basis_a
 }
 
 #[test]
+fn promo_priced_unique_instance_receive_sets_marker_consumes_promo_and_updates_stock() {
+    let (mut world, alice) = setup("Alice");
+    fund(&mut world, &alice, 100_000, 77_777);
+    let cheap_id = house_instance_id(&world, CHEAP);
+    let offer = world
+        .inventory
+        .instances
+        .get(&cheap_id)
+        .expect("house cheap instance")
+        .clone();
+    let now = world.world_time_ms;
+    let promo = world
+        .create_vault_promo(CHEAP, "scheduled", 5_000, 10, now, now + 3_600_000)
+        .expect("unique promo");
+    let promo_quote = instance_quote(&world, &offer, Some(&alice)).expect("promo quote");
+    let normal_quote =
+        engine::vault::instance_normal_sale_cents(&world, &offer, Some(&alice)).expect("normal");
+    assert_eq!(promo_quote.promo_id.as_deref(), Some(promo.id.as_str()));
+    assert!(promo_quote.sale_cents < normal_quote);
+    let stock_before = world.vault_stock_units(CHEAP);
+    let offers_before = world.vault_available_offer_instances(CHEAP).len();
+    world
+        .mint_stack(&alice, STICKER, 1, 100, "test", None, None)
+        .expect("give stack");
+    let request = ShopTradeRequest {
+        give_instances: Vec::new(),
+        give_stacks: vec![ShopGiveStackLine {
+            sku: STICKER.to_string(),
+            qty: 1,
+        }],
+        receive_items: vec![ShopReceiveLine {
+            instance_id: Some(cheap_id.clone()),
+            sku: None,
+            qty: Some(1),
+            expected_unit_price_cents: None,
+        }],
+        expected_give_value_cents: None,
+        expected_receive_value_cents: None,
+        expected_topup_cents: None,
+    };
+    let preview = world
+        .preview_shop_trade(&alice, &request)
+        .expect("promo unique preview");
+    assert!(preview.valid && preview.can_execute, "{:?}", preview.issues);
+    let line = &preview.receive_lines[0];
+    assert_eq!(line.kind, "instance");
+    assert_eq!(line.instance_id.as_deref(), Some(cheap_id.as_str()));
+    assert_eq!(line.unit_price_cents, promo_quote.sale_cents);
+    assert_eq!(line.normal_unit_price_cents, normal_quote);
+    assert_eq!(
+        line.promo_savings_cents,
+        normal_quote.saturating_sub(promo_quote.sale_cents)
+    );
+    assert_eq!(line.promo_id.as_deref(), Some(promo.id.as_str()));
+    assert_eq!(line.promo_discount_bps, Some(5_000));
+    assert_eq!(line.promo_available_units, Some(1));
+    assert_eq!(line.promo_qty_limit, Some(10));
+    assert_eq!(line.promo_remaining_qty, Some(10));
+    let promo_view = line.promo.as_ref().expect("promo view");
+    assert_eq!(promo_view.id, promo.id);
+    assert_eq!(
+        promo_view.promo_available_units,
+        Some(u64::try_from(offers_before).expect("offers").min(10))
+    );
+    assert_eq!(promo_view.remaining_qty, 10);
+
+    let result = world
+        .execute_shop_trade(&alice, &request, T0)
+        .expect("promo unique execute");
+    assert_eq!(result.purchased_instances, vec![cheap_id.clone()]);
+    assert_eq!(result.receive_lines.len(), 1);
+    assert_eq!(
+        result.receive_lines[0].promo_id.as_deref(),
+        Some(promo.id.as_str())
+    );
+    assert_eq!(result.receive_lines[0].promo_remaining_qty, Some(9));
+    assert_eq!(result.receive_lines[0].promo_qty_limit, Some(10));
+    let received = world
+        .inventory
+        .instances
+        .get(&cheap_id)
+        .expect("received instance");
+    assert_eq!(received.owner_id, alice);
+    assert_eq!(received.sku, CHEAP);
+    assert_eq!(received.cost_basis_cents, promo_quote.sale_cents);
+    assert!(received.promo_purchase);
+    assert_eq!(received.source, "vault");
+    assert_eq!(received.lock_kind, Some(LockKind::Purchase));
+    assert_eq!(received.lock_scope, domain::enums::LockScope::Market);
+    assert_eq!(received.unlock_at_ms, Some(result.lock_until_ms));
+    assert_eq!(world.vault_stock_units(CHEAP), stock_before - 1);
+    let promo_after = world
+        .vault
+        .promos
+        .iter()
+        .find(|record| record.id == promo.id)
+        .expect("promo record");
+    assert_eq!(promo_after.qty_sold, 1);
+    assert_eq!(promo_after.remaining(), 9);
+    // Only the Vault Balance top-up is debited; Market Balance is untouched.
+    assert_eq!(
+        world
+            .profile(&alice)
+            .expect("profile")
+            .balances
+            .market_cents,
+        77_777
+    );
+}
+
+#[test]
+fn stack_preview_and_execute_treat_locked_or_collateral_house_stacks_as_unavailable() {
+    let (mut world, alice) = setup("Alice");
+    fund(&mut world, &alice, 100_000, 0);
+    let stock_before = world.vault_stock_units(STICKER);
+    assert!(stock_before > 0);
+    let house_stack_ids: Vec<String> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| {
+            stack.owner_id == HOUSE_RETAIL_ACTOR && stack.sku == STICKER && stack.qty > 0
+        })
+        .map(|stack| stack.id.clone())
+        .collect();
+    assert!(
+        !house_stack_ids.is_empty(),
+        "fixture needs house concrete stack"
+    );
+    let concrete_total: u64 = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| {
+            stack.owner_id == HOUSE_RETAIL_ACTOR && stack.sku == STICKER && stack.qty > 0
+        })
+        .map(|stack| stack.qty)
+        .fold(0u64, u64::saturating_add);
+    assert_eq!(concrete_total, stock_before);
+    world
+        .mint_stack(&alice, STICKER, 2, 200, "test", None, None)
+        .expect("give stack");
+    let request = give_stack_request(STICKER, 1, STICKER, 1);
+    let initial = world
+        .preview_shop_trade(&alice, &request)
+        .expect("initial preview");
+    assert!(initial.valid && initial.can_execute, "{:?}", initial.issues);
+    assert_eq!(initial.receive_lines[0].available, stock_before);
+
+    let now = world.world_time_ms;
+    for id in &house_stack_ids {
+        let stack = world
+            .inventory
+            .stacks
+            .get_mut(id)
+            .expect("house sticker stack");
+        stack.unlock_at_ms = Some(now + 60_000);
+        stack.lock_kind = Some(LockKind::Purchase);
+        stack.lock_scope = domain::enums::LockScope::Both;
+    }
+    let locked_preview = world
+        .preview_shop_trade(&alice, &request)
+        .expect("locked stack preview");
+    let line = &locked_preview.receive_lines[0];
+    assert!(!line.valid);
+    assert_eq!(line.available, 0);
+    assert_eq!(line.reason.as_deref(), Some("out_of_stock"));
+    assert!(!locked_preview.valid);
+    assert!(!locked_preview.can_execute);
+    assert!(
+        locked_preview
+            .issues
+            .iter()
+            .any(|issue| issue.code == "out_of_stock" && issue.sku.as_deref() == Some(STICKER))
+    );
+    let before = world.clone();
+    let err = world
+        .execute_shop_trade(&alice, &request, T0)
+        .expect_err("locked house stack receive");
+    assert_eq!(err.code(), "shop_trade_conflict");
+    assert_eq!(world, before, "locked-stack failure must not mutate");
+
+    // Collateral-pledged concrete house stacks are likewise unavailable and
+    // rejected fail-closed at preview time.
+    for stack in world.inventory.stacks.values_mut() {
+        if stack.owner_id == HOUSE_RETAIL_ACTOR && stack.sku == STICKER && stack.qty > 0 {
+            stack.unlock_at_ms = None;
+            stack.lock_kind = None;
+            stack.lock_scope = domain::enums::LockScope::Both;
+            stack.collateral_id = Some("loan_house_stack".to_string());
+        }
+    }
+    let collateral_preview = world
+        .preview_shop_trade(&alice, &request)
+        .expect("collateral stack preview");
+    let line = &collateral_preview.receive_lines[0];
+    assert!(!line.valid);
+    assert_eq!(line.available, 0);
+    assert_eq!(line.reason.as_deref(), Some("out_of_stock"));
+    assert!(!collateral_preview.can_execute);
+    let before = world.clone();
+    let err = world
+        .execute_shop_trade(&alice, &request, T0)
+        .expect_err("collateral house stack receive");
+    assert_eq!(err.code(), "shop_trade_conflict");
+    assert_eq!(world, before, "collateral-stack failure must not mutate");
+}
+
+#[test]
 fn promo_purchase_guard_caps_give_value_active_expired_and_mixed_stacks() {
     let (mut world, alice) = setup("Alice");
     fund(&mut world, &alice, 200_000, 0);
@@ -833,6 +1049,28 @@ fn promo_purchase_guard_caps_give_value_active_expired_and_mixed_stacks() {
     let promo = world
         .create_vault_promo(STICKER, "scheduled", 5_000, 10, now, now + 1_000)
         .expect("promo");
+    // Preview while the promo is active: A-1 guard still applies, and the
+    // partner valuation uses the promo-aware cap.
+    assert_eq!(
+        world.vault_active_promo(STICKER).map(|row| row.id),
+        Some(promo.id.clone())
+    );
+    let active_preview = world
+        .preview_shop_trade(&alice, &request)
+        .expect("active promo preview");
+    assert!(
+        active_preview.valid && active_preview.can_execute,
+        "{:?}",
+        active_preview.issues
+    );
+    let active_line = &active_preview.give_lines[0];
+    assert!(active_line.promo_purchase);
+    assert!(active_line.promo_guard_cap_cents.is_some());
+    assert_eq!(
+        active_line.promo_guard_cap_cents,
+        Some(active_line.line_value_cents)
+    );
+    assert!(active_line.line_value_cents <= expected_line);
     let overhang = i64::try_from(world.rules.promos.promo_overhang_ms).unwrap_or(0);
     world.world_time_ms = promo
         .end_at_ms
@@ -844,6 +1082,10 @@ fn promo_purchase_guard_caps_give_value_active_expired_and_mixed_stacks() {
     let later_line = &later.give_lines[0];
     assert!(later_line.promo_purchase);
     assert!(later_line.promo_guard_cap_cents.is_some());
+    assert_eq!(
+        later_line.promo_guard_cap_cents,
+        Some(later_line.line_value_cents)
+    );
     assert!(later_line.line_value_cents <= expected_line);
     // A promo-purchased unique instance is likewise capped even after expiry.
     let instance_id = world
@@ -1089,6 +1331,98 @@ fn conflicts_on_expected_price_totals_promo_stock_and_instance_are_atomic() {
         .expect_err("locked receive instance");
     assert_eq!(err.code(), "shop_trade_conflict");
     assert_eq!(world, before);
+}
+
+#[test]
+fn locked_and_collateral_stack_gives_are_rejected_with_platform_scoped_locks() {
+    let (mut world, alice) = setup("Alice");
+    fund(&mut world, &alice, 100_000, 0);
+    let now = world.world_time_ms;
+    let stack_id = world
+        .mint_stack(
+            &alice,
+            STICKER,
+            1,
+            100,
+            "test",
+            Some(now + 60_000),
+            Some(LockKind::Purchase),
+        )
+        .expect("locked give stack");
+    let request = ShopTradeRequest {
+        give_instances: Vec::new(),
+        give_stacks: vec![ShopGiveStackLine {
+            sku: STICKER.to_string(),
+            qty: 1,
+        }],
+        receive_items: vec![ShopReceiveLine {
+            instance_id: None,
+            sku: Some(HIGH_STICKER.to_string()),
+            qty: Some(1),
+            expected_unit_price_cents: None,
+        }],
+        expected_give_value_cents: None,
+        expected_receive_value_cents: None,
+        expected_topup_cents: None,
+    };
+    let locked_preview = world
+        .preview_shop_trade(&alice, &request)
+        .expect_err("locked stack give");
+    assert_eq!(locked_preview.code(), "item_locked");
+    match locked_preview {
+        WorldError::ItemLocked {
+            item_id,
+            unlock_at_ms,
+            lock_scope,
+        } => {
+            assert_eq!(item_id, stack_id);
+            assert_eq!(unlock_at_ms, now + 60_000);
+            assert_eq!(lock_scope, domain::enums::LockScope::Both);
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+    // A Market-only lock does not block Vault/Trade (NonMarket) shop give.
+    {
+        let stack = world
+            .inventory
+            .stacks
+            .get_mut(&stack_id)
+            .expect("give stack");
+        stack.lock_scope = domain::enums::LockScope::Market;
+    }
+    let market_locked = world
+        .preview_shop_trade(&alice, &request)
+        .expect("market-only lock allows non-market give");
+    assert!(
+        market_locked.valid && market_locked.can_execute,
+        "{:?}",
+        market_locked.issues
+    );
+
+    // Collateral-pledged stacks are rejected with collateral_locked.
+    {
+        let stack = world
+            .inventory
+            .stacks
+            .get_mut(&stack_id)
+            .expect("give stack");
+        stack.clear_trade_lock();
+        stack.collateral_id = Some("loan_stack".to_string());
+    }
+    let collateral_err = world
+        .preview_shop_trade(&alice, &request)
+        .expect_err("collateral stack give");
+    assert_eq!(collateral_err.code(), "collateral_locked");
+    assert!(matches!(
+        collateral_err,
+        WorldError::CollateralLocked { item_id } if item_id == STICKER
+    ));
+    let before = world.clone();
+    let execute_err = world
+        .execute_shop_trade(&alice, &request, T0)
+        .expect_err("collateral stack execute");
+    assert_eq!(execute_err.code(), "collateral_locked");
+    assert_eq!(world, before, "rejected stack give must not mutate");
 }
 
 #[test]
@@ -1796,7 +2130,7 @@ fn virtual_mode_mints_unique_slot_and_deducts_virtual_stack_stock() {
         .expect("receive stack sku")
         .clone();
     world
-        .mint_stack(&alice, &give_sku, 1, 1, "test", None, None)
+        .mint_stack(&alice, &give_sku, 2, 2, "test", None, None)
         .expect("give stack");
     let give_unit = partner_line_value_cents(
         &world,
@@ -1806,25 +2140,35 @@ fn virtual_mode_mints_unique_slot_and_deducts_virtual_stack_stock() {
         1,
         PartnerItemSide::PartnerReceives,
     );
-    let mut chosen: Option<(String, String, i64)> = None;
+    let mut chosen: Option<(String, String, i64, i64)> = None;
     for sku in catalog.skus.iter().filter(|sku| !sku.stackable) {
         if !world.is_sku_tradable(&sku.id) {
             continue;
         }
-        let Some(offer) = world
-            .vault_available_offer_instances(&sku.id)
-            .into_iter()
-            .next()
-        else {
-            continue;
-        };
-        let quote = instance_quote(&world, &offer, Some(&alice)).expect("quote");
-        if quote.sale_cents > give_unit {
-            chosen = Some((sku.id.clone(), offer.id, quote.sale_cents));
+        for offer in world.vault_available_offer_instances(&sku.id) {
+            let quote = instance_quote(&world, &offer, Some(&alice)).expect("quote");
+            if quote.sale_cents > give_unit {
+                let sku_level =
+                    engine::vault::sku_quote(&world, &sku.id, Some(&alice)).expect("sku quote");
+                if quote.sale_cents != sku_level.sale_cents {
+                    chosen = Some((
+                        sku.id.clone(),
+                        offer.id,
+                        quote.sale_cents,
+                        sku_level.sale_cents,
+                    ));
+                    break;
+                }
+            }
+        }
+        if chosen.is_some() {
             break;
         }
     }
-    let (unique_sku, offer_id, unique_sale) = chosen.expect("virtual unique offer");
+    let (unique_sku, offer_id, unique_sale, sku_level_sale) =
+        chosen.expect("virtual unique offer with attribute premium");
+    let sku_level_before = sku_level_sale;
+    assert_ne!(unique_sale, sku_level_before);
     let (_, slot) = parse_virtual_instance_id(&offer_id).expect("virtual slot");
     assert_eq!(offer_id, virtual_instance_id(&unique_sku, slot));
     let unique_stock_before = world.vault_stock_units(&unique_sku);
@@ -1874,6 +2218,7 @@ fn virtual_mode_mints_unique_slot_and_deducts_virtual_stack_stock() {
     assert_eq!(minted.source, "vault");
     assert_eq!(minted.origin_source, "vault_initial");
     assert_eq!(minted.lock_kind, Some(LockKind::Purchase));
+    assert_eq!(minted.lock_scope, domain::enums::LockScope::Market);
     assert!(minted.unlock_at_ms.is_some());
     assert!(world.vault_virtual_sold_slots(&unique_sku).contains(&slot));
     assert_eq!(
@@ -1887,13 +2232,52 @@ fn virtual_mode_mints_unique_slot_and_deducts_virtual_stack_stock() {
             .iter()
             .any(|offer| offer.id == offer_id)
     );
-    let stale = world.preview_shop_trade(&alice, &request);
-    if let Ok(stale) = stale {
-        assert_eq!(
-            stale.receive_lines[0].reason.as_deref(),
-            Some("instance_unavailable")
-        );
-    }
+    let stale = world
+        .preview_shop_trade(&alice, &request)
+        .expect("stale virtual offer preview");
+    assert!(!stale.valid);
+    assert!(!stale.can_execute);
+    let stale_line = &stale.receive_lines[0];
+    assert!(!stale_line.valid);
+    assert_eq!(stale_line.available, 0);
+    assert_eq!(stale_line.reason.as_deref(), Some("instance_unavailable"));
+    // Stale virtual offer lines price with the deterministic instance quote
+    // (attribute premium), not the SKU-level quote. Recompute expected quote
+    // at the post-sale stock level since the sale shifted pricing state.
+    let stale_offer = engine::vault::virtual_offer_pool(&world, &unique_sku)
+        .into_iter()
+        .find(|offer| offer.id == offer_id)
+        .expect("deterministic sold virtual offer");
+    let stale_quote = instance_quote(&world, &stale_offer, Some(&alice)).expect("stale quote");
+    let stale_normal =
+        engine::vault::instance_normal_sale_cents(&world, &stale_offer, Some(&alice))
+            .expect("stale normal");
+    let sku_level_after =
+        engine::vault::sku_quote(&world, &unique_sku, Some(&alice)).expect("sku quote after");
+    assert_ne!(stale_quote.sale_cents, sku_level_after.sale_cents);
+    assert_ne!(unique_sale, sku_level_sale);
+    assert_eq!(stale_line.unit_price_cents, stale_quote.sale_cents);
+    assert_eq!(stale_line.normal_unit_price_cents, stale_normal);
+    assert_eq!(
+        stale_line.promo_savings_cents,
+        stale_normal.saturating_sub(stale_quote.sale_cents).max(0)
+    );
+    assert_eq!(stale_line.line_total_cents, stale_quote.sale_cents);
+    assert_ne!(stale_line.unit_price_cents, sku_level_after.sale_cents);
+    let changed = stale
+        .changed_lines
+        .iter()
+        .find(|line| line.index == 0)
+        .expect("stale changed line");
+    assert_eq!(changed.reason, "instance_unavailable");
+    assert_eq!(changed.current_unit_price_cents, stale_quote.sale_cents);
+    assert_eq!(changed.expected_unit_price_cents, Some(unique_sale));
+    let before_stale_execute = world.clone();
+    let stale_err = world
+        .execute_shop_trade(&alice, &request, T0)
+        .expect_err("stale virtual offer execute");
+    assert_eq!(stale_err.code(), "shop_trade_conflict");
+    assert_eq!(world, before_stale_execute);
     // Virtual stack stock was deducted and the received stack is concrete.
     assert_eq!(result.purchased_stacks.len(), 1);
     let stack_result = &result.purchased_stacks[0];

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use domain::enums::{LockKind, LockScope};
 use serde::{Deserialize, Serialize};
 
 use crate::venues::StackLine;
@@ -99,6 +100,16 @@ pub struct LotItem {
     /// Promo-purchase marker preserved on lot returns.
     #[serde(default)]
     pub promo_purchase: bool,
+    /// Trade-lock expiry preserved for escrow returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlock_at_ms: Option<i64>,
+    /// Trade-lock kind preserved for escrow returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock_kind: Option<LockKind>,
+    /// Trade-lock platform scope preserved for escrow returns (`Both` legacy
+    /// default omitted on serialize to preserve snapshot bytes).
+    #[serde(default, skip_serializing_if = "LockScope::is_both")]
+    pub lock_scope: LockScope,
 }
 
 /// Bid lifecycle status.

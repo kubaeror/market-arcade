@@ -2,7 +2,7 @@ import { ArrowDownToLine, ArrowUpFromLine } from 'lucide-react'
 
 import type { OrderSide } from '../../../api/types'
 import { cn } from '../../../lib/cn'
-import { formatFloatMicro, formatUsd, humanizeKey } from '../../../lib/format'
+import { formatFloatMicro, formatUsd } from '../../../lib/format'
 import { Badge } from '../../ui/Badge'
 import { SkeletonRows } from '../../ui/Skeleton'
 import type { OwnedInstance } from './useOwnedInventory'
@@ -172,7 +172,7 @@ export function OwnedInstancesPicker({
 }) {
   const selected = new Set(selectedIds)
   if (loading) {
-    return <SkeletonRows rows={2} label="Loading…" />
+    return <SkeletonRows rows={2} label="Loading owned instances…" />
   }
   if (isError) {
     return (
@@ -234,6 +234,10 @@ export function OwnedInstancesPicker({
               type="checkbox"
               checked={selected.has(instance.id)}
               disabled={instance.locked}
+              title={instance.blockedReason ?? undefined}
+              aria-label={`Select instance ${instance.id}${
+                instance.blockedReason ? ` (${instance.blockedReason})` : ''
+              }`}
               onChange={() => toggle(instance.id)}
               className="size-3.5 accent-purple"
             />
@@ -241,7 +245,17 @@ export function OwnedInstancesPicker({
               {instance.wearName ?? 'Variant'} · float {formatFloatMicro(instance.floatMicro)}
             </span>
             <span className="num shrink-0 text-text">{formatUsd(instance.valueCents)}</span>
-            {instance.locked && <Badge tone="warn">{humanizeKey(instance.status)}</Badge>}
+            {instance.lockLabel && (
+              <Badge
+                tone={instance.locked ? 'warn' : 'outline'}
+                title={instance.blockedReason ?? instance.lockAriaLabel ?? undefined}
+              >
+                {instance.locked ? instance.lockLabel : `${instance.lockLabel} (Market ok)`}
+              </Badge>
+            )}
+            {!instance.lockLabel && instance.status === 'listed' && (
+              <Badge tone="warn">Listed</Badge>
+            )}
           </label>
         ))}
       </div>

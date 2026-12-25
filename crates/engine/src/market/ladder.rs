@@ -9,6 +9,7 @@ use crate::market::state::{Ladder, OrderSide};
 use crate::market::views::{
     CancelLadderOutcome, LadderPreview, LadderStepPreview, OrderView, PlaceLadderOutcome,
 };
+use domain::enums::TradePlatform;
 
 fn step_instance_ids(parsed: &ParsedLadder, qty: u64, cursor: &mut usize) -> Option<Vec<String>> {
     match (&parsed.instance_ids, parsed.side, parsed.stackable) {
@@ -115,7 +116,8 @@ impl crate::world::World {
     ) -> Result<LadderPreview, WorldError> {
         let parsed = parse_ladder_request(self, request)?;
         if parsed.side == OrderSide::Sell {
-            self.plan_sell(
+            self.plan_sell_for(
+                TradePlatform::Market,
                 owner_id,
                 &parsed.sku,
                 parsed.stackable,
@@ -140,7 +142,8 @@ impl crate::world::World {
             return Err(WorldError::OrderLimit { max: max_pending });
         }
         if parsed.side == OrderSide::Sell {
-            self.plan_sell(
+            self.plan_sell_for(
+                TradePlatform::Market,
                 owner_id,
                 &parsed.sku,
                 parsed.stackable,

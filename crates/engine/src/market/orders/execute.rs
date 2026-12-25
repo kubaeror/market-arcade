@@ -14,6 +14,7 @@ use crate::market::requests::{OrderRequest, RequestOrderKind};
 use crate::market::settlement::FillParams;
 use crate::market::state::{OrderEscrow, OrderKind, OrderSide, OrderStatus};
 use crate::market::views::{PlaceOrderOutcome, TradeView};
+use domain::enums::TradePlatform;
 
 fn validate_owner_actor(world: &crate::world::World, owner_id: &str) -> Result<(), WorldError> {
     if let Some(profile) = world.profile(owner_id) {
@@ -111,7 +112,8 @@ impl crate::world::World {
         }
         let price_limit = order_price_limit(&parsed, true)?;
         let sell_plan = if parsed.side == OrderSide::Sell {
-            Some(self.plan_sell(
+            Some(self.plan_sell_for(
+                TradePlatform::Market,
                 owner_id,
                 &parsed.sku,
                 parsed.stackable,
