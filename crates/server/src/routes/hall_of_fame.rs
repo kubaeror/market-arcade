@@ -359,8 +359,12 @@ fn select_top<T>(
 }
 
 fn compare_float_rank(a: &FloatRank<'_>, b: &FloatRank<'_>) -> std::cmp::Ordering {
-    a.percentile_bps
-        .cmp(&b.percentile_bps)
+    // Global ranking: lowest raw float first, then rarity tier and display
+    // value descending, with a deterministic instance-id tie-break. The
+    // variant-range percentile is secondary display context only.
+    a.instance
+        .float_micro
+        .cmp(&b.instance.float_micro)
         .then_with(|| b.rarity_tier.cmp(&a.rarity_tier))
         .then_with(|| b.value_cents.cmp(&a.value_cents))
         .then_with(|| a.instance.id.cmp(&b.instance.id))
@@ -488,6 +492,7 @@ fn collect_snapshot(
     let mut public_stacks = 0usize;
     let mut public_owners: BTreeSet<String> = BTreeSet::new();
     let mut top_value_cents: Option<i64> = None;
+    // (raw float micros, variant-range percentile bps, instance id).
     let mut best_float: Option<(i64, i64, String)> = None;
 
     for instance in world.inventory.instances.values() {
@@ -521,20 +526,25 @@ fn collect_snapshot(
             .catalog
             .sku(&instance.sku)
             .is_some_and(sku_is_floatless_unique);
-        if meta.kind == "unique_skin_variant" && !floatless {
-            let min_float = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
-            let max_float = meta
-                .max_float_micro
-                .unwrap_or(1_000_000)
-                .clamp(min_float, 1_000_000);
+        // Only unique variants with explicit float bounds enter float ranking.
+        // Floatless uniques and absent-bound SKUs are excluded instead of
+        // defaulting missing bounds to 0..1M and inventing rarity metadata.
+        let float_bounds = (meta.kind == "unique_skin_variant" && !floatless)
+            .then(|| meta.min_float_micro.zip(meta.max_float_micro))
+            .flatten();
+        if let Some((raw_min, raw_max)) = float_bounds {
+            let min_float = raw_min.clamp(0, 1_000_000);
+            let max_float = raw_max.clamp(min_float, 1_000_000);
             let rarity = engine::vault::float_rarity(instance.float_micro, min_float, max_float);
             let percentile_bps = rarity.percentile_bps;
+            // Raw float is primary; the variant percentile only breaks exact
+            // raw-float ties and is reported unchanged for the selected row.
             let better_float = best_float.as_ref().is_none_or(|current| {
-                (percentile_bps, instance.float_micro, instance.id.as_str())
+                (instance.float_micro, percentile_bps, instance.id.as_str())
                     < (current.0, current.1, current.2.as_str())
             });
             if better_float {
-                best_float = Some((percentile_bps, instance.float_micro, instance.id.clone()));
+                best_float = Some((instance.float_micro, percentile_bps, instance.id.clone()));
             }
             let rarity_tier = index
                 .rarity(meta.rarity.as_str())
@@ -742,7 +752,7 @@ fn collect_snapshot(
     collector_entries.truncate(limit);
 
     let (best_float_percentile_bps, best_float_micro) =
-        best_float.map_or((None, None), |(bps, micro, _)| (Some(bps), Some(micro)));
+        best_float.map_or((None, None), |(micro, bps, _)| (Some(bps), Some(micro)));
     HallSnapshot {
         float_museum,
         top_crafts,

@@ -16,16 +16,19 @@ import {
   collectorTitleNames,
   craftComboLabels,
   floatPercentileLabel,
+  formatMuseumFloatMicro,
   HALL_TABS,
   hallBoardCounts,
   marketItemPath,
+  museumFloatDisplay,
   ownerInitials,
   ownerProfilePath,
   ownerRoleLabel,
+  shortInstanceRef,
   type HallTab,
 } from '../../lib/hallOfFame'
 import { editionLabel, patternTierLabel } from '../../lib/enumLabels'
-import { formatFloatMicro, formatPercentBps, formatQty, formatUsd, humanizeKey } from '../../lib/format'
+import { formatPercentBps, formatQty, formatUsd, humanizeKey } from '../../lib/format'
 import { Avatar } from '../../components/ui/Avatar'
 import { Badge, RarityPill, type BadgeTone } from '../../components/ui/Badge'
 import { FloatBadges } from '../../components/ui/FloatBadges'
@@ -109,6 +112,7 @@ function StickerStrip({
 
 function FloatCard({ entry }: { entry: HallFloatEntry }) {
   const itemPath = marketItemPath(entry.sku)
+  const display = museumFloatDisplay(entry)
   return (
     <article
       className="group flex min-w-0 flex-col overflow-hidden rounded-panel border border-line bg-surface shadow-card transition-colors hover:border-purple/45"
@@ -131,15 +135,26 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
         </ItemFrame>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-start justify-between gap-1.5">
-            <Badge tone={entry.rank === 1 ? 'profit' : 'lavender'} mono>
-              #{entry.rank}
-            </Badge>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge tone={entry.rank === 1 ? 'profit' : 'lavender'} mono>
+                #{entry.rank}
+              </Badge>
+              <span
+                className="num text-micro text-text3"
+                data-testid="hall-instance-ref"
+                title={entry.instance_id}
+              >
+                Ref {shortInstanceRef(entry.instance_id)}
+              </span>
+            </div>
             <div className="flex flex-wrap justify-end gap-1">
-              <FloatBadges
-                badges={entry.badges}
-                tier={entry.float_tier}
-                testId="hall-float-badges"
-              />
+              {display.hasFloat && (
+                <FloatBadges
+                  badges={display.badges}
+                  tier={display.tier}
+                  testId="hall-float-badges"
+                />
+              )}
             </div>
           </div>
           <Link
@@ -177,12 +192,12 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
         <dl className="grid grid-cols-2 gap-2 text-micro">
           <div>
             <dt className="text-text3">Float</dt>
-            <dd className="num mt-0.5 font-semibold text-text">{formatFloatMicro(entry.float_micro)}</dd>
+            <dd className="num mt-0.5 font-semibold text-text">{display.floatLabel}</dd>
           </div>
           <div>
-            <dt className="text-text3">Variant position</dt>
+            <dt className="text-text3">Variant position (of range)</dt>
             <dd className="num mt-0.5 font-semibold text-lavender">
-              {floatPercentileLabel(entry.float_percentile_bps)}
+              {display.percentileLabel ?? '—'}
             </dd>
           </div>
           <div>
@@ -191,22 +206,24 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
           </div>
           <div>
             <dt className="text-text3">Variant range</dt>
-            <dd className="num mt-0.5 text-text2">
-              {formatFloatMicro(entry.min_float_micro)} – {formatFloatMicro(entry.max_float_micro)}
-            </dd>
+            <dd className="num mt-0.5 text-text2">{display.rangeLabel}</dd>
           </div>
         </dl>
-        <ProgressBar
-          value={entry.float_percentile_bps}
-          max={10_000}
-          tone="lavender"
-          size="xs"
-          label={`${entry.name} variant float position`}
-          className="[&_span]:sr-only"
-        />
-        <p className="num text-micro text-text3">
-          0% = variant minimum float · 100% = variant maximum float
-        </p>
+        {display.percentileBps != null && (
+          <ProgressBar
+            value={display.percentileBps}
+            max={10_000}
+            tone="lavender"
+            size="xs"
+            label={`${entry.name} variant position of range`}
+            className="[&_span]:sr-only"
+          />
+        )}
+        {display.hasFloat && (
+          <p className="num text-micro text-text3">
+            0% = variant minimum float · 100% = variant maximum float
+          </p>
+        )}
         <StickerStrip stickers={entry.stickers} />
         <div className="mt-auto space-y-2.5">
           <OwnerCard owner={entry.owner} />
@@ -291,7 +308,9 @@ function CraftCard({ entry }: { entry: HallCraftEntry }) {
           </div>
           <div>
             <dt className="text-text3">Float</dt>
-            <dd className="num mt-0.5 text-text2">{formatFloatMicro(entry.float_micro)}</dd>
+            <dd className="num mt-0.5 text-text2">
+              {entry.float_micro != null ? formatMuseumFloatMicro(entry.float_micro) : '—'}
+            </dd>
           </div>
         </dl>
         {entry.pattern_label && (
@@ -416,11 +435,11 @@ function StatsGrid({ stats }: { stats: HallStats }) {
       <div className="rounded-card border border-line bg-canvas/50 px-3 py-2">
         <p className="text-micro tracking-wide text-text3 uppercase">Best float</p>
         <p className="num mt-0.5 text-sm font-bold text-lavender">
-          {stats.best_float_micro != null ? formatFloatMicro(stats.best_float_micro) : '—'}
+          {stats.best_float_micro != null ? formatMuseumFloatMicro(stats.best_float_micro) : '—'}
         </p>
         <p className="num text-micro text-text3">
-          {stats.best_float_percentile_bps != null
-            ? `${floatPercentileLabel(stats.best_float_percentile_bps)} of variant range`
+          {stats.best_float_micro != null && stats.best_float_percentile_bps != null
+            ? `Variant position: ${floatPercentileLabel(stats.best_float_percentile_bps)}`
             : 'No public skin floats yet'}
         </p>
       </div>
@@ -498,7 +517,7 @@ export function HallOfFamePage() {
         icon={<Trophy className="size-5" aria-hidden />}
         eyebrow="Public Hall of Fame · Float Museum"
         title="The rarest floats, crafts and collectors"
-        subtitle="A live public showcase built from concrete inventory only — real owned instances and stacks, never virtual storefront stock. Compare normalized float positions within each skin variant, sticker craft uplift and collection breadth."
+        subtitle="A live public showcase built from concrete inventory only — real owned instances and stacks, never virtual storefront stock. Float Museum ranks raw floats globally, with variant-range position as secondary context alongside sticker craft uplift and collection breadth."
         badges={
           <Badge tone="outline" className="bg-canvas/60">
             Public data only · retired profiles and house books excluded
@@ -560,7 +579,7 @@ export function HallOfFamePage() {
         <section aria-label="Float Museum board">
           <BoardHeader
             title="Float Museum"
-            description="Concrete unique skins ranked by normalized float position inside their variant range, then rarity and display value. Lower is rarer."
+            description="Concrete unique skins ranked by raw float (lowest first), then rarity and display value. Variant-range position is shown as secondary context."
           />
           {data.float_museum.length === 0 ? (
             <EmptyState

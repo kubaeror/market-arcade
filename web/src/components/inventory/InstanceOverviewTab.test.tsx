@@ -250,7 +250,7 @@ describe('InstanceOverviewTab sticker scraping', () => {
     renderTab()
 
     expect(screen.getByTestId('instance-float-badges')).toHaveAccessibleName(
-      'Rare float: Top 1% float',
+      'Rare float: Top 1% of range',
     )
     expect(
       screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' }),

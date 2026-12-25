@@ -4,11 +4,11 @@ import { formatPercentBps, humanizeKey } from './format'
 
 const BADGE_LABELS: Record<string, string> = {
   min_float: 'Min float',
-  top_0_01_pct: 'Top 0.01% float',
-  top_0_1_pct: 'Top 0.1% float',
-  top_1_pct: 'Top 1% float',
-  top_5_pct: 'Top 5% float',
-  top_10_pct: 'Top 10% float',
+  top_0_01_pct: 'Top 0.01% of range',
+  top_0_1_pct: 'Top 0.1% of range',
+  top_1_pct: 'Top 1% of range',
+  top_5_pct: 'Top 5% of range',
+  top_10_pct: 'Top 10% of range',
 }
 
 /** Maps server float badge/tier ids to human labels (unknown ids are humanized). */
@@ -39,10 +39,11 @@ export function normalizeFloatBadges(
   return out
 }
 
-/** Formats the normalized variant-range percentile as a "Top X%" label. */
+/** Formats the normalized variant-range percentile as a "Top X% of range"
+ * label so thresholds are never read as global skin float percentiles. */
 export function floatPercentileLabel(percentileBps: number): string {
   const clamped = Number.isFinite(percentileBps)
     ? Math.min(10_000, Math.max(0, percentileBps))
     : 0
-  return `Top ${formatPercentBps(clamped, { signed: false, decimals: 2, trim: true })}`
+  return `Top ${formatPercentBps(clamped, { signed: false, decimals: 2, trim: true })} of range`
 }

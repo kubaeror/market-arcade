@@ -288,7 +288,7 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     expect(screen.getAllByText('4 available at best ask $95.00').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('2 bid')).toBeInTheDocument()
     expect(screen.getByText('0.0420')).toBeInTheDocument()
-    expect(screen.getByTestId('market-detail-float-badges')).toHaveTextContent('Top 1% float')
+    expect(screen.getByTestId('market-detail-float-badges')).toHaveTextContent('Top 1% of range')
     expect(screen.getByText('Sticker | Banana')).toBeInTheDocument()
     expect(screen.getAllByText('Test Collection').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole('link', { name: /Trade/ })).toHaveAttribute(

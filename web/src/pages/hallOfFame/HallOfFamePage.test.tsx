@@ -45,11 +45,11 @@ const fixture: HallOfFameResponse = {
       wear: 'mw',
       wear_name: 'Minimal Wear',
       edition: 'stattrak',
-      float_micro: 1_000,
-      min_float_micro: 100_000,
-      max_float_micro: 200_000,
-      float_percentile_bps: 10,
-      float_tier: 'top_0_1_pct',
+      float_micro: 43,
+      min_float_micro: 0,
+      max_float_micro: 850_000,
+      float_percentile_bps: 1,
+      float_tier: 'top_0_01_pct',
       pattern_label: 'Blue Gem',
       pattern_tier: 'blue_gem',
       sticker_count: 1,
@@ -63,7 +63,7 @@ const fixture: HallOfFameResponse = {
         },
       ],
       display_value_cents: 12_345,
-      badges: ['top_0_1_pct'],
+      badges: ['top_0_01_pct'],
       owner: profileOwner,
     },
     {
@@ -84,16 +84,17 @@ const fixture: HallOfFameResponse = {
       wear: 'fn',
       wear_name: 'Factory New',
       edition: 'normal',
-      float_micro: 55_000,
-      min_float_micro: 50_000,
-      max_float_micro: 700_000,
-      float_percentile_bps: 77,
+      float_micro: 60_009,
+      min_float_micro: 60_000,
+      max_float_micro: 200_000,
+      float_percentile_bps: 1,
+      float_tier: 'top_0_01_pct',
       pattern_label: null,
       pattern_tier: null,
       sticker_count: 0,
       stickers: [],
       display_value_cents: 9_900,
-      badges: ['top_1_pct'],
+      badges: ['top_0_01_pct'],
       owner: botOwner,
     },
   ],
@@ -184,8 +185,8 @@ const fixture: HallOfFameResponse = {
     public_profiles: 3,
     public_collectors: 2,
     sticker_instances: 3,
-    best_float_percentile_bps: 10,
-    best_float_micro: 1_000,
+    best_float_percentile_bps: 1,
+    best_float_micro: 43,
     top_value_cents: 240_000,
   },
   viewer: {
@@ -283,9 +284,12 @@ describe('HallOfFamePage', () => {
     expect(floatMediaLink).toHaveFocus()
     expect(firstFloat.getByText('AWP | Man-o-war (Minimal Wear)')).toBeInTheDocument()
     expect(firstFloat.getByText('#1')).toBeInTheDocument()
-    expect(firstFloat.getByText('Top 0.1% float')).toBeInTheDocument()
-    expect(firstFloat.getByText('Top 0.1%')).toBeInTheDocument()
-    expect(firstFloat.getByText('0.0010')).toBeInTheDocument()
+    expect(firstFloat.getByTestId('hall-float-badges')).toHaveTextContent('Top 0.01% of range')
+    expect(firstFloat.getByText('Variant position (of range)')).toBeInTheDocument()
+    expect(firstFloat.getAllByText('Top 0.01% of range').length).toBeGreaterThanOrEqual(2)
+    expect(firstFloat.getByText('0.000043')).toBeInTheDocument()
+    expect(firstFloat.getByText('0.000000 – 0.850000')).toBeInTheDocument()
+    expect(firstFloat.getByTestId('hall-instance-ref')).toHaveTextContent('Ref inst_1')
     expect(firstFloat.getByText('Blue Gem')).toBeInTheDocument()
     expect(firstFloat.getByText('Sticker | 3DMAX (Holo) | Katowice 2014')).toBeInTheDocument()
     expect(firstFloat.getByRole('link', { name: 'Alice' })).toHaveAttribute(
@@ -300,6 +304,10 @@ describe('HallOfFamePage', () => {
     expect(secondFloat.getByText('Collector Fund Bot')).toBeInTheDocument()
     expect(secondFloat.queryByRole('link', { name: 'Collector Fund Bot' })).toBeNull()
     expect(secondFloat.getByText('Bot · Collector fund')).toBeInTheDocument()
+    expect(secondFloat.getByText('0.060009')).toBeInTheDocument()
+    expect(screen.getAllByText('0.000043').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByTestId('hall-stats')).toHaveTextContent('0.000043')
+    expect(screen.getByTestId('hall-stats')).toHaveTextContent('Variant position: Top 0.01% of range')
 
     await user.click(screen.getByRole('tab', { name: /Top Crafts/ }))
     const craftCards = screen.getAllByTestId('hall-craft-card')
@@ -360,6 +368,70 @@ describe('HallOfFamePage', () => {
     for (const privateValue of ['777777', '777,777', '7,777.77', '888888', '888,888', '8,888.88', '555555', '5,555.55']) {
       expect(text).not.toContain(privateValue)
     }
+  })
+
+  it('shows distinct short instance refs for duplicate-float instances', async () => {
+    const duplicateFixture: HallOfFameResponse = {
+      ...fixture,
+      float_museum: [
+        {
+          ...fixture.float_museum[0],
+          instance_id: 'inst_000000000042',
+        },
+        {
+          ...fixture.float_museum[1],
+          instance_id: 'inst_000000000043',
+          float_micro: 43,
+        },
+      ],
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(duplicateFixture)),
+    )
+    renderPage()
+
+    const cards = await screen.findAllByTestId('hall-float-card')
+    expect(cards).toHaveLength(2)
+    const first = within(cards[0])
+    const second = within(cards[1])
+    expect(first.getByText('0.000043')).toBeInTheDocument()
+    expect(second.getByText('0.000043')).toBeInTheDocument()
+    expect(cards[0]).toHaveAttribute('data-instance-id', 'inst_000000000042')
+    expect(cards[1]).toHaveAttribute('data-instance-id', 'inst_000000000043')
+    expect(first.getByTestId('hall-instance-ref')).toHaveTextContent('Ref …00000042')
+    expect(second.getByTestId('hall-instance-ref')).toHaveTextContent('Ref …00000043')
+    expect(first.getByTestId('hall-instance-ref')).toHaveAttribute('title', 'inst_000000000042')
+    expect(second.getByTestId('hall-instance-ref')).toHaveAttribute('title', 'inst_000000000043')
+  })
+
+  it('suppresses float, badges and percentiles for floatless/absent-bound rows', async () => {
+    const floatlessFixture: HallOfFameResponse = {
+      ...fixture,
+      float_museum: [
+        {
+          ...fixture.float_museum[0],
+          floatless: true,
+          float_micro: null,
+          min_float_micro: null,
+          max_float_micro: null,
+          float_percentile_bps: null,
+          float_tier: null,
+          badges: [],
+        },
+      ] as unknown as HallOfFameResponse['float_museum'],
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(floatlessFixture)),
+    )
+    renderPage()
+
+    const card = within((await screen.findAllByTestId('hall-float-card'))[0])
+    expect(card.queryByTestId('hall-float-badges')).toBeNull()
+    expect(card.queryByText(/Top .* of range/)).toBeNull()
+    expect(card.queryByText('0.000000')).toBeNull()
+    expect(card.getAllByText('—').length).toBeGreaterThanOrEqual(3)
   })
 
   it('shows a loading skeleton, then the loaded boards', async () => {

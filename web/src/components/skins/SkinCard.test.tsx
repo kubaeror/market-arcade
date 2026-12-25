@@ -257,8 +257,8 @@ describe('shared SkinCard', () => {
       </MemoryRouter>,
     )
     const badges = screen.getByTestId('skin-card-float-badges')
-    expect(badges).toHaveAccessibleName('Rare float: Top 1% float')
-    expect(badges).toHaveTextContent('Top 1% float')
+    expect(badges).toHaveAccessibleName('Rare float: Top 1% of range')
+    expect(badges).toHaveTextContent('Top 1% of range')
   })
 
   it('renders the market variant with link semantics and quick action slot', () => {

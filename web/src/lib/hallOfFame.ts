@@ -9,9 +9,92 @@ import type {
   HallOwner,
   HallTitle,
 } from '../api/types'
+import { floatView } from './floatView'
+import { floatPercentileLabel } from './floatRarity'
 import { humanizeKey } from './format'
 
 export { floatBadgeLabels, floatPercentileLabel } from './floatRarity'
+
+/** Dedicated 6-decimal Float Museum formatter (`0.060009`, `0.000043`).
+ * Shared `formatFloatMicro` stays 4-decimal for the rest of the app. */
+export function formatMuseumFloatMicro(micro: number | null | undefined): string {
+  if (micro == null || !Number.isFinite(micro)) {
+    return '—'
+  }
+  return (micro / 1_000_000).toFixed(6)
+}
+
+/** Short, visible reference for a concrete instance id so duplicate floats
+ * from distinct instances stay distinguishable on Float Museum cards. */
+export function shortInstanceRef(instanceId: string): string {
+  const trimmed = instanceId.trim()
+  if (!trimmed) {
+    return '—'
+  }
+  return trimmed.length <= 10 ? trimmed : `…${trimmed.slice(-8)}`
+}
+
+export interface MuseumFloatDisplay {
+  hasFloat: boolean
+  floatLabel: string
+  rangeLabel: string
+  percentileBps: number | null
+  percentileLabel: string | null
+  badges: string[]
+  tier: string | null
+}
+
+export interface MuseumFloatDisplayInput {
+  float_micro?: number | null
+  min_float_micro?: number | null
+  max_float_micro?: number | null
+  float_percentile_bps?: number | null
+  float_tier?: string | null
+  badges?: readonly string[] | null
+  floatless?: boolean | null
+}
+
+/** Display projection for a Float Museum entry. Reuses the shared floatless
+ * helper so floatless/absent-bound rows never render a false `0.000000`,
+ * range badge or percentile. */
+export function museumFloatDisplay(entry: MuseumFloatDisplayInput): MuseumFloatDisplay {
+  const view = floatView({
+    floatless: entry.floatless,
+    float_micro: entry.float_micro,
+    float_percentile_bps: entry.float_percentile_bps,
+    float_tier: entry.float_tier,
+    float_badges: entry.badges,
+  })
+  const minFloat = entry.min_float_micro
+  const maxFloat = entry.max_float_micro
+  const hasBounds =
+    minFloat != null &&
+    maxFloat != null &&
+    Number.isFinite(minFloat) &&
+    Number.isFinite(maxFloat)
+  const hasFloat = !view.floatless && view.float_micro != null && hasBounds
+  if (!hasFloat) {
+    return {
+      hasFloat: false,
+      floatLabel: '—',
+      rangeLabel: '—',
+      percentileBps: null,
+      percentileLabel: null,
+      badges: [],
+      tier: null,
+    }
+  }
+  return {
+    hasFloat: true,
+    floatLabel: formatMuseumFloatMicro(view.float_micro),
+    rangeLabel: `${formatMuseumFloatMicro(minFloat)} – ${formatMuseumFloatMicro(maxFloat)}`,
+    percentileBps: view.float_percentile_bps,
+    percentileLabel:
+      view.float_percentile_bps != null ? floatPercentileLabel(view.float_percentile_bps) : null,
+    badges: view.float_badges,
+    tier: view.float_tier,
+  }
+}
 
 /** Market item detail path for a SKU. */
 export function marketItemPath(sku: string): string {

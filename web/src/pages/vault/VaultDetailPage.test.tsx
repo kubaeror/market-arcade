@@ -275,7 +275,7 @@ describe('VaultDetailPage CS.MONEY layout', () => {
     expect(screen.getAllByText('$89.00').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('$100.00').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('0.0420')).toBeInTheDocument()
-    expect(screen.getByTestId('vault-detail-float-badges')).toHaveTextContent('Top 1% float')
+    expect(screen.getByTestId('vault-detail-float-badges')).toHaveTextContent('Top 1% of range')
     expect(screen.getAllByTitle('Sticker | Banana').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('Test Collection').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/StatTrak/)).toBeInTheDocument()

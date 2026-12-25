@@ -17,6 +17,7 @@ use server::state::AppState;
 const SKU_A: &str = "skin-67b936c9cb52_mw_normal";
 const SKU_B: &str = "skin-09205674e246_fn_normal";
 const SKU_COLLECTION: &str = "skin-c1a20624eb22_fn_normal";
+const SKU_BAYONET: &str = "skin-41061f8a5cc4_fn_normal";
 const STICKER_CHEAP: &str = "sticker-14_stack";
 const STICKER_HOLO: &str = "sticker-15_stack";
 const STICKER_KATOWICE: &str = "sticker-49_stack";
@@ -52,16 +53,16 @@ fn assert_float_order(items: &[Value]) {
     for pair in items.windows(2) {
         let a = &pair[0];
         let b = &pair[1];
-        let a_pct = a["float_percentile_bps"].as_i64().expect("a pct");
-        let b_pct = b["float_percentile_bps"].as_i64().expect("b pct");
+        let a_float = a["float_micro"].as_i64().expect("a float");
+        let b_float = b["float_micro"].as_i64().expect("b float");
         let a_tier = a["rarity_tier"].as_i64().expect("a tier");
         let b_tier = b["rarity_tier"].as_i64().expect("b tier");
         let a_value = a["display_value_cents"].as_i64().expect("a value");
         let b_value = b["display_value_cents"].as_i64().expect("b value");
         let a_id = a["instance_id"].as_str().expect("a id");
         let b_id = b["instance_id"].as_str().expect("b id");
-        let ordered = a_pct < b_pct
-            || (a_pct == b_pct
+        let ordered = a_float < b_float
+            || (a_float == b_float
                 && (a_tier > b_tier
                     || (a_tier == b_tier
                         && (a_value > b_value || (a_value == b_value && a_id < b_id)))));
@@ -284,15 +285,40 @@ async fn hall_of_fame_public_boards_privacy_ordering_cache_and_viewer() {
     assert_eq!(body["stats"]["public_profiles"], 2);
     assert_eq!(body["stats"]["public_collectors"], 2);
     assert_eq!(body["stats"]["sticker_instances"], 2);
-    assert_eq!(body["stats"]["best_float_percentile_bps"], 0);
     assert_eq!(
-        body["stats"]["best_float_micro"], 60_000,
-        "percentile-0 tie-break chooses the lower raw float, not the smaller instance id"
+        body["stats"]["best_float_percentile_bps"], 77,
+        "selected instance keeps its own variant-range percentile"
+    );
+    assert_eq!(
+        body["stats"]["best_float_micro"], 55_000,
+        "raw float decides the best float even when its variant percentile is worse"
     );
     assert!(body["stats"]["top_value_cents"].as_i64().unwrap_or(0) > 0);
 
-    // Deterministic tie-break for identical SKU/float/value instances by
+    // Global raw-float order: 0.0550 (Alice SKU_B), 0.0600 (Bob collection,
+    // variant minimum / percentile 0), then the 0.1000 duplicates ordered by
     // instance id (Alice minted before Bob).
+    let float_ids = floats
+        .iter()
+        .map(|row| row["instance_id"].as_str().expect("float instance id"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        float_ids,
+        vec![
+            alice_b.as_str(),
+            bob_collection.as_str(),
+            alice_a.as_str(),
+            bob_a.as_str(),
+        ]
+    );
+    assert_eq!(
+        floats
+            .iter()
+            .map(|row| row["rank"].as_u64())
+            .collect::<Vec<_>>(),
+        vec![Some(1), Some(2), Some(3), Some(4)],
+        "ranks are 1-based and contiguous"
+    );
     let alice_a_pos = floats
         .iter()
         .position(|row| row["instance_id"] == alice_a.as_str())
@@ -302,14 +328,6 @@ async fn hall_of_fame_public_boards_privacy_ordering_cache_and_viewer() {
         .position(|row| row["instance_id"] == bob_a.as_str())
         .expect("bob_a in float museum");
     assert!(alice_a_pos < bob_a_pos);
-    assert_eq!(
-        floats
-            .iter()
-            .map(|row| row["rank"].as_u64())
-            .collect::<Vec<_>>(),
-        vec![Some(1), Some(2), Some(3), Some(4)],
-        "ranks are 1-based and contiguous"
-    );
     let first_float_row = &floats[alice_a_pos];
     assert_eq!(first_float_row["float_percentile_bps"], 0);
     assert_eq!(first_float_row["min_float_micro"], 100_000);
@@ -484,6 +502,107 @@ async fn hall_of_fame_public_boards_privacy_ordering_cache_and_viewer() {
     )
     .await;
     assert_eq!(cross_cache.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn hall_of_fame_ranks_raw_float_first_and_keeps_duplicate_float_instances() {
+    let (app, state) = test_app(85).await;
+    let alice = create_profile(&app, "Alice", "standard").await;
+    let bob = create_profile(&app, "Bob", "standard").await;
+    let (low_float, higher_raw_min, dup_a, dup_b) = {
+        let mut world = state.world.lock().await;
+        world.inventory = InventoryState::default();
+        let low_float = world
+            .mint_instance(
+                &alice,
+                SKU_BAYONET,
+                43,
+                Some("fn".to_string()),
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint 0.000043 bayonet");
+        let higher_raw_min = world
+            .mint_instance(
+                &alice,
+                SKU_A,
+                60_009,
+                Some("mw".to_string()),
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint 0.060009 at variant minimum");
+        let dup_a = world
+            .mint_instance(
+                &alice,
+                SKU_A,
+                100_000,
+                Some("mw".to_string()),
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint duplicate float a");
+        let dup_b = world
+            .mint_instance(
+                &bob,
+                SKU_A,
+                100_000,
+                Some("mw".to_string()),
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint duplicate float b");
+        (low_float, higher_raw_min, dup_a, dup_b)
+    };
+
+    let response = get(&app, "/api/hall-of-fame?limit=25", &[]).await;
+    assert_eq!(response.status, StatusCode::OK);
+    let floats = response.json["float_museum"].as_array().expect("floats");
+    assert_eq!(floats.len(), 4, "floats: {floats:?}");
+    assert_float_order(floats);
+    assert_eq!(floats[0]["instance_id"], low_float.as_str());
+    assert_eq!(floats[0]["float_micro"], 43);
+    assert_eq!(floats[1]["instance_id"], higher_raw_min.as_str());
+    assert_eq!(floats[1]["float_micro"], 60_009);
+    assert_eq!(
+        floats[1]["float_percentile_bps"], 0,
+        "higher raw float is clamped to its variant minimum (percentile 0)"
+    );
+    assert_eq!(
+        floats[1]["float_tier"], "min_float",
+        "higher raw float still carries min_float for its own variant"
+    );
+
+    // Duplicate floats stay listed as distinct concrete instances, ordered by
+    // instance id rather than collapsed.
+    let duplicates = floats
+        .iter()
+        .filter(|row| row["float_micro"] == 100_000)
+        .collect::<Vec<_>>();
+    assert_eq!(duplicates.len(), 2);
+    assert_eq!(duplicates[0]["instance_id"], dup_a.as_str());
+    assert_eq!(duplicates[1]["instance_id"], dup_b.as_str());
+
+    // Stats pick raw 43 and retain that instance's own percentile unchanged.
+    let low_percentile = floats[0]["float_percentile_bps"].as_i64().expect("pct");
+    assert!(low_percentile > 0);
+    assert_eq!(response.json["stats"]["best_float_micro"], 43);
+    assert_eq!(
+        response.json["stats"]["best_float_percentile_bps"],
+        low_percentile
+    );
 }
 
 async fn state_revision(state: &AppState) -> u64 {

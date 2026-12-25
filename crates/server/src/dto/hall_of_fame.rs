@@ -241,9 +241,10 @@ pub struct HallStats {
     pub public_collectors: usize,
     /// Public unique instances carrying at least one applied sticker.
     pub sticker_instances: usize,
-    /// Best (lowest) normalized float percentile across public skins, in bps.
+    /// Variant-range percentile of the lowest-raw-float public instance, in
+    /// bps (secondary context only; `None` when no public bounded floats).
     pub best_float_percentile_bps: Option<i64>,
-    /// Actual float of the best normalized-float public instance, in micros.
+    /// Lowest raw float across public bounded-float instances, in micros.
     pub best_float_micro: Option<i64>,
     /// Highest public instance display value in cents.
     pub top_value_cents: Option<i64>,
