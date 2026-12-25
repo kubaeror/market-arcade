@@ -114,6 +114,7 @@ fn plan_give(
             return Err(WorldError::ItemLocked {
                 item_id: instance_id.clone(),
                 unlock_at_ms: instance.unlock_at_ms.unwrap_or(world.world_time_ms),
+                lock_scope: instance.lock_scope,
             });
         }
         world.ensure_sku_tradable(&instance.sku)?;

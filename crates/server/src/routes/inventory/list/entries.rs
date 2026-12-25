@@ -71,8 +71,9 @@ pub(super) fn build_entries(
                 .map(|c| c.name.clone())
         });
         // Legacy status contract: `locked` means locked on any platform
-        // (any-lock bit), not venue-specific. Per-platform flags are exposed
-        // separately; E2 finalizes per-platform status/filter semantics.
+        // (any-lock bit), not venue-specific. Per-platform flags
+        // (`locked_market`/`locked_non_market`) are authoritative for venue
+        // actions; `status=` and group-by keep this legacy any-lock value.
         let status = if item.escrow_order_id.is_some() {
             "listed".to_string()
         } else if item.locked {

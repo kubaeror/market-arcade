@@ -248,6 +248,10 @@ pub struct NotificationDto {
     pub read: bool,
     /// Real UTC timestamp when marked read, if any.
     pub read_at_ms: Option<i64>,
+    /// Optional lock platform scope for `trade_lock_expired` notifications
+    /// (`market`, `non_market`, `both`); omitted for other kinds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lock_scope: Option<String>,
 }
 
 /// Recent journal row.

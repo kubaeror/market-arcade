@@ -14,8 +14,8 @@ use domain::enums::{ContactId, Difficulty, LockKind, LockScope, TradePlatform};
 use engine::WorldError;
 use engine::credit::CreditCollateralRequest;
 use engine::exchange::{
-    ExchangeOfferRequest, ShopGiveStackLine, ShopReceiveLine, ShopTradeRequest, partner_inventory,
-    resolve_partner,
+    ExchangeOfferRequest, ShopGiveStackLine, ShopReceiveLine, ShopTradeRequest, TradeQuery,
+    partner_inventory, query_trade_inventory, resolve_partner,
 };
 use engine::games::{
     GameResultItemKind, GameResultItemRef, GameResultSellRequest, UpgradeRequest, UpgradeStackInput,
@@ -1428,6 +1428,17 @@ fn container_open_ignores_input_nonmarket_lock_but_outputs_block_market() {
         .get(&container_id)
         .expect("container stack");
     assert!(container_stack.is_locked_for(T0, TradePlatform::NonMarket));
+    let preview = world
+        .preview_container_open(
+            &owner,
+            &ContainerOpenRequest {
+                sku: container.sku.clone(),
+                qty: Some(1),
+                all_possible: None,
+            },
+        )
+        .expect("preview works");
+    assert_eq!(preview.lock_scope, LockScope::Market);
     let result = world
         .open_containers(
             &owner,
@@ -1439,6 +1450,7 @@ fn container_open_ignores_input_nonmarket_lock_but_outputs_block_market() {
             T0,
         )
         .expect("locked inputs remain openable by documented product behavior");
+    assert_eq!(result.lock_scope, LockScope::Market);
     assert_eq!(result.opened_qty, 1);
     assert_eq!(result.consumed_containers, 1);
     assert_eq!(result.consumed_keys, 1);
@@ -1530,4 +1542,160 @@ fn snapshot_validation_rejects_malformed_order_escrow_stack_lot_locks() {
         err.to_string().contains("lock_scope"),
         "unexpected error: {err}"
     );
+}
+
+#[test]
+fn trade_and_partner_read_models_expose_per_platform_lock_fields() {
+    let mut world = setup();
+    let owner = profile(&mut world, "BookOwner");
+    let viewer = profile(&mut world, "BookViewer");
+    let unlock = T0 + 600_000;
+    // Market acquisition: visible in Platform 2 books, blocked only on Market.
+    world
+        .mint_stack_scoped(
+            &owner,
+            STICKER,
+            2,
+            200,
+            "vault",
+            Some(unlock),
+            Some(LockKind::Purchase),
+            LockScope::Market,
+        )
+        .expect("market-locked stack");
+    // Platform 2 acquisition lock: hidden from Platform 2 trade books.
+    world
+        .mint_stack_scoped(
+            &owner,
+            OTHER_STICKER,
+            1,
+            100,
+            "market",
+            Some(unlock),
+            Some(LockKind::Purchase),
+            LockScope::NonMarket,
+        )
+        .expect("platform2-locked stack");
+    let partner_id = format!("profile_{owner}");
+    let partner = resolve_partner(&world, &partner_id, Some(&viewer)).expect("profile partner");
+    let page = query_trade_inventory(&world, &partner, Some(&viewer), &TradeQuery::default());
+    let visible = page
+        .items
+        .iter()
+        .find(|item| item.sku == STICKER)
+        .expect("market-locked position visible on Platform 2");
+    assert_eq!(visible.lock_scope, LockScope::Market);
+    assert!(visible.locked_market);
+    assert!(!visible.locked_non_market);
+    assert!(!visible.locked, "legacy trade flag is Platform 2");
+    assert_eq!(visible.lock_kind, Some(LockKind::Purchase));
+    assert_eq!(visible.unlock_at_ms, Some(unlock));
+    assert!(
+        page.items.iter().all(|item| item.sku != OTHER_STICKER),
+        "NonMarket-locked positions stay hidden from Platform 2 trade books"
+    );
+    let partner_rows = partner_inventory(&world, &partner);
+    let partner_visible = partner_rows
+        .iter()
+        .find(|item| item.sku == STICKER)
+        .expect("market-locked partner row");
+    assert_eq!(partner_visible.lock_scope, LockScope::Market);
+    assert!(partner_visible.locked_market);
+    assert!(!partner_visible.locked_non_market);
+    assert_eq!(partner_visible.lock_kind, Some(LockKind::Purchase));
+    assert_eq!(partner_visible.unlock_at_ms, Some(unlock));
+    assert!(
+        partner_rows.iter().all(|item| item.sku != OTHER_STICKER),
+        "NonMarket-locked partner rows stay hidden"
+    );
+}
+
+#[test]
+fn lock_expiry_notifications_are_platform_aware_and_scoped() {
+    let mut world = setup();
+    let owner = profile(&mut world, "ScopeNotify");
+    let unlock = T0 + 5;
+    for (sku, scope) in [
+        (STICKER, LockScope::Market),
+        (OTHER_STICKER, LockScope::NonMarket),
+        (TARGET_STACK, LockScope::Both),
+    ] {
+        world
+            .mint_stack_scoped(
+                &owner,
+                sku,
+                1,
+                100,
+                "test",
+                Some(unlock),
+                Some(LockKind::Purchase),
+                scope,
+            )
+            .expect("mint scoped stack");
+    }
+    assert_eq!(world.sweep_trade_lock_notifications(T0 + 10), 3);
+    let notifications = world
+        .profile(&owner)
+        .expect("profile")
+        .notifications
+        .clone();
+    for (sku, scope, title, destination) in [
+        (
+            STICKER,
+            LockScope::Market,
+            "Market lock expired",
+            "available on Market.",
+        ),
+        (
+            OTHER_STICKER,
+            LockScope::NonMarket,
+            "Vault/Trade lock expired",
+            "available on Vault/Trade.",
+        ),
+        (
+            TARGET_STACK,
+            LockScope::Both,
+            "Trade lock expired",
+            "available on Market and Vault/Trade.",
+        ),
+    ] {
+        let note = notifications
+            .iter()
+            .find(|note| note.kind == "trade_lock_expired" && note.message.contains(sku))
+            .unwrap_or_else(|| panic!("missing notification for {sku}"));
+        assert_eq!(note.lock_scope, Some(scope));
+        assert_eq!(note.title, title);
+        assert!(
+            note.message.contains(destination),
+            "unexpected message for {sku}: {}",
+            note.message
+        );
+    }
+    // Idempotent and no duplicate notifications for the same scoped keys.
+    assert_eq!(world.sweep_trade_lock_notifications(T0 + 10), 0);
+}
+
+#[test]
+fn item_locked_errors_carry_lock_scope() {
+    let mut world = setup();
+    let (buyer, _seller, _stack_id) = market_acquired_stack(&mut world);
+    let buyback = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(STICKER.to_string()),
+            qty: Some(1),
+            stack_id: None,
+        }],
+    };
+    match world.preview_buyback(&buyer, &buyback) {
+        Err(WorldError::ItemLocked {
+            unlock_at_ms,
+            lock_scope,
+            ..
+        }) => {
+            assert_eq!(unlock_at_ms, T0 + world.purchase_lock_ms());
+            assert_eq!(lock_scope, LockScope::NonMarket);
+        }
+        other => panic!("expected ItemLocked, got {other:?}"),
+    }
 }

@@ -81,6 +81,9 @@ pub struct ContainerPreview {
     pub odds: Vec<ContainerOddsEntry>,
     /// Reward lock applied to outcomes in milliseconds.
     pub lock_ms: i64,
+    /// Platform scope of the reward lock (`market` blocks Market only).
+    #[serde(default)]
+    pub lock_scope: domain::enums::LockScope,
     /// BIG PULL threshold in cents.
     pub big_pull_threshold_cents: i64,
 }
@@ -229,6 +232,7 @@ impl crate::world::World {
             ev_total_cents: ev_per_open.saturating_mul(i64::try_from(requested_qty).unwrap_or(0)),
             odds,
             lock_ms: reward_lock_until_ms(self).saturating_sub(self.world_time_ms),
+            lock_scope: domain::enums::LockScope::Market,
             big_pull_threshold_cents: self.rules.crafting.containers.big_pull_threshold_cents,
         })
     }

@@ -45,6 +45,7 @@ pub(super) fn validate_instances(
             return Err(WorldError::ItemLocked {
                 item_id: id.clone(),
                 unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
+                lock_scope: instance.lock_scope,
             });
         }
     }

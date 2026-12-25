@@ -1,5 +1,6 @@
 //! Trade inventory query/response types (CS.MONEY-style card DTO).
 
+use domain::enums::{LockKind, LockScope};
 use serde::{Deserialize, Serialize};
 
 use crate::items::stickers::StickerPreview;
@@ -149,6 +150,7 @@ pub type TradeStickerPreview = StickerPreview;
 
 /// Rich trade card row returned by the trade inventory query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct TradeInventoryItem {
     /// `instance` or `stack`.
     pub kind: String,
@@ -219,11 +221,27 @@ pub struct TradeInventoryItem {
     pub discount_vs_reference_bps: i64,
     /// Whether `partner_value_cents < reference_price_cents`.
     pub below_steam: bool,
-    /// Game-time unlock timestamp for locked items.
+    /// Stored lock unlock timestamp in game time (even when expired).
     #[serde(default)]
     pub unlock_at_ms: Option<i64>,
-    /// Whether the item is currently trade-locked (disabled for selection).
+    /// Whether the item is currently locked for Platform 2 (Vault/Trade)
+    /// actions (legacy flag: same as `locked_non_market`).
     pub locked: bool,
+    /// Stored lock platform scope (`market`, `non_market`, `both`; `both` is
+    /// also the neutral default for unlocked/legacy records).
+    #[serde(default)]
+    pub lock_scope: LockScope,
+    /// Whether the item is currently locked for Market actions.
+    #[serde(default)]
+    pub locked_market: bool,
+    /// Whether the item is currently locked for Platform 2 (Vault/Trade)
+    /// actions.
+    #[serde(default)]
+    pub locked_non_market: bool,
+    /// Stored lock kind (`purchase`, `reward`, `container`, `trade_up`,
+    /// `armory`), or `null` when unlocked.
+    #[serde(default)]
+    pub lock_kind: Option<LockKind>,
 }
 
 /// One facet bucket.

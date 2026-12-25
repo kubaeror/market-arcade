@@ -117,8 +117,9 @@ pub(super) fn group_entries(
                     .map_or_else(|| "Main Shelf".to_string(), |locker| locker.name.clone());
                 (format!("locker:{id}"), label)
             }
-            // Legacy any-lock status grouping; E2 will finalize per-platform
-            // status/filter semantics (see inventory list entries).
+            // Legacy any-lock status grouping (final contract: `status`
+            // reflects an active lock on any platform; per-platform venue
+            // actions use `locked_market`/`locked_non_market`).
             "status" => (
                 format!("status:{}", entry.status),
                 match entry.status.as_str() {

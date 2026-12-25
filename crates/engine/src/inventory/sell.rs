@@ -52,6 +52,7 @@ fn locked_stack_error(stack: &ItemStack, now: i64) -> WorldError {
     WorldError::ItemLocked {
         item_id: stack.id.clone(),
         unlock_at_ms: stack.unlock_at_ms.unwrap_or(now),
+        lock_scope: stack.lock_scope,
     }
 }
 
@@ -244,6 +245,7 @@ impl crate::world::World {
             return Err(WorldError::ItemLocked {
                 item_id: stack_id.to_string(),
                 unlock_at_ms: stack.unlock_at_ms.unwrap_or(now),
+                lock_scope: stack.lock_scope,
             });
         }
         if stack.qty < qty {
@@ -431,6 +433,7 @@ impl crate::world::World {
                 return Err(WorldError::ItemLocked {
                     item_id: instance.id.clone(),
                     unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
+                    lock_scope: instance.lock_scope,
                 });
             }
             selected.push(instance.id.clone());
@@ -509,6 +512,7 @@ impl crate::world::World {
                 return Err(WorldError::ItemLocked {
                     item_id: locked.id.clone(),
                     unlock_at_ms: locked.unlock_at_ms.unwrap_or(now),
+                    lock_scope: locked.lock_scope,
                 });
             }
             return Err(WorldError::InsufficientItems {

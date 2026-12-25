@@ -14,7 +14,24 @@ struct LockCandidate {
     key: String,
     sku: String,
     owner_id: String,
+    lock_scope: LockScope,
     kind: LockCandidateKind,
+}
+
+fn lock_destination_label(scope: LockScope) -> &'static str {
+    match scope {
+        LockScope::Market => "Market",
+        LockScope::NonMarket => "Vault/Trade",
+        LockScope::Both => "Market and Vault/Trade",
+    }
+}
+
+fn lock_notification_title(scope: LockScope) -> &'static str {
+    match scope {
+        LockScope::Market => "Market lock expired",
+        LockScope::NonMarket => "Vault/Trade lock expired",
+        LockScope::Both => "Trade lock expired",
+    }
 }
 
 fn instance_lock_key(id: &str, unlock_at_ms: i64, scope: LockScope) -> String {
@@ -116,6 +133,7 @@ impl World {
                 key,
                 sku: instance.sku.clone(),
                 owner_id: instance.owner_id.clone(),
+                lock_scope: instance.lock_scope,
                 kind: LockCandidateKind::Instance {
                     id: instance.id.clone(),
                 },
@@ -143,6 +161,7 @@ impl World {
                 key,
                 sku: stack.sku.clone(),
                 owner_id: stack.owner_id.clone(),
+                lock_scope: stack.lock_scope,
                 kind: LockCandidateKind::Stack {
                     id: stack.id.clone(),
                     qty: stack.qty,
@@ -160,33 +179,36 @@ impl World {
                 continue;
             }
             let name = self.item_display_name(&candidate.sku);
+            let destination = lock_destination_label(candidate.lock_scope);
             let is_profile_owner = self.profile(&candidate.owner_id).is_some();
             let message = match (&candidate.kind, is_profile_owner) {
                 (LockCandidateKind::Instance { id }, true) => format!(
-                    "Your {name} ({sku} · {id}) is now unlocked and available for Trade.",
+                    "Your {name} ({sku} · {id}) is now unlocked and available on {destination}.",
                     sku = candidate.sku
                 ),
                 (LockCandidateKind::Instance { .. }, false) => format!(
-                    "A locked {name} ({sku}) on a partner book is now unlocked and available for Trade.",
+                    "A locked {name} ({sku}) on a partner book is now unlocked and available on {destination}.",
                     sku = candidate.sku
                 ),
                 (LockCandidateKind::Stack { id, qty }, true) => format!(
-                    "Your {name} stack ({sku} · {id} ×{qty}) is now unlocked and available for Trade.",
+                    "Your {name} stack ({sku} · {id} ×{qty}) is now unlocked and available on {destination}.",
                     sku = candidate.sku
                 ),
                 (LockCandidateKind::Stack { qty, .. }, false) => format!(
-                    "A locked {name} stack ({sku} ×{qty}) on a partner book is now unlocked and available for Trade.",
+                    "A locked {name} stack ({sku} ×{qty}) on a partner book is now unlocked and available on {destination}.",
                     sku = candidate.sku
                 ),
             };
+            let title = lock_notification_title(candidate.lock_scope);
             if is_profile_owner {
                 if let Some(profile) = self.profile_mut(&candidate.owner_id) {
-                    profile.push_notification(
+                    profile.push_notification_scoped(
                         now_ms,
                         world_time_ms,
                         "trade_lock_expired",
-                        "Trade lock expired",
+                        title,
                         &message,
+                        Some(candidate.lock_scope),
                     );
                     created += 1;
                 }
@@ -205,12 +227,13 @@ impl World {
                     .collect();
                 for profile_id in recipients {
                     if let Some(profile) = self.profile_mut(&profile_id) {
-                        profile.push_notification(
+                        profile.push_notification_scoped(
                             now_ms,
                             world_time_ms,
                             "trade_lock_expired",
-                            "Trade lock expired",
+                            title,
                             &message,
+                            Some(candidate.lock_scope),
                         );
                         created += 1;
                     }

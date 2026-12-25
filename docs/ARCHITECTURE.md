@@ -342,6 +342,33 @@ derived catalog/seeds and legacy market anchors/content definitions.
   consistency, and lock-scope consistency: concrete `market`/`non_market`
   scopes require a complete lock record; legacy missing `lock_scope` decodes
   as `both` and is omitted on serialize to preserve previous snapshot bytes).
+- **Platform-scoped trade locks:** Platform 1 is the Market order book;
+  Platform 2 is VAULT730 and every other venue (Vault checkout/buyback, Shop
+  trade, Exchange/Trade, OTC, Quiet Desk, Lot House, Wanted Board, Credit,
+  rewards/quests, containers, trade-up, Armory and Games). `LockScope`
+  (`market` blocks Market only, `non_market` blocks Platform 2 only, legacy
+  `both` blocks both; omitted-on-serialize default for legacy snapshots) and
+  `TradePlatform::acquisition_lock_scope()` write the opposite platform on
+  acquisition/transfer: Market fills lock `non_market`; Platform 2
+  acquisitions lock `market`; same-platform trades stay unlocked and
+  transfers re-lock the receiver without inheriting seller locks. Source
+  durations remain purchase 30 game minutes and reward/container/trade-up/
+  Armory 6 game hours, both scaled by the macro trade-lock multiplier. Seeds
+  and partner/Quiet showcase locks stay `both`; Games prizes stay unlocked;
+  non-tradables are rejected regardless of lock state. Engine venue checks
+  use platform guards (`plan_sell_for`, `plan_stack_take_exact_for`,
+  `available_units_for`, `is_locked_for`), and internal ops plus all escrow
+  returns (orders/icebergs, Lot House `LotItem`, Quiet `BasisStackLot`,
+  Credit collateral stacks, Market Maker consolidation) preserve per-stack
+  scope/kind/expiry. Server DTOs expose `lock_scope`, `locked_market`,
+  `locked_non_market`, `lock_kind` and `unlock_at_ms` (inventory,
+  trade/partner read models, containers); legacy `locked` and derived
+  `status`/`status=`/group-by retain any-active-lock semantics for
+  compatibility and never authorize venue actions. Lock-expiry sweeps use
+  scope-aware keys with legacy-key recognition and emit `trade_lock_expired`
+  with platform-aware title/message, optional `lock_scope` extra and
+  `/market` vs `/trade` deep links. `item_locked` errors add `lock_scope` to
+  `item_id`/`unlock_at_ms` without adding error codes or lock kinds.
 - **Metadata and drift:** new snapshots persist `snapshot_meta` with
   `catalog_version`/`catalog_fingerprint`, `catalog_structure_fingerprint`
   (sorted SKU/base ID sets), `content_version`/`content_fingerprint`

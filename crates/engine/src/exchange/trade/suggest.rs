@@ -153,6 +153,7 @@ fn validate_give(
             return Err(WorldError::ItemLocked {
                 item_id: id.clone(),
                 unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
+                lock_scope: instance.lock_scope,
             });
         }
         world.ensure_sku_tradable(&instance.sku)?;

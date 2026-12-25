@@ -128,6 +128,17 @@ async fn inventory_dto_exposes_per_platform_lock_flags_and_same_platform_routes(
     assert_eq!(legacy_locked["lock_scope"], "both");
     assert_eq!(legacy_locked["locked_market"], true);
     assert_eq!(legacy_locked["locked_non_market"], true);
+    // Legacy derived status and `status=` filter keep any-active-lock
+    // semantics; per-platform venue actions use locked_market/non_market.
+    assert_eq!(market_locked["status"], "locked");
+    assert_eq!(platform_locked["status"], "locked");
+    assert_eq!(legacy_locked["status"], "locked");
+    let available_only = get(&app, "/api/inventory?status=available", Some(&cookie)).await;
+    assert_eq!(available_only.status, StatusCode::OK);
+    assert_eq!(available_only.json["total"], 0);
+    let locked_only = get(&app, "/api/inventory?status=locked", Some(&cookie)).await;
+    assert_eq!(locked_only.status, StatusCode::OK);
+    assert_eq!(locked_only.json["total"], 3);
 
     // Platform2-locked item cannot be listed on Market until expiry.
     let blocked = post(
@@ -139,6 +150,7 @@ async fn inventory_dto_exposes_per_platform_lock_flags_and_same_platform_routes(
     .await;
     assert_eq!(blocked.status, StatusCode::BAD_REQUEST);
     assert_eq!(blocked.json["error"]["code"], "item_locked");
+    assert_eq!(blocked.json["error"]["lock_scope"], "market");
     // ...but the same item is accepted by Vault buyback (same platform).
     let buyback_allowed = post(
         &app,
@@ -175,6 +187,7 @@ async fn inventory_dto_exposes_per_platform_lock_flags_and_same_platform_routes(
     .await;
     assert_eq!(buyback_blocked.status, StatusCode::BAD_REQUEST);
     assert_eq!(buyback_blocked.json["error"]["code"], "item_locked");
+    assert_eq!(buyback_blocked.json["error"]["lock_scope"], "non_market");
     let legacy_blocked = post(
         &app,
         "/api/vault/buyback/preview",
@@ -184,4 +197,101 @@ async fn inventory_dto_exposes_per_platform_lock_flags_and_same_platform_routes(
     .await;
     assert_eq!(legacy_blocked.status, StatusCode::BAD_REQUEST);
     assert_eq!(legacy_blocked.json["error"]["code"], "item_locked");
+    assert_eq!(legacy_blocked.json["error"]["lock_scope"], "both");
+
+    // Trade read model exposes the same per-platform lock fields; legacy
+    // `locked` stays Platform 2 (NonMarket) semantics.
+    let trade_locked = get(
+        &app,
+        "/api/exchange/trade/items?lock=locked&per_page=60",
+        None,
+    )
+    .await;
+    assert_eq!(trade_locked.status, StatusCode::OK);
+    let trade_rows = trade_locked.json["items"].as_array().expect("trade items");
+    assert!(!trade_rows.is_empty());
+    for row in trade_rows {
+        assert_eq!(row["locked"], true);
+        assert_eq!(row["locked_non_market"], true);
+        assert!(row["lock_scope"].is_string());
+        assert!(row["locked_market"].is_boolean());
+        assert!(row["lock_kind"].is_string() || row["lock_kind"].is_null());
+    }
+}
+
+#[tokio::test]
+async fn lock_expiry_notifications_expose_platform_scope_and_copy() {
+    let (app, state) = test_app(92).await;
+    let profile = create_profile(&app, "NotifyPlatform", "standard").await;
+    let (cookie, _) = select_profile(&app, &profile, false).await;
+    let unlock;
+    {
+        let mut world = state.world.lock().await;
+        let now = world.world_time_ms;
+        unlock = now + 1_000;
+        for (sku, scope) in [
+            (STICKER, LockScope::Market),
+            (OTHER_STICKER, LockScope::NonMarket),
+            ("sticker-31_stack", LockScope::Both),
+        ] {
+            world
+                .mint_stack_scoped(
+                    &profile,
+                    sku,
+                    1,
+                    100,
+                    "test",
+                    Some(unlock),
+                    Some(LockKind::Purchase),
+                    scope,
+                )
+                .expect("mint scoped stack");
+        }
+        world.world_time_ms = unlock + 1;
+        assert_eq!(world.sweep_trade_lock_notifications(unlock + 1), 3);
+    }
+    let me = get(&app, "/api/me", Some(&cookie)).await;
+    assert_eq!(me.status, StatusCode::OK);
+    let notes = me.json["recent_notifications"]
+        .as_array()
+        .expect("notifications");
+    for (sku, scope, title, destination) in [
+        (
+            STICKER,
+            "market",
+            "Market lock expired",
+            "available on Market.",
+        ),
+        (
+            OTHER_STICKER,
+            "non_market",
+            "Vault/Trade lock expired",
+            "available on Vault/Trade.",
+        ),
+        (
+            "sticker-31_stack",
+            "both",
+            "Trade lock expired",
+            "available on Market and Vault/Trade.",
+        ),
+    ] {
+        let note = notes
+            .iter()
+            .find(|note| {
+                note["kind"] == "trade_lock_expired"
+                    && note["message"]
+                        .as_str()
+                        .is_some_and(|message| message.contains(sku))
+            })
+            .unwrap_or_else(|| panic!("missing notification for {sku}"));
+        assert_eq!(note["lock_scope"], scope);
+        assert_eq!(note["title"], title);
+        assert!(
+            note["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(destination)),
+            "unexpected notification message: {}",
+            note["message"]
+        );
+    }
 }

@@ -86,6 +86,7 @@ async fn containers_and_tradeup_http_flow_with_errors() {
     assert_eq!(preview.json["key_sku"], KEY_SKU);
     assert_eq!(preview.json["key_qty"], 1);
     assert_eq!(preview.json["can_open"], true);
+    assert_eq!(preview.json["lock_scope"], "market");
     let odds_sum: i64 = preview.json["odds"]
         .as_array()
         .expect("odds")
@@ -107,6 +108,7 @@ async fn containers_and_tradeup_http_flow_with_errors() {
     assert_eq!(opened.json["results"].as_array().map(Vec::len), Some(1));
     assert_eq!(opened.json["results"][0]["cost_basis_cents"], 200);
     assert!(opened.json["lock_until_ms"].as_i64().unwrap_or(0) > 0);
+    assert_eq!(opened.json["lock_scope"], "market");
     // Missing keys error envelope includes structured extras and leaves state atomic.
     let missing = post(
         &app,

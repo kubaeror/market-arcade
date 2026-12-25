@@ -88,9 +88,10 @@ pub struct InventoryEntryDto {
     pub unlock_at_ms: Option<i64>,
     /// Escrow order id when listed.
     pub escrow_order_id: Option<String>,
-    /// Derived legacy status (`available`, `locked`, `listed`) using any
-    /// active lock (`locked`) rather than per-platform availability; E2 will
-    /// finalize the per-platform status/filter contract.
+    /// Legacy derived status (`available`, `locked`, `listed`). `locked`
+    /// means an active lock on any platform (legacy any-lock semantics) and
+    /// `status=`/group-by filtering uses this same value. Clients must use
+    /// `locked_market`/`locked_non_market` for per-platform actions.
     pub status: String,
     /// Cost basis of this entry in cents.
     pub cost_basis_cents: i64,

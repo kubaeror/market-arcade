@@ -273,6 +273,7 @@ impl World {
                         WorldError::ItemLocked {
                             item_id: item.item_id.clone(),
                             unlock_at_ms: instance.unlock_at_ms.unwrap_or(self.world_time_ms),
+                            lock_scope: instance.lock_scope,
                         },
                         Some(sku),
                     ));
@@ -360,6 +361,7 @@ impl World {
                         WorldError::ItemLocked {
                             item_id: item.item_id.clone(),
                             unlock_at_ms: stack.unlock_at_ms.unwrap_or(self.world_time_ms),
+                            lock_scope: stack.lock_scope,
                         },
                         Some(sku),
                     ));

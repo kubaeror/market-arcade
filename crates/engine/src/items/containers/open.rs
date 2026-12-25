@@ -101,6 +101,10 @@ pub struct ContainerOpenResult {
     pub big_pulls: u64,
     /// Unlock timestamp applied to all outputs.
     pub lock_until_ms: i64,
+    /// Platform scope of the output lock (`market` blocks Market only;
+    /// outputs remain available on Vault/Trade immediately).
+    #[serde(default)]
+    pub lock_scope: domain::enums::LockScope,
     /// Human-readable English message.
     pub message: String,
 }
@@ -531,6 +535,7 @@ impl crate::world::World {
             best_value_cents: best_value,
             big_pulls,
             lock_until_ms,
+            lock_scope: domain::enums::LockScope::Market,
             message: format!("Opened {opened_qty} container(s)"),
         })
     }
