@@ -109,7 +109,7 @@ test.describe('Trade+ extras', () => {
     await expect(page.getByTestId('trade-grid').getByTestId('trade-item-card').first()).toBeVisible()
 
     // Lock filters + ending soon window + ending_soon sort sync URL/API.
-    await page.getByRole('button', { name: 'Locked', exact: true }).click()
+    await page.getByRole('button', { name: 'Locked on Vault/Trade', exact: true }).click()
     await expect(page).toHaveURL(/lock=locked/)
     await page.getByRole('button', { name: 'Ending soon', exact: true }).click()
     await expect(page).toHaveURL(/lock=ending_soon/)
