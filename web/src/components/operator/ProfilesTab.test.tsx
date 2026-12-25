@@ -181,6 +181,32 @@ describe('ProfilesTab', () => {
     expect(vi.mocked(operatorApi.profiles).mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 
+  it('autofocuses typed confirmation and closes on Escape without deleting', async () => {
+    const user = userEvent.setup()
+    renderTab()
+
+    await screen.findByText('Alice')
+    const trigger = screen.getByRole('button', { name: 'Delete Alice permanently' })
+    await user.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'Delete Alice permanently?' })
+    const input = screen.getByLabelText(/Type Alice to confirm/i)
+    await waitFor(() => {
+      expect(input).toHaveFocus()
+    })
+    expect(dialog.contains(document.activeElement)).toBe(true)
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('dialog', { name: 'Delete Alice permanently?' }),
+      ).not.toBeInTheDocument()
+    })
+    expect(operatorApi.deleteProfile).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(trigger).toHaveFocus()
+    })
+  })
+
   it('shows an inline error and keeps the dialog open when deletion fails', async () => {
     const user = userEvent.setup()
     vi.mocked(operatorApi.deleteProfile).mockRejectedValue(

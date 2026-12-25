@@ -1800,8 +1800,9 @@ cleanup the endpoint fails closed with `409 profile_delete_blocked` and a
 success it removes the profile row and private per-profile state (inventory,
 progression, credit account, office/guestbook authorship, trade journal,
 offline report, league/rival records, Quiet deals/ledger/exposure/depth,
-private Exchange desk offers, private OTC history, idempotency cache entries,
-MIB signals, code redemption links) and bumps the revision.
+private Exchange desk offers, private OTC history, rolling vault intake
+quotas, idempotency cache entries, MIB signals, code redemption links) and
+bumps the revision.
 
 **History policy:** terminal public history is preserved under the deleted
 stable id and remains readable: Global Tape prints and public market recent
@@ -1850,8 +1851,9 @@ candidates are skipped silently and remain listed.
 Removes the profile row plus private per-profile state: owned inventory,
 progression, office/guestbook authorship, credit account, trade journal,
 offline report, league/rival records, Quiet history/exposure/depth, private
-Exchange desk offers, private OTC history, idempotency cache entries and MIB
-signals. Active profiles are never removed. Batch purge applies the same
+Exchange desk offers, private OTC history, rolling vault intake quotas,
+idempotency cache entries and MIB signals. Active profiles are never removed.
+Batch purge applies the same
 history policy as delete: Global Tape, public market recent trades, ledger
 records, terminal Wanted ads/fills, Lot House records/bids/settlements,
 prediction tape entries and terminal Exchange offers shared with another

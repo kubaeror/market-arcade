@@ -385,7 +385,8 @@ prediction tape entries, active prediction subject references and terminal
 Exchange offers shared with another local profile). Private state removed:
 owned inventory, progression, office/guestbook rows, credit account, trade
 journal, offline report, league/rival/Quiet records, private Exchange/OTC
-history, idempotency cache entries and MIB signals. Missing/already-deleted
+history, rolling vault intake quotas, idempotency cache entries and MIB
+signals. Missing/already-deleted
 profiles return `ProfileNotFound`. `World::purge_retired_profiles(before_ms,
 limit)` (operator `POST /api/operator/profiles/purge`) removes quiesced
 retired profiles in deterministic oldest-first batches applying the same

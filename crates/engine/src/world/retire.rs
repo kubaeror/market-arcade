@@ -668,8 +668,8 @@ impl World {
     /// prediction subject references needed for active markets and terminal
     /// Exchange offers shared with another local profile. Private state
     /// (inventory, progression, credit, office, journal, Quiet history,
-    /// idempotency entries, MIB signals and per-profile notifications) is
-    /// removed.
+    /// vault intake quotas, idempotency entries, MIB signals and per-profile
+    /// notifications) is removed.
     #[allow(clippy::too_many_lines)]
     fn purge_profile_state(&mut self, profile_id: &str) {
         let mut removed_item_ids: BTreeSet<String> = BTreeSet::new();
@@ -769,8 +769,10 @@ impl World {
             lot.watchers.remove(profile_id);
         }
 
-        // Credit, progression, journal, offline report, catch-up progress.
+        // Credit, vault intake quotas, progression, journal, offline report,
+        // catch-up progress.
         self.credit.accounts.remove(profile_id);
+        self.vault.quotas.remove(profile_id);
         self.progression.players.remove(profile_id);
         if self
             .catchup_progress

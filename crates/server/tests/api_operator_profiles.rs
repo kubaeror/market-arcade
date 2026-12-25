@@ -342,6 +342,7 @@ async fn operator_purge_retired_profiles_retention_explicit_ids_and_auth() {
 async fn operator_delete_profile_auth_confirmation_preserves_history_and_persists() {
     use std::sync::Arc;
 
+    use engine::vault::QuotaUsage;
     use engine::venues::StackLine;
     use engine::wanted::{WantedAdRequest, WantedCriteria, WantedFulfillRequest};
     use persistence::MemoryWorldStore;
@@ -391,6 +392,15 @@ async fn operator_delete_profile_auth_confirmation_preserves_history_and_persist
             )
             .expect("alice fills bob ad");
         world.office_ensure(&alice).expect("alice office");
+        world.vault.quotas.insert(
+            alice.clone(),
+            vec![QuotaUsage {
+                at_ms: now,
+                sku: "sticker-34_stack".to_string(),
+                units: 1,
+                value_cents: 100,
+            }],
+        );
         ad.id
     };
     let (alice_cookie, _) = select_profile(&app, &alice, false).await;
@@ -514,6 +524,7 @@ async fn operator_delete_profile_auth_confirmation_preserves_history_and_persist
                 .any(|item| item.owner_id == alice)
         );
         assert!(!world.progression.players.contains_key(&alice));
+        assert!(!world.vault.quotas.contains_key(&alice));
         assert!(!world.office.offices.contains_key(&alice));
         assert!(
             world
@@ -543,6 +554,11 @@ async fn operator_delete_profile_auth_confirmation_preserves_history_and_persist
         stored.state["profiles"]
             .as_array()
             .is_some_and(|items| items.iter().all(|profile| profile["id"] != alice))
+    );
+    assert!(
+        stored.state["vault"]["quotas"]
+            .as_object()
+            .is_some_and(|quotas| !quotas.contains_key(&alice))
     );
     let stored_text = stored.state.to_string();
     assert!(stored_text.contains(&format!("\"{alice}\"")));
@@ -709,4 +725,82 @@ async fn operator_delete_rolls_back_on_persistence_failure() {
     .await;
     assert_eq!(success.status, StatusCode::OK, "{:?}", success.json);
     assert!(state.world.lock().await.profile(&alice).is_none());
+}
+
+#[tokio::test]
+async fn operator_delete_broadcasts_events_and_preserves_other_active_session() {
+    use std::time::Duration;
+
+    let (app, state) = test_app(12).await;
+    let alice = create_profile(&app, "Alice", "standard").await;
+    let bob = create_profile(&app, "Bob", "standard").await;
+    let _ = select_profile(&app, &alice, false).await;
+    let mut events = state.events.subscribe();
+
+    // Deleting a non-active profile while another profile holds the session
+    // must preserve that session and broadcast a revision event.
+    let deleted_bob = op_post(
+        &app,
+        &format!("/api/operator/profiles/{bob}/delete"),
+        Some(json!({ "confirm_name": "Bob" })),
+    )
+    .await;
+    assert_eq!(deleted_bob.status, StatusCode::OK, "{:?}", deleted_bob.json);
+    assert_eq!(deleted_bob.json["session_ended"], false);
+    assert_eq!(deleted_bob.json["deleted_profile_id"], bob);
+    let bob_event = tokio::time::timeout(Duration::from_secs(1), events.recv())
+        .await
+        .expect("profile_deleted revision event")
+        .expect("event channel open");
+    assert_eq!(bob_event["type"], "revision");
+    assert_eq!(bob_event["reason"], "profile_deleted");
+    assert_eq!(bob_event["profile_id"], bob);
+    assert_eq!(bob_event["revision"], deleted_bob.json["revision"]);
+    assert!(bob_event["world_time_ms"].is_i64());
+    {
+        let world = state.world.lock().await;
+        assert_eq!(
+            world
+                .active_session
+                .as_ref()
+                .map(|session| session.profile_id.as_str()),
+            Some(alice.as_str())
+        );
+        assert!(world.profile(&alice).is_some());
+        assert!(world.profile(&bob).is_none());
+    }
+    let status = send_json(&app, Method::GET, "/api/world/status", &[], None).await;
+    assert_eq!(status.json["active_session"]["profile_id"], alice);
+
+    // Deleting the active profile ends its session and broadcasts the session
+    // event with reason profile_deleted.
+    let deleted_alice = op_post(
+        &app,
+        &format!("/api/operator/profiles/{alice}/delete"),
+        Some(json!({ "confirm_name": "Alice" })),
+    )
+    .await;
+    assert_eq!(
+        deleted_alice.status,
+        StatusCode::OK,
+        "{:?}",
+        deleted_alice.json
+    );
+    assert_eq!(deleted_alice.json["session_ended"], true);
+    let alice_event = tokio::time::timeout(Duration::from_secs(1), events.recv())
+        .await
+        .expect("profile_deleted session event")
+        .expect("event channel open");
+    assert_eq!(alice_event["type"], "session");
+    assert_eq!(alice_event["reason"], "profile_deleted");
+    assert_eq!(alice_event["active"], Value::Null);
+    assert_eq!(alice_event["speed"], 1);
+    assert_eq!(alice_event["ended_profile_id"], alice);
+    assert_eq!(alice_event["revision"], deleted_alice.json["revision"]);
+    assert!(alice_event["world_time_ms"].is_i64());
+    let after = send_json(&app, Method::GET, "/api/world/status", &[], None).await;
+    assert_eq!(after.json["active_session"], Value::Null);
+    let world = state.world.lock().await;
+    assert!(world.active_session.is_none());
+    assert!(world.profile(&alice).is_none());
 }

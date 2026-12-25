@@ -566,7 +566,7 @@ curl -fsS http://market.local/api/operator/world \
 
 ### Permanently delete a trader (retire + purge, preserve public history)
 
-Use the Control Room → **Profiles & retire** → **Delete** action (typed profile
+Use the Control Room → **Profiles & delete** → **Delete** action (typed profile
 name confirmation) or the operator API. Unlike **Retire** (soft delete, keeps
 the profile row until retention purge), Delete runs retire cleanup and permanent
 purge atomically in one request: ends any active session, cancels/refunds open

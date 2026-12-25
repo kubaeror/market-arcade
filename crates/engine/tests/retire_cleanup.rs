@@ -20,6 +20,7 @@ use engine::predictions::{OutcomeSide, PredictionMarketStatus, PredictionTradeRe
 use engine::quiet::{QuietDealRequest, QuietDealStatus, QuietExposureState};
 use engine::sim::offline::OfflineReport;
 use engine::trade_journal::TradeJournalNoteRequest;
+use engine::vault::QuotaUsage;
 use engine::venues::StackLine;
 use engine::wanted::{WantedAdRequest, WantedCriteria, WantedStatus};
 use engine::world::{DEFAULT_RETIRED_PROFILE_RETENTION_MS, World};
@@ -690,6 +691,15 @@ fn purge_retired_profiles_respects_retention_limit_quiescence_and_cleans_maps() 
         .quiet
         .depth_usage
         .insert(format!("{gone}|qc_1|{stack_sku}|0"), 1);
+    world.vault.quotas.insert(
+        gone.clone(),
+        vec![QuotaUsage {
+            at_ms: T0,
+            sku: stack_sku.clone(),
+            units: 2,
+            value_cents: 200,
+        }],
+    );
     let gone_idem_key = IdempotencyState::map_key(&gone, "market.order.create", "gone-key");
     world.idempotency.insert(
         gone_idem_key.clone(),
@@ -734,6 +744,7 @@ fn purge_retired_profiles_respects_retention_limit_quiescence_and_cleans_maps() 
     assert!(world.profile(&gone).is_none());
     assert!(!world.inventory.instances.contains_key(&instance));
     assert!(!world.inventory.stacks.values().any(|s| s.owner_id == gone));
+    assert!(!world.vault.quotas.contains_key(&gone));
     assert!(!world.progression.players.contains_key(&gone));
     assert!(!world.office.offices.contains_key(&gone));
     assert!(!world.trade_journal.profiles.contains_key(&gone));
@@ -808,9 +819,11 @@ fn purge_retired_profiles_respects_retention_limit_quiescence_and_cleans_maps() 
     assert!(world.purge_retired_profiles(retired_at, 10).is_empty());
     assert_eq!(world.retired_profile_count(), 0);
 
-    // Batching + retention bound: many retired profiles purge deterministically
-    // and snapshot size returns near the pre-smoke baseline.
+    // Batching + retention bound: many retired profiles purge deterministically.
+    // Snapshot growth is bounded to the retained public ledger entries; all
+    // private per-profile state (including vault intake quotas) is removed.
     let baseline_len = world.to_snapshot_value().expect("snap").to_string().len();
+    let baseline_ledger_entries = world.ledger.len();
     let mut ids = Vec::new();
     for index in 0..20 {
         let id = world
@@ -820,6 +833,15 @@ fn purge_retired_profiles_respects_retention_limit_quiescence_and_cleans_maps() 
         world
             .mint_stack(&id, &stack_sku, 1, 100, "test", None, None)
             .expect("smoke item");
+        world.vault.quotas.insert(
+            id.clone(),
+            vec![QuotaUsage {
+                at_ms: T0,
+                sku: stack_sku.clone(),
+                units: 1,
+                value_cents: 100,
+            }],
+        );
         world
             .retire_profile(&id, T0 + 10_000 + index)
             .expect("retire smoke");
@@ -852,12 +874,23 @@ fn purge_retired_profiles_respects_retention_limit_quiescence_and_cleans_maps() 
                 .values()
                 .any(|item| item.owner_id == *id)
         );
+        assert!(!world.vault.quotas.contains_key(id));
         assert!(world.ledger.iter().any(|entry| entry.profile_id == *id));
     }
+    let retained_ledger_entries = world.ledger.len().saturating_sub(baseline_ledger_entries);
+    assert_eq!(
+        retained_ledger_entries,
+        ids.len() * 2,
+        "only the two starting-balance ledger entries per smoke profile remain"
+    );
     let after_len = world.to_snapshot_value().expect("snap").to_string().len();
     assert!(
         after_len > baseline_len,
-        "retained history should keep ledger records: {baseline_len} -> {after_len}"
+        "retained public ledger history should grow the snapshot: {baseline_len} -> {after_len}"
+    );
+    assert!(
+        after_len <= baseline_len + retained_ledger_entries * 512 + 1_024,
+        "snapshot growth must stay bounded to retained ledger history: {baseline_len} -> {after_len} ({retained_ledger_entries} ledger entries)"
     );
     // Default retention constant is documented and positive (30 days).
     assert_eq!(DEFAULT_RETIRED_PROFILE_RETENTION_MS, 30 * DAY);
@@ -1340,6 +1373,15 @@ fn delete_profile_active_session_ends_session_and_removes_private_state() {
             T0,
         )
         .expect("borrow");
+    world.vault.quotas.insert(
+        alice.clone(),
+        vec![QuotaUsage {
+            at_ms: T0,
+            sku: stack_sku.clone(),
+            units: 2,
+            value_cents: 200,
+        }],
+    );
     let idem_key = IdempotencyState::map_key(&alice, "market.order.create", "delete-key");
     world.idempotency.insert(
         idem_key.clone(),
@@ -1383,6 +1425,7 @@ fn delete_profile_active_session_ends_session_and_removes_private_state() {
     assert!(!world.progression.players.contains_key(&alice));
     assert!(!world.office.offices.contains_key(&alice));
     assert!(!world.credit.accounts.contains_key(&alice));
+    assert!(!world.vault.quotas.contains_key(&alice));
     assert!(!world.trade_journal.profiles.contains_key(&alice));
     assert!(!world.leagues.league.memberships.contains_key(&alice));
     assert!(!world.idempotency.entries.contains_key(&idem_key));
