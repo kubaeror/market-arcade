@@ -214,4 +214,3 @@ export const MarketListRow = memo(function MarketListRow({
     />
   )
 })
-

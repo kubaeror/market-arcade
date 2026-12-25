@@ -208,4 +208,3 @@ function VaultActiveChips({
   }))
   return <FilterChips chips={chipItems} />
 }
-

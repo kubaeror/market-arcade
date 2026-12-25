@@ -145,27 +145,28 @@ job, so a regression fails the PR. The script prints every measured raw/gzip
 size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
-Baseline and budgets on 2026-12-24 (Node 26, Vite production build; includes
-the Auto-Buy / Sniper rules drawer chunk). After Phase H0/H1 foundations +
-Market/Vault, H2/H3 Trade + Exchange/Quiet/Lots, H4/H5 Inventory, Containers,
-Trade-Up, Auto-Buy and secondary-page alignment, and H6 QA/polish the measured
-build was 2,092,870 B raw / 650,687 B gzip total JS (one shared bundle per
-route + entry; CSS counted separately), 152,499 B raw / 20,939 B gzip CSS and
-456,597 B raw / 140,935 B gzip entry JS — still within the unchanged budgets
-below:
+Baseline and budgets on 2026-12-25 (Node 26, Vite production build; includes
+the Auto-Buy / Sniper rules drawer chunk and the integrated H/B/F marketplace
+changes). After Phase H0/H1 foundations + Market/Vault, H2/H3 Trade +
+Exchange/Quiet/Lots, H4/H5 Inventory, Containers, Trade-Up, Auto-Buy and
+secondary-page alignment, H6 QA/polish, and the B/F non-tradable/delete
+integration the measured build is 2,106,417 B raw / 654,382 B gzip total JS
+(one shared bundle per route + entry; CSS counted separately), 152,623 B raw /
+20,961 B gzip CSS and 457,163 B raw / 141,128 B gzip entry JS — still within
+the unchanged budgets below:
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,092,870 B | 2,160,000 B | 650,687 B | 665,000 B |
-| Total CSS (1 file) | 152,499 B | 165,000 B | 20,939 B | 22,500 B |
-| Largest JS chunk (`assets/index-*.js`) | 456,597 B | 600,000 B | 140,935 B | 175,000 B |
-| Entry JS (`assets/index-*.js`) | 456,597 B | 600,000 B | 140,935 B | 175,000 B |
-| Entry CSS (`assets/index-*.css`) | 152,499 B | 165,000 B | 20,939 B | 22,500 B |
+| Total JS (all chunks) | 2,106,417 B | 2,160,000 B | 654,382 B | 665,000 B |
+| Total CSS (1 file) | 152,623 B | 165,000 B | 20,961 B | 22,500 B |
+| Largest JS chunk (`assets/index-*.js`) | 457,163 B | 600,000 B | 141,128 B | 175,000 B |
+| Entry JS (`assets/index-*.js`) | 457,163 B | 600,000 B | 141,128 B | 175,000 B |
+| Entry CSS (`assets/index-*.css`) | 152,623 B | 165,000 B | 20,961 B | 22,500 B |
 
 Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting
 reduces the entry payload substantially (`543→452 kB` raw) while aggregate
 gzip rises as chunks compress independently; the total-JS gzip budget was
-raised deliberately to 650,000 B for that trade-off. To update
+raised deliberately to 665,000 B for that trade-off. To update
 after an intentional size change: run the build and script, confirm the
 increase is expected/reviewed (e.g. a new dependency or route), then update
 `BUDGETS` in `web/scripts/check-bundle-size.mjs` and the table above in the
