@@ -1,9 +1,13 @@
 import { useState } from 'react'
-import { RefreshCw, UserX, Users } from 'lucide-react'
+import { RefreshCw, Trash2, UserX, Users } from 'lucide-react'
 
 import { errorMessage } from '../../api/client'
 import type { OperatorProfileView } from '../../api/types'
-import { useOperatorRetireProfile, useOperatorProfiles } from '../../hooks/operatorQueries'
+import {
+  useOperatorDeleteProfile,
+  useOperatorProfiles,
+  useOperatorRetireProfile,
+} from '../../hooks/operatorQueries'
 import { cn } from '../../lib/cn'
 import { formatDateTime, formatUsd, humanizeKey } from '../../lib/format'
 import { Avatar } from '../ui/Avatar'
@@ -24,8 +28,27 @@ export function ProfilesTab({
 }) {
   const toast = useToast()
   const retireMutation = useOperatorRetireProfile(operatorKey)
+  const deleteMutation = useOperatorDeleteProfile(operatorKey)
   const [retireTarget, setRetireTarget] = useState<OperatorProfileView | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<OperatorProfileView | null>(null)
+  const [deleteConfirm, setDeleteConfirm] = useState('')
+  const [deleteError, setDeleteError] = useState<unknown>(null)
   const profiles = profilesQuery.data?.items ?? []
+  const deleteMatches = deleteTarget != null && deleteConfirm === deleteTarget.name
+  const deleteBusy = deleteMutation.isPending
+
+  const openDelete = (profile: OperatorProfileView) => {
+    setDeleteTarget(profile)
+    setDeleteConfirm('')
+    setDeleteError(null)
+  }
+
+  const closeDelete = () => {
+    if (deleteBusy) return
+    setDeleteTarget(null)
+    setDeleteConfirm('')
+    setDeleteError(null)
+  }
 
   const confirmRetire = () => {
     if (!retireTarget) return
@@ -45,6 +68,30 @@ export function ProfilesTab({
     })
   }
 
+  const confirmDelete = () => {
+    if (!deleteTarget || !deleteMatches || deleteBusy) return
+    const target = deleteTarget
+    setDeleteError(null)
+    deleteMutation.mutate(
+      { id: target.id, confirmName: target.name },
+      {
+        onSuccess: (data) => {
+          toast.success(
+            `${data.deleted_profile_name} was permanently deleted${data.session_ended ? ' — active session ended and world paused at x1' : ''}. Inventory and private state were removed; public terminal history was preserved and the name is reusable.`,
+            'Profile deleted',
+          )
+          setDeleteTarget(null)
+          setDeleteConfirm('')
+          setDeleteError(null)
+        },
+        onError: (err) => {
+          setDeleteError(err)
+          toast.error(errorMessage(err), 'Could not delete profile')
+        },
+      },
+    )
+  }
+
   return (
     <section className="panel-surface overflow-hidden">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
@@ -57,7 +104,7 @@ export function ProfilesTab({
               Profiles {profilesQuery.data ? `(${profilesQuery.data.total})` : ''}
             </h2>
             <p className="text-[11px] text-text3">
-              All profiles including retired ones · retiring soft-deletes and ends any active session
+              All profiles including retired ones · Retire soft-deletes; Delete permanently removes the profile and private state (public history kept)
             </p>
           </div>
         </div>
@@ -158,19 +205,29 @@ export function ProfilesTab({
                   </span>
                 </TD>
                 <TD className="text-right">
-                  {profile.retired ? (
-                    <span className="text-[10px] text-text3">retired</span>
-                  ) : (
+                  <div className="flex flex-wrap items-center justify-end gap-1">
+                    {!profile.retired && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        onClick={() => setRetireTarget(profile)}
+                        className="text-loss hover:bg-loss/10"
+                        leftIcon={<UserX className="size-3" />}
+                      >
+                        Retire
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="xs"
-                      onClick={() => setRetireTarget(profile)}
+                      onClick={() => openDelete(profile)}
                       className="text-loss hover:bg-loss/10"
-                      leftIcon={<UserX className="size-3" />}
+                      leftIcon={<Trash2 className="size-3" />}
+                      aria-label={`Delete ${profile.name} permanently`}
                     >
-                      Retire
+                      Delete
                     </Button>
-                  )}
+                  </div>
                 </TD>
               </TR>
             ))}
@@ -192,6 +249,67 @@ export function ProfilesTab({
           <p className="rounded-card border border-warn/30 bg-warn/[0.06] px-3 py-2 text-[11px] text-warn">
             {retireTarget.name} is currently playing. Retiring will end the active session.
           </p>
+        )}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={closeDelete}
+        onConfirm={confirmDelete}
+        title={deleteTarget ? `Delete ${deleteTarget.name} permanently?` : 'Delete profile'}
+        description="This cannot be undone. The profile row, inventory and private state are permanently removed; terminal public history is preserved."
+        confirmLabel="Delete permanently"
+        variant="danger"
+        loading={deleteBusy}
+        disabled={!deleteMatches || deleteBusy}
+      >
+        {deleteTarget && (
+          <div className="space-y-3 text-xs leading-relaxed text-text2">
+            {deleteTarget.is_playing && (
+              <p className="rounded-card border border-warn/30 bg-warn/[0.06] px-3 py-2 text-[11px] text-warn">
+                {deleteTarget.name} is currently playing. Deleting ends the active session
+                immediately and pauses the world at x1.
+              </p>
+            )}
+            <div>
+              <p className="font-display text-[11px] font-semibold text-text">What happens</p>
+              <ul className="mt-1 space-y-1 text-[11px] text-text2">
+                <li>• Active session ends; open orders, ladders, offers, ads, Quiet deals, lots and bids are cancelled/refunded.</li>
+                <li>• Predictions and credit positions are closed; inventory, progression, office, journal and private state are removed.</li>
+                <li>• Public terminal history is preserved: Global Tape, ledger, Wanted fills, lot records/bids/settlements and prediction tape.</li>
+                <li>• The profile is excluded from the picker, rankings and Hall of Fame; the display name becomes reusable.</li>
+              </ul>
+            </div>
+            <label className="block" htmlFor="delete-profile-confirm">
+              <span className="mb-1 block text-xs font-medium text-text2">
+                Type <strong className="font-semibold text-loss">{deleteTarget.name}</strong> to confirm
+              </span>
+              <input
+                id="delete-profile-confirm"
+                type="text"
+                value={deleteConfirm}
+                data-autofocus
+                autoComplete="off"
+                spellCheck={false}
+                disabled={deleteBusy}
+                onChange={(event) => setDeleteConfirm(event.target.value)}
+                placeholder={deleteTarget.name}
+                aria-describedby="delete-profile-hint"
+                className="num h-10 w-full rounded-control border border-loss/35 bg-bg/70 px-3 text-sm text-text outline-none placeholder:text-text3 focus:border-loss/60 disabled:opacity-60"
+              />
+              <span id="delete-profile-hint" className="mt-1 block text-[10px] text-text3">
+                Must match the profile name exactly (case-sensitive) to enable Delete permanently.
+              </span>
+            </label>
+            {deleteError != null && (
+              <p
+                role="alert"
+                className="rounded-card border border-loss/40 bg-loss/[0.06] px-3 py-2 text-[11px] text-loss"
+              >
+                {errorMessage(deleteError)}
+              </p>
+            )}
+          </div>
         )}
       </ConfirmDialog>
     </section>

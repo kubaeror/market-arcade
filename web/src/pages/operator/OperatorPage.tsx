@@ -28,7 +28,7 @@ import { WorldTab } from '../../components/operator/WorldTab'
 const TABS = [
   { id: 'world', label: 'World summary' },
   { id: 'codes', label: 'Voucher codes' },
-  { id: 'profiles', label: 'Profiles & retire' },
+  { id: 'profiles', label: 'Profiles & delete' },
   { id: 'reset', label: 'Danger zone' },
 ] as const
 
@@ -176,9 +176,9 @@ export function OperatorPage() {
               <p className="mt-1 max-w-2xl text-xs leading-relaxed text-text2">
                 Protected by the operator Bearer key kept in memory for this tab (optionally
                 remembered in sessionStorage when explicitly chosen). Generate and revoke voucher
-                codes, retire profiles, inspect the single world snapshot and perform a
-                typed-confirmation world reset. All operator actions are broadcast as world
-                revisions.
+                codes, retire or permanently delete profiles, inspect the single world snapshot
+                and perform a typed-confirmation world reset. All operator actions are broadcast
+                as world revisions.
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 {hasKey ? (

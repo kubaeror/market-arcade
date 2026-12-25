@@ -9,6 +9,15 @@ function invalidateOperator(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: queryKeys.profiles })
   void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap })
   void queryClient.invalidateQueries({ queryKey: queryKeys.status })
+  // Deletion also changes public actor labels, rankings and venue history.
+  void queryClient.invalidateQueries({ queryKey: queryKeys.actors })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.hallOfFame })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.league })
+  void queryClient.invalidateQueries({ queryKey: ['wanted'] })
+  void queryClient.invalidateQueries({ queryKey: ['lots'] })
+  void queryClient.invalidateQueries({ queryKey: ['quiet'] })
+  void queryClient.invalidateQueries({ queryKey: ['exchange'] })
+  void queryClient.invalidateQueries({ queryKey: ['tape'] })
 }
 
 export function useOperatorWorld(operatorKey: string) {
@@ -61,6 +70,15 @@ export function useOperatorRetireProfile(operatorKey: string) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (profileId: string) => operatorApi.retireProfile(operatorKey, profileId),
+    onSuccess: () => invalidateOperator(queryClient),
+  })
+}
+
+export function useOperatorDeleteProfile(operatorKey: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, confirmName }: { id: string; confirmName: string }) =>
+      operatorApi.deleteProfile(operatorKey, id, confirmName),
     onSuccess: () => invalidateOperator(queryClient),
   })
 }

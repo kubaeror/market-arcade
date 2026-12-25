@@ -5336,6 +5336,14 @@ export interface OperatorRetireProfileResponse {
   session_ended: boolean
 }
 
+export interface OperatorDeleteProfileResponse {
+  revision: number
+  deleted_profile_id: string
+  deleted_profile_name: string
+  session_ended: boolean
+  history_preserved: boolean
+}
+
 export interface OperatorWorldResponse {
   revision: number
   schema_version: number
