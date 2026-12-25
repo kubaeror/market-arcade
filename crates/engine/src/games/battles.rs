@@ -17,8 +17,8 @@ use crate::games::alerts::{GamePrizeAlert, emit_game_alerts};
 use crate::games::cases::select_case_drop_entry;
 use crate::games::catalog::CaseUnavailableReason;
 use crate::games::prizes::{
-    GamePrizeOutcome, RolledPrizeAttrs, UniqueCollisionSet,
-    mint_exact_sku_prize_prepared, roll_exact_sku_prize_attrs,
+    GamePrizeOutcome, RolledPrizeAttrs, UniqueCollisionSet, mint_exact_sku_prize_prepared,
+    roll_exact_sku_prize_attrs,
 };
 use crate::games::state::{
     BattleOutcomeRecord, BattleSeatRecord, BattleTieBreakRecord, CompactOutcome, GameFeedEntry,
@@ -233,12 +233,7 @@ fn select_battle_bots_ranked(
 ) -> Vec<BattleBotView> {
     let mut ranked: Vec<(u64, &BattleBotView)> = eligible
         .iter()
-        .map(|bot| {
-            (
-                battle_bot_rank(seed, planned_serial, &bot.actor_id),
-                bot,
-            )
-        })
+        .map(|bot| (battle_bot_rank(seed, planned_serial, &bot.actor_id), bot))
         .collect();
     ranked.sort_by(|left, right| {
         left.0
@@ -461,10 +456,7 @@ pub(crate) fn battle_winner_seat(
 /// Values `<= 0` in total assign the whole fee to the first outcome and zero
 /// to the rest. Bases are nonnegative and always sum exactly to the fee.
 #[must_use]
-pub(crate) fn allocate_battle_basis(
-    entry_fee_cents: i64,
-    outcome_values: &[i64],
-) -> Vec<i64> {
+pub(crate) fn allocate_battle_basis(entry_fee_cents: i64, outcome_values: &[i64]) -> Vec<i64> {
     let count = outcome_values.len();
     if count == 0 {
         return Vec::new();
@@ -542,9 +534,7 @@ impl World {
         let cases_in_bounds = (1..=GAME_BATTLE_MAX_CASES).contains(&case_count);
         if !cases_in_bounds {
             errors.push(invalid_request_issue(
-                format!(
-                    "battle must contain 1..={GAME_BATTLE_MAX_CASES} cases, got {case_count}"
-                ),
+                format!("battle must contain 1..={GAME_BATTLE_MAX_CASES} cases, got {case_count}"),
                 "case_ids",
             ));
         }
@@ -627,10 +617,13 @@ impl World {
         if let Some(fee) = entry_fee_cents {
             eligible_bots = eligible_battle_bots_read_only(self, fee);
             if opponents_in_bounds {
-                selected_bots =
-                    select_battle_bots(self, &eligible_bots, request.opponents, self.games.next_serial);
-                let selected_count =
-                    u32::try_from(selected_bots.len()).unwrap_or(u32::MAX);
+                selected_bots = select_battle_bots(
+                    self,
+                    &eligible_bots,
+                    request.opponents,
+                    self.games.next_serial,
+                );
+                let selected_count = u32::try_from(selected_bots.len()).unwrap_or(u32::MAX);
                 if selected_count < request.opponents {
                     let available = u32::try_from(eligible_bots.len()).unwrap_or(u32::MAX);
                     errors.push(issue_from_error(
@@ -699,9 +692,9 @@ impl World {
         let mut trial = self.clone();
         let world_time_ms = trial.world_time_ms;
         let serial = trial.games.next_serial;
-        let next_serial = serial.checked_add(1).ok_or_else(|| {
-            WorldError::InvalidGameRequest("game serial overflow".to_string())
-        })?;
+        let next_serial = serial
+            .checked_add(1)
+            .ok_or_else(|| WorldError::InvalidGameRequest("game serial overflow".to_string()))?;
         let record_id = format!("game_{serial:06}");
 
         // 1-2. Shape/case/fee/bot selection and prevalidation on the trial.
@@ -846,15 +839,12 @@ impl World {
                     Some(reference) => reference,
                     None => return Err(WorldError::GamesUnavailable),
                 };
-                let attrs = match roll_exact_sku_prize_attrs(
-                    &trial,
-                    &mut rng,
-                    &entry.sku,
-                    &mut collisions,
-                ) {
-                    Ok(attrs) => attrs,
-                    Err(err) => return Err(err),
-                };
+                let attrs =
+                    match roll_exact_sku_prize_attrs(&trial, &mut rng, &entry.sku, &mut collisions)
+                    {
+                        Ok(attrs) => attrs,
+                        Err(err) => return Err(err),
+                    };
                 let value_cents = if let Some(rolled) = attrs {
                     let meta = match trial.catalog.sku(&entry.sku) {
                         Some(meta) => meta,
@@ -998,9 +988,7 @@ impl World {
                 pattern_tier: prize.pattern_tier.clone(),
                 pattern_seed: prize.pattern_seed,
             };
-            if let Some(seat_outcomes) =
-                wires_by_seat.get_mut(usize::from(outcome.seat_index))
-            {
+            if let Some(seat_outcomes) = wires_by_seat.get_mut(usize::from(outcome.seat_index)) {
                 seat_outcomes.push(BattleOutcomeWire {
                     case_index: outcome.case_index,
                     outcome: wire,
@@ -1325,14 +1313,11 @@ mod tests {
         for seats in [2usize, 3, 4] {
             let values = vec![100_i64; seats];
             let vectors = vec![vec![100_i64]; seats];
-            let expected_tied: Vec<u8> = (0..seats).map(|seat| u8::try_from(seat).unwrap()).collect();
+            let expected_tied: Vec<u8> =
+                (0..seats).map(|seat| u8::try_from(seat).unwrap()).collect();
             for roll in 0..seats as u64 {
-                let (winner, tie) = battle_winner_seat(
-                    BattleMode::Highest,
-                    &values,
-                    &vectors,
-                    Some(roll),
-                );
+                let (winner, tie) =
+                    battle_winner_seat(BattleMode::Highest, &values, &vectors, Some(roll));
                 let tie = tie.expect("tie-break metadata");
                 assert_eq!(tie.tied_seats, expected_tied);
                 assert_eq!(tie.roll_bps, i64::try_from(roll).unwrap());
@@ -1384,7 +1369,10 @@ mod tests {
         assert!(bases.iter().all(|base| *base >= 0));
         let huge_values = [1_i64, i64::MAX / 4, i64::MAX / 4, 0, 9];
         let huge_bases = allocate_battle_basis(999_999_999, &huge_values);
-        assert_eq!(huge_bases.iter().map(|base| *base).sum::<i64>(), 999_999_999);
+        assert_eq!(
+            huge_bases.iter().map(|base| *base).sum::<i64>(),
+            999_999_999
+        );
         assert!(huge_bases.iter().all(|base| *base >= 0));
     }
 
@@ -1394,8 +1382,7 @@ mod tests {
         let serial = 12_u64;
         let actor = "bot_firm_alpha";
         let expected = splitmix64(
-            seed ^ fnv1a(actor.as_bytes())
-                ^ splitmix64(serial.wrapping_add(0x9E37_79B9_7F4A_7C15)),
+            seed ^ fnv1a(actor.as_bytes()) ^ splitmix64(serial.wrapping_add(0x9E37_79B9_7F4A_7C15)),
         );
         assert_eq!(battle_bot_rank(seed, serial, actor), expected);
 

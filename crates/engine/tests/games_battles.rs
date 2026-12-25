@@ -10,7 +10,7 @@ use domain::content::ContentBundle;
 use domain::enums::{Difficulty, Wallet};
 use domain::games::{BattleMode, GamesArtifact, parse_games_artifact};
 use domain::pricebook::{PriceBook, parse_pricebook};
-use engine::games::{BattleRequest, BattleQuote};
+use engine::games::{BattleQuote, BattleRequest};
 use engine::progression::time::{DAY_MS, week_index};
 use engine::sim::bots::BotFirm;
 use engine::venues::ActorVenueAccount;
@@ -154,7 +154,11 @@ fn snapshot_bytes(world: &World) -> Vec<u8> {
 }
 
 fn error_codes(quote: &BattleQuote) -> Vec<&str> {
-    quote.errors.iter().map(|issue| issue.code.as_str()).collect()
+    quote
+        .errors
+        .iter()
+        .map(|issue| issue.code.as_str())
+        .collect()
 }
 
 #[test]
@@ -177,7 +181,10 @@ fn fresh_world_battle_quote_requires_initialized_bots() {
     assert!(!quote.can_execute);
     assert_eq!(quote.errors.len(), 1);
     assert_eq!(quote.errors[0].code, "insufficient_battle_bots");
-    assert_eq!(quote.errors[0].message, "insufficient battle bots: requested 3, available 0");
+    assert_eq!(
+        quote.errors[0].message,
+        "insufficient battle bots: requested 3, available 0"
+    );
     assert_eq!(quote.entry_fee_cents, Some(fee));
     assert!(quote.eligible_bots.is_empty());
     assert!(quote.selected_bots.is_empty());
@@ -375,7 +382,9 @@ fn bot_eligibility_requires_active_non_analyst_funds_and_budget() {
         mode: BattleMode::Highest,
     };
     let before = snapshot_bytes(&world);
-    let quote = world.battle_quote(&profile, &request).expect("quote succeeds");
+    let quote = world
+        .battle_quote(&profile, &request)
+        .expect("quote succeeds");
     assert!(quote.valid, "unexpected quote errors: {:?}", quote.errors);
     assert!(quote.can_execute);
     assert_eq!(quote.selected_bots.len(), 1);
@@ -467,7 +476,12 @@ fn quote_uses_world_time_week_and_is_strictly_read_only() {
         true,
     );
 
-    let stale_before = world.bots.bots.get("firm_stale").cloned().expect("stale bot");
+    let stale_before = world
+        .bots
+        .bots
+        .get("firm_stale")
+        .cloned()
+        .expect("stale bot");
     assert_eq!(stale_before.week_index, old_week);
     assert!(stale_before.weekly_spent_cents > stale_before.weekly_budget_cents);
 
@@ -478,7 +492,9 @@ fn quote_uses_world_time_week_and_is_strictly_read_only() {
     };
     let before = snapshot_bytes(&world);
     let serial_before = world.games.next_serial;
-    let quote = world.battle_quote(&profile, &request).expect("quote succeeds");
+    let quote = world
+        .battle_quote(&profile, &request)
+        .expect("quote succeeds");
 
     assert!(quote.valid, "unexpected quote errors: {:?}", quote.errors);
     assert!(quote.can_execute);
@@ -499,7 +515,11 @@ fn quote_uses_world_time_week_and_is_strictly_read_only() {
     assert_eq!(snapshot_bytes(&world), before);
     assert_eq!(world.games.next_serial, serial_before);
     assert_eq!(world.world_time_ms, next_week_time);
-    let stale_after = world.bots.bots.get("firm_stale").expect("stale bot still exists");
+    let stale_after = world
+        .bots
+        .bots
+        .get("firm_stale")
+        .expect("stale bot still exists");
     assert_eq!(stale_after.week_index, old_week);
     assert_eq!(stale_after.weekly_spent_cents, fee * 5);
     assert_eq!(stale_after, &stale_before);
@@ -512,7 +532,12 @@ fn bot_selection_deterministic_hash_tiebreak_and_non_binding() {
     let bot_now = world.world_time_ms;
     ensure_test_bots(&mut world, bot_now);
     let fee = case_price(&world, CHEAP_CASE);
-    assert!(world.venue_balance(&world.bots.bots.values().next().expect("bot").actor_id, Wallet::Vault) >= fee);
+    assert!(
+        world.venue_balance(
+            &world.bots.bots.values().next().expect("bot").actor_id,
+            Wallet::Vault
+        ) >= fee
+    );
     let request = BattleRequest {
         case_ids: vec![CHEAP_CASE.to_string()],
         opponents: 2,
@@ -520,10 +545,14 @@ fn bot_selection_deterministic_hash_tiebreak_and_non_binding() {
     };
     let serial = world.games.next_serial;
     let before = snapshot_bytes(&world);
-    let first = world.battle_quote(&profile, &request).expect("quote succeeds");
+    let first = world
+        .battle_quote(&profile, &request)
+        .expect("quote succeeds");
     assert!(first.valid, "unexpected quote errors: {:?}", first.errors);
     assert_eq!(first.selected_bots.len(), 2);
-    let second = world.battle_quote(&profile, &request).expect("quote succeeds");
+    let second = world
+        .battle_quote(&profile, &request)
+        .expect("quote succeeds");
     assert_eq!(
         first
             .selected_bots
@@ -561,13 +590,17 @@ fn bot_selection_deterministic_hash_tiebreak_and_non_binding() {
     let mut changed = false;
     for offset in 1..=64_u64 {
         world.games.next_serial = serial + offset;
-        let quote = world.battle_quote(&profile, &request).expect("quote succeeds");
+        let quote = world
+            .battle_quote(&profile, &request)
+            .expect("quote succeeds");
         let order: Vec<String> = quote
             .selected_bots
             .iter()
             .map(|bot| bot.firm_id.clone())
             .collect();
-        let repeat = world.battle_quote(&profile, &request).expect("quote succeeds");
+        let repeat = world
+            .battle_quote(&profile, &request)
+            .expect("quote succeeds");
         let repeat_order: Vec<String> = repeat
             .selected_bots
             .iter()
@@ -579,7 +612,10 @@ fn bot_selection_deterministic_hash_tiebreak_and_non_binding() {
             break;
         }
     }
-    assert!(changed, "planning serial must affect deterministic selection");
+    assert!(
+        changed,
+        "planning serial must affect deterministic selection"
+    );
     world.games.next_serial = serial;
 
     // Fewer eligible bots than requested: invalid, error issue, never a
@@ -653,16 +689,16 @@ fn battle_quote_builds_entry_fee_case_cards_mode_and_bounds() {
     }))
     .expect("request defaults mode");
     assert_eq!(request.mode, BattleMode::Highest);
-    let quote = world.battle_quote(&profile, &request).expect("quote succeeds");
+    let quote = world
+        .battle_quote(&profile, &request)
+        .expect("quote succeeds");
     assert!(quote.valid, "unexpected quote errors: {:?}", quote.errors);
     assert!(quote.can_execute);
     assert_eq!(quote.mode, BattleMode::Highest);
     assert_eq!(quote.case_ids, repeated);
     assert_eq!(
         quote.entry_fee_cents,
-        Some(
-            case_price(&world, CHEAP_CASE) * 2 + case_price(&world, STANDARD_CASE)
-        )
+        Some(case_price(&world, CHEAP_CASE) * 2 + case_price(&world, STANDARD_CASE))
     );
     assert_eq!(quote.case_cards.len(), 3);
     for (card, case_id) in quote.case_cards.iter().zip(&repeated) {
@@ -682,7 +718,9 @@ fn battle_quote_builds_entry_fee_case_cards_mode_and_bounds() {
         opponents: 3,
         mode: BattleMode::Underdog,
     };
-    let quote = world.battle_quote(&profile, &max_request).expect("quote succeeds");
+    let quote = world
+        .battle_quote(&profile, &max_request)
+        .expect("quote succeeds");
     assert!(quote.valid, "unexpected quote errors: {:?}", quote.errors);
     assert!(quote.can_execute);
     assert_eq!(quote.mode, BattleMode::Underdog);
@@ -752,7 +790,9 @@ fn battle_quote_builds_entry_fee_case_cards_mode_and_bounds() {
         ),
     ];
     for (request, expected_code) in invalid_requests {
-        let quote = world.battle_quote(&profile, &request).expect("quote succeeds");
+        let quote = world
+            .battle_quote(&profile, &request)
+            .expect("quote succeeds");
         assert!(!quote.valid, "expected invalid quote for {request:?}");
         assert!(!quote.can_execute);
         assert!(
@@ -785,7 +825,10 @@ fn battle_quote_builds_entry_fee_case_cards_mode_and_bounds() {
         "opponents": 1,
         "mode": "best_of_3"
     }));
-    assert!(bad_mode.is_err(), "unsupported battle modes must be rejected");
+    assert!(
+        bad_mode.is_err(),
+        "unsupported battle modes must be rejected"
+    );
 
     assert_eq!(snapshot_bytes(&world), before);
     assert_eq!(world.games.next_serial, serial);

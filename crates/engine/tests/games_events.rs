@@ -16,9 +16,7 @@ use domain::games::{
 };
 use domain::pricebook::{PriceBook, parse_pricebook};
 use engine::WorldError;
-use engine::games::{
-    CaseUnavailableReason, GameCaseQuery, OpenGameCasesRequest,
-};
+use engine::games::{CaseUnavailableReason, GameCaseQuery, OpenGameCasesRequest};
 use engine::progression::time::DAY_MS;
 use engine::world::World;
 
@@ -105,7 +103,11 @@ fn event_tagged_cases_are_exactly_four_long_lived_and_one_per_season() {
         .iter()
         .filter(|case| case.event_tag.is_some())
         .collect();
-    assert_eq!(tagged.len(), 4, "blueprint has exactly four event-tagged cases");
+    assert_eq!(
+        tagged.len(),
+        4,
+        "blueprint has exactly four event-tagged cases"
+    );
     let mut per_season: BTreeMap<&str, usize> = BTreeMap::new();
     for case in &tagged {
         assert_eq!(case.family, GameCaseFamily::Seasonal);
@@ -120,10 +122,12 @@ fn event_tagged_cases_are_exactly_four_long_lived_and_one_per_season() {
     assert!(per_season.values().all(|count| *count <= 1));
     assert_eq!(per_season.len(), 4);
     let policy = domain::games::event_tag_policy(content).expect("event tag policy");
-    assert!(policy
-        .allowed
-        .values()
-        .all(|duration| *duration >= GAME_EVENT_MIN_DURATION_MS));
+    assert!(
+        policy
+            .allowed
+            .values()
+            .all(|duration| *duration >= GAME_EVENT_MIN_DURATION_MS)
+    );
     validate_games_event_tags(artifact, &policy).expect("artifact event tags valid");
 
     // Validation rejects short and malformed event tags.
@@ -156,9 +160,7 @@ fn event_cases_availability_uses_active_world_events_and_booms_at_world_time() {
         Some("world_event:content_update")
     );
     assert_eq!(content_case.season_id.as_deref(), Some("spring"));
-    let locked = world
-        .games_catalog
-        .case_availability(&world, &content_case);
+    let locked = world.games_catalog.case_availability(&world, &content_case);
     assert!(!locked.available);
     assert_eq!(locked.reason, Some(CaseUnavailableReason::Event));
 
@@ -182,9 +184,7 @@ fn event_cases_availability_uses_active_world_events_and_booms_at_world_time() {
             .world_events
             .has_active_kind("content_update", world.world_time_ms)
     );
-    let open = world
-        .games_catalog
-        .case_availability(&world, &content_case);
+    let open = world.games_catalog.case_availability(&world, &content_case);
     assert!(open.available);
     assert_eq!(open.reason, None);
 
@@ -194,9 +194,7 @@ fn event_cases_availability_uses_active_world_events_and_booms_at_world_time() {
             event.end_at_ms = world.world_time_ms;
         }
     }
-    let ended = world
-        .games_catalog
-        .case_availability(&world, &content_case);
+    let ended = world.games_catalog.case_availability(&world, &content_case);
     assert!(!ended.available);
     assert_eq!(ended.reason, Some(CaseUnavailableReason::Event));
 
@@ -235,9 +233,7 @@ fn event_cases_availability_uses_active_world_events_and_booms_at_world_time() {
         .map(|boom| boom.ends_at_ms)
         .expect("boom runtime");
     world.world_time_ms = boom_end;
-    let ended = world
-        .games_catalog
-        .case_availability(&world, &boom_case);
+    let ended = world.games_catalog.case_availability(&world, &boom_case);
     assert!(!ended.available);
     assert_eq!(ended.reason, Some(CaseUnavailableReason::Event));
 }
@@ -367,9 +363,7 @@ fn always_purchasable_at_least_80_and_non_event_cases_unaffected_by_events() {
     world
         .trigger_boom_template("knife_glove_fever", "test", world.world_time_ms)
         .expect("boom triggers");
-    let after_av = world
-        .games_catalog
-        .case_availability(&world, &standard);
+    let after_av = world.games_catalog.case_availability(&world, &standard);
     assert!(after_av.available);
     assert_eq!(after_av.reason, None);
     open(&mut world, &profile, "gcase_0015", T0 + 1).expect("standard opens after events");

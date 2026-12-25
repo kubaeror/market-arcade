@@ -12,9 +12,7 @@ use domain::enums::Difficulty;
 use domain::games::{BattleMode, GamesArtifact, parse_games_artifact};
 use domain::pricebook::{PriceBook, parse_pricebook};
 use domain::rng::StreamRng;
-use engine::games::{
-    BattleRequest, OpenGameCasesRequest, UpgradeRequest, UpgradeStackInput,
-};
+use engine::games::{BattleRequest, OpenGameCasesRequest, UpgradeRequest, UpgradeStackInput};
 use engine::profile::MAX_NOTIFICATIONS;
 use engine::progression::time::{DAY_MS, week_index};
 use engine::sim::bots::BotFirm;
@@ -89,7 +87,13 @@ fn clear_events(world: &mut World) {
     world.world_events.boom_history.clear();
 }
 
-fn open_cases(world: &mut World, profile: &str, case_id: &str, qty: u32, now_ms: i64) -> Vec<(String, String)> {
+fn open_cases(
+    world: &mut World,
+    profile: &str,
+    case_id: &str,
+    qty: u32,
+    now_ms: i64,
+) -> Vec<(String, String)> {
     world
         .open_game_cases(
             profile,
@@ -109,20 +113,11 @@ fn create_poster(world: &mut World, name: &str) -> String {
         .create_profile(name, Difficulty::Standard, None, world.world_time_ms)
         .expect("poster profile")
         .id;
-    world
-        .profile_mut(&id)
-        .expect("poster")
-        .balances
-        .vault_cents = 100_000_000;
+    world.profile_mut(&id).expect("poster").balances.vault_cents = 100_000_000;
     id
 }
 
-fn create_ad(
-    world: &mut World,
-    poster: &str,
-    criteria: WantedCriteria,
-    title: &str,
-) -> WantedAd {
+fn create_ad(world: &mut World, poster: &str, criteria: WantedCriteria, title: &str) -> WantedAd {
     world
         .create_wanted_ad(
             poster,
@@ -146,8 +141,7 @@ fn alert_kinds(world: &World, profile: &str) -> Vec<String> {
         .notifications
         .iter()
         .filter(|notification| {
-            notification.kind == "game_watchlist_match"
-                || notification.kind == "game_wanted_match"
+            notification.kind == "game_watchlist_match" || notification.kind == "game_wanted_match"
         })
         .map(|notification| notification.kind.clone())
         .collect()
@@ -162,8 +156,10 @@ fn clear_notifications(world: &mut World, profile: &str) {
 }
 
 fn set_watchlist(world: &mut World, profile: &str, skus: &[&str]) {
-    world.profile_mut(profile).expect("profile").watchlist =
-        skus.iter().map(|sku| (*sku).to_string()).collect::<BTreeSet<_>>();
+    world.profile_mut(profile).expect("profile").watchlist = skus
+        .iter()
+        .map(|sku| (*sku).to_string())
+        .collect::<BTreeSet<_>>();
 }
 
 #[test]
@@ -325,7 +321,10 @@ fn wanted_active_unexpired_match_emits_one_summary_and_no_mutation() {
             .any(|(item_id, _)| message.contains(item_id)),
         "message lists outcome id: {message}"
     );
-    assert!(message.contains("100"), "total match count in message: {message}");
+    assert!(
+        message.contains("100"),
+        "total match count in message: {message}"
+    );
     assert!(message.contains("more)"));
     assert!(!message.contains(&cancelled.id));
     assert!(!message.contains(&expired.id));
@@ -610,11 +609,7 @@ fn alerts_do_not_mutate_wanted_watchlist_orders() {
         .insert(STACK_SKU_A.to_string());
 
     let wanted_before = serde_json::to_vec(&world.wanted.ads).expect("wanted");
-    let account_before = world
-        .profile(&poster)
-        .expect("poster")
-        .balances
-        .vault_cents;
+    let account_before = world.profile(&poster).expect("poster").balances.vault_cents;
     let escrow_before = world.profile(&poster).expect("poster").escrow.vault_cents;
     let orders_before = serde_json::to_vec(&world.market.orders).expect("orders");
     let watchlist_before = world.profile(&profile).expect("profile").watchlist.clone();
@@ -651,7 +646,6 @@ fn alerts_do_not_mutate_wanted_watchlist_orders() {
             .expect("profile")
             .journal
             .iter()
-            .all(|entry| entry.kind != "game_watchlist_match"
-                && entry.kind != "game_wanted_match")
+            .all(|entry| entry.kind != "game_watchlist_match" && entry.kind != "game_wanted_match")
     );
 }

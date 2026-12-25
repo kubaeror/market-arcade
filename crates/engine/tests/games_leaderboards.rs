@@ -176,7 +176,14 @@ fn boards_are_derived_from_stats_and_have_documented_units_and_scopes() {
     // `empty` has no games state at all and must never be fabricated.
     assert!(world.games.profile(&empty).is_none());
 
-    add_bot(&mut world, "firm_active", "bot_active", "active", false, "Active Bot");
+    add_bot(
+        &mut world,
+        "firm_active",
+        "bot_active",
+        "active",
+        false,
+        "Active Bot",
+    );
     world.games.bot_stats.insert(
         "firm_active".to_string(),
         engine::games::BotGameStats {
@@ -318,10 +325,7 @@ fn boards_are_derived_from_stats_and_have_documented_units_and_scopes() {
             assert_eq!(mine.value_unit, unit);
             assert!(mine.rank >= 1);
         }
-        let has_bot = season
-            .entries
-            .iter()
-            .any(|entry| entry.actor_kind == "bot");
+        let has_bot = season.entries.iter().any(|entry| entry.actor_kind == "bot");
         assert_eq!(has_bot, includes_bot, "{board:?} season bot inclusion");
     }
 
@@ -358,7 +362,11 @@ fn boards_are_derived_from_stats_and_have_documented_units_and_scopes() {
         vec!["bot_stats", "feed", "next_serial", "profiles"],
         "GamesState must stay bounded without stored leaderboard fields"
     );
-    assert!(!keys.iter().any(|key| key.contains("leader") || key.contains("top")));
+    assert!(
+        !keys
+            .iter()
+            .any(|key| key.contains("leader") || key.contains("top"))
+    );
 }
 
 #[test]
@@ -445,7 +453,9 @@ fn ties_sort_by_earliest_world_time_then_actor_id() {
 
     // Bot/profile tie on battle wins uses actor_id ascending at equal time.
     let active_bot = "firm_tie";
-    add_bot(&mut world, active_bot, "aaa_bot", "active", false, "Tie Bot");
+    add_bot(
+        &mut world, active_bot, "aaa_bot", "active", false, "Tie Bot",
+    );
     world.games.bot_stats.insert(
         active_bot.to_string(),
         engine::games::BotGameStats {
@@ -501,7 +511,14 @@ fn season_scope_ignores_stale_stored_seasons_without_mutating() {
             ..SeasonProgress::default()
         };
     }
-    add_bot(&mut world, "firm_stale", "bot_stale", "active", false, "Stale Bot");
+    add_bot(
+        &mut world,
+        "firm_stale",
+        "bot_stale",
+        "active",
+        false,
+        "Stale Bot",
+    );
     world.games.bot_stats.insert(
         "firm_stale".to_string(),
         engine::games::BotGameStats {
@@ -551,7 +568,12 @@ fn season_scope_ignores_stale_stored_seasons_without_mutating() {
     );
     assert_eq!(world.revision, revision_before);
     assert_eq!(
-        world.games.profile(&profile).expect("state").season.season_number,
+        world
+            .games
+            .profile(&profile)
+            .expect("state")
+            .season
+            .season_number,
         0
     );
 }
@@ -573,7 +595,10 @@ fn retired_profiles_and_inactive_or_bankrupt_or_analyst_bots_excluded() {
         state.stats.largest_single_pull_value_cents = 5_000;
         state.stats.largest_single_pull_at_ms = 100;
     }
-    world.profile_mut(&retired_profile).expect("profile").retired = true;
+    world
+        .profile_mut(&retired_profile)
+        .expect("profile")
+        .retired = true;
 
     let bots = [
         ("firm_active", "bot_active", "active", false),
@@ -613,16 +638,31 @@ fn retired_profiles_and_inactive_or_bankrupt_or_analyst_bots_excluded() {
     );
 
     for (scope, board) in [
-        (GameLeaderboardScope::Lifetime, GameLeaderboardBoard::BattleWins),
-        (GameLeaderboardScope::Season, GameLeaderboardBoard::BattleWins),
-        (GameLeaderboardScope::Lifetime, GameLeaderboardBoard::UnderdogWins),
-        (GameLeaderboardScope::Season, GameLeaderboardBoard::UnderdogWins),
+        (
+            GameLeaderboardScope::Lifetime,
+            GameLeaderboardBoard::BattleWins,
+        ),
+        (
+            GameLeaderboardScope::Season,
+            GameLeaderboardBoard::BattleWins,
+        ),
+        (
+            GameLeaderboardScope::Lifetime,
+            GameLeaderboardBoard::UnderdogWins,
+        ),
+        (
+            GameLeaderboardScope::Season,
+            GameLeaderboardBoard::UnderdogWins,
+        ),
     ] {
         let page = world
             .game_leaderboards(&query(scope, board, None))
             .expect("board");
         let ids: Vec<&str> = page.entries.iter().map(|e| e.actor_id.as_str()).collect();
-        assert!(ids.contains(&active_profile.as_str()), "{scope:?}/{board:?}");
+        assert!(
+            ids.contains(&active_profile.as_str()),
+            "{scope:?}/{board:?}"
+        );
         assert!(ids.contains(&"bot_active"), "{scope:?}/{board:?}");
         assert!(!ids.contains(&retired_profile.as_str()));
         for excluded in [
@@ -707,11 +747,12 @@ fn games_unavailable_without_artifact() {
         .create_profile("No Artifact", Difficulty::Standard, None, T0)
         .expect("profile")
         .id;
-    world.games.profile_mut_or_insert(&profile).stats.largest_single_pull_value_cents = 1_000;
-    for scope in [
-        GameLeaderboardScope::Lifetime,
-        GameLeaderboardScope::Season,
-    ] {
+    world
+        .games
+        .profile_mut_or_insert(&profile)
+        .stats
+        .largest_single_pull_value_cents = 1_000;
+    for scope in [GameLeaderboardScope::Lifetime, GameLeaderboardScope::Season] {
         for board in [
             GameLeaderboardBoard::LargestPull,
             GameLeaderboardBoard::UpgraderValue,

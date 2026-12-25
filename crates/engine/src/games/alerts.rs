@@ -64,16 +64,19 @@ fn verify_outcome(
 
 /// Builds a bounded message with `prefix`, up to the supplied detail rows,
 /// separator and an accurate `(+N more)` suffix for omitted matches.
-fn bounded_alert_message(prefix: &str, details: &[String], total: usize, separator: &str) -> String {
+fn bounded_alert_message(
+    prefix: &str,
+    details: &[String],
+    total: usize,
+    separator: &str,
+) -> String {
     let max_chars = GAME_ALERT_MESSAGE_MAX_CHARS;
     let prefix_chars = prefix.chars().count();
     let mut body = String::new();
     let mut included = 0_usize;
     for detail in details.iter().take(GAME_ALERT_MAX_LISTED) {
         let sep = if included == 0 { "" } else { separator };
-        let candidate_len = body.chars().count()
-            + sep.chars().count()
-            + detail.chars().count();
+        let candidate_len = body.chars().count() + sep.chars().count() + detail.chars().count();
         let next_included = included + 1;
         let remaining = total.saturating_sub(next_included);
         let suffix_len = if remaining > 0 {

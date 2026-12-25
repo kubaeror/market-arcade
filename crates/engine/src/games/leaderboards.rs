@@ -233,9 +233,10 @@ fn bot_entry(
         return None;
     }
     let (value, achieved_at) = match (scope, board) {
-        (GameLeaderboardScope::Lifetime, GameLeaderboardBoard::BattleWins) => {
-            (u64_to_i64(stats.battle_wins), stats.last_battle_win_at_ms.max(0))
-        }
+        (GameLeaderboardScope::Lifetime, GameLeaderboardBoard::BattleWins) => (
+            u64_to_i64(stats.battle_wins),
+            stats.last_battle_win_at_ms.max(0),
+        ),
         (GameLeaderboardScope::Lifetime, GameLeaderboardBoard::UnderdogWins) => (
             u64_to_i64(stats.underdog_wins),
             stats.last_underdog_win_at_ms.max(0),
@@ -327,20 +328,12 @@ impl World {
                 continue;
             };
             let entry = match query.scope {
-                GameLeaderboardScope::Lifetime => profile_stats_entry(
-                    profile,
-                    &games.stats,
-                    query.board,
-                    None,
-                ),
+                GameLeaderboardScope::Lifetime => {
+                    profile_stats_entry(profile, &games.stats, query.board, None)
+                }
                 GameLeaderboardScope::Season => {
                     let season = effective_season_progress(games, self.world_time_ms);
-                    profile_season_entry(
-                        profile,
-                        &season,
-                        query.board,
-                        season_info.season_index,
-                    )
+                    profile_season_entry(profile, &season, query.board, season_info.season_index)
                 }
             };
             if let Some(entry) = entry {

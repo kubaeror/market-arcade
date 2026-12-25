@@ -295,7 +295,10 @@ fn expected_battle_basis(entry_fee_cents: i64, outcome_values: &[i64]) -> Vec<i6
     }
     let leftover = fee - assigned;
     remainders.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
-    for (_, index) in remainders.into_iter().take(usize::try_from(leftover.max(0)).unwrap_or(0)) {
+    for (_, index) in remainders
+        .into_iter()
+        .take(usize::try_from(leftover.max(0)).unwrap_or(0))
+    {
         bases[index] += 1;
     }
     bases
@@ -327,7 +330,11 @@ where
     panic!("no seed found for battle outcome predicate");
 }
 
-fn event_world_event(kind: &str, start_at_ms: i64, end_at_ms: i64) -> engine::world_events::WorldEvent {
+fn event_world_event(
+    kind: &str,
+    start_at_ms: i64,
+    end_at_ms: i64,
+) -> engine::world_events::WorldEvent {
     serde_json::from_value(json!({
         "id": format!("evt_battle_{kind}"),
         "template_id": format!("tmpl_{kind}"),
@@ -358,7 +365,9 @@ fn assert_minted_winner_items(
                 assert_eq!(instance.sku, outcome.sku);
                 assert_eq!(instance.source, "game_battle");
                 assert!(
-                    instance.unlock_at_ms.is_none_or(|until| until <= world.world_time_ms),
+                    instance
+                        .unlock_at_ms
+                        .is_none_or(|until| until <= world.world_time_ms),
                     "minted instance must be unlocked"
                 );
                 assert!(instance.lock_kind.is_none());
@@ -376,7 +385,9 @@ fn assert_minted_winner_items(
                 assert_eq!(stack.source, "game_battle");
                 assert_eq!(stack.qty, 1);
                 assert!(
-                    stack.unlock_at_ms.is_none_or(|until| until <= world.world_time_ms),
+                    stack
+                        .unlock_at_ms
+                        .is_none_or(|until| until <= world.world_time_ms),
                     "minted stack must be unlocked"
                 );
                 assert!(stack.lock_kind.is_none());
@@ -405,7 +416,9 @@ fn execute_debits_all_seats_books_house_and_mints_all_to_winner() {
         opponents: 2,
         mode: BattleMode::Highest,
     };
-    let quote = world.battle_quote(&profile, &request).expect("quote succeeds");
+    let quote = world
+        .battle_quote(&profile, &request)
+        .expect("quote succeeds");
     assert!(quote.valid && quote.can_execute, "{:?}", quote.errors);
     let selected_bots = quote.selected_bots.clone();
     assert_eq!(selected_bots.len(), 2);
@@ -447,7 +460,10 @@ fn execute_debits_all_seats_books_house_and_mints_all_to_winner() {
         assert_eq!(usize::from(seat.seat_index), seat_index);
         assert_eq!(seat.entry_fee_cents, fee);
         assert_eq!(seat.outcomes.len(), 2);
-        assert_eq!(seat.is_winner, u8::try_from(seat_index).unwrap() == result.winner_seat);
+        assert_eq!(
+            seat.is_winner,
+            u8::try_from(seat_index).unwrap() == result.winner_seat
+        );
         let sum: i64 = seat
             .outcomes
             .iter()
@@ -464,14 +480,7 @@ fn execute_debits_all_seats_books_house_and_mints_all_to_winner() {
     let winner_seat = usize::from(result.winner_seat);
     let winner = &result.seats[winner_seat];
     assert!(winner.is_winner);
-    assert!(
-        result
-            .seats
-            .iter()
-            .filter(|seat| seat.is_winner)
-            .count()
-            == 1
-    );
+    assert!(result.seats.iter().filter(|seat| seat.is_winner).count() == 1);
     for seat in &result.seats {
         assert!(winner.outcome_value_cents >= seat.outcome_value_cents);
     }
@@ -509,7 +518,8 @@ fn execute_debits_all_seats_books_house_and_mints_all_to_winner() {
             .ledger
             .iter()
             .filter(|entry| {
-                entry.profile_id == profile && entry.kind == engine::ledger::LedgerKind::GameBattleEntry
+                entry.profile_id == profile
+                    && entry.kind == engine::ledger::LedgerKind::GameBattleEntry
             })
             .count(),
         1
@@ -601,7 +611,10 @@ fn execute_debits_all_seats_books_house_and_mints_all_to_winner() {
     );
     assert_eq!(
         feed.pool_type,
-        world.games_catalog.case(CHEAP_CASE).map(|case| case.pool_type)
+        world
+            .games_catalog
+            .case(CHEAP_CASE)
+            .map(|case| case.pool_type)
     );
     assert_eq!(feed.at_ms, now_ms);
     assert_eq!(feed.world_time_ms, world.world_time_ms);
@@ -834,7 +847,10 @@ fn highest_wins_max_and_underdog_wins_min_with_same_rolls_across_modes() {
     assert_eq!(highest.serial, underdog.serial);
     assert_eq!(highest.case_cards, underdog.case_cards);
     assert_eq!(highest.seats.len(), underdog.seats.len());
-    assert_eq!(highest.total_outcome_value_cents, underdog.total_outcome_value_cents);
+    assert_eq!(
+        highest.total_outcome_value_cents,
+        underdog.total_outcome_value_cents
+    );
     for (left, right) in highest.seats.iter().zip(&underdog.seats) {
         assert_eq!(left.seat_index, right.seat_index);
         assert_eq!(left.actor_id, right.actor_id);
@@ -844,7 +860,10 @@ fn highest_wins_max_and_underdog_wins_min_with_same_rolls_across_modes() {
         assert_eq!(left.outcomes.len(), right.outcomes.len());
         for (left_outcome, right_outcome) in left.outcomes.iter().zip(&right.outcomes) {
             assert_eq!(left_outcome.case_index, right_outcome.case_index);
-            assert_eq!(left_outcome.outcome.roll_bps, right_outcome.outcome.roll_bps);
+            assert_eq!(
+                left_outcome.outcome.roll_bps,
+                right_outcome.outcome.roll_bps
+            );
             assert_eq!(left_outcome.outcome.sku, right_outcome.outcome.sku);
             assert_eq!(
                 left_outcome.outcome.estimated_value_cents,
@@ -914,13 +933,14 @@ fn tie_is_uniform_over_tied_seats_with_ascending_order_and_no_further_rolls() {
         opponents: 3,
         mode: BattleMode::Highest,
     };
-    let (tie_world, result) = find_seed_until(&typed_base, &profile, &request, T0 + 100, |result| {
-        result.tie_break.is_some()
-            && result
-                .seats
-                .windows(2)
-                .all(|pair| pair[0].outcomes[0].outcome.sku == pair[1].outcomes[0].outcome.sku)
-    });
+    let (tie_world, result) =
+        find_seed_until(&typed_base, &profile, &request, T0 + 100, |result| {
+            result.tie_break.is_some()
+                && result
+                    .seats
+                    .windows(2)
+                    .all(|pair| pair[0].outcomes[0].outcome.sku == pair[1].outcomes[0].outcome.sku)
+        });
     let tie_break = result.tie_break.as_ref().expect("tie break present");
     assert_eq!(tie_break.tied_seats, vec![0, 1, 2, 3]);
     assert!((0..4).contains(&tie_break.roll_bps));
@@ -1034,7 +1054,11 @@ fn bot_winner_gets_bot_safe_mint_and_no_profile_side_effects() {
     assert_eq!(result.winner_seat, 1);
     assert_eq!(result.player_outcome_value_cents, 0);
     assert_eq!(result.player_net_cents, -fee);
-    let total_value: i64 = result.seats.iter().map(|seat| seat.outcome_value_cents).sum();
+    let total_value: i64 = result
+        .seats
+        .iter()
+        .map(|seat| seat.outcome_value_cents)
+        .sum();
     assert_eq!(result.total_outcome_value_cents, total_value);
 
     // Player debit + no player inventory/auto-file/win notification.
@@ -1048,18 +1072,23 @@ fn bot_winner_gets_bot_safe_mint_and_no_profile_side_effects() {
     assert_eq!(profile_after.notifications.len(), 1);
     assert_eq!(profile_after.notifications[0].kind, "game_battle_loss");
     assert_eq!(profile_after.journal.len(), journal_before + 1);
-    assert_eq!(profile_after.journal.last().expect("journal").kind, "game_battle_loss");
-    assert!(!profile_after.notifications.iter().any(|n| n.kind == "game_battle_win"));
+    assert_eq!(
+        profile_after.journal.last().expect("journal").kind,
+        "game_battle_loss"
+    );
+    assert!(
+        !profile_after
+            .notifications
+            .iter()
+            .any(|n| n.kind == "game_battle_win")
+    );
 
     // Winner bot owns every minted unlocked item with the winner-fee basis.
     let values = assert_minted_winner_items(&world, &bot_actor, &result);
     assert_eq!(values.len(), 2);
     assert_eq!(game_battle_item_bases(&world, &bot_actor).len(), 2);
     assert!(world.profile(&bot_actor).is_none());
-    assert_eq!(
-        world.venue_balance(&bot_actor, Wallet::Vault),
-        5_000 - fee
-    );
+    assert_eq!(world.venue_balance(&bot_actor, Wallet::Vault), 5_000 - fee);
     let firm = world.bots.bots.get(&firm_id).expect("firm");
     assert_eq!(firm.weekly_spent_cents, fee);
 
@@ -1385,7 +1414,10 @@ fn battle_history_record_bounded_and_rematch_fresh_after_success() {
         .expect("profile games")
         .history[0]
         .clone();
-    assert_eq!(first_record.serialized_len() <= GAME_HISTORY_RECORD_MAX_BYTES, true);
+    assert_eq!(
+        first_record.serialized_len() <= GAME_HISTORY_RECORD_MAX_BYTES,
+        true
+    );
     assert_eq!(
         serde_json::to_vec(&first_record)
             .expect("record serializes")
@@ -1393,9 +1425,7 @@ fn battle_history_record_bounded_and_rematch_fresh_after_success() {
         first_record.serialized_len()
     );
     assert!(first_record.serialized_len() <= 12_288);
-    let winner_actor = first.seats[usize::from(first.winner_seat)]
-        .actor_id
-        .clone();
+    let winner_actor = first.seats[usize::from(first.winner_seat)].actor_id.clone();
     assert_eq!(game_battle_item_bases(&world, &winner_actor).len(), 20);
     assert_eq!(
         game_battle_item_bases(&world, &winner_actor)
@@ -1414,15 +1444,20 @@ fn battle_history_record_bounded_and_rematch_fresh_after_success() {
     assert_eq!(profile_games.history.len(), 2);
     assert_eq!(profile_games.history[0].id(), "game_000002");
     assert_eq!(profile_games.history[1].id(), "game_000001");
-    assert!(profile_games
-        .history
-        .iter()
-        .all(|record| record.serialized_len() <= GAME_HISTORY_RECORD_MAX_BYTES));
+    assert!(
+        profile_games
+            .history
+            .iter()
+            .all(|record| record.serialized_len() <= GAME_HISTORY_RECORD_MAX_BYTES)
+    );
     assert_eq!(profile_games.history[0].serial(), 2);
     let second_winner = second.seats[usize::from(second.winner_seat)]
         .actor_id
         .clone();
-    assert_eq!(game_battle_item_bases(&world, &second_winner).len() >= 20, true);
+    assert_eq!(
+        game_battle_item_bases(&world, &second_winner).len() >= 20,
+        true
+    );
     for bot in world.bots.bots.values() {
         assert_eq!(bot.weekly_spent_cents, fee * 2);
     }
@@ -1448,10 +1483,7 @@ fn battle_season_and_lifetime_stats_update_on_win_and_loss() {
         .profile_mut_or_insert(&profile)
         .season
         .reset_for(season_number + 1);
-    base.games
-        .profile_mut_or_insert(&profile)
-        .season
-        .xp = 999;
+    base.games.profile_mut_or_insert(&profile).season.xp = 999;
     let highest_request = BattleRequest {
         case_ids: vec![CHEAP_CASE.to_string()],
         opponents: 1,
@@ -1513,10 +1545,7 @@ fn battle_season_and_lifetime_stats_update_on_win_and_loss() {
         .profile_mut_or_insert(&profile)
         .season
         .reset_for(season_number + 1);
-    base.games
-        .profile_mut_or_insert(&profile)
-        .season
-        .xp = 999;
+    base.games.profile_mut_or_insert(&profile).season.xp = 999;
     let underdog_request = BattleRequest {
         case_ids: vec![CHEAP_CASE.to_string()],
         opponents: 1,
@@ -1566,10 +1595,7 @@ fn battle_season_and_lifetime_stats_update_on_win_and_loss() {
         .profile_mut_or_insert(&profile)
         .season
         .reset_for(season_number + 1);
-    base.games
-        .profile_mut_or_insert(&profile)
-        .season
-        .xp = 777;
+    base.games.profile_mut_or_insert(&profile).season.xp = 777;
     base.games
         .profile_mut_or_insert(&profile)
         .season

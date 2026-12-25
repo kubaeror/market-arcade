@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use domain::enums::Difficulty;
 use domain::games::{BattleMode, GameCaseFamily, GameCaseRarity, PoolType};
 use engine::games::{
-    CompactOutcome, GameFeedEntry, GameRecord, GamesPreferences, OutcomeKind,
-    ProfileGameStats, ProfileGamesState, SeasonProgress,
+    CompactOutcome, GameFeedEntry, GameRecord, GamesPreferences, OutcomeKind, ProfileGameStats,
+    ProfileGamesState, SeasonProgress,
 };
 use engine::sim::bots::{BotFirm, BotsState};
 use engine::world::World;
@@ -137,10 +137,7 @@ fn populate_games(world: &mut World, alice: &str, bob: &str) {
         .games
         .profiles
         .insert(alice.to_string(), sample_state());
-    world
-        .games
-        .profiles
-        .insert(bob.to_string(), sample_state());
+    world.games.profiles.insert(bob.to_string(), sample_state());
     world
         .games
         .feed
@@ -153,22 +150,22 @@ fn populate_games(world: &mut World, alice: &str, bob: &str) {
         .games
         .feed
         .push(sample_feed("feed_bob_profile", bob, "profile"));
-    world.games.bot_stats.insert(
-        "bot_active".to_string(),
-        sample_bot_stats("bot_active"),
-    );
-    world.games.bot_stats.insert(
-        "bot_former".to_string(),
-        sample_bot_stats("bot_former"),
-    );
-    world.games.bot_stats.insert(
-        "bot_bankrupt".to_string(),
-        sample_bot_stats("bot_bankrupt"),
-    );
-    world.games.bot_stats.insert(
-        "bot_analyst".to_string(),
-        sample_bot_stats("bot_analyst"),
-    );
+    world
+        .games
+        .bot_stats
+        .insert("bot_active".to_string(), sample_bot_stats("bot_active"));
+    world
+        .games
+        .bot_stats
+        .insert("bot_former".to_string(), sample_bot_stats("bot_former"));
+    world
+        .games
+        .bot_stats
+        .insert("bot_bankrupt".to_string(), sample_bot_stats("bot_bankrupt"));
+    world
+        .games
+        .bot_stats
+        .insert("bot_analyst".to_string(), sample_bot_stats("bot_analyst"));
     add_bot(world, "bot_active", "active", false);
     add_bot(world, "bot_former", "former", false);
     add_bot(world, "bot_bankrupt", "bankrupt", false);
@@ -248,12 +245,10 @@ fn cleanup_idempotent_and_preserves_other_profiles() {
     assert!(state.profile(&alice).is_none());
     assert_eq!(state.profile(&bob), Some(&bob_state_before));
     assert_eq!(state.feed.len(), 2);
-    assert!(
-        state.feed.iter().all(|entry| {
-            entry.id != "feed_alice_profile" && entry.id != "feed_alice_bot"
-                || entry.id == "feed_alice_bot"
-        })
-    );
+    assert!(state.feed.iter().all(|entry| {
+        entry.id != "feed_alice_profile" && entry.id != "feed_alice_bot"
+            || entry.id == "feed_alice_bot"
+    }));
 
     // Purging via the batch purge path removes games state even when a
     // profile was marked retired outside retire_profile's cleanup path.
@@ -329,5 +324,13 @@ fn bot_stats_cleanup_removes_former_bankrupt_analyst_and_keeps_active() {
     let snapshot = serde_json::to_value(&world.games).expect("state json");
     assert!(snapshot.get("leaderboards").is_none());
     assert!(snapshot.get("top20").is_none());
-    assert_eq!(world.games.feed.iter().filter(|e| e.id == "feed_alice_profile").count(), 0);
+    assert_eq!(
+        world
+            .games
+            .feed
+            .iter()
+            .filter(|e| e.id == "feed_alice_profile")
+            .count(),
+        0
+    );
 }
