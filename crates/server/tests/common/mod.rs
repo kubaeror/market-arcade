@@ -32,6 +32,28 @@ pub fn test_config(seed: u64) -> ServerConfig {
     test_config_with_helpers(seed, false)
 }
 
+/// Repository `data/` directory with the full catalog, content, `PriceBook` and
+/// committed games artifact.
+#[must_use]
+pub fn full_data_dir() -> std::path::PathBuf {
+    server::bootstrap::default_data_dir()
+}
+
+/// Builds a test server config pointed at the repository `data/` directory.
+#[must_use]
+pub fn test_config_full(seed: u64) -> ServerConfig {
+    test_config_with_dir(seed, full_data_dir())
+}
+
+/// Builds a test server config pointed at an arbitrary data directory.
+#[must_use]
+pub fn test_config_with_dir(seed: u64, data_dir: std::path::PathBuf) -> ServerConfig {
+    ServerConfig {
+        data_dir,
+        ..test_config(seed)
+    }
+}
+
 /// Builds a test server config with optional `/api/test/*` helper routes.
 #[must_use]
 pub fn test_config_with_helpers(seed: u64, test_helpers: bool) -> ServerConfig {
@@ -88,6 +110,17 @@ pub async fn test_app_with_store(seed: u64, store: Arc<MemoryWorldStore>) -> (Ro
 /// Boots a router and state with a fresh in-memory store.
 pub async fn test_app(seed: u64) -> (Router, AppState) {
     test_app_with_store(seed, Arc::new(MemoryWorldStore::new())).await
+}
+
+/// Boots a router and state against the repository full `data/` directory
+/// (large catalog, `PriceBook` and committed games artifact).
+pub async fn test_app_full(seed: u64) -> (Router, AppState) {
+    let state = bootstrap_with_store(test_config_full(seed), Arc::new(MemoryWorldStore::new()))
+        .await
+        .expect("bootstrap full test app");
+    align_fresh_world_clock(&state).await;
+    let router = build_router(state.clone());
+    (router, state)
 }
 
 /// Boots a router/state with `/api/test/*` helpers enabled (tests only).

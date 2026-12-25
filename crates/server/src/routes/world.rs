@@ -8,8 +8,8 @@ use serde_json::json;
 
 use crate::dto::{
     BootstrapResponse, CatchupProgressDto, ClockInfo, DifficultyInfo, FeeTierInfo,
-    MarkNotificationsReadRequest, MarkNotificationsReadResponse, MeResponse, SpeedRequest,
-    SpeedResponse, WorldStatusResponse,
+    GamesAvailabilityDto, MarkNotificationsReadRequest, MarkNotificationsReadResponse, MeResponse,
+    SpeedRequest, SpeedResponse, WorldStatusResponse,
 };
 use crate::error::ApiError;
 use crate::extract::ApiJson;
@@ -21,12 +21,18 @@ use crate::views::{catchup_dto, lock_rules, me_response, session_info, value_or_
 /// profile picker.
 pub async fn bootstrap(State(state): State<AppState>) -> Json<BootstrapResponse> {
     let now = now_ms();
-    let (active_session, campaign_summary) = {
+    let (active_session, campaign_summary, games) = {
         let world = state.world.lock().await;
         let effective_now = world.projected_world_time_ms(now);
         (
             session_info(&world),
             world.vault_campaign_summary_at(effective_now),
+            GamesAvailabilityDto {
+                available: world.games_catalog.is_available(),
+                version: world.games_catalog.version().map(str::to_string),
+                case_count: world.games_catalog.case_count(),
+                season_count: world.games_catalog.seasons().len(),
+            },
         )
     };
     let mut difficulties = Vec::with_capacity(Difficulty::ALL.len());
@@ -68,6 +74,7 @@ pub async fn bootstrap(State(state): State<AppState>) -> Json<BootstrapResponse>
         active_session,
         server_time_ms: now,
         campaign_summary,
+        games,
     })
 }
 

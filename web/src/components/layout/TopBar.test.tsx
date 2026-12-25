@@ -76,6 +76,7 @@ describe('TopBar', () => {
     expect(screen.getByRole('link', { name: 'VAULT730 Market' })).toHaveAttribute('href', '/market')
     expect(screen.getByRole('link', { name: 'Market' })).toHaveAttribute('href', '/market')
     expect(screen.getByRole('link', { name: 'VAULT730' })).toHaveAttribute('href', '/vault')
+    expect(screen.getByRole('link', { name: 'Games' })).toHaveAttribute('href', '/games')
     expect(screen.getByRole('link', { name: 'Portfolio' })).toHaveAttribute('href', '/portfolio')
     expect(screen.getByRole('button', { name: /Open VAULT730 cart \(3 units\)/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Open basket \(2 legs\)/i })).toBeInTheDocument()

@@ -8,6 +8,8 @@ use std::path::Path;
 use domain::catalog::{Catalog, parse_catalog};
 use domain::content::{CONTENT_FILES, ContentBundle, parse_content};
 
+pub mod games_artifact;
+
 /// Reads `catalog.json` and `content/*.json` beneath `data_dir` and parses them
 /// through the domain schema parsers.
 pub fn load_catalog_and_content(data_dir: &Path) -> (Catalog, ContentBundle) {

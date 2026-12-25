@@ -1397,6 +1397,7 @@ fn r14_promo_purchase_marker_survives_locker_move_and_caps_buyback() {
             instance_id: None,
             sku: Some(item.sku.clone()),
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let preview = world
@@ -1540,6 +1541,7 @@ fn promo_to_market_and_wanted_loop_is_not_guaranteed_profit() {
             instance_id: None,
             sku: Some(sku.clone()),
             qty: Some(1),
+            stack_id: None,
         }],
     };
     if let Ok(preview) = world.preview_buyback(&alice, &buyback_request) {

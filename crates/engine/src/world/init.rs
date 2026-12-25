@@ -461,6 +461,8 @@ pub fn initialize_new_world_with_pricebook(
         last_watchlist_tick: None,
         trade_lock_notified: std::collections::BTreeSet::new(),
         catalog: Arc::new(catalog_index),
+        games_catalog: Arc::new(crate::games::GamesCatalog::default()),
+        games: crate::games::GamesState::default(),
         suppress_progression_mib: false,
         seed_only: false,
         tick_in_progress: false,

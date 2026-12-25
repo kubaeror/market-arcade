@@ -56,6 +56,19 @@ pub struct ClockInfo {
     pub inactive_end_seconds: u64,
 }
 
+/// Availability and metadata for the optional games artifact.
+#[derive(Debug, Clone, Serialize)]
+pub struct GamesAvailabilityDto {
+    /// Whether a validated games artifact is loaded.
+    pub available: bool,
+    /// Attached artifact games version when available.
+    pub version: Option<String>,
+    /// Number of loaded game cases (`0` when unavailable).
+    pub case_count: usize,
+    /// Number of loaded seasons (`0` when unavailable).
+    pub season_count: usize,
+}
+
 /// Response for `GET /api/bootstrap`.
 #[derive(Debug, Serialize)]
 pub struct BootstrapResponse {
@@ -79,6 +92,8 @@ pub struct BootstrapResponse {
     pub server_time_ms: i64,
     /// Campaign/promo/boom shell summary (Batch P).
     pub campaign_summary: engine::vault::CampaignSummaryView,
+    /// Optional games artifact availability and counts.
+    pub games: GamesAvailabilityDto,
 }
 
 /// Last offline catch-up record.

@@ -232,3 +232,161 @@ fn every_registered_route_is_documented_with_method_path_and_auth() {
         "route inventory table parsed too few rows: {checked}"
     );
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn games_docs_cover_routes_contracts_and_architecture_links() {
+    let root = repo_root();
+    let api = fs::read_to_string(root.join("docs/API.md")).expect("docs/API.md");
+    let games_doc = fs::read_to_string(root.join("docs/GAMES.md")).expect("docs/GAMES.md");
+    let architecture =
+        fs::read_to_string(root.join("docs/ARCHITECTURE.md")).expect("docs/ARCHITECTURE.md");
+    let readme = fs::read_to_string(root.join("README.md")).expect("README.md");
+    let development =
+        fs::read_to_string(root.join("docs/DEVELOPMENT.md")).expect("docs/DEVELOPMENT.md");
+
+    // Every games route row is present with its documented auth class,
+    // including both result-action routes and the PATCH preferences route.
+    for (method, path, auth) in [
+        ("GET", "/api/games/overview", "public"),
+        ("GET", "/api/games/cases", "public"),
+        ("GET", "/api/games/cases/{case_id}", "public"),
+        ("POST", "/api/games/cases/{case_id}/open", "session cookie"),
+        ("GET", "/api/games/history", "session cookie"),
+        ("GET", "/api/games/stats", "session cookie"),
+        ("GET", "/api/games/preferences", "session cookie"),
+        ("PATCH", "/api/games/preferences", "session cookie"),
+        ("GET", "/api/games/feed", "public"),
+        ("GET", "/api/games/progression", "session cookie"),
+        ("POST", "/api/games/progression/claim", "session cookie"),
+        ("GET", "/api/games/leaderboards", "public"),
+        (
+            "POST",
+            "/api/games/upgrader/targets",
+            "public (optional session)",
+        ),
+        ("POST", "/api/games/upgrader/preview", "session cookie"),
+        ("POST", "/api/games/upgrader/execute", "session cookie"),
+        ("POST", "/api/games/battles/quote", "session cookie"),
+        ("POST", "/api/games/battles", "session cookie"),
+        (
+            "POST",
+            "/api/games/result-actions/sell-to-vault/preview",
+            "session cookie",
+        ),
+        (
+            "POST",
+            "/api/games/result-actions/sell-to-vault",
+            "session cookie",
+        ),
+    ] {
+        let row = format!("| `{method}` | `{path}` | {auth} |");
+        assert!(api.contains(&row), "docs/API.md missing games row {row}");
+    }
+
+    for needle in [
+        "[`docs/GAMES.md`](GAMES.md)",
+        "[`docs/ARCHITECTURE.md`](ARCHITECTURE.md#vault730-games-arcade)",
+        "family=standard|seasonal|chance_1|chance_5|chance_10|coinflip_50_50|ultra_0_1",
+        "season=<season id>",
+        "available=true|false",
+        "rarity=common|uncommon|rare|epic|legendary|mythic",
+        "pool_type=knife_only|glove_only|sticker_only|agent_only|charm_only|weapon_only|mixed",
+        "event_tag=world_event:<kind>|boom:<kind>",
+        "sort=rarity|price|family|name|top_chance|season",
+        "order=asc|desc",
+        r#""target":{"kind":"pass_tier","tier":<u8>}"#,
+        r#""target":{"kind":"mission","mission_id":"..."}"#,
+        "game_result_action_failed",
+        "item_code",
+        "stack_id",
+        "Unknown/foreign refs",
+        "instance_not_found",
+        "insufficient_items",
+        "`(kind, item_id)` refs",
+        "strictly `< threshold_cents`",
+        "`valid: false`",
+        "HTTP 200",
+        "X-Idempotency-Key",
+        "games.cases.open",
+        "games.preferences.patch",
+        "games.progression.claim",
+        "games.upgrader.execute",
+        "games.battles.execute",
+        "games.result_actions.sell_to_vault",
+        "absent",
+        "explicit `null`",
+        "422 invalid_request",
+        "GAME_FEED_MIN_VALUE_CENTS = 500",
+        "provably-fair",
+        "FVM",
+        "buyback",
+        "legacy snapshot",
+    ] {
+        assert!(
+            api.contains(needle),
+            "docs/API.md missing games contract text `{needle}`"
+        );
+    }
+
+    for needle in [
+        "crates/engine/src/games/",
+        "cached_expected_premiums_bps_exact",
+        "expected_premium_cache_computes",
+        "expected_premium_cache_len",
+        "FloatTailWeights::DEFAULT",
+        "validate_stored_game_refs",
+        "validate_invariants",
+        "GamesState::is_empty",
+        "WORLD_SCHEMA_VERSION",
+        "legacy snapshots",
+        "games_case_open",
+        "games_upgrade",
+        "games_battle",
+        "bot_charge_budget",
+        "bot_roll_week",
+        "attach_games_catalog_arc",
+        "cleanup_profile",
+        "prune_inactive_bot_stats",
+        "games_unavailable",
+        "X-Idempotency-Key",
+    ] {
+        assert!(
+            architecture.contains(needle),
+            "docs/ARCHITECTURE.md missing games architecture text `{needle}`"
+        );
+    }
+
+    for needle in [
+        "| Case rarity | Top chance (bps) |\n| --- | ---: |\n| `common` | 250 |",
+        "pricebook_live_listing_median_price_cents",
+        "GAME_FEED_MIN_VALUE_CENTS = 500",
+        "POST /api/games/result-actions/sell-to-vault/preview",
+        "strictly `< threshold_cents`",
+        "games.cases.open",
+        "games.preferences.patch",
+        "games.progression.claim",
+        "games.upgrader.execute",
+        "games.battles.execute",
+        "games.result_actions.sell_to_vault",
+    ] {
+        assert!(
+            games_doc.contains(needle),
+            "docs/GAMES.md missing `{needle}`"
+        );
+    }
+    assert!(
+        !api.contains("duplicate/unknown refs and authentication use existing error contracts"),
+        "docs/API.md must keep the result-action error contract accurate"
+    );
+    assert!(
+        readme.contains("`docs/GAMES.md` is generated documentation")
+            && readme.contains("never read at runtime"),
+        "README.md must scope games bootstrap optionality to data/games.json"
+    );
+    assert!(
+        !development.contains("there is no scheduled/nightly workflow yet")
+            && development.contains(".github/workflows/nightly.yml"),
+        "docs/DEVELOPMENT.md must reflect the existing Nightly workflow"
+    );
+}

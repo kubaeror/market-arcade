@@ -311,6 +311,20 @@ async fn bootstrap_inner(
     let loaded_pricebook = crate::pricebook::load_pricebook_data(&config.data_dir)?;
     let game_config = content.config.clone();
     validate_runtime_data(&catalog, &content, &game_config)?;
+    let loaded_games = crate::games::load_games_data(
+        &config.data_dir,
+        &catalog,
+        &content,
+        loaded_pricebook.as_ref().map(|loaded| &loaded.book),
+    )?;
+    if let Some(loaded) = &loaded_games {
+        info!(
+            games_version = %loaded.artifact.games_version,
+            cases = loaded.catalog.case_count(),
+            sha256 = %loaded.sha256,
+            "loaded games artifact"
+        );
+    }
     let expected_metadata = snapshot_metadata_for(&catalog, &content, &game_config)?;
     let allowed_images: Arc<BTreeSet<String>> = Arc::new(
         catalog
@@ -327,6 +341,9 @@ async fn bootstrap_inner(
         let row_revision = stored.revision;
         let mut world = World::from_snapshot_value(stored.state)?;
         world.hydrate_loaded_snapshot(&catalog, &content)?;
+        if let Some(loaded) = &loaded_games {
+            world.attach_games_catalog_arc(Arc::clone(&loaded.catalog))?;
+        }
         let drift = world.snapshot_drift(&expected_metadata);
         if drift.legacy_missing_metadata {
             warn!(
@@ -425,7 +442,7 @@ async fn bootstrap_inner(
         (world, revision)
     } else {
         let seed = config.world_seed.unwrap_or_else(random_world_seed);
-        let (world, pricebook_outcome) = initialize_new_world_with_pricebook(
+        let (mut world, pricebook_outcome) = initialize_new_world_with_pricebook(
             &catalog,
             &content,
             &game_config,
@@ -435,6 +452,11 @@ async fn bootstrap_inner(
                 .as_ref()
                 .map(|loaded| (&loaded.book, loaded.sha256.as_str())),
         )?;
+        if let Some(loaded) = &loaded_games {
+            // Attaching the validated catalog is transient and does not bump
+            // revision or alter the fresh snapshot shape.
+            world.attach_games_catalog_arc(Arc::clone(&loaded.catalog))?;
+        }
         if let Some(outcome) = &pricebook_outcome
             && let Some(loaded) = &loaded_pricebook
         {
@@ -481,6 +503,9 @@ async fn bootstrap_inner(
         content: Arc::new(content),
         config: Arc::new(game_config),
         pricebook: loaded_pricebook.map(Arc::new),
+        games_catalog: loaded_games
+            .as_ref()
+            .map(|loaded| Arc::clone(&loaded.catalog)),
         world: Arc::new(Mutex::new(world)),
         events,
         event_hub,

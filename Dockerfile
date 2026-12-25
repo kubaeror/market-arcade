@@ -16,7 +16,8 @@ RUN cargo build --release -p server -p importer \
 # corrupted catalog/content pack before it is baked into the runtime image.
 COPY data ./data
 RUN ./target/release/vault730-importer validate --data-dir data \
-    && ./target/release/vault730-importer validate-content --data-dir data
+    && ./target/release/vault730-importer validate-content --data-dir data \
+    && ./target/release/vault730-importer validate-games --data-dir data
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS runtime
 RUN apt-get update \

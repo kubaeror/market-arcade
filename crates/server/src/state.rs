@@ -13,6 +13,7 @@ use axum::http::StatusCode;
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::content::config::GameConfig;
+use engine::games::GamesCatalog;
 use engine::idempotency::{IdempotencyEntry, IdempotencyState};
 use engine::world::World;
 use persistence::{StoreError, StoredWorld, WorldStore, WriterGuard};
@@ -383,6 +384,8 @@ pub struct AppState {
     pub config: Arc<GameConfig>,
     /// Optional validated offline `PriceBook` loaded once at bootstrap.
     pub pricebook: Option<Arc<crate::pricebook::LoadedPriceBook>>,
+    /// Optional validated games runtime catalog loaded once at bootstrap.
+    pub games_catalog: Option<Arc<GamesCatalog>>,
     /// The single world behind an async mutex.
     pub world: Arc<Mutex<World>>,
     /// Legacy raw SSE broadcast channel of JSON event payloads.

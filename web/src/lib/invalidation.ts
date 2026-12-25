@@ -68,3 +68,16 @@ export function invalidateArmory(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.quests })
   void queryClient.invalidateQueries({ queryKey: queryKeys.status })
 }
+
+/** Invalidate server state touched by Games Arcade mutations. */
+export function invalidateGames(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: queryKeys.games.all })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.inventoryRoot })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.me })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.vault.all })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.market.all })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.portfolioHistory })
+  void queryClient.invalidateQueries({ queryKey: queryKeys.status })
+  void queryClient.invalidateQueries({ queryKey: ['tape'] })
+  void queryClient.invalidateQueries({ queryKey: ['wanted'] })
+}

@@ -125,6 +125,7 @@ fn promo_plus_immediate_buyback_is_always_a_loss_and_guard_holds() {
             instance_id: None,
             sku: Some(sku.clone()),
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let preview = world
@@ -232,6 +233,7 @@ fn quiet_cut_and_disposal_routes_cannot_form_instant_profit_loops() {
             instance_id: received_instance.clone(),
             sku: ask.stackable.then(|| ask.sku.clone()),
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let buyback_preview = world

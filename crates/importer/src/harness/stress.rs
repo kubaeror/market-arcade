@@ -205,6 +205,7 @@ fn run_flood(
                 instance_id: None,
                 sku: Some(sku.clone()),
                 qty: Some(5),
+                stack_id: None,
             }],
         };
         match world.execute_buyback(&profile, &request, world.world_time_ms) {
