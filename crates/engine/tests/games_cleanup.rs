@@ -336,3 +336,18 @@ fn bot_stats_cleanup_removes_former_bankrupt_analyst_and_keeps_active() {
         0
     );
 }
+
+#[test]
+fn delete_profile_cleans_games_state_and_preserves_other_profiles() {
+    let (mut world, alice, bob) = setup();
+    populate_games(&mut world, &alice, &bob);
+    let bob_state_before = world.games.profile(&bob).cloned().expect("bob state");
+
+    let removed = world
+        .delete_profile(&alice, T0 + 1_000)
+        .expect("delete alice");
+    assert_eq!(removed.id, alice);
+    assert!(world.profile(&alice).is_none());
+    assert_alice_games_cleaned(&world, &alice, &bob);
+    assert_eq!(world.games.profile(&bob), Some(&bob_state_before));
+}

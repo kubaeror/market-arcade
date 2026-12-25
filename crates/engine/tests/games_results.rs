@@ -25,6 +25,7 @@ const T0: i64 = 1_700_006_400_000;
 const STICKER: &str = "sticker-34_stack";
 const CRATE: &str = "crate-4669_stack";
 const KEY: &str = "key-1385_stack";
+const STICKER_HIGH: &str = "sticker-103_stack";
 const KNIFE: &str = "skin-d4d2d91dc87b_fn_normal";
 
 type FullData = (Catalog, ContentBundle, PriceBook, GamesArtifact);
@@ -269,11 +270,11 @@ fn batch_sell_below_uses_strict_intrinsic_comparator_and_delegates_buyback() {
     let (mut world, profile) = setup();
     set_reference(&mut world, STICKER, 100);
     set_reference(&mut world, CRATE, 200);
-    set_reference(&mut world, KEY, 300);
-    reset_buyback(&mut world, &[STICKER, CRATE, KEY]);
+    set_reference(&mut world, STICKER_HIGH, 300);
+    reset_buyback(&mut world, &[STICKER, CRATE, STICKER_HIGH]);
     let id100 = mint_game_stack(&mut world, &profile, STICKER, 1, 100, None);
     let id200 = mint_game_stack(&mut world, &profile, CRATE, 1, 200, None);
-    let id300 = mint_game_stack(&mut world, &profile, KEY, 1, 300, None);
+    let id300 = mint_game_stack(&mut world, &profile, STICKER_HIGH, 1, 300, None);
     let items = vec![stack_ref(&id100), stack_ref(&id200), stack_ref(&id300)];
     let balance_before = world.venue_balance(&profile, Wallet::Vault);
     let serial_before = world.games.next_serial;
@@ -1442,5 +1443,42 @@ fn auto_sell_preference_never_triggers_silent_sale_during_settlement() {
             .len(),
         1,
         "follow-up sale does not pollute game history"
+    );
+}
+
+#[test]
+fn non_tradable_game_result_items_cannot_sell_to_vault() {
+    let (mut world, profile) = setup();
+    let stack_id = mint_game_stack(&mut world, &profile, KEY, 1, 100, None);
+    let request = sell_request(vec![stack_ref(&stack_id)], None);
+    let snapshot = serde_json::to_value(&world).expect("snapshot");
+    let preview = world
+        .sell_game_results_preview(&profile, &request)
+        .expect("preview");
+    assert!(!preview.can_execute);
+    assert_eq!(
+        line_for(&preview.lines, &stack_id)
+            .error
+            .as_ref()
+            .map(|error| error.code.as_str()),
+        Some("item_not_tradable")
+    );
+    let err = world
+        .sell_game_results_to_vault(&profile, &request, T0 + 1)
+        .expect_err("non-tradable result rejected");
+    assert!(matches!(
+        err,
+        WorldError::GameResultActionFailed { ref item_id, ref code, .. }
+            if item_id == &stack_id && code == "item_not_tradable"
+    ));
+    assert_eq!(snapshot, serde_json::to_value(&world).expect("snapshot"));
+    assert_eq!(
+        world
+            .inventory
+            .stacks
+            .get(&stack_id)
+            .expect("stack retained")
+            .qty,
+        1
     );
 }

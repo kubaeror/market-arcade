@@ -1057,7 +1057,6 @@ fn target_allowlist_usable_price_non_vanilla_and_strictly_higher() {
     // Excluded categories, vanilla, missing price, unknown SKU.
     for sku in [
         "crate-4669_stack",
-        "key-1385_stack",
         "upg_vanilla",
         "upg_no_price",
         "missing_target_sku",
@@ -1072,6 +1071,12 @@ fn target_allowlist_usable_price_non_vanilla_and_strictly_higher() {
             "target {sku}"
         );
     }
+    // Keys are non-tradable and rejected before category/price checks.
+    let key_target = world
+        .preview_upgrade(&profile, &single_request(1, "key-1385_stack"))
+        .expect("key target preview");
+    assert!(!key_target.valid);
+    assert_eq!(error_codes(&key_target), vec!["item_not_tradable"]);
 
     // Strictly higher expected target value required.
     set_price(&mut world, TARGET_STACK_A, 100_000);
@@ -2925,5 +2930,101 @@ fn notifications_and_feed_bounded_on_wins() {
             .filter(|stack| stack.owner_id == profile)
             .count(),
         105
+    );
+}
+
+#[test]
+fn non_tradable_items_are_rejected_as_stakes_targets_and_search_rows() {
+    let (mut world, profile) = full_world_at(T0);
+    let hidden = "collectible-1331_stack";
+    let key = "key-1385_stack";
+    let target = "sticker-103_stack";
+    set_price(&mut world, target, 100_000);
+    world
+        .mint_stack(&profile, hidden, 1, 1_000, "market", None, None)
+        .expect("mint hidden collectible");
+    world
+        .mint_stack(&profile, key, 1, 1_000, "market", None, None)
+        .expect("mint key");
+    world
+        .mint_stack(&profile, STAKE_STACK, 1, 1_000, "market", None, None)
+        .expect("mint stake");
+
+    let request = |stake: &str, target: &str| UpgradeRequest {
+        instance_ids: Vec::new(),
+        stacks: vec![UpgradeStackInput {
+            sku: stake.to_string(),
+            qty: 1,
+        }],
+        target_sku: Some(target.to_string()),
+        steps: None,
+    };
+
+    let snapshot = serde_json::to_vec(&world).expect("snapshot");
+    let hidden_stake = request(hidden, target);
+    let preview = world
+        .preview_upgrade(&profile, &hidden_stake)
+        .expect("preview");
+    assert!(!preview.valid);
+    assert_eq!(error_codes(&preview), vec!["item_not_tradable"]);
+    assert!(matches!(
+        world.execute_upgrade(&profile, &hidden_stake, T0 + 1),
+        Err(WorldError::ItemNotTradable { sku }) if sku == hidden
+    ));
+    assert_eq!(
+        snapshot,
+        serde_json::to_vec(&world).expect("unchanged snapshot")
+    );
+
+    let key_stake = request(key, target);
+    let key_preview = world
+        .preview_upgrade(&profile, &key_stake)
+        .expect("key preview");
+    assert!(!key_preview.valid);
+    assert_eq!(error_codes(&key_preview), vec!["item_not_tradable"]);
+    assert!(matches!(
+        world.execute_upgrade(&profile, &key_stake, T0 + 2),
+        Err(WorldError::ItemNotTradable { sku }) if sku == key
+    ));
+
+    set_price(&mut world, hidden, 200_000);
+    let hidden_target = request(STAKE_STACK, hidden);
+    let target_preview = world
+        .preview_upgrade(&profile, &hidden_target)
+        .expect("target preview");
+    assert!(!target_preview.valid);
+    assert_eq!(error_codes(&target_preview), vec!["item_not_tradable"]);
+    assert!(matches!(
+        world.execute_upgrade(&profile, &hidden_target, T0 + 3),
+        Err(WorldError::ItemNotTradable { sku }) if sku == hidden
+    ));
+
+    let search = world
+        .upgrader_targets(
+            Some(&profile),
+            &UpgraderTargetRequest {
+                q: Some("2015 Service Medal".to_string()),
+                category: Some("collectibles".to_string()),
+                limit: Some(50),
+                ..UpgraderTargetRequest::default()
+            },
+        )
+        .expect("target search");
+    assert!(search.items.iter().all(|item| item.sku != hidden));
+    let collectibles = world
+        .upgrader_targets(
+            Some(&profile),
+            &UpgraderTargetRequest {
+                category: Some("collectibles".to_string()),
+                limit: Some(50),
+                ..UpgraderTargetRequest::default()
+            },
+        )
+        .expect("collectible targets");
+    assert!(
+        collectibles
+            .items
+            .iter()
+            .all(|item| world.is_sku_tradable(&item.sku))
     );
 }

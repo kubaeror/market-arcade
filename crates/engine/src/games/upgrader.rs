@@ -595,7 +595,9 @@ impl World {
 
         let mut candidates: Vec<UpgraderTargetView> = Vec::new();
         for (sku, meta) in &self.catalog.skus {
-            if !ELIGIBLE_GAME_CATEGORIES.contains(&meta.category.as_str()) {
+            if !ELIGIBLE_GAME_CATEGORIES.contains(&meta.category.as_str())
+                || !self.is_sku_tradable(sku)
+            {
                 continue;
             }
             if let Some(category) = &request.category

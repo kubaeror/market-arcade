@@ -139,6 +139,11 @@ pub(crate) fn plan_upgrade_stake(
                 stack.sku
             )));
         }
+        if !world.is_sku_tradable(&stack.sku) {
+            return Err(WorldError::ItemNotTradable {
+                sku: stack.sku.clone(),
+            });
+        }
     }
 
     let now = world.world_time_ms;
@@ -157,6 +162,11 @@ pub(crate) fn plan_upgrade_stake(
             return Err(WorldError::UpgradeItemUnavailable(format!(
                 "instance `{instance_id}` is not owned by the profile"
             )));
+        }
+        if !world.is_sku_tradable(&instance.sku) {
+            return Err(WorldError::ItemNotTradable {
+                sku: instance.sku.clone(),
+            });
         }
         if instance.is_locked(now) {
             return Err(WorldError::UpgradeItemUnavailable(format!(
@@ -398,6 +408,11 @@ pub(crate) fn validate_upgrade_target_sku(world: &World, sku: &str) -> Result<i6
         .catalog
         .sku(sku)
         .ok_or_else(|| WorldError::UpgradeTargetInvalid(format!("unknown target SKU `{sku}`")))?;
+    if !world.is_sku_tradable(sku) {
+        return Err(WorldError::ItemNotTradable {
+            sku: sku.to_string(),
+        });
+    }
     if !ELIGIBLE_GAME_CATEGORIES.contains(&meta.category.as_str()) {
         return Err(WorldError::UpgradeTargetInvalid(format!(
             "category `{}` is not an eligible target category",

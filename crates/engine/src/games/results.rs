@@ -245,6 +245,12 @@ impl World {
                         Some(sku),
                     ));
                 }
+                if !self.is_sku_tradable(&sku) {
+                    return Err(RefError::validation(
+                        WorldError::ItemNotTradable { sku: sku.clone() },
+                        Some(sku),
+                    ));
+                }
                 if !is_game_origin_source(instance.effective_origin_source()) {
                     return Err(RefError::validation(
                         WorldError::InvalidGameRequest(format!(
@@ -325,6 +331,12 @@ impl World {
                                 0
                             },
                         },
+                        Some(sku),
+                    ));
+                }
+                if !self.is_sku_tradable(&sku) {
+                    return Err(RefError::validation(
+                        WorldError::ItemNotTradable { sku: sku.clone() },
                         Some(sku),
                     ));
                 }
