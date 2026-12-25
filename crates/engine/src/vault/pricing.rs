@@ -501,6 +501,32 @@ pub fn instance_quote(
     })
 }
 
+/// Computes the normal (non-promo) retail sale price in cents for one unique
+/// instance under viewer difficulty, including its attribute premiums.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+pub fn instance_normal_sale_cents(
+    world: &crate::world::World,
+    instance: &ItemInstance,
+    owner_id: Option<&str>,
+) -> Result<i64, WorldError> {
+    let sku = &instance.sku;
+    if world.catalog.sku(sku).is_none() {
+        return Err(WorldError::InvalidSku(sku.clone()));
+    }
+    let reference = world.market_reference_price(sku)?.max(1);
+    let difficulty = difficulty_for(world, owner_id);
+    let state = world.vault_effective_sku_state(sku);
+    let stock = world.vault_stock_units(sku);
+    let (sale_bps, _) = sku_sale_bps(world, sku, &state, stock, difficulty, None);
+    let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
+    let base_sale = round_bps(reference, sale_bps.max(1)).max(min_sale);
+    let premiums = unique_premiums(world, instance, base_sale);
+    Ok(apply_premium(base_sale, premiums.total_bps))
+}
+
 /// Minimal base-value helper used in tests and notifications.
 #[must_use]
 pub fn instance_source_tier_label(provenance: &InstanceProvenance) -> &'static str {

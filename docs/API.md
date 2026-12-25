@@ -54,18 +54,22 @@ code, operator, SSE and media contracts anchor the route sections below.
   `/api/me/auto-buy-rules*`, `POST /api/codes/redeem` and `POST /api/vault/checkout`
   accept an optional `X-Idempotency-Key: <1..=128
   visible ASCII characters (no spaces)>` header (leading/trailing whitespace is
-  trimmed; internal whitespace is rejected). Retrying the same request body
-  with the same key/profile/route replays the original HTTP status and JSON
-  body (including its original `revision`) without applying the command again;
-  the cache is persisted atomically with the world snapshot and bounded to 256
-  entries. Reusing a key with a different body returns
-  `409 idempotency_key_reused`; an invalid header returns `400 invalid_request`.
-  Request bodies are hashed verbatim after JSON decoding, so cosmetic variants
-  such as voucher-code case/whitespace differences count as a different body
-  (send the same normalized payload on retry). Only mutating successes are
-  cached (all five wired endpoints mutate on success); a hypothetical no-op
-  success is returned without cache insertion. Requests without the header
-  keep the domain-guard retry behavior below.
+  trimmed; internal whitespace is rejected). `POST /api/exchange/shop/execute`
+  **requires** the same `X-Idempotency-Key` header (scope
+  `exchange.shop_trade.execute`); missing/invalid keys return
+  `400 invalid_request`. Retrying the same request body with the same
+  key/profile/route replays the original HTTP status and JSON body (including
+  its original `revision`) without applying the command again; the cache is
+  persisted atomically with the world snapshot and bounded to 256 entries.
+  Reusing a key with a different body returns `409 idempotency_key_reused`; an
+  invalid header returns `400 invalid_request`. Read-only preview endpoints
+  (including `POST /api/exchange/shop/preview`) never read or write
+  idempotency cache entries. Request bodies are hashed verbatim after JSON
+  decoding, so cosmetic variants such as voucher-code case/whitespace
+  differences count as a different body (send the same normalized payload on
+  retry). Only mutating successes are cached (all wired endpoints mutate on
+  success); a hypothetical no-op success is returned without cache insertion.
+  Requests without the header keep the domain-guard retry behavior below.
 - Amounts are integer USD cents. Percentages are basis points. The frontend
   formats only (see `web/src/lib/format.ts`); the engine never uses floats in
   economic rules.
@@ -90,6 +94,7 @@ High-value read endpoints support strong, deterministic ETag revalidation via
 - `GET /api/market/movers` (`limit`),
 - `GET /api/vault/items` (normalized filters/search/sort/page/per_page),
 - `GET /api/vault/items/{sku}`,
+- `GET /api/exchange/shop/items` (normalized filters/search/sort/page/per_page),
 - `GET /api/catalog/lookup` (parsed, deduplicated `skus` order),
 - `GET /api/collections` (viewer-scoped ownership progress),
 - `GET /api/collections/{id}` (collection id and viewer-scoped ownership),
@@ -319,19 +324,23 @@ parentheses; all validated at startup by the server):
 - **Client idempotency keys:** supported on `POST /api/market/orders`,
   `POST /api/exchange/offers`, `POST /api/wanted`, `/api/me/auto-buy-rules`
   mutations, `POST /api/codes/redeem` and `POST /api/vault/checkout` via the optional `X-Idempotency-Key` header
-  (trimmed 1–128 visible non-space ASCII characters). Successful responses are cached in the persisted
+  (trimmed 1–128 visible non-space ASCII characters); **required** on
+  `POST /api/exchange/shop/execute` (scope `exchange.shop_trade.execute`;
+  missing/invalid returns `400 invalid_request`; preview never caches).
+  Successful responses are cached in the persisted
   `World.idempotency` table (bounded to 256 entries, oldest evicted, keyed by
   profile + route scope + key) inside the same atomic snapshot save. A retry
   with the same key/profile/route and identical request body returns the
   original status/body verbatim, even if the underlying domain state would
-  now reject a fresh command (for example an exhausted voucher code), without
-  mutating or broadcasting again. Reusing the key with a different request
-  body returns `409 idempotency_key_reused`; an invalid/empty/overlong key
-  returns `400 invalid_request`. Cache hits are checked before cloning the
-  world, so a replay never pays the trial-clone/serialize cost. Only mutating
-  successes are cached; a failed save never caches a response, so retrying the
-  same key after a persistence failure executes the command once. Other
-  mutating endpoints do not yet accept keys (follow-up rollout).
+  now reject a fresh command (for example an exhausted voucher code or a
+  changed shop promo), without mutating or broadcasting again. Reusing the key
+  with a different request body returns `409 idempotency_key_reused`; an
+  invalid/empty/overlong key returns `400 invalid_request`. Cache hits are
+  checked before cloning the world, so a replay never pays the
+  trial-clone/serialize cost. Only mutating successes are cached; a failed
+  save never caches a response, so retrying the same key after a persistence
+  failure executes the command once. Other mutating endpoints do not yet
+  accept keys (follow-up rollout).
 - **Retries without a key:** duplicate HTTP retries of other creating
   mutations (basket legs, quest rewards, armory redemptions, predictions,
   etc.) are distinct commands unless the domain explicitly guards them.
@@ -464,6 +473,9 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/exchange/partners` | public | `list_partners` |
 | `GET` | `/api/exchange/partners/{id}` | public | `partner_detail` |
 | `GET` | `/api/exchange/trade/items` | public | `trade_items` |
+| `GET` | `/api/exchange/shop/items` | public | `shop::shop_items` |
+| `POST` | `/api/exchange/shop/preview` | session cookie | `shop::shop_preview` |
+| `POST` | `/api/exchange/shop/execute` | session cookie | `shop::shop_execute` |
 | `POST` | `/api/exchange/trade/suggest` | public (optional session) | `trade_suggest` |
 | `POST` | `/api/exchange/trade/select-budget` | public (optional session) | `trade_select_budget` |
 | `GET` | `/api/exchange/trade/favorites` | session cookie | `trade_favorites` |
@@ -669,7 +681,7 @@ server-side.
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
 | 404 Not Found | `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_shop_value`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
@@ -4869,6 +4881,157 @@ partner valuation, gross = partner line value, qty = line units, related id =
 offer id; each drives FVM/reference via `record_venue_print` and emits
 `TapePrint` + `SupplyChange`/`DemandSignal` MIB signals. Expiry: open offers
 past `offer_expiry_ms` become `expired` in the venues tick.
+
+### Vault Shop trade mode (`exchange/shop_trade/`)
+
+Immediate atomic **preview → execute** trade of player inventory items against
+tradable VAULT730 Shop (Vault retail) SKUs, with active Vault promos and
+Vault-Balance-only top-up. Give-side items are valued at **TradeDesk receive
+valuation (83% FVM)** plus the permanent A-1 `promo_purchase` cost-basis guard;
+receive-side items use Vault retail sale pricing with active promo discounts,
+effective availability `min(purchasable stock, promo.remaining_qty)` and
+existing Vault stock/promo/unique-slot helpers. Neither keys nor the five
+hidden collectible kinds are tradable: they are excluded from the shop catalog
+and rejected on both give and receive sides with `409 item_not_tradable`
+(`sku` extra); keys remain purchasable only through normal Vault checkout.
+All shop mutations require the active session cookie; previews are strictly
+read-only (no mutation, serial/RNG, persistence, idempotency entry, broadcast
+or ETag/cache write).
+
+- `GET /api/exchange/shop/items` — public (optional session cookie selects
+  viewer pricing/quota; optional-cookie responses send `Vary: Cookie` and
+  private cache policy when a viewer is attached). Strong ETag/`If-None-Match`
+  304 cache keyed by catalog/content versions, world revision/time, viewer,
+  normalized query and pagination. Query params: `search` (alias `q`),
+  `category` or `categories` (comma; unknown/empty returns `400
+  invalid_request`), `rarity`, `collection`, `wear` (`fn|mw|ft|ww|bs`),
+  `edition` (`normal|stattrak|souvenir`), `only_promo` (alias `only_sale`),
+  `in_stock`, `min_price_cents`/`max_price_cents` (non-negative, min ≤ max),
+  `min_discount_bps`, `sort` (`name_asc` default / alias `name`, `name_desc`,
+  `price_asc`, `price_desc`, `discount_desc`; unknown returns `400
+  invalid_sort`), `page` (1-based, default 1), `per_page` (default 24, clamped
+  1–60). Response flattened with `revision`, `world_time_ms`: `items[]`,
+  `total`, `page`, `per_page`, `total_pages`, `facets { categories[],
+  rarities[], collections[], wears[], editions[] }` (each facet `{ id, name,
+  count }`, counted over all tradable Vault retail SKUs). Each
+  `ShopCatalogItem`: `sku`, `base_id`, `name`, `base_name`, `image`,
+  `category`, `category_name`, `rarity`, `rarity_name`, `rarity_color`,
+  `collection?`, `collection_name?`, `wear?`, `wear_name?`, `edition?`,
+  `edition_name?`, `stackable`, `kind`, `reference_price_cents`, `fvm_cents`,
+  `normal_sale_cents`, `sale_cents`, `discount_vs_reference_bps`,
+  `promo_savings_cents` (per unit), `promo?` (`PromoView`), `promo_id?`,
+  `promo_discount_bps?`, `promo_end_at_ms?`, `promo_ends_in_ms?`,
+  `promo_remaining_qty?`, `promo_qty_limit?`, `promo_available_units?`,
+  `stock_units`, `purchasable_stock_units`, `effective_available_units`,
+  `in_stock`, `delivery_lock_ms`, `tradable` (always `true`). No internal
+  cost/basis/bot fields are exposed. Keys and the five hidden collectible kinds
+  (and all non-tradables) are absent from `items`, `total`, search and facets.
+
+- `POST /api/exchange/shop/preview` — session cookie; read-only preview. Body
+  is `ShopTradeRequest` (`deny_unknown_fields`; unknown fields yield `422
+  invalid_request`):
+  `{ give_instances: [instanceId...], give_stacks: [{ sku, qty }],
+  receive_items: [{ instance_id? | sku?, qty?, expected_unit_price_cents? }],
+  expected_give_value_cents?, expected_receive_value_cents?,
+  expected_topup_cents? }`.
+  Give stacks combine all lines for a SKU (duplicate SKU lines rejected);
+  unique instance lines use `give_instances` (qty must be 1). Receive lines
+  need exactly one of `instance_id` (unique house offer; qty 1/default) or
+  `sku` (stackable; qty default 1, positive). Give items must be owned,
+  unlocked, non-collateral, non-escrowed and tradable; receive items must be
+  currently available house retail offers/stock and tradable. Preview returns
+  **200 OK** flattened with `revision`, `world_time_ms`: `valid`,
+  `can_execute`, `all_available`, `sufficient_balance`, `give_lines[]`,
+  `receive_lines[]`, `changed_lines[]`, `issues[]`, `give_value_cents`,
+  `receive_value_cents`, `promo_savings_cents`, `required_topup_cents`,
+  `excess_give_value_cents`, `give_exceeds_receive`, `wallet_vault_cents`,
+  `vault_balance_after_cents`, `shortfall_cents`, `give_item_count`,
+  `receive_item_count`, and echoed `expected_*` fields.
+  - `valid` is true when every receive line is currently available and give
+    value does not exceed receive value; `can_execute` additionally requires no
+    `changed_lines`, sufficient Vault Balance and positive receive value.
+  - `give_lines[]`: `index`, `kind` (`instance|stack`), `instance_id?`, `sku`,
+    `qty`, `unit_fvm_cents`, `unit_value_cents`, `line_value_cents`,
+    `promo_purchase`, `promo_guard_cap_cents?` (per-unit A-1 cap for unique
+    instances, guarded line total for stacks; present when `promo_purchase`).
+  - `receive_lines[]`: `index`, `kind`, `instance_id?`, `sku`, `qty`, `valid`,
+    `reason?` (`out_of_stock|promo_changed|instance_unavailable`), `available`,
+    `stock_units`, `normal_unit_price_cents`, `unit_price_cents`,
+    `promo_savings_cents`, `line_total_cents`, `promo?` (`PromoView`),
+    `promo_id?`, `promo_discount_bps?`, `promo_end_at_ms?`,
+    `promo_remaining_qty?`, `promo_qty_limit?`, `promo_available_units?`
+    (effective units at the promo price, `min(purchasable stock, remaining)`
+    for stacks; `0`/`1` line availability for unique instances).
+  - `changed_lines[]` reuses `CheckoutChange`: receive line index entries for
+    `price_changed` (wrong `expected_unit_price_cents`), `out_of_stock`,
+    `promo_changed`, `instance_unavailable`; synthetic entries with `index =
+    receive_lines.len()`, `+1`, `+2` and `sku` `"total"`, `"give_value"`,
+    `"topup"` for expected total/give-value/top-up changes (`reason`
+    `total_changed|give_value_changed|topup_changed`).
+  - `issues[]`: `{ code, message, sku?, instance_id? }` with codes `out_of_stock`,
+    `promo_changed`, `instance_unavailable`, `shop_trade_conflict`,
+    `insufficient_shop_value` (give > receive, no payout), `insufficient_funds`.
+  - `required_topup_cents = max(0, receive_value_cents - give_value_cents)`;
+    if give > receive, preview sets `give_exceeds_receive: true`,
+    `excess_give_value_cents > 0`, `can_execute: false` and never credits
+    cash/balance. Market Balance is never consulted or spent.
+  - Typed errors: `400 invalid_qty` (empty side, duplicate refs/SKU,
+    zero/overflow qty, missing/both refs, wrong stack/unique shape, escrowed
+    instance), `400 invalid_amount`, `400 item_locked` (`item_id`,
+    `unlock_at_ms`), `400/404 sku_not_found`, `404 instance_not_found`,
+    `409 collateral_locked` (`item_id`), `409 item_not_tradable` (`sku`),
+    `409 catching_up`/session errors, `401 unauthorized`.
+
+- `POST /api/exchange/shop/execute` — session cookie **and required
+  `X-Idempotency-Key`** header (1–128 visible non-space ASCII; missing/invalid
+  returns `400 invalid_request`). Same `ShopTradeRequest` body as preview.
+  Scope is `exchange.shop_trade.execute`: same key/profile + identical body
+  replays the original status/body/revision without mutation or broadcast;
+  same key + different body returns `409 idempotency_key_reused`; failed
+  responses are never cached. Execution is atomic on a trial clone: revalidates
+  everything against current stock/prices/promos/locks/funds; any failure
+  leaves world state unchanged. Errors: `409 shop_trade_conflict` (extras
+  `changed_lines`, `new_total_cents` (current receive total),
+  `give_value_cents`, `required_topup_cents`) when expected prices/totals
+  changed or a receive line/stock/promo/instance is unavailable;
+  `409 insufficient_shop_value` (extras `give_value_cents`,
+  `receive_value_cents`) when give > receive (no payout); `400
+  insufficient_funds` (extras `required_cents`, `available_cents`) when Vault
+  Balance cannot cover the top-up (Market Balance never used); `400
+  invalid_qty`/`invalid_amount`/`item_locked`; `404 instance_not_found`/
+  `sku_not_found`; `409 collateral_locked`/`item_not_tradable`; standard
+  session/idempotency/persistence errors. On success returns **200 OK**
+  flattened with `revision`, `world_time_ms`: `give_lines[]` (same shape as
+  preview), `receive_lines[]` (`index`, `kind`, `instance_id?`, `stack_id?`,
+  `sku`, `qty`, `normal_unit_price_cents`, `unit_price_cents`,
+  `promo_savings_cents`, `line_total_cents`, `promo_id?`,
+  `promo_discount_bps?`, `promo_remaining_qty?`, `promo_qty_limit?`),
+  `give_value_cents`, `receive_value_cents`, `promo_savings_cents`,
+  `required_topup_cents`, `balance_before_cents`, `balance_after_cents`,
+  `ledger_entry_id` (`0` when no top-up), `lock_until_ms`, `tape_entry_ids[]`,
+  `purchased_instances[]`, `purchased_stacks[]` (`stack_id`, `sku`, `qty`,
+  `unit_price_cents`, `total_cents`), `removed_instances[]`, `removed_stacks[]`
+  (`sku`, `qty`, `line_value_cents`, `house_stack_id`), `give_item_count`,
+  `receive_item_count`, `message`.
+  - **Effects:** debits only `required_topup_cents` from Vault Balance
+    (`VaultPurchase` ledger entry, reference `vault_shop_trade`, note
+    `VAULT730 shop trade top-up`); given instances/stack quantities leave
+    player inventory exactly once and enter `vault_retail` inventory/stock
+    (`source: "vault_buyback"`, `promo_purchase: false`, unlocked, no concrete
+    duplicate mint; stack lots split proportionally); received items enter
+    player inventory through Vault checkout helpers with source `"vault"`,
+    cost basis = actual sale price paid (promo sale price for promo lines),
+    `promo_purchase: true` for promo-priced lines, normal Vault purchase lock
+    (`lock_kind: purchase`, `lock_until_ms`), auto-file rules, virtual unique
+    slot minting/sold-slot tracking and virtual stack sale accounting; promo
+    units are consumed atomically with stock; house books record the receive
+    sale revenue/cost and in-kind give acquisition so net cash/reserve increases
+    only by the top-up; public Global Tape prints (`vault_retail` buy and
+    `vault_buyback` sell), provenance entries for unique instances, MIB
+    `SupplyChange`/`TapePrint`/`CapitalFlow` (top-up outflow) and bounded
+    profile notification/journal/progress/XP/contact-trust hooks are recorded;
+    world `revision` bumps and a revision invalidation event broadcasts (not on
+    replay).
 
 ### OTC desks (`exchange/otc.rs`)
 

@@ -137,6 +137,8 @@ impl From<WorldError> for ApiError {
             WorldError::ItemNotTradable { sku } => CONFLICT { "sku": sku };
             WorldError::VaultOutOfStock { sku, requested, available } => CONFLICT { "sku": sku, "requested": requested, "available": available };
             WorldError::VaultCheckoutConflict { changed_lines, new_total_cents } => CONFLICT { "changed_lines": changed_lines, "new_total_cents": new_total_cents };
+            WorldError::InsufficientShopValue { give_value_cents, receive_value_cents } => CONFLICT { "give_value_cents": give_value_cents, "receive_value_cents": receive_value_cents };
+            WorldError::ShopTradeConflict { changed_lines, new_total_cents, give_value_cents, required_topup_cents } => CONFLICT { "changed_lines": changed_lines, "new_total_cents": new_total_cents, "give_value_cents": give_value_cents, "required_topup_cents": required_topup_cents };
             WorldError::DailyContractLimit { max } => CONFLICT { "max": max };
             WorldError::JobLimit { max } => CONFLICT { "max": max };
             WorldError::TrackerFull { max } => CONFLICT { "max": max };
