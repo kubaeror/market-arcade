@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -366,6 +366,116 @@ describe('GameResultActions', () => {
       ),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Keep' })).toBeEnabled()
+  })
+
+  it('dedupes repeated canonical stack ids in batch sell preview/execute and labels the quantity', async () => {
+    const repeated: GameOutcomeRef[] = [
+      { kind: 'stack', item_id: 'stk_1', sku: 'sticker-mystery', estimated_value_cents: 600 },
+      { kind: 'stack', item_id: 'stk_1', sku: 'sticker-mystery', estimated_value_cents: 600 },
+      { kind: 'stack', item_id: 'stk_2', sku: 'sticker-other', estimated_value_cents: 700 },
+    ]
+    const bodies: Array<{ path: string; body: unknown }> = []
+    renderActions(repeated, {
+      fetchImpl: (url, init) => {
+        if (url.pathname === '/api/games/result-actions/sell-to-vault/preview') {
+          bodies.push({ path: url.pathname, body: JSON.parse(String(init?.body)) })
+          return jsonResponse({
+            revision: 3,
+            world_time_ms: 1_766_210_000_000,
+            ...makeSellPreview({
+              selected_count: 2,
+              lines: [
+                {
+                  kind: 'stack',
+                  item_id: 'stk_1',
+                  sku: 'sticker-mystery',
+                  qty: 1,
+                  current_intrinsic_value_cents: 600,
+                  selected: true,
+                  skip_reason: null,
+                  buyback_unit_cents: 450,
+                  buyback_total_cents: 450,
+                  error: null,
+                },
+                {
+                  kind: 'stack',
+                  item_id: 'stk_2',
+                  sku: 'sticker-other',
+                  qty: 1,
+                  current_intrinsic_value_cents: 700,
+                  selected: true,
+                  skip_reason: null,
+                  buyback_unit_cents: 525,
+                  buyback_total_cents: 525,
+                  error: null,
+                },
+              ],
+              total_proceeds_cents: 975,
+            }),
+          })
+        }
+        if (url.pathname === '/api/games/result-actions/sell-to-vault') {
+          bodies.push({ path: url.pathname, body: JSON.parse(String(init?.body)) })
+          return jsonResponse({ revision: 4, world_time_ms: 1_766_210_000_000, ...makeSellResult() })
+        }
+        return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+      },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Sell to VAULT' }))
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]?.body).toEqual({
+      items: [
+        { kind: 'stack', item_id: 'stk_1' },
+        { kind: 'stack', item_id: 'stk_2' },
+      ],
+    })
+    expect(screen.getAllByTestId('game-sell-line')).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: /Confirm sell/i }))
+    await waitFor(() => expect(bodies).toHaveLength(2))
+    expect(bodies[1]?.body).toEqual({
+      items: [
+        { kind: 'stack', item_id: 'stk_1' },
+        { kind: 'stack', item_id: 'stk_2' },
+      ],
+    })
+  })
+
+  it('shows repeated canonical stack quantity in outcome labels and dedupes Market ticket SKUs', async () => {
+    const repeated: GameOutcomeRef[] = [
+      {
+        kind: 'stack',
+        item_id: 'stk_1',
+        sku: 'sticker-mystery',
+        promo: true,
+        estimated_value_cents: 600,
+      },
+      {
+        kind: 'stack',
+        item_id: 'stk_1',
+        sku: 'sticker-mystery',
+        promo: true,
+        estimated_value_cents: 600,
+      },
+    ]
+    const { unmount } = renderActions(repeated, {
+      fetchImpl: () => errorResponse('not_found', 'no api', 404),
+    })
+    expect(screen.getByText(/Sticker \| Mystery ×2/)).toBeInTheDocument()
+    unmount()
+
+    renderActions(
+      [
+        { kind: 'stack', item_id: 'stk_1', sku: 'sticker-mystery', estimated_value_cents: 600 },
+        { kind: 'stack', item_id: 'stk_2', sku: 'sticker-mystery', estimated_value_cents: 600 },
+        { kind: 'stack', item_id: 'stk_3', sku: 'sticker-other', estimated_value_cents: 700 },
+      ],
+      { fetchImpl: () => errorResponse('not_found', 'no api', 404) },
+    )
+    await userEvent.setup().click(screen.getByRole('button', { name: 'List on Market' }))
+    const dialog = await screen.findByRole('dialog', { name: /List on Market/i })
+    expect(within(dialog).getAllByText('Sticker | Mystery')).toHaveLength(1)
+    expect(within(dialog).getByText('Sticker | Other')).toBeInTheDocument()
   })
 })
 

@@ -13,6 +13,7 @@ export interface TradeItemCardProps {
   worldTimeMs: number
   onToggle: () => void
   onQtyChange?: (qty: number) => void
+  selectedQty?: number
   maxQty?: number
   favorite?: boolean
   onToggleFavorite?: () => void
@@ -29,6 +30,7 @@ export function TradeItemCard({
   worldTimeMs,
   onToggle,
   onQtyChange,
+  selectedQty = 0,
   maxQty,
   favorite = false,
   onToggleFavorite,
@@ -36,6 +38,8 @@ export function TradeItemCard({
   bulkMode = false,
 }: TradeItemCardProps) {
   const isStack = item.kind === 'stack'
+  const stepperMax = Math.max(1, maxQty ?? item.qty)
+  const clampedSelectedQty = Math.max(1, Math.min(stepperMax, selectedQty || 1))
   const statusLabel =
     mode === 'inventory' &&
     item.status &&
@@ -75,10 +79,16 @@ export function TradeItemCard({
     >
       {isStack && selected && onQtyChange && (
         <div className="mt-2 border-t border-line/70 pt-1.5">
+          <p
+            className="num mb-1 text-micro text-text3"
+            data-testid="trade-selected-qty"
+          >
+            Selected {clampedSelectedQty} of {stepperMax}
+          </p>
           <QuantityStepper
-            value={Math.max(1, Math.min(maxQty ?? item.qty, item.qty))}
+            value={clampedSelectedQty}
             min={1}
-            max={Math.max(1, maxQty ?? item.qty)}
+            max={stepperMax}
             onChange={onQtyChange}
             label={`${itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })} quantity`}
             showSlider={false}

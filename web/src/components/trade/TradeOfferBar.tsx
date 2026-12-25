@@ -95,8 +95,9 @@ export function TradeOfferBar({
       className="sticky top-[var(--shell-sticky-top)] z-30 max-h-[min(60dvh,420px)] overflow-y-auto rounded-panel border border-line-strong bg-surface/95 px-3 py-2 shadow-card backdrop-blur lg:max-h-none lg:overflow-visible"
       data-testid="trade-offer-bar"
     >
-      <div className="flex items-center gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 sm:gap-x-4">
+      <div className="mx-auto max-w-5xl">
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 sm:gap-x-4">
           <div className="min-w-0">
             <p className="text-micro tracking-wide text-text3 uppercase">Your offer</p>
             <p className="num text-sm font-bold text-white sm:text-base" data-testid="offer-your-offer">
@@ -129,7 +130,7 @@ export function TradeOfferBar({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-center gap-1.5">
           <Button
             variant="secondary"
             size="sm"
@@ -158,7 +159,7 @@ export function TradeOfferBar({
       <div
         id="trade-offer-status"
         data-testid="trade-offer-status"
-        className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line/70 pt-1.5 text-micro"
+        className="mt-1.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-line/70 pt-1.5 text-center text-micro"
       >
         {!preview && !previewLoading && previewError == null && !topupError && !hasTerms && (
           <span className="text-text3">Add items or a Vault top-up to start an offer.</span>
@@ -193,7 +194,7 @@ export function TradeOfferBar({
             id="trade-offer-blockers"
             data-testid="trade-offer-blockers"
             role="alert"
-            className="basis-full space-y-1 rounded-control border border-loss/30 bg-loss/8 px-2.5 py-1.5 text-body-lg leading-relaxed text-loss"
+            className="mx-auto basis-full max-w-2xl space-y-1 rounded-control border border-loss/30 bg-loss/8 px-2.5 py-1.5 text-left text-body-lg leading-relaxed text-loss"
           >
             {previewBlockers.map((issue) => (
               <li key={issue}>{issue}</li>
@@ -206,7 +207,7 @@ export function TradeOfferBar({
         id="trade-offer-terms"
         className={cn('mt-2 border-t border-line/70 pt-2', termsOpen ? 'block' : 'hidden lg:block')}
       >
-        <div className="flex flex-wrap items-end gap-2">
+        <div className="flex flex-wrap items-end justify-center gap-2">
           <div className="w-[136px] shrink-0">
             <FilterField label="Your Vault top-up">
               <div className="relative">
@@ -288,7 +289,7 @@ export function TradeOfferBar({
               Cover {formatUsd(counterCents)}
             </Button>
           )}
-          <div className="ml-auto flex items-center gap-2">
+          <div className="flex items-center gap-2">
             <Button
               variant="ghost"
               size="sm"
@@ -306,6 +307,7 @@ export function TradeOfferBar({
           </div>
         </div>
 
+      </div>
       </div>
     </section>
   )

@@ -81,8 +81,9 @@ export function ShopOfferBar({
       className="sticky top-[var(--shell-sticky-top)] z-30 max-h-[min(60dvh,460px)] overflow-y-auto rounded-panel border border-line-strong bg-surface/95 px-3 py-2 shadow-card backdrop-blur lg:max-h-none lg:overflow-visible"
       data-testid="shop-offer-bar"
     >
-      <div className="flex items-center gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 sm:gap-x-4">
+      <div className="mx-auto max-w-5xl">
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 sm:gap-x-4">
           <div className="min-w-0">
             <p className="text-micro tracking-wide text-text3 uppercase">Your offer</p>
             <p className="num text-sm font-bold text-white sm:text-base" data-testid="shop-your-offer">
@@ -127,7 +128,7 @@ export function ShopOfferBar({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-center gap-1.5">
           <Button
             variant="secondary"
             size="sm"
@@ -156,7 +157,7 @@ export function ShopOfferBar({
       <div
         id="shop-offer-status"
         data-testid="shop-offer-status"
-        className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line/70 pt-1.5 text-micro"
+        className="mt-1.5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-line/70 pt-1.5 text-center text-micro"
       >
         {!hasTerms && !previewLoading && previewError == null && (
           <span className="text-text3">
@@ -380,8 +381,8 @@ export function ShopOfferBar({
             Selected items will appear after the server preview responds.
           </p>
         )}
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          <p className="max-w-xl text-micro leading-relaxed text-text3">
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+          <p className="max-w-xl text-center text-micro leading-relaxed text-text3">
             Give-side value uses TradeDesk receive valuation (83% FVM) with the permanent A-1
             promo-purchase guard. Vault Balance covers any top-up; Market Balance is never used
             and excess give value is never paid out.
@@ -396,6 +397,7 @@ export function ShopOfferBar({
             Clear
           </Button>
         </div>
+      </div>
       </div>
     </section>
   )

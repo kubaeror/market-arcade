@@ -251,6 +251,9 @@ export function ShopItemCard({
 
       {isStack && selected && onQtyChange && (
         <div className="mt-2 border-t border-line/70 pt-1.5">
+          <p className="num mb-1 text-micro text-text3" data-testid="shop-selected-qty">
+            Selected {Math.max(1, Math.min(stepperMax, selectedQty || 1))} of {stepperMax}
+          </p>
           <QuantityStepper
             value={Math.max(1, Math.min(stepperMax, selectedQty || 1))}
             min={1}

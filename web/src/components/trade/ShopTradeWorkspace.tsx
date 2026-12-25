@@ -165,7 +165,7 @@ export function ShopTradeWorkspace({
     const currentQty = shop.stackQty(item.sku)
     shop.setStackQty(
       item.sku,
-      currentQty > 0 ? 0 : 1,
+      currentQty > 0 ? 0 : unavailable ? Math.max(1, currentQty) : item.effective_available_units,
       unavailable ? Math.max(1, currentQty) : item.effective_available_units,
       item.sale_cents,
     )

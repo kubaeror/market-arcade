@@ -56,7 +56,6 @@ export function TradePageHeader({
             size="xs"
             onClick={onOpenInventory}
             leftIcon={<Wallet className="size-3.5" aria-hidden />}
-            className="xl:hidden"
           >
             Your inventory ({inventoryCount})
           </Button>
@@ -65,7 +64,6 @@ export function TradePageHeader({
             size="xs"
             onClick={onOpenFilters}
             leftIcon={<SlidersHorizontal className="size-3.5" aria-hidden />}
-            className="lg:hidden"
           >
             Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
           </Button>

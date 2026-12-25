@@ -243,6 +243,7 @@ describe('ShopItemCard', () => {
     )
     const input = screen.getByLabelText('Sticker | High quantity')
     expect(input).toHaveValue('2')
+    expect(screen.getByTestId('shop-selected-qty')).toHaveTextContent('Selected 2 of 3')
     await user.click(screen.getByRole('button', { name: /Increase sticker \| high quantity/i }))
     expect(onQtyChange).toHaveBeenCalledWith(3)
   })

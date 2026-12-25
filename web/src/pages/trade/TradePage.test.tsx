@@ -472,12 +472,25 @@ describe('TradePage', () => {
     renderPage('/trade?partner=trade_desk')
     expect(screen.getByRole('heading', { name: 'Trade' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /Your inventory/ })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Filters' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Saved filters')).toBeInTheDocument()
+    const grid = screen.getByTestId('trade-workspace-grid')
+    expect(grid.className).toContain('lg:grid-cols-2')
+    expect(grid.children).toHaveLength(2)
+    expect(screen.queryByTestId('trade-filter-sidebar')).not.toBeInTheDocument()
+    const filtersButton = screen.getByRole('button', { name: /^Filters/ })
+    expect(filtersButton.className).not.toContain('hidden')
     expect(screen.getByLabelText('Sort trade items')).toHaveValue('default')
     expect(screen.getAllByTestId('trade-item-card').length).toBeGreaterThanOrEqual(2)
     expect(screen.getByText('Below Steam · -3.0%')).toBeInTheDocument()
     expect(screen.getByText('Steam $0.33')).toBeInTheDocument()
+
+    await user.click(filtersButton)
+    expect(screen.getByRole('heading', { name: 'Filters' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Saved filters')).toBeInTheDocument()
+    expect(screen.getByTestId('trade-filter-sidebar')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Show/ }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('trade-filter-sidebar')).not.toBeInTheDocument(),
+    )
 
     // Toggle Only below Steam -> URL sync + server query params.
     await user.click(screen.getByRole('button', { name: 'Only below Steam' }))
@@ -490,6 +503,7 @@ describe('TradePage', () => {
     expect(hoisted.lastParams?.sort).toBe('below_steam')
 
     // Category checkbox intersects with single category param.
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
     await user.click(screen.getByRole('checkbox', { name: /Stickers/ }))
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('categories=stickers'))
     expect(hoisted.lastParams?.categories).toBe('stickers')
@@ -505,6 +519,10 @@ describe('TradePage', () => {
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('min_discount_bps=500'))
     expect(hoisted.lastParams?.min_discount_bps).toBe(500)
     expect(screen.getByText('Discount ≥ 5%')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Show/ }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('trade-filter-sidebar')).not.toBeInTheDocument(),
+    )
 
     // Select bot item.
     await user.click(screen.getByRole('button', { name: /Add.*Sticker \| Banana.*\$0\.32/ }))
@@ -554,6 +572,7 @@ describe('TradePage', () => {
     const user = userEvent.setup()
     renderPage('/trade')
     await user.click(screen.getByRole('button', { name: 'Only below Steam' }))
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
     await user.type(screen.getByLabelText('Saved filter name'), 'My below steam')
     await user.click(screen.getByRole('button', { name: 'Save current' }))
     const stored = JSON.parse(
@@ -590,11 +609,21 @@ describe('TradePage', () => {
     expect(screen.queryByText('Partner will accept')).not.toBeInTheDocument()
   })
 
-  it('supports partial stack quantities in the offer request', async () => {
+  it('supports full-stack default selection and partial stack quantities in the offer request', async () => {
     const user = userEvent.setup()
     renderPage('/trade')
-    await user.click(screen.getByRole('button', { name: /Add.*Sticker \| Banana.*\$0\.32/ }))
+    const siteCard = within(screen.getByTestId('trade-grid')).getByRole('button', {
+      name: /Add.*Sticker \| Banana.*\$0\.32/,
+    })
+    await user.click(siteCard)
+    await waitFor(() => {
+      const calls = hoisted.preview.mock.calls
+      const last = calls[calls.length - 1]?.[0] as { receive_stacks: Array<{ qty: number }> } | undefined
+      expect(last?.receive_stacks[0]?.qty).toBe(5)
+    })
+    expect(screen.getByTestId('trade-selected-qty')).toHaveTextContent('Selected 5 of 5')
     const qtyInput = await screen.findByLabelText('Sticker | Banana quantity')
+    expect(qtyInput).toHaveValue('5')
     await user.clear(qtyInput)
     await user.type(qtyInput, '3')
     await user.tab()
@@ -603,6 +632,7 @@ describe('TradePage', () => {
       const last = calls[calls.length - 1]?.[0] as { receive_stacks: Array<{ qty: number }> } | undefined
       expect(last?.receive_stacks[0]?.qty).toBe(3)
     })
+    expect(screen.getByTestId('trade-selected-qty')).toHaveTextContent('Selected 3 of 5')
     expect(within(screen.getByTestId('trade-offer-bar')).getByText(/3 items/)).toBeInTheDocument()
   })
 
@@ -654,17 +684,23 @@ describe('TradePage', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 
-  it('keeps inventory reachable at 1024-1279, supports keyboard selection and debounces search', async () => {
+  it('keeps inventory and filters reachable across breakpoints, supports keyboard selection and debounces search', async () => {
     const user = userEvent.setup()
     renderPage('/trade')
     const inventoryButton = screen.getByRole('button', { name: /Your inventory \(1\)/ })
-    expect(inventoryButton.className).toContain('xl:hidden')
-    expect(screen.getByRole('button', { name: 'Filters' }).className).toContain('lg:hidden')
-    const inventoryAside = document.querySelector('aside[aria-label="Your inventory"]')
-    expect(inventoryAside?.className).toContain('hidden')
-    expect(inventoryAside?.className).toContain('xl:block')
+    expect(inventoryButton.className).not.toContain('hidden')
+    const filtersButton = screen.getByRole('button', { name: /^Filters/ })
+    expect(filtersButton.className).not.toContain('hidden')
+    const inventoryPanel = document.querySelector('section[aria-label="Your inventory"]')
+    expect(inventoryPanel?.className).toContain('hidden')
+    expect(inventoryPanel?.className).toContain('lg:block')
+    const grid = screen.getByTestId('trade-workspace-grid')
+    expect(grid.className).toContain('lg:grid-cols-2')
+    expect(grid.querySelector('aside[aria-label="Trade filters"]')).toBeNull()
 
-    const cardButton = screen.getByRole('button', { name: /Add.*Sticker \| Banana.*\$0\.32/ })
+    const cardButton = within(screen.getByTestId('trade-grid')).getByRole('button', {
+      name: /Add.*Sticker \| Banana.*\$0\.32/,
+    })
     cardButton.focus()
     expect(cardButton).toHaveFocus()
     await user.keyboard(' ')
@@ -672,6 +708,7 @@ describe('TradePage', () => {
     await user.keyboard('{Enter}')
     await waitFor(() => expect(cardButton).toHaveAttribute('aria-pressed', 'false'))
 
+    await user.click(filtersButton)
     const search = screen.getByLabelText('Search Trade inventory')
     await user.type(search, 'banana')
     expect(screen.getByTestId('location').textContent).not.toContain('search=banana')
@@ -682,7 +719,7 @@ describe('TradePage', () => {
     expect(hoisted.lastParams?.search).toBe('banana')
   })
 
-  it('offsets sticky sidebars below the measured sticky offer bar', async () => {
+  it('bounds both desktop workspace columns below the measured sticky offer bar', async () => {
     const rectSpy = vi
       .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
       .mockReturnValue({ height: 132 } as DOMRect)
@@ -693,19 +730,23 @@ describe('TradePage', () => {
           screen.getByTestId('trade-shell').style.getPropertyValue('--trade-offer-bar-height'),
         ).toBe('132px'),
       )
-      const inventoryRail = document.querySelector<HTMLElement>(
-        'aside[aria-label="Your inventory"] > div',
+      const grid = screen.getByTestId('trade-workspace-grid')
+      expect(grid.className).toContain('lg:grid-cols-2')
+      const inventoryPanel = document.querySelector<HTMLElement>(
+        'section[aria-label="Your inventory"]',
       )
-      const filterRail = document.querySelector<HTMLElement>(
-        'aside[aria-label="Trade filters"] > div',
-      )
-      for (const rail of [inventoryRail, filterRail]) {
-        expect(rail?.className).toContain(
-          'top-[calc(var(--shell-sticky-top)+var(--trade-offer-bar-height)+12px)]',
+      const resultsPanel = grid.children[1] as HTMLElement | undefined
+      expect(inventoryPanel).toBeTruthy()
+      expect(resultsPanel).toBeTruthy()
+      for (const panel of [inventoryPanel, resultsPanel]) {
+        expect(panel?.className).toContain('min-w-0')
+        expect(panel?.className).toContain(
+          'lg:top-[calc(var(--shell-sticky-top)+var(--trade-offer-bar-height)+12px)]',
         )
-        expect(rail?.className).toContain(
-          'max-h-[calc(100vh-var(--shell-sticky-top)-var(--trade-offer-bar-height)-24px)]',
+        expect(panel?.className).toContain(
+          'lg:max-h-[calc(100vh-var(--shell-sticky-top)-var(--trade-offer-bar-height)-24px)]',
         )
+        expect(panel?.className).toContain('lg:overflow-y-auto')
       }
     } finally {
       rectSpy.mockRestore()
@@ -772,7 +813,7 @@ describe('TradePage', () => {
     await waitFor(() => expect(hoisted.suggest).toHaveBeenCalled())
     expect(hoisted.suggest.mock.calls[0]?.[0]).toMatchObject({
       partner: 'trade_desk',
-      give_stacks: [{ sku: 'sticker-34_stack', qty: 1 }],
+      give_stacks: [{ sku: 'sticker-34_stack', qty: 3 }],
     })
     const panel = await screen.findByTestId('trade-up-suggestions')
     expect(within(panel).getByText('What you can get')).toBeInTheDocument()
@@ -829,6 +870,11 @@ describe('TradePage', () => {
         }),
       ).toHaveAttribute('aria-pressed', 'true'),
     )
+    await waitFor(() => {
+      const calls = hoisted.preview.mock.calls
+      const last = calls[calls.length - 1]?.[0] as { receive_stacks: Array<{ qty: number }> } | undefined
+      expect(last?.receive_stacks).toEqual([{ sku: 'sticker-34_stack', qty: 5 }])
+    })
     await user.click(
       within(screen.getByTestId('trade-bulk-bar')).getByRole('button', { name: /^Clear$/ }),
     )
@@ -868,11 +914,17 @@ describe('TradePage', () => {
       sku: 'sticker-34_stack',
       favorite: true,
     })
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
     await user.click(screen.getByRole('checkbox', { name: /Favorites only/ }))
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('favorites_only=1'))
     expect(hoisted.lastParams?.favorites_only).toBe(true)
+    await user.click(screen.getByRole('button', { name: /^Show/ }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('trade-filter-sidebar')).not.toBeInTheDocument(),
+    )
 
     // Lock filters: Locked and Ending soon with window + sort.
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
     await user.click(screen.getByRole('button', { name: 'Locked on Vault/Trade' }))
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('lock=locked'))
     await user.click(screen.getByRole('button', { name: 'Ending soon' }))
@@ -886,10 +938,15 @@ describe('TradePage', () => {
     await waitFor(() => expect(hoisted.lastParams?.lock).toBe('instant'))
     expect(hoisted.lastParams?.ending_within_ms).toBeUndefined()
     await waitFor(() => expect(screen.getByTestId('location').textContent).not.toContain('ending_within_ms'))
+    await user.click(screen.getByRole('button', { name: /^Show/ }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('trade-filter-sidebar')).not.toBeInTheDocument(),
+    )
     await user.selectOptions(screen.getByLabelText('Sort trade items'), 'ending_soon')
     await waitFor(() => expect(hoisted.lastParams?.sort).toBe('ending_soon'))
 
     // Float < 0.10 preset is available and applies.
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
     await user.selectOptions(screen.getByLabelText('Saved filters'), 'preset_float_010')
     await user.click(screen.getByRole('button', { name: 'Apply' }))
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('float_max_micro=100000'))
@@ -1032,14 +1089,20 @@ describe('TradePage', () => {
   it('switches between partner books and VAULT730 Shop mode with URL sync', async () => {
     const user = userEvent.setup()
     renderPage('/trade')
+    expect(screen.queryByTestId('trade-filter-sidebar')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
     expect(screen.getByTestId('trade-filter-sidebar')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Show/ }))
     expect(screen.getByLabelText('Trade partner')).toHaveValue('trade_desk')
 
     await user.selectOptions(screen.getByLabelText('Trade partner'), 'shop')
     await waitFor(() =>
       expect(screen.getByTestId('location').textContent).toContain('partner=shop'),
     )
+    expect(screen.queryByTestId('shop-filter-sidebar')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
     expect(screen.getByTestId('shop-filter-sidebar')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Show/ }))
     expect(screen.getByTestId('shop-toolbar-hint')).toBeInTheDocument()
     expect(screen.getByLabelText('Trade partner')).toHaveValue('shop')
     expect(
@@ -1050,15 +1113,21 @@ describe('TradePage', () => {
     await waitFor(() =>
       expect(screen.getByTestId('location').textContent).not.toContain('partner=shop'),
     )
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
     expect(screen.getByTestId('trade-filter-sidebar')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Show/ }))
     expect(screen.getByLabelText('Trade partner')).toHaveValue('trade_desk')
   })
 
   it('deep-links VAULT730 Shop mode from /trade?partner=shop', async () => {
+    const user = userEvent.setup()
     renderPage('/trade?partner=shop&search=sticker&sort=price_asc')
-    expect(await screen.findByTestId('shop-filter-sidebar')).toBeInTheDocument()
+    expect(screen.queryByTestId('shop-filter-sidebar')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
+    expect(screen.getByTestId('shop-filter-sidebar')).toBeInTheDocument()
     expect(screen.getByLabelText('Trade partner')).toHaveValue('shop')
     expect(screen.getByLabelText('Search VAULT730 Shop')).toHaveValue('sticker')
+    await user.click(screen.getByRole('button', { name: /^Show/ }))
     expect(screen.getByLabelText('Sort shop items')).toHaveValue('price_asc')
     expect(screen.getByTestId('location').textContent).toContain('partner=shop')
   })

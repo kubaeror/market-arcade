@@ -83,6 +83,103 @@ describe('TradeInventoryPanel', () => {
 })
 
 
+describe('TradeInventoryPanel stack quantities', () => {
+  it('selects the whole available stack by default, shows selected qty and clears on click', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const stack = item({
+      kind: 'stack',
+      id: 'stk_1',
+      instance_id: null,
+      stack_id: 'stk_1',
+      sku: 'sticker-34_stack',
+      name: 'Sticker | Banana',
+      qty: 5,
+    })
+    const renderPanel = (selection: { instances: string[]; stacks: Array<{ sku: string; qty: number }> }) =>
+      render(
+        <MemoryRouter>
+          <TradeInventoryPanel
+            items={[stack]}
+            selection={selection}
+            onChange={onChange}
+            worldTimeMs={1_000_000}
+          />
+        </MemoryRouter>,
+      )
+    const { rerender } = renderPanel({ instances: [], stacks: [] })
+    await user.click(screen.getByRole('button', { name: /Add.*Sticker \| Banana/ }))
+    expect(onChange).toHaveBeenLastCalledWith({
+      instances: [],
+      stacks: [{ sku: 'sticker-34_stack', qty: 5 }],
+    })
+
+    const selected = { instances: [], stacks: [{ sku: 'sticker-34_stack', qty: 5 }] }
+    rerender(
+      <MemoryRouter>
+        <TradeInventoryPanel
+          items={[stack]}
+          selection={selected}
+          onChange={onChange}
+          worldTimeMs={1_000_000}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByLabelText('Sticker | Banana quantity')).toHaveValue('5')
+    expect(screen.getByTestId('trade-selected-qty')).toHaveTextContent('Selected 5 of 5')
+    await user.click(screen.getByRole('button', { name: /Decrease sticker \| banana quantity/i }))
+    expect(onChange).toHaveBeenLastCalledWith({
+      instances: [],
+      stacks: [{ sku: 'sticker-34_stack', qty: 4 }],
+    })
+    onChange.mockClear()
+    const toggle = screen.getByTestId('trade-item-card').querySelector('button[aria-pressed]') as HTMLElement
+    await user.click(toggle)
+    expect(onChange).toHaveBeenLastCalledWith({ instances: [], stacks: [] })
+  })
+
+  it('selects all visible stacks at their full available quantities', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const stackA = item({
+      kind: 'stack',
+      id: 'stk_a',
+      instance_id: null,
+      stack_id: 'stk_a',
+      sku: 'sticker-34_stack',
+      name: 'Sticker | Banana',
+      qty: 5,
+    })
+    const stackB = item({
+      kind: 'stack',
+      id: 'stk_b',
+      instance_id: null,
+      stack_id: 'stk_b',
+      sku: 'sticker-35_stack',
+      name: 'Sticker | Apple',
+      qty: 2,
+    })
+    render(
+      <MemoryRouter>
+        <TradeInventoryPanel
+          items={[stackA, stackB]}
+          selection={{ instances: [], stacks: [] }}
+          onChange={onChange}
+          worldTimeMs={1_000_000}
+        />
+      </MemoryRouter>,
+    )
+    await user.click(screen.getByRole('button', { name: 'Select all visible' }))
+    expect(onChange).toHaveBeenLastCalledWith({
+      instances: [],
+      stacks: [
+        { sku: 'sticker-34_stack', qty: 5 },
+        { sku: 'sticker-35_stack', qty: 2 },
+      ],
+    })
+  })
+})
+
 describe('TradeInventoryPanel platform lock matrix', () => {
   const now = 1_766_210_000_000
   const unlock = now + 42 * 60_000

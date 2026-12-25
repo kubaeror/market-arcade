@@ -96,6 +96,41 @@ describe('TradeItemCard', () => {
     expect(screen.getByText('×12')).toBeInTheDocument()
   })
 
+  it('shows the actual selected stack quantity in the stepper and readout', async () => {
+    const user = userEvent.setup()
+    const onQtyChange = vi.fn()
+    render(
+      <TradeItemCard
+        item={{
+          ...base,
+          kind: 'stack',
+          instance_id: null,
+          name: 'Sticker | Banana',
+          wear: null,
+          edition: null,
+          float_micro: null,
+          qty: 12,
+          stickers: [],
+          sticker_count: 0,
+          price_cents: 33,
+          reference_price_cents: 34,
+          below_steam: true,
+        }}
+        mode="site"
+        selected
+        selectedQty={4}
+        worldTimeMs={1_700_006_400_000}
+        onToggle={vi.fn()}
+        onQtyChange={onQtyChange}
+        maxQty={12}
+      />,
+    )
+    expect(screen.getByTestId('trade-selected-qty')).toHaveTextContent('Selected 4 of 12')
+    expect(screen.getByLabelText('Sticker | Banana quantity')).toHaveValue('4')
+    await user.click(screen.getByRole('button', { name: /Decrease sticker \| banana quantity/i }))
+    expect(onQtyChange).toHaveBeenCalledWith(3)
+  })
+
   it('exposes inspect and favorite overlay actions without toggling selection', async () => {
     const user = userEvent.setup()
     const onToggle = vi.fn()

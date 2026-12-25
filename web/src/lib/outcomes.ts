@@ -130,8 +130,15 @@ export function marketLinksFromOutcomes(
   outcomes: ContainerOutcome[],
   lookup: ReadonlyMap<string, OutcomeLookup>,
 ): Array<{ sku: string; name: string }> {
-  return outcomes.map((outcome) => ({
-    sku: outcome.sku,
-    name: outcomeDisplayName(outcome, lookup),
-  }))
+  const bySku = new Map<string, { sku: string; name: string }>()
+  for (const outcome of outcomes) {
+    if (bySku.has(outcome.sku)) {
+      continue
+    }
+    bySku.set(outcome.sku, {
+      sku: outcome.sku,
+      name: outcomeDisplayName(outcome, lookup),
+    })
+  }
+  return [...bySku.values()]
 }

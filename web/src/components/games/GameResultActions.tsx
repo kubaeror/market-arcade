@@ -52,6 +52,10 @@ function outcomeName(outcome: GameOutcomeRef): string {
   return itemDisplayName({ sku: outcome.sku })
 }
 
+function canonicalOutcomeKey(outcome: Pick<GameOutcomeRef, 'kind' | 'item_id'>): string {
+  return `${outcome.kind}:${outcome.item_id}`
+}
+
 function commonBlockReasons(outcome: GameOutcomeRef): string[] {
   const reasons: string[] = []
   if (outcome.promo) {
@@ -116,6 +120,19 @@ export function GameResultActions({
   const [marketLinksOpen, setMarketLinksOpen] = useState(false)
 
   const singleOutcome = outcomes.length === 1 ? outcomes[0] : null
+  const outcomeCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const outcome of outcomes) {
+      const key = canonicalOutcomeKey(outcome)
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    return counts
+  }, [outcomes])
+  const outcomeLabel = (outcome: GameOutcomeRef): string => {
+    const name = outcomeName(outcome)
+    const qty = outcomeCounts.get(canonicalOutcomeKey(outcome)) ?? 1
+    return qty > 1 ? `${name} ×${qty}` : name
+  }
   const sellBlocked = useMemo(
     () =>
       outcomes
@@ -146,16 +163,22 @@ export function GameResultActions({
     }
     return map
   }, [marketBlocked, sellBlocked])
-  const blocked = useMemo(
-    () =>
-      outcomes
-        .map((outcome) => {
-          const reasons = blockedReasonByKey.get(`${outcome.kind}:${outcome.item_id}`) ?? []
-          return { outcome, reasons }
-        })
-        .filter((entry) => entry.reasons.length > 0),
-    [blockedReasonByKey, outcomes],
-  )
+  const blocked = useMemo(() => {
+    const seen = new Set<string>()
+    const entries: Array<{ outcome: GameOutcomeRef; reasons: string[] }> = []
+    for (const outcome of outcomes) {
+      const key = canonicalOutcomeKey(outcome)
+      if (seen.has(key)) {
+        continue
+      }
+      const reasons = blockedReasonByKey.get(key) ?? []
+      if (reasons.length > 0) {
+        seen.add(key)
+        entries.push({ outcome, reasons })
+      }
+    }
+    return entries
+  }, [blockedReasonByKey, outcomes])
 
   const singleRequest = useMemo(
     () =>
@@ -203,10 +226,16 @@ export function GameResultActions({
     if (dialog?.kind !== 'batch') {
       return null
     }
-    const refs = outcomes.map((outcome) => ({
-      kind: outcome.kind,
-      item_id: outcome.item_id,
-    }))
+    const refs: Array<{ kind: GameOutcomeRef['kind']; item_id: string }> = []
+    const seen = new Set<string>()
+    for (const outcome of outcomes) {
+      const key = canonicalOutcomeKey(outcome)
+      if (seen.has(key)) {
+        continue
+      }
+      seen.add(key)
+      refs.push({ kind: outcome.kind, item_id: outcome.item_id })
+    }
     if (dialog.mode === 'below') {
       if (thresholdCents == null || Number.isNaN(thresholdCents) || thresholdCents < 1) {
         return null
@@ -402,9 +431,9 @@ export function GameResultActions({
 
       {blocked.length > 0 && (
         <ul className="space-y-1 text-[11px] text-warn">
-          {blocked.map(({ outcome, reasons }) => (
-            <li key={`${outcome.kind}:${outcome.item_id}`}>
-              {outcomeName(outcome)}: {reasons.join('; ')}
+          {blocked.map(({ outcome, reasons }, index) => (
+            <li key={`${canonicalOutcomeKey(outcome)}:${index}`}>
+              {outcomeLabel(outcome)}: {reasons.join('; ')}
             </li>
           ))}
         </ul>
@@ -443,7 +472,7 @@ export function GameResultActions({
         <div className="space-y-3 text-xs">
           {singleOutcome && (
             <p className="text-text2">
-              {outcomeName(singleOutcome)} · <span className="num text-text3">{singleOutcome.sku}</span>
+              {outcomeLabel(singleOutcome)} · <span className="num text-text3">{singleOutcome.sku}</span>
             </p>
           )}
           {singleResult ? (
@@ -642,10 +671,10 @@ export function GameResultActions({
       <BulkMarketLinksModal
         open={marketLinksOpen}
         onClose={() => setMarketLinksOpen(false)}
-        entries={outcomes.map((outcome) => ({
-          sku: outcome.sku,
-          name: outcomeName(outcome),
-        }))}
+        entries={[...new Map(outcomes.map((outcome) => [
+          outcome.sku,
+          { sku: outcome.sku, name: outcomeLabel(outcome) },
+        ])).values()]}
         title="List on Market"
         description="Market order tickets are per SKU. Open a ticket for each outcome SKU to choose Limit, Market, Ladder or Iceberg; entries remain normal unlocked inventory items until listed."
       />

@@ -105,6 +105,9 @@ export function TradeResults({
             const selected = isInstance
               ? receive.instances.includes(instanceId)
               : (receive.stacks.find((line) => line.sku === item.sku)?.qty ?? 0) > 0
+            const selectedQty = isInstance
+              ? 1
+              : (receive.stacks.find((line) => line.sku === item.sku)?.qty ?? 0)
             return (
               <TradeItemCard
                 key={key}
@@ -117,6 +120,7 @@ export function TradeResults({
                 onQtyChange={(qty) =>
                   setReceive(setSelectionStackQty(receive, item.sku, qty, item.qty))
                 }
+                selectedQty={selectedQty}
                 maxQty={item.qty}
                 favorite={Boolean(favorites?.has(item.sku))}
                 onToggleFavorite={

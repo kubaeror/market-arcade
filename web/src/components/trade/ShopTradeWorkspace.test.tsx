@@ -478,7 +478,7 @@ function resultFor(body: ShopTradeRequest): ShopTradeResult {
     removed_stacks: [],
     give_item_count: preview.give_item_count,
     receive_item_count: preview.receive_item_count,
-    message: 'Shop trade complete — received 1 item.',
+    message: `Shop trade complete — received ${preview.receive_item_count} item${preview.receive_item_count === 1 ? '' : 's'}.`,
   }
 }
 
@@ -585,8 +585,9 @@ describe('ShopTradeWorkspace', () => {
     await screen.findByTestId('shop-grid')
     expect(screen.getByLabelText('Trade partner')).toHaveValue('shop')
     expect(screen.getByTestId('shop-toolbar-hint')).toBeInTheDocument()
-    expect(screen.getByTestId('shop-filter-sidebar')).toBeInTheDocument()
-    expect(screen.getByLabelText('Search VAULT730 Shop')).toHaveValue('ak')
+    expect(screen.queryByTestId('shop-filter-sidebar')).not.toBeInTheDocument()
+    const filtersButton = screen.getByRole('button', { name: /^Filters/ })
+    expect(filtersButton.className).not.toContain('hidden')
     expect(hoisted.lastShopParams).toMatchObject({
       search: 'ak',
       sort: 'price_asc',
@@ -596,17 +597,11 @@ describe('ShopTradeWorkspace', () => {
       page: 1,
       per_page: 24,
     })
+    await user.click(filtersButton)
+    expect(screen.getByTestId('shop-filter-sidebar')).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /Rifles/ })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: /On sale only/ })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: /In stock only/ })).toBeChecked()
-
-    await user.selectOptions(screen.getByLabelText('Sort shop items'), 'discount_desc')
-    await waitFor(() =>
-      expect(screen.getByTestId('location').textContent).toContain('sort=discount_desc'),
-    )
-    expect(hoisted.lastShopParams?.sort).toBe('discount_desc')
-    expect(screen.getByTestId('location').textContent).toContain('tab=trade')
-    expect(screen.getByTestId('location').textContent).toContain('partner=shop')
 
     await user.click(screen.getByRole('checkbox', { name: /On sale only/ }))
     await waitFor(() =>
@@ -636,6 +631,19 @@ describe('ShopTradeWorkspace', () => {
     await user.selectOptions(screen.getByLabelText('Shop exterior'), 'fn')
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('wear=fn'))
     expect(hoisted.lastShopParams?.wear).toBe('fn')
+    expect(screen.getByLabelText('Search VAULT730 Shop')).toHaveValue('banana')
+    await user.click(screen.getByRole('button', { name: /^Show/ }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('shop-filter-sidebar')).not.toBeInTheDocument(),
+    )
+
+    await user.selectOptions(screen.getByLabelText('Sort shop items'), 'discount_desc')
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toContain('sort=discount_desc'),
+    )
+    expect(hoisted.lastShopParams?.sort).toBe('discount_desc')
+    expect(screen.getByTestId('location').textContent).toContain('tab=trade')
+    expect(screen.getByTestId('location').textContent).toContain('partner=shop')
 
     await user.click(screen.getByRole('button', { name: 'Next page' }))
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('page=2'))
@@ -696,18 +704,22 @@ describe('ShopTradeWorkspace', () => {
       expect(screen.getByTestId('shop-offer-bar').querySelector('button')).toBeTruthy(),
     )
     await waitFor(() =>
-      expect(screen.getByTestId('shop-required-topup')).toHaveTextContent('Top-up $11.67'),
+      expect(screen.getByTestId('shop-required-topup')).toHaveTextContent('Top-up $35.01'),
     )
-    expect(screen.getByTestId('shop-balance-after')).toHaveTextContent('$988.33')
-    expect(screen.getByTestId('shop-promo-savings')).toHaveTextContent('Promo savings $8.00')
+    expect(screen.getByTestId('shop-balance-after')).toHaveTextContent('$964.99')
+    expect(screen.getByTestId('shop-promo-savings')).toHaveTextContent('Promo savings $24.00')
     expect(screen.getByTestId('shop-offer-status')).toHaveTextContent('Ready to trade')
+    expect(screen.getByTestId('shop-selected-qty')).toHaveTextContent('Selected 3 of 3')
+    expect(screen.getByTestId('trade-selected-qty')).toHaveTextContent('Selected 3 of 3')
+    expect(screen.getByLabelText('Sticker | High quantity')).toHaveValue('3')
+    expect(screen.getByLabelText('Sticker | Banana quantity')).toHaveValue('3')
 
     const firstPreviewBody = hoisted.shopPreview.mock.calls[0]?.[0] as ShopTradeRequest
     expect(firstPreviewBody).toMatchObject({
       give_instances: [],
-      give_stacks: [{ sku: 'sticker-34_stack', qty: 1 }],
+      give_stacks: [{ sku: 'sticker-34_stack', qty: 3 }],
       receive_items: [
-        { sku: 'sticker-103_stack', qty: 1, expected_unit_price_cents: 1200 },
+        { sku: 'sticker-103_stack', qty: 3, expected_unit_price_cents: 1200 },
       ],
     })
     expect(firstPreviewBody.expected_give_value_cents).toBeUndefined()
@@ -716,15 +728,15 @@ describe('ShopTradeWorkspace', () => {
     await waitFor(() => expect(submit).toBeEnabled())
     await user.click(submit)
     const dialog = await screen.findByRole('dialog', { name: 'Confirm VAULT730 Shop trade?' })
-    expect(dialog).toHaveTextContent('Give items (1)')
-    expect(dialog).toHaveTextContent('Receive shop items (1)')
+    expect(dialog).toHaveTextContent('Give items (3)')
+    expect(dialog).toHaveTextContent('Receive shop items (3)')
     expect(dialog).toHaveTextContent('Sticker | High')
-    expect(dialog).toHaveTextContent('Promo savings $8.00')
+    expect(dialog).toHaveTextContent('Promo savings $24.00')
     expect(dialog).toHaveTextContent('promo ends')
     expect(dialog).toHaveTextContent('Required Vault top-up')
-    expect(dialog).toHaveTextContent('$11.67')
+    expect(dialog).toHaveTextContent('$35.01')
     expect(dialog).toHaveTextContent('Vault Balance after')
-    expect(dialog).toHaveTextContent('$988.33')
+    expect(dialog).toHaveTextContent('$964.99')
     expect(dialog).toHaveTextContent('TradeDesk 83% FVM')
     expect(dialog).toHaveTextContent('Market Balance is never used')
 
@@ -736,22 +748,24 @@ describe('ShopTradeWorkspace', () => {
     ]
     expect(executeBody).toMatchObject({
       give_instances: [],
-      give_stacks: [{ sku: 'sticker-34_stack', qty: 1 }],
+      give_stacks: [{ sku: 'sticker-34_stack', qty: 3 }],
       receive_items: [
-        { sku: 'sticker-103_stack', qty: 1, expected_unit_price_cents: 1200 },
+        { sku: 'sticker-103_stack', qty: 3, expected_unit_price_cents: 1200 },
       ],
-      expected_give_value_cents: 33,
-      expected_receive_value_cents: 1200,
-      expected_topup_cents: 1167,
+      expected_give_value_cents: 99,
+      expected_receive_value_cents: 3600,
+      expected_topup_cents: 3501,
     })
     expect(executeKey).toMatch(/^shop-/)
 
     const resultBanner = await screen.findByTestId('shop-trade-result')
     expect(resultBanner).toHaveTextContent('Shop trade complete')
-    expect(resultBanner).toHaveTextContent('Received 1 item')
-    expect(resultBanner).toHaveTextContent('Vault Balance after $988.33')
+    expect(resultBanner).toHaveTextContent('Received 3 items')
+    expect(resultBanner).toHaveTextContent('Vault Balance after $964.99')
     expect(resultBanner).toHaveTextContent('Sticker | High')
-    expect(await screen.findByText('Shop trade complete — received 1 item.')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Shop trade complete — received 3 items.'),
+    ).toBeInTheDocument()
 
     // Selection resets after success.
     await waitFor(() =>
@@ -1006,12 +1020,12 @@ describe('ShopTradeWorkspace', () => {
       ShopTradeRequest,
       string,
     ]
-    expect(firstBody.expected_receive_value_cents).toBe(1200)
+    expect(firstBody.expected_receive_value_cents).toBe(3600)
     expect(secondBody).toMatchObject({
       receive_items: [
-        { sku: 'sticker-103_stack', qty: 1, expected_unit_price_cents: 1300 },
+        { sku: 'sticker-103_stack', qty: 3, expected_unit_price_cents: 1300 },
       ],
-      expected_give_value_cents: 33,
+      expected_give_value_cents: 99,
       expected_receive_value_cents: 1300,
       expected_topup_cents: 1267,
     })
@@ -1078,6 +1092,54 @@ describe('ShopTradeWorkspace', () => {
     expect(confirm).toBeDisabled()
     resolveExecute(resultFor(hoisted.shopExecute.mock.calls[0]?.[0] as ShopTradeRequest))
     expect(await screen.findByTestId('shop-trade-result')).toBeInTheDocument()
+  })
+
+  it('reduces selected stack quantities and sends the UI qty in Shop preview and execute', async () => {
+    const user = userEvent.setup()
+    renderWorkspace()
+    await screen.findByTestId('shop-grid')
+    await selectPromoAndGive(user)
+    await waitFor(() => expect(hoisted.shopPreview).toHaveBeenCalled())
+    await waitFor(() => expect(screen.getByTestId('shop-selected-qty')).toHaveTextContent('Selected 3 of 3'))
+
+    await user.click(screen.getByRole('button', { name: /Decrease sticker \| high quantity/i }))
+    await waitFor(() => {
+      const calls = hoisted.shopPreview.mock.calls
+      const last = calls[calls.length - 1]?.[0] as ShopTradeRequest
+      expect(last.receive_items).toEqual([
+        { sku: 'sticker-103_stack', qty: 2, expected_unit_price_cents: 1200 },
+      ])
+      expect(last.give_stacks).toEqual([{ sku: 'sticker-34_stack', qty: 3 }])
+    })
+    expect(screen.getByTestId('shop-selected-qty')).toHaveTextContent('Selected 2 of 3')
+
+    await user.click(screen.getByRole('button', { name: /Decrease sticker \| banana quantity/i }))
+    await waitFor(() => {
+      const calls = hoisted.shopPreview.mock.calls
+      const last = calls[calls.length - 1]?.[0] as ShopTradeRequest
+      expect(last.give_stacks).toEqual([{ sku: 'sticker-34_stack', qty: 2 }])
+      expect(last.receive_items).toEqual([
+        { sku: 'sticker-103_stack', qty: 2, expected_unit_price_cents: 1200 },
+      ])
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('shop-required-topup')).toHaveTextContent('Top-up $23.34'),
+    )
+
+    const submit = screen.getByRole('button', { name: 'Trade with Shop' })
+    await waitFor(() => expect(submit).toBeEnabled())
+    await user.click(submit)
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm VAULT730 Shop trade?' })
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm shop trade' }))
+    await waitFor(() => expect(hoisted.shopExecute).toHaveBeenCalledTimes(1))
+    const [body] = hoisted.shopExecute.mock.calls[0] as [ShopTradeRequest, string]
+    expect(body).toMatchObject({
+      give_stacks: [{ sku: 'sticker-34_stack', qty: 2 }],
+      receive_items: [{ sku: 'sticker-103_stack', qty: 2, expected_unit_price_cents: 1200 }],
+      expected_give_value_cents: 66,
+      expected_receive_value_cents: 2400,
+      expected_topup_cents: 2334,
+    })
   })
 
   it('lets a selected sold-out stack be deselected from the refreshed shop card', async () => {

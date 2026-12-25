@@ -127,7 +127,7 @@ export function TradeInventoryPanel({
 
   const selectAllVisible = () => {
     const instances = [...selection.instances]
-    const stacks = [...selection.stacks]
+    const stackQty = new Map(selection.stacks.map((line) => [line.sku, line.qty]))
     for (const item of filtered) {
       if (!isInventoryCardAvailable(item, worldTimeMs)) {
         continue
@@ -137,10 +137,14 @@ export function TradeInventoryPanel({
         if (!instances.includes(id)) {
           instances.push(id)
         }
-      } else if (!stacks.some((line) => line.sku === item.sku && line.qty > 0)) {
-        stacks.push({ sku: item.sku, qty: 1 })
+      } else {
+        const maxQty = Math.max(1, availableStackQty.get(item.sku) ?? item.qty)
+        stackQty.set(item.sku, maxQty)
       }
     }
+    const stacks = [...stackQty.entries()]
+      .filter(([, qty]) => qty > 0)
+      .map(([sku, qty]) => ({ sku, qty }))
     onChange({ instances, stacks })
   }
 
@@ -282,12 +286,13 @@ export function TradeInventoryPanel({
                     } else if (selected) {
                       onChange(setSelectionStackQty(selection, item.sku, 0, maxQty))
                     } else {
-                      onChange(setSelectionStackQty(selection, item.sku, 1, maxQty))
+                      onChange(setSelectionStackQty(selection, item.sku, maxQty, maxQty))
                     }
                   }}
                   onQtyChange={(qty) =>
                     onChange(setSelectionStackQty(selection, item.sku, qty, maxQty))
                   }
+                  selectedQty={selectedQty}
                   maxQty={maxQty}
                   favorite={Boolean(favorites?.has(item.sku))}
                   onToggleFavorite={
