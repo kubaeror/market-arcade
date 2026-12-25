@@ -204,7 +204,7 @@ From the repository root:
 | `make gen-content-check` | Regenerates content and asserts no diff under `data/content`. |
 | `make e2e` | Playwright Chromium E2E against an isolated in-memory API (`TEST_HELPERS=1`) and Vite dev server. Requires Chromium once: `cd web && npx playwright install chromium` (or `--with-deps chromium` on Linux/CI). |
 | `make build` | Release Rust workspace build + web production build. |
-| `make harness` / `make harness-long` | Short CI harness (1 game day per difficulty) / long balance harness (2 simulated weeks per difficulty, release). |
+| `make harness` / `make harness-long` | Short CI harness (1 game day per difficulty, release) / long balance harness (2 simulated weeks per difficulty, release). |
 | `make perf` | Release performance benchmark (ignored test, snapshot/catch-up/x1000). |
 
 Useful targeted commands:
