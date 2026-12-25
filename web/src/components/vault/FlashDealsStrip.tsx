@@ -2,7 +2,13 @@ import { Link } from 'react-router-dom'
 import { Flame } from 'lucide-react'
 
 import type { VaultItemSummary } from '../../api/types'
-import { formatDiscountBps, formatQty, formatUsd } from '../../lib/format'
+import { formatDiscountBps, formatUsd } from '../../lib/format'
+import {
+  effectivePromoAvailableUnits,
+  promoAvailabilityLabel,
+  promoAvailabilityText,
+} from '../../lib/availability'
+import { isItemTradable } from '../../lib/tradability'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Countdown } from '../ui/Countdown'
 import { ItemImage } from '../ui/ItemImage'
@@ -18,7 +24,9 @@ export function FlashDealsStrip({
   worldTimeMs: number
   loading?: boolean
 }) {
-  const deals = items.filter((item) => item.promo != null).slice(0, 12)
+  const deals = items
+    .filter((item) => item.promo != null && isItemTradable(item))
+    .slice(0, 12)
 
   if (loading && deals.length === 0) {
     return (
@@ -57,6 +65,10 @@ export function FlashDealsStrip({
         {deals.map((item) => {
           const promo = item.promo!
           const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
+          const effectivePromoUnits = effectivePromoAvailableUnits(item)
+          const promoText = promoAvailabilityText(effectivePromoUnits, promo.qty_limit)
+          const promoLabel = promoAvailabilityLabel(promoText, item.sale_cents)
+          const promoHasUnits = effectivePromoUnits != null && effectivePromoUnits > 0
           const width =
             promo.qty_limit > 0
               ? Math.max(0, Math.min(100, Math.round((promo.remaining_qty / promo.qty_limit) * 100)))
@@ -102,8 +114,14 @@ export function FlashDealsStrip({
                     style={{ width: `${width}%` }}
                   />
                 </span>
-                <span className="mt-1 flex items-center justify-between gap-2 text-micro text-text3">
-                  <span className="num">{formatQty(promo.remaining_qty)} left</span>
+                <span className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-micro text-text3">
+                  <span
+                    className={`num ${promoHasUnits ? 'text-text3' : 'text-warn'}`}
+                    title={promoLabel ?? undefined}
+                    aria-label={promoLabel ?? undefined}
+                  >
+                    {promoText}
+                  </span>
                   <Countdown targetMs={promo.end_at_ms} nowMs={worldTimeMs} />
                 </span>
               </span>

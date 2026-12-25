@@ -175,11 +175,11 @@ fn promo_views_evaluate_active_window_at_given_time() {
     let promo = world
         .create_vault_promo(STICKER, "scheduled", 2_000, 5, start, end)
         .expect("promo");
-    let future = engine::vault::PromoView::from_promo(&promo, T0);
+    let future = engine::vault::PromoView::from_promo(&promo, T0, 100);
     assert!(!future.active);
-    let active = engine::vault::PromoView::from_promo(&promo, start + 1);
+    let active = engine::vault::PromoView::from_promo(&promo, start + 1, 100);
     assert!(active.active);
-    let expired = engine::vault::PromoView::from_promo(&promo, end + 1);
+    let expired = engine::vault::PromoView::from_promo(&promo, end + 1, 100);
     assert!(!expired.active);
     // Quote promo view honors current world time: inactive while future.
     let quote = sku_quote(&world, STICKER, None).expect("quote while future");

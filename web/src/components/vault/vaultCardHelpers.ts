@@ -1,6 +1,6 @@
 import type { VaultItemSummary } from '../../api/types'
 import { editionLabel } from '../../lib/catalogFacets'
-import { isItemTradable } from '../../lib/tradability'
+import { effectivePromoAvailableUnits } from '../../lib/availability'
 
 export function variantLineFor(item: {
   wear_name?: string | null
@@ -14,8 +14,9 @@ export function variantLineFor(item: {
 }
 
 export function maxOrderableQty(item: VaultItemSummary): number {
-  if (item.promo && isItemTradable(item)) {
-    return Math.max(0, Math.min(item.stock_units, item.promo.remaining_qty))
+  const promoUnits = effectivePromoAvailableUnits(item)
+  if (promoUnits != null) {
+    return Math.min(Math.max(0, item.stock_units), promoUnits)
   }
   return Math.max(0, item.stock_units)
 }

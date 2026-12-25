@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -392,4 +392,96 @@ describe('VaultCartDrawer preview freshness', () => {
     })
     expect(await screen.findByTestId('checkout-success')).toBeInTheDocument()
   })
+
+  it('shows effective promo stock from the checkout preview and sold-out state', async () => {
+    const line = cartLine({ qty: 1, unitPriceCents: 24, promoId: 'promo_1', stockLimit: 3 })
+    previewMock.mockResolvedValueOnce(
+      previewResponse({
+        lines: [
+          {
+            index: 0,
+            kind: 'stack',
+            instance_id: null,
+            sku: 'sticker-34_stack',
+            qty: 1,
+            unit_price_cents: 24,
+            promo_id: 'promo_1',
+            promo_discount_bps: 2_500,
+            promo_available_units: 2,
+            promo_qty_limit: 10,
+            available: 2,
+            valid: true,
+            line_total_cents: 24,
+            reason: null,
+          },
+        ],
+        total_cents: 24,
+        expected_total_cents: 24,
+        item_count: 1,
+      }),
+    )
+    const { unmount } = render(
+      (() => {
+        window.localStorage.setItem('vault730_cart_p_1', JSON.stringify([line]))
+        const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        return (
+          <QueryClientProvider client={queryClient}>
+            <ToastProvider>
+              <MemoryRouter>
+                <VaultCartProvider profileId="p_1">
+                  <VaultCartDrawer open onClose={() => undefined} />
+                </VaultCartProvider>
+              </MemoryRouter>
+            </ToastProvider>
+          </QueryClientProvider>
+        )
+      })(),
+    )
+    const row = await screen.findByTestId('vault-cart-line')
+    expect(await within(row).findByText('2 of 10 left at promo price')).toBeInTheDocument()
+    expect(within(row).getByTitle(/2 of 10 left at promo price — \$0\.24 each/)).toBeInTheDocument()
+    unmount()
+
+    previewMock.mockResolvedValueOnce(
+      previewResponse({
+        lines: [
+          {
+            index: 0,
+            kind: 'stack',
+            instance_id: null,
+            sku: 'sticker-34_stack',
+            qty: 1,
+            unit_price_cents: 24,
+            promo_id: 'promo_1',
+            promo_discount_bps: 2_500,
+            promo_available_units: 0,
+            promo_qty_limit: 10,
+            available: 0,
+            valid: false,
+            line_total_cents: 24,
+            reason: 'out_of_stock',
+          },
+        ],
+        total_cents: 24,
+        expected_total_cents: 24,
+        all_available: false,
+        item_count: 1,
+      }),
+    )
+    window.localStorage.setItem('vault730_cart_p_2', JSON.stringify([line]))
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <MemoryRouter>
+            <VaultCartProvider profileId="p_2">
+              <VaultCartDrawer open onClose={() => undefined} />
+            </VaultCartProvider>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('Promo sold out')).toBeInTheDocument()
+  })
+
 })

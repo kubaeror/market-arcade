@@ -62,6 +62,10 @@ pub struct VaultSkuQuote {
     pub category_state: IntakeState,
     /// Active promo view when applicable.
     pub promo: Option<PromoView>,
+    /// Effective units purchasable at the active promo price
+    /// (`min(purchasable retail stock, remaining_qty)`). `None` when no active
+    /// eligible promo applies; `Some(0)` means sold out at the promo price.
+    pub promo_available_units: Option<u64>,
     /// Effective retail sale price in cents (promo included).
     pub sale_cents: i64,
     /// Buyback quote in cents (`None` when FULL/suspended).
@@ -253,6 +257,7 @@ struct SkuQuoteCore {
     intake_state: IntakeState,
     category_state: IntakeState,
     promo: Option<Promo>,
+    promo_available_units: Option<u64>,
     sale_cents: i64,
     buyback_cents: Option<i64>,
     normal_buyback_cents: Option<i64>,
@@ -288,6 +293,11 @@ fn quote_sku_core(
     let reserve_multiplier = world.vault_reserve_multiplier_bps();
     let stock = world.vault_stock_units(sku);
     let promo = world.vault_active_promo(sku);
+    let promo_available_units = promo.as_ref().map(|promo| {
+        world
+            .vault_purchasable_stock_units(sku)
+            .min(promo.remaining())
+    });
     let (sale_bps, _pressure) = sku_sale_bps(world, sku, state, stock, difficulty, promo.as_ref());
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
     let sale_cents = round_bps(reference, sale_bps.max(1)).max(min_sale);
@@ -348,6 +358,7 @@ fn quote_sku_core(
         intake_state,
         category_state,
         promo,
+        promo_available_units,
         sale_cents,
         buyback_cents: buyback,
         normal_buyback_cents: Some(normal_raw),
@@ -383,10 +394,10 @@ pub fn sku_quote(
         intake_state: core.intake_state,
         category: core.category,
         category_state: core.category_state,
-        promo: core
-            .promo
-            .as_ref()
-            .map(|promo| PromoView::from_promo(promo, world.world_time_ms)),
+        promo: core.promo.as_ref().map(|promo| {
+            PromoView::from_promo_effective(promo, world.world_time_ms, core.promo_available_units)
+        }),
+        promo_available_units: core.promo_available_units,
         sale_cents: core.sale_cents,
         buyback_cents: core.buyback_cents,
         normal_buyback_cents: core.normal_buyback_cents,

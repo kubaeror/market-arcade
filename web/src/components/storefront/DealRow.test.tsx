@@ -24,7 +24,9 @@ function item(overrides: Partial<CampaignItemView> = {}): CampaignItemView {
     promo_id: 'promo_1',
     promo_discount_bps: 2500,
     stock_units: 3,
-    promo_remaining: 3,
+    promo_remaining: 9,
+    promo_available_units: 2,
+    promo_qty_limit: 10,
     ...overrides,
   }
 }
@@ -70,6 +72,8 @@ describe('DealRow', () => {
             name: 'AK-47 | Redline StatTrak',
             promo_id: null,
             promo_remaining: 0,
+            promo_available_units: 0,
+            promo_qty_limit: 0,
           }),
         ])}
         onShopLink={vi.fn()}
@@ -86,4 +90,46 @@ describe('DealRow', () => {
     await user.click(cardButton!)
     expect(onViewItem).toHaveBeenCalledWith(expect.objectContaining({ sku: 'skin-ak47-redline_ft_normal' }))
   })
+
+  it('shows effective campaign promo units and sold-out state instead of raw remaining', () => {
+    const { rerender } = render(
+      <DealRow
+        section={section([
+          item(),
+          item({
+            sku: 'skin-ak47-redline_sold',
+            name: 'AK-47 | Sold Out Promo',
+            promo_available_units: 0,
+            promo_qty_limit: 10,
+          }),
+        ])}
+        onShopLink={vi.fn()}
+        onViewItem={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('2 of 10 left at promo price')).toBeInTheDocument()
+    expect(screen.queryByText(/9 left at promo price/)).not.toBeInTheDocument()
+    expect(screen.getAllByText('Promo sold out').length).toBe(1)
+    expect(
+      screen.getByTitle(/2 of 10 left at promo price — \$15\.00 each/),
+    ).toBeInTheDocument()
+
+    rerender(
+      <DealRow
+        section={section([
+          item({
+            promo_id: null,
+            promo_discount_bps: null,
+            promo_available_units: 0,
+            promo_qty_limit: 0,
+            discount_bps: 1000,
+          }),
+        ])}
+        onShopLink={vi.fn()}
+        onViewItem={vi.fn()}
+      />,
+    )
+    expect(screen.queryByText(/left at promo price|Promo sold out/)).not.toBeInTheDocument()
+  })
+
 })

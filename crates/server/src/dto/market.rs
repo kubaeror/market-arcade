@@ -72,8 +72,14 @@ pub struct MarketItemSummary {
     pub last_price_cents: Option<i64>,
     /// Best bid in cents.
     pub best_bid_cents: Option<i64>,
+    /// Aggregate public quantity resting at the best bid (units). `None` when
+    /// the bid side is empty.
+    pub best_bid_qty: Option<u64>,
     /// Best ask in cents.
     pub best_ask_cents: Option<i64>,
+    /// Aggregate public quantity resting at the best ask (units). `None`
+    /// when the ask side is empty.
+    pub best_ask_qty: Option<u64>,
     /// Mid price in cents.
     pub mid_cents: Option<i64>,
     /// Spread in bps of mid.

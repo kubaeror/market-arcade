@@ -7,7 +7,7 @@ import type { MarketItemSummary, VaultItemSummary } from '../../api/types'
 import { BasketProvider } from '../../context/BasketContext'
 import { VaultCartProvider } from '../../context/VaultCartContext'
 import { ToastProvider } from '../ui/ToastProvider'
-import { MarketCard } from '../market/MarketCard'
+import { MarketCard, MarketListRow } from '../market/MarketCard'
 import { VaultCard } from '../vault/VaultCard'
 import { VaultListRow } from '../vault/VaultListRow'
 
@@ -283,4 +283,125 @@ describe('storefront shared SkinCards', () => {
     }
     expect(within(card).getAllByText(/over Steam/i)).toHaveLength(1)
   })
+
+  it('shows Market best-ask quantity on grid and list cards without inventing it when absent', () => {
+    const { unmount } = renderWithProviders(
+      <MarketCard
+        item={{ ...marketStack, best_ask_cents: 4_200, best_ask_qty: 1 }}
+        watched={false}
+        onToggleWatch={vi.fn()}
+      />,
+    )
+    const singular = screen.getByTestId('market-card')
+    expect(within(singular).getByText('1 available at best ask $42.00')).toBeInTheDocument()
+    expect(
+      within(singular).getByTitle(/1 available at best ask \$42\.00 — Sticker \| Banana/),
+    ).toBeInTheDocument()
+    unmount()
+
+    const { unmount: unmountPlural } = renderWithProviders(
+      <MarketCard
+        item={{ ...marketStack, best_ask_cents: 4_200, best_ask_qty: 12_500 }}
+        watched={false}
+        onToggleWatch={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('12,500 available at best ask $42.00')).toBeInTheDocument()
+    unmountPlural()
+
+    renderWithProviders(
+      <>
+        <MarketCard
+          item={{ ...marketStack, best_ask_cents: 4_200, best_ask_qty: null }}
+          watched={false}
+          onToggleWatch={vi.fn()}
+        />
+        <MarketCard
+          item={{ ...marketStack, sku: 'sticker-zero_stack', best_ask_cents: 4_200, best_ask_qty: 0 }}
+          watched={false}
+          onToggleWatch={vi.fn()}
+        />
+      </>,
+    )
+    expect(screen.queryByText(/available at best ask/)).not.toBeInTheDocument()
+    expect(screen.getAllByText('$42.00').length).toBeGreaterThanOrEqual(1)
+
+    renderWithProviders(
+      <MarketListRow
+        item={{ ...marketStack, best_ask_cents: 4_200, best_ask_qty: 2 }}
+        watched={false}
+        onToggleWatch={vi.fn()}
+      />,
+    )
+    const row = screen.getByTestId('market-list-row')
+    expect(within(row).getByText('2 available at best ask $42.00')).toBeInTheDocument()
+  })
+
+  it('shows effective Vault promo units, fills out state and hides raw remaining counters', () => {
+    const promoItem: VaultItemSummary = {
+      ...vaultStack,
+      stock_units: 3,
+      promo: {
+        id: 'promo_1',
+        kind: 'flash',
+        sku: vaultStack.sku,
+        discount_bps: 2_500,
+        qty_limit: 20,
+        qty_sold: 4,
+        remaining_qty: 16,
+        start_at_ms: 1,
+        end_at_ms: 1_766_210_000_000,
+        active: true,
+        promo_available_units: 3,
+      },
+      promo_available_units: 3,
+      discount_vs_reference_bps: 2_500,
+    }
+    const { unmount } = renderWithProviders(
+      <VaultCard
+        item={promoItem}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_200_000_000}
+        onQuickBuy={vi.fn()}
+      />,
+    )
+    const card = screen.getByTestId('vault-card')
+    expect(within(card).getByText('3 of 20 left at promo price')).toBeInTheDocument()
+    expect(within(card).queryByText(/16 of 20/)).not.toBeInTheDocument()
+    expect(within(card).getByTitle(/3 of 20 left at promo price — \$2\.40 each/)).toBeInTheDocument()
+    unmount()
+
+    const { unmount: unmountRow } = renderWithProviders(
+      <VaultListRow
+        item={promoItem}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_200_000_000}
+        onQuickBuy={vi.fn()}
+      />,
+    )
+    const row = screen.getByTestId('vault-list-row')
+    expect(within(row).getByText('3 of 20 left at promo price')).toBeInTheDocument()
+    unmountRow()
+
+    renderWithProviders(
+      <VaultCard
+        item={{
+          ...promoItem,
+          stock_units: 0,
+          promo_available_units: 0,
+          promo: { ...promoItem.promo!, promo_available_units: 0 },
+        }}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_200_000_000}
+        onQuickBuy={vi.fn()}
+      />,
+    )
+    const soldOut = screen.getByTestId('vault-card')
+    expect(within(soldOut).getByText('Promo sold out')).toBeInTheDocument()
+    expect(within(soldOut).getByRole('button', { name: /Sold out/ })).toBeDisabled()
+  })
+
 })

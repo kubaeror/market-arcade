@@ -3,7 +3,11 @@ import { AlertTriangle, Trash2 } from 'lucide-react'
 
 import { cn } from '../../lib/cn'
 import { checkoutReasonLabel } from '../../lib/enumLabels'
-import { formatUsd } from '../../lib/format'
+import { formatQty, formatUsd } from '../../lib/format'
+import {
+  promoAvailabilityLabel,
+  promoAvailabilityText,
+} from '../../lib/availability'
 import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import type { CartPreviewMatch, VaultCartLine } from '../../lib/vaultCart'
 import { Badge } from '../ui/Badge'
@@ -34,6 +38,15 @@ export function VaultCartLineRow({
   const unitPrice = previewLine?.unit_price_cents ?? line.unitPriceCents
   const lineTotal = previewLine?.line_total_cents ?? unitPrice * line.qty
   const invalidLine = previewLine ? !previewLine.valid : false
+  const promoText = previewLine?.promo_id
+    ? promoAvailabilityText(
+        previewLine.promo_available_units ?? previewLine.available,
+        previewLine.promo_qty_limit,
+      )
+    : null
+  const promoLabel = promoAvailabilityLabel(promoText, unitPrice)
+  const promoHasUnits =
+    previewLine?.promo_available_units != null && previewLine.promo_available_units > 0
 
   return (
     <div
@@ -102,8 +115,12 @@ export function VaultCartLineRow({
                 </span>
               )}
               {line.kind === 'stack' && (
-                <p className="num mt-1 text-micro text-text3">
-                  {available} available{previewLine?.promo_id ? ' · promo price' : ''}
+                <p
+                  className={`num mt-1 text-micro ${promoText && !promoHasUnits ? 'text-warn' : 'text-text3'}`}
+                  title={promoLabel ?? undefined}
+                  aria-label={promoLabel ?? undefined}
+                >
+                  {promoText ?? `${formatQty(available)} available`}
                 </p>
               )}
             </div>

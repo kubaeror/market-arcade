@@ -2295,7 +2295,9 @@ filter/search match). Query parameters:
       "confidence_bps": 8000,
       "last_price_cents": null,
       "best_bid_cents": null,
+      "best_bid_qty": null,
       "best_ask_cents": null,
+      "best_ask_qty": null,
       "mid_cents": null,
       "spread_bps": null,
       "change_24h_bps": null,
@@ -2329,7 +2331,12 @@ filter/search match). Query parameters:
 is the live meta indicator (`score_bps` around 10 000 neutral, `label` one of
 `heating`/`steady`/`cooling`) filled by the Task 6 meta tick.
 `discount_vs_reference_bps = round((reference − best_ask) × 10 000 / reference)`
-when an ask exists. `sparkline` is up to 48 recent 5-minute candle closes
+when an ask exists. `best_bid_qty`/`best_ask_qty` are the aggregate public
+resting quantities (units) at the displayed best bid/ask level from the same
+per-request top-of-book snapshot (`null` when that side is empty; same-price
+orders are summed, non-limit/closed/zero-remaining orders excluded). They
+appear on list, detail (flattened summary), catalog lookup and cached/ETag
+responses and change when top-level public quantity changes. `sparkline` is up to 48 recent 5-minute candle closes
 (oldest to newest). The server computes one top-of-book snapshot per request,
 applies static search/filter predicates and lightweight sort keys before
 pagination, and only builds full summary cards for the requested page; preview
@@ -3325,9 +3332,17 @@ related legacy venue state; legacy owned items remain owned in inventory.
   campaign promos (`sticker_boom`, `capsule_case_sale`, `knife_glove_deals`,
   `flash_sale`, `daily_deals`, `category_clearance`, `collection_spotlight`,
   `under_price`, `boomer`) — `sku`, `discount_bps` vs reference, `qty_limit`,
-  `qty_sold`, `remaining_qty`, `start_at_ms`, `end_at_ms`, `active`, plus
-  `campaign_id` (`camp_00000001`, 8-digit serial) / `campaign_kind` when owned
-  by a hero campaign. Expired or exhausted promos are inactive.
+  `qty_sold`, `remaining_qty`, `start_at_ms`, `end_at_ms`, `active`,
+  `promo_available_units`, plus `campaign_id` (`camp_00000001`, 8-digit serial)
+  / `campaign_kind` when owned by a hero campaign. Expired or exhausted promos
+  are inactive. Effective promo availability is centralized in the engine:
+  for an active eligible promo, `promo_available_units = min(purchasable retail
+  stock, remaining_qty)` (stackable stock from `vault_stock_units`; unique
+  SKUs count unlocked, unescrowed available offer instances and never
+  locked/escrowed non-purchasable slots). `None` means no active eligible
+  promo applies; `Some(0)` means sold out at the promo price. Raw
+  `remaining_qty`/`qty_limit`/`qty_sold` stay available for progress and cap
+  display but are never the authoritative purchasable quantity.
   Fresh and hydrated legacy worlds auto-seed 4–6 active hero campaigns and 1
   upcoming campaign from `events.json` `promo_campaigns` templates (weighted,
   deterministic by seed/serial, duration 6–36 game hours, countdowns, real
@@ -3441,6 +3456,7 @@ over-Steam/zero-discount rows); no other sort filters rows.
     "demand_score_bps": 10000,
     "demand_label": "steady",
     "promo": null,
+    "promo_available_units": null,
     "discount_vs_reference_bps": -1212,
     "preview_float_micro": null,
     "preview_float_percentile_bps": null,
@@ -3475,8 +3491,16 @@ float rarity metadata for that preview float against the SKU variant range
 checkout purchase lock; `promo_purchase` is `true` when the current price comes
 from an active promo (so a purchase carries the R14 capped-buyback marker);
 `tradable` is `false` for keys and `true` for ordinary items (keys have
-`promo: null`, `promo_purchase: false`, `buyback_available: false` and
-`buyback_cents: null`).
+`promo: null`, `promo_available_units: null`, `promo_purchase: false`,
+`buyback_available: false` and `buyback_cents: null`).
+`promo_available_units` is the effective purchasable promo quantity at the
+item's active promo price: `null` when there is no active eligible promo;
+otherwise `min(purchasable retail stock, promo.remaining_qty)` where unique
+SKUs use unlocked/unescrowed available offer instances (never non-purchasable
+locked/escrowed slots). `0` means sold out at the promo price. The nested
+`promo` view carries the same `promo_available_units` alongside raw counters.
+Detail flattens the summary fields and `quote` (`VaultSkuQuote`) repeats
+`promo_available_units`.
 
 **Errors:** `400 invalid_sort`, `400 invalid_request`. Responses carry a strong
 `ETag` keyed by normalized filters/search/sort/page/per_page, world
@@ -3495,7 +3519,7 @@ sibling `variants` (hidden five collectible kinds excluded; keys have
 `pattern_seed`, `pattern_label`, `pattern_tier`, `stickers`, `provenance`,
 `sale_cents`, `buyback_cents`, `promo_id`), full `quote` (`VaultSkuQuote` fields: caps,
 target, stock health, days of supply, demand, intake/category states, promo,
-`tier_multiplier_bps`, `reserve_multiplier_bps`, margins, `sale_cents`,
+`promo_available_units`, `tier_multiplier_bps`, `reserve_multiplier_bps`, margins, `sale_cents`,
 `buyback_cents`, `normal_buyback_cents`, `buyback_suspended`), `quota` (viewer
 quota summary when authenticated, else `null`), `history` (bounded
 `VaultPricePoint[]` with `at_ms`, `sale_cents`, `buyback_cents`, `fvm_cents`,
@@ -3526,14 +3550,18 @@ Each line has exactly one of `instance_id` (unique skin, qty 1) or `sku`
 `expected_total_cents` are optional client snapshots used selectively for
 change detection. Response fields (top level plus `revision`, `world_time_ms`):
 `lines` (`index`, `kind`, `instance_id`, `sku`, `qty`, `unit_price_cents`,
-`promo_id`, `promo_discount_bps`, `available`, `valid`, `line_total_cents`,
-`reason`), `changed_lines` (`index`, `sku`, `instance_id`,
+`promo_id`, `promo_discount_bps`, `promo_available_units`, `promo_qty_limit`,
+`available`, `valid`, `line_total_cents`, `reason`), `changed_lines` (`index`, `sku`, `instance_id`,
 `expected_unit_price_cents`, `current_unit_price_cents`, `available`, `reason`,
 `message`; reason codes `price_changed`, `out_of_stock`, `promo_changed`,
 `instance_unavailable`, `total_changed`), `total_cents`,
 `expected_total_cents`, `total_changed`, `all_available`, `balance_cents`,
 `sufficient`, `shortfall_cents`, `item_count`, `requires_confirmation`.
 `available` for promo lines is bounded by `min(stock, promo.remaining_qty)`.
+`promo_available_units` explicitly reports that effective promo quantity for
+promo lines (`null` when no active promo applies; `0` means sold out at the
+promo price; for unique instance lines `0`/`1` capped by `remaining_qty`),
+and `promo_qty_limit` carries the raw `qty_limit` for `X of Y` display.
 
 **Errors:** `401 unauthorized`, session/validation errors, `404 sku_not_found`
 /variant shape errors (`invalid_qty`).
@@ -3662,9 +3690,9 @@ Public promo views evaluated at effective projected idle time;
 Non-tradable SKUs (keys + five collectible kinds) never produce or appear in
 promo views; legacy records are ignored by reads and removed on hydration.
 **200 OK**: `items` (`PromoView` fields described above plus
-`campaign_id`/`campaign_kind`), `total`, `revision`, `world_time_ms` (the
-effective projected time used for `active`). **Errors:** `400 invalid_request`
-for bad boolean.
+`campaign_id`/`campaign_kind`; `promo_available_units` is `null` for inactive
+history rows), `total`, `revision`, `world_time_ms` (the effective projected
+time used for `active`). **Errors:** `400 invalid_request` for bad boolean.
 
 ### `GET /api/vault/campaigns`
 
@@ -3687,11 +3715,19 @@ Each campaign (`PromoCampaignView`) carries `id`, `template_id`, `kind`,
 `actual_bps` = max discount across featured promos), `starts_at_ms`,
 `ends_at_ms`, `countdown_ms`, `theme`, `accent`, `gradient`, `banner_art`,
 `category`, `collection`, `categories`, `collections`, `stock_total`,
-`stock_left`, `featured_skus`, `items` and `boom_kinds`. Each item has `sku`,
-`base_id`, `name`, `base_name`, `image`, `category`, `rarity`, `collection`,
-`stackable`, `reference_price_cents`, `fvm_cents`, `price_cents` (normal Vault
-sale), `sale_price_cents` (real promo sale), `discount_bps`, `promo_id`,
-`promo_discount_bps`, `stock_units`, `promo_remaining`.
+`stock_left`, `promo_available_units`, `featured_skus`, `items` and
+`boom_kinds`. `stock_total`/`stock_left` are raw campaign promo allocation sums
+used for lifecycle state; `promo_available_units` is the effective sum of
+`min(purchasable stock, remaining)` across campaign promos active at the
+evaluated time and is the authoritative purchasable quantity for UI. Each item
+has `sku`, `base_id`, `name`, `base_name`, `image`, `category`, `rarity`,
+`collection`, `stackable`, `reference_price_cents`, `fvm_cents`,
+`price_cents` (normal Vault sale), `sale_price_cents` (real promo sale),
+`discount_bps`, `promo_id`, `promo_discount_bps`, `stock_units`,
+`promo_remaining` (raw remaining promo allocation for progress/caps),
+`promo_available_units` (effective purchasable promo units; `0` when no active
+promo or sold out at promo price; authoritative for display) and
+`promo_qty_limit` (raw active promo `qty_limit`, `0` when none).
 
 ```json
 {
@@ -3709,11 +3745,13 @@ sale), `sale_price_cents` (real promo sale), `discount_bps`, `promo_id`,
     "gradient": "linear-gradient(135deg,#0ea5e9,#6366f1)",
     "banner_art": "campaigns/sticker-boom",
     "category": "stickers", "collection": null, "categories": ["stickers"], "collections": [],
-    "stock_total": 132, "stock_left": 128, "featured_skus": ["sticker-34_stack"],
+    "stock_total": 132, "stock_left": 128, "promo_available_units": 128,
+    "featured_skus": ["sticker-34_stack"],
     "items": [{"sku": "sticker-34_stack", "base_id": "sticker-34", "name": "Sticker | ...",
       "image": "sticker-34.webp", "reference_price_cents": 99, "price_cents": 115,
       "sale_price_cents": 48, "discount_bps": 5151, "promo_id": "promo_00000001",
-      "promo_discount_bps": 5151, "stock_units": 12, "promo_remaining": 12}],
+      "promo_discount_bps": 5151, "stock_units": 12, "promo_remaining": 12,
+      "promo_available_units": 12, "promo_qty_limit": 12}],
     "boom_kinds": ["sticker_boom"]
   }],
   "upcoming": [], "items": [], "total": 6,
@@ -3735,13 +3773,16 @@ returned), `revision`, `world_time_ms` (effective projected time). Every
 section carries `id`, `title`, `subtitle`, `badge`, `kind`, `theme`, `accent`,
 `gradient`, `campaign_id`, `cta`, `items` (`CampaignItemView` rows) and its own
 `total` (number of matching items in that section before `limit` truncation).
-Only real discounted stock is returned (`stock_units > 0` and
-`sale_price_cents < reference_price_cents`, scanning each SKU with one quote).
-Campaign rows delegate to the active campaign items. Generic rows resolve the
-active promo per SKU: `best_deals` contains only rows with an active promo
-(`promo_id` set), while `knives_gloves`/`stickers`/`cases_capsules`/`under_5`
-include any real discount and carry active promo metadata (`promo_id`,
-`promo_discount_bps`, `promo_remaining`) when the SKU is on promo. CTA links
+Only real discounted stock is returned (`stock_units > 0`,
+`sale_price_cents < reference_price_cents` and, for promo rows,
+`promo_available_units > 0`; scanning each SKU with one quote). Campaign rows
+delegate to the active campaign items. Generic rows resolve the active promo
+per SKU: `best_deals` contains only rows with an active promo (`promo_id`
+set), while `knives_gloves`/`stickers`/`cases_capsules`/`under_5` include any
+real discount and carry active promo metadata (`promo_id`,
+`promo_discount_bps`, `promo_remaining` raw allocation for progress,
+`promo_available_units` effective purchasable units and `promo_qty_limit`) when
+the SKU is on promo. CTA links
 start from `/vault?promo_only=true&sort=<sort>` and append the row's
 `category=<id>` (or `categories=<id,id>` for the knives/gloves row) so “See
 all” preserves the same category scope as `cta.filter`. The `knives_gloves`

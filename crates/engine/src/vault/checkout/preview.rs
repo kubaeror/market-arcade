@@ -51,6 +51,8 @@ fn price_lines(
                     unit_price_cents: 0,
                     promo_id: None,
                     promo_discount_bps: None,
+                    promo_available_units: None,
+                    promo_qty_limit: None,
                     available: 0,
                     valid: false,
                     line_total_cents: 0,
@@ -75,6 +77,8 @@ fn price_lines(
                 && !instance.is_locked(world.world_time_ms);
             let promo = world.vault_active_promo(&instance.sku);
             let available = u64::from(owned_by_house);
+            let promo_available_units =
+                promo.as_ref().map(|promo| available.min(promo.remaining()));
             let line_total = quote.sale_cents.max(0);
             lines.push(CheckoutLineView {
                 index,
@@ -85,6 +89,8 @@ fn price_lines(
                 unit_price_cents: quote.sale_cents,
                 promo_id: promo.as_ref().map(|p| p.id.clone()),
                 promo_discount_bps: promo.as_ref().map(|p| p.discount_bps),
+                promo_available_units,
+                promo_qty_limit: promo.as_ref().map(|p| p.qty_limit),
                 available,
                 valid: available >= 1,
                 line_total_cents: line_total,
@@ -121,6 +127,8 @@ fn price_lines(
             let promo = quote.promo.as_ref();
             let promo_remaining = promo.map_or(stock, |promo| promo.remaining_qty);
             let effective_available = stock.min(promo_remaining);
+            let promo_available_units = promo.map(|_| effective_available);
+            let promo_qty_limit = promo.map(|promo| promo.qty_limit);
             let valid = qty <= effective_available;
             let reason = if valid {
                 None
@@ -143,6 +151,8 @@ fn price_lines(
                 unit_price_cents: quote.sale_cents,
                 promo_id: promo.map(|p| p.id.clone()),
                 promo_discount_bps: promo.map(|p| p.discount_bps),
+                promo_available_units,
+                promo_qty_limit,
                 available: effective_available,
                 valid,
                 line_total_cents: line_total,

@@ -62,6 +62,7 @@ pub(crate) fn summary_for(
     let quote = world
         .quote_with_book(&sku.id, viewer, books)
         .map_err(ApiError::from)?;
+    let (bid_side, ask_side) = books.public_book(sku.id.as_str());
     let base = index.base(sku.base_id.as_str());
     let rarity = index.rarity(sku.rarity.as_str());
     let category = index.category(sku.category.as_str());
@@ -129,7 +130,9 @@ pub(crate) fn summary_for(
         confidence_bps: quote.confidence_bps,
         last_price_cents: quote.last_price_cents,
         best_bid_cents: quote.best_bid_cents,
+        best_bid_qty: bid_side.map(|(_, qty)| qty),
         best_ask_cents: quote.best_ask_cents,
+        best_ask_qty: ask_side.map(|(_, qty)| qty),
         mid_cents: quote.mid_cents,
         spread_bps: quote.spread_bps,
         change_24h_bps: quote.change_24h_bps,

@@ -58,7 +58,9 @@ const summary: VaultItemSummary = {
     start_at_ms: 1,
     end_at_ms: 10_000_000,
     active: true,
+    promo_available_units: 3,
   },
+  promo_available_units: 3,
   discount_vs_reference_bps: 1_100,
   preview_float_micro: 42_000,
   preview_float_percentile_bps: 4_200,
@@ -115,6 +117,7 @@ const detail: VaultItemDetail = {
     category: 'rifles',
     category_state: 'open',
     promo: summary.promo,
+    promo_available_units: 3,
     sale_cents: 8_900,
     buyback_cents: 7_000,
     normal_buyback_cents: 7_400,
@@ -258,6 +261,8 @@ describe('VaultDetailPage CS.MONEY layout', () => {
     renderPage()
     expect(await screen.findByRole('heading', { name: 'AK-47 | Test Skin' })).toBeInTheDocument()
     expect(screen.getByText('PROMO -11%')).toBeInTheDocument()
+    expect(screen.getByText('3 of 10 left at promo price')).toBeInTheDocument()
+    expect(screen.queryByText(/6 of 10/)).not.toBeInTheDocument()
     expect(screen.getAllByText('$89.00').length).toBeGreaterThanOrEqual(1)
     expect(screen.getAllByText('$100.00').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('0.0420')).toBeInTheDocument()
@@ -365,4 +370,26 @@ describe('VaultDetailPage CS.MONEY layout', () => {
       screen.getAllByText(/Keys and collectible medals\/trophies are not tradable/).length,
     ).toBeGreaterThanOrEqual(1)
   })
+
+  it('shows Promo sold out in the hero when effective promo units are zero', async () => {
+    const soldOutPromo: VaultItemDetail = {
+      ...detail,
+      stock_units: 0,
+      promo_available_units: 0,
+      promo: summary.promo ? { ...summary.promo, promo_available_units: 0 } : null,
+      quote: {
+        ...detail.quote,
+        stock_units: 0,
+        promo_available_units: 0,
+        promo: summary.promo ? { ...summary.promo, promo_available_units: 0 } : null,
+      },
+    }
+    stubApi({ detail: soldOutPromo })
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'AK-47 | Test Skin' })).toBeInTheDocument()
+    expect(screen.getByText('Promo sold out')).toBeInTheDocument()
+    expect(screen.queryByText(/6 of 10/)).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /Sold out/ })[0]).toBeDisabled()
+  })
+
 })

@@ -136,6 +136,7 @@ const campaigns: CampaignsResponse = {
       collections: [],
       stock_total: 100,
       stock_left: 64,
+      promo_available_units: 40,
       featured_skus: [],
       items: [],
       boom_kinds: ['sticker_boom'],

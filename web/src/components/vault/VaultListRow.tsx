@@ -1,7 +1,12 @@
 import { ShoppingCart } from 'lucide-react'
 
 import { useVaultCart } from '../../context/vaultCart'
-import { formatDiscountBps, formatQty, formatUsd } from '../../lib/format'
+import { formatQty, formatUsd } from '../../lib/format'
+import {
+  effectivePromoAvailableUnits,
+  promoAvailabilityLabel,
+  promoAvailabilityText,
+} from '../../lib/availability'
 import { cardFromVaultItem } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import {
@@ -36,6 +41,10 @@ export function VaultListRow({
   const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
   const tradable = isItemTradable(item)
   const promo = tradable ? item.promo : null
+  const effectivePromoUnits = promo ? effectivePromoAvailableUnits(item) : null
+  const promoText = promoAvailabilityText(effectivePromoUnits, promo?.qty_limit)
+  const promoLabel = promoAvailabilityLabel(promoText, item.sale_cents)
+  const promoAvailable = effectivePromoUnits != null && effectivePromoUnits > 0
   const orderable = maxOrderableQty(item)
   const soldOut = orderable <= 0
   const discount = item.discount_vs_reference_bps
@@ -126,8 +135,12 @@ export function VaultListRow({
               : intakeMeta(item.intake_state).shortLabel}
           </p>
           {promo && (
-            <p className="num mt-0.5 text-lavender">
-              {formatDiscountBps(promo.discount_bps)} promo
+            <p
+              className={`num mt-0.5 ${promoAvailable ? 'text-lavender' : 'text-warn'}`}
+              title={promoLabel ?? undefined}
+              aria-label={promoLabel ?? undefined}
+            >
+              {promoText}
             </p>
           )}
         </>

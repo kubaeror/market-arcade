@@ -29,6 +29,25 @@ impl World {
         (total, left)
     }
 
+    /// Sums effective purchasable promo units across campaign promos active
+    /// at `now_ms` (`min(purchasable stock, remaining)` per promo).
+    #[must_use]
+    pub fn vault_campaign_available_units(&self, campaign: &PromoCampaign, now_ms: i64) -> u64 {
+        self.vault
+            .promos
+            .iter()
+            .filter(|promo| {
+                promo.campaign_id.as_deref() == Some(campaign.id.as_str())
+                    && self.is_sku_promo_eligible(&promo.sku)
+                    && promo.is_active(now_ms)
+            })
+            .map(|promo| {
+                self.vault_purchasable_stock_units(&promo.sku)
+                    .min(promo.remaining())
+            })
+            .fold(0u64, u64::saturating_add)
+    }
+
     /// Evaluates a campaign state at `now_ms`.
     #[must_use]
     pub fn vault_campaign_state(&self, campaign: &PromoCampaign, now_ms: i64) -> &'static str {
@@ -97,6 +116,10 @@ impl World {
         } else {
             meta.display_name.clone()
         };
+        let promo_available_units = active_promo.map_or(0, |promo| {
+            self.vault_purchasable_stock_units(sku)
+                .min(promo.remaining())
+        });
         CampaignItemView {
             sku: sku.to_string(),
             base_id: meta.base_id.clone(),
@@ -116,6 +139,8 @@ impl World {
             promo_discount_bps: active_promo.map(|promo| promo.discount_bps),
             stock_units: self.vault_stock_units(sku),
             promo_remaining: active_promo.map_or(0, Promo::remaining),
+            promo_available_units,
+            promo_qty_limit: active_promo.map_or(0, |promo| promo.qty_limit),
         }
     }
 
@@ -163,6 +188,7 @@ impl World {
     ) -> Result<PromoCampaignView, WorldError> {
         let state = self.vault_campaign_state(campaign, now_ms);
         let (stock_total, stock_left) = self.vault_campaign_stock(campaign);
+        let promo_available_units = self.vault_campaign_available_units(campaign, now_ms);
         let mut items = Vec::new();
         let mut visible_skus = Vec::new();
         let mut actual = 0u64;
@@ -224,6 +250,7 @@ impl World {
             collections: campaign.collections.clone(),
             stock_total,
             stock_left,
+            promo_available_units,
             featured_skus: visible_skus,
             items,
             boom_kinds: campaign.boom_kinds.clone(),

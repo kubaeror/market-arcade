@@ -23,6 +23,11 @@ import {
 import { editionLabel } from '../../lib/catalogFacets'
 import { wearText } from '../../lib/enumLabels'
 import { intakeMeta } from '../../lib/vault'
+import {
+  effectivePromoAvailableUnits,
+  promoAvailabilityLabel,
+  promoAvailabilityText,
+} from '../../lib/availability'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import {
   NON_TRADABLE_REASON,
@@ -85,6 +90,17 @@ export function VaultDetailHero({
   const displayName = itemDisplayName({ name: detail.name, base_name: detail.base_name, sku: detail.sku })
   const tradable = isItemTradable(detail)
   const activePromo = tradable ? promo : null
+  const effectivePromoUnits = activePromo
+    ? effectivePromoAvailableUnits({
+        promo: activePromo,
+        promo_available_units: detail.promo_available_units,
+        stock_units: detail.stock_units,
+        tradable: detail.tradable,
+      })
+    : null
+  const promoText = promoAvailabilityText(effectivePromoUnits, activePromo?.qty_limit)
+  const promoLabel = promoAvailabilityLabel(promoText, detail.sale_cents)
+  const promoHasUnits = effectivePromoUnits != null && effectivePromoUnits > 0
   const limited = !blocked && (detail.intake_state !== 'open' || detail.category_state !== 'open')
   return (
     <section
@@ -302,9 +318,11 @@ export function VaultDetailHero({
                   style={{ width: `${Math.max(0, promoProgress)}%` }}
                 />
               </div>
-              <p className="num mt-1 text-micro text-text3">
-                {formatQty(activePromo.remaining_qty)} of {formatQty(activePromo.qty_limit)} promo units left ·
-                promo purchases keep a capped Vault buyback guard
+              <p className={cn('num mt-1 text-micro', promoHasUnits ? 'text-text3' : 'text-warn')}>
+                <span title={promoLabel ?? undefined} aria-label={promoLabel ?? undefined}>
+                  {promoText}
+                </span>
+                {promoHasUnits ? ' · promo purchases keep a capped Vault buyback guard' : ''}
               </p>
             </div>
           )}

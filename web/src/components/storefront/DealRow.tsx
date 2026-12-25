@@ -6,6 +6,11 @@ import { SectionHeading } from '../ui/SectionHeading'
 import type { CampaignItemView, DealSectionView } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { editionLabel, rarityColor, wearLabel } from '../../lib/catalogFacets'
+import {
+  campaignPromoAvailableUnits,
+  promoAvailabilityLabel,
+  promoAvailabilityText,
+} from '../../lib/availability'
 import type { SkinCardData } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { CardBadgeSet } from '../skins/CardParts'
@@ -42,6 +47,10 @@ export function DealCard({ item, onViewItem }: DealCardProps) {
   const color = rarityColor(item.rarity)
   const variant = variantTokens(item)
   const promo = item.promo_id != null
+  const effectivePromoUnits = campaignPromoAvailableUnits(item)
+  const promoText = promoAvailabilityText(effectivePromoUnits, item.promo_qty_limit)
+  const promoLabel = promoAvailabilityLabel(promoText, item.sale_price_cents)
+  const promoHasUnits = effectivePromoUnits != null && effectivePromoUnits > 0
   const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
   const data: SkinCardData = {
     kind: item.stackable ? 'stackable' : 'unique_skin_variant',
@@ -83,9 +92,13 @@ export function DealCard({ item, onViewItem }: DealCardProps) {
           ) : null
         }
       >
-        {item.promo_remaining > 0 && promo && (
-          <span className="num mt-1 block text-micro text-mint/90">
-            {item.promo_remaining} left at promo price
+        {promo && promoText && (
+          <span
+            className={`num mt-1 block text-micro ${promoHasUnits ? 'text-mint/90' : 'text-warn'}`}
+            title={promoLabel ?? undefined}
+            aria-label={promoLabel ?? undefined}
+          >
+            {promoText}
           </span>
         )}
       </SkinCard>

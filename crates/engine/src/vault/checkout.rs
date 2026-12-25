@@ -58,6 +58,12 @@ pub struct CheckoutLineView {
     pub promo_id: Option<String>,
     /// Active promo discount in bps.
     pub promo_discount_bps: Option<u64>,
+    /// Effective units available at the active promo price for this line
+    /// (`min(purchasable stock, remaining)`); `None` when no active promo
+    /// applies. `Some(0)` means sold out at the promo price.
+    pub promo_available_units: Option<u64>,
+    /// Raw promo allocation limit (`qty_limit`) when an active promo applies.
+    pub promo_qty_limit: Option<u64>,
     /// Currently available units for this line.
     pub available: u64,
     /// Whether the line is valid and available.
