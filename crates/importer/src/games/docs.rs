@@ -249,10 +249,11 @@ pub fn render_games_doc(artifact: &GamesArtifact, summary: &GamesValidationSumma
          returned outcomes whose estimated intrinsic value is **strictly `< threshold_cents`**\n\
          (strict comparator) and whose Vault buyback is available. Preview shows each buyback\n\
          quote and total. Execution is **all-or-nothing atomic**: every selected item is\n\
-         validated (game-origin ref, ownership, unlocked, non-promo, buyback available/state)\n\
-         before delegating to existing buyback execution; any failure returns\n\
-         `400 game_result_action_failed` with exact `item_id`/`item_code` extras (plus\n\
-         `message`) and no mutation. Exact stack-lot semantics are preserved by\n\
+         validated (game-origin ref, ownership, unlocked, non-promo, tradable, buyback\n\
+         available/state) before delegating to existing buyback execution; non-tradable\n\
+         items report line error `item_not_tradable` in preview and execute\n\
+         `400 game_result_action_failed` with `item_code: \"item_not_tradable\"`; any failure\n\
+         returns exact `item_id`/`item_code` extras (plus `message`) and no mutation. Exact stack-lot semantics are preserved by\n\
          consuming the referenced stack lots through internal buyback `stack_id` with existing\n\
          half-up basis handling; missing usable price refs fail closed (`games_unavailable`,\n\
          never zero). No buyback step-downs, margins or suspension are bypassed. Auto-sell\n\
@@ -276,10 +277,12 @@ pub fn render_games_doc(artifact: &GamesArtifact, summary: &GamesValidationSumma
            `rng.below(10_000)` from `StreamRng::derive(seed, \"games_upgrade\", serial)` and win\n  \
            iff `roll_bps < chance_bps`.\n\
          - Targets allow the 15 catalog categories above; only `cases_capsules` and `keys` are\n  \
-           excluded, along with usable-price and non-vanilla requirements. Target expected value\n  \
+           excluded, along with usable-price and non-vanilla requirements. Non-tradable SKUs\n  \
+           (keys and the five collectible medal/trophy kinds) are excluded from target search\n  \
+           and rejected as targets/stakes with `item_not_tradable`. Target expected value\n  \
            must be strictly greater than stake.\n\
-         - Stakes must be owned, unlocked, non-escrowed/non-collateral/non-reserved and not\n  \
-           `promo_purchase`. Stack inputs `{{sku, qty}}` operate on separate `ItemStack` lots:\n  \
+         - Stakes must be owned, unlocked, non-escrowed/non-collateral/non-reserved, tradable\n  \
+           and not `promo_purchase`. Stack inputs `{{sku, qty}}` operate on separate `ItemStack` lots:\n  \
            duplicate SKU lines, non-stackables and zero qty are rejected; fully available lots\n  \
            are sorted by `(acquired_at_ms, id)`; requested qty is allocated across lots and\n  \
            consumed with half-up basis split preserving remaining lot basis; consumed units emit\n  \

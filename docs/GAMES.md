@@ -146,10 +146,11 @@ and `POST /api/games/result-actions/sell-to-vault`) accept at most
 returned outcomes whose estimated intrinsic value is **strictly `< threshold_cents`**
 (strict comparator) and whose Vault buyback is available. Preview shows each buyback
 quote and total. Execution is **all-or-nothing atomic**: every selected item is
-validated (game-origin ref, ownership, unlocked, non-promo, buyback available/state)
-before delegating to existing buyback execution; any failure returns
-`400 game_result_action_failed` with exact `item_id`/`item_code` extras (plus
-`message`) and no mutation. Exact stack-lot semantics are preserved by
+validated (game-origin ref, ownership, unlocked, non-promo, tradable, buyback
+available/state) before delegating to existing buyback execution; non-tradable
+items report line error `item_not_tradable` in preview and execute
+`400 game_result_action_failed` with `item_code: "item_not_tradable"`; any failure
+returns exact `item_id`/`item_code` extras (plus `message`) and no mutation. Exact stack-lot semantics are preserved by
 consuming the referenced stack lots through internal buyback `stack_id` with existing
 half-up basis handling; missing usable price refs fail closed (`games_unavailable`,
 never zero). No buyback step-downs, margins or suspension are bypassed. Auto-sell
@@ -171,10 +172,12 @@ not pollute game-result history.
   `rng.below(10_000)` from `StreamRng::derive(seed, "games_upgrade", serial)` and win
   iff `roll_bps < chance_bps`.
 - Targets allow the 15 catalog categories above; only `cases_capsules` and `keys` are
-  excluded, along with usable-price and non-vanilla requirements. Target expected value
+  excluded, along with usable-price and non-vanilla requirements. Non-tradable SKUs
+  (keys and the five collectible medal/trophy kinds) are excluded from target search
+  and rejected as targets/stakes with `item_not_tradable`. Target expected value
   must be strictly greater than stake.
-- Stakes must be owned, unlocked, non-escrowed/non-collateral/non-reserved and not
-  `promo_purchase`. Stack inputs `{sku, qty}` operate on separate `ItemStack` lots:
+- Stakes must be owned, unlocked, non-escrowed/non-collateral/non-reserved, tradable
+  and not `promo_purchase`. Stack inputs `{sku, qty}` operate on separate `ItemStack` lots:
   duplicate SKU lines, non-stackables and zero qty are rejected; fully available lots
   are sorted by `(acquired_at_ms, id)`; requested qty is allocated across lots and
   consumed with half-up basis split preserving remaining lot basis; consumed units emit

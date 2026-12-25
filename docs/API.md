@@ -4577,11 +4577,13 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   `503 games_unavailable`. Response is `RevisionEnvelope<UpgraderTargetPage>`
   (`items`, `total`, `next_cursor`); each row has `sku`, `name`, `category`,
   `rarity`, `image`, `stackable`, `expected_value_cents`,
-  `advisory_chance_bps` and `favorite`. Anonymous rows report
-  `favorite: false`; an active session merges only that profile's favorite
-  target SKUs. Presets are advisory suggestions only — the exact formula
-  remains authoritative. POST responses are non-cached (no ETag/cache
-  headers), do not use the idempotency cache and never mutate world state.
+  `advisory_chance_bps` and `favorite`. Non-tradable SKUs (keys and the five
+  collectible medal/trophy kinds) are excluded from search and favorites rows.
+  Anonymous rows report `favorite: false`; an active session merges only that
+  profile's favorite target SKUs. Presets are advisory suggestions only — the
+  exact formula remains authoritative. POST responses are non-cached (no
+  ETag/cache headers), do not use the idempotency cache and never mutate world
+  state.
 - `POST /api/games/upgrader/preview` — session cookie (no idempotency key).
   Request is `UpgradeRequest` (`#[serde(deny_unknown_fields)]`:
   `instance_ids` unique ids, `stacks` of `{sku, qty}` unique stackable SKUs
@@ -4589,15 +4591,16 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   `target_sku` or 1..=5 ordered `steps` of `{target_sku}`; `stop_on_win` or any
   unknown field returns `422 invalid_request`, never `invalid_upgrade_plan`;
   malformed JSON returns `400 invalid_request`). Stake items must be owned,
-  unlocked, non-escrowed/non-collateral/non-reserved, non-promo and usable
-  priced; target SKUs must use the 15-category allowlist (only
-  `cases_capsules`/`keys` excluded), be non-vanilla and have usable pricing;
+  unlocked, non-escrowed/non-collateral/non-reserved, non-promo, tradable and
+  usable priced; target SKUs must use the 15-category allowlist (only
+  `cases_capsules`/`keys` excluded), be non-vanilla, tradable and have usable
+  pricing (non-tradable stakes/targets report `item_not_tradable`);
   require target expected value strictly greater than stake
   (`upgrade_target_too_cheap`) and raw chance `>= 100` bps
   (`upgrade_chance_too_low`, never clamped up), then cap at `8,000` bps.
   Business validation failures (locked/promo/unavailable items,
-  `upgrade_too_many_items`, `upgrade_target_too_cheap`,
-  `upgrade_chance_too_low`, vanilla/excluded/unpriced
+  `item_not_tradable` stakes/targets, `upgrade_too_many_items`,
+  `upgrade_target_too_cheap`, `upgrade_chance_too_low`, vanilla/excluded/unpriced
   `upgrade_target_invalid`, or plan-shape `invalid_upgrade_plan`) return
   **HTTP 200** `RevisionEnvelope<UpgradePreviewResult>` with `valid: false` and
   `errors: [{code, message, field?}]` and no `preview`. A valid request
@@ -4629,7 +4632,8 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   `games_upgrader_execute`. Validation errors return `400` structured codes
   (`upgrade_target_invalid`, `upgrade_target_too_cheap`,
   `upgrade_chance_too_low`, `upgrade_too_many_items`,
-  `upgrade_item_unavailable`, `invalid_upgrade_plan`, `invalid_game_request`)
+  `upgrade_item_unavailable`, `item_not_tradable`, `invalid_upgrade_plan`,
+  `invalid_game_request`)
   with no mutation and are not cached; unknown fields/`stop_on_win` return
   `422 invalid_request`; missing/invalid `X-Idempotency-Key` returns
   `400 invalid_request`; absent artifact or unusable stake/target pricing
@@ -4730,16 +4734,16 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   `wallet_vault_cents` and `can_execute`. Business-invalid/unpriced lines are
   reported inside the 200 preview (`selected: false`, `error.code`,
   `can_execute: false`), including `games_unavailable` for missing usable
-  prices (never 0); an absent games artifact returns top-level
-  `503 games_unavailable`.
+  prices (never 0) and `item_not_tradable` for non-tradable items; an absent
+  games artifact returns top-level `503 games_unavailable`.
 - `POST /api/games/result-actions/sell-to-vault` — session cookie + required
   `X-Idempotency-Key` (scope `games.result_actions.sell_to_vault`; canonical
   hash covers ordered refs `kind`/`item_id`/qty presence/value plus optional
   threshold). Execution is all-or-nothing atomic on a trial clone: validate
   every referenced game-origin item (source in `game_case`/`upgrader`/
   `game_battle`, ownership, unlocked, non-promo, non-collateral/non-escrow,
-  usable PriceBook reference, buyback available/state, strict threshold
-  selection), then delegate selected items to the existing VAULT buyback
+  tradable, usable PriceBook reference, buyback available/state, strict
+  threshold selection), then delegate selected items to the existing VAULT buyback
   with exact internal `stack_id` lot identity and existing half-up basis
   handling — no bypass of buyback step-downs, margins or suspension, and no
   silent server auto-sell outside this user-triggered confirmed batch.
@@ -4747,7 +4751,8 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   `proceeds_cents`/`ledger_entry_id`, `skipped` lines,
   `total_proceeds_cents`, `wallet_vault_after_cents`) where `sold` proceeds
   sum exactly to actual Vault wallet credits; follow-up sales do not pollute
-  game history. Any per-item validation or buyback failure returns `400
+  game history. Any per-item validation or buyback failure (including
+  `item_not_tradable` for non-tradable items) returns `400
   game_result_action_failed` with the exact extras `item_id` and `item_code`
   (plus `message`):
 
