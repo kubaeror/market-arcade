@@ -81,15 +81,15 @@ not imported by tests, and excludes:
 There is no generated runtime code in `web/src/` today; if codegen is added
 later, exclude its output directory explicitly and document it here.
 
-Measured baseline on 2026-12-25 (584 tests / 134 files, including the Phase
-D2a CS.MONEY Exchange/trader parity and partner-inbox suites):
+Measured baseline on 2026-12-25 (586 tests / 134 files, including the Phase
+D2a CS.MONEY Exchange/trader parity, preview-blocker and partner-inbox suites):
 
 | Metric | Measured | CI threshold (`vite.config.ts`) |
 | --- | ---: | ---: |
-| Statements | 71.49% (8,314 / 11,628) | 62% |
-| Branches | 65.22% (9,026 / 13,838) | 55% |
-| Functions | 62.44% (2,240 / 3,587) | 53% |
-| Lines | 72.33% (7,927 / 10,958) | 63% |
+| Statements | 71.57% (8,341 / 11,654) | 62% |
+| Branches | 65.30% (9,065 / 13,882) | 55% |
+| Functions | 62.48% (2,244 / 3,591) | 53% |
+| Lines | 72.41% (7,955 / 10,985) | 63% |
 
 The thresholds keep ~9 points of headroom below the measured baseline so
 small coverage drift (e.g. a single statement) does not fail the gate. CI
@@ -156,18 +156,18 @@ changes and the Phase D2a CS.MONEY Exchange/trader workspace extraction). After
 Phase H0/H1 foundations + Market/Vault, H2/H3 Trade + Exchange/Quiet/Lots, H4/H5
 Inventory, Containers, Trade-Up, Auto-Buy and secondary-page alignment, H6
 QA/polish, B/F non-tradable/delete integration and D2a shared TradeWorkspace /
-offer inbox card parity the measured build is 2,100,592 B raw / 653,675 B gzip
+offer inbox card parity the measured build is 2,102,182 B raw / 653,991 B gzip
 total JS (one shared bundle per route + entry; CSS counted separately),
-152,792 B raw / 20,982 B gzip CSS and 457,327 B raw / 141,207 B gzip entry JS —
+152,820 B raw / 20,988 B gzip CSS and 457,330 B raw / 141,211 B gzip entry JS —
 still within the unchanged budgets below:
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,100,592 B | 2,160,000 B | 653,675 B | 665,000 B |
-| Total CSS (1 file) | 152,792 B | 165,000 B | 20,982 B | 22,500 B |
-| Largest JS chunk (`assets/index-*.js`) | 457,327 B | 600,000 B | 141,207 B | 175,000 B |
-| Entry JS (`assets/index-*.js`) | 457,327 B | 600,000 B | 141,207 B | 175,000 B |
-| Entry CSS (`assets/index-*.css`) | 152,792 B | 165,000 B | 20,982 B | 22,500 B |
+| Total JS (all chunks) | 2,102,182 B | 2,160,000 B | 653,991 B | 665,000 B |
+| Total CSS (1 file) | 152,820 B | 165,000 B | 20,988 B | 22,500 B |
+| Largest JS chunk (`assets/index-*.js`) | 457,330 B | 600,000 B | 141,211 B | 175,000 B |
+| Entry JS (`assets/index-*.js`) | 457,330 B | 600,000 B | 141,211 B | 175,000 B |
+| Entry CSS (`assets/index-*.css`) | 152,820 B | 165,000 B | 20,988 B | 22,500 B |
 
 Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting
 reduces the entry payload substantially (`543→452 kB` raw) while aggregate

@@ -321,6 +321,7 @@ export function TradeWorkspace({
           offer.setConfirmOpen(true)
         }}
         partnerName={partnerName}
+        partnerVaultBalanceCents={selectedPartner?.vault_balance_cents ?? null}
         submitLabel={offerBarSubmitLabel}
         message={showMessage ? offer.message : undefined}
         onMessageChange={showMessage ? offer.setMessage : undefined}

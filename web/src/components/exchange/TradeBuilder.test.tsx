@@ -630,6 +630,7 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
       name: 'Request trade with VAULT730 Trade Desk?',
     })
     expect(dialog).toHaveTextContent('Vault Balance after')
+    expect(dialog).toHaveTextContent('Partner Vault after')
     expect(dialog).toHaveTextContent('Exchange commission')
     expect(dialog).toHaveTextContent('Enjoy')
     expect(dialog).toHaveTextContent('Partner will accept')
@@ -675,6 +676,53 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
     )
     await user.click(within(dialog).getByRole('button', { name: 'Request trade' }))
     await waitFor(() => expect(hoisted.createOffer).toHaveBeenCalledTimes(1))
+  })
+
+  it('surfaces preview affordability/item blockers, partner Vault after and accessible disabled reason', async () => {
+    const user = userEvent.setup()
+    renderBuilder({ initialEntry: '/exchange?tab=trade&partner=trade_desk' })
+    const bar = screen.getByTestId('trade-offer-bar')
+    const submit = within(bar).getByRole('button', { name: 'Request trade' })
+    expect(submit).toBeDisabled()
+    expect(submit).toHaveAttribute('aria-describedby', 'trade-offer-status')
+    expect(within(bar).getByTestId('trade-offer-status')).toHaveTextContent(
+      'Add items or a Vault top-up to start an offer.',
+    )
+    expect(screen.getByText('Partner has $100,000.00')).toBeInTheDocument()
+
+    hoisted.preview.mockResolvedValue(
+      basePreview({
+        items_valid: false,
+        profile_can_afford: false,
+        partner_can_afford: false,
+        partner_vault_balance_cents: 500,
+        partner_required_vault_cents: 700,
+        reason: 'Items stale or unaffordable',
+      }),
+    )
+    await user.click(
+      within(screen.getByTestId('trade-grid')).getByRole('button', {
+        name: /Add.*Sticker \| Banana.*\$0\.32/,
+      }),
+    )
+    const blockers = await screen.findByTestId('trade-offer-blockers')
+    expect(blockers).toHaveAttribute('role', 'alert')
+    expect(blockers).toHaveTextContent(
+      'Some selected items are locked, escrowed or no longer available.',
+    )
+    expect(blockers).toHaveTextContent(
+      'Your Vault Balance cannot cover the top-up and commission.',
+    )
+    expect(blockers).toHaveTextContent('The partner cannot cover its Vault top-up.')
+    expect(screen.getByTestId('offer-partner-balance-after')).toHaveTextContent(
+      'Partner Vault after -$2.00',
+    )
+    expect(within(bar).getByTestId('trade-offer-status')).toHaveTextContent(
+      'Items stale or unaffordable',
+    )
+    expect(submit).toBeDisabled()
+    expect(submit).toHaveAttribute('aria-describedby', 'trade-offer-status')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('prefills a counter draft, syncs partner URL, and sends a counter offer', async () => {

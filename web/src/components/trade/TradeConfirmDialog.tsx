@@ -1,6 +1,6 @@
 import type { ExchangePreview } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { exchangePreviewDecisionMeta } from '../../lib/exchange'
+import { offerPartnerBalanceAfter, offerPreviewBlockers, exchangePreviewDecisionMeta } from '../../lib/exchange'
 import { formatUsd } from '../../lib/format'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { InlineError } from '../ui/States'
@@ -51,6 +51,7 @@ export function TradeConfirmDialog({
   message,
 }: TradeConfirmDialogProps) {
   const decisionMeta = decision ? exchangePreviewDecisionMeta(decision) : null
+  const previewBlockers = offerPreviewBlockers(preview)
   return (
     <ConfirmDialog
       open={open && preview != null}
@@ -80,6 +81,10 @@ export function TradeConfirmDialog({
             value={formatUsd(preview.profile_vault_balance_cents - preview.profile_required_vault_cents)}
             strong
           />
+          <SummaryRow
+            label="Partner Vault after"
+            value={formatUsd(offerPartnerBalanceAfter(preview))}
+          />
           {message && (
             <p className="rounded-control border border-line bg-bg/50 px-3 py-2 text-body-lg leading-relaxed text-text2">
               Message: {message}
@@ -92,8 +97,16 @@ export function TradeConfirmDialog({
               improve it.
             </p>
           )}
-          {!preview.items_valid && (
-            <p className="text-body-lg text-loss">One or more selected items are no longer available.</p>
+          {previewBlockers.length > 0 && (
+            <ul
+              role="alert"
+              aria-label="Offer blockers"
+              className="space-y-1 rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-body-lg leading-relaxed text-loss"
+            >
+              {previewBlockers.map((blocker) => (
+                <li key={blocker}>{blocker}</li>
+              ))}
+            </ul>
           )}
           {submitError != null && <InlineError error={submitError} />}
         </div>

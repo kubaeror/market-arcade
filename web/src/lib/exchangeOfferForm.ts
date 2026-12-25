@@ -1,8 +1,6 @@
 import type { ExchangeOfferStatus } from '../api/types'
 
 /** Offer toast copy helpers for the Exchange trade builder. */
-export { parseTopupInput } from './trade'
-
 export function statusToast(status: ExchangeOfferStatus): {
   tone: 'success' | 'info' | 'warning'
   title: string

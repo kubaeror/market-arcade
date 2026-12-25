@@ -108,21 +108,22 @@ export function OfferLinesGrid({
         : knownName && !isRawItemId(knownName)
           ? knownName
           : instanceDisplayName(id)
+    const variant = inventoryItem
+      ? tradeVariantLine({
+          kind: inventoryItem.kind,
+          edition: inventoryItem.edition,
+          wear: inventoryItem.wear,
+          float_micro: inventoryItem.float_micro,
+          qty: 1,
+        })
+      : null
     tiles.push({
       label,
       qty: 1,
       image: inventoryItem?.image,
       rarityColor: inventoryItem?.rarity_color,
       rarityName: inventoryItem?.rarity_name,
-      variant: inventoryItem
-        ? tradeVariantLine({
-            kind: inventoryItem.kind,
-            edition: inventoryItem.edition,
-            wear: inventoryItem.wear,
-            float_micro: inventoryItem.float_micro,
-            qty: 1,
-          })
-        : null,
+      variant: variant && !variant.startsWith('×') ? variant : null,
     })
   }
   for (const line of stacks) {
@@ -139,7 +140,7 @@ export function OfferLinesGrid({
       image: summary?.image ?? inventoryItem?.image,
       rarityColor: summary?.rarity_color ?? inventoryItem?.rarity_color,
       rarityName: summary?.rarity_name ?? inventoryItem?.rarity_name,
-      variant: `×${line.qty}`,
+      variant: null,
     })
   }
   return (
@@ -282,9 +283,6 @@ export function OfferCard({
             {formatUsd(receiveValue)}
           </p>
           <p className="text-micro text-text3">Partner value: you give → you receive</p>
-          <p className="text-body-lg text-text3">
-            Commission <span className="num">{formatUsd(offer.commission_cents)}</span>
-          </p>
         </div>
       </header>
 

@@ -138,4 +138,33 @@ describe('TradeOfferBar', () => {
     expect(status).toHaveTextContent('Top-up is too large')
     expect(status).toHaveTextContent('Preview failed')
   })
+
+  it('shows preview blockers, partner Vault after and links a disabled submit to the reason', () => {
+    renderBar({
+      preview: preview({
+        items_valid: false,
+        profile_can_afford: false,
+        partner_can_afford: false,
+        partner_vault_balance_cents: 500,
+        partner_required_vault_cents: 700,
+      }),
+      canSubmit: false,
+      partnerVaultBalanceCents: 100_000,
+    })
+    const blockers = screen.getByRole('alert')
+    expect(blockers).toHaveTextContent(
+      'Some selected items are locked, escrowed or no longer available.',
+    )
+    expect(blockers).toHaveTextContent(
+      'Your Vault Balance cannot cover the top-up and commission.',
+    )
+    expect(blockers).toHaveTextContent('The partner cannot cover its Vault top-up.')
+    expect(screen.getByTestId('offer-partner-balance-after')).toHaveTextContent(
+      'Partner Vault after -$2.00',
+    )
+    expect(screen.getByText('Partner has $1,000.00')).toBeInTheDocument()
+    const trade = screen.getByRole('button', { name: 'Trade' })
+    expect(trade).toBeDisabled()
+    expect(trade).toHaveAttribute('aria-describedby', 'trade-offer-status')
+  })
 })

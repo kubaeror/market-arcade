@@ -4,6 +4,7 @@ import { ArrowRight, Calculator, SlidersHorizontal, Wallet } from 'lucide-react'
 
 import type { ExchangePreview } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { offerPartnerBalanceAfter, offerPreviewBlockers } from '../../lib/exchange'
 import { formatSignedUsd, formatUsd } from '../../lib/format'
 import { Button } from '../ui/Button'
 import { FilterField } from '../ui/Filters'
@@ -34,6 +35,7 @@ export interface TradeOfferBarProps {
   isPending: boolean
   onSubmit: () => void
   partnerName: string
+  partnerVaultBalanceCents?: number | null
   submitLabel?: string
   message?: string
   onMessageChange?: (value: string) => void
@@ -64,6 +66,7 @@ export function TradeOfferBar({
   isPending,
   onSubmit,
   partnerName,
+  partnerVaultBalanceCents,
   submitLabel = 'Trade',
   message,
   onMessageChange,
@@ -75,6 +78,7 @@ export function TradeOfferBar({
   const balanceAfter = preview
     ? preview.profile_vault_balance_cents - preview.profile_required_vault_cents
     : vaultBalanceCents
+  const partnerBalanceAfter = preview ? offerPartnerBalanceAfter(preview) : null
   const counterCents =
     preview?.decision === 'counter' ? (preview.counter_profile_topup_cents ?? null) : null
   const diff =
@@ -82,6 +86,7 @@ export function TradeOfferBar({
       ? preview.profile_gives_value_cents - preview.partner_gives_value_cents
       : null
   const topupError = profileTopupError ?? partnerTopupError
+  const previewBlockers = offerPreviewBlockers(preview)
 
   return (
     <section
@@ -142,6 +147,7 @@ export function TradeOfferBar({
             onClick={onSubmit}
             disabled={!canSubmit}
             loading={isPending}
+            aria-describedby={!canSubmit ? 'trade-offer-status' : undefined}
             className="min-w-[76px] sm:min-w-[92px]"
           >
             {submitLabel}
@@ -149,24 +155,52 @@ export function TradeOfferBar({
         </div>
       </div>
 
-      {(preview || previewLoading || previewError != null || topupError) && (
-        <div
-          className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line/70 pt-1.5 text-micro"
-          data-testid="trade-offer-status"
-        >
-          {previewLoading && <span className="text-text3">Previewing offer…</span>}
-          {preview && <DecisionBadge decision={preview.decision} />}
-          {preview && (
-            <span className="num text-text3">
-              Commission {formatUsd(preview.commission_cents)} · Vault required{' '}
-              {formatUsd(preview.profile_required_vault_cents)}
-            </span>
-          )}
-          {preview?.reason && <span className="text-text2">{preview.reason}</span>}
-          {topupError && <span className="text-loss">{topupError}</span>}
-          {previewError != null && <InlineError error={previewError} onRetry={onRetryPreview} />}
-        </div>
-      )}
+      <div
+        id="trade-offer-status"
+        data-testid="trade-offer-status"
+        className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line/70 pt-1.5 text-micro"
+      >
+        {!preview && !previewLoading && previewError == null && !topupError && !hasTerms && (
+          <span className="text-text3">Add items or a Vault top-up to start an offer.</span>
+        )}
+        {!preview && !previewLoading && previewError == null && !topupError && hasTerms && (
+          <span className="text-text3">Waiting for preview…</span>
+        )}
+        {previewLoading && <span className="text-text3">Previewing offer…</span>}
+        {preview && <DecisionBadge decision={preview.decision} />}
+        {preview && (
+          <span className="num text-text3">
+            Commission {formatUsd(preview.commission_cents)} · Vault required{' '}
+            {formatUsd(preview.profile_required_vault_cents)}
+          </span>
+        )}
+        {preview && partnerBalanceAfter != null && (
+          <span
+            data-testid="offer-partner-balance-after"
+            className={cn(
+              'num',
+              partnerBalanceAfter < 0 ? 'font-semibold text-loss' : 'text-text3',
+            )}
+          >
+            Partner Vault after {formatUsd(partnerBalanceAfter)}
+          </span>
+        )}
+        {preview?.reason && <span className="text-text2">{preview.reason}</span>}
+        {topupError && <span className="text-loss">{topupError}</span>}
+        {previewError != null && <InlineError error={previewError} onRetry={onRetryPreview} />}
+        {previewBlockers.length > 0 && (
+          <ul
+            id="trade-offer-blockers"
+            data-testid="trade-offer-blockers"
+            role="alert"
+            className="basis-full space-y-1 rounded-control border border-loss/30 bg-loss/8 px-2.5 py-1.5 text-body-lg leading-relaxed text-loss"
+          >
+            {previewBlockers.map((issue) => (
+              <li key={issue}>{issue}</li>
+            ))}
+          </ul>
+        )}
+      </div>
 
       <div
         id="trade-offer-terms"
@@ -194,7 +228,14 @@ export function TradeOfferBar({
             </FilterField>
           </div>
           <div className="w-[136px] shrink-0">
-            <FilterField label="Partner top-up">
+            <FilterField
+              label="Partner top-up"
+              hint={
+                partnerVaultBalanceCents != null
+                  ? `Partner has ${formatUsd(partnerVaultBalanceCents)}`
+                  : undefined
+              }
+            >
               <div className="relative">
                 <span className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-micro text-text3">
                   $

@@ -1,6 +1,6 @@
 /** Exchange display helpers: partner models, offer directions and status copy. */
 
-import type { ExchangeOffer, PartnerModel } from '../api/types'
+import type { ExchangeOffer, ExchangePreview, PartnerModel } from '../api/types'
 import { formatCountdown, humanizeKey } from './format'
 
 export interface ModelMeta {
@@ -107,6 +107,33 @@ export function offerCanAccept(offer: ExchangeOffer, profileId: string): boolean
     return offer.profile_id === profileId
   }
   return offer.status === 'pending' && isIncomingOffer(offer, profileId)
+}
+
+/** Affordability/item-validity reasons that block submitting an Exchange offer. */
+export function offerPreviewBlockers(
+  preview: Pick<ExchangePreview, 'items_valid' | 'profile_can_afford' | 'partner_can_afford'> | null | undefined,
+): string[] {
+  if (!preview) {
+    return []
+  }
+  const blockers: string[] = []
+  if (!preview.items_valid) {
+    blockers.push('Some selected items are locked, escrowed or no longer available.')
+  }
+  if (!preview.profile_can_afford) {
+    blockers.push('Your Vault Balance cannot cover the top-up and commission.')
+  }
+  if (!preview.partner_can_afford) {
+    blockers.push('The partner cannot cover its Vault top-up.')
+  }
+  return blockers
+}
+
+/** Partner Vault Balance remaining after the partner's required top-up. */
+export function offerPartnerBalanceAfter(
+  preview: Pick<ExchangePreview, 'partner_vault_balance_cents' | 'partner_required_vault_cents'>,
+): number {
+  return preview.partner_vault_balance_cents - preview.partner_required_vault_cents
 }
 
 export function exchangePreviewDecisionMeta(decision: string): {

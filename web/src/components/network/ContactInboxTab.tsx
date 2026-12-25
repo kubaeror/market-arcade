@@ -2,7 +2,13 @@ import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowDownLeft, ArrowUpRight, Mail, MessageSquare, Shield } from 'lucide-react'
 
-import type { ContactDetail, ContactMessage, ExchangeOffer } from '../../api/types'
+import type {
+  ContactDetail,
+  ContactMessage,
+  ExchangeOffer,
+  InventoryItem,
+} from '../../api/types'
+import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
@@ -35,6 +41,7 @@ export function ContactInboxTab({
   onMarkRead: (message: ContactMessage) => void
   onClose: () => void
 }) {
+  const inventoryQuery = useInventoryList({ group_by: 'none' })
   const offerSkus = useMemo(() => {
     const skus = new Set<string>()
     for (const offer of openContactOffers) {
@@ -47,7 +54,20 @@ export function ContactInboxTab({
     return [...skus]
   }, [openContactOffers])
   const skuLookup = useSkuLookup(offerSkus)
-  const lookups = useMemo<OfferItemLookups>(() => ({ skuLookup }), [skuLookup])
+  const lookups = useMemo<OfferItemLookups>(() => {
+    const inventoryById = new Map<string, InventoryItem>()
+    const inventoryBySku = new Map<string, InventoryItem>()
+    for (const item of inventoryQuery.data?.items ?? []) {
+      const id = item.instance_id ?? item.id
+      if (id) {
+        inventoryById.set(id, item)
+      }
+      if (item.sku && !inventoryBySku.has(item.sku)) {
+        inventoryBySku.set(item.sku, item)
+      }
+    }
+    return { inventoryById, inventoryBySku, skuLookup }
+  }, [inventoryQuery.data?.items, skuLookup])
 
   return (
     <div className="space-y-4">
