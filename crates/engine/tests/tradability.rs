@@ -1263,7 +1263,7 @@ fn five_collectible_kinds_cannot_be_acquired_by_armory_quests_or_seeds() {
     let mut saw_key_offer = false;
     for rotation in 0..64u32 {
         let offers = engine::progression::armory::armory_offers(&hidden, rotation);
-        assert!(offers.first().is_some());
+        assert!(!offers.is_empty());
         for offer in offers {
             assert_ne!(offer.sku, HIDDEN_SKU);
             assert!(
@@ -2907,7 +2907,7 @@ fn credit_liquidation_of_promo_collateral_never_exceeds_cost_basis_guard() {
         .skip(tape_before)
         .filter(|entry| entry.venue == domain::enums::Venue::Liquidation)
         .collect();
-    assert!(prints.first().is_some(), "liquidation print expected");
+    assert!(!prints.is_empty(), "liquidation print expected");
     for entry in prints {
         assert!(
             entry.unit_price_cents <= guard,

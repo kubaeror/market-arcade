@@ -1469,7 +1469,7 @@ fn delete_profile_active_session_ends_session_and_removes_private_state() {
         world.profile(&bob).expect("bob").name,
         bob_profile_before.name
     );
-    assert_eq!(world.profile(&bob).expect("bob").retired, false);
+    assert!(!world.profile(&bob).expect("bob").retired);
     // Idempotent cleanup: a second delete returns profile_not_found and does
     // not mutate the snapshot.
     let snapshot_before_repeat = world.to_snapshot_value().expect("snapshot");
@@ -1664,15 +1664,14 @@ fn delete_profile_preserves_terminal_public_history_and_excludes_rankings() {
             .any(|entry| { entry.buyer_id == alice || entry.seller_id == alice })
     );
     assert!(
-        world
+        !world
             .tape_query(&engine::tape::TapeFilter {
                 actor_id: Some(alice.clone()),
                 limit: 500,
                 ..engine::tape::TapeFilter::default()
             })
             .items
-            .len()
-            > 0
+            .is_empty()
     );
     assert!(world.ledger.len() >= ledger_entries_before);
     assert!(world.ledger.iter().any(|entry| entry.profile_id == alice));
