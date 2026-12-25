@@ -69,9 +69,17 @@ export function FlashDealsStrip({
           const promoText = promoAvailabilityText(effectivePromoUnits, promo.qty_limit)
           const promoLabel = promoAvailabilityLabel(promoText, item.sale_cents)
           const promoHasUnits = effectivePromoUnits != null && effectivePromoUnits > 0
-          const width =
+          const allocationProgressBps =
             promo.qty_limit > 0
-              ? Math.max(0, Math.min(100, Math.round((promo.remaining_qty / promo.qty_limit) * 100)))
+              ? Math.max(
+                  0,
+                  Math.min(
+                    100,
+                    Math.round(
+                      ((promo.qty_limit - promo.remaining_qty) / promo.qty_limit) * 100,
+                    ),
+                  ),
+                )
               : 0
           return (
             <Link
@@ -108,10 +116,20 @@ export function FlashDealsStrip({
                     {formatUsd(item.reference_price_cents)}
                   </span>
                 </span>
-                <span className="mt-1 block h-1 overflow-hidden rounded-full bg-white/10">
+                <span
+                  className="mt-1 block h-1 overflow-hidden rounded-full bg-white/10"
+                  role="progressbar"
+                  aria-label="Promo allocation progress (raw counters)"
+                  aria-valuemin={0}
+                  aria-valuemax={Math.max(0, promo.qty_limit)}
+                  aria-valuenow={Math.max(0, Math.min(promo.qty_limit, promo.qty_sold))}
+                  title={`Promo allocation progress: ${promo.qty_sold} of ${promo.qty_limit} sold (${
+                    effectivePromoUnits != null ? `${effectivePromoUnits} currently purchasable` : 'no effective units'
+                  })`}
+                >
                   <span
                     className="block h-full rounded-full bg-gradient-to-r from-purple to-lavender"
-                    style={{ width: `${width}%` }}
+                    style={{ width: `${allocationProgressBps}%` }}
                   />
                 </span>
                 <span className="mt-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-micro text-text3">

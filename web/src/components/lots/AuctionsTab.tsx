@@ -239,6 +239,7 @@ export function AuctionsTab({
           void myLotsQuery.refetch()
         }}
         vaultBalanceCents={vaultBalanceCents}
+        worldTimeMs={worldTimeMs}
       />
       <p className="text-micro text-text3">
         Signed in as <span className="text-text2">{me.data?.name ?? 'trader'}</span>. Auction listing fee and

@@ -32,7 +32,7 @@ export function StickerCraftSummary({
             slot placement, cost basis and collector uplift.
           </p>
         ) : previewLoading && !activePreview ? (
-          <SkeletonRows rows={4} label="Loading…" />
+          <SkeletonRows rows={4} label="Loading sticker craft preview…" />
         ) : previewError != null ? (
           <InlineError error={previewError} />
         ) : activePreview ? (

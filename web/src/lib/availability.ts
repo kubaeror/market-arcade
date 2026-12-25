@@ -75,9 +75,9 @@ export function effectivePromoAvailableUnits(item: VaultPromoFields): number | n
 
 /** Effective promo units for a campaign/deal row (`0` when sold out/no promo). */
 export function campaignPromoAvailableUnits(
-  item: Pick<CampaignItemView, 'promo_id' | 'promo_available_units' | 'promo_remaining' | 'stock_units'>,
+  item: Pick<CampaignItemView, 'promo_id' | 'promo_available_units' | 'promo_remaining' | 'stock_units' | 'tradable'>,
 ): number | null {
-  if (!item.promo_id) {
+  if (!item.promo_id || !isItemTradable(item)) {
     return null
   }
   if (item.promo_available_units != null && Number.isFinite(item.promo_available_units)) {
@@ -86,6 +86,26 @@ export function campaignPromoAvailableUnits(
   const stock = Number.isFinite(item.stock_units) ? Math.max(0, item.stock_units) : 0
   const remaining = Number.isFinite(item.promo_remaining) ? Math.max(0, item.promo_remaining) : 0
   return Math.min(stock, remaining)
+}
+
+/**
+ * Legacy campaign fallback when `promo_available_units` is absent: sums the
+ * stock-capped effective units of the campaign's tradable promo items instead
+ * of trusting the raw campaign `stock_left` counter. Returns null when no
+ * tradable promo item can contribute a quantity.
+ */
+export function campaignFallbackAvailableUnits(items: CampaignItemView[]): number | null {
+  let hasPromoItem = false
+  let total = 0
+  for (const item of items) {
+    if (!isItemTradable(item) || !item.promo_id) {
+      continue
+    }
+    hasPromoItem = true
+    const effective = campaignPromoAvailableUnits(item)
+    total += effective != null ? effective : 0
+  }
+  return hasPromoItem ? total : null
 }
 
 export function promoAvailabilityText(

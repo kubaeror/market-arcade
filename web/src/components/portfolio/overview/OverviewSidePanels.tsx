@@ -13,18 +13,24 @@ import { Panel } from '../../ui/Card'
 import { SkeletonRows } from '../../ui/Skeleton'
 import { ShortcutLink, SmallStat } from './overviewParts'
 
-export function OverviewSidePanels({ items }: { items: InventoryItem[] }) {
+export function OverviewSidePanels({
+  items,
+  worldTimeMs = 0,
+}: {
+  items: InventoryItem[]
+  worldTimeMs?: number
+}) {
   const creditQuery = useCreditSummary(true)
   const credit = creditQuery.data?.summary
   const lockedListed = useMemo(() => {
     const locked = items.filter(
-      (item) => !isListedOrEscrowed(item) && isLockedOnAnyPlatform(item),
+      (item) => !isListedOrEscrowed(item) && isLockedOnAnyPlatform(item, worldTimeMs),
     )
     const listed = items.filter(isListedOrEscrowed)
     const lockedValue = locked.reduce((sum, item) => sum + item.value_cents, 0)
     const listedValue = listed.reduce((sum, item) => sum + item.value_cents, 0)
     return { locked, listed, lockedValue, listedValue }
-  }, [items])
+  }, [items, worldTimeMs])
 
   return (
     <div className="min-w-0 space-y-4">
@@ -43,7 +49,7 @@ export function OverviewSidePanels({ items }: { items: InventoryItem[] }) {
             }
           >
             {creditQuery.isLoading && !credit ? (
-              <SkeletonRows rows={4} label="Loading…" />
+              <SkeletonRows rows={4} label="Loading credit summary…" />
             ) : credit ? (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-2 text-[11px]">

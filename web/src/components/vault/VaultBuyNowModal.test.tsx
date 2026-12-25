@@ -114,4 +114,35 @@ describe('VaultBuyNowModal promo stock', () => {
     renderModal()
     expect(await screen.findAllByText('Promo sold out')).not.toHaveLength(0)
   })
+
+  it('keeps SKU promo stock separate from an unavailable unique instance line', async () => {
+    previewMock.mockResolvedValueOnce(
+      preview({
+        lines: [
+          {
+            index: 0,
+            kind: 'instance',
+            instance_id: 'inst_house_1',
+            sku: 'skin-x_fn_normal',
+            qty: 1,
+            unit_price_cents: 56_400,
+            promo_id: 'promo_1',
+            promo_discount_bps: 5_151,
+            promo_available_units: 2,
+            promo_qty_limit: 10,
+            available: 0,
+            valid: false,
+            line_total_cents: 56_400,
+            reason: 'instance_unavailable',
+          },
+        ],
+        all_available: false,
+        requires_confirmation: true,
+      }),
+    )
+    renderModal()
+    expect(await screen.findByText('2 of 10 left at promo price')).toBeInTheDocument()
+    expect(screen.getByText(/no longer available in the requested quantity/)).toBeInTheDocument()
+    expect(screen.queryByText('Promo sold out')).not.toBeInTheDocument()
+  })
 })

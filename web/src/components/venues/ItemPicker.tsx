@@ -28,6 +28,7 @@ export interface ItemPickerProps {
   heightClass?: string
   disabledReason?: string
   excludedNonTradableCount?: number
+  worldTimeMs?: number
 }
 
 /**
@@ -44,6 +45,7 @@ export function ItemPicker({
   heightClass = 'max-h-[420px]',
   disabledReason,
   excludedNonTradableCount = 0,
+  worldTimeMs = 0,
 }: ItemPickerProps) {
   const [query, setQuery] = useState('')
   const tradableItems = useMemo(() => filterTradableItems(items), [items])
@@ -61,10 +63,9 @@ export function ItemPicker({
       <EmptyState
         title={hiddenNonTradable > 0 ? 'No tradable items available' : emptyTitle}
         description={
-          disabledReason ??
-          (hiddenNonTradable > 0
+          hiddenNonTradable > 0
             ? `${NON_TRADABLE_REASON} Non-tradable items stay owned in your inventory but cannot be selected for trades.`
-            : emptyDescription)
+            : disabledReason ?? emptyDescription
         }
         icon={<PackageOpen className="size-5" />}
         className="py-8"
@@ -114,8 +115,8 @@ export function ItemPicker({
             const stackLine = !isInstance ? selection.stacks.find((line) => line.sku === item.sku) : undefined
             const stackQty = stackLine?.qty ?? 0
             const rowSelected = isInstance ? selectedInstance : stackQty > 0
-            const lockLabel = lockShortLabel(item)
-            const lockTitle = lockAriaLabel(item) ?? undefined
+            const lockLabel = lockShortLabel(item, worldTimeMs)
+            const lockTitle = lockAriaLabel(item, worldTimeMs) ?? undefined
             return (
               <ItemRow
                 key={item.id}

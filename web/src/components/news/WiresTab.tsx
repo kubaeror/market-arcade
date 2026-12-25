@@ -82,7 +82,7 @@ export function WiresTab() {
         </header>
         <div className="p-4">
           {wiresQuery.isLoading && !wiresQuery.data ? (
-            <SkeletonRows rows={6} label="Loading…" />
+            <SkeletonRows rows={6} label="Loading wires…" />
           ) : wiresQuery.isError && !wiresQuery.data ? (
             <ErrorState
               error={wiresQuery.error}

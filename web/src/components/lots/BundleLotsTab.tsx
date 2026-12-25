@@ -176,6 +176,7 @@ export function BundleLotsTab({
       <CreateBundleLotModal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
+        worldTimeMs={worldTimeMs}
         onCreated={() => {
           setStatus('live')
           setSearch('')

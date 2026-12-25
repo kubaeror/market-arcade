@@ -119,7 +119,7 @@ export function MarketDetailPage() {
           <div className="space-y-4">
             <Panel title="Loading chart"><Skeleton className="h-[280px] w-full" /></Panel>
           </div>
-          <Panel title="Order ticket"><SkeletonRows rows={8} label="Loading…" /></Panel>
+          <Panel title="Order ticket"><SkeletonRows rows={8} label="Loading order ticket…" /></Panel>
         </div>
       </PageShell>
     )
@@ -613,6 +613,7 @@ export function MarketDetailPage() {
                 bestBidCents={bestBid}
                 bestAskCents={bestAsk}
                 lastCents={detail.last_price_cents}
+                worldTimeMs={detail.world_time_ms}
               />
             </div>
           )}

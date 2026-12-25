@@ -26,14 +26,6 @@ export function isItemNonTradable(item: unknown): boolean {
   return !isItemTradable(item)
 }
 
-export function tradableLabel(item: unknown): string | null {
-  return isItemTradable(item) ? null : NOT_TRADABLE_LABEL
-}
-
-export function nonTradableReason(item: unknown): string | null {
-  return isItemTradable(item) ? null : NON_TRADABLE_REASON
-}
-
 export function filterTradableItems<T>(items: T[]): T[] {
   return items.filter((item) => isItemTradable(item))
 }

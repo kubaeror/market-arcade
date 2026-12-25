@@ -19,6 +19,7 @@ export function BorrowCollateralPanel({
   onToggle,
   onClearSelection,
   excludedNonTradableCount,
+  worldTimeMs = 0,
 }: {
   eligible: InventoryItem[]
   inventoryLoading: boolean
@@ -26,6 +27,7 @@ export function BorrowCollateralPanel({
   onToggle: (id: string) => void
   onClearSelection: () => void
   excludedNonTradableCount?: number
+  worldTimeMs?: number
 }) {
   const hiddenNonTradable = excludedNonTradableCount ?? 0
   return (
@@ -117,13 +119,13 @@ export function BorrowCollateralPanel({
                           <span className="num">
                             {item.kind === 'stack' ? `stack ×${item.qty}` : 'unique instance'}
                           </span>
-                          {lockShortLabel(item) && (
+                          {lockShortLabel(item, worldTimeMs) && (
                             <Badge
                               tone="outline"
                               className="px-1.5 py-0 text-micro"
-                              title={lockAriaLabel(item) ?? undefined}
+                              title={lockAriaLabel(item, worldTimeMs) ?? undefined}
                             >
-                              {lockShortLabel(item)}
+                              {lockShortLabel(item, worldTimeMs)}
                             </Badge>
                           )}
                         </div>

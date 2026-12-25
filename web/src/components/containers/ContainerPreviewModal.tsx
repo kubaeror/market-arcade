@@ -102,7 +102,7 @@ export function ContainerPreviewModal({
       }
     >
       {loading && !preview ? (
-        <SkeletonRows rows={8} label="Loading…" />
+        <SkeletonRows rows={8} label="Loading container preview…" />
       ) : error != null ? (
         <ErrorState error={error} title="Could not preview this opening" onRetry={onRetry} compact />
       ) : preview ? (
@@ -128,7 +128,7 @@ export function ContainerPreviewModal({
             />
             <Stat label="EV per open" value={formatUsd(preview.ev_per_open_cents)} />
             <Stat label="EV total" value={formatUsd(preview.ev_total_cents)} tone="lavender" />
-            <Stat label="Reward lock" value={formatDuration(preview.lock_ms)} />
+            <Stat label="Market reward lock" value={formatDuration(preview.lock_ms)} />
             <Stat label="Big pull threshold" value={formatUsd(preview.big_pull_threshold_cents)} />
           </div>
 

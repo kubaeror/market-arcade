@@ -173,14 +173,15 @@ export function creditErrorGuidance(
 export function eligibleCollateralItems(
   items: InventoryItem[],
   pledgedIds: string[],
+  nowMs?: number | null,
 ): InventoryItem[] {
   const pledged = new Set(pledgedIds)
   return items.filter(
     (item) =>
       !pledged.has(item.id) &&
-      !isLockedForNonMarket(item) &&
+      !isLockedForNonMarket(item, nowMs) &&
       !isListedOrEscrowed(item) &&
-      isAvailableForNonMarket(item) &&
+      isAvailableForNonMarket(item, nowMs) &&
       isItemTradable(item),
   )
 }

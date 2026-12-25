@@ -42,7 +42,7 @@ const ALLOCATION_COLORS = [
   '#f472b6',
 ]
 
-export function OverviewTab() {
+export function OverviewTab({ worldTimeMs }: { worldTimeMs: number }) {
   const meQuery = useMe(true)
   const inventoryQuery = useInventory(true)
   const positionsQuery = usePredictionPositions(true)
@@ -88,7 +88,7 @@ export function OverviewTab() {
   if (meQuery.isLoading && !me) {
     return (
       <div className="panel-surface p-4">
-        <SkeletonRows rows={8} label="Loading…" />
+        <SkeletonRows rows={8} label="Loading portfolio…" />
       </div>
     )
   }
@@ -128,7 +128,7 @@ export function OverviewTab() {
             tone="lavender-dim"
           >
             {inventoryQuery.isLoading && !inventory ? (
-              <SkeletonRows rows={4} label="Loading…" />
+              <SkeletonRows rows={4} label="Loading allocation…" />
             ) : allocation.length === 0 ? (
               <EmptyState
                 title="No inventory to allocate yet"
@@ -226,7 +226,7 @@ export function OverviewTab() {
                       <TD>
                         {(() => {
                           const listed = isListedOrEscrowed(item)
-                          const lock = lockShortLabel(item)
+                          const lock = lockShortLabel(item, worldTimeMs)
                           const label = listed ? 'Listed' : lock ?? 'Available'
                           return (
                             <Badge
@@ -258,7 +258,7 @@ export function OverviewTab() {
             }
           >
             {tapeQuery.isLoading && !tapeQuery.data ? (
-              <SkeletonRows rows={4} label="Loading…" />
+              <SkeletonRows rows={4} label="Loading transactions…" />
             ) : tapeItems.length === 0 ? (
               <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
                 No public fills involving your profile yet. Market, VAULT730, Exchange and Lot House
@@ -310,7 +310,7 @@ export function OverviewTab() {
           </Panel>
         </div>
 
-        <OverviewSidePanels items={items} />
+        <OverviewSidePanels items={items} worldTimeMs={worldTimeMs} />
       </div>
     </div>
   )

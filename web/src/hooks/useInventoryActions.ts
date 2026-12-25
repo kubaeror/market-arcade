@@ -11,7 +11,7 @@ import { formatUsd } from '../lib/format'
 import { uniqueEscrowOrderIds } from '../lib/inventory'
 import { invalidateInventoryState } from '../lib/invalidation'
 import { sellCandidateFromInventory, type SellCandidate } from '../lib/sell'
-import { isAvailableForMarket, lockBlockedReason } from '../lib/locks'
+import { isAvailableForMarket, isListedOrEscrowed, lockBlockedReason } from '../lib/locks'
 import { NON_TRADABLE_REASON, isItemTradable } from '../lib/tradability'
 import type { MoveSourceItem } from '../components/inventory/MoveToLockerModal'
 import type { MarketLinkEntry } from '../components/inventory/BulkMarketLinksModal'
@@ -137,10 +137,11 @@ export function useInventoryActions() {
     }
     const marketLocked = entries.find((entry) => !isAvailableForMarket(entry))
     if (marketLocked) {
+      const listed = isListedOrEscrowed(marketLocked)
       toast.error(
         lockBlockedReason(marketLocked, 'market') ??
-          'A selected item is listed in an open order.',
-        'Locked on Market',
+          (listed ? 'Listed in open order.' : 'Locked on Market until the lock expires.'),
+        listed ? 'Listed in open order' : 'Locked on Market',
       )
       return
     }
@@ -168,10 +169,11 @@ export function useInventoryActions() {
     }
     const marketLocked = entries.find((entry) => !isAvailableForMarket(entry))
     if (marketLocked) {
+      const listed = isListedOrEscrowed(marketLocked)
       toast.error(
         lockBlockedReason(marketLocked, 'market') ??
-          'A selected item is listed in an open order.',
-        'Locked on Market',
+          (listed ? 'Listed in open order.' : 'Locked on Market until the lock expires.'),
+        listed ? 'Listed in open order' : 'Locked on Market',
       )
       return
     }

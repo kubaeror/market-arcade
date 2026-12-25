@@ -233,6 +233,53 @@ describe('shop helpers', () => {
     })
   })
 
+  it('drops removed SKUs from snapshot line prices when rebuilding from preview', () => {
+    const previous: ShopExpectationSnapshot = {
+      termsKey: 'terms',
+      linePrices: {
+        'stack:sticker-103_stack': 1_200,
+        'stack:sticker-removed_stack': 900,
+      },
+      giveValueCents: 100,
+      receiveValueCents: 2_100,
+      topupCents: 2_000,
+    }
+    const snapshot = snapshotFromPreview(
+      {
+        ...preview,
+        receive_lines: [
+          {
+            index: 0,
+            kind: 'stack',
+            instance_id: null,
+            sku: 'sticker-103_stack',
+            qty: 2,
+            valid: true,
+            reason: null,
+            available: 3,
+            stock_units: 5,
+            normal_unit_price_cents: 2000,
+            unit_price_cents: 1300,
+            promo_savings_cents: 1400,
+            line_total_cents: 2600,
+            promo: null,
+            promo_id: null,
+            promo_discount_bps: null,
+            promo_end_at_ms: null,
+            promo_remaining_qty: null,
+            promo_qty_limit: null,
+            promo_available_units: null,
+          },
+        ],
+        changed_lines: [],
+      },
+      'terms',
+      previous,
+    )
+    expect(snapshot.linePrices).toEqual({ 'stack:sticker-103_stack': 1300 })
+    expect(snapshot.linePrices['stack:sticker-removed_stack']).toBeUndefined()
+  })
+
   it('formats blockers, changed lines, issues and typed errors', () => {
     const noPayout = shopNoPayoutWarning({
       ...preview,

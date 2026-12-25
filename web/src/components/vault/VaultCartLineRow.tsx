@@ -40,13 +40,16 @@ export function VaultCartLineRow({
   const invalidLine = previewLine ? !previewLine.valid : false
   const promoText = previewLine?.promo_id
     ? promoAvailabilityText(
-        previewLine.promo_available_units ?? previewLine.available,
+        previewLine.promo_available_units ??
+          (previewLine.kind === 'stack' ? previewLine.available : null),
         previewLine.promo_qty_limit,
       )
     : null
   const promoLabel = promoAvailabilityLabel(promoText, unitPrice)
   const promoHasUnits =
-    previewLine?.promo_available_units != null && previewLine.promo_available_units > 0
+    previewLine?.promo_id != null &&
+    (previewLine.promo_available_units ??
+      (previewLine.kind === 'stack' ? previewLine.available : 0)) > 0
 
   return (
     <div
@@ -114,15 +117,22 @@ export function VaultCartLineRow({
                   Unique · qty 1
                 </span>
               )}
-              {line.kind === 'stack' && (
+              {line.kind === 'stack' || promoText ? (
                 <p
-                  className={`num mt-1 text-micro ${promoText && !promoHasUnits ? 'text-warn' : 'text-text3'}`}
+                  className={cn(
+                    'num mt-1 text-micro',
+                    promoText
+                      ? promoHasUnits
+                        ? 'text-text3'
+                        : 'text-warn'
+                      : 'text-text3',
+                  )}
                   title={promoLabel ?? undefined}
                   aria-label={promoLabel ?? undefined}
                 >
                   {promoText ?? `${formatQty(available)} available`}
                 </p>
-              )}
+              ) : null}
             </div>
             <div className="text-right text-micro">
               <p className="num text-text2">

@@ -139,6 +139,7 @@ export function CreditPage() {
           <CollateralManager
             summary={summary}
             inventoryItems={inventoryItems}
+            worldTimeMs={worldNow}
           />
         </>
       ) : (
@@ -147,6 +148,7 @@ export function CreditPage() {
             summary={summary}
             inventoryItems={inventoryItems}
             inventoryLoading={inventoryQuery.isLoading && !inventoryQuery.data}
+            worldTimeMs={worldNow}
           />
           <section className="panel-surface overflow-hidden">
             <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">

@@ -5,9 +5,11 @@ import { useInventory } from '../../../hooks/queries'
 import {
   isAvailableForMarket,
   isListedOrEscrowed,
+  isLockedForMarket,
   lockAriaLabel as lockAriaFor,
   lockBlockedReason,
   lockShortLabel,
+  lockStatusLabel,
 } from '../../../lib/locks'
 
 export interface OwnedInstance {
@@ -29,6 +31,8 @@ export interface OwnedInstance {
 export interface OwnedInventoryState {
   instances: OwnedInstance[]
   availableStack: number | null
+  /** Market-lock/list/escrow reason when every owned stack unit is blocked. */
+  stackBlockedReason: string | null
   stackItems: InventoryItem[]
   isLoading: boolean
   isError: boolean
@@ -80,9 +84,24 @@ export function useOwnedInventory(
           .filter((item) => isAvailableForMarket(item, worldTimeMs))
           .reduce((sum, item) => sum + item.qty, 0)
       : 0
+    const blockedStackItems = stackItems.filter(
+      (item) => !isAvailableForMarket(item, worldTimeMs),
+    )
+    const lockedStackItem = blockedStackItems.find((item) =>
+      isLockedForMarket(item, worldTimeMs),
+    )
+    const stackBlockedReason =
+      stackItems.length > 0 && availableStack === 0
+        ? blockedStackItems.some(isListedOrEscrowed)
+          ? 'Listed in open order'
+          : lockedStackItem
+            ? (lockStatusLabel(lockedStackItem, worldTimeMs) ?? 'Locked on Market')
+            : null
+        : null
     return {
       instances,
       availableStack,
+      stackBlockedReason,
       stackItems,
       isLoading: enabled && isLoading,
       isError: enabled && isError,

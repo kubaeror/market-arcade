@@ -380,7 +380,7 @@ describe('InstanceOverviewTab sticker scraping', () => {
     },
   )
 
-  it('shows a not-tradable note in overview while keeping sticker craft controls independent', () => {
+  it('shows a non-tradable note in overview while keeping sticker craft controls independent', () => {
     renderTab({ entry: makeInstance({ tradable: false }) })
     expect(screen.getByRole('note')).toHaveTextContent(/Keys and collectible medals\/trophies are not tradable/)
     expect(screen.getAllByText('Not tradable').length).toBeGreaterThanOrEqual(1)
@@ -396,7 +396,23 @@ describe('InstanceOverviewTab sticker scraping', () => {
     expect(screen.getByRole('button', { name: 'List on Market' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Exchange' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Move to locker' })).toBeEnabled()
-    expect(screen.getByRole('note')).toHaveTextContent(/Moving to a locker, stickers and certification stay available/)
+    expect(screen.getByRole('note')).toHaveTextContent(/Moving to a locker stays available/)
+  })
+
+  it('explains that stack keys do not offer sticker/certification actions', () => {
+    const entry = makeInstance({
+      kind: 'stack',
+      id: 'stk_key',
+      instance_id: null,
+      stack_id: 'stk_key',
+      tradable: false,
+      stickers: [],
+    })
+    renderDrawer(entry)
+    fireEvent.click(screen.getByRole('tab', { name: 'Actions' }))
+    expect(screen.getByRole('note')).toHaveTextContent(
+      /Moving to a locker stays available; stickers and certification apply to unique instances only/,
+    )
   })
 
   it('gates Market and Vault/Trade actions separately for per-platform locks', async () => {

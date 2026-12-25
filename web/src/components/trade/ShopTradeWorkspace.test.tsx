@@ -1079,4 +1079,46 @@ describe('ShopTradeWorkspace', () => {
     resolveExecute(resultFor(hoisted.shopExecute.mock.calls[0]?.[0] as ShopTradeRequest))
     expect(await screen.findByTestId('shop-trade-result')).toBeInTheDocument()
   })
+
+  it('lets a selected sold-out stack be deselected from the refreshed shop card', async () => {
+    const user = userEvent.setup()
+    renderWorkspace()
+    await screen.findByTestId('shop-grid')
+    await user.click(
+      cardMainButton(screen.getByTestId('shop-grid'), 'shop-item-card', 'sticker-103_stack'),
+    )
+    expect(
+      cardMainButton(screen.getByTestId('shop-grid'), 'shop-item-card', 'sticker-103_stack'),
+    ).toHaveAttribute('aria-pressed', 'true')
+
+    hoisted.catalog = [
+      {
+        ...promoItem,
+        in_stock: false,
+        effective_available_units: 0,
+        stock_units: 0,
+        purchasable_stock_units: 0,
+      },
+      uniqueItem,
+    ]
+    await user.selectOptions(screen.getByLabelText('Sort shop items'), 'price_desc')
+    await waitFor(() =>
+      expect(
+        screen.getByTestId('shop-grid').querySelector('[data-sku="sticker-103_stack"]'),
+      ).toHaveTextContent(/Sold out/),
+    )
+    const soldOutToggle = cardMainButton(
+      screen.getByTestId('shop-grid'),
+      'shop-item-card',
+      'sticker-103_stack',
+    )
+    expect(soldOutToggle).toBeEnabled()
+    expect(soldOutToggle).toHaveAttribute('aria-pressed', 'true')
+    await user.click(soldOutToggle)
+    await waitFor(() =>
+      expect(
+        cardMainButton(screen.getByTestId('shop-grid'), 'shop-item-card', 'sticker-103_stack'),
+      ).toHaveAttribute('aria-pressed', 'false'),
+    )
+  })
 })

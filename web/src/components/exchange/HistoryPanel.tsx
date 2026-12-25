@@ -117,7 +117,7 @@ export function HistoryPanel({
         }
       >
         {offersQuery.isLoading ? (
-          <SkeletonRows rows={4} label="Loading…" />
+          <SkeletonRows rows={4} label="Loading closed offers…" />
         ) : offersQuery.isError ? (
           <ErrorState error={offersQuery.error} compact onRetry={() => void offersQuery.refetch()} />
         ) : closedOffers.length === 0 ? (
@@ -182,7 +182,7 @@ export function HistoryPanel({
         }
       >
         {myAdsQuery.isLoading ? (
-          <SkeletonRows rows={3} label="Loading…" />
+          <SkeletonRows rows={3} label="Loading wanted ad fills…" />
         ) : myAdsQuery.isError ? (
           <ErrorState error={myAdsQuery.error} compact onRetry={() => void myAdsQuery.refetch()} />
         ) : myAds.length === 0 ? (

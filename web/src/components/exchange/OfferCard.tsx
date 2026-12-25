@@ -97,12 +97,14 @@ export function OfferLinesGrid({
   inventoryNames,
   lookups,
   emptyLabel,
+  worldTimeMs = 0,
 }: {
   instances: string[]
   stacks: Array<{ sku: string; qty: number }>
   inventoryNames?: Map<string, string>
   lookups?: OfferItemLookups
   emptyLabel: string
+  worldTimeMs?: number
 }) {
   if (instances.length === 0 && stacks.length === 0) {
     return <p className="text-body-lg text-text3">{emptyLabel}</p>
@@ -138,8 +140,8 @@ export function OfferLinesGrid({
       rarityColor: inventoryItem?.rarity_color,
       rarityName: inventoryItem?.rarity_name,
       variant: variant && !variant.startsWith('×') ? variant : null,
-      lockLabel: inventoryItem ? lockShortLabel(inventoryItem) : null,
-      lockTitle: inventoryItem ? lockAriaLabel(inventoryItem) : null,
+      lockLabel: inventoryItem ? lockShortLabel(inventoryItem, worldTimeMs) : null,
+      lockTitle: inventoryItem ? lockAriaLabel(inventoryItem, worldTimeMs) : null,
     })
   }
   for (const line of stacks) {
@@ -157,8 +159,8 @@ export function OfferLinesGrid({
       rarityColor: summary?.rarity_color ?? inventoryItem?.rarity_color,
       rarityName: summary?.rarity_name ?? inventoryItem?.rarity_name,
       variant: null,
-      lockLabel: inventoryItem ? lockShortLabel(inventoryItem) : null,
-      lockTitle: inventoryItem ? lockAriaLabel(inventoryItem) : null,
+      lockLabel: inventoryItem ? lockShortLabel(inventoryItem, worldTimeMs) : null,
+      lockTitle: inventoryItem ? lockAriaLabel(inventoryItem, worldTimeMs) : null,
     })
   }
   return (
@@ -320,6 +322,7 @@ export function OfferCard({
             inventoryNames={names}
             lookups={lookups}
             emptyLabel="No items — Vault top-up only"
+            worldTimeMs={worldTimeMs}
           />
           {effectiveTopup > 0 && (
             <p className="num mt-2 text-body-lg text-lavender">+ {formatUsd(effectiveTopup)} Vault top-up</p>
@@ -338,6 +341,7 @@ export function OfferCard({
             inventoryNames={names}
             lookups={lookups}
             emptyLabel="No items — partner top-up only"
+            worldTimeMs={worldTimeMs}
           />
           {theirTopup > 0 && (
             <p className="num mt-2 text-body-lg text-lavender-dim">+ {formatUsd(theirTopup)} partner top-up</p>

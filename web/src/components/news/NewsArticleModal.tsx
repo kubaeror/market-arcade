@@ -116,7 +116,7 @@ export function NewsArticleModal({
       }
     >
       {detailQuery.isLoading && !article ? (
-        <SkeletonRows rows={8} label="Loading…" />
+        <SkeletonRows rows={8} label="Loading article…" />
       ) : detailQuery.isError || !article ? (
         <ErrorState
           error={detailQuery.error ?? new Error('Article unavailable')}

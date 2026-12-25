@@ -361,6 +361,7 @@ export function TradeWorkspace({
             item={inspect ? (inspect.cards[inspect.index] ?? null) : null}
             items={inspect?.cards ?? []}
             index={inspect?.index ?? 0}
+            worldTimeMs={worldTimeMs}
             onIndexChange={(nextIndex) =>
               setInspect((current) =>
                 current

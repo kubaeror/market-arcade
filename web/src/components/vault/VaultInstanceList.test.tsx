@@ -1,0 +1,140 @@
+import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { describe, expect, it, vi } from 'vitest'
+
+import type { VaultInstanceSummary, VaultItemDetail } from '../../api/types'
+import { VaultInstanceList } from './VaultInstanceList'
+
+function instance(overrides: Partial<VaultInstanceSummary> = {}): VaultInstanceSummary {
+  return {
+    id: 'inst_1',
+    float_micro: 67_300,
+    wear: 'fn',
+    edition: 'normal',
+    pattern_seed: 1,
+    pattern_label: null,
+    pattern_tier: null,
+    stickers: [],
+    provenance: {
+      eligible: false,
+      featured: false,
+      certificate: null,
+    } as unknown as VaultInstanceSummary['provenance'],
+    sale_cents: 12_000,
+    buyback_cents: 10_000,
+    promo_id: 'promo_1',
+    ...overrides,
+  }
+}
+
+function detail(overrides: Partial<VaultItemDetail> = {}): VaultItemDetail {
+  return {
+    sku: 'skin-x_fn_normal',
+    base_id: 'skin-x',
+    name: 'AK-47 | Test',
+    base_name: 'AK-47 | Test',
+    category: 'rifles',
+    category_name: 'Rifles',
+    rarity: 'rarity_rare_weapon',
+    rarity_name: 'Mil-Spec',
+    rarity_color: '#4b69ff',
+    collection: null,
+    collection_name: null,
+    wear: 'fn',
+    wear_name: 'Factory New',
+    edition: 'normal',
+    kind: 'unique_skin_variant',
+    stackable: false,
+    image: 'skin-x.png',
+    liquidity_tier: 'high',
+    tags: [],
+    provenance_class: 'none',
+    provenance_eligible: false,
+    reference_price_cents: 13_000,
+    fvm_cents: 12_000,
+    sale_cents: 12_000,
+    buyback_cents: 10_000,
+    buyback_available: true,
+    stock_units: 1,
+    soft_cap_units: 2,
+    hard_cap_units: 4,
+    target_units_micro: 1_000_000,
+    stock_health_bps: 5_000,
+    days_of_supply: 1,
+    intake_state: 'open',
+    category_state: 'open',
+    demand_score_bps: 5_000,
+    demand_label: 'steady',
+    promo: {
+      id: 'promo_1',
+      kind: 'flash',
+      sku: 'skin-x_fn_normal',
+      discount_bps: 2_500,
+      qty_limit: 10,
+      qty_sold: 4,
+      remaining_qty: 6,
+      start_at_ms: 1,
+      end_at_ms: 10_000_000,
+      active: true,
+      promo_available_units: 2,
+    },
+    promo_available_units: 2,
+    discount_vs_reference_bps: 2_500,
+    tradable: true,
+    description: null,
+    variants: [],
+    instances: [instance()],
+    quote: {} as never,
+    quota: null,
+    history: [],
+    recent_trades: [],
+    revision: 1,
+    world_time_ms: 1_000,
+    ...overrides,
+  }
+}
+
+describe('VaultInstanceList promo availability', () => {
+  it('keeps instance buy actions enabled while effective promo units remain', () => {
+    const onAdd = vi.fn()
+    const onBuy = vi.fn()
+    render(
+      <MemoryRouter>
+        <VaultInstanceList
+          detail={detail()}
+          instances={[instance()]}
+          onAdd={onAdd}
+          onBuy={onBuy}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Promo price')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Buy · \$120\.00/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Add AK-47 | Test to cart' })).toBeEnabled()
+    expect(screen.queryByText(/promo allocation is exhausted/i)).not.toBeInTheDocument()
+  })
+
+  it('shows Promo sold out and disables instance actions when effective promo units hit zero', () => {
+    const exhausted = detail({
+      promo_available_units: 0,
+      promo: {
+        ...detail().promo!,
+        promo_available_units: 0,
+      },
+      stock_units: 0,
+    })
+    render(
+      <MemoryRouter>
+        <VaultInstanceList
+          detail={exhausted}
+          instances={[instance()]}
+          onAdd={vi.fn()}
+          onBuy={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('button', { name: 'Promo sold out' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add AK-47 | Test to cart' })).toBeDisabled()
+    expect(screen.getByText(/promo allocation is exhausted/i)).toBeInTheDocument()
+  })
+})

@@ -261,6 +261,7 @@ export function QuietDesk({ profileId }: QuietDeskProps) {
             counterparties={counterparts}
             counterpartiesLoading={counterpartiesQuery.isLoading}
             coolingOff={exposure.cooling_off}
+            worldTimeMs={worldTimeMs}
             onDone={handleDone}
           />
         )}

@@ -29,6 +29,7 @@ export function QuietGivePanel({
   excludedNonTradableCount,
   give,
   onGiveChange,
+  worldTimeMs = 0,
 }: {
   mode: 'general' | 'indication' | 'counter'
   indication: QuietIndication | null
@@ -45,6 +46,7 @@ export function QuietGivePanel({
   excludedNonTradableCount?: number
   give: ItemSelection
   onGiveChange: (selection: ItemSelection) => void
+  worldTimeMs?: number
 }) {
   const indicationName = indication
     ? itemDisplayName({
@@ -151,6 +153,7 @@ export function QuietGivePanel({
               }
               heightClass="max-h-[360px]"
               excludedNonTradableCount={mode === 'indication' ? 0 : excludedNonTradableCount}
+              worldTimeMs={worldTimeMs}
             />
           </>
         )}

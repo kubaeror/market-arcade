@@ -484,4 +484,59 @@ describe('VaultCartDrawer preview freshness', () => {
     expect(await screen.findByText('Promo sold out')).toBeInTheDocument()
   })
 
+  it('shows SKU-level promo availability for an unavailable unique instance line', async () => {
+    const line = cartLine({
+      id: 'vc_instance',
+      kind: 'instance',
+      instanceId: 'inst_house_1',
+      qty: 1,
+      unitPriceCents: 12_000,
+      promoId: 'promo_1',
+      stockLimit: 1,
+    })
+    window.localStorage.setItem('vault730_cart_p_3', JSON.stringify([line]))
+    previewMock.mockResolvedValueOnce(
+      previewResponse({
+        lines: [
+          {
+            index: 0,
+            kind: 'instance',
+            instance_id: 'inst_house_1',
+            sku: 'skin-x_fn_normal',
+            qty: 1,
+            unit_price_cents: 12_000,
+            promo_id: 'promo_1',
+            promo_discount_bps: 2_500,
+            promo_available_units: 2,
+            promo_qty_limit: 10,
+            available: 0,
+            valid: false,
+            line_total_cents: 12_000,
+            reason: 'instance_unavailable',
+          },
+        ],
+        total_cents: 12_000,
+        expected_total_cents: 12_000,
+        all_available: false,
+        item_count: 1,
+      }),
+    )
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <MemoryRouter>
+            <VaultCartProvider profileId="p_3">
+              <VaultCartDrawer open onClose={() => undefined} />
+            </VaultCartProvider>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+    const row = await screen.findByTestId('vault-cart-line')
+    expect(await within(row).findByText('2 of 10 left at promo price')).toBeInTheDocument()
+    expect(within(row).getByText(/Unavailable/)).toBeInTheDocument()
+    expect(within(row).queryByText('Promo sold out')).not.toBeInTheDocument()
+  })
+
 })

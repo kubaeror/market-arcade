@@ -129,6 +129,7 @@ export interface TradeInspectModalProps {
   item: TradeCardData | null
   items: TradeCardData[]
   index: number
+  worldTimeMs?: number
   onIndexChange: (nextIndex: number) => void
   onClose: () => void
 }
@@ -139,6 +140,7 @@ export function TradeInspectModal({
   item,
   items,
   index,
+  worldTimeMs = 0,
   onIndexChange,
   onClose,
 }: TradeInspectModalProps) {
@@ -270,12 +272,12 @@ export function TradeInspectModal({
                 <Layers className="size-3" aria-hidden /> ×{item.qty}
               </span>
             )}
-            {lockFullLabel(item) && (
+            {lockFullLabel(item, worldTimeMs) && (
               <span
                 className="rounded-full border border-warn/40 bg-warn/10 px-2 py-1 text-warn"
-                title={lockAriaLabel(item) ?? undefined}
+                title={lockAriaLabel(item, worldTimeMs) ?? undefined}
               >
-                {lockFullLabel(item)}
+                {lockFullLabel(item, worldTimeMs)}
               </span>
             )}
           </div>

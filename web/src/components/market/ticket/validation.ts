@@ -30,6 +30,7 @@ function validateSellSelection(
   availableStack: number | null,
   qtyInput: string,
   errors: Record<string, string>,
+  availableStackReason?: string | null,
 ): { qty: number; instanceIds?: string[] } | null {
   if (side === 'sell' && unique) {
     if (selectedIds.length === 0) {
@@ -44,7 +45,9 @@ function validateSellSelection(
     return null
   }
   if (side === 'sell' && availableStack != null && qty > availableStack) {
-    errors.qty = `You only have ${availableStack} available to sell.`
+    errors.qty = `You only have ${availableStack} available to sell${
+      availableStackReason ? ` — ${availableStackReason}` : ''
+    }.`
     return null
   }
   return { qty }
@@ -58,6 +61,7 @@ export function validateLimitTicket(args: {
   unique: boolean
   selectedIds: string[]
   availableStack: number | null
+  availableStackReason?: string | null
 }): ValidationOutcome<OrderRequest> {
   const errors: Record<string, string> = {}
   const priceCents = parseUsdToCents(args.price)
@@ -72,6 +76,7 @@ export function validateLimitTicket(args: {
     args.availableStack,
     args.qty,
     errors,
+    args.availableStackReason,
   )
   if (Object.keys(errors).length > 0 || priceCents == null || !selection) {
     return { errors, valid: false, request: null }
@@ -97,6 +102,7 @@ export function validateMarketTicket(args: {
   unique: boolean
   selectedIds: string[]
   availableStack: number | null
+  availableStackReason?: string | null
 }): ValidationOutcome<OrderRequest> {
   const errors: Record<string, string> = {}
   const selection = validateSellSelection(
@@ -107,6 +113,7 @@ export function validateMarketTicket(args: {
     args.availableStack,
     args.qty,
     errors,
+    args.availableStackReason,
   )
   if (Object.keys(errors).length > 0 || !selection) {
     return { errors, valid: false, request: null }
@@ -133,6 +140,7 @@ export function validateIcebergTicket(args: {
   unique: boolean
   selectedIds: string[]
   availableStack: number | null
+  availableStackReason?: string | null
 }): ValidationOutcome<OrderRequest> {
   const errors: Record<string, string> = {}
   const priceCents = parseUsdToCents(args.price)
@@ -149,6 +157,7 @@ export function validateIcebergTicket(args: {
         args.availableStack,
         args.qty,
         errors,
+        args.availableStackReason,
       )
   const tip = parsePositiveInt(args.tipQty)
   if (tip == null) {
@@ -190,6 +199,7 @@ export function validateLadderTicket(args: {
   unique: boolean
   selectedIds: string[]
   availableStack: number | null
+  availableStackReason?: string | null
 }): ValidationOutcome<LadderRequest> {
   const errors: Record<string, string> = {}
   const steps = parsePositiveInt(args.steps)
@@ -219,7 +229,9 @@ export function validateLadderTicket(args: {
     if (totalQty == null) {
       errors.totalQty = 'Enter a whole total quantity of at least 1.'
     } else if (args.side === 'sell' && args.availableStack != null && totalQty > args.availableStack) {
-      errors.totalQty = `You only have ${args.availableStack} available to sell.`
+      errors.totalQty = `You only have ${args.availableStack} available to sell${
+        args.availableStackReason ? ` — ${args.availableStackReason}` : ''
+      }.`
     }
   }
   if (totalQty != null && steps != null && totalQty < steps) {

@@ -116,13 +116,16 @@ export function VaultBuyNowModal({
   const outOfStock = Boolean(previewLine && !previewLine.valid)
   const promoText = previewLine?.promo_id
     ? promoAvailabilityText(
-        previewLine.promo_available_units ?? previewLine.available,
+        previewLine.promo_available_units ??
+          (previewLine.kind === 'stack' ? previewLine.available : null),
         previewLine.promo_qty_limit,
       )
     : null
   const promoLabel = promoAvailabilityLabel(promoText, unitPrice)
   const promoHasUnits =
-    previewLine?.promo_available_units != null && previewLine.promo_available_units > 0
+    previewLine?.promo_id != null &&
+    (previewLine.promo_available_units ??
+      (previewLine.kind === 'stack' ? previewLine.available : 0)) > 0
   const openRedeem = () => window.dispatchEvent(new CustomEvent('vault:open-redeem'))
 
   return (

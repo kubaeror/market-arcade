@@ -36,9 +36,11 @@ type CollateralMode = 'add' | 'remove'
 export function CollateralManager({
   summary,
   inventoryItems,
+  worldTimeMs = 0,
 }: {
   summary: CreditSummaryView
   inventoryItems: InventoryItem[]
+  worldTimeMs?: number
 }) {
   const toast = useToast()
   const previewMutation = useCreditPreview()
@@ -59,10 +61,10 @@ export function CollateralManager({
   )
   const eligible = useMemo(
     () =>
-      eligibleCollateralItems(inventoryItems, pledgedIds).sort(
+      eligibleCollateralItems(inventoryItems, pledgedIds, worldTimeMs).sort(
         (a, b) => b.value_cents - a.value_cents,
       ),
-    [inventoryItems, pledgedIds],
+    [inventoryItems, pledgedIds, worldTimeMs],
   )
   const selectedAddItems = useMemo(
     () => eligible.filter((item) => selectedIds.includes(item.id)),
@@ -271,12 +273,12 @@ export function CollateralManager({
                             </p>
                             <p className="num text-micro text-text3">
                               {item.category_name}
-                              {lockShortLabel(item) ? (
+                              {lockShortLabel(item, worldTimeMs) ? (
                                 <span
                                   className="ml-1.5 inline-flex rounded-chip border border-line px-1.5 py-0 font-semibold text-text2"
-                                  title={lockAriaLabel(item) ?? undefined}
+                                  title={lockAriaLabel(item, worldTimeMs) ?? undefined}
                                 >
-                                  {lockShortLabel(item)}
+                                  {lockShortLabel(item, worldTimeMs)}
                                 </span>
                               ) : null}
                             </p>

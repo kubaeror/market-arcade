@@ -340,7 +340,9 @@ export function TradeUpPage() {
               </div>
               <div>
                 <p className="text-micro tracking-wide text-text3 uppercase">Output lock</p>
-                <p className="num mt-0.5 text-warn">Reward lock applied</p>
+                <p className="num mt-0.5 text-warn">
+                  Locked on Market (available on Vault/Trade immediately)
+                </p>
               </div>
             </div>
             <ul className="max-h-36 space-y-1 overflow-y-auto rounded-card border border-line/70 bg-bg/40 p-2 text-micro">

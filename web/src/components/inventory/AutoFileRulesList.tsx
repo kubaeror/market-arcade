@@ -34,7 +34,7 @@ export function AutoFileRulesList({
   return (
     <>
           {isLoading ? (
-            <SkeletonRows rows={4} label="Loading…" />
+            <SkeletonRows rows={4} label="Loading auto-file rules…" />
           ) : isError ? (
             <ErrorState
               error={error}

@@ -15,16 +15,16 @@ const production = Object.entries(modules).filter(
     !path.endsWith('/test/setup.ts'),
 )
 
-/** Legacy screens queued for migration in H6; each entry should shrink. */
+/** Decorative OfficeScene art intentionally keeps its custom sky/room palette inline. */
 const RAW_HEX_UTILITY_ALLOWLIST = new Set([
   // Decorative office scene art keeps its custom sky/room palette inline.
   'components/office/OfficeScene.tsx',
 ])
 
-/** SkinCard's rounded-[9px] is asserted by its visual contract test; token equals 9px. */
+/** SkinCard's rounded-[9px] is intentionally retained and asserted by its visual contract test; token equals 9px. */
 const ARBITRARY_RADIUS_ALLOWLIST = new Set(['components/skins/SkinCard.tsx'])
 
-/** Profile picker/landing screens still on legacy widths; queued for H6 polish. */
+/** Profile picker/landing screens intentionally retain their intrinsic widths. */
 const PAGE_WIDTH_ALLOWLIST = new Set([
   'pages/profiles/ProfilePickerPage.tsx',
   'pages/profiles/landing/LandingHeader.tsx',

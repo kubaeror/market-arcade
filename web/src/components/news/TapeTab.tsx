@@ -282,7 +282,7 @@ export function TapeTab() {
 
         {tapeQuery.isLoading && !tapeQuery.data ? (
           <div className="p-4">
-            <SkeletonRows rows={8} label="Loading…" />
+            <SkeletonRows rows={8} label="Loading global tape…" />
           </div>
         ) : tapeQuery.isError && !tapeQuery.data ? (
           <div className="p-4">

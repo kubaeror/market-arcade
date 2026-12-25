@@ -211,7 +211,8 @@ suite in its dedicated `e2e` CI job (see `.github/workflows/ci.yml`).
   Credit, Office, Operator, Screener, Replay, Sticker Boom) use `PageShell`
   widths, `PageHeader` (or the `hero-surface` token), shared `Table`/tabs/
   pagination and token colors. Only the profile picker/landing intrinsic
-  widths and OfficeScene art hex remain in the design-system guard allowlists.
+  widths, the OfficeScene decorative art hex palette and SkinCard's documented
+  `rounded-[9px]` contract remain in the design-system guard allowlists.
 - Campaign/deals wiring: `/api/vault/campaigns` drives the hero carousel and
   `/api/vault/deals` drives the storefront rows; `/vault?campaign=...&promo_only=true`
   CTA links translate to `only_sale=true` plus campaign filter metadata.

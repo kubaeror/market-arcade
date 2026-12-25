@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -261,6 +262,12 @@ describe('VaultDetailPage CS.MONEY layout', () => {
     renderPage()
     expect(await screen.findByRole('heading', { name: 'AK-47 | Test Skin' })).toBeInTheDocument()
     expect(screen.getByText('PROMO -11%')).toBeInTheDocument()
+    expect(screen.getByText(/Flash deal · allocation 4 \/ 10 sold/)).toBeInTheDocument()
+    const progress = screen.getByRole('progressbar')
+    expect(progress).toHaveAttribute('aria-valuenow', '4')
+    expect(progress.getAttribute('title')).toMatch(
+      /Promo allocation progress: 4 of 10 sold \(3 currently purchasable\)/,
+    )
     expect(screen.getByText('3 of 10 left at promo price')).toBeInTheDocument()
     expect(screen.queryByText(/6 of 10/)).not.toBeInTheDocument()
     expect(screen.getAllByText('$89.00').length).toBeGreaterThanOrEqual(1)
@@ -369,6 +376,88 @@ describe('VaultDetailPage CS.MONEY layout', () => {
     expect(
       screen.getAllByText(/Keys and collectible medals\/trophies are not tradable/).length,
     ).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(/Buyback, promos, intake and trading are disabled/)).toBeInTheDocument()
+    expect(screen.queryByText('Buyback margin')).not.toBeInTheDocument()
+    expect(screen.queryByText('Normal buyback')).not.toBeInTheDocument()
+    expect(screen.queryByText('Min margin guard')).not.toBeInTheDocument()
+    expect(screen.queryByText(/bounded by stock \/ promo cap/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/buyback quotes are reduced/)).not.toBeInTheDocument()
+  })
+
+  it('does not copy a key/instance promo id into the cart when the SKU is non-tradable', async () => {
+    const user = userEvent.setup()
+    const keySku = 'key-cs20_stack'
+    const instancePromo: VaultItemDetail = {
+      ...detail,
+      sku: keySku,
+      base_id: 'key-cs20',
+      name: 'CS20 Case Key',
+      base_name: 'CS20 Case Key',
+      category: 'keys',
+      category_name: 'Keys',
+      collection: null,
+      collection_name: null,
+      wear: null,
+      wear_name: null,
+      edition: null,
+      kind: 'unique_skin_variant',
+      stackable: false,
+      sale_cents: 250,
+      reference_price_cents: 260,
+      fvm_cents: 250,
+      buyback_cents: null,
+      buyback_available: false,
+      discount_vs_reference_bps: 0,
+      promo_purchase: false,
+      tradable: false,
+      variants: [],
+      instances: [
+        {
+          id: 'inst_key_1',
+          float_micro: 67_300,
+          wear: null,
+          edition: null,
+          pattern_seed: 1,
+          pattern_label: null,
+          pattern_tier: null,
+          stickers: [],
+          provenance: {
+            eligible: false,
+            featured: false,
+            certificate: null,
+          } as unknown as VaultItemDetail['instances'][number]['provenance'],
+          sale_cents: 250,
+          buyback_cents: null,
+          promo_id: 'promo_key',
+        },
+      ],
+      quote: {
+        ...detail.quote,
+        sku: keySku,
+        stackable: false,
+        sale_cents: 250,
+        buyback_cents: null,
+        normal_buyback_cents: null,
+        promo: null,
+        buyback_suspended: false,
+        stock_units: 1,
+      },
+      history: [],
+      recent_trades: [],
+    }
+    localStorage.removeItem('vault730_cart_p_0001')
+    stubApi({ detail: instancePromo })
+    renderPage(keySku)
+    expect(await screen.findByRole('heading', { name: 'CS20 Case Key' })).toBeInTheDocument()
+    const addButtons = screen.getAllByRole('button', { name: /Add CS20 Case Key to cart/ })
+    await user.click(addButtons[0])
+    await waitFor(() => {
+      const stored = JSON.parse(
+        localStorage.getItem('vault730_cart_p_0001') ?? '[]',
+      ) as Array<{ promoId?: string | null }>
+      expect(stored).toHaveLength(1)
+      expect(stored[0].promoId).toBeNull()
+    })
   })
 
   it('shows Promo sold out in the hero when effective promo units are zero', async () => {
@@ -388,8 +477,39 @@ describe('VaultDetailPage CS.MONEY layout', () => {
     renderPage()
     expect(await screen.findByRole('heading', { name: 'AK-47 | Test Skin' })).toBeInTheDocument()
     expect(screen.getByText('Promo sold out')).toBeInTheDocument()
+    expect(screen.queryByText(/^PROMO/)).not.toBeInTheDocument()
     expect(screen.queryByText(/6 of 10/)).not.toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: /Sold out/ })[0]).toBeDisabled()
+  })
+
+  it('renders the clean non-tradable error state for item_not_tradable vault detail errors', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith(`/api/vault/items/${SKU}`) && !url.includes('/api/vault/items?')) {
+        return jsonResponse(
+          {
+            error: {
+              code: 'item_not_tradable',
+              message: 'This item is not tradable',
+              sku: SKU,
+            },
+          },
+          409,
+        )
+      }
+      if (url.startsWith('/api/watchlist')) {
+        return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
+      }
+      return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
+    })
+    renderPage()
+    expect(
+      await screen.findByRole('heading', { name: 'This item is not available in VAULT730' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/This SKU is not part of the VAULT730 retail or trading catalog/),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add to cart' })).not.toBeInTheDocument()
   })
 
 })

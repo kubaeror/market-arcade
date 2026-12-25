@@ -13,14 +13,13 @@ import type {
   ShopTradeIssue,
   ShopTradePreview,
   ShopTradeRequest,
-  VaultInstanceSummary,
 } from '../api/types'
 import {
   effectivePromoAvailableUnits,
   promoAvailabilityLabel,
   promoAvailabilityText,
 } from './availability'
-import { formatFloatMicro, formatUsd } from './format'
+import { formatUsd } from './format'
 import { lockErrorMessage } from './locks'
 import { itemDisplayName, skuDisplayName } from './skuDisplay'
 import type { SkinCardData } from './skinCard'
@@ -160,13 +159,27 @@ export function snapshotFromPreview(
   termsKey: string,
   previous: ShopExpectationSnapshot | null,
 ): ShopExpectationSnapshot {
-  const linePrices: Record<string, number> = { ...(previous?.linePrices ?? {}) }
+  const linePrices: Record<string, number> = {}
   for (const line of preview.receive_lines) {
     const key =
       line.kind === 'instance' && line.instance_id
         ? instanceLineKey(line.instance_id)
         : stackLineKey(line.sku)
     linePrices[key] = line.unit_price_cents
+  }
+  // Preserve prior prices only for lines explicitly listed as changed and absent
+  // from the response; removed selection lines must not retain stale SKUs.
+  if (previous) {
+    const seen = new Set(Object.keys(linePrices))
+    for (const change of preview.changed_lines) {
+      const key =
+        change.instance_id != null
+          ? instanceLineKey(change.instance_id)
+          : stackLineKey(change.sku)
+      if (!seen.has(key) && previous.linePrices[key] != null) {
+        linePrices[key] = previous.linePrices[key]
+      }
+    }
   }
   return {
     termsKey,
@@ -442,12 +455,6 @@ export function shopConflictChanges(error: unknown): CheckoutChange[] {
   }
   const changes = error.extra<CheckoutChange[]>('changed_lines')
   return Array.isArray(changes) ? changes : []
-}
-
-export function shopInstanceVariant(instance: VaultInstanceSummary): string {
-  const wear = instance.wear ? instance.wear.toUpperCase() : null
-  const parts = [wear, formatFloatMicro(instance.float_micro)].filter(Boolean)
-  return parts.join(' · ')
 }
 
 export function shopGiveLineLabel(

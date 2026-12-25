@@ -325,6 +325,34 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     expect(screen.queryByRole('button', { name: 'Add to basket' })).not.toBeInTheDocument()
   })
 
+  it('renders the non-tradable empty state for item_not_tradable detail errors', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith(`/api/market/items/${SKU}`)) {
+        return jsonResponse(
+          {
+            error: {
+              code: 'item_not_tradable',
+              message: 'This item is not tradable',
+              sku: SKU,
+            },
+          },
+          409,
+        )
+      }
+      return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
+    })
+    renderPage()
+    expect(
+      await screen.findByRole('heading', { name: 'This item is not tradable on the Market' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Keys and collectible medals\/trophies are not listed on the Market/),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add to basket' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('order-ticket')).not.toBeInTheDocument()
+  })
+
   it('keeps the order ticket visible by default and moves book/trades/stats into tabs below', async () => {
     stubApi()
     const user = userEvent.setup()

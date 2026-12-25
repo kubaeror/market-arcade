@@ -119,7 +119,7 @@ export function AnalystTab() {
               </span>
             </div>
             {consensusQuery.isLoading && !consensusQuery.data ? (
-              <SkeletonRows rows={8} label="Loading…" />
+              <SkeletonRows rows={8} label="Loading analyst desk…" />
             ) : consensusQuery.isError && !consensusQuery.data ? (
               <ErrorState
                 error={consensusQuery.error}
@@ -199,7 +199,7 @@ export function AnalystTab() {
             }
           >
             {firmReports.loading && firmReports.reports.length === 0 ? (
-              <SkeletonRows rows={5} label="Loading…" />
+              <SkeletonRows rows={5} label="Loading consensus…" />
             ) : firmReports.error && firmReports.reports.length === 0 ? (
               <ErrorState
                 error={firmReports.error}
@@ -274,7 +274,7 @@ export function AnalystTab() {
             tone="lavender"
           >
             {sentimentQuery.isLoading && !sentiment ? (
-              <SkeletonRows rows={4} label="Loading…" />
+              <SkeletonRows rows={4} label="Loading analyst signals…" />
             ) : sentimentQuery.isError && !sentiment ? (
               <ErrorState
                 error={sentimentQuery.error}

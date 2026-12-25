@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 
-import type { ExchangeOffer } from '../../api/types'
+import type { ExchangeOffer, InventoryItem } from '../../api/types'
 import { statusToast } from '../../lib/exchangeOfferForm'
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useTradeFavoritesController } from '../../hooks/useTradeFavorites'
 import { useTradeOffer } from '../../hooks/useTradeOffer'
-import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useExchangePartners, useTradeItems } from '../../hooks/venueQueries'
+import { isAvailableForNonMarket } from '../../lib/locks'
+import { filterTradableItems } from '../../lib/tradability'
 import {
   DEFAULT_TRADE_FILTERS,
   parseTradeFilters,
@@ -30,6 +31,36 @@ export interface TradeBuilderProps {
   initialPartnerId?: string
   onDraftConsumed: () => void
   onCreated: (offer: ExchangeOffer) => void
+}
+
+function sanitizeGiveSelection(
+  selection: { instances: string[]; stacks: Array<{ sku: string; qty: number }> },
+  inventory: InventoryItem[],
+  nowMs: number,
+): { instances: string[]; stacks: Array<{ sku: string; qty: number }> } {
+  const available = filterTradableItems(inventory).filter((item) =>
+    isAvailableForNonMarket(item, nowMs),
+  )
+  const instanceIds = new Set(
+    available
+      .filter((item) => item.kind === 'instance')
+      .map((item) => item.instance_id ?? item.id),
+  )
+  const stackQty = new Map<string, number>()
+  for (const item of available) {
+    if (item.kind === 'stack') {
+      stackQty.set(item.sku, (stackQty.get(item.sku) ?? 0) + Math.max(0, item.qty))
+    }
+  }
+  return {
+    instances: [...new Set(selection.instances.filter((id) => instanceIds.has(id)))],
+    stacks: selection.stacks
+      .map((line) => ({
+        sku: line.sku,
+        qty: Math.floor(Math.min(Math.max(0, line.qty), stackQty.get(line.sku) ?? 0)),
+      }))
+      .filter((line) => line.qty > 0),
+  }
 }
 
 /**
@@ -126,21 +157,46 @@ export function TradeBuilder({
   })
   const { favoriteSet, handleToggleFavorite } = useTradeFavoritesController(profileId)
 
-  useResetOnChange(draft, () => {
+  const draftAppliedKeyRef = useRef<string | null>(null)
+  const draftKey = draft ? `${draft.counterId}:${draft.offer.id}` : ''
+
+  useEffect(() => {
     if (!draft) {
+      draftAppliedKeyRef.current = null
       return
     }
+    if (!inventoryQuery.data) {
+      return
+    }
+    if (draftAppliedKeyRef.current === draftKey) {
+      return
+    }
+    draftAppliedKeyRef.current = draftKey
     const existing = draft.offer
     const mine = existing.profile_id === profileId
+    const rawGive = mine
+      ? {
+          instances: existing.profile_gives_instances,
+          stacks: existing.profile_gives_stacks,
+        }
+      : {
+          instances: existing.profile_receives_instances,
+          stacks: existing.profile_receives_stacks,
+        }
+    const receive = mine
+      ? {
+          instances: existing.profile_receives_instances,
+          stacks: existing.profile_receives_stacks,
+        }
+      : {
+          instances: existing.profile_gives_instances,
+          stacks: existing.profile_gives_stacks,
+        }
+    const nowMs =
+      tradeQuery.data?.world_time_ms ?? inventoryQuery.data.world_time_ms ?? 0
     offer.setCounterId(draft.counterId)
-    offer.setGive({
-      instances: mine ? existing.profile_gives_instances : existing.profile_receives_instances,
-      stacks: mine ? existing.profile_gives_stacks : existing.profile_receives_stacks,
-    })
-    offer.setReceive({
-      instances: mine ? existing.profile_receives_instances : existing.profile_gives_instances,
-      stacks: mine ? existing.profile_receives_stacks : existing.profile_gives_stacks,
-    })
+    offer.setGive(sanitizeGiveSelection(rawGive, inventoryQuery.data.items ?? [], nowMs))
+    offer.setReceive(receive)
     offer.setProfileTopup(
       existing.profile_topup_cents > 0 ? (existing.profile_topup_cents / 100).toFixed(2) : '',
     )
@@ -152,7 +208,7 @@ export function TradeBuilder({
     offer.setSubmitError(null)
     offer.setConfirmOpen(false)
     offer.setLastOffer(null)
-  })
+  }, [draft, draftKey, inventoryQuery.data, offer, profileId, tradeQuery.data?.world_time_ms])
 
   const currentPartnerParam = searchParams.get('partner')?.trim() ?? ''
   useEffect(() => {
@@ -172,8 +228,19 @@ export function TradeBuilder({
       })
       return
     }
+    if (!inventoryQuery.data || draftAppliedKeyRef.current !== draftKey) {
+      return
+    }
     onDraftConsumed()
-  }, [draft, draftPartnerId, currentPartnerParam, applyParams, onDraftConsumed])
+  }, [
+    draft,
+    draftKey,
+    draftPartnerId,
+    currentPartnerParam,
+    applyParams,
+    inventoryQuery.data,
+    onDraftConsumed,
+  ])
 
   const partnerName =
     selectedPartner?.name ?? tradeQuery.data?.partner?.name ?? 'VAULT730 Trade Desk'

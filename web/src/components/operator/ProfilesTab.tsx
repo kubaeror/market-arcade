@@ -120,7 +120,7 @@ export function ProfilesTab({
       </header>
       {profilesQuery.isLoading && !profilesQuery.data ? (
         <div className="p-4">
-          <SkeletonRows rows={6} label="Loading…" />
+          <SkeletonRows rows={6} label="Loading profiles…" />
         </div>
       ) : profilesQuery.isError && !profilesQuery.data ? (
         <div className="p-4">

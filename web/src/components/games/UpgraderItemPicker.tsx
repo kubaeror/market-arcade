@@ -30,6 +30,8 @@ export interface UpgraderItemPickerProps {
   disabled?: boolean
   inputSummaries?: UpgradeInputSummary[]
   className?: string
+  /** World time used to treat expired cached locks as inert. */
+  worldTimeMs?: number
 }
 
 interface StakeEntry {
@@ -44,7 +46,7 @@ interface StakeEntry {
   unavailableReason: string | null
 }
 
-function itemUnavailableReason(item: InventoryItem): string | null {
+function itemUnavailableReason(item: InventoryItem, worldTimeMs: number): string | null {
   if (item.promo_purchase) {
     return 'Promo purchase cannot be staked'
   }
@@ -57,8 +59,8 @@ function itemUnavailableReason(item: InventoryItem): string | null {
   }
   // Games are Platform 2: a Market-only lock leaves the item stakeable;
   // only a Vault/Trade lock blocks selection (same-platform actions stay on).
-  if (isLockedForNonMarket(item)) {
-    return lockShortLabel(item) ?? 'Locked on Vault/Trade'
+  if (isLockedForNonMarket(item, worldTimeMs)) {
+    return lockShortLabel(item, worldTimeMs) ?? 'Locked on Vault/Trade'
   }
   if (item.qty <= 0) {
     return 'No eligible units'
@@ -79,7 +81,7 @@ function flattenInventoryItems(items: InventoryItem[] | undefined, groups: Inven
   return groups.flat()
 }
 
-function buildStakeEntries(items: InventoryItem[]): StakeEntry[] {
+function buildStakeEntries(items: InventoryItem[], worldTimeMs: number): StakeEntry[] {
   const entries: StakeEntry[] = []
   const stackGroups = new Map<string, InventoryItem[]>()
   for (const item of items) {
@@ -92,7 +94,7 @@ function buildStakeEntries(items: InventoryItem[]): StakeEntry[] {
       }
       continue
     }
-    const reason = itemUnavailableReason(item)
+    const reason = itemUnavailableReason(item, worldTimeMs)
     entries.push({
       key: `instance:${item.id}`,
       itemId: item.instance_id ?? item.id,
@@ -106,7 +108,7 @@ function buildStakeEntries(items: InventoryItem[]): StakeEntry[] {
     })
   }
   for (const [sku, lots] of stackGroups.entries()) {
-    const eligibleLots = lots.filter((lot) => itemUnavailableReason(lot) === null)
+    const eligibleLots = lots.filter((lot) => itemUnavailableReason(lot, worldTimeMs) === null)
     const maxQty = eligibleLots.reduce((sum, lot) => sum + Math.max(0, lot.qty), 0)
     const representative = eligibleLots[0] ?? lots[0]
     const name = itemDisplayName({ name: representative.name, sku })
@@ -120,7 +122,9 @@ function buildStakeEntries(items: InventoryItem[]): StakeEntry[] {
       maxQty,
       unitValueCents: representative.unit_value_cents,
       unavailableReason:
-        maxQty > 0 ? null : (itemUnavailableReason(representative) ?? 'No eligible lots'),
+        maxQty > 0
+          ? null
+          : (itemUnavailableReason(representative, worldTimeMs) ?? 'No eligible lots'),
     })
   }
   return entries
@@ -143,6 +147,7 @@ export function UpgraderItemPicker({
   disabled = false,
   inputSummaries,
   className,
+  worldTimeMs = 0,
 }: UpgraderItemPickerProps) {
   const inventoryQuery = useInventory()
   const inventory = inventoryQuery.data
@@ -154,7 +159,7 @@ export function UpgraderItemPicker({
       ),
     [inventory?.items, inventory?.groups],
   )
-  const entries = useMemo(() => buildStakeEntries(items), [items])
+  const entries = useMemo(() => buildStakeEntries(items, worldTimeMs), [items, worldTimeMs])
   const entryByKey = useMemo(
     () => new Map(entries.map((entry) => [entry.key, entry])),
     [entries],
@@ -448,13 +453,13 @@ export function UpgraderItemPicker({
                         </span>
                       )}
                       {entry.unavailableReason === null &&
-                        lockShortLabel(entry.item) && (
+                        lockShortLabel(entry.item, worldTimeMs) && (
                           <Badge
                             tone="outline"
                             className="px-1.5 py-0 text-micro"
-                            title={lockAriaLabel(entry.item) ?? undefined}
+                            title={lockAriaLabel(entry.item, worldTimeMs) ?? undefined}
                           >
-                            {lockShortLabel(entry.item)}
+                            {lockShortLabel(entry.item, worldTimeMs)}
                           </Badge>
                         )}
                       {entry.unavailableReason === null &&

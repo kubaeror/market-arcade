@@ -37,8 +37,9 @@ export function LimitTicket({
         unique,
         selectedIds,
         availableStack: owned.availableStack,
+        availableStackReason: owned.stackBlockedReason,
       }),
-    [sku, side, price, qty, unique, selectedIds, owned.availableStack],
+    [sku, side, price, qty, unique, selectedIds, owned.availableStack, owned.stackBlockedReason],
   )
   const request = validation.request
   const freshPreview = submission.freshPreview(request)
@@ -95,7 +96,14 @@ export function LimitTicket({
             inputMode="numeric"
             error={validation.errors.qty}
           />
-          {isSellStack && <div className="mt-1"><SellAvailabilityHint available={owned.availableStack ?? 0} /></div>}
+          {isSellStack && (
+            <div className="mt-1">
+              <SellAvailabilityHint
+                available={owned.availableStack ?? 0}
+                reason={owned.stackBlockedReason}
+              />
+            </div>
+          )}
         </div>
       )}
 

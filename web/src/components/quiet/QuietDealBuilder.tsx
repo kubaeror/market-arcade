@@ -41,6 +41,7 @@ export interface QuietDealBuilderProps {
   counterparties: QuietCounterpartyInventory[]
   counterpartiesLoading: boolean
   coolingOff: boolean
+  worldTimeMs?: number
   onDone: (deal: QuietDeal) => void
 }
 
@@ -49,6 +50,7 @@ export function QuietDealBuilder({
   counterparties,
   counterpartiesLoading,
   coolingOff,
+  worldTimeMs = 0,
   onDone,
 }: QuietDealBuilderProps) {
   const queryClient = useQueryClient()
@@ -96,8 +98,8 @@ export function QuietDealBuilder({
   }
 
   const inventory = useMemo(
-    () => normalizeSelectableInventory(inventoryQuery.data?.items ?? []),
-    [inventoryQuery.data?.items],
+    () => normalizeSelectableInventory(inventoryQuery.data?.items ?? [], worldTimeMs),
+    [inventoryQuery.data?.items, worldTimeMs],
   )
   const hiddenNonTradableCount = useMemo(
     () => countNonTradableItems(inventoryQuery.data?.items ?? []),
@@ -300,6 +302,7 @@ export function QuietDealBuilder({
         inventory={inventory}
         indicationInventory={indicationInventory}
         excludedNonTradableCount={hiddenNonTradableCount}
+        worldTimeMs={worldTimeMs}
         give={give}
         onGiveChange={setGive}
       />

@@ -150,7 +150,12 @@ export function ShopTradeWorkspace({
     shopGiveLineLabel(line, nameMap)
 
   const handleToggleItem = (item: ShopCatalogItem) => {
-    if (!item.in_stock || item.effective_available_units <= 0) {
+    const selected =
+      item.stackable
+        ? shop.stackQty(item.sku) > 0
+        : Boolean(shop.selectedInstance(item.sku))
+    const unavailable = !item.in_stock || item.effective_available_units <= 0
+    if (unavailable && !selected) {
       return
     }
     if (!item.stackable) {
@@ -161,7 +166,7 @@ export function ShopTradeWorkspace({
     shop.setStackQty(
       item.sku,
       currentQty > 0 ? 0 : 1,
-      item.effective_available_units,
+      unavailable ? Math.max(1, currentQty) : item.effective_available_units,
       item.sale_cents,
     )
   }
@@ -400,6 +405,7 @@ export function ShopTradeWorkspace({
             item={inspect ? (inspect.cards[inspect.index] ?? null) : null}
             items={inspect?.cards ?? []}
             index={inspect?.index ?? 0}
+            worldTimeMs={worldTimeMs}
             onIndexChange={(nextIndex) =>
               setInspect((current) =>
                 current

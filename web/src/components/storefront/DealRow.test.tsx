@@ -114,6 +114,21 @@ describe('DealRow', () => {
       screen.getByTitle(/2 of 10 left at promo price — \$15\.00 each/),
     ).toBeInTheDocument()
 
+    const nontradableCard = item({
+      sku: 'skin-nontradable',
+      name: 'Collectible | Not tradable',
+      tradable: false,
+      promo_available_units: 5,
+    })
+    const { container } = render(
+      <DealRow
+        section={section([nontradableCard])}
+        onShopLink={vi.fn()}
+        onViewItem={vi.fn()}
+      />,
+    )
+    expect(container).toBeEmptyDOMElement()
+
     rerender(
       <DealRow
         section={section([

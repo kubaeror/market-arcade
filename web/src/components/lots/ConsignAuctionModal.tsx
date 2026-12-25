@@ -38,18 +38,20 @@ export function ConsignAuctionModal({
   onClose,
   onCreated,
   vaultBalanceCents,
+  worldTimeMs = 0,
 }: {
   open: boolean
   onClose: () => void
   onCreated?: () => void
   vaultBalanceCents: number
+  worldTimeMs?: number
 }) {
   const queryClient = useQueryClient()
   const toast = useToast()
   const inventoryQuery = useInventoryList({ group_by: 'none' }, open)
   const inventory = useMemo(
-    () => normalizeSelectableInventory(inventoryQuery.data?.items ?? []),
-    [inventoryQuery.data?.items],
+    () => normalizeSelectableInventory(inventoryQuery.data?.items ?? [], worldTimeMs),
+    [inventoryQuery.data?.items, worldTimeMs],
   )
   const hiddenNonTradableCount = useMemo(
     () => countNonTradableItems(inventoryQuery.data?.items ?? []),
@@ -219,6 +221,7 @@ export function ConsignAuctionModal({
               emptyDescription="Items locked on Vault/Trade, listed or escrowed cannot be consigned."
               heightClass="max-h-[320px]"
               excludedNonTradableCount={hiddenNonTradableCount}
+              worldTimeMs={worldTimeMs}
             />
             {touched && itemsError && <p className="text-body-lg text-loss">{itemsError}</p>}
           </div>

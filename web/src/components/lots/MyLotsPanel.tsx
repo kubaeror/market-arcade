@@ -53,7 +53,7 @@ export function MyLotsPanel({
   })
 
   if (myQuery.isLoading) {
-    return <SkeletonRows rows={5} label="Loading…" />
+    return <SkeletonRows rows={5} label="Loading your lots…" />
   }
   if (myQuery.isError) {
     return <ErrorState error={myQuery.error} onRetry={() => void myQuery.refetch()} />

@@ -52,7 +52,7 @@ export function CollectionDetailModal({ collectionId, onClose }: CollectionDetai
       {detailQuery.isLoading && !detail ? (
         <div className="space-y-3">
           <Skeleton className="h-16 w-full" />
-          <SkeletonRows rows={6} label="Loading…" />
+          <SkeletonRows rows={6} label="Loading collection…" />
         </div>
       ) : detailQuery.isError && !detail ? (
         <ErrorState

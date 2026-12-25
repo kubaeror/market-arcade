@@ -39,7 +39,7 @@ export function ArmoryHistoryPanel() {
       }
     >
       {historyQuery.isLoading ? (
-        <SkeletonRows rows={4} label="Loading…" />
+        <SkeletonRows rows={4} label="Loading Armory history…" />
       ) : historyQuery.isError ? (
         <ErrorState error={historyQuery.error} compact onRetry={() => void historyQuery.refetch()} />
       ) : !history ? (

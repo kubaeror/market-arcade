@@ -125,7 +125,7 @@ export function QuietDealsPanel({
   })
 
   if (loading) {
-    return <SkeletonRows rows={4} label="Loading…" />
+    return <SkeletonRows rows={4} label="Loading quiet offers…" />
   }
   if (error) {
     return <ErrorState error={error} onRetry={onRetry} />

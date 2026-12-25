@@ -239,6 +239,9 @@ describe('storefront shared SkinCards', () => {
     const card = screen.getByTestId('vault-card')
     expect(within(card).getAllByText('Not tradable').length).toBeGreaterThanOrEqual(1)
     expect(within(card).getByText(/Not tradable · buyback off/)).toBeInTheDocument()
+    const off = within(card).getByText('Off')
+    expect(off).toHaveClass('text-text3')
+    expect(off).not.toHaveClass('text-loss')
     expect(within(card).queryByText(/Flash deal/)).not.toBeInTheDocument()
     expect(within(card).queryByText(/promo units left/)).not.toBeInTheDocument()
     expect(within(card).getByRole('button', { name: /Buy now/ })).toBeEnabled()
@@ -259,7 +262,9 @@ describe('storefront shared SkinCards', () => {
     expect(within(row).getByText('Not tradable')).toBeInTheDocument()
     expect(within(row).queryByText(/promo ends/)).not.toBeInTheDocument()
     expect(within(row).getByText('Buy now')).toBeEnabled()
-    expect(within(row).getByText('Off')).toBeInTheDocument()
+    const off = within(row).getByText('Off')
+    expect(off).toHaveClass('text-text3')
+    expect(off).not.toHaveClass('text-loss')
   })
 
   it('renders over-Steam vault markup once at the price line, not as a duplicate top badge', () => {
@@ -370,6 +375,11 @@ describe('storefront shared SkinCards', () => {
     expect(within(card).getByText('3 of 20 left at promo price')).toBeInTheDocument()
     expect(within(card).queryByText(/16 of 20/)).not.toBeInTheDocument()
     expect(within(card).getByTitle(/3 of 20 left at promo price — \$2\.40 each/)).toBeInTheDocument()
+    const progress = within(card).getByRole('progressbar')
+    expect(progress).toHaveAttribute('aria-valuenow', '4')
+    expect(progress.getAttribute('title')).toMatch(
+      /Promo allocation progress: 4 of 20 sold \(3 currently purchasable\)/,
+    )
     unmount()
 
     const { unmount: unmountRow } = renderWithProviders(
@@ -401,7 +411,29 @@ describe('storefront shared SkinCards', () => {
     )
     const soldOut = screen.getByTestId('vault-card')
     expect(within(soldOut).getByText('Promo sold out')).toBeInTheDocument()
+    expect(within(soldOut).queryByText('-25%')).not.toBeInTheDocument()
     expect(within(soldOut).getByRole('button', { name: /Sold out/ })).toBeDisabled()
+
+    const soldOutPromoItem = {
+      ...promoItem,
+      stock_units: 0,
+      promo_available_units: 0,
+      promo: { ...promoItem.promo!, promo_available_units: 0 },
+    }
+    const { unmount: unmountSoldOutRow } = renderWithProviders(
+      <VaultListRow
+        item={soldOutPromoItem}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_200_000_000}
+        onQuickBuy={vi.fn()}
+      />,
+    )
+    const soldOutRow = screen.getByTestId('vault-list-row')
+    expect(within(soldOutRow).getByText('Promo sold out')).toBeInTheDocument()
+    expect(within(soldOutRow).queryByText('-25%')).not.toBeInTheDocument()
+    expect(within(soldOutRow).queryByTestId('skin-card-badges')).not.toBeInTheDocument()
+    unmountSoldOutRow()
   })
 
 })

@@ -172,7 +172,7 @@ export function OwnedInstancesPicker({
 }) {
   const selected = new Set(selectedIds)
   if (loading) {
-    return <SkeletonRows rows={2} label="Loading…" />
+    return <SkeletonRows rows={2} label="Loading owned instances…" />
   }
   if (isError) {
     return (

@@ -159,4 +159,49 @@ describe('TradeInventoryPanel platform lock matrix', () => {
     expect(screen.getByText('AK-47 | Market Locked')).toBeInTheDocument()
     expect(screen.queryByText('AK-47 | Vault Locked')).not.toBeInTheDocument()
   })
+
+  it('merges market-lock metadata across available stack lots sharing a SKU', () => {
+    const now = 1_766_210_000_000
+    const unlockedLot = item({
+      kind: 'stack',
+      id: 'stk_a',
+      instance_id: null,
+      stack_id: 'stk_a',
+      sku: 'sticker-34_stack',
+      name: 'Sticker | Banana',
+      qty: 2,
+      locked: false,
+      locked_market: false,
+      locked_non_market: false,
+    })
+    const lockedLot = item({
+      kind: 'stack',
+      id: 'stk_b',
+      instance_id: null,
+      stack_id: 'stk_b',
+      sku: 'sticker-34_stack',
+      name: 'Sticker | Banana',
+      qty: 3,
+      locked: true,
+      lock_scope: 'market',
+      locked_market: true,
+      locked_non_market: false,
+      lock_kind: 'trade',
+      unlock_at_ms: now + 42 * 60_000,
+      status: 'locked',
+    })
+    render(
+      <MemoryRouter>
+        <TradeInventoryPanel
+          items={[unlockedLot, lockedLot]}
+          selection={{ instances: [], stacks: [] }}
+          onChange={vi.fn()}
+          worldTimeMs={now}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getAllByTestId('trade-item-card')).toHaveLength(1)
+    expect(screen.getByText('Locked on Market · 42 min')).toBeInTheDocument()
+    expect(screen.getByTestId('trade-item-card')).toHaveTextContent('×5')
+  })
 })

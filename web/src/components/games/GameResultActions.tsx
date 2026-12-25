@@ -40,6 +40,8 @@ export interface GameResultActionsProps {
   outcomes: GameOutcomeRef[]
   thresholdDefault?: number | null
   onDone?: () => void
+  /** World time used to treat expired cached locks as inert. */
+  worldTimeMs?: number
 }
 
 type DialogState =
@@ -65,19 +67,19 @@ function commonBlockReasons(outcome: GameOutcomeRef): string[] {
 }
 
 /** Vault sell / batch sell is Platform 2: only Vault/Trade locks block it. */
-function sellBlockReasons(outcome: GameOutcomeRef): string[] {
+function sellBlockReasons(outcome: GameOutcomeRef, nowMs?: number | null): string[] {
   const reasons = commonBlockReasons(outcome)
-  if (isLockedForNonMarket(outcome)) {
-    reasons.push(lockBlockedReason(outcome, 'non_market') ?? 'Locked on Vault/Trade')
+  if (isLockedForNonMarket(outcome, nowMs)) {
+    reasons.push(lockBlockedReason(outcome, 'non_market', nowMs) ?? 'Locked on Vault/Trade')
   }
   return reasons
 }
 
 /** Market listing is Platform 1: only Market locks block it. */
-function marketBlockReasons(outcome: GameOutcomeRef): string[] {
+function marketBlockReasons(outcome: GameOutcomeRef, nowMs?: number | null): string[] {
   const reasons = commonBlockReasons(outcome)
-  if (isLockedForMarket(outcome)) {
-    reasons.push(lockBlockedReason(outcome, 'market') ?? 'Locked on Market')
+  if (isLockedForMarket(outcome, nowMs)) {
+    reasons.push(lockBlockedReason(outcome, 'market', nowMs) ?? 'Locked on Market')
   }
   return reasons
 }
@@ -89,6 +91,7 @@ export function GameResultActions({
   outcomes,
   thresholdDefault = null,
   onDone,
+  worldTimeMs = 0,
 }: GameResultActionsProps) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -116,16 +119,16 @@ export function GameResultActions({
   const sellBlocked = useMemo(
     () =>
       outcomes
-        .map((outcome) => ({ outcome, reasons: sellBlockReasons(outcome) }))
+        .map((outcome) => ({ outcome, reasons: sellBlockReasons(outcome, worldTimeMs) }))
         .filter((entry) => entry.reasons.length > 0),
-    [outcomes],
+    [outcomes, worldTimeMs],
   )
   const marketBlocked = useMemo(
     () =>
       outcomes
-        .map((outcome) => ({ outcome, reasons: marketBlockReasons(outcome) }))
+        .map((outcome) => ({ outcome, reasons: marketBlockReasons(outcome, worldTimeMs) }))
         .filter((entry) => entry.reasons.length > 0),
-    [outcomes],
+    [outcomes, worldTimeMs],
   )
   const sellDisabled = outcomes.length === 0 || sellBlocked.length > 0
   const marketDisabled = outcomes.length === 0 || marketBlocked.length > 0

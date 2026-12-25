@@ -66,29 +66,45 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
     return map
   }, [inventoryQuery.data?.items])
 
-  const tradableMatches = useMemo(
-    () =>
-      matches.filter((match) => {
-        if (match.kind === 'instance' && match.instance_id) {
-          const item = inventoryById.get(match.instance_id)
-          return item == null || isItemTradable(item)
-        }
-        const item = inventoryBySku.get(match.sku)
-        return item == null || isItemTradable(item)
-      }),
-    [matches, inventoryById, inventoryBySku],
-  )
+  const inventoryReady =
+    inventoryQuery.data != null && !inventoryQuery.isLoading && !inventoryQuery.isError
+  const matchClassification = useMemo(() => {
+    const tradableMatches: typeof matches = []
+    let hiddenNonTradableMatches = 0
+    let hiddenNonTradableUnits = 0
+    if (!inventoryReady) {
+      return { tradableMatches, hiddenNonTradableMatches, hiddenNonTradableUnits }
+    }
+    for (const match of matches) {
+      const item =
+        match.kind === 'instance' && match.instance_id
+          ? inventoryById.get(match.instance_id)
+          : inventoryBySku.get(match.sku)
+      if (!item) {
+        // Fail closed when inventory could not resolve a match row.
+        continue
+      }
+      if (!isItemTradable(item)) {
+        hiddenNonTradableMatches += 1
+        hiddenNonTradableUnits += match.kind === 'stack' ? match.qty : 1
+        continue
+      }
+      tradableMatches.push(match)
+    }
+    return { tradableMatches, hiddenNonTradableMatches, hiddenNonTradableUnits }
+  }, [inventoryById, inventoryBySku, inventoryReady, matches])
+  const { tradableMatches, hiddenNonTradableMatches, hiddenNonTradableUnits } =
+    matchClassification
   const tradableMatchUnits = useMemo(
     () => tradableMatches.reduce((total, match) => total + (match.kind === 'stack' ? match.qty : 1), 0),
     [tradableMatches],
   )
-  const hiddenNonTradableMatches = matches.length - tradableMatches.length
 
   // Prefill the maximum matching selection whenever a new ad is opened.
   // Never reset the completed result view when the post-fulfill refetch
   // changes the remaining matches.
   useEffect(() => {
-    if (!open || !ad || !matchesQuery.data || result) {
+    if (!open || !ad || !matchesQuery.data || !inventoryReady || result) {
       return
     }
     const key = `${ad.id}:${tradableMatchUnits}:${tradableMatches.length}`
@@ -117,7 +133,50 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
     setSelection({ instances, stacks })
     setResult(null)
     setSubmitError(null)
-  }, [ad, matchesQuery.data, open, result, tradableMatches, tradableMatchUnits])
+  }, [ad, inventoryReady, matchesQuery.data, open, result, tradableMatches, tradableMatchUnits])
+
+  const pruneKey = inventoryReady
+    ? JSON.stringify(
+        tradableMatches.map((match) => [
+          match.kind,
+          match.kind === 'instance' ? match.instance_id : match.sku,
+          match.qty,
+        ]),
+      )
+    : ''
+  useResetOnChange(pruneKey, () => {
+    if (!inventoryReady) {
+      return
+    }
+    setSelection((current) => {
+      const allowedInstances = new Set(
+        tradableMatches
+          .filter((match) => match.kind === 'instance' && match.instance_id)
+          .map((match) => match.instance_id as string),
+      )
+      const stackMax = new Map<string, number>()
+      for (const match of tradableMatches) {
+        if (match.kind === 'stack') {
+          stackMax.set(match.sku, (stackMax.get(match.sku) ?? 0) + match.qty)
+        }
+      }
+      const instances = current.instances.filter((id) => allowedInstances.has(id))
+      const stacks = current.stacks
+        .map((line) => ({
+          sku: line.sku,
+          qty: Math.min(line.qty, stackMax.get(line.sku) ?? 0),
+        }))
+        .filter((line) => line.qty > 0)
+      const unchanged =
+        instances.length === current.instances.length &&
+        stacks.length === current.stacks.length &&
+        stacks.every(
+          (line, index) =>
+            line.sku === current.stacks[index]?.sku && line.qty === current.stacks[index]?.qty,
+        )
+      return unchanged ? current : { instances, stacks }
+    })
+  })
 
   useResetOnChange(open, () => {
     if (!open) {
@@ -167,7 +226,13 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
   const partialOk = ad.partial_fill
   const countValid = selectedUnits > 0 && selectedUnits <= requiredUnits
   const fullFillValid = partialOk || selectedUnits === requiredUnits
-  const canSubmit = countValid && fullFillValid && !mutation.isPending && !result
+  const canSubmit =
+    inventoryReady &&
+    !matchesQuery.isLoading &&
+    countValid &&
+    fullFillValid &&
+    !mutation.isPending &&
+    !result
   const estimatedPayoutCents = selectedUnits * ad.price_per_unit_cents
   const criteriaChips = formatWantedCriteria(ad.criteria)
 
@@ -260,13 +325,22 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
               ))}
             </div>
 
-            {matchesQuery.isLoading ? (
-              <p className="py-8 text-center text-xs text-text3">Scanning your inventory for matches…</p>
+            {matchesQuery.isLoading ||
+            (inventoryQuery.isLoading && !inventoryReady) ? (
+              <p className="py-8 text-center text-xs text-text3">
+                Scanning your inventory for matches…
+              </p>
             ) : matchesQuery.isError ? (
               <ErrorState
                 error={matchesQuery.error}
                 compact
                 onRetry={() => void matchesQuery.refetch()}
+              />
+            ) : inventoryQuery.isError && !inventoryQuery.data ? (
+              <ErrorState
+                error={inventoryQuery.error}
+                compact
+                onRetry={() => void inventoryQuery.refetch()}
               />
             ) : tradableMatches.length === 0 ? (
               <EmptyState
@@ -286,7 +360,10 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                     units
                   </span>
                   {hiddenNonTradableMatches > 0 && (
-                    <span className="text-warn">{hiddenNonTradableMatches} non-tradable hidden</span>
+                    <span className="text-warn">
+                      {hiddenNonTradableUnits} non-tradable unit
+                      {hiddenNonTradableUnits === 1 ? '' : 's'} hidden
+                    </span>
                   )}
                   <span className="num text-text2">
                     Selected {selectedUnits} / {requiredUnits}

@@ -234,11 +234,14 @@ test.describe('Platform-scoped trade locks (Market vs Vault/Trade)', () => {
     await giveButton.click()
     await expect(giveButton).toHaveAttribute('aria-pressed', 'true')
 
-    // Market ticket blocks the Market-locked stack with validation copy.
+    // Market ticket blocks the Market-locked stack with explicit lock copy/countdown.
     await page.goto(`/market/${encodeURIComponent(BANANA_SKU)}?side=sell`)
     await waitForRouteReady(page)
     const ticket = page.getByTestId('order-ticket')
-    await expect(ticket.getByText(/You only have 0 available to sell/)).toBeVisible()
+    await expect(
+      ticket.getByText(/You only have 0 available to sell — Locked on Market until/),
+    ).toBeVisible()
+    await expect(ticket.getByText(/Locked on Market until .* \(\d+ min\)/).first()).toBeVisible()
     await expect(ticket.getByRole('button', { name: 'Preview' })).toBeDisabled()
 
     // Expiry unlocks Market listing.
@@ -296,9 +299,7 @@ test.describe('Platform-scoped trade locks (Market vs Vault/Trade)', () => {
     await waitForRouteReady(page)
     const shopGiveCard = page
       .getByTestId('trade-inventory-panel')
-      .getByTestId('trade-item-card')
-      .filter({ hasText: /Sticker \|/ })
-      .filter({ hasNotText: 'Locked on Market' })
+      .locator(`[data-testid="trade-item-card"][data-sku="${HIGH_STICKER_SKU}"]`)
       .first()
     await expect(shopGiveCard).toContainText(/Locked on Vault\/Trade/)
     await expect(shopGiveCard.locator('button[aria-pressed]').first()).toBeDisabled()

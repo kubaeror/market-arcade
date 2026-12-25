@@ -414,6 +414,7 @@ export function GameCaseDetailPage() {
                     estimated_value_cents: outcome.estimated_value_cents,
                   }))}
                   thresholdDefault={preferencesQuery.data?.auto_sell_threshold_cents ?? null}
+                  worldTimeMs={result.world_time_ms}
                 />
                 <div className="flex flex-wrap items-center gap-2">
                   <Link

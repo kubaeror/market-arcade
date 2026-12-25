@@ -108,7 +108,7 @@ export function VaultDetailPage() {
             <Skeleton className="h-[240px] w-full" />
           </Panel>
           <Panel title="Loading intake">
-            <SkeletonRows rows={6} label="Loading…" />
+            <SkeletonRows rows={6} label="Loading VAULT730 item detail…" />
           </Panel>
         </div>
       </PageShell>
@@ -236,7 +236,7 @@ export function VaultDetailPage() {
       rarityColor: detail.rarity_color,
       variantLine: instanceVariantLine(instance),
       unitPriceCents: instance.sale_cents,
-      promoId: instance.promo_id,
+      promoId: isItemTradable(detail) ? instance.promo_id : null,
     })
     toast.success(
       `${displayName} (${formatFloatMicro(instance.float_micro)}) added to your VAULT730 cart.`,

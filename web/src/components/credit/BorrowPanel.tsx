@@ -15,10 +15,12 @@ export function BorrowPanel({
   summary,
   inventoryItems,
   inventoryLoading,
+  worldTimeMs = 0,
 }: {
   summary: CreditSummaryView
   inventoryItems: InventoryItem[]
   inventoryLoading: boolean
+  worldTimeMs?: number
 }) {
   const toast = useToast()
   const previewMutation = useCreditPreview()
@@ -34,10 +36,10 @@ export function BorrowPanel({
   )
   const eligible = useMemo(
     () =>
-      eligibleCollateralItems(inventoryItems, pledgedIds).sort(
+      eligibleCollateralItems(inventoryItems, pledgedIds, worldTimeMs).sort(
         (a, b) => b.value_cents - a.value_cents,
       ),
-    [inventoryItems, pledgedIds],
+    [inventoryItems, pledgedIds, worldTimeMs],
   )
   const selectedItems = useMemo(
     () => eligible.filter((item) => selectedIds.includes(item.id)),
@@ -149,6 +151,7 @@ export function BorrowPanel({
         onToggle={toggleItem}
         onClearSelection={() => setSelectedIds([])}
         excludedNonTradableCount={hiddenNonTradable}
+        worldTimeMs={worldTimeMs}
       />
       <BorrowPreviewPanel
         summary={summary}

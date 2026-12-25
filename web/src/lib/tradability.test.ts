@@ -7,8 +7,6 @@ import {
   filterTradableItems,
   isItemNonTradable,
   isItemTradable,
-  nonTradableReason,
-  tradableLabel,
 } from './tradability'
 
 describe('tradability helpers', () => {
@@ -25,10 +23,9 @@ describe('tradability helpers', () => {
     const key = { tradable: false }
     expect(isItemTradable(key)).toBe(false)
     expect(isItemNonTradable(key)).toBe(true)
-    expect(tradableLabel(key)).toBe(NOT_TRADABLE_LABEL)
-    expect(tradableLabel({})).toBeNull()
-    expect(nonTradableReason(key)).toBe(NON_TRADABLE_REASON)
-    expect(nonTradableReason({})).toBeNull()
+    expect(isItemTradable({})).toBe(true)
+    expect(NOT_TRADABLE_LABEL).toBe('Not tradable')
+    expect(NON_TRADABLE_REASON).toMatch(/not tradable/i)
   })
 
   it('filters non-tradable items while preserving order and tradable entries', () => {

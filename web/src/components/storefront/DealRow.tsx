@@ -15,6 +15,7 @@ import type { SkinCardData } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { CardBadgeSet } from '../skins/CardParts'
 import { SkinCard } from '../skins/SkinCard'
+import { isItemTradable } from '../../lib/tradability'
 
 /** Parses the wear/edition tokens encoded in a SKU for display when a row omits them. */
 function variantTokens(item: CampaignItemView): string {
@@ -46,7 +47,8 @@ export interface DealCardProps {
 export function DealCard({ item, onViewItem }: DealCardProps) {
   const color = rarityColor(item.rarity)
   const variant = variantTokens(item)
-  const promo = item.promo_id != null
+  const tradable = isItemTradable(item)
+  const promo = tradable && item.promo_id != null
   const effectivePromoUnits = campaignPromoAvailableUnits(item)
   const promoText = promoAvailabilityText(effectivePromoUnits, item.promo_qty_limit)
   const promoLabel = promoAvailabilityLabel(promoText, item.sale_price_cents)
@@ -115,7 +117,8 @@ export interface DealRowProps {
 
 /** Horizontal CS.MONEY-style deal section with heading, See all pill and scroll row. */
 export function DealRow({ section, onShopLink, onViewItem, className }: DealRowProps) {
-  if (section.items.length === 0) {
+  const items = section.items.filter(isItemTradable)
+  if (items.length === 0) {
     return null
   }
   return (
@@ -150,7 +153,7 @@ export function DealRow({ section, onShopLink, onViewItem, className }: DealRowP
         className="mb-3 items-start"
       />
       <div className="flex gap-2.5 overflow-x-auto pb-2 scrollbar-none">
-        {section.items.map((item) => (
+        {items.map((item) => (
           <DealCard key={item.sku} item={item} onViewItem={onViewItem} />
         ))}
       </div>

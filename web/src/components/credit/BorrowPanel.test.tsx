@@ -190,6 +190,53 @@ describe('BorrowPanel preview probe', () => {
 })
 
 
+describe('BorrowPanel credit note copy', () => {
+  it('notes excluded non-tradable inventory and ignores expired locks with world time', () => {
+    const key: InventoryItem = {
+      ...inventoryFixture(),
+      id: 'stk_key',
+      instance_id: null,
+      kind: 'stack',
+      stack_id: 'stk_key',
+      sku: 'key-cs20_stack',
+      name: 'CS20 Case Key',
+      qty: 3,
+      tradable: false,
+    }
+    const expired: InventoryItem = {
+      ...inventoryFixture(),
+      id: 'inst_expired',
+      instance_id: 'inst_expired',
+      sku: 'skin-expired',
+      locked: true,
+      lock_scope: 'non_market',
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: 1_000,
+      status: 'locked',
+    }
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <BorrowPanel
+          summary={summaryFixture()}
+          inventoryItems={[expired, key]}
+          inventoryLoading={false}
+          worldTimeMs={2_000}
+        />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByRole('note')).toHaveTextContent(
+      '1 non-tradable item excluded from collateral — keys and collectible medals/trophies cannot be pledged.',
+    )
+    expect(
+      screen.getByRole('checkbox', { name: /Select AK-47 \| Redline as collateral/i }),
+    ).toBeInTheDocument()
+  })
+})
+
 describe('BorrowPanel platform lock eligibility', () => {
   it('keeps Market-only locked inventory selectable as collateral with a badge', async () => {
     const user = userEvent.setup()

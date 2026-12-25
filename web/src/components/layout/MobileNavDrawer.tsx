@@ -138,10 +138,7 @@ export function MobileNavDrawer({
         >
           <p className="micro-label mb-2 text-text3">Wallet balances</p>
           <dl className="grid grid-cols-2 gap-2">
-            <div
-              className="rounded-control border border-lavender-dim/25 bg-canvas/50 px-2.5 py-2"
-              aria-label={`Market Balance ${formatUsd(me.balances.market_cents)}`}
-            >
+            <div className="rounded-control border border-lavender-dim/25 bg-canvas/50 px-2.5 py-2">
               <dt className="flex items-center gap-1.5 text-micro tracking-wide text-text3 uppercase">
                 <span
                   className="flex size-4 shrink-0 items-center justify-center rounded-full bg-lavender-dim/20 text-micro font-bold text-lavender-dim"
@@ -155,10 +152,7 @@ export function MobileNavDrawer({
                 {formatUsd(me.balances.market_cents)}
               </dd>
             </div>
-            <div
-              className="rounded-control border border-purple/30 bg-canvas/50 px-2.5 py-2"
-              aria-label={`Vault Balance ${formatUsd(me.balances.vault_cents)}`}
-            >
+            <div className="rounded-control border border-purple/30 bg-canvas/50 px-2.5 py-2">
               <dt className="flex items-center gap-1.5 text-micro tracking-wide text-text3 uppercase">
                 <span
                   className="flex size-4 shrink-0 items-center justify-center rounded-full bg-purple/25 text-micro font-bold text-lavender"

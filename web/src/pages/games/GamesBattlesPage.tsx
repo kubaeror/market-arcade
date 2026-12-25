@@ -491,6 +491,7 @@ export function GamesBattlesPage() {
                     thresholdDefault={
                       preferencesQuery.data?.auto_sell_threshold_cents ?? null
                     }
+                    worldTimeMs={result.world_time_ms}
                   />
                 </div>
               )}

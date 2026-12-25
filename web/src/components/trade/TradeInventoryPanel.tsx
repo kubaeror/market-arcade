@@ -3,7 +3,7 @@ import { Eraser, ListChecks, PackageOpen, Search } from 'lucide-react'
 
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { clearSelection, setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
+import { clearSelection, mergeStackLockMetadata, setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
 import { NON_TRADABLE_REASON, countNonTradableItems, filterTradableItems } from '../../lib/tradability'
 import {
   isAvailableForNonMarket,
@@ -67,7 +67,7 @@ export function TradeInventoryPanel({
       }
       const existing = mergedStacks.get(item.sku)
       if (existing) {
-        const merged = { ...existing, qty: existing.qty + item.qty }
+        const merged = mergeStackLockMetadata(existing, item, worldTimeMs)
         mergedStacks.set(item.sku, merged)
         const index = out.findIndex((entry) => entry.kind === 'stack' && entry.sku === item.sku && entry === existing)
         if (index >= 0) {

@@ -258,7 +258,7 @@ export function StickerCraftModal({
                   inputSize="sm"
                 />
                 {stacksQuery.isLoading ? (
-                  <SkeletonRows rows={3} label="Loading…" />
+                  <SkeletonRows rows={3} label="Loading sticker slots…" />
                 ) : stacksQuery.isError ? (
                   <InlineError
                     error={stacksQuery.error}

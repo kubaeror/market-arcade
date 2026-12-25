@@ -418,7 +418,8 @@ export function InstanceDetailDrawer({
               {!tradable && (
                 <p role="note" className="mt-2 flex items-start gap-1.5 text-micro text-text2">
                   <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warn" aria-hidden />
-                  {NON_TRADABLE_REASON} Moving to a locker, stickers and certification stay available.
+                  {NON_TRADABLE_REASON} Moving to a locker stays available
+                  {isInstance ? '.' : '; stickers and certification apply to unique instances only.'}
                 </p>
               )}
               {tradable && listed && (

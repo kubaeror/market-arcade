@@ -41,7 +41,7 @@ export function GazetteTab({
     if (issueQuery.isLoading && !issueQuery.data) {
       return (
         <div className="panel-surface p-4">
-          <SkeletonRows rows={10} label="Loading…" />
+          <SkeletonRows rows={10} label="Loading gazette…" />
         </div>
       )
     }
@@ -71,7 +71,7 @@ export function GazetteTab({
   if (listQuery.isLoading && !list) {
     return (
       <div className="panel-surface p-4">
-        <SkeletonRows rows={8} label="Loading…" />
+        <SkeletonRows rows={8} label="Loading gazette articles…" />
       </div>
     )
   }

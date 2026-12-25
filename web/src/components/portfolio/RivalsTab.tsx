@@ -79,7 +79,7 @@ export function RivalsTab() {
   if (rivalsQuery.isLoading && !data) {
     return (
       <div className="panel-surface p-4">
-        <SkeletonRows rows={8} label="Loading…" />
+        <SkeletonRows rows={8} label="Loading rivals…" />
       </div>
     )
   }

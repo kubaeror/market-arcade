@@ -17,7 +17,7 @@ export function WorldTab({ query }: { query: ReturnType<typeof useOperatorWorld>
   if (query.isLoading && !world) {
     return (
       <div className="panel-surface p-4">
-        <SkeletonRows rows={8} label="Loading…" />
+        <SkeletonRows rows={8} label="Loading world status…" />
       </div>
     )
   }

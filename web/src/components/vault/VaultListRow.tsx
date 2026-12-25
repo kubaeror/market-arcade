@@ -49,9 +49,10 @@ export function VaultListRow({
   const soldOut = orderable <= 0
   const discount = item.discount_vs_reference_bps
   const data = cardFromVaultItem(item)
+  const promoBadgeBps = promoAvailable ? promo?.discount_bps : undefined
   const showBadges =
-    Boolean(promo) ||
-    (discount != null && discount > 0) ||
+    promoBadgeBps != null ||
+    (!promo && discount != null && discount > 0) ||
     item.provenance_eligible
 
   const addToCart = () => {
@@ -86,7 +87,7 @@ export function VaultListRow({
       topBadges={
         !tradable || showBadges ? (
           <CardBadgeSet
-            promoBps={promo?.discount_bps}
+            promoBps={promoBadgeBps}
             discountBps={promo ? null : discount}
             provenanceEligible={item.provenance_eligible}
           >
@@ -108,7 +109,7 @@ export function VaultListRow({
             {item.buyback_available && item.buyback_cents != null ? (
               <span className="text-mint">{formatUsd(item.buyback_cents)}</span>
             ) : (
-              <span className="text-loss">Off</span>
+              <span className={tradable ? 'text-loss' : 'text-text3'}>Off</span>
             )}
           </span>
           <span className="num">

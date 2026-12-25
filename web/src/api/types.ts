@@ -2091,6 +2091,7 @@ export interface CampaignItemView {
   promo_remaining: number
   promo_available_units?: number
   promo_qty_limit?: number
+  tradable?: boolean
 }
 
 export interface PromoCampaignView {

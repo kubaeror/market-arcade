@@ -4,11 +4,6 @@ import { formatQty, humanizeKey, formatSignedUsd, formatUsd } from '../../lib/fo
 import type { InventoryTile } from '../../lib/inventory'
 import { cardFromInventoryEntry } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
-import {
-  NON_TRADABLE_REASON,
-  NOT_TRADABLE_LABEL,
-  isItemNonTradable,
-} from '../../lib/tradability'
 import { tradeVariantLine } from '../../lib/trade'
 import { Badge } from '../ui/Badge'
 import { SkinCard } from '../skins/SkinCard'
@@ -147,27 +142,14 @@ export function InventoryTileCard({
         ) : undefined
       }
       topBadges={
-        isItemNonTradable(entry) || entry.promo_purchase ? (
-          <>
-            {isItemNonTradable(entry) && (
-              <Badge
-                tone="neutral"
-                className="px-1.5 py-0 text-micro"
-                title={NON_TRADABLE_REASON}
-              >
-                {NOT_TRADABLE_LABEL}
-              </Badge>
-            )}
-            {entry.promo_purchase && (
-              <Badge
-                tone="lavender"
-                className="px-1.5 py-0 text-micro"
-                title="Bought at a VAULT730 promo price — Vault buyback is capped"
-              >
-                Promo purchase
-              </Badge>
-            )}
-          </>
+        entry.promo_purchase ? (
+          <Badge
+            tone="lavender"
+            className="px-1.5 py-0 text-micro"
+            title="Bought at a VAULT730 promo price — Vault buyback is capped"
+          >
+            Promo purchase
+          </Badge>
         ) : undefined
       }
       footer={
