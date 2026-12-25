@@ -88,10 +88,15 @@ impl World {
     ) -> Result<(), WorldError> {
         self.hydrate_rules_from_config(catalog, config);
         let backfill_trade_desk = self.hydrate_catalog_state(catalog, config);
+        // Deterministic duplicate-stack consolidation after catalog rebuild.
+        self.consolidate_stacks();
         // Deterministic legacy cleanup after the catalog index is rebuilt and
         // before venue seeding so stale non-tradable listings, promos and
         // escrow cannot survive a load (revision-neutral and idempotent).
         let _ = self.sanitize_non_tradable_state();
+        // Cleanup may return stack lots; consolidate again before venue
+        // seeding so compatible restored lots merge deterministically.
+        self.consolidate_stacks();
         self.hydrate_seeded_venues(catalog, backfill_trade_desk)?;
         Ok(())
     }

@@ -1544,16 +1544,18 @@ fn mint_promo_stack(
     qty: u64,
     total_basis_cents: i64,
 ) -> String {
-    let id = world
-        .mint_stack(owner, sku, qty, total_basis_cents, "test", None, None)
-        .expect("mint stack");
     world
-        .inventory
-        .stacks
-        .get_mut(&id)
-        .expect("stack")
-        .promo_purchase = true;
-    id
+        .mint_stack_with_metadata(engine::StackMintSpec {
+            owner_id: owner.to_string(),
+            sku: sku.to_string(),
+            qty,
+            cost_basis_total_cents: total_basis_cents,
+            source: "test".to_string(),
+            origin_source: "test".to_string(),
+            promo_purchase: true,
+            ..engine::StackMintSpec::default()
+        })
+        .expect("mint promo stack")
 }
 
 fn unlock_otc_liquidity(world: &mut World, profile: &str) -> (String, Wallet, i64) {

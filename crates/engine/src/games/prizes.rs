@@ -193,10 +193,21 @@ pub fn mint_exact_sku_prize_prepared(
         }
         let reference =
             world_usable_reference_price_cents(world, sku).ok_or(WorldError::GamesUnavailable)?;
-        let stack_id = world.mint_stack(owner_id, sku, 1, cost_basis_cents, source, None, None)?;
-        if !bot_safe && world.profile(owner_id).is_some() {
-            let _ = world.auto_file_stack(owner_id, &stack_id);
-        }
+        let locker_id = if !bot_safe && world.profile(owner_id).is_some() {
+            world.resolve_auto_file_stack_locker(owner_id, sku, source)
+        } else {
+            None
+        };
+        let stack_id = world.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+            owner_id: owner_id.to_string(),
+            sku: sku.to_string(),
+            qty: 1,
+            cost_basis_total_cents: cost_basis_cents,
+            source: source.to_string(),
+            origin_source: source.to_string(),
+            locker_id,
+            ..crate::inventory::StackMintSpec::default()
+        })?;
         let big_pull = big_pull_threshold_cents.is_some_and(|threshold| reference >= threshold);
         world.emit_mib(MibSignal::SupplyChange {
             sku: sku.to_string(),

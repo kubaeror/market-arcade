@@ -266,23 +266,21 @@ impl crate::world::World {
                 } else {
                     stack_origin.as_str()
                 };
-                let stack_id = self.mint_stack_with_origin_scoped(
-                    profile_id,
-                    &sku,
+                let locker_id = self.resolve_auto_file_stack_locker(profile_id, &sku, "vault");
+                let stack_id = self.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+                    owner_id: profile_id.to_string(),
+                    sku: sku.clone(),
                     qty,
-                    line_total,
-                    "vault",
-                    origin,
-                    Some(lock_until_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
-                )?;
-                if line.promo_id.is_some()
-                    && let Some(stack) = self.inventory.stacks.get_mut(&stack_id)
-                {
-                    stack.promo_purchase = true;
-                }
-                self.auto_file_stack(profile_id, &stack_id);
+                    cost_basis_total_cents: line_total,
+                    source: "vault".to_string(),
+                    origin_source: origin.to_string(),
+                    unlock_at_ms: Some(lock_until_ms),
+                    lock_kind: Some(LockKind::Purchase),
+                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                    locker_id,
+                    promo_purchase: line.promo_id.is_some(),
+                    ..crate::inventory::StackMintSpec::default()
+                })?;
                 self.vault_record_virtual_stack_sale(&sku, virtual_qty);
                 self.vault_adjust_stock(&sku, -i64::try_from(qty).unwrap_or(i64::MAX));
                 if let Some(promo_id) = &line.promo_id {

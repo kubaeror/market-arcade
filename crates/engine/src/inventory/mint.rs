@@ -5,7 +5,63 @@ use domain::enums::{LockKind, LockScope};
 use crate::error::WorldError;
 use crate::items::provenance::InstanceProvenance;
 
-use super::state::{ItemInstance, ItemStack, StackLot};
+use super::state::{ItemInstance, ItemStack, StackLot, normalized_lock_scope};
+
+/// Complete metadata for minting (or merging into) an inventory stack.
+///
+/// This is the single metadata-bearing stack constructor input: merge-key
+/// fields (`source`, effective origin, normalized locks, `locker_id`,
+/// `promo_purchase`, `collateral_id`) are fixed before insert so callers
+/// cannot post-mutate them.
+#[derive(Debug, Clone)]
+pub struct StackMintSpec {
+    /// Profile or bot actor id that will own the stack.
+    pub owner_id: String,
+    /// Stackable SKU id.
+    pub sku: String,
+    /// Units to mint.
+    pub qty: u64,
+    /// Total cost basis in integer USD cents.
+    pub cost_basis_total_cents: i64,
+    /// Latest acquisition source label.
+    pub source: String,
+    /// Provenance origin source (empty falls back to `source`).
+    pub origin_source: String,
+    /// Lock expiry.
+    pub unlock_at_ms: Option<i64>,
+    /// Lock kind.
+    pub lock_kind: Option<LockKind>,
+    /// Lock platform scope (normalized to `Both` when incomplete).
+    pub lock_scope: LockScope,
+    /// Locker assignment (`None` is the Main Shelf).
+    pub locker_id: Option<String>,
+    /// Promo-purchase marker.
+    pub promo_purchase: bool,
+    /// Credit collateral marker.
+    pub collateral_id: Option<String>,
+    /// Original acquisition timestamp (`None` defaults to world time).
+    pub acquired_at_ms: Option<i64>,
+}
+
+impl Default for StackMintSpec {
+    fn default() -> Self {
+        Self {
+            owner_id: String::new(),
+            sku: String::new(),
+            qty: 0,
+            cost_basis_total_cents: 0,
+            source: String::new(),
+            origin_source: String::new(),
+            unlock_at_ms: None,
+            lock_kind: None,
+            lock_scope: LockScope::Both,
+            locker_id: None,
+            promo_purchase: false,
+            collateral_id: None,
+            acquired_at_ms: None,
+        }
+    }
+}
 
 impl crate::world::World {
     /// Mints a unique instance for `owner_id` (tests, rewards, bots).
@@ -250,52 +306,89 @@ impl crate::world::World {
         lock_kind: Option<LockKind>,
         lock_scope: LockScope,
     ) -> Result<String, WorldError> {
-        if owner_id.trim().is_empty() || sku.trim().is_empty() {
+        self.mint_stack_with_metadata(StackMintSpec {
+            owner_id: owner_id.to_string(),
+            sku: sku.to_string(),
+            qty,
+            cost_basis_total_cents,
+            source: source.to_string(),
+            origin_source: origin_source.to_string(),
+            unlock_at_ms,
+            lock_kind,
+            lock_scope,
+            ..StackMintSpec::default()
+        })
+    }
+
+    /// Mints a stack from complete lot metadata or merges into an existing
+    /// compatible stack.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] for invalid owner/SKU/quantity/basis.
+    pub fn mint_stack_with_metadata(
+        &mut self,
+        mut spec: StackMintSpec,
+    ) -> Result<String, WorldError> {
+        if spec.owner_id.trim().is_empty() || spec.sku.trim().is_empty() {
             return Err(WorldError::InvalidQty(
                 "owner_id and sku must not be empty".to_string(),
             ));
         }
-        if qty == 0 {
+        if spec.qty == 0 {
             return Err(WorldError::InvalidQty(
                 "stack quantity must be positive".to_string(),
             ));
         }
-        if cost_basis_total_cents < 0 {
+        if spec.cost_basis_total_cents < 0 {
             return Err(WorldError::InvalidQty(
                 "cost basis must not be negative".to_string(),
             ));
         }
-        let origin = if origin_source.is_empty() {
-            source
-        } else {
-            origin_source
-        };
-        Ok(self.insert_stack(
-            owner_id,
-            sku,
-            qty,
-            cost_basis_total_cents,
-            source,
-            origin,
-            unlock_at_ms,
-            lock_kind,
-            lock_scope,
-        ))
+        if spec.origin_source.is_empty() {
+            spec.origin_source.clone_from(&spec.source);
+        }
+        spec.lock_scope = normalized_lock_scope(spec.unlock_at_ms, spec.lock_kind, spec.lock_scope);
+        Ok(self.insert_stack(spec))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn insert_stack(
-        &mut self,
-        owner_id: &str,
-        sku: &str,
-        qty: u64,
-        cost_basis_total_cents: i64,
-        source: &str,
-        origin_source: &str,
-        unlock_at_ms: Option<i64>,
-        lock_kind: Option<LockKind>,
-        lock_scope: LockScope,
-    ) -> String {
+    fn insert_stack(&mut self, spec: StackMintSpec) -> String {
+        let origin = if spec.origin_source.is_empty() {
+            spec.source.clone()
+        } else {
+            spec.origin_source.clone()
+        };
+        let effective_scope =
+            normalized_lock_scope(spec.unlock_at_ms, spec.lock_kind, spec.lock_scope);
+        let acquired = spec.acquired_at_ms.unwrap_or(self.world_time_ms);
+        let existing_id = self
+            .inventory
+            .stacks
+            .values()
+            .find(|stack| {
+                stack.owner_id == spec.owner_id
+                    && stack.sku == spec.sku
+                    && stack.source == spec.source
+                    && stack.effective_origin_source() == origin.as_str()
+                    && stack.unlock_at_ms == spec.unlock_at_ms
+                    && stack.lock_kind == spec.lock_kind
+                    && normalized_lock_scope(stack.unlock_at_ms, stack.lock_kind, stack.lock_scope)
+                        == effective_scope
+                    && stack.locker_id == spec.locker_id
+                    && stack.promo_purchase == spec.promo_purchase
+                    && stack.collateral_id == spec.collateral_id
+            })
+            .map(|stack| stack.id.clone());
+        if let Some(id) = existing_id {
+            if let Some(stack) = self.inventory.stacks.get_mut(&id) {
+                stack.qty = stack.qty.saturating_add(spec.qty);
+                stack.cost_basis_total_cents = stack
+                    .cost_basis_total_cents
+                    .saturating_add(spec.cost_basis_total_cents);
+                stack.acquired_at_ms = stack.acquired_at_ms.min(acquired);
+            }
+            return id;
+        }
         let id = loop {
             let serial = self.inventory.next_stack_serial;
             self.inventory.next_stack_serial = serial.saturating_add(1);
@@ -308,58 +401,60 @@ impl crate::world::World {
             id.clone(),
             ItemStack {
                 id: id.clone(),
-                owner_id: owner_id.to_string(),
-                sku: sku.to_string(),
-                qty,
-                cost_basis_total_cents,
-                acquired_at_ms: self.world_time_ms,
-                unlock_at_ms,
-                lock_kind,
-                lock_scope: if unlock_at_ms.is_some() && lock_kind.is_some() {
-                    lock_scope
-                } else {
-                    LockScope::Both
-                },
-                source: source.to_string(),
-                origin_source: origin_source.to_string(),
-                locker_id: None,
-                collateral_id: None,
-                promo_purchase: false,
+                owner_id: spec.owner_id.clone(),
+                sku: spec.sku.clone(),
+                qty: spec.qty,
+                cost_basis_total_cents: spec.cost_basis_total_cents,
+                acquired_at_ms: acquired,
+                unlock_at_ms: spec.unlock_at_ms,
+                lock_kind: spec.lock_kind,
+                lock_scope: effective_scope,
+                source: spec.source,
+                origin_source: origin,
+                locker_id: spec.locker_id,
+                collateral_id: spec.collateral_id,
+                promo_purchase: spec.promo_purchase,
             },
         );
-        self.inventory.on_stack_inserted(&id, owner_id, sku);
+        self.inventory
+            .on_stack_inserted(&id, &spec.owner_id, &spec.sku);
         id
     }
 
-    /// Returns stack lots to `owner_id`, preserving each lot's lock fields
-    /// (`unlock_at_ms`, `lock_kind`, `lock_scope`) along with provenance and
-    /// promo marker.
+    /// Returns stack lots to `owner_id`, preserving each lot's acquisition
+    /// metadata, lock fields (`unlock_at_ms`, `lock_kind`, `lock_scope`),
+    /// provenance, locker/collateral marker and promo flag. `source` is used
+    /// only for legacy lots without a recorded source.
     pub fn return_stack_lots(&mut self, owner_id: &str, lots: &[StackLot], source: &str) {
         for lot in lots {
             if lot.qty == 0 {
                 continue;
             }
-            let origin = if lot.origin_source.is_empty() {
+            let lot_source = if lot.source.is_empty() {
                 source
+            } else {
+                lot.source.as_str()
+            };
+            let origin = if lot.origin_source.is_empty() {
+                lot_source
             } else {
                 lot.origin_source.as_str()
             };
-            let id = self.insert_stack(
-                owner_id,
-                &lot.sku,
-                lot.qty,
-                lot.cost_basis_cents,
-                source,
-                origin,
-                lot.unlock_at_ms,
-                lot.lock_kind,
-                lot.lock_scope,
-            );
-            if lot.promo_purchase
-                && let Some(stack) = self.inventory.stacks.get_mut(&id)
-            {
-                stack.promo_purchase = true;
-            }
+            let _ = self.mint_stack_with_metadata(StackMintSpec {
+                owner_id: owner_id.to_string(),
+                sku: lot.sku.clone(),
+                qty: lot.qty,
+                cost_basis_total_cents: lot.cost_basis_cents,
+                source: lot_source.to_string(),
+                origin_source: origin.to_string(),
+                unlock_at_ms: lot.unlock_at_ms,
+                lock_kind: lot.lock_kind,
+                lock_scope: lot.lock_scope,
+                locker_id: lot.locker_id.clone(),
+                promo_purchase: lot.promo_purchase,
+                collateral_id: lot.collateral_id.clone(),
+                acquired_at_ms: lot.acquired_at_ms,
+            });
         }
     }
 }

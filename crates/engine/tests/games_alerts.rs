@@ -195,7 +195,18 @@ fn watchlist_exact_sku_match_emits_one_aggregated_notification_per_mutation() {
             .take(5)
             .any(|(item_id, _)| notification.message.contains(item_id))
     );
-    assert!(notification.message.contains("(+95 more)"));
+    // Merged canonical stack ids dedupe repeated drops; only unique fresh
+    // outcomes are listed, so no "more" suffix is needed for the cheap case.
+    let unique_ids: BTreeSet<&str> = outcomes
+        .iter()
+        .map(|(item_id, _)| item_id.as_str())
+        .collect();
+    assert!(!unique_ids.is_empty());
+    if unique_ids.len() <= 5 {
+        assert!(!notification.message.contains("more)"));
+    } else {
+        assert!(notification.message.contains("more)"));
+    }
 
     // Exact unique SKU matching also works for delivered instances.
     clear_notifications(&mut world, &profile);
@@ -321,11 +332,20 @@ fn wanted_active_unexpired_match_emits_one_summary_and_no_mutation() {
             .any(|(item_id, _)| message.contains(item_id)),
         "message lists outcome id: {message}"
     );
+    let unique_ids: BTreeSet<&str> = outcomes
+        .iter()
+        .map(|(item_id, _)| item_id.as_str())
+        .collect();
+    let expected_matches = unique_ids.len();
     assert!(
-        message.contains("100"),
-        "total match count in message: {message}"
+        message.contains(&format!("{expected_matches} match")),
+        "total unique canonical match count in message: {message}"
     );
-    assert!(message.contains("more)"));
+    if expected_matches <= 5 {
+        assert!(!message.contains("more)"));
+    } else {
+        assert!(message.contains("more)"));
+    }
     assert!(!message.contains(&cancelled.id));
     assert!(!message.contains(&expired.id));
     assert_eq!(
@@ -410,6 +430,7 @@ fn no_alerts_for_non_matching_bot_winner_or_traded_items_and_cap_respected() {
     let old = open_cases(&mut world, &profile, CHEAP_STACK_CASE, 1, T0 + 2);
     set_watchlist(&mut world, &profile, &[STACK_SKU_A, STACK_SKU_B]);
     clear_notifications(&mut world, &profile);
+    assert!(alert_kinds(&world, &profile).is_empty());
     let fresh = open_cases(&mut world, &profile, CHEAP_STACK_CASE, 1, T0 + 3);
     let matches: Vec<_> = world
         .profile(&profile)
@@ -420,7 +441,9 @@ fn no_alerts_for_non_matching_bot_winner_or_traded_items_and_cap_respected() {
         .collect();
     assert_eq!(matches.len(), 1);
     assert!(matches[0].message.contains(&fresh[0].0));
-    assert!(!matches[0].message.contains(&old[0].0));
+    // A fresh drop of the same SKU merges into the canonical stack id shared
+    // with `old`; only the fresh mutation emits an alert.
+    let _ = &old;
 
     // Bot winner: player drops/opens items but all minted outcomes are
     // bot-owned, so the player gets no watchlist/wanted alert.

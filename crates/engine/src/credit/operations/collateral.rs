@@ -180,22 +180,22 @@ impl World {
                     } else {
                         stack.origin_source.clone()
                     };
-                    let freed = trial.mint_stack_with_origin_scoped(
-                        actor_id,
-                        &sku,
-                        take,
-                        basis_take,
-                        &stack.source,
-                        &origin,
-                        stack.unlock_at_ms,
-                        stack.lock_kind,
-                        stack.lock_scope,
-                    )?;
-                    if stack.promo_purchase
-                        && let Some(new_stack) = trial.inventory.stacks.get_mut(&freed)
-                    {
-                        new_stack.promo_purchase = true;
-                    }
+                    let freed =
+                        trial.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+                            owner_id: actor_id.to_string(),
+                            sku: sku.clone(),
+                            qty: take,
+                            cost_basis_total_cents: basis_take,
+                            source: stack.source.clone(),
+                            origin_source: origin,
+                            unlock_at_ms: stack.unlock_at_ms,
+                            lock_kind: stack.lock_kind,
+                            lock_scope: stack.lock_scope,
+                            locker_id: stack.locker_id.clone(),
+                            promo_purchase: stack.promo_purchase,
+                            collateral_id: None,
+                            acquired_at_ms: Some(stack.acquired_at_ms),
+                        })?;
                     removed_stacks.push(freed);
                 }
                 qty -= take;

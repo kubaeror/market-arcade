@@ -1,7 +1,7 @@
 //! Atomic deterministic container opening: consume containers/keys, roll
 //! outcomes, mint locked instances/stacks, inherit basis and emit MIB signals.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -204,6 +204,7 @@ impl crate::world::World {
         let mut best_value = 0i64;
         let mut big_pulls = 0u64;
         let mut opened_attrs: BTreeSet<(String, i64, u32)> = BTreeSet::new();
+        let mut auto_file_lockers: BTreeMap<String, Option<String>> = BTreeMap::new();
         for index in 0..opened_qty {
             let raw_roll = rng.below(10_000);
             let mut roll = i64::try_from(raw_roll).unwrap_or(0);
@@ -285,17 +286,27 @@ impl crate::world::World {
                 big_pull: false,
             };
             if meta.stackable || row.target_kind == "stackable" {
-                let stack_id = self.mint_stack_scoped(
-                    profile_id,
-                    &output_sku,
-                    1,
-                    basis,
-                    "container",
-                    Some(lock_until_ms),
-                    Some(LockKind::Container),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
-                )?;
-                self.auto_file_stack(profile_id, &stack_id);
+                let locker_id = if let Some(cached) = auto_file_lockers.get(&output_sku) {
+                    cached.clone()
+                } else {
+                    let resolved =
+                        self.resolve_auto_file_stack_locker(profile_id, &output_sku, "container");
+                    auto_file_lockers.insert(output_sku.clone(), resolved.clone());
+                    resolved
+                };
+                let stack_id = self.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+                    owner_id: profile_id.to_string(),
+                    sku: output_sku.clone(),
+                    qty: 1,
+                    cost_basis_total_cents: basis,
+                    source: "container".to_string(),
+                    origin_source: "container".to_string(),
+                    unlock_at_ms: Some(lock_until_ms),
+                    lock_kind: Some(LockKind::Container),
+                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                    locker_id,
+                    ..crate::inventory::StackMintSpec::default()
+                })?;
                 outcome.stack_id = Some(stack_id.clone());
                 outcome.estimated_value_cents = self.sku_fvm_cents(&output_sku).max(1);
                 let big_pull = outcome.estimated_value_cents >= big_pull_threshold;

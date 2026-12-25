@@ -543,19 +543,44 @@ impl crate::world::World {
     ) -> Result<Vec<StackLot>, WorldError> {
         let mut lots = Vec::with_capacity(takes.len());
         for take in takes {
-            let (origin_source, promo_purchase, unlock_at_ms, lock_kind, lock_scope) =
-                self.inventory.stacks.get(&take.stack_id).map_or_else(
-                    || (String::new(), false, None, None, LockScope::Both),
-                    |stack| {
-                        (
-                            stack.effective_origin_source().to_string(),
-                            stack.promo_purchase,
-                            stack.unlock_at_ms,
-                            stack.lock_kind,
-                            stack.lock_scope,
-                        )
-                    },
-                );
+            let (
+                source,
+                origin_source,
+                promo_purchase,
+                unlock_at_ms,
+                lock_kind,
+                lock_scope,
+                locker_id,
+                collateral_id,
+                acquired_at_ms,
+            ) = self.inventory.stacks.get(&take.stack_id).map_or_else(
+                || {
+                    (
+                        String::new(),
+                        String::new(),
+                        false,
+                        None,
+                        None,
+                        LockScope::Both,
+                        None,
+                        None,
+                        None,
+                    )
+                },
+                |stack| {
+                    (
+                        stack.source.clone(),
+                        stack.effective_origin_source().to_string(),
+                        stack.promo_purchase,
+                        stack.unlock_at_ms,
+                        stack.lock_kind,
+                        stack.lock_scope,
+                        stack.locker_id.clone(),
+                        stack.collateral_id.clone(),
+                        Some(stack.acquired_at_ms),
+                    )
+                },
+            );
             let remaining = {
                 let Some(stack) = self.inventory.stacks.get_mut(&take.stack_id) else {
                     return Err(WorldError::InsufficientItems {
@@ -593,11 +618,15 @@ impl crate::world::World {
                 sku: sku.to_string(),
                 qty: take.qty,
                 cost_basis_cents: take.cost_basis_cents,
+                source,
                 origin_source,
                 promo_purchase,
                 unlock_at_ms,
                 lock_kind,
                 lock_scope,
+                locker_id,
+                collateral_id,
+                acquired_at_ms,
             });
         }
         Ok(lots)
@@ -637,11 +666,15 @@ impl crate::world::World {
                 })?
             };
             let sku = first.sku.clone();
+            let source = first.source.clone();
             let origin_source = first.origin_source.clone();
             let promo_purchase = first.promo_purchase;
             let unlock_at_ms = first.unlock_at_ms;
             let lock_kind = first.lock_kind;
             let lock_scope = first.lock_scope;
+            let locker_id = first.locker_id.clone();
+            let collateral_id = first.collateral_id.clone();
+            let acquired_at_ms = first.acquired_at_ms;
             first.qty -= take;
             first.cost_basis_cents -= basis;
             if first.qty == 0 {
@@ -651,11 +684,15 @@ impl crate::world::World {
                 sku,
                 qty: take,
                 cost_basis_cents: basis,
+                source,
                 origin_source,
                 promo_purchase,
                 unlock_at_ms,
                 lock_kind,
                 lock_scope,
+                locker_id,
+                collateral_id,
+                acquired_at_ms,
             });
             left -= take;
         }

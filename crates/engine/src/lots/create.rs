@@ -324,6 +324,10 @@ impl crate::world::World {
                 unlock_at_ms,
                 lock_kind,
                 lock_scope,
+                source: String::new(),
+                locker_id: None,
+                collateral_id: None,
+                acquired_at_ms: None,
             });
         }
         for line in stacks {
@@ -357,6 +361,10 @@ impl crate::world::World {
                     unlock_at_ms: lot.unlock_at_ms,
                     lock_kind: lot.lock_kind,
                     lock_scope: lot.lock_scope,
+                    source: lot.source,
+                    locker_id: lot.locker_id,
+                    collateral_id: lot.collateral_id,
+                    acquired_at_ms: lot.acquired_at_ms,
                 });
             }
         }
@@ -384,11 +392,15 @@ impl crate::world::World {
                     sku: item.sku.clone(),
                     qty: item.qty,
                     cost_basis_cents: item.cost_basis_cents,
+                    source: item.source.clone(),
                     origin_source: item.origin_source.clone(),
                     promo_purchase: item.promo_purchase,
                     unlock_at_ms: item.unlock_at_ms,
                     lock_kind: item.lock_kind,
                     lock_scope: item.lock_scope,
+                    locker_id: item.locker_id.clone(),
+                    collateral_id: item.collateral_id.clone(),
+                    acquired_at_ms: item.acquired_at_ms,
                 });
             }
         }

@@ -114,17 +114,39 @@ impl crate::world::World {
         Some(locker_id)
     }
 
+    /// Resolves the first matching enabled auto-file rule locker for a new
+    /// stack drop before minting. Preserves the existing stack unit value
+    /// lookup used by rule matching.
+    #[must_use]
+    pub fn resolve_auto_file_stack_locker(
+        &self,
+        profile_id: &str,
+        sku: &str,
+        source: &str,
+    ) -> Option<String> {
+        let value = crate::vault::pricing::stack_unit_value_cents(self, sku);
+        let (locker_id, _rule_id) = self.matching_locker_for(profile_id, sku, source, value)?;
+        Some(locker_id)
+    }
+
     /// Auto-files a newly acquired stack using the first matching enabled rule.
+    /// No-op when the stack is already in the resolved locker.
     pub fn auto_file_stack(&mut self, profile_id: &str, stack_id: &str) -> Option<String> {
-        let (sku, source) = {
+        let (sku, source, current_locker) = {
             let stack = self.inventory.stacks.get(stack_id)?;
             if stack.owner_id != profile_id {
                 return None;
             }
-            (stack.sku.clone(), stack.source.clone())
+            (
+                stack.sku.clone(),
+                stack.source.clone(),
+                stack.locker_id.clone(),
+            )
         };
-        let value = crate::vault::pricing::stack_unit_value_cents(self, &sku);
-        let (locker_id, _rule_id) = self.matching_locker_for(profile_id, &sku, &source, value)?;
+        let locker_id = self.resolve_auto_file_stack_locker(profile_id, &sku, &source)?;
+        if current_locker.as_deref() == Some(locker_id.as_str()) {
+            return Some(locker_id);
+        }
         if let Some(stack) = self.inventory.stacks.get_mut(stack_id) {
             stack.locker_id = Some(locker_id.clone());
         }

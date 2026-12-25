@@ -111,17 +111,20 @@ pub fn mint_loot(
     let grant = if stackable {
         let unit_fvm = world.sku_fvm_cents(&sku).max(1);
         let basis = unit_fvm.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX));
-        let stack_id = world.mint_stack_scoped(
-            profile_id,
-            &sku,
+        let locker_id = world.resolve_auto_file_stack_locker(profile_id, &sku, source);
+        let stack_id = world.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+            owner_id: profile_id.to_string(),
+            sku: sku.clone(),
             qty,
-            basis,
-            source,
-            Some(unlock_at_ms),
-            Some(LockKind::Reward),
-            TradePlatform::NonMarket.acquisition_lock_scope(),
-        )?;
-        let _ = world.auto_file_stack(profile_id, &stack_id);
+            cost_basis_total_cents: basis,
+            source: source.to_string(),
+            origin_source: source.to_string(),
+            unlock_at_ms: Some(unlock_at_ms),
+            lock_kind: Some(LockKind::Reward),
+            lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+            locker_id,
+            ..crate::inventory::StackMintSpec::default()
+        })?;
         LootGrant {
             sku,
             qty,

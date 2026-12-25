@@ -1125,7 +1125,7 @@ fn lot_cancel_and_expiry_preserve_stack_lock_metadata_and_validate_snapshot() {
     let mut world = setup();
     let owner = profile(&mut world, "LotLockOwner");
     let unlock = T0 + 10 * 86_400_000;
-    let _stack_id = world
+    let stack_id = world
         .mint_stack_scoped(
             &owner,
             STICKER,
@@ -1182,10 +1182,10 @@ fn lot_cancel_and_expiry_preserve_stack_lock_metadata_and_validate_snapshot() {
     let returned = world
         .inventory
         .stacks
-        .values()
-        .find(|stack| stack.owner_id == owner && stack.sku == STICKER && stack.qty == 1)
+        .get(&stack_id)
         .cloned()
         .expect("cancelled stack returned");
+    assert_eq!(returned.qty, 3);
     assert_eq!(returned.unlock_at_ms, Some(unlock));
     assert_eq!(returned.lock_kind, Some(LockKind::Reward));
     assert_eq!(returned.lock_scope, LockScope::Market);

@@ -996,15 +996,18 @@ fn promo_purchase_guard_caps_give_value_active_expired_and_mixed_stacks() {
     world
         .mint_stack(&alice, STICKER, 1, 1_000, "test", None, None)
         .expect("normal lot");
-    let promo_stack_id = world
-        .mint_stack(&alice, STICKER, 2, 20, "test", None, None)
+    let _promo_stack_id = world
+        .mint_stack_with_metadata(engine::StackMintSpec {
+            owner_id: alice.clone(),
+            sku: STICKER.to_string(),
+            qty: 2,
+            cost_basis_total_cents: 20,
+            source: "test".to_string(),
+            origin_source: "test".to_string(),
+            promo_purchase: true,
+            ..engine::StackMintSpec::default()
+        })
         .expect("promo lot");
-    world
-        .inventory
-        .stacks
-        .get_mut(&promo_stack_id)
-        .expect("stack")
-        .promo_purchase = true;
     let request = ShopTradeRequest {
         give_instances: Vec::new(),
         give_stacks: vec![ShopGiveStackLine {

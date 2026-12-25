@@ -467,7 +467,7 @@ fn batch_sell_exact_stack_lot_identity_with_preexisting_same_sku_and_multiple_ou
         )
         .expect("older non-game stack");
     let game1 = mint_game_stack(&mut world, &profile, STICKER, 1, 300, None);
-    let game2 = mint_game_stack(&mut world, &profile, STICKER, 1, 300, None);
+    let game2 = mint_game_stack(&mut world, &profile, STICKER, 1, 300, Some(T0 - 1));
     let older_before = world.inventory.stacks.get(&older).expect("older").clone();
 
     // Public JSON deserialization cannot populate the internal stack_id field;
@@ -628,7 +628,7 @@ fn batch_sell_exact_stack_lot_identity_with_preexisting_same_sku_and_multiple_ou
         )
         .expect("older non-game stack");
     let game1 = mint_game_stack(&mut world, &profile2, STICKER, 1, 300, None);
-    let game2 = mint_game_stack(&mut world, &profile2, STICKER, 1, 300, None);
+    let game2 = mint_game_stack(&mut world, &profile2, STICKER, 1, 300, Some(T0 - 1));
     let older_before = world.inventory.stacks.get(&older).expect("older").clone();
 
     // Single exact outcome sale leaves older same-SKU stack and the other game
@@ -700,7 +700,7 @@ fn batch_sell_exact_stack_lot_identity_with_preexisting_same_sku_and_multiple_ou
         )
         .expect("older non-game stack");
     let game1 = mint_game_stack(&mut world, &profile3, STICKER, 1, 300, None);
-    let game2 = mint_game_stack(&mut world, &profile3, STICKER, 1, 300, None);
+    let game2 = mint_game_stack(&mut world, &profile3, STICKER, 1, 300, Some(T0 - 1));
     let older_before = world.inventory.stacks.get(&older).expect("older").clone();
     let batch_request = sell_request(vec![stack_ref(&game1), stack_ref(&game2)], None);
     let batch_preview = world
