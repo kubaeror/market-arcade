@@ -1085,7 +1085,6 @@ fn batch_rejects_non_game_origin_wrong_owner_duplicate_and_over_100() {
     // Shape errors return InvalidGameRequest without mutation.
     let shape_invalid = vec![
         sell_request(vec![], None),
-        sell_request(vec![stack_ref(&valid), stack_ref(&valid)], None),
         sell_request(
             vec![GameResultItemRef {
                 kind: GameResultItemKind::Stack,
@@ -1096,10 +1095,25 @@ fn batch_rejects_non_game_origin_wrong_owner_duplicate_and_over_100() {
         ),
         sell_request(
             vec![GameResultItemRef {
-                kind: GameResultItemKind::Stack,
+                kind: GameResultItemKind::Instance,
                 item_id: valid.clone(),
                 qty: Some(2),
             }],
+            None,
+        ),
+        sell_request(
+            vec![
+                GameResultItemRef {
+                    kind: GameResultItemKind::Instance,
+                    item_id: valid.clone(),
+                    qty: Some(1),
+                },
+                GameResultItemRef {
+                    kind: GameResultItemKind::Instance,
+                    item_id: valid.clone(),
+                    qty: Some(1),
+                },
+            ],
             None,
         ),
         sell_request(vec![stack_ref(&valid)], Some(0)),
@@ -1198,6 +1212,162 @@ fn batch_rejects_non_game_origin_wrong_owner_duplicate_and_over_100() {
         WorldError::GameResultActionFailed { ref code, .. } if code == "instance_not_found"
     ));
     assert_eq!(serde_json::to_value(&world).expect("snapshot"), snapshot);
+}
+
+#[test]
+fn stack_result_qty_and_repeated_refs_sell_exact_units() {
+    let (mut world, profile) = setup();
+    set_reference(&mut world, STICKER, 100);
+    set_reference(&mut world, CRATE, 200);
+    set_reference(&mut world, KNIFE, 10_000);
+    reset_buyback(&mut world, &[STICKER, CRATE, KNIFE]);
+    let older = world
+        .mint_stack_with_origin(
+            &profile,
+            STICKER,
+            3,
+            999,
+            "vault_purchase",
+            "vault_purchase",
+            None,
+            None,
+        )
+        .expect("older non-game stack");
+    let older_before = world.inventory.stacks.get(&older).expect("older").clone();
+    let stack_id = mint_game_stack(&mut world, &profile, STICKER, 3, 300, None);
+
+    let request = sell_request(
+        vec![GameResultItemRef {
+            kind: GameResultItemKind::Stack,
+            item_id: stack_id.clone(),
+            qty: Some(2),
+        }],
+        None,
+    );
+    let preview = world
+        .sell_game_results_preview(&profile, &request)
+        .expect("qty preview");
+    assert_eq!(preview.lines.len(), 1);
+    let line = &preview.lines[0];
+    assert_eq!(line.qty, 2);
+    assert_eq!(line.current_intrinsic_value_cents, Some(100));
+    let unit_cents = line.buyback_unit_cents.expect("unit quote");
+    assert_eq!(line.buyback_total_cents, Some(unit_cents * 2));
+    assert_eq!(preview.total_proceeds_cents, unit_cents * 2);
+    assert!(preview.can_execute);
+    let result = world
+        .sell_game_results_to_vault(&profile, &request, T0 + 60)
+        .expect("qty execute");
+    assert_eq!(result.sold.len(), 1);
+    assert_eq!(result.sold[0].qty, 2);
+    assert_eq!(result.sold[0].proceeds_cents, unit_cents * 2);
+    assert_eq!(
+        world
+            .inventory
+            .stacks
+            .get(&stack_id)
+            .expect("remainder stack")
+            .qty,
+        1
+    );
+    let older_after = world.inventory.stacks.get(&older).expect("older remains");
+    assert_eq!(older_after.qty, older_before.qty);
+    assert_eq!(
+        older_after.cost_basis_total_cents,
+        older_before.cost_basis_total_cents
+    );
+
+    // Repeated refs to the same canonical stack id aggregate into one line.
+    let repeated_stack = mint_game_stack(&mut world, &profile, CRATE, 2, 400, None);
+    let repeated = sell_request(
+        vec![
+            GameResultItemRef {
+                kind: GameResultItemKind::Stack,
+                item_id: repeated_stack.clone(),
+                qty: Some(1),
+            },
+            GameResultItemRef {
+                kind: GameResultItemKind::Stack,
+                item_id: repeated_stack.clone(),
+                qty: None,
+            },
+        ],
+        None,
+    );
+    let repeated_preview = world
+        .sell_game_results_preview(&profile, &repeated)
+        .expect("repeated preview");
+    assert_eq!(repeated_preview.lines.len(), 1);
+    assert_eq!(repeated_preview.lines[0].qty, 2);
+    assert_eq!(repeated_preview.lines[0].item_id, repeated_stack);
+    assert!(repeated_preview.can_execute);
+    let repeated_result = world
+        .sell_game_results_to_vault(&profile, &repeated, T0 + 61)
+        .expect("repeated execute");
+    assert_eq!(repeated_result.sold.len(), 1);
+    assert_eq!(repeated_result.sold[0].qty, 2);
+    assert!(!world.inventory.stacks.contains_key(&repeated_stack));
+
+    // Requesting more units than the stack holds is a per-line
+    // `insufficient_items` error (stack_id has only 1 unit remaining).
+    let over = sell_request(
+        vec![GameResultItemRef {
+            kind: GameResultItemKind::Stack,
+            item_id: stack_id.clone(),
+            qty: Some(2),
+        }],
+        None,
+    );
+    let over_preview = world
+        .sell_game_results_preview(&profile, &over)
+        .expect("over preview");
+    assert!(!over_preview.can_execute);
+    assert_eq!(
+        over_preview.lines[0]
+            .error
+            .as_ref()
+            .map(|error| error.code.as_str()),
+        Some("insufficient_items")
+    );
+    assert_batch_failure(&mut world, &profile, &over, &stack_id, "insufficient_items");
+
+    // Backward-compatible explicit qty 1 still works; instance qty > 1 and
+    // duplicate instance refs are rejected shape errors.
+    let explicit_one = sell_request(
+        vec![GameResultItemRef {
+            kind: GameResultItemKind::Stack,
+            item_id: stack_id.clone(),
+            qty: Some(1),
+        }],
+        None,
+    );
+    let explicit_preview = world
+        .sell_game_results_preview(&profile, &explicit_one)
+        .expect("explicit qty one preview");
+    assert_eq!(explicit_preview.lines[0].qty, 1);
+    assert!(explicit_preview.can_execute);
+
+    let instance_id = mint_game_instance(&mut world, &profile, KNIFE, 100_000, 1_000, None);
+    let instance_qty = sell_request(
+        vec![GameResultItemRef {
+            kind: GameResultItemKind::Instance,
+            item_id: instance_id.clone(),
+            qty: Some(2),
+        }],
+        None,
+    );
+    assert!(matches!(
+        world.sell_game_results_preview(&profile, &instance_qty),
+        Err(WorldError::InvalidGameRequest(_))
+    ));
+    let duplicate_instance = sell_request(
+        vec![instance_ref(&instance_id), instance_ref(&instance_id)],
+        None,
+    );
+    assert!(matches!(
+        world.sell_game_results_preview(&profile, &duplicate_instance),
+        Err(WorldError::InvalidGameRequest(_))
+    ));
 }
 
 #[test]

@@ -166,6 +166,8 @@ impl crate::world::World {
                         250_000,
                         |float, seed| seen_attrs.contains(&(float, seed)),
                     );
+                    let (float_micro, seed) =
+                        crate::vault::unique::normalize_unique_attributes(&meta, float_micro, seed);
                     seen_attrs.insert((float_micro, seed));
                     let id = self.mint_instance(
                         &actor_id,
@@ -179,12 +181,13 @@ impl crate::world::World {
                         None,
                     );
                     if let Ok(instance_id) = id {
-                        let (tier, label) = crate::vault::pricing::pattern_for(self, &sku, seed);
-                        if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
-                            instance.pattern_seed = Some(seed);
-                            instance.pattern_tier = tier;
-                            instance.pattern_label = label;
-                        }
+                        let (tier, label) = crate::vault::unique::unique_pattern_attributes(
+                            &self.catalog,
+                            &meta,
+                            &sku,
+                            seed,
+                        );
+                        self.apply_instance_attributes(&instance_id, seed, tier, label);
                     }
                 }
             }

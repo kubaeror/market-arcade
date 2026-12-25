@@ -199,12 +199,17 @@ impl crate::world::World {
             return Err(WorldError::ProfileNotFound);
         }
         let lines = price_lines(self, profile_id, request)?;
+        // Only valid lines contribute to the payable total and item count;
+        // invalid/out-of-stock lines keep their quoted line fields for UI
+        // display but never inflate accounting totals.
         let total_cents = lines
             .iter()
+            .filter(|line| line.valid)
             .map(|line| line.line_total_cents)
             .fold(0i64, i64::saturating_add);
         let item_count = lines
             .iter()
+            .filter(|line| line.valid)
             .map(|line| line.qty)
             .fold(0u64, u64::saturating_add);
         let mut changed_lines = Vec::new();

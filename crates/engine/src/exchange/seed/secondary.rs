@@ -108,6 +108,8 @@ pub fn seed_secondary_venues(world: &mut crate::world::World) -> Result<(), Worl
                     250_000,
                     |float, seed| seen_attrs.contains(&(sku.clone(), float, seed)),
                 );
+                let (float_micro, seed) =
+                    crate::vault::unique::normalize_unique_attributes(&meta, float_micro, seed);
                 seen_attrs.insert((sku.clone(), float_micro, seed));
                 let id = world.mint_instance(
                     &actor,
@@ -120,12 +122,13 @@ pub fn seed_secondary_venues(world: &mut crate::world::World) -> Result<(), Worl
                     None,
                     None,
                 )?;
-                let (tier, label) = crate::vault::pricing::pattern_for(world, sku, seed);
-                if let Some(instance) = world.inventory.instances.get_mut(&id) {
-                    instance.pattern_seed = Some(seed);
-                    instance.pattern_tier = tier;
-                    instance.pattern_label = label;
-                }
+                let (tier, label) = crate::vault::unique::unique_pattern_attributes(
+                    &world.catalog,
+                    &meta,
+                    sku,
+                    seed,
+                );
+                world.apply_instance_attributes(&id, seed, tier, label);
             }
         }
     }

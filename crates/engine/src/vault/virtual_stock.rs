@@ -18,7 +18,6 @@ use crate::inventory::{ItemInstance, StackTake};
 use crate::items::provenance::InstanceProvenance;
 use crate::util::fnv1a;
 use crate::vault::floats::draw_unique_float_attributes;
-use crate::vault::pricing::pattern_for;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
 use crate::vault::supply::{STICKER_CATEGORY, STICKER_STACKABLE_FALLBACK_RANGE, SupplyTier};
 use crate::vault::unique::sku_is_floatless_unique;
@@ -287,7 +286,9 @@ fn construct_offer(
     edition: Option<String>,
     cost_cents: i64,
 ) -> ItemInstance {
-    let (tier, label) = pattern_for(world, sku, pattern_seed);
+    let (tier, label) = world.catalog.sku(sku).map_or((None, None), |meta| {
+        crate::vault::unique::unique_pattern_attributes(&world.catalog, meta, sku, pattern_seed)
+    });
     ItemInstance {
         id: virtual_instance_id(sku, slot),
         sku: sku.to_string(),
@@ -912,10 +913,13 @@ impl World {
             Some(LockKind::Purchase),
             TradePlatform::NonMarket.acquisition_lock_scope(),
         )?;
+        self.apply_instance_attributes(
+            &id,
+            offer.pattern_seed.unwrap_or(0),
+            offer.pattern_tier.clone(),
+            offer.pattern_label.clone(),
+        );
         if let Some(instance) = self.inventory.instances.get_mut(&id) {
-            instance.pattern_seed = offer.pattern_seed;
-            instance.pattern_tier.clone_from(&offer.pattern_tier);
-            instance.pattern_label.clone_from(&offer.pattern_label);
             instance.origin_source = "vault_initial".to_string();
             instance.source = "vault".to_string();
             instance.acquired_at_ms = self.world_time_ms;

@@ -289,13 +289,15 @@ impl crate::world::World {
             stats.dropped_campaigns = campaigns_to_drop.len();
         }
 
-        // 3b. Legacy game favorite targets on souvenir-only stickers are dropped.
+        // 3b. Legacy game favorite targets on non-tradables (souvenir-only
+        // stickers, non-tradable collectibles, keys) are dropped so favorites
+        // stay consistent with Upgrader target eligibility.
         for profile in self.games.profiles.values_mut() {
             let before = profile.preferences.favorite_target_skus.len();
             profile
                 .preferences
                 .favorite_target_skus
-                .retain(|sku| !catalog.sku_is_souvenir_only(sku));
+                .retain(|sku| catalog.sku_is_tradable(sku));
             stats.removed_game_favorite_targets =
                 stats.removed_game_favorite_targets.saturating_add(
                     before.saturating_sub(profile.preferences.favorite_target_skus.len()),

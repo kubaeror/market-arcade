@@ -474,15 +474,21 @@ pub fn world_intrinsic_instance_value_cents(world: &World, instance: &ItemInstan
     )
 }
 
-/// Whether `sku` is an eligible game pool/target SKU: present in the catalog,
-/// in one of the 15 eligible categories, not a vanilla/no-float unique, and
-/// carrying a positive usable world reference price.
+/// Whether `sku` is an eligible Upgrader target / game favorite SKU: present
+/// in the catalog, tradable, in one of the 15 eligible categories, not a
+/// vanilla/no-float unique, and carrying a positive usable world reference
+/// price.
+///
+/// Non-tradable collectibles (and keys / souvenir-only stickers) are rejected
+/// here because Upgrader cannot stake or target them. They may still be valid
+/// passive game prize rewards (`games/prizes.rs` only rejects souvenir-only
+/// SKUs), for example `collectible-5110_stack` in `data/games.json`.
 #[must_use]
 pub fn is_games_eligible_sku(world: &World, sku: &str) -> bool {
     let Some(meta) = world.catalog.sku(sku) else {
         return false;
     };
-    if world.catalog.sku_is_souvenir_only(sku) {
+    if !world.is_sku_tradable(sku) || world.catalog.sku_is_souvenir_only(sku) {
         return false;
     }
     if !ELIGIBLE_GAME_CATEGORIES.contains(&meta.category.as_str()) {

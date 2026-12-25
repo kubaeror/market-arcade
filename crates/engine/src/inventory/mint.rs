@@ -128,6 +128,16 @@ impl crate::world::World {
                 "cost basis must not be negative".to_string(),
             ));
         }
+        let floatless = self
+            .catalog
+            .sku(sku)
+            .is_some_and(crate::vault::unique::sku_is_floatless_unique);
+        let float_micro = if floatless {
+            0
+        } else {
+            float_micro.clamp(0, 1_000_000)
+        };
+        let pattern_seed = floatless.then_some(0);
         let id = loop {
             let serial = self.inventory.next_instance_serial;
             self.inventory.next_instance_serial = serial.saturating_add(1);
@@ -142,10 +152,10 @@ impl crate::world::World {
                 id: id.clone(),
                 sku: sku.to_string(),
                 owner_id: owner_id.to_string(),
-                float_micro: float_micro.clamp(0, 1_000_000),
+                float_micro,
                 wear,
                 edition,
-                pattern_seed: None,
+                pattern_seed,
                 acquired_at_ms: self.world_time_ms,
                 unlock_at_ms,
                 lock_kind,
@@ -421,10 +431,50 @@ impl crate::world::World {
         id
     }
 
+    /// Sets pattern metadata on a minted instance, normalizing floatless
+    /// unique SKUs to `float_micro = 0`, `pattern_seed = Some(0)` and no
+    /// pattern tier/label regardless of the caller's drawn attributes.
+    pub fn apply_instance_attributes(
+        &mut self,
+        instance_id: &str,
+        pattern_seed: u32,
+        tier: Option<String>,
+        label: Option<String>,
+    ) {
+        let Some(sku) = self
+            .inventory
+            .instances
+            .get(instance_id)
+            .map(|instance| instance.sku.clone())
+        else {
+            return;
+        };
+        let floatless = self
+            .catalog
+            .sku(&sku)
+            .is_some_and(crate::vault::unique::sku_is_floatless_unique);
+        if let Some(instance) = self.inventory.instances.get_mut(instance_id) {
+            if floatless {
+                instance.float_micro = 0;
+                instance.pattern_seed = Some(0);
+                instance.pattern_tier = None;
+                instance.pattern_label = None;
+            } else {
+                instance.pattern_seed = Some(pattern_seed);
+                instance.pattern_tier = tier;
+                instance.pattern_label = label;
+            }
+        }
+    }
+
     /// Returns stack lots to `owner_id`, preserving each lot's acquisition
     /// metadata, lock fields (`unlock_at_ms`, `lock_kind`, `lock_scope`),
     /// provenance, locker/collateral marker and promo flag. `source` is used
     /// only for legacy lots without a recorded source.
+    ///
+    /// Lots only originate from detached escrow rows of previously validated
+    /// inventory stacks, so this inserts/merges directly through the
+    /// infallible [`Self::insert_stack`] path (no mint error can be dropped).
     pub fn return_stack_lots(&mut self, owner_id: &str, lots: &[StackLot], source: &str) {
         for lot in lots {
             if lot.qty == 0 {
@@ -440,7 +490,9 @@ impl crate::world::World {
             } else {
                 lot.origin_source.as_str()
             };
-            let _ = self.mint_stack_with_metadata(StackMintSpec {
+            debug_assert!(!owner_id.trim().is_empty() && !lot.sku.trim().is_empty());
+            debug_assert!(lot.cost_basis_cents >= 0);
+            self.insert_stack(StackMintSpec {
                 owner_id: owner_id.to_string(),
                 sku: lot.sku.clone(),
                 qty: lot.qty,

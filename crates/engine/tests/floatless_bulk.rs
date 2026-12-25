@@ -351,3 +351,130 @@ fn shop_trade_receive_bulk_transfers_offers_and_caps_promo() {
     assert_eq!(tape.total, 1);
     assert_eq!(tape.items[0].qty, 2);
 }
+
+#[test]
+fn floatless_mint_and_seed_paths_normalize_attributes() {
+    let (mut world, sku, profile) = floatless_world(734);
+    let seeded: Vec<_> = world
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| instance.sku == sku)
+        .collect();
+    assert!(!seeded.is_empty(), "floatless SKU has seeded instances");
+    for instance in seeded {
+        assert_eq!(instance.float_micro, 0);
+        assert_eq!(instance.pattern_seed, Some(0));
+        assert_eq!(instance.pattern_tier, None);
+        assert_eq!(instance.pattern_label, None);
+    }
+
+    // Direct mints and post-mint attribute application stay normalized for
+    // floatless unique SKUs.
+    let id = world
+        .mint_instance(
+            &profile,
+            &sku,
+            777_777,
+            None,
+            Some("normal".to_string()),
+            100,
+            "test",
+            None,
+            None,
+        )
+        .expect("mint floatless");
+    let instance = world
+        .inventory
+        .instances
+        .get(&id)
+        .expect("minted floatless instance");
+    assert_eq!(instance.float_micro, 0);
+    assert_eq!(instance.pattern_seed, Some(0));
+    assert_eq!(instance.pattern_tier, None);
+    assert_eq!(instance.pattern_label, None);
+
+    world.apply_instance_attributes(&id, 99, Some("ruby".to_string()), Some("Ruby".to_string()));
+    let instance = world
+        .inventory
+        .instances
+        .get(&id)
+        .expect("updated floatless instance");
+    assert_eq!(instance.float_micro, 0);
+    assert_eq!(instance.pattern_seed, Some(0));
+    assert_eq!(instance.pattern_tier, None);
+    assert_eq!(instance.pattern_label, None);
+}
+
+#[test]
+fn checkout_preview_counts_only_valid_lines_for_floatless_carts() {
+    let (world, sku, profile) = floatless_world(735);
+    let quote = sku_quote(&world, &sku, Some(&profile)).expect("quote");
+    let stock = world.vault_stock_units(&sku);
+    assert!(stock >= 2);
+
+    let request = CheckoutRequest {
+        items: vec![
+            CheckoutLineRequest {
+                instance_id: Some("inst_missing".to_string()),
+                sku: None,
+                qty: Some(1),
+                expected_unit_price_cents: None,
+            },
+            CheckoutLineRequest {
+                instance_id: None,
+                sku: Some(sku.clone()),
+                qty: Some(2),
+                expected_unit_price_cents: None,
+            },
+        ],
+        expected_total_cents: None,
+        accept_changed: false,
+    };
+    let preview = world.preview_checkout(&profile, &request).expect("preview");
+    assert!(!preview.all_available);
+    assert_eq!(preview.lines.len(), 2);
+    assert!(!preview.lines[0].valid);
+    assert_eq!(
+        preview.lines[0].reason.as_deref(),
+        Some("instance_unavailable")
+    );
+    assert!(preview.lines[1].valid);
+    assert_eq!(
+        preview.item_count, 2,
+        "invalid instance line must not add to item_count"
+    );
+    assert_eq!(
+        preview.total_cents,
+        quote.sale_cents.saturating_mul(2),
+        "invalid instance line must not add to total"
+    );
+
+    // An invalid (out-of-stock) floatless bulk line keeps its quoted line
+    // total for display but contributes zero to preview totals/count.
+    let over = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(sku.clone()),
+            qty: Some(stock.saturating_add(1)),
+            expected_unit_price_cents: None,
+        }],
+        expected_total_cents: None,
+        accept_changed: false,
+    };
+    let over_preview = world.preview_checkout(&profile, &over).expect("over");
+    assert!(!over_preview.all_available);
+    assert!(!over_preview.lines[0].valid);
+    assert_eq!(
+        over_preview.lines[0].reason.as_deref(),
+        Some("out_of_stock")
+    );
+    assert_eq!(
+        over_preview.lines[0].line_total_cents,
+        quote
+            .sale_cents
+            .saturating_mul(i64::try_from(stock + 1).expect("qty fits"))
+    );
+    assert_eq!(over_preview.item_count, 0);
+    assert_eq!(over_preview.total_cents, 0);
+}

@@ -9,8 +9,8 @@ use domain::enums::{Difficulty, LockKind, LockScope, TradePlatform};
 use engine::credit::CreditAccount;
 use engine::games::mint_exact_sku_prize_prepared;
 use engine::inventory::{
-    AutoFileConditions, AutoFileRuleInput, ItemStack, MoveInventoryRequest, StackMintSpec,
-    StackMoveRequest,
+    AutoFileConditions, AutoFileRuleInput, ItemStack, MoveInventoryRequest, StackLot,
+    StackMintSpec, StackMoveRequest,
 };
 use engine::lots::{CreateBundleRequest, LotStatus};
 use engine::venues::StackLine;
@@ -158,6 +158,48 @@ fn return_stack_lot_restores_original_locker_metadata_and_merges() {
     assert!(stack.promo_purchase);
     assert_eq!(stack.acquired_at_ms, 123);
     assert_eq!(stack.source, "container");
+}
+
+#[test]
+fn return_stack_lots_skips_zero_qty_and_returns_metadata_infallibly() {
+    let (mut world, profile) = setup("ReturnInfallible");
+    let base_lot = StackLot {
+        sku: STICKER.to_string(),
+        qty: 2,
+        cost_basis_cents: 200,
+        source: "order".to_string(),
+        origin_source: "order".to_string(),
+        promo_purchase: false,
+        unlock_at_ms: None,
+        lock_kind: None,
+        lock_scope: LockScope::Both,
+        locker_id: None,
+        collateral_id: None,
+        acquired_at_ms: Some(50),
+    };
+    let mut zero = base_lot.clone();
+    zero.qty = 0;
+    world.return_stack_lots(&profile, &[zero], "order_cancel");
+    assert!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .all(|stack| stack.owner_id != profile),
+        "zero-qty lots are skipped"
+    );
+    world.return_stack_lots(&profile, &[base_lot.clone(), base_lot], "order_cancel");
+    let stacks: Vec<&ItemStack> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == profile && stack.sku == STICKER)
+        .collect();
+    assert_eq!(stacks.len(), 1);
+    assert_eq!(stacks[0].qty, 4);
+    assert_eq!(stacks[0].cost_basis_total_cents, 400);
+    assert_eq!(stacks[0].source, "order");
+    assert_eq!(stacks[0].acquired_at_ms, 50);
 }
 
 #[test]

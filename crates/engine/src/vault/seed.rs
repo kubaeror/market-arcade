@@ -7,7 +7,6 @@ use domain::rng::StreamRng;
 use crate::error::WorldError;
 use crate::util::fnv1a;
 use crate::vault::floats::draw_unique_float_attributes;
-use crate::vault::pricing::pattern_for;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
 use crate::vault::supply::STICKER_CATEGORY;
 use crate::vault::unique::sku_is_floatless_unique;
@@ -157,21 +156,13 @@ pub fn seed_initial_vault(
                     None,
                     None,
                 )?;
-                let pattern = if floatless {
-                    None
-                } else {
-                    Some(pattern_for(world, sku, pattern_seed))
-                };
-                if let Some(instance) = world.inventory.instances.get_mut(&id) {
-                    instance.pattern_seed = Some(pattern_seed);
-                    if let Some((tier, label)) = pattern {
-                        instance.pattern_tier = tier;
-                        instance.pattern_label = label;
-                    } else {
-                        instance.pattern_tier = None;
-                        instance.pattern_label = None;
-                    }
-                }
+                let (tier, label) = crate::vault::unique::unique_pattern_attributes(
+                    &world.catalog,
+                    &meta,
+                    sku,
+                    pattern_seed,
+                );
+                world.apply_instance_attributes(&id, pattern_seed, tier, label);
                 stock = stock.saturating_add(1);
             }
         }

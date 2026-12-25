@@ -845,17 +845,32 @@ impl World {
                         "profile `{profile_id}` favorite game target SKU `{sku_id}` does not exist in loaded catalog"
                     )));
                 };
-                let vanilla_unique = !sku.stackable
-                    && (sku.min_float_micro.is_none() || sku.max_float_micro.is_none());
-                let souvenir_only = catalog
+                let base = catalog
                     .base_items
                     .iter()
-                    .find(|base| base.id == sku.base_id)
-                    .is_some_and(|base| base.souvenir_only)
+                    .find(|base| base.id == sku.base_id);
+                let vanilla_unique = !sku.stackable
+                    && (sku.min_float_micro.is_none() || sku.max_float_micro.is_none());
+                let souvenir_only = base.is_some_and(|base| base.souvenir_only)
                     || sku.tags.iter().any(|tag| tag == "souvenir_only");
+                let tradable = match base {
+                    Some(base) => domain::catalog::is_tradable_classification(
+                        &base.item_type,
+                        base.kind.as_deref(),
+                        &base.category,
+                        souvenir_only || base.souvenir_only,
+                    ),
+                    None => domain::catalog::is_tradable_classification(
+                        "",
+                        None,
+                        &sku.category,
+                        souvenir_only,
+                    ),
+                };
                 if !domain::games::ELIGIBLE_GAME_CATEGORIES.contains(&sku.category.as_str())
                     || vanilla_unique
                     || souvenir_only
+                    || !tradable
                 {
                     return Err(WorldError::Snapshot(format!(
                         "profile `{profile_id}` favorite game target SKU `{sku_id}` is not an eligible game target"

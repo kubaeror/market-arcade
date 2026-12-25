@@ -25,6 +25,40 @@ pub fn sku_bulk_purchasable(meta: &SkuMeta) -> bool {
     meta.stackable || sku_is_floatless_unique(meta)
 }
 
+/// Normalizes generated `(float_micro, pattern_seed)` attributes for a SKU.
+///
+/// Floatless unique SKUs have no authored float/pattern attributes, so every
+/// mint path stores `(0, 0)` instead of random generated values. Other SKUs
+/// keep their drawn attributes unchanged.
+#[must_use]
+pub fn normalize_unique_attributes(
+    meta: &SkuMeta,
+    float_micro: i64,
+    pattern_seed: u32,
+) -> (i64, u32) {
+    if sku_is_floatless_unique(meta) {
+        (0, 0)
+    } else {
+        (float_micro, pattern_seed)
+    }
+}
+
+/// Deterministic pattern `(tier, label)` for a SKU/seed, suppressed to
+/// `(None, None)` for floatless unique SKUs.
+#[must_use]
+pub fn unique_pattern_attributes(
+    catalog: &crate::catalog_index::CatalogIndex,
+    meta: &SkuMeta,
+    sku: &str,
+    pattern_seed: u32,
+) -> (Option<String>, Option<String>) {
+    if sku_is_floatless_unique(meta) {
+        (None, None)
+    } else {
+        pattern_for_catalog(catalog, sku, pattern_seed)
+    }
+}
+
 /// Attribute premium breakdown for one unique instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct UniquePremiums {

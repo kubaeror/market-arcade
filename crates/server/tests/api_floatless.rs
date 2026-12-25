@@ -73,6 +73,12 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
                 applied_at_ms: 0,
                 cost_basis_cents: 1_000,
             });
+            // Simulate a legacy floatless row that still carries random
+            // float/pattern data; read models must suppress it consistently.
+            instance.float_micro = 654_321;
+            instance.pattern_seed = Some(42);
+            instance.pattern_tier = Some("ruby".to_string());
+            instance.pattern_label = Some("Ruby".to_string());
         }
         let core_premium_bps = engine::vault::unique::core_attribute_premium_bps(
             &world,
@@ -239,5 +245,7 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
         .expect("floatless craft entry");
     assert_eq!(craft["floatless"], true);
     assert!(craft["float_micro"].is_null());
+    assert!(craft["pattern_label"].is_null());
+    assert!(craft["pattern_tier"].is_null());
     assert!(craft["display_value_cents"].as_i64().unwrap_or(0) > 0);
 }

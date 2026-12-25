@@ -1577,36 +1577,73 @@ fn games_eligibility_favorites_and_cleanup_reject_souvenir_only_targets() {
         .id
         .clone();
     let valid_target = "sticker-34_stack";
+    let collectible = "collectible-5110_stack";
     assert!(
         world.market.pricebook_references.contains_key(valid_target),
         "sticker-34_stack has a live reference price"
+    );
+    assert!(
+        world.market.pricebook_references.contains_key(collectible),
+        "collectible-5110_stack has a live PriceBook reference"
     );
     assert!(
         !engine::games::is_games_eligible_sku(&world, &souvenir),
         "souvenir-only SKU is never a game target"
     );
     assert!(
+        !engine::games::is_games_eligible_sku(&world, collectible),
+        "non-tradable collectible is not an Upgrader target/favorite"
+    );
+    assert!(
         engine::games::is_games_eligible_sku(&world, valid_target),
         "ordinary priced sticker remains eligible"
     );
     let before_patch = serde_json::to_value(&world).expect("before patch");
-    let err = world
-        .update_game_preferences(
-            &profile,
-            &engine::games::GamePreferencesPatch {
-                favorite_target_skus: Some(vec![souvenir.clone()]),
-                ..engine::games::GamePreferencesPatch::default()
-            },
-        )
-        .expect_err("souvenir-only favorite rejected");
-    assert!(
-        matches!(err, WorldError::InvalidGamePreferences(_)),
-        "unexpected error: {err:?}"
-    );
-    assert_eq!(
-        serde_json::to_value(&world).expect("after patch"),
-        before_patch
-    );
+    for rejected in [souvenir.clone(), collectible.to_string()] {
+        let err = world
+            .update_game_preferences(
+                &profile,
+                &engine::games::GamePreferencesPatch {
+                    favorite_target_skus: Some(vec![rejected]),
+                    ..engine::games::GamePreferencesPatch::default()
+                },
+            )
+            .expect_err("non-eligible favorite rejected");
+        assert!(
+            matches!(err, WorldError::InvalidGamePreferences(_)),
+            "unexpected error: {err:?}"
+        );
+        assert_eq!(
+            serde_json::to_value(&world).expect("after rejected patch"),
+            before_patch
+        );
+    }
+
+    // The non-tradable collectible may still be delivered as a passive game
+    // prize reward (policy: valid game reward, never an Upgrader stake/target).
+    let prize = engine::games::mint_exact_sku_prize_prepared(
+        &mut world,
+        &profile,
+        collectible,
+        65,
+        "game_case",
+        "game_case",
+        "collectible reward",
+        None,
+        false,
+        None,
+    )
+    .expect("non-tradable collectible remains a valid game prize reward");
+    assert_eq!(prize.kind, OutcomeKind::Stack);
+    assert_eq!(prize.sku, collectible);
+    let reward_stack = world
+        .inventory
+        .stacks
+        .get(&prize.item_id)
+        .expect("prize stack minted");
+    assert!(!world.is_sku_tradable(&reward_stack.sku));
+    // Remove the reward before snapshot validation/cleanup assertions.
+    world.inventory.stacks.remove(&prize.item_id);
 
     // Legacy stored favorites: validation rejects them until cleanup drops them.
     world
@@ -1615,14 +1652,18 @@ fn games_eligibility_favorites_and_cleanup_reject_souvenir_only_targets() {
         .entry(profile.clone())
         .or_default()
         .preferences
-        .favorite_target_skus = vec![souvenir.clone(), valid_target.to_string()];
+        .favorite_target_skus = vec![
+        souvenir.clone(),
+        collectible.to_string(),
+        valid_target.to_string(),
+    ];
     let stale = world.clone();
     let err = stale
         .validate_against_catalog(catalog)
-        .expect_err("stale souvenir-only favorite rejected by validation");
+        .expect_err("stale non-eligible favorites rejected by validation");
     assert!(err.to_string().contains("favorite"), "{err}");
     let stats = world.sanitize_non_tradable_state();
-    assert_eq!(stats.removed_game_favorite_targets, 1);
+    assert_eq!(stats.removed_game_favorite_targets, 2);
     assert_eq!(
         world.games.profiles[&profile]
             .preferences

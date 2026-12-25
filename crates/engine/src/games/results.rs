@@ -27,7 +27,11 @@ pub enum GameResultItemKind {
     Stack,
 }
 
-/// One referenced game result item with optional qty (only `1` accepted).
+/// One referenced game result item with optional quantity.
+///
+/// Unique instance refs accept only `qty` `None`/`1`. Stack refs accept
+/// `qty >= 1` (default `1`); repeated refs to the same canonical stack id are
+/// aggregated by summing their quantities.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GameResultItemRef {
@@ -35,7 +39,8 @@ pub struct GameResultItemRef {
     pub kind: GameResultItemKind,
     /// Instance or stack-lot id.
     pub item_id: String,
-    /// Optional quantity; when present it must be `1`.
+    /// Optional quantity; defaults to `1`. Instances require `1`; stacks accept
+    /// any positive `u32` (aggregated across repeated refs to the same id).
     #[serde(default)]
     pub qty: Option<u32>,
 }
@@ -73,9 +78,11 @@ pub struct GameResultSellLine {
     pub item_id: String,
     /// Resolved SKU (empty when the reference cannot be resolved).
     pub sku: String,
-    /// Units represented by this reference (always 1).
+    /// Units represented by this reference (`1` for instances; requested stack
+    /// quantity for stack lines, aggregated across repeated refs).
     pub qty: u32,
-    /// Current intrinsic value in cents (`None` when unavailable, never 0).
+    /// Per-unit current intrinsic value in cents (`None` when unavailable,
+    /// never 0). Threshold selection compares this value.
     pub current_intrinsic_value_cents: Option<i64>,
     /// Whether the item passes validation and threshold selection.
     pub selected: bool,
@@ -113,9 +120,9 @@ pub struct GameResultSoldLine {
     pub item_id: String,
     /// Sold SKU.
     pub sku: String,
-    /// Units sold (always 1).
+    /// Units sold (`1` for instances; stack quantity for stack lines).
     pub qty: u32,
-    /// Intrinsic value used for selection in cents.
+    /// Per-unit intrinsic value used for threshold selection in cents.
     pub current_intrinsic_value_cents: i64,
     /// Actual buyback proceeds credited to Vault in cents.
     pub proceeds_cents: i64,
@@ -140,7 +147,15 @@ struct ResolvedRef {
     kind: GameResultItemKind,
     item_id: String,
     sku: String,
+    qty: u32,
     value_cents: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NormalizedResultRef {
+    kind: GameResultItemKind,
+    item_id: String,
+    qty: u32,
 }
 
 struct RefError {
@@ -181,7 +196,9 @@ fn ensure_active_profile(world: &World, profile_id: &str) -> Result<(), WorldErr
     Ok(())
 }
 
-fn validate_result_request(request: &GameResultSellRequest) -> Result<(), WorldError> {
+fn validate_result_request(
+    request: &GameResultSellRequest,
+) -> Result<Vec<NormalizedResultRef>, WorldError> {
     if request.items.is_empty() || request.items.len() > GAME_RESULT_ACTION_MAX_ITEMS {
         return Err(WorldError::InvalidGameRequest(format!(
             "result batch must contain 1..={GAME_RESULT_ACTION_MAX_ITEMS} items, got {}",
@@ -195,11 +212,19 @@ fn validate_result_request(request: &GameResultSellRequest) -> Result<(), WorldE
             "threshold_cents must be in 1..={MAX_PRICE_CENTS}, got {threshold}"
         )));
     }
-    let mut seen: BTreeSet<(GameResultItemKind, String)> = BTreeSet::new();
+    let mut normalized: Vec<NormalizedResultRef> = Vec::with_capacity(request.items.len());
+    let mut seen_instances: BTreeSet<String> = BTreeSet::new();
     for item in &request.items {
-        if item.qty.is_some_and(|qty| qty != 1) {
+        let qty = item.qty.unwrap_or(1);
+        if qty == 0 {
             return Err(WorldError::InvalidGameRequest(format!(
-                "result item `{}` qty must be 1",
+                "result item `{}` qty must be positive",
+                item.item_id
+            )));
+        }
+        if item.kind == GameResultItemKind::Instance && qty != 1 {
+            return Err(WorldError::InvalidGameRequest(format!(
+                "result item `{}` unique instance qty must be 1",
                 item.item_id
             )));
         }
@@ -209,14 +234,42 @@ fn validate_result_request(request: &GameResultSellRequest) -> Result<(), WorldE
                 "result item id must be 1..={RESULT_ITEM_ID_MAX_CHARS} non-empty characters"
             )));
         }
-        if !seen.insert((item.kind, item.item_id.clone())) {
-            return Err(WorldError::InvalidGameRequest(format!(
-                "duplicate result item `{}`",
-                item.item_id
-            )));
+        match item.kind {
+            GameResultItemKind::Instance => {
+                if !seen_instances.insert(item.item_id.clone()) {
+                    return Err(WorldError::InvalidGameRequest(format!(
+                        "duplicate result item `{}`",
+                        item.item_id
+                    )));
+                }
+                normalized.push(NormalizedResultRef {
+                    kind: item.kind,
+                    item_id: item.item_id.clone(),
+                    qty,
+                });
+            }
+            GameResultItemKind::Stack => {
+                if let Some(existing) = normalized
+                    .iter_mut()
+                    .find(|entry| entry.kind == item.kind && entry.item_id == item.item_id)
+                {
+                    existing.qty = existing.qty.checked_add(qty).ok_or_else(|| {
+                        WorldError::InvalidGameRequest(format!(
+                            "result item `{}` aggregated qty overflow",
+                            item.item_id
+                        ))
+                    })?;
+                } else {
+                    normalized.push(NormalizedResultRef {
+                        kind: item.kind,
+                        item_id: item.item_id.clone(),
+                        qty,
+                    });
+                }
+            }
         }
     }
-    Ok(())
+    Ok(normalized)
 }
 
 impl World {
@@ -224,7 +277,7 @@ impl World {
     fn resolve_result_ref(
         &self,
         profile_id: &str,
-        item: &GameResultItemRef,
+        item: &NormalizedResultRef,
     ) -> Result<ResolvedRef, RefError> {
         match item.kind {
             GameResultItemKind::Instance => {
@@ -304,6 +357,7 @@ impl World {
                     kind: item.kind,
                     item_id: item.item_id.clone(),
                     sku,
+                    qty: 1,
                     value_cents,
                 })
             }
@@ -312,7 +366,7 @@ impl World {
                     return Err(RefError::validation(
                         WorldError::InsufficientItems {
                             sku: String::new(),
-                            requested: 1,
+                            requested: u64::from(item.qty),
                             available: 0,
                         },
                         None,
@@ -323,12 +377,22 @@ impl World {
                     return Err(RefError::validation(
                         WorldError::InsufficientItems {
                             sku: sku.clone(),
-                            requested: 1,
+                            requested: u64::from(item.qty),
                             available: if stack.owner_id == profile_id {
                                 stack.qty
                             } else {
                                 0
                             },
+                        },
+                        Some(sku),
+                    ));
+                }
+                if stack.qty < u64::from(item.qty) {
+                    return Err(RefError::validation(
+                        WorldError::InsufficientItems {
+                            sku: sku.clone(),
+                            requested: u64::from(item.qty),
+                            available: stack.qty,
                         },
                         Some(sku),
                     ));
@@ -382,6 +446,7 @@ impl World {
                     kind: item.kind,
                     item_id: item.item_id.clone(),
                     sku,
+                    qty: item.qty,
                     value_cents: reference,
                 })
             }
@@ -404,9 +469,9 @@ impl World {
         if !self.games_catalog.is_available() {
             return Err(WorldError::GamesUnavailable);
         }
-        validate_result_request(request)?;
-        let mut lines = Vec::with_capacity(request.items.len());
-        for item in &request.items {
+        let normalized = validate_result_request(request)?;
+        let mut lines = Vec::with_capacity(normalized.len());
+        for item in &normalized {
             match self.resolve_result_ref(profile_id, item) {
                 Ok(resolved) => {
                     let selected = request
@@ -416,7 +481,7 @@ impl World {
                         kind: resolved.kind,
                         item_id: resolved.item_id,
                         sku: resolved.sku,
-                        qty: 1,
+                        qty: resolved.qty,
                         current_intrinsic_value_cents: Some(resolved.value_cents),
                         selected,
                         skip_reason: (!selected).then(|| "threshold_not_met".to_string()),
@@ -430,7 +495,7 @@ impl World {
                         kind: item.kind,
                         item_id: item.item_id.clone(),
                         sku: ref_error.sku.clone().unwrap_or_default(),
-                        qty: 1,
+                        qty: item.qty,
                         current_intrinsic_value_cents: None,
                         selected: false,
                         skip_reason: None,
@@ -459,11 +524,19 @@ impl World {
                     line.kind,
                     &line.item_id,
                     &line.sku,
+                    line.qty,
                 )],
             };
             match trial.execute_buyback(profile_id, &request, simulated_at_ms) {
                 Ok(result) => {
-                    line.buyback_unit_cents = Some(result.total_cents);
+                    let unit_cents = match line.kind {
+                        GameResultItemKind::Stack => result
+                            .sold_stacks
+                            .first()
+                            .map_or(result.total_cents, |sold| sold.unit_price_cents),
+                        GameResultItemKind::Instance => result.total_cents,
+                    };
+                    line.buyback_unit_cents = Some(unit_cents);
                     line.buyback_total_cents = Some(result.total_cents);
                     total_proceeds_cents = total_proceeds_cents.saturating_add(result.total_cents);
                 }
@@ -510,11 +583,11 @@ impl World {
         if !self.games_catalog.is_available() {
             return Err(WorldError::GamesUnavailable);
         }
-        validate_result_request(request)?;
-        let mut resolved = Vec::with_capacity(request.items.len());
+        let normalized = validate_result_request(request)?;
+        let mut resolved = Vec::with_capacity(normalized.len());
         let mut first_validation_error: Option<(String, WorldError)> = None;
         let mut any_missing_price = false;
-        for item in &request.items {
+        for item in &normalized {
             match self.resolve_result_ref(profile_id, item) {
                 Ok(value) => resolved.push(Some(value)),
                 Err(ref_error) => {
@@ -538,10 +611,10 @@ impl World {
             });
         }
 
-        let mut lines: Vec<(ResolvedRef, bool)> = Vec::with_capacity(request.items.len());
+        let mut lines: Vec<(ResolvedRef, bool)> = Vec::with_capacity(normalized.len());
         let mut selected_indices = Vec::new();
         let mut skipped = Vec::new();
-        for (index, item) in request.items.iter().enumerate() {
+        for (index, item) in normalized.iter().enumerate() {
             let Some(value) = resolved[index].take() else {
                 return Err(WorldError::InvalidGameRequest(
                     "result item resolution failed".to_string(),
@@ -557,7 +630,7 @@ impl World {
                     kind: item.kind,
                     item_id: value.item_id.clone(),
                     sku: value.sku.clone(),
-                    qty: 1,
+                    qty: value.qty,
                     current_intrinsic_value_cents: Some(value.value_cents),
                     selected: false,
                     skip_reason: Some("threshold_not_met".to_string()),
@@ -584,6 +657,7 @@ impl World {
                     resolved.kind,
                     &resolved.item_id,
                     &resolved.sku,
+                    resolved.qty,
                 )],
             };
             let result = trial
@@ -599,7 +673,7 @@ impl World {
                 kind: resolved.kind,
                 item_id: resolved.item_id.clone(),
                 sku: resolved.sku.clone(),
-                qty: 1,
+                qty: resolved.qty,
                 current_intrinsic_value_cents: resolved.value_cents,
                 proceeds_cents,
                 ledger_entry_id: (result.ledger_entry_id > 0).then_some(result.ledger_entry_id),
@@ -620,6 +694,7 @@ fn one_line_buyback_request(
     kind: GameResultItemKind,
     item_id: &str,
     sku: &str,
+    qty: u32,
 ) -> BuybackLineRequest {
     match kind {
         GameResultItemKind::Instance => BuybackLineRequest {
@@ -631,7 +706,7 @@ fn one_line_buyback_request(
         GameResultItemKind::Stack => BuybackLineRequest {
             instance_id: None,
             sku: Some(sku.to_string()),
-            qty: Some(1),
+            qty: Some(u64::from(qty)),
             stack_id: Some(item_id.to_string()),
         },
     }

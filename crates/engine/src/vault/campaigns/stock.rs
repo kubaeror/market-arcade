@@ -5,7 +5,6 @@ use domain::rng::StreamRng;
 
 use crate::util::fnv1a;
 use crate::vault::floats::draw_unique_float_attributes;
-use crate::vault::pricing::pattern_for;
 use crate::vault::state::HOUSE_RETAIL_ACTOR;
 use crate::vault::unique::sku_is_floatless_unique;
 use crate::world::World;
@@ -109,6 +108,11 @@ impl World {
                     seen_attrs.insert(attrs);
                     attrs
                 };
+                let (float_micro, pattern_seed) = crate::vault::unique::normalize_unique_attributes(
+                    &meta,
+                    float_micro,
+                    pattern_seed,
+                );
                 let Ok(id) = self.mint_instance(
                     HOUSE_RETAIL_ACTOR,
                     sku,
@@ -122,21 +126,13 @@ impl World {
                 ) else {
                     break;
                 };
-                let pattern = if floatless {
-                    None
-                } else {
-                    Some(pattern_for(self, sku, pattern_seed))
-                };
-                if let Some(instance) = self.inventory.instances.get_mut(&id) {
-                    instance.pattern_seed = Some(pattern_seed);
-                    if let Some((tier, label)) = pattern {
-                        instance.pattern_tier = tier;
-                        instance.pattern_label = label;
-                    } else {
-                        instance.pattern_tier = None;
-                        instance.pattern_label = None;
-                    }
-                }
+                let (tier, label) = crate::vault::unique::unique_pattern_attributes(
+                    &self.catalog,
+                    &meta,
+                    sku,
+                    pattern_seed,
+                );
+                self.apply_instance_attributes(&id, pattern_seed, tier, label);
                 self.vault_adjust_stock(sku, 1);
                 added = added.saturating_add(1);
                 deficit -= 1;

@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::http::{Method, StatusCode};
-use common::{TestResponse, create_profile, select_profile, send_json, test_app, test_config};
+use common::{
+    TestResponse, create_profile, select_profile, send_json, test_app, test_config,
+    test_config_with_dir,
+};
 use engine::inventory::{AppliedSticker, InventoryState};
 use persistence::{MemoryWorldStore, WorldStore};
 use serde_json::{Value, json};
@@ -602,6 +605,188 @@ async fn hall_of_fame_ranks_raw_float_first_and_keeps_duplicate_float_instances(
     assert_eq!(
         response.json["stats"]["best_float_percentile_bps"],
         low_percentile
+    );
+}
+
+#[tokio::test]
+async fn hall_of_fame_best_float_tie_break_matches_board_comparator() {
+    let (app, state) = test_app(86).await;
+    let alice = create_profile(&app, "Tie Alice", "standard").await;
+    let (low_sku, low_min, high_sku) = {
+        let catalog = &state.catalog;
+        let tier_of = |rarity: &str| {
+            catalog
+                .rarities
+                .iter()
+                .find(|row| row.id == rarity)
+                .map_or(0, |row| row.tier)
+        };
+        let mut uniques: Vec<(i64, String, i64)> = catalog
+            .skus
+            .iter()
+            .filter(|sku| {
+                !sku.stackable && sku.min_float_micro.is_some() && sku.max_float_micro.is_some()
+            })
+            .map(|sku| {
+                (
+                    tier_of(&sku.rarity),
+                    sku.id.clone(),
+                    sku.min_float_micro.unwrap_or(0),
+                )
+            })
+            .collect();
+        uniques.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        let low = uniques.first().expect("low-rarity unique").clone();
+        let high = uniques
+            .iter()
+            .rev()
+            .find(|candidate| candidate.0 > low.0)
+            .expect("higher-rarity unique")
+            .clone();
+        (low.1, low.2, high.1)
+    };
+    let raw_float = low_min;
+    let (low_id, high_a, high_b) = {
+        let mut world = state.world.lock().await;
+        world.inventory = InventoryState::default();
+        let low_id = world
+            .mint_instance(
+                &alice,
+                &low_sku,
+                raw_float,
+                None,
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint low rarity");
+        let high_a = world
+            .mint_instance(
+                &alice,
+                &high_sku,
+                raw_float,
+                None,
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint high rarity a");
+        let high_b = world
+            .mint_instance(
+                &alice,
+                &high_sku,
+                raw_float,
+                None,
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint high rarity b");
+        (low_id, high_a, high_b)
+    };
+
+    let response = get(&app, "/api/hall-of-fame?limit=25", &[]).await;
+    assert_eq!(response.status, StatusCode::OK);
+    let floats = response.json["float_museum"].as_array().expect("floats");
+    assert_eq!(floats.len(), 3, "floats: {floats:?}");
+    assert_float_order(floats);
+    assert!(
+        floats.iter().all(|row| row["float_micro"] == raw_float),
+        "tie fixture must share one raw float"
+    );
+    let ids: Vec<&str> = floats
+        .iter()
+        .map(|row| row["instance_id"].as_str().expect("id"))
+        .collect();
+    assert_eq!(
+        ids,
+        vec![high_a.as_str(), high_b.as_str(), low_id.as_str()],
+        "equal raw floats rank by rarity tier desc then value/id asc"
+    );
+    let top = &floats[0];
+    assert_eq!(response.json["stats"]["best_float_micro"], raw_float);
+    assert_eq!(
+        response.json["stats"]["best_float_percentile_bps"], top["float_percentile_bps"],
+        "best_float stats must keep the selected board-leading instance percentile"
+    );
+}
+
+#[tokio::test]
+async fn hall_of_fame_excludes_absent_bound_non_floatless_instance() {
+    let repo_data = common::curated_data_dir();
+    let catalog_text =
+        std::fs::read_to_string(repo_data.join("catalog.json")).expect("read curated catalog");
+    let mut catalog: domain::catalog::Catalog =
+        serde_json::from_str(&catalog_text).expect("parse curated catalog");
+    let sku = catalog
+        .skus
+        .iter_mut()
+        .find(|sku| {
+            !sku.stackable && sku.min_float_micro.is_some() && sku.max_float_micro.is_some()
+        })
+        .expect("bounded unique sku");
+    sku.max_float_micro = None;
+    let absent_bound_sku = sku.id.clone();
+    assert!(catalog.skus.iter().any(|row| row.id == absent_bound_sku
+        && row.min_float_micro.is_some()
+        && row.max_float_micro.is_none()));
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        temp.path().join("catalog.json"),
+        serde_json::to_vec(&catalog).expect("serialize catalog"),
+    )
+    .expect("write catalog");
+    std::os::unix::fs::symlink(repo_data.join("content"), temp.path().join("content"))
+        .expect("link content");
+    let state = bootstrap_with_store(
+        test_config_with_dir(87, temp.path().to_path_buf()),
+        Arc::new(MemoryWorldStore::new()),
+    )
+    .await
+    .expect("bootstrap temp catalog");
+    let app = build_router(state.clone());
+    let minted_id = {
+        let mut world = state.world.lock().await;
+        world.inventory = InventoryState::default();
+        world
+            .mint_instance(
+                engine::vault::HOUSE_TRADE_DESK_ACTOR,
+                &absent_bound_sku,
+                50_000,
+                None,
+                Some("normal".to_string()),
+                10_000,
+                "market",
+                None,
+                None,
+            )
+            .expect("mint absent-bound instance")
+    };
+    let response = get(&app, "/api/hall-of-fame?limit=25", &[]).await;
+    assert_eq!(response.status, StatusCode::OK, "{:?}", response.json);
+    assert_eq!(
+        response.json["float_museum"].as_array().map(Vec::len),
+        Some(0),
+        "missing one float bound excludes the instance from float ranking"
+    );
+    assert!(response.json["stats"]["best_float_micro"].is_null());
+    assert!(response.json["stats"]["best_float_percentile_bps"].is_null());
+    assert_eq!(response.json["stats"]["public_instances"], 1);
+    assert!(
+        !response
+            .json
+            .as_object()
+            .expect("response object")
+            .values()
+            .any(|value| value.to_string().contains(&minted_id)),
+        "absent-bound instance must not leak into boards"
     );
 }
 

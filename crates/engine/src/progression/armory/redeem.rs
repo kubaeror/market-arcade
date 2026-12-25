@@ -86,6 +86,8 @@ fn mint_offer_reward(
             meta.wear.as_deref(),
             |float, seed| seen_attrs.contains(&(float, seed)),
         );
+        let (float_micro, pattern_seed) =
+            crate::vault::unique::normalize_unique_attributes(&meta, float_micro, pattern_seed);
         seen_attrs.insert((float_micro, pattern_seed));
         let instance_id = world.mint_instance_scoped(
             actor_id,
@@ -99,12 +101,13 @@ fn mint_offer_reward(
             Some(LockKind::Armory),
             TradePlatform::NonMarket.acquisition_lock_scope(),
         )?;
-        let (tier, label) = crate::vault::pricing::pattern_for(world, &offer.sku, pattern_seed);
-        if let Some(instance) = world.inventory.instances.get_mut(&instance_id) {
-            instance.pattern_seed = Some(pattern_seed);
-            instance.pattern_tier = tier;
-            instance.pattern_label = label;
-        }
+        let (tier, label) = crate::vault::unique::unique_pattern_attributes(
+            &world.catalog,
+            &meta,
+            &offer.sku,
+            pattern_seed,
+        );
+        world.apply_instance_attributes(&instance_id, pattern_seed, tier, label);
         let basis = world
             .inventory
             .instances
