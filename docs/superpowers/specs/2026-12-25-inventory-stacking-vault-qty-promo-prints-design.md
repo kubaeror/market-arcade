@@ -711,14 +711,19 @@ and all 237 match PriceBook entries, and 687 have no
 `market_hash_name`/PriceBook entry (heuristic seed price + fallback stock
 10–60). Production Vault lists them for sale (e.g., `sticker-1408_stack` stock
 47 / sale 384 / ref 446; `sticker-1846_stack` stock 40 / state full).
-Additionally, `data/games.json` still lists souvenir-only `sticker-306_stack`
-and `sticker-20_stack` in game-case drop tables, and game prize minting has no
+Additionally, `data/games.json` originally listed **7** souvenir-only SKUs in
+game-case drop tables (`sticker-2532_stack`, `sticker-1345_stack`,
+`sticker-306_stack`, `sticker-1790_stack`, `sticker-1325_stack`,
+`sticker-3520_stack`, `sticker-227_stack`), and game prize minting had no
 tradability guard (`games/cases.rs::open_game_case`, `games/prizes.rs`,
-`games/value.rs::is_games_eligible_sku`), so they are also obtainable as game
-prizes. The game has no acquisition path for standalone souvenir-only stickers
-(selected sticker capsules do not contain them, souvenir package drops do not
-attach stickers, scraping destroys applied stickers, and game pools must not
-grant them), so they must not be sold, traded or minted.
+`games/value.rs::is_games_eligible_sku`), so they were also obtainable as game
+prizes. (`sticker-20_stack` is **not** souvenir-only — it has crate
+`crate-4007` and no tournament.) Batch 1 replaced those 7 blueprint SKUs with
+unused non-souvenir-only stickers and regenerated `data/games.json`; Batch 2
+adds runtime guards. The game has no acquisition path for standalone
+souvenir-only stickers (selected sticker capsules do not contain them, souvenir
+package drops do not attach stickers, scraping destroys applied stickers, and
+game pools must not grant them), so they must not be sold, traded or minted.
 
 - Importer: centralize a sticker predicate
   (`sticker.crates.is_empty() && sticker.tournament.is_some()`), use it in both
