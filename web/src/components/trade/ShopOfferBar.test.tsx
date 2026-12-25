@@ -215,6 +215,47 @@ describe('ShopOfferBar', () => {
     expect(onRevalidate).toHaveBeenCalledTimes(1)
   })
 
+  it('renders bulk floatless preview lines with quantity and data-kind', () => {
+    renderBar({
+      preview: preview({
+        receive_lines: [
+          {
+            index: 0,
+            kind: 'bulk',
+            instance_id: null,
+            sku: 'knife-vanilla_fn_normal',
+            qty: 3,
+            valid: true,
+            reason: null,
+            available: 4,
+            stock_units: 4,
+            normal_unit_price_cents: 12_000,
+            unit_price_cents: 10_000,
+            promo_savings_cents: 0,
+            line_total_cents: 30_000,
+            promo: null,
+            promo_id: null,
+            promo_discount_bps: null,
+            promo_end_at_ms: null,
+            promo_remaining_qty: null,
+            promo_qty_limit: null,
+            promo_available_units: null,
+          },
+        ],
+        receive_value_cents: 30_000,
+        receive_item_count: 3,
+        required_topup_cents: 29_967,
+        vault_balance_after_cents: 70_033,
+      }),
+      receiveCount: 3,
+    })
+    const line = screen.getByTestId('shop-preview-receive-line')
+    expect(line).toHaveAttribute('data-kind', 'bulk')
+    expect(line).toHaveTextContent('×3')
+    expect(line).toHaveTextContent('$300.00')
+    expect(screen.getByTestId('shop-you-receive')).toHaveTextContent('$300.00')
+  })
+
   it('shows empty guidance, loading, preview error retry and clear action', async () => {
     const user = userEvent.setup()
     const onRetryPreview = vi.fn()

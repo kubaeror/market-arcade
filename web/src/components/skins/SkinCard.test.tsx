@@ -98,6 +98,8 @@ const vaultItem: VaultItemSummary = {
   edition: 'stattrak',
   kind: 'unique_skin_variant',
   stackable: false,
+  floatless: false,
+  bulk_purchasable: false,
   image: 'skin-x.png',
   liquidity_tier: 'high',
   tags: [],

@@ -23,6 +23,7 @@ import {
   shopCardIssueReason,
   shopGiveLineLabel,
   shopIssueLabel,
+  shopItemBulkPurchasable,
   shopReceiveLineLabel,
   type ShopInstancePick,
 } from '../../lib/shop'
@@ -150,15 +151,15 @@ export function ShopTradeWorkspace({
     shopGiveLineLabel(line, nameMap)
 
   const handleToggleItem = (item: ShopCatalogItem) => {
-    const selected =
-      item.stackable
-        ? shop.stackQty(item.sku) > 0
-        : Boolean(shop.selectedInstance(item.sku))
+    const bulkPurchasable = shopItemBulkPurchasable(item)
+    const selected = bulkPurchasable
+      ? shop.stackQty(item.sku) > 0
+      : Boolean(shop.selectedInstance(item.sku))
     const unavailable = !item.in_stock || item.effective_available_units <= 0
     if (unavailable && !selected) {
       return
     }
-    if (!item.stackable) {
+    if (!bulkPurchasable) {
       setPickerItem(item)
       return
     }
@@ -183,10 +184,11 @@ export function ShopTradeWorkspace({
     if (!preview) {
       return null
     }
+    const bulkPurchasable = shopItemBulkPurchasable(item)
     const selected = shop.selectedInstance(item.sku)
     const receiveLine = preview.receive_lines.find((line) =>
-      item.stackable
-        ? line.kind === 'stack' && line.sku === item.sku
+      bulkPurchasable
+        ? (line.kind === 'stack' || line.kind === 'bulk') && line.sku === item.sku
         : line.kind === 'instance' &&
           (!selected || !line.instance_id || line.instance_id === selected.instance_id),
     )
@@ -196,7 +198,7 @@ export function ShopTradeWorkspace({
     const issue = preview.issues.find(
       (entry) =>
         entry.sku === item.sku &&
-        (item.stackable ||
+        (bulkPurchasable ||
           !entry.instance_id ||
           !selected ||
           entry.instance_id === selected.instance_id),
@@ -324,7 +326,10 @@ export function ShopTradeWorkspace({
             {shop.lastResult.receive_lines.length > 0 && (
               <ul className="space-y-0.5 text-micro" data-testid="shop-result-receive-lines">
                 {shop.lastResult.receive_lines.map((line) => (
-                  <li key={`${line.index}:${line.instance_id ?? line.stack_id ?? line.sku}`}>
+                  <li
+                    key={`${line.index}:${line.kind}:${line.instance_id ?? line.stack_id ?? line.sku}`}
+                    data-kind={line.kind}
+                  >
                     {shopReceiveLineLabel(line, nameMap)} ×{formatQty(line.qty)} ·{' '}
                     {formatUsd(line.unit_price_cents)} each · {formatUsd(line.line_total_cents)}
                     {line.promo_savings_cents > 0
@@ -333,6 +338,11 @@ export function ShopTradeWorkspace({
                   </li>
                 ))}
               </ul>
+            )}
+            {shop.lastResult.purchased_instances.length > 0 && (
+              <p className="num text-micro text-text3" data-testid="shop-result-purchased-instances">
+                Purchased instances: {shop.lastResult.purchased_instances.join(', ')}
+              </p>
             )}
           </section>
         )

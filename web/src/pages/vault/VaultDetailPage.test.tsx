@@ -28,6 +28,8 @@ const summary: VaultItemSummary = {
   edition: 'stattrak',
   kind: 'stackable',
   stackable: true,
+  floatless: false,
+  bulk_purchasable: true,
   image: 'skin-x.png',
   liquidity_tier: 'high',
   tags: [],
@@ -402,6 +404,8 @@ describe('VaultDetailPage CS.MONEY layout', () => {
       edition: null,
       kind: 'unique_skin_variant',
       stackable: false,
+      floatless: false,
+      bulk_purchasable: false,
       sale_cents: 250,
       reference_price_cents: 260,
       fvm_cents: 250,
@@ -415,6 +419,7 @@ describe('VaultDetailPage CS.MONEY layout', () => {
         {
           id: 'inst_key_1',
           float_micro: 67_300,
+          floatless: false,
           wear: null,
           edition: null,
           pattern_seed: 1,
@@ -449,6 +454,7 @@ describe('VaultDetailPage CS.MONEY layout', () => {
     stubApi({ detail: instancePromo })
     renderPage(keySku)
     expect(await screen.findByRole('heading', { name: 'CS20 Case Key' })).toBeInTheDocument()
+    expect(screen.getByText('Available unique instances')).toBeInTheDocument()
     const addButtons = screen.getAllByRole('button', { name: /Add CS20 Case Key to cart/ })
     await user.click(addButtons[0])
     await waitFor(() => {
@@ -512,4 +518,96 @@ describe('VaultDetailPage CS.MONEY layout', () => {
     expect(screen.queryByRole('button', { name: 'Add to cart' })).not.toBeInTheDocument()
   })
 
+  it('shows the quantity flow and hides the instance picker/float metadata for floatless bulk SKUs', async () => {
+    const user = userEvent.setup()
+    const floatlessSku = 'knife-vanilla_fn_normal'
+    const floatlessDetail: VaultItemDetail = {
+      ...detail,
+      sku: floatlessSku,
+      base_id: 'knife-vanilla',
+      name: '★ Knife',
+      base_name: '★ Knife',
+      category: 'knives',
+      category_name: 'Knives',
+      collection: null,
+      collection_name: null,
+      wear: null,
+      wear_name: null,
+      edition: null,
+      kind: 'unique_skin_variant',
+      stackable: false,
+      floatless: true,
+      bulk_purchasable: true,
+      sale_cents: 10_000,
+      reference_price_cents: 11_000,
+      discount_vs_reference_bps: 909,
+      promo: null,
+      promo_available_units: null,
+      promo_purchase: false,
+      stock_units: 4,
+      preview_float_micro: 0,
+      preview_float_percentile_bps: 0,
+      preview_float_tier: 'min_float',
+      preview_float_badges: ['min_float'],
+      preview_wear: null,
+      preview_edition: null,
+      preview_stickers: [],
+      variants: [],
+      instances: [
+        {
+          id: 'inst_floatless_1',
+          float_micro: null,
+          floatless: true,
+          wear: null,
+          edition: null,
+          pattern_seed: 0,
+          pattern_label: null,
+          pattern_tier: null,
+          stickers: [],
+          provenance: {
+            eligible: false,
+            featured: false,
+            certificate: null,
+          } as unknown as VaultItemDetail['instances'][number]['provenance'],
+          sale_cents: 10_000,
+          buyback_cents: 8_000,
+          promo_id: null,
+        },
+      ],
+      quote: {
+        ...detail.quote,
+        sku: floatlessSku,
+        stackable: false,
+        stock_units: 4,
+        sale_cents: 10_000,
+        promo: null,
+        promo_available_units: null,
+      },
+      history: [],
+      recent_trades: [],
+    }
+    localStorage.removeItem('vault730_cart_p_0001')
+    stubApi({ detail: floatlessDetail })
+    renderPage(floatlessSku)
+
+    expect(await screen.findByRole('heading', { name: '★ Knife' })).toBeInTheDocument()
+    expect(screen.queryByText('Available unique instances')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('vault-instance-row')).not.toBeInTheDocument()
+    expect(screen.queryByText('0.0000')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('vault-detail-float-badges')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('★ Knife quantity')).toHaveValue('1')
+
+    const qtyInput = screen.getByLabelText('★ Knife quantity')
+    await user.clear(qtyInput)
+    await user.type(qtyInput, '3')
+    expect(screen.getByRole('button', { name: /Buy now · \$300\.00/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Add to cart' }))
+    await waitFor(() => {
+      const stored = JSON.parse(
+        localStorage.getItem('vault730_cart_p_0001') ?? '[]',
+      ) as Array<{ kind: string; sku: string; qty: number }>
+      expect(stored).toHaveLength(1)
+      expect(stored[0]).toMatchObject({ kind: 'bulk', sku: floatlessSku, qty: 3 })
+    })
+  })
 })

@@ -20,3 +20,33 @@ export function maxOrderableQty(item: VaultItemSummary): number {
   }
   return Math.max(0, item.stock_units)
 }
+
+/**
+ * Server predicate mirror (`bulk_purchasable = stackable || floatless unique`).
+ * Falls back to `stackable` only for legacy payloads without the additive flag.
+ */
+export function isBulkPurchasable(item: {
+  stackable?: boolean
+  bulk_purchasable?: boolean
+}): boolean {
+  if (typeof item.bulk_purchasable === 'boolean') {
+    return item.bulk_purchasable
+  }
+  return item.stackable === true
+}
+
+/** True for floatless unique SKUs bought via quantity lines (not stackable). */
+export function isBulkUnique(item: {
+  stackable?: boolean
+  bulk_purchasable?: boolean
+}): boolean {
+  return isBulkPurchasable(item) && item.stackable !== true
+}
+
+/** Cart line kind for a quantity-purchasable Vault item. */
+export function vaultCartLineKind(item: {
+  stackable?: boolean
+  bulk_purchasable?: boolean
+}): 'stack' | 'bulk' {
+  return isBulkUnique(item) ? 'bulk' : 'stack'
+}

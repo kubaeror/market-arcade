@@ -9,7 +9,11 @@ import {
   promoAvailabilityText,
 } from '../../lib/availability'
 import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
-import type { CartPreviewMatch, VaultCartLine } from '../../lib/vaultCart'
+import {
+  isQuantityLineKind,
+  type CartPreviewMatch,
+  type VaultCartLine,
+} from '../../lib/vaultCart'
 import { Badge } from '../ui/Badge'
 import { IconButton } from '../ui/IconButton'
 import { ItemImage } from '../ui/ItemImage'
@@ -41,7 +45,7 @@ export function VaultCartLineRow({
   const promoText = previewLine?.promo_id
     ? promoAvailabilityText(
         previewLine.promo_available_units ??
-          (previewLine.kind === 'stack' ? previewLine.available : null),
+          (isQuantityLineKind(previewLine.kind) ? previewLine.available : null),
         previewLine.promo_qty_limit,
       )
     : null
@@ -49,7 +53,8 @@ export function VaultCartLineRow({
   const promoHasUnits =
     previewLine?.promo_id != null &&
     (previewLine.promo_available_units ??
-      (previewLine.kind === 'stack' ? previewLine.available : 0)) > 0
+      (isQuantityLineKind(previewLine.kind) ? previewLine.available : 0)) > 0
+  const quantityLine = line.kind !== 'instance'
 
   return (
     <div
@@ -86,7 +91,7 @@ export function VaultCartLineRow({
               <p className="mt-0.5 truncate text-micro text-text3">
                 {line.kind === 'instance'
                   ? `${line.variantLine || 'Unique instance'} · ${instanceDisplayName(line.instanceId)}`
-                  : line.variantLine || 'Stackable'}
+                  : line.variantLine || (line.kind === 'bulk' ? 'Bulk' : 'Stackable')}
               </p>
             </div>
             <IconButton
@@ -102,7 +107,7 @@ export function VaultCartLineRow({
 
           <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
             <div className="min-w-[120px]">
-              {line.kind === 'stack' ? (
+              {quantityLine ? (
                 <QuantityStepper
                   value={Math.min(line.qty, Math.max(1, available))}
                   min={1}
@@ -117,7 +122,7 @@ export function VaultCartLineRow({
                   Unique · qty 1
                 </span>
               )}
-              {line.kind === 'stack' || promoText ? (
+              {quantityLine || promoText ? (
                 <p
                   className={cn(
                     'num mt-1 text-micro',

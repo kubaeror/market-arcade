@@ -1,6 +1,8 @@
+import { useState } from 'react'
 import { ShoppingCart } from 'lucide-react'
 
 import { useVaultCart } from '../../context/vaultCart'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { formatQty, formatUsd } from '../../lib/format'
 import {
   effectivePromoAvailableUnits,
@@ -20,12 +22,20 @@ import { Button } from '../ui/Button'
 import { ButtonLink } from '../ui/ButtonLink'
 import { Countdown } from '../ui/Countdown'
 import { IconButton } from '../ui/IconButton'
+import { Tooltip } from '../ui/Tooltip'
 import { useToast } from '../ui/ToastContext'
 import { CardActionBar, CardBadgeSet } from '../skins/CardParts'
 import { SkinCard } from '../skins/SkinCard'
 import { WatchlistButton } from '../market/WatchlistButton'
 import type { VaultCardProps } from './VaultCard'
-import { maxOrderableQty, variantLineFor } from './vaultCardHelpers'
+import {
+  isBulkPurchasable,
+  isBulkUnique,
+  maxOrderableQty,
+  variantLineFor,
+  vaultCartLineKind,
+} from './vaultCardHelpers'
+import { VaultQtySlider } from './VaultQtySlider'
 
 export function VaultListRow({
   item,
@@ -47,6 +57,17 @@ export function VaultListRow({
   const promoAvailable = effectivePromoUnits != null && effectivePromoUnits > 0
   const orderable = maxOrderableQty(item)
   const soldOut = orderable <= 0
+  const bulkPurchasable = isBulkPurchasable(item)
+  const bulkUnique = isBulkUnique(item)
+  const [selectedQty, setSelectedQty] = useState(1)
+  useResetOnChange(orderable, () => {
+    setSelectedQty((previous) =>
+      Math.min(Math.max(1, previous), Math.max(1, orderable)),
+    )
+  })
+  const qty = Math.min(Math.max(1, selectedQty), Math.max(1, orderable))
+  const showQtyControl = bulkPurchasable && orderable > 1
+  const variantLine = bulkUnique ? variantLineFor(item) || 'Bulk' : variantLineFor(item)
   const discount = item.discount_vs_reference_bps
   const data = cardFromVaultItem(item)
   const promoBadgeBps = promoAvailable ? promo?.discount_bps : undefined
@@ -56,20 +77,25 @@ export function VaultListRow({
     item.provenance_eligible
 
   const addToCart = () => {
-    if (soldOut || !item.stackable) {
+    if (soldOut || !bulkPurchasable) {
       return
     }
     cart.addStack({
       sku: item.sku,
+      kind: vaultCartLineKind(item),
       name: displayName,
       image: item.image,
       rarityColor: item.rarity_color,
-      variantLine: variantLineFor(item),
+      variantLine,
       unitPriceCents: item.sale_cents,
       stockLimit: orderable,
       promoId: promo?.id ?? null,
+      qty,
     })
-    toast.success(`${displayName} added to your VAULT730 cart.`, 'Added to cart')
+    toast.success(
+      `${displayName} ×${formatQty(qty)} added to your VAULT730 cart.`,
+      'Added to cart',
+    )
   }
 
   return (
@@ -80,7 +106,7 @@ export function VaultListRow({
       item={data}
       href={detailPath}
       worldTimeMs={worldTimeMs}
-      variantLineOverride={variantLineFor(item)}
+      variantLineOverride={variantLine}
       variantExtra={`${formatQty(item.stock_units)} in stock`}
       priceText={soldOut ? 'Sold out' : formatUsd(item.sale_cents)}
       showSteamLine
@@ -100,7 +126,17 @@ export function VaultListRow({
         ) : null
       }
       belowPrice={
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-text3">
+        <>
+          {showQtyControl && (
+            <VaultQtySlider
+              value={qty}
+              max={orderable}
+              onChange={setSelectedQty}
+              label={displayName}
+              disabled={soldOut}
+            />
+          )}
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-text3">
           <span className="num">
             Steam <span className="text-text2">{formatUsd(item.reference_price_cents)}</span>
           </span>
@@ -124,8 +160,11 @@ export function VaultListRow({
             />
           )}
           <Badge tone="neutral">{item.category_name}</Badge>
-          {item.stackable === false && <Badge tone="outline">Instance</Badge>}
+          {item.stackable === false && (
+            <Badge tone="outline">{bulkPurchasable ? 'Bulk' : 'Instance'}</Badge>
+          )}
         </div>
+        </>
       }
       meta={
         <>
@@ -157,27 +196,29 @@ export function VaultListRow({
       }
       footer={
         <CardActionBar className="justify-end">
-          {item.stackable ? (
+          {bulkPurchasable ? (
             <>
               <Button
                 variant="primary"
                 size="sm"
                 disabled={soldOut}
                 className="h-8 text-micro"
-                onClick={() => onQuickBuy(item)}
+                onClick={() => onQuickBuy(item, qty)}
               >
-                Buy now
+                {soldOut ? 'Sold out' : `Buy now · ${formatUsd(item.sale_cents * qty)}`}
               </Button>
-              <IconButton
-                label={`Add ${displayName} to VAULT730 cart`}
-                tone="default"
-                disabled={soldOut}
-                size="sm"
-                className="size-8 border border-line bg-raised/70"
-                onClick={addToCart}
-              >
-                <ShoppingCart className="size-3.5" aria-hidden />
-              </IconButton>
+              <Tooltip content={`Add ${formatQty(qty)} to VAULT730 cart`}>
+                <IconButton
+                  label={`Add ${displayName} ×${formatQty(qty)} to VAULT730 cart`}
+                  tone="default"
+                  disabled={soldOut}
+                  size="sm"
+                  className="size-8 border border-line bg-raised/70"
+                  onClick={addToCart}
+                >
+                  <ShoppingCart className="size-3.5" aria-hidden />
+                </IconButton>
+              </Tooltip>
             </>
           ) : (
             <ButtonLink to={detailPath} size="sm" className="h-8 text-micro">

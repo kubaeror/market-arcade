@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
 import type { VaultItemSummary } from '../../api/types'
-import { maxOrderableQty, variantLineFor } from './vaultCardHelpers'
+import {
+  isBulkPurchasable,
+  isBulkUnique,
+  maxOrderableQty,
+  variantLineFor,
+  vaultCartLineKind,
+} from './vaultCardHelpers'
 
 describe('vaultCardHelpers', () => {
   it('builds stable variant lines for stackable and unique items', () => {
@@ -64,4 +70,16 @@ describe('vaultCardHelpers', () => {
     ).toBe(0)
   })
 
+  it('mirrors the server bulk_purchasable predicate for stackables and floatless uniques', () => {
+    expect(isBulkPurchasable({ stackable: true, bulk_purchasable: true })).toBe(true)
+    expect(isBulkPurchasable({ stackable: false, bulk_purchasable: true })).toBe(true)
+    expect(isBulkPurchasable({ stackable: false, bulk_purchasable: false })).toBe(false)
+    // Legacy payloads without the additive flag fall back to stackable.
+    expect(isBulkPurchasable({ stackable: true })).toBe(true)
+    expect(isBulkPurchasable({ stackable: false })).toBe(false)
+    expect(isBulkUnique({ stackable: false, bulk_purchasable: true })).toBe(true)
+    expect(isBulkUnique({ stackable: true, bulk_purchasable: true })).toBe(false)
+    expect(vaultCartLineKind({ stackable: false, bulk_purchasable: true })).toBe('bulk')
+    expect(vaultCartLineKind({ stackable: true, bulk_purchasable: true })).toBe('stack')
+  })
 })

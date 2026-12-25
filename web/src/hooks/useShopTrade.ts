@@ -254,6 +254,7 @@ export function useShopTrade(): ShopTradeController {
         expectedUnitPriceCents: instance.sale_cents,
         sale_cents: instance.sale_cents,
         float_micro: instance.float_micro,
+        floatless: instance.floatless,
         wear: instance.wear,
         pattern_label: instance.pattern_label,
         pattern_tier: instance.pattern_tier,

@@ -37,6 +37,8 @@ function item(overrides: Partial<VaultItemSummary> = {}): VaultItemSummary {
     edition: null,
     kind: 'stackable',
     stackable: true,
+    floatless: false,
+    bulk_purchasable: true,
     image: 'sticker-34.webp',
     liquidity_tier: 'high',
     tags: [],

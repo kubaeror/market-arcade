@@ -18,6 +18,7 @@ import {
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
   buildBuyNowRequest,
+  isQuantityLineKind,
   previewNeedsConflictReview,
   remainingAfterCents,
   type BuyNowLineInput,
@@ -34,6 +35,8 @@ export interface BuyNowTarget extends BuyNowLineInput {
   image?: string
   rarityColor?: string
   variantLine?: string
+  /** Floatless bulk unique (quantity line); stackables keep the default label. */
+  bulk?: boolean
 }
 
 /**
@@ -117,7 +120,7 @@ export function VaultBuyNowModal({
   const promoText = previewLine?.promo_id
     ? promoAvailabilityText(
         previewLine.promo_available_units ??
-          (previewLine.kind === 'stack' ? previewLine.available : null),
+          (isQuantityLineKind(previewLine.kind) ? previewLine.available : null),
         previewLine.promo_qty_limit,
       )
     : null
@@ -125,7 +128,7 @@ export function VaultBuyNowModal({
   const promoHasUnits =
     previewLine?.promo_id != null &&
     (previewLine.promo_available_units ??
-      (previewLine.kind === 'stack' ? previewLine.available : 0)) > 0
+      (isQuantityLineKind(previewLine.kind) ? previewLine.available : 0)) > 0
   const openRedeem = () => window.dispatchEvent(new CustomEvent('vault:open-redeem'))
 
   return (
@@ -235,7 +238,9 @@ export function VaultBuyNowModal({
                 {target.qty} unit{target.qty === 1 ? '' : 's'}
               </p>
             </div>
-            <Badge tone="lavender">{target.instanceId ? 'Unique' : 'Stackable'}</Badge>
+            <Badge tone="lavender">
+              {target.instanceId ? 'Unique' : target.bulk ? 'Bulk' : 'Stackable'}
+            </Badge>
           </div>
 
           {previewError != null && (

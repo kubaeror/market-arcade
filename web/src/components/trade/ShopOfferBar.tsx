@@ -325,7 +325,8 @@ export function ShopOfferBar({
                 <ul className="mt-1 space-y-1 text-micro" data-testid="shop-receive-lines">
                   {preview.receive_lines.map((line) => (
                     <li
-                      key={`${line.index}:${line.instance_id ?? line.sku}`}
+                      key={`${line.index}:${line.kind}:${line.instance_id ?? line.sku}`}
+                      data-kind={line.kind}
                       data-testid="shop-preview-receive-line"
                       className={cn(
                         'rounded-control border px-2 py-1.5',

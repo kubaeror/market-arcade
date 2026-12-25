@@ -12,8 +12,11 @@ import {
   shopIssueLabel,
   shopNoPayoutWarning,
   shopPreviewWarnings,
+  shopItemBulkPurchasable,
+  shopItemBulkUnique,
   shopPromoEffectiveUnits,
   shopPromoText,
+  shopVariantLine,
   snapshotFromPreview,
   type ShopExpectationSnapshot,
 } from './shop'
@@ -36,6 +39,8 @@ const promoItem: ShopCatalogItem = {
   edition: null,
   edition_name: null,
   stackable: true,
+  floatless: false,
+  bulk_purchasable: true,
   kind: 'stackable',
   reference_price_cents: 2000,
   fvm_cents: 1500,
@@ -69,6 +74,44 @@ const promoItem: ShopCatalogItem = {
   in_stock: true,
   delivery_lock_ms: 1_800_000,
   tradable: true,
+}
+
+const floatlessItem: ShopCatalogItem = {
+  ...promoItem,
+  sku: 'knife-vanilla_fn_normal',
+  base_id: 'knife-vanilla',
+  name: '★ Knife',
+  base_name: '★ Knife',
+  image: 'knife.png',
+  category: 'knives',
+  category_name: 'Knives',
+  rarity: 'rarity_ancient_weapon',
+  rarity_name: 'Covert',
+  rarity_color: '#eb4b4b',
+  kind: 'unique_skin_variant',
+  stackable: false,
+  floatless: true,
+  bulk_purchasable: true,
+  wear: null,
+  wear_name: null,
+  edition: null,
+  edition_name: null,
+  normal_sale_cents: 12_000,
+  sale_cents: 10_000,
+  discount_vs_reference_bps: 1_667,
+  promo_savings_cents: 0,
+  promo: null,
+  promo_id: null,
+  promo_discount_bps: null,
+  promo_end_at_ms: null,
+  promo_ends_in_ms: null,
+  promo_remaining_qty: null,
+  promo_qty_limit: null,
+  promo_available_units: null,
+  stock_units: 5,
+  purchasable_stock_units: 5,
+  effective_available_units: 5,
+  in_stock: true,
 }
 
 const preview: ShopTradePreview = {
@@ -118,6 +161,72 @@ describe('shop helpers', () => {
     })
     expect(soldOut.locked).toBe(true)
     expect(soldOut.below_steam).toBe(false)
+  })
+
+  it('adapts floatless bulk items as quantity cards instead of instance cards', () => {
+    expect(shopItemBulkPurchasable(floatlessItem)).toBe(true)
+    expect(shopItemBulkUnique(floatlessItem)).toBe(true)
+    expect(shopVariantLine(floatlessItem)).toBe('Bulk')
+    const card = cardFromShopItem(floatlessItem)
+    expect(card).toMatchObject({
+      kind: 'bulk',
+      instance_id: null,
+      float_micro: null,
+      floatless: true,
+      price_cents: 10_000,
+    })
+    expect(shopItemBulkPurchasable(promoItem)).toBe(true)
+    expect(shopItemBulkUnique(promoItem)).toBe(false)
+    expect(shopItemBulkPurchasable({ stackable: false, bulk_purchasable: false })).toBe(false)
+    expect(shopVariantLine({ ...floatlessItem, stackable: true, floatless: false, bulk_purchasable: true })).toBe(
+      'Stackable',
+    )
+  })
+
+  it('keys and sends bulk floatless receive lines by SKU + qty', () => {
+    const give = { instances: [], stacks: [{ sku: 'sticker-34_stack', qty: 2 }] }
+    const picks = [{ sku: floatlessItem.sku, qty: 3, expectedUnitPriceCents: 10_000 }]
+    const snapshot = snapshotFromPreview(
+      {
+        ...preview,
+        receive_lines: [
+          {
+            index: 0,
+            kind: 'bulk',
+            instance_id: null,
+            sku: floatlessItem.sku,
+            qty: 3,
+            valid: true,
+            reason: null,
+            available: 5,
+            stock_units: 5,
+            normal_unit_price_cents: 12_000,
+            unit_price_cents: 10_000,
+            promo_savings_cents: 0,
+            line_total_cents: 30_000,
+            promo: null,
+            promo_id: null,
+            promo_discount_bps: null,
+            promo_end_at_ms: null,
+            promo_remaining_qty: null,
+            promo_qty_limit: null,
+            promo_available_units: null,
+          },
+        ],
+      },
+      'terms',
+      null,
+    )
+    expect(snapshot.linePrices).toEqual({ [`stack:${floatlessItem.sku}`]: 10_000 })
+    const request = buildShopTradeRequest({
+      give,
+      stacks: picks,
+      instances: [],
+      snapshot,
+    })
+    expect(request.receive_items).toEqual([
+      { sku: floatlessItem.sku, qty: 3, expected_unit_price_cents: 10_000 },
+    ])
   })
 
   it('uses effective server promo units instead of raw remaining counters', () => {

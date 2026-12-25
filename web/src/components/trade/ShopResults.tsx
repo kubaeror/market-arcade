@@ -2,7 +2,7 @@ import { RotateCcw, Store } from 'lucide-react'
 
 import type { ShopCatalogItem } from '../../api/types'
 import { cn } from '../../lib/cn'
-import type { ShopInstancePick } from '../../lib/shop'
+import { shopItemBulkPurchasable, type ShopInstancePick } from '../../lib/shop'
 import { Button } from '../ui/Button'
 import { Pagination } from '../ui/Pagination'
 import { SkeletonGrid } from '../ui/Skeleton'
@@ -100,7 +100,9 @@ export function ShopResults({
         >
           {items.map((item, index) => {
             const qty = stackQty(item.sku)
-            const selected = item.stackable ? qty > 0 : Boolean(selectedInstance(item.sku))
+            const selected = shopItemBulkPurchasable(item)
+              ? qty > 0
+              : Boolean(selectedInstance(item.sku))
             return (
               <ShopItemCard
                 key={item.sku}

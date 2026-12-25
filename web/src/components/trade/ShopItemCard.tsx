@@ -2,9 +2,11 @@ import { Timer } from 'lucide-react'
 
 import type { ShopCatalogItem } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { floatView } from '../../lib/floatView'
 import { formatFloatMicro, formatQty, formatUsd } from '../../lib/format'
 import {
   cardFromShopItem,
+  shopItemBulkPurchasable,
   shopPromoDiscountBps,
   shopPromoEndsAtMs,
   shopPromoEffectiveUnits,
@@ -57,11 +59,18 @@ export function ShopItemCard({
   })
   const baseData = { ...cardFromShopItem(item), ...(selected ? { locked: false } : {}) }
   const effectivePrice = selectedInstance?.sale_cents ?? item.sale_cents
+  const selectedFloats = selectedInstance
+    ? floatView({
+        floatless: selectedInstance.floatless,
+        float_micro: selectedInstance.float_micro,
+      })
+    : null
   const data = selectedInstance
     ? {
         ...baseData,
         price_cents: effectivePrice,
-        float_micro: selectedInstance.float_micro,
+        float_micro: selectedFloats?.float_micro ?? null,
+        floatless: selectedFloats?.floatless ?? false,
         wear: selectedInstance.wear ?? baseData.wear,
         pattern_label: selectedInstance.pattern_label,
         pattern_tier: selectedInstance.pattern_tier ?? null,
@@ -74,14 +83,14 @@ export function ShopItemCard({
   const promoLabel = shopPromoLabel(item)
   const promoAvailable = effectivePromoUnits != null && effectivePromoUnits > 0
   const soldOut = !item.in_stock || item.effective_available_units <= 0
-  const isStack = item.stackable
-  const variant = isStack
-    ? 'Stackable'
+  const bulkPurchasable = shopItemBulkPurchasable(item)
+  const variant = bulkPurchasable
+    ? shopVariantLine(item)
     : selectedInstance
       ? [
           selectedInstance.wear ? selectedInstance.wear.toUpperCase() : null,
-          selectedInstance.float_micro != null
-            ? formatFloatMicro(selectedInstance.float_micro)
+          selectedFloats?.float_micro != null
+            ? formatFloatMicro(selectedFloats.float_micro)
             : null,
         ]
           .filter(Boolean)
@@ -97,8 +106,8 @@ export function ShopItemCard({
   const selectedInstanceLine = selectedInstance
     ? [
         selectedInstance.wear ? selectedInstance.wear.toUpperCase() : null,
-        selectedInstance.float_micro != null
-          ? formatFloatMicro(selectedInstance.float_micro)
+        selectedFloats?.float_micro != null
+          ? formatFloatMicro(selectedFloats.float_micro)
           : null,
       ]
         .filter(Boolean)
@@ -114,10 +123,10 @@ export function ShopItemCard({
       selected={selected}
       disabled={disabled}
       worldTimeMs={worldTimeMs}
-      onToggle={isStack ? onToggle : undefined}
+      onToggle={bulkPurchasable ? onToggle : undefined}
       lockLabelOverride={null}
       variantLineOverride={variant}
-      variantExtra={isStack ? item.category_name : null}
+      variantExtra={bulkPurchasable ? item.category_name : null}
       priceText={soldOut ? 'Sold out' : formatUsd(effectivePrice)}
       priceCaption={
         item.promo && item.promo_savings_cents > 0 && !soldOut
@@ -150,7 +159,7 @@ export function ShopItemCard({
       }}
       tabIndex={0}
       footer={
-        isStack ? undefined : (
+        bulkPurchasable ? undefined : (
           <button
             type="button"
             disabled={disabled}
@@ -174,7 +183,7 @@ export function ShopItemCard({
         )
       }
     >
-      {!isStack && (
+      {!bulkPurchasable && (
         <div
           className="mt-2 rounded-control border border-line bg-bg/50 px-2 py-1.5 text-micro"
           data-testid="shop-instance-selection"
@@ -249,7 +258,7 @@ export function ShopItemCard({
         </p>
       )}
 
-      {isStack && selected && onQtyChange && (
+      {bulkPurchasable && selected && onQtyChange && (
         <div className="mt-2 border-t border-line/70 pt-1.5">
           <p className="num mb-1 text-micro text-text3" data-testid="shop-selected-qty">
             Selected {Math.max(1, Math.min(stepperMax, selectedQty || 1))} of {stepperMax}

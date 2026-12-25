@@ -113,6 +113,8 @@ const promoItem: ShopCatalogItem = {
   edition: null,
   edition_name: null,
   stackable: true,
+  floatless: false,
+  bulk_purchasable: true,
   kind: 'stackable',
   reference_price_cents: 2000,
   fvm_cents: 1500,
@@ -165,6 +167,8 @@ const uniqueItem: ShopCatalogItem = {
   edition: 'normal',
   edition_name: 'Normal',
   stackable: false,
+  floatless: false,
+  bulk_purchasable: false,
   kind: 'unique_skin_variant',
   reference_price_cents: 60_000,
   fvm_cents: 58_000,
@@ -183,6 +187,37 @@ const uniqueItem: ShopCatalogItem = {
   stock_units: 2,
   purchasable_stock_units: 2,
   effective_available_units: 2,
+  in_stock: true,
+}
+
+const floatlessItem: ShopCatalogItem = {
+  ...uniqueItem,
+  sku: 'knife-vanilla_fn_normal',
+  base_id: 'knife-vanilla',
+  name: '★ Knife',
+  base_name: '★ Knife',
+  image: 'knife.png',
+  category: 'knives',
+  category_name: 'Knives',
+  rarity: 'rarity_ancient_weapon',
+  rarity_name: 'Covert',
+  rarity_color: '#eb4b4b',
+  kind: 'unique_skin_variant',
+  stackable: false,
+  floatless: true,
+  bulk_purchasable: true,
+  wear: null,
+  wear_name: null,
+  edition: null,
+  edition_name: null,
+  reference_price_cents: 11_000,
+  fvm_cents: 9_500,
+  normal_sale_cents: 12_000,
+  sale_cents: 10_000,
+  discount_vs_reference_bps: 1_667,
+  stock_units: 4,
+  purchasable_stock_units: 4,
+  effective_available_units: 4,
   in_stock: true,
 }
 
@@ -372,6 +407,30 @@ function previewForRequest(body: ShopTradeRequest): ShopTradePreview {
       }
     }
     const qty = line.qty ?? 1
+    if (line.sku === floatlessItem.sku) {
+      return {
+        index,
+        kind: 'bulk',
+        instance_id: null,
+        sku: line.sku,
+        qty,
+        valid: true,
+        reason: null,
+        available: 4,
+        stock_units: 4,
+        normal_unit_price_cents: 12_000,
+        unit_price_cents: 10_000,
+        promo_savings_cents: 0,
+        line_total_cents: 10_000 * qty,
+        promo: null,
+        promo_id: null,
+        promo_discount_bps: null,
+        promo_end_at_ms: null,
+        promo_remaining_qty: null,
+        promo_qty_limit: null,
+        promo_available_units: null,
+      }
+    }
     return {
       index,
       kind: 'stack',
@@ -443,6 +502,18 @@ function previewForRequest(body: ShopTradeRequest): ShopTradePreview {
 
 function resultFor(body: ShopTradeRequest): ShopTradeResult {
   const preview = previewForRequest(body)
+  const purchasedInstances = preview.receive_lines.flatMap((line) => {
+    if (line.kind === 'bulk') {
+      return Array.from(
+        { length: line.qty },
+        (_, index) => `inst_bulk_${line.index}_${index + 1}`,
+      )
+    }
+    if (line.kind === 'instance' && line.instance_id) {
+      return [line.instance_id]
+    }
+    return []
+  })
   return {
     revision: 2,
     world_time_ms: 1_000_000,
@@ -450,7 +521,7 @@ function resultFor(body: ShopTradeRequest): ShopTradeResult {
     receive_lines: preview.receive_lines.map((line) => ({
       index: line.index,
       kind: line.kind,
-      instance_id: line.instance_id,
+      instance_id: line.kind === 'bulk' ? null : line.instance_id,
       stack_id: line.kind === 'stack' ? 'stk_new' : null,
       sku: line.sku,
       qty: line.qty,
@@ -472,7 +543,7 @@ function resultFor(body: ShopTradeRequest): ShopTradeResult {
     ledger_entry_id: 7,
     lock_until_ms: 2_800_000,
     tape_entry_ids: [1, 2],
-    purchased_instances: [],
+    purchased_instances: purchasedInstances,
     purchased_stacks: [],
     removed_instances: [],
     removed_stacks: [],
@@ -1140,6 +1211,80 @@ describe('ShopTradeWorkspace', () => {
       expected_receive_value_cents: 2400,
       expected_topup_cents: 2334,
     })
+  })
+
+  it('treats floatless bulk shop items as quantity steppers and renders bulk preview/result ids', async () => {
+    const user = userEvent.setup()
+    hoisted.catalog = [promoItem, uniqueItem, floatlessItem]
+    hoisted.inventory = [giveStack]
+    renderWorkspace()
+    await screen.findByTestId('shop-grid')
+
+    const grid = screen.getByTestId('shop-grid')
+    const floatlessCard = within(grid)
+      .getAllByTestId('shop-item-card')
+      .find((entry) => entry.getAttribute('data-sku') === floatlessItem.sku)!
+    expect(floatlessCard).toHaveTextContent('Bulk')
+    expect(floatlessCard).not.toHaveTextContent('0.0000')
+
+    await user.click(cardMainButton(grid, 'shop-item-card', floatlessItem.sku))
+    expect(
+      screen.queryByRole('dialog', { name: /Choose instance/ }),
+    ).not.toBeInTheDocument()
+    expect(hoisted.vaultDetail).not.toHaveBeenCalled()
+    expect(within(floatlessCard).getByTestId('shop-selected-qty')).toHaveTextContent(
+      'Selected 4 of 4',
+    )
+    expect(within(floatlessCard).getByLabelText('★ Knife quantity')).toHaveValue('4')
+
+    await user.click(
+      cardMainButton(
+        screen.getByTestId('trade-inventory-panel'),
+        'trade-item-card',
+        'sticker-34_stack',
+      ),
+    )
+    await waitFor(() => expect(hoisted.shopPreview).toHaveBeenCalled(), { timeout: 2000 })
+    const firstBody = hoisted.shopPreview.mock.calls[0]?.[0] as ShopTradeRequest
+    expect(firstBody.receive_items).toEqual([
+      { sku: floatlessItem.sku, qty: 4, expected_unit_price_cents: 10_000 },
+    ])
+    expect(firstBody.receive_items[0]).not.toHaveProperty('instance_id')
+
+    await user.click(within(floatlessCard).getByRole('button', { name: /Decrease ★ knife quantity/i }))
+    await waitFor(
+      () => {
+        const calls = hoisted.shopPreview.mock.calls
+        const last = calls[calls.length - 1]?.[0] as ShopTradeRequest
+        expect(last.receive_items).toEqual([
+          { sku: floatlessItem.sku, qty: 3, expected_unit_price_cents: 10_000 },
+        ])
+      },
+      { timeout: 2000 },
+    )
+    const submit = screen.getByRole('button', { name: 'Trade with Shop' })
+    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 2000 })
+    await user.click(submit)
+
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm VAULT730 Shop trade?' })
+    const receiveLine = within(dialog).getByTestId('shop-confirm-receive-line')
+    expect(receiveLine).toHaveAttribute('data-kind', 'bulk')
+    expect(receiveLine).toHaveTextContent('★ Knife')
+    expect(receiveLine).toHaveTextContent('×3')
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm shop trade' }))
+    await waitFor(() => expect(hoisted.shopExecute).toHaveBeenCalledTimes(1))
+    const [executeBody] = hoisted.shopExecute.mock.calls[0] as [ShopTradeRequest, string]
+    expect(executeBody.receive_items).toEqual([
+      { sku: floatlessItem.sku, qty: 3, expected_unit_price_cents: 10_000 },
+    ])
+
+    const resultBanner = await screen.findByTestId('shop-trade-result')
+    const resultLine = within(resultBanner).getByTestId('shop-result-receive-lines')
+    expect(resultLine.querySelector('[data-kind="bulk"]')).toBeTruthy()
+    expect(resultBanner).toHaveTextContent('★ Knife')
+    expect(screen.getByTestId('shop-result-purchased-instances')).toHaveTextContent(
+      'inst_bulk_0_1, inst_bulk_0_2, inst_bulk_0_3',
+    )
   })
 
   it('lets a selected sold-out stack be deselected from the refreshed shop card', async () => {

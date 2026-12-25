@@ -232,7 +232,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
           <EmptyState
             icon={<ShoppingCart className="size-5" />}
             title="Your VAULT730 cart is empty"
-            description="Add stackable items, cases, keys or specific unique instances from the storefront. Promo stock is limited and revalidated at checkout."
+            description="Add stackable items, floatless bulk items, cases, keys or specific unique instances from the storefront. Promo stock is limited and revalidated at checkout."
             action={
               <Link
                 to="/vault"

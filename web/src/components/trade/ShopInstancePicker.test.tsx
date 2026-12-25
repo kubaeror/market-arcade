@@ -37,6 +37,8 @@ const item: ShopCatalogItem = {
   edition: 'normal',
   edition_name: 'Normal',
   stackable: false,
+  floatless: false,
+  bulk_purchasable: false,
   kind: 'unique_skin_variant',
   reference_price_cents: 60_000,
   fvm_cents: 58_000,
@@ -64,6 +66,7 @@ function instance(overrides: Partial<VaultInstanceSummary> = {}): VaultInstanceS
   return {
     id: 'inst_house_1',
     float_micro: 67_300,
+    floatless: false,
     wear: 'fn',
     edition: 'normal',
     pattern_seed: 661,
@@ -210,5 +213,42 @@ describe('ShopInstancePicker', () => {
       <ShopInstancePicker open item={item} onSelect={vi.fn()} onRemove={vi.fn()} onClose={vi.fn()} />,
     )
     expect(screen.getByText('No instances available')).toBeInTheDocument()
+  })
+
+  it('suppresses false float, percentile and badge metadata for floatless instances', () => {
+    const floatlessItem: ShopCatalogItem = {
+      ...item,
+      floatless: true,
+      bulk_purchasable: true,
+    }
+    hoisted.detail = {
+      data: detailWith([
+        instance({
+          floatless: true,
+          float_micro: null,
+          float_percentile_bps: 0,
+          float_tier: 'min_float',
+          float_badges: ['min_float'],
+        }),
+      ]),
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    }
+    render(
+      <ShopInstancePicker
+        open
+        item={floatlessItem}
+        onSelect={vi.fn()}
+        onRemove={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    )
+    const row = screen.getByTestId('shop-instance-row')
+    expect(row).not.toHaveTextContent('0.0000')
+    expect(row).not.toHaveTextContent('Min float')
+    expect(row).not.toHaveTextContent(/Float\s/)
+    expect(screen.queryByTestId('shop-instance-float-badges')).not.toBeInTheDocument()
   })
 })
