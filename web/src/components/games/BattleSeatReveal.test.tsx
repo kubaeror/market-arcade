@@ -99,17 +99,25 @@ describe('BattleSeatReveal', () => {
     const cells = screen.getAllByTestId('battle-reveal-cell')
     expect(cells).toHaveLength(2)
     expect(cells[0]).toHaveAttribute('data-seat', '0')
-    expect(cells[0]).toHaveTextContent('Alice')
+    expect(cells[0]).toHaveAttribute('data-revealed', 'true')
+    expect(cells[0]).toHaveAttribute('data-winner', 'true')
+    expect(cells[0]).toHaveClass('games-reveal-cell')
+    expect(cells[0].querySelector('.games-winner-crown')).not.toBeNull()
     expect(cells[1]).toHaveAttribute('data-seat', '1')
+    expect(cells[1]).toHaveAttribute('data-winner', 'false')
     expect(cells[1]).toHaveTextContent('Alpha Bot')
+    expect(screen.queryAllByTestId('battle-reveal-pending')).toHaveLength(0)
     expect(screen.getAllByTestId('game-outcome')).toHaveLength(2)
 
     const totals = screen.getAllByTestId('battle-seat-total')
     expect(totals).toHaveLength(2)
+    expect(totals[0]).toHaveAttribute('data-winner', 'true')
+    expect(totals[1]).toHaveAttribute('data-winner', 'false')
     expect(totals[0]).toHaveTextContent('$10.00')
     expect(totals[1]).toHaveTextContent('$20.00')
 
     const summary = screen.getByTestId('battle-winner-summary')
+    expect(summary).toHaveClass('games-winner-banner')
     expect(summary).toHaveTextContent(/Lowest total wins/i)
     expect(summary).toHaveTextContent('Seat 0 · Alice')
     expect(summary).toHaveTextContent(/winner takes all items/i)
@@ -179,6 +187,14 @@ describe('BattleSeatReveal', () => {
     expect(panel).toHaveAttribute('aria-busy', 'true')
     expect(screen.queryAllByTestId('game-outcome')).toHaveLength(0)
     expect(screen.queryByTestId('battle-winner-summary')).not.toBeInTheDocument()
+    const pendingCells = screen.getAllByTestId('battle-reveal-pending')
+    expect(pendingCells).toHaveLength(4)
+    for (const pending of pendingCells) {
+      expect(pending).toHaveClass('games-reveal-pending')
+    }
+    for (const cell of screen.getAllByTestId('battle-reveal-cell')) {
+      expect(cell).toHaveAttribute('data-revealed', 'false')
+    }
 
     act(() => {
       vi.advanceTimersByTime(650)
@@ -190,7 +206,12 @@ describe('BattleSeatReveal', () => {
     fireEvent.click(screen.getByRole('button', { name: /Skip reveal/i }))
     expect(screen.getAllByTestId('game-outcome')).toHaveLength(4)
     expect(screen.getAllByTestId('battle-reveal-round')).toHaveLength(2)
+    expect(screen.queryAllByTestId('battle-reveal-pending')).toHaveLength(0)
+    for (const cell of screen.getAllByTestId('battle-reveal-cell')) {
+      expect(cell).toHaveAttribute('data-revealed', 'true')
+    }
     const summary = screen.getByTestId('battle-winner-summary')
+    expect(summary).toHaveClass('games-winner-banner')
     expect(summary).toHaveTextContent(/Highest total wins/i)
     expect(summary).toHaveTextContent('Seat 0 · Alice')
     expect(summary).toHaveTextContent(/Tie break/i)
@@ -289,7 +310,10 @@ describe('BattleSeatReveal', () => {
     })
     render(<BattleSeatReveal result={result} />)
     const summary = screen.getByTestId('battle-winner-summary')
+    expect(summary).toHaveClass('games-winner-banner')
     expect(summary).toHaveTextContent('Seat 1 · Alpha Bot')
+    expect(screen.getAllByTestId('battle-seat-total')[0]).toHaveAttribute('data-winner', 'false')
+    expect(screen.getAllByTestId('battle-seat-total')[1]).toHaveAttribute('data-winner', 'true')
     expect(summary).toHaveTextContent(/-\$25\.00/)
     expect(summary).toHaveTextContent(/minted to the winner/i)
     expect(within(summary).queryByText(/you won/i)).not.toBeInTheDocument()

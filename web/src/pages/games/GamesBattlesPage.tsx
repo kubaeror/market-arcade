@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowLeft, ShieldCheck, Swords } from 'lucide-react'
 
@@ -182,7 +182,7 @@ export function GamesBattlesPage() {
   )
 
   return (
-    <PageShell width="wide">
+    <PageShell width="wide" className="games-theme">
       <nav aria-label="Breadcrumb" className="text-[11px] text-text3">
         <Link
           to="/games"
@@ -192,33 +192,33 @@ export function GamesBattlesPage() {
         </Link>
       </nav>
 
-      <header className="rounded-panel border border-line bg-surface p-4 shadow-card lg:p-5">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="max-w-3xl">
-            <p className="micro-label flex items-center gap-1.5 text-lavender-dim">
-              <Swords className="size-3.5" aria-hidden /> VAULT730 Arcade
-            </p>
-            <h1 className="mt-1.5 font-display text-2xl font-extrabold tracking-tight text-white lg:text-[28px]">
-              Case Battles
-            </h1>
-            <p className="mt-1.5 text-xs leading-relaxed text-text2">
-              Free-for-all Case Battles against 1–3 economy bots. Highest or Underdog winner
-              rules share the same entry fee and explicit case odds; every opening is an
-              independent random draw and the battle resolves atomically in one request.
-            </p>
+      <header className="games-hero min-w-0 p-4 sm:p-5 lg:p-6">
+        <div className="relative flex flex-wrap items-end justify-between gap-4">
+          <div className="flex min-w-0 items-start gap-3">
+            <span className="games-hero-icon mt-0.5" aria-hidden>
+              <Swords className="size-5" />
+            </span>
+            <div className="max-w-3xl min-w-0">
+              <p className="micro-label games-kicker flex items-center gap-1.5">
+                VAULT730 Arcade
+              </p>
+              <h1 className="games-title mt-1.5 text-2xl sm:text-3xl">Case Battles</h1>
+              <p className="mt-2 text-xs leading-relaxed text-text2">
+                Free-for-all Case Battles against 1–3 economy bots. Highest or Underdog winner
+                rules share the same entry fee and explicit case odds; every opening is an
+                independent random draw and the battle resolves atomically in one request.
+              </p>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Link
-              to="/games/history"
-              className="inline-flex h-8 items-center gap-1.5 rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
-            >
+            <Link to="/games/history" className="games-pill-link">
               History &amp; replay
             </Link>
           </div>
         </div>
       </header>
 
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)]">
+      <div className="games-console-grid grid items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)]">
         <div className="min-w-0 space-y-4">
           <BattleCasePicker
             sequence={sequence}
@@ -240,7 +240,7 @@ export function GamesBattlesPage() {
             aria-label="Case Battle quote"
             data-testid="battle-quote-panel"
             aria-busy={quoteQuery.isFetching || submitting || undefined}
-            className="min-w-0 space-y-3 rounded-panel border border-line bg-surface p-4 shadow-card"
+            className="games-panel games-panel-glow games-ticket min-w-0 space-y-3 p-4"
           >
             <header className="flex flex-wrap items-start justify-between gap-2">
               <div>
@@ -252,14 +252,16 @@ export function GamesBattlesPage() {
                   at execute; capital status is only a snapshot.
                 </p>
               </div>
-              <Badge tone="lavender">{modeLabel(mode)}</Badge>
+              <Badge tone="lavender" data-tone="lavender" className="games-chip">
+                {modeLabel(mode)}
+              </Badge>
             </header>
 
             {!request ? (
               <p
                 role="status"
                 data-testid="battle-quote-empty"
-                className="rounded-card border border-dashed border-line px-3 py-4 text-center text-xs text-text3"
+                className="games-stat-tile text-center text-xs text-text3"
               >
                 Select 1 to {MAX_CASES} cases to request a battle quote.
               </p>
@@ -276,7 +278,7 @@ export function GamesBattlesPage() {
             ) : quote ? (
               <div className="min-w-0 space-y-3">
                 <dl className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="rounded-card border border-line bg-bg/40 p-2.5">
+                  <div className="games-ticket-stat games-ticket-total">
                     <dt className="text-[10px] tracking-wide text-text3 uppercase">
                       Entry fee per seat
                     </dt>
@@ -287,7 +289,7 @@ export function GamesBattlesPage() {
                       {formatUsd(quote.entry_fee_cents ?? 0)}
                     </dd>
                   </div>
-                  <div className="rounded-card border border-line bg-bg/40 p-2.5">
+                  <div className="games-ticket-stat">
                     <dt className="text-[10px] tracking-wide text-text3 uppercase">
                       Table · mode
                     </dt>
@@ -308,7 +310,12 @@ export function GamesBattlesPage() {
                       <li
                         key={`${card.id}:${index}`}
                         data-testid="battle-quote-case"
-                        className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-line bg-bg/40 px-2 py-0.5 text-[10px] text-text2"
+                        className="games-quote-case min-w-0"
+                        style={
+                          {
+                            '--games-accent': card.theme.accent || 'var(--color-game-cyan)',
+                          } as CSSProperties
+                        }
                         title={card.id}
                       >
                         <span className="num font-semibold text-lavender">#{index + 1}</span>
@@ -330,7 +337,7 @@ export function GamesBattlesPage() {
                           key={bot.firm_id}
                           data-testid="battle-quote-bot"
                           data-actor-id={bot.actor_id}
-                          className="flex min-w-0 items-center gap-2.5 rounded-card border border-line/70 bg-bg/30 p-2"
+                          className="games-roster-row flex min-w-0 items-center gap-2.5 p-2"
                         >
                           <span
                             className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 text-[11px] font-bold text-white"
@@ -370,7 +377,7 @@ export function GamesBattlesPage() {
                         <li
                           key={`${issue.code}:${index}`}
                           data-testid="battle-quote-error"
-                          className="rounded-card border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
+                          className="games-preview-alert text-xs"
                         >
                           <p className="num text-[10px] font-semibold tracking-tight">
                             {issue.code}
@@ -400,7 +407,7 @@ export function GamesBattlesPage() {
               <div
                 role="alert"
                 data-testid="battle-execute-error"
-                className="flex flex-wrap items-start justify-between gap-2 rounded-card border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
+                className="games-preview-alert flex flex-wrap items-start justify-between gap-2 text-xs"
               >
                 <div className="min-w-0 space-y-0.5">
                   <p>{errorMessage(executeError)}</p>
@@ -430,6 +437,7 @@ export function GamesBattlesPage() {
             <Button
               variant="primary"
               fullWidth
+              className="games-cta"
               loading={submitting}
               disabled={
                 !request ||
@@ -455,12 +463,13 @@ export function GamesBattlesPage() {
               data-testid="battle-result"
               data-mode={result.mode}
               data-record-id={result.record_id}
+              data-won={playerWon ? 'true' : 'false'}
               aria-label="Battle result"
-              className="min-w-0 space-y-3 rounded-panel border border-line bg-surface p-4 shadow-card"
+              className="games-result-panel min-w-0 space-y-3 p-4"
             >
               <header className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <h2 className="font-display text-base font-semibold text-text">
+                  <h2 className="games-result-heading text-base">
                     Battle result
                   </h2>
                   <p className="mt-0.5 text-xs text-text2">{result.message}</p>
@@ -470,7 +479,11 @@ export function GamesBattlesPage() {
                     {formatSignedUsd(result.player_net_cents)}
                   </p>
                 </div>
-                <Badge tone={playerWon ? 'profit' : 'loss'}>
+                <Badge
+                  tone={playerWon ? 'profit' : 'loss'}
+                  data-tone={playerWon ? 'profit' : 'loss'}
+                  className="games-chip"
+                >
                   {playerWon ? 'Player won' : 'Bot won'}
                 </Badge>
               </header>
@@ -500,6 +513,7 @@ export function GamesBattlesPage() {
                 <Button
                   variant="secondary"
                   size="sm"
+                  className="games-secondary"
                   disabled={submitting}
                   onClick={handleRematch}
                 >
@@ -508,14 +522,12 @@ export function GamesBattlesPage() {
                 <Button
                   variant="secondary"
                   size="sm"
+                  className="games-secondary"
                   onClick={handleReplayReveal}
                 >
                   Replay reveal
                 </Button>
-                <Link
-                  to="/games/history"
-                  className="inline-flex h-8 items-center rounded-card px-2 text-xs font-semibold text-lavender hover:underline"
-                >
+                <Link to="/games/history" className="games-pill-link">
                   View in game history
                 </Link>
               </div>

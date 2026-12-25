@@ -123,27 +123,30 @@ function TargetRow({
       data-testid="upgrader-target-row"
       data-sku={target.sku}
       data-favorite={favorite ? 'true' : 'false'}
-      className={`flex min-w-0 flex-wrap items-center gap-2.5 rounded-card border p-2.5 ${
-        selected ? 'border-lavender-dim/60 bg-lavender-dim/8' : 'border-line bg-bg/40'
-      }`}
+      data-selected={selected ? 'true' : 'false'}
+      className="games-target-row flex min-w-0 flex-wrap items-center gap-2.5 p-2.5"
     >
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
           <p className="min-w-0 truncate text-xs font-semibold text-text" title={name}>
             {name}
           </p>
-          {selected && <Badge tone="lavender">Selected</Badge>}
+          {selected && (
+            <Badge tone="lavender" data-tone="lavender" className="games-chip">
+              Selected
+            </Badge>
+          )}
         </div>
         <p className="num truncate text-[10px] text-text3" title={target.sku}>
           {target.sku}
         </p>
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <Badge tone="neutral" className="px-1.5 py-0 text-micro">
+          <Badge tone="neutral" data-tone="outline" className="games-chip px-1.5 py-0 text-micro">
             {CATEGORY_LABELS[target.category as (typeof ELIGIBLE_CATEGORIES)[number]] ??
               humanizeKey(target.category)}
           </Badge>
           {target.stackable && (
-            <Badge tone="outline" className="px-1.5 py-0 text-micro">
+            <Badge tone="outline" data-tone="outline" className="games-chip px-1.5 py-0 text-micro">
               Stackable
             </Badge>
           )}
@@ -170,11 +173,7 @@ function TargetRow({
           aria-label={`${favorite ? 'Remove' : 'Add'} ${name} ${favorite ? 'from' : 'to'} favorites`}
           disabled={favoriteDisabled}
           onClick={onToggleFavorite}
-          className={`flex size-8 items-center justify-center rounded-lg border transition-colors disabled:opacity-40 ${
-            favorite
-              ? 'border-warn/55 bg-warn/10 text-warn'
-              : 'border-line bg-bg/50 text-text2 hover:border-warn/50 hover:text-warn'
-          }`}
+          className="games-fav-toggle flex size-8 items-center justify-center transition-colors disabled:opacity-40"
         >
           <span aria-hidden className="text-sm leading-none">
             {favorite ? '★' : '☆'}
@@ -183,6 +182,7 @@ function TargetRow({
         <Button
           variant={selected ? 'outline' : 'secondary'}
           size="sm"
+          className="games-use-btn"
           disabled={disabled}
           aria-pressed={selected}
           aria-label={`Use target: ${name}`}
@@ -350,7 +350,7 @@ export function UpgraderTargetPicker({
     <section
       aria-label="Upgrader targets"
       data-testid="upgrader-target-picker"
-      className={`min-w-0 space-y-3 rounded-panel border border-line bg-surface p-4 shadow-card ${className ?? ''}`}
+      className={`games-panel games-panel-glow games-target-picker min-w-0 space-y-3 p-4 ${className ?? ''}`}
     >
       <header>
         <h2 className="font-display text-sm font-semibold text-text">Choose target</h2>
@@ -359,7 +359,7 @@ export function UpgraderTargetPicker({
         </p>
       </header>
 
-      <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="games-target-filters grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <div className="min-w-0 sm:col-span-2">
           <SearchInput
             value={search}
@@ -414,11 +414,7 @@ export function UpgraderTargetPicker({
               onClick={() =>
                 setPreset((current) => (current === item.value ? null : item.value))
               }
-              className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-40 ${
-                preset === item.value
-                  ? 'border-lavender-dim/55 bg-lavender-dim/12 text-lavender'
-                  : 'border-line bg-bg/40 text-text2 hover:border-line-strong hover:text-text'
-              }`}
+              className="games-chip games-preset-chip disabled:opacity-40"
             >
               {item.label}
             </button>
@@ -442,7 +438,7 @@ export function UpgraderTargetPicker({
         <section
           aria-label="Pinned favorite targets"
           data-testid="upgrader-pinned-favorites"
-          className="space-y-2 rounded-card border border-warn/25 bg-warn/5 p-2.5"
+          className="games-pinned-panel space-y-2 p-2.5"
         >
           <h3 className="flex items-center gap-1.5 text-[11px] font-semibold text-warn">
             <span aria-hidden>★</span> Pinned favorites
@@ -471,7 +467,7 @@ export function UpgraderTargetPicker({
           onRetry={() => void targetsQuery.refetch()}
         />
       ) : displayedItems.length === 0 ? (
-        <p role="status" className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
+        <p role="status" className="games-stat-tile text-center text-xs text-text3">
           No targets match these filters.
         </p>
       ) : (
@@ -494,6 +490,7 @@ export function UpgraderTargetPicker({
               <Button
                 variant="secondary"
                 size="sm"
+                className="games-secondary"
                 loading={targetsQuery.isFetching}
                 onClick={loadMore}
               >

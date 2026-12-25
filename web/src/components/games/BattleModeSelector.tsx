@@ -60,7 +60,7 @@ export function BattleModeSelector({
       aria-label="Battle mode and table size"
       data-testid="battle-mode-selector"
       className={cn(
-        'min-w-0 space-y-3 rounded-panel border border-line bg-surface p-4 shadow-card',
+        'games-panel min-w-0 space-y-3 p-4',
         className,
       )}
     >
@@ -83,21 +83,20 @@ export function BattleModeSelector({
               aria-pressed={active}
               disabled={disabled}
               onClick={() => onModeChange(item.value)}
-              className={cn(
-                'flex min-w-0 items-start gap-2.5 rounded-card border px-3 py-2.5 text-left transition-colors disabled:opacity-50',
-                active
-                  ? 'border-lavender-dim/60 bg-lavender-dim/10 text-text'
-                  : 'border-line bg-bg/40 text-text2 hover:border-line-strong hover:text-text',
-              )}
+              className="games-choice-card games-mode-card flex min-w-0 items-start gap-2.5 text-left disabled:opacity-50"
             >
               <Icon
-                className={cn('mt-0.5 size-4 shrink-0', active ? 'text-lavender' : 'text-text3')}
+                className={cn('games-mode-icon mt-0.5 size-4 shrink-0', active ? 'text-lavender' : 'text-text3')}
                 aria-hidden
               />
               <span className="min-w-0">
                 <span className="flex flex-wrap items-center gap-1.5">
                   <span className="font-display text-sm font-semibold">{item.label}</span>
-                  {active && <Badge tone="lavender">Selected</Badge>}
+                  {active && (
+                    <Badge tone="lavender" data-tone="lavender" className="games-chip">
+                      Selected
+                    </Badge>
+                  )}
                 </span>
                 <span className="mt-0.5 block text-[11px] text-text3">{item.shortRule}</span>
               </span>
@@ -106,7 +105,7 @@ export function BattleModeSelector({
         })}
       </div>
 
-      <div className="rounded-card border border-line/70 bg-bg/30 px-3 py-2 text-[11px] leading-relaxed text-text2">
+      <div className="games-rules-panel px-3 py-2 text-[11px] leading-relaxed text-text2">
         <p className="flex items-center gap-1.5 font-semibold text-text">
           <ActiveIcon className="size-3.5 text-lavender" aria-hidden />
           {activeMode.rule}
@@ -145,12 +144,7 @@ export function BattleModeSelector({
                 aria-pressed={active}
                 disabled={disabled}
                 onClick={() => onOpponentsChange(item.value)}
-                className={cn(
-                  'min-w-0 rounded-card border px-2 py-2 text-center transition-colors disabled:opacity-50',
-                  active
-                    ? 'border-lavender-dim/60 bg-lavender-dim/10 text-text'
-                    : 'border-line bg-bg/40 text-text2 hover:border-line-strong hover:text-text',
-                )}
+                className="games-choice-card games-seat-card min-w-0 text-center disabled:opacity-50"
               >
                 <span className="block text-xs font-semibold">{item.label}</span>
                 <span className="mt-0.5 block truncate text-[10px] text-text3">

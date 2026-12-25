@@ -87,7 +87,7 @@ export function UpgraderLadderBuilder({
     <section
       aria-label="Upgrade plan ladder"
       data-testid="upgrader-ladder-builder"
-      className={`min-w-0 space-y-3 rounded-panel border border-line bg-surface p-4 shadow-card ${className ?? ''}`}
+      className={`games-panel min-w-0 space-y-3 p-4 ${className ?? ''}`}
     >
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -97,12 +97,12 @@ export function UpgraderLadderBuilder({
             forfeits the stake. There is no stop or cash-out — a 1-step plan stops on its win.
           </p>
         </div>
-        <Badge tone="outline" mono>
+        <Badge tone="outline" mono data-tone="outline" className="games-chip">
           {steps.length} / {maxSteps} steps
         </Badge>
       </header>
 
-      <ol className="space-y-2">
+      <ol className="games-ladder-rail">
         {steps.map((step, index) => {
           const previewStep =
             preview?.steps.find(
@@ -121,9 +121,7 @@ export function UpgraderLadderBuilder({
               data-step-index={index}
               data-active={active ? 'true' : 'false'}
               data-target-sku={step.targetSku ?? ''}
-              className={`flex min-w-0 flex-wrap items-center gap-2 rounded-card border p-2.5 ${
-                active ? 'border-lavender-dim/55 bg-lavender-dim/8' : 'border-line bg-bg/35'
-              }`}
+              className="games-ladder-step flex min-w-0 flex-wrap items-center gap-2 p-2.5"
             >
               <button
                 type="button"
@@ -133,7 +131,7 @@ export function UpgraderLadderBuilder({
                 className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:opacity-50"
               >
                 <span className="sr-only">Select step {index + 1} </span>
-                <span className="num flex size-6 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-[10px] font-bold text-text2">
+                <span className="num games-ladder-node flex size-6 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold">
                   {index + 1}
                 </span>
                 <span className="min-w-0 flex-1">
@@ -166,7 +164,7 @@ export function UpgraderLadderBuilder({
                 type="button"
                 disabled={disabled || steps.length <= 1}
                 onClick={() => removeStep(index)}
-                className="rounded px-1.5 py-1 text-xs text-text3 transition-colors hover:text-loss disabled:opacity-30"
+                className="games-ladder-remove rounded px-1.5 py-1 text-xs disabled:opacity-30"
               >
                 <span className="sr-only">Remove step {index + 1}</span>
                 <span aria-hidden>×</span>
@@ -180,6 +178,7 @@ export function UpgraderLadderBuilder({
         <Button
           variant="secondary"
           size="sm"
+          className="games-secondary"
           disabled={disabled || steps.length >= maxSteps}
           onClick={addStep}
         >

@@ -75,13 +75,17 @@ export function BattleSeatReveal({
       data-testid="battle-seat-reveal"
       data-mode={result.mode}
       aria-busy={done ? 'false' : 'true'}
-      className={cn('min-w-0 space-y-3', className)}
+      className={cn('games-arena-board min-w-0 space-y-3', className)}
     >
-      <header className="flex flex-wrap items-start justify-between gap-2 rounded-panel border border-line bg-surface p-3 shadow-card">
+      <header className="games-panel flex flex-wrap items-start justify-between gap-2 p-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone="lavender">{modeLabel(result.mode)}</Badge>
-            <Badge tone="outline">Entry fee {formatUsd(result.entry_fee_cents)}</Badge>
+            <Badge tone="lavender" data-tone="lavender" className="games-chip">
+              {modeLabel(result.mode)}
+            </Badge>
+            <Badge tone="outline" data-tone="outline" className="games-chip">
+              Entry fee {formatUsd(result.entry_fee_cents)}
+            </Badge>
             <span className="num text-[10px] text-text3">
               {result.record_id} · serial {result.serial}
             </span>
@@ -122,7 +126,7 @@ export function BattleSeatReveal({
               data-testid="battle-reveal-round"
               data-round={roundIndex}
               aria-label={`Round ${roundIndex + 1}`}
-              className="min-w-0 space-y-2 rounded-panel border border-line bg-surface p-3 shadow-card"
+              className="games-round-panel min-w-0 space-y-2 p-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-display text-xs font-semibold text-text">
@@ -146,18 +150,26 @@ export function BattleSeatReveal({
                       data-testid="battle-reveal-cell"
                       data-seat={seat.seat_index}
                       data-revealed={revealed ? 'true' : 'false'}
-                      className={cn(
-                        'min-w-0 space-y-1.5 rounded-card border p-2.5',
-                        seat.is_winner
-                          ? 'border-profit/35 bg-profit/5'
-                          : 'border-line/70 bg-bg/30',
-                      )}
+                      data-winner={seat.is_winner ? 'true' : 'false'}
+                      className="games-reveal-cell min-w-0 space-y-1.5 p-2.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                        <span className="min-w-0 truncate font-semibold text-text">
-                          Seat {seat.seat_index} · {seat.actor_name}
+                        <span className="flex min-w-0 items-center gap-1 truncate font-semibold text-text">
+                          {seat.is_winner && (
+                            <Trophy
+                              className="games-winner-crown size-3.5 shrink-0"
+                              aria-hidden
+                            />
+                          )}
+                          <span className="truncate">
+                            Seat {seat.seat_index} · {seat.actor_name}
+                          </span>
                         </span>
-                        <Badge tone="neutral" className="px-1.5 py-0 text-micro uppercase">
+                        <Badge
+                          tone="neutral"
+                          data-tone="outline"
+                          className="games-chip px-1.5 py-0 text-micro uppercase"
+                        >
                           {seat.actor_kind}
                         </Badge>
                       </div>
@@ -168,7 +180,7 @@ export function BattleSeatReveal({
                       ) : (
                         <p
                           data-testid="battle-reveal-pending"
-                          className="rounded-card border border-dashed border-line px-2 py-3 text-center text-[11px] text-text3"
+                          className="games-reveal-pending px-2 py-3 text-center text-[11px] motion-reduce:animate-none"
                         >
                           Opening case… roll {entry ? `${entry.outcome.roll_bps} bps` : '—'}
                         </p>
@@ -186,15 +198,19 @@ export function BattleSeatReveal({
         <section
           aria-label="Battle result summary"
           data-testid="battle-winner-summary"
-          className="min-w-0 space-y-3 rounded-panel border border-lavender-dim/40 bg-surface p-3 shadow-card"
+          className="games-winner-banner min-w-0 space-y-3 p-3"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-1.5 font-display text-sm font-semibold text-text">
-              <Trophy className="size-4 text-lavender" aria-hidden />
+              <Trophy className="games-winner-crown size-4" aria-hidden />
               {modeRule(result.mode)}: Seat {winner?.seat_index ?? result.winner_seat} ·{' '}
               {winner?.actor_name ?? 'Unknown'}
             </h3>
-            <Badge tone={playerWon ? 'profit' : 'loss'}>
+            <Badge
+              tone={playerWon ? 'profit' : 'loss'}
+              data-tone={playerWon ? 'profit' : 'loss'}
+              className="games-chip"
+            >
               {playerWon ? 'You won' : 'Bot won'}
             </Badge>
           </div>
@@ -205,19 +221,19 @@ export function BattleSeatReveal({
                 key={seat.seat_index}
                 data-testid="battle-seat-total"
                 data-seat-index={seat.seat_index}
-                className={cn(
-                  'min-w-0 rounded-card border p-2.5',
-                  seat.seat_index === result.winner_seat
-                    ? 'border-profit/35 bg-profit/5'
-                    : 'border-line bg-bg/40',
-                )}
+                data-winner={seat.seat_index === result.winner_seat ? 'true' : 'false'}
+                className="games-seat-total min-w-0"
               >
                 <dt className="flex flex-wrap items-center justify-between gap-1 text-[10px] tracking-wide text-text3 uppercase">
                   <span className="truncate">
                     Seat {seat.seat_index} · {seat.actor_name}
                   </span>
                   {seat.seat_index === result.winner_seat && (
-                    <Badge tone="profit" className="px-1.5 py-0 text-micro">
+                    <Badge
+                      tone="profit"
+                      data-tone="profit"
+                      className="games-chip px-1.5 py-0 text-micro"
+                    >
                       Winner
                     </Badge>
                   )}
@@ -233,19 +249,19 @@ export function BattleSeatReveal({
           </dl>
 
           <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-            <div className="rounded-card border border-line bg-bg/40 p-2">
+            <div className="games-stat-grid-tile p-2">
               <p className="text-[10px] tracking-wide text-text3 uppercase">Total outcomes</p>
               <p className="num mt-0.5 font-semibold text-text">
                 {formatUsd(result.total_outcome_value_cents)}
               </p>
             </div>
-            <div className="rounded-card border border-line bg-bg/40 p-2">
+            <div className="games-stat-grid-tile p-2">
               <p className="text-[10px] tracking-wide text-text3 uppercase">Player value</p>
               <p className="num mt-0.5 font-semibold text-profit">
                 {formatUsd(result.player_outcome_value_cents)}
               </p>
             </div>
-            <div className="rounded-card border border-line bg-bg/40 p-2">
+            <div className="games-stat-grid-tile p-2">
               <p className="text-[10px] tracking-wide text-text3 uppercase">Player net</p>
               <p
                 className={cn(
@@ -256,20 +272,20 @@ export function BattleSeatReveal({
                 {formatSignedUsd(result.player_net_cents)}
               </p>
             </div>
-            <div className="rounded-card border border-line bg-bg/40 p-2">
+            <div className="games-stat-grid-tile p-2">
               <p className="text-[10px] tracking-wide text-text3 uppercase">Message</p>
               <p className="mt-0.5 text-[11px] leading-snug text-text2">{result.message}</p>
             </div>
           </div>
 
           {result.tie_break && (
-            <p className="num rounded-card border border-line/70 bg-bg/30 px-3 py-2 text-[11px] text-text2">
+            <p className="num games-stat-grid-tile px-3 py-2 text-[11px] text-text2">
               Tie break: seats {result.tie_break.tied_seats.join(', ')} · uniform draw roll{' '}
               {result.tie_break.roll_bps} → Seat {result.tie_break.winner_seat}
             </p>
           )}
 
-          <div className="space-y-1 rounded-card border border-line/70 bg-bg/30 px-3 py-2 text-[11px] leading-relaxed text-text2">
+          <div className="games-rules-panel space-y-1 px-3 py-2 text-[11px] leading-relaxed text-text2">
             <p className="font-semibold text-text">
               Winner takes all items. Mode does not change odds or fees; ties resolved by
               comparator/list then uniform draw.

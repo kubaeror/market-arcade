@@ -1,9 +1,15 @@
+import type { CSSProperties } from 'react'
+import { ArrowRight } from 'lucide-react'
+
 import { errorMessage, isApiError } from '../../api/client'
 import type { UpgradePreviewResult } from '../../api/games'
 import { formatPercentBps, formatUsd } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { InlineError } from '../ui/States'
+
+const GAUGE_RADIUS = 42
+const GAUGE_CIRCUMFERENCE = 2 * Math.PI * GAUGE_RADIUS
 
 export interface UpgraderPreviewPanelProps {
   result: UpgradePreviewResult | null | undefined
@@ -50,13 +56,18 @@ export function UpgraderPreviewPanel({
       ? `Execute ${steps.length}-step plan`
       : 'Execute upgrade'
   const apiError = isApiError(executeError) ? executeError : null
+  const primaryChancePercent = primaryStep
+    ? Math.max(0, Math.min(100, primaryStep.chance_bps / 100))
+    : 0
+  const gaugeOffset =
+    GAUGE_CIRCUMFERENCE * (1 - primaryChancePercent / 100)
 
   return (
     <section
       aria-label="Upgrader preview"
       data-testid="upgrader-preview-panel"
       aria-busy={loading || executing || undefined}
-      className={`min-w-0 space-y-3 rounded-panel border border-line bg-surface p-4 shadow-card ${className ?? ''}`}
+      className={`games-panel games-panel-glow games-preview-console min-w-0 space-y-3 p-4 ${className ?? ''}`}
     >
       <header>
         <h2 className="font-display text-sm font-semibold text-text">Upgrader preview</h2>
@@ -69,7 +80,7 @@ export function UpgraderPreviewPanel({
         <p
           role="status"
           data-testid="upgrader-preview-disabled-reason"
-          className="flex items-start gap-2 rounded-card border border-warn/30 bg-warn/8 px-3 py-2 text-xs text-warn"
+          className="games-stat-tile flex items-start gap-2 text-xs text-warn"
         >
           {disabledReason}
         </p>
@@ -95,7 +106,7 @@ export function UpgraderPreviewPanel({
               <li
                 key={`${issue.code}:${index}`}
                 data-testid="upgrader-preview-error"
-                className="rounded-card border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
+                className="games-preview-alert text-xs"
               >
                 <p className="num text-[10px] font-semibold tracking-tight">{issue.code}</p>
                 <p className="mt-0.5 leading-snug">{issue.message}</p>
@@ -110,91 +121,140 @@ export function UpgraderPreviewPanel({
 
       {preview && (
         <div className="space-y-3">
-          <dl className="grid grid-cols-2 gap-2 text-xs">
-            <div className="rounded-card border border-line bg-bg/40 p-2.5">
-              <dt className="text-[10px] tracking-wide text-text3 uppercase">Stake value</dt>
-              <dd
-                data-testid="upgrader-preview-stake"
-                className="num mt-0.5 font-semibold text-text"
-              >
-                {formatUsd(preview.stake_value_cents)}
-              </dd>
-            </div>
-            <div className="rounded-card border border-line bg-bg/40 p-2.5">
-              <dt className="text-[10px] tracking-wide text-text3 uppercase">
-                Target expected value
-              </dt>
-              <dd
-                data-testid="upgrader-preview-target"
-                className="num mt-0.5 font-semibold text-text"
-              >
-                {formatUsd(finalStep?.target_expected_value_cents ?? 0)}
-              </dd>
-            </div>
-          </dl>
+          <div className="games-value-flow">
+            <dl className="games-value-tiles">
+              <div className="games-value-tile">
+                <dt className="text-[10px] tracking-wide text-text3 uppercase">Stake value</dt>
+                <dd
+                  data-testid="upgrader-preview-stake"
+                  className="num mt-0.5 font-semibold text-text"
+                >
+                  {formatUsd(preview.stake_value_cents)}
+                </dd>
+              </div>
+              <div className="games-value-tile games-value-tile-target">
+                <dt className="text-[10px] tracking-wide text-text3 uppercase">
+                  Target expected value
+                </dt>
+                <dd
+                  data-testid="upgrader-preview-target"
+                  className="num mt-0.5 font-semibold text-text"
+                >
+                  {formatUsd(finalStep?.target_expected_value_cents ?? 0)}
+                </dd>
+              </div>
+            </dl>
+            <span className="games-value-arrow" aria-hidden>
+              <ArrowRight className="size-3" />
+            </span>
+          </div>
 
           {primaryStep && (
-            <div className="space-y-2 rounded-card border border-line bg-bg/30 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-text">
-                  {steps.length > 1
-                    ? `Step 1 chance · ${primaryStep.target_name}`
-                    : primaryStep.target_name}
-                </p>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {anyCapped && (
-                    <Badge tone="warn" data-testid="upgrader-preview-capped">
-                      Capped at 80%
-                    </Badge>
-                  )}
-                  {anyFloor && (
-                    <Badge tone="warn" data-testid="upgrader-preview-floor">
-                      1% floor
-                    </Badge>
-                  )}
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text3">
-                <span>
-                  Raw chance{' '}
-                  <span
-                    data-testid="upgrader-preview-raw-chance"
-                    className="num font-semibold text-text2"
-                  >
-                    {formatPercentBps(primaryStep.raw_chance_bps, { signed: false })}
-                  </span>
-                </span>
-                <span>
-                  Capped chance{' '}
+            <div className="games-chance-hero">
+              <div
+                className="games-chance-dial"
+                data-testid="upgrader-chance-dial"
+                data-chance-bps={primaryStep.chance_bps}
+                data-chance-percent={primaryChancePercent}
+              >
+                <svg
+                  className="games-chance-svg"
+                  viewBox="0 0 100 100"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <defs>
+                    <linearGradient id="games-chance-gradient" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor="var(--color-game-cyan)" />
+                      <stop offset="100%" stopColor="var(--color-game-violet)" />
+                    </linearGradient>
+                  </defs>
+                  <circle cx="50" cy="50" r={GAUGE_RADIUS} className="games-chance-track" />
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r={GAUGE_RADIUS}
+                    className="games-chance-fill"
+                    stroke="url(#games-chance-gradient)"
+                    data-testid="upgrader-chance-arc"
+                    style={{
+                      strokeDasharray: `${GAUGE_CIRCUMFERENCE}`,
+                      strokeDashoffset: `${gaugeOffset}`,
+                    }}
+                  />
+                </svg>
+                <div className="games-chance-center">
+                  <span className="games-chance-label">Capped chance</span>
                   <span
                     data-testid="upgrader-preview-chance"
-                    className="num font-semibold text-text"
+                    className="num games-chance-value"
                   >
                     {formatPercentBps(primaryStep.chance_bps, { signed: false })}
                   </span>
-                </span>
+                </div>
               </div>
-              <div
-                role="progressbar"
-                aria-label="Capped win chance"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={primaryStep.chance_bps / 100}
-                className="h-2.5 w-full overflow-hidden rounded-full border border-line bg-bg/70"
-              >
+              <div className="games-chance-side">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-text">
+                    {steps.length > 1
+                      ? `Step 1 chance · ${primaryStep.target_name}`
+                      : primaryStep.target_name}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {anyCapped && (
+                      <Badge
+                        tone="warn"
+                        data-tone="warn"
+                        className="games-chip"
+                        data-testid="upgrader-preview-capped"
+                      >
+                        Capped at 80%
+                      </Badge>
+                    )}
+                    {anyFloor && (
+                      <Badge
+                        tone="warn"
+                        data-tone="warn"
+                        className="games-chip"
+                        data-testid="upgrader-preview-floor"
+                      >
+                        1% floor
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-text3">
+                  <span>
+                    Raw chance{' '}
+                    <span
+                      data-testid="upgrader-preview-raw-chance"
+                      className="num font-semibold text-text2"
+                    >
+                      {formatPercentBps(primaryStep.raw_chance_bps, { signed: false })}
+                    </span>
+                  </span>
+                </div>
                 <div
-                  aria-hidden
-                  className="h-full rounded-full bg-gradient-to-r from-lavender-dim to-lavender transition-[width] duration-300 motion-reduce:transition-none"
-                  style={{
-                    width: `${Math.max(0, Math.min(100, primaryStep.chance_bps / 100))}%`,
-                  }}
+                  role="progressbar"
+                  aria-label="Capped win chance"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={primaryStep.chance_bps / 100}
+                  data-testid="upgrader-chance-gauge"
+                  data-chance-bps={primaryStep.chance_bps}
+                  className="games-gauge w-full"
+                  style={
+                    {
+                      '--games-gauge-fill': `${primaryChancePercent}%`,
+                    } as CSSProperties
+                  }
                 />
               </div>
             </div>
           )}
 
           <div className="grid grid-cols-2 gap-2 text-xs">
-            <div className="rounded-card border border-line bg-bg/40 p-2.5">
+            <div className="games-value-tile">
               <p className="text-[10px] tracking-wide text-text3 uppercase">
                 Cumulative success
               </p>
@@ -205,7 +265,7 @@ export function UpgraderPreviewPanel({
                 {formatPercentBps(preview.cumulative_success_bps, { signed: false })}
               </p>
             </div>
-            <div className="rounded-card border border-line bg-bg/40 p-2.5">
+            <div className="games-value-tile">
               <p className="text-[10px] tracking-wide text-text3 uppercase">Cumulative EV</p>
               <p
                 data-testid="upgrader-preview-cumulative-ev"
@@ -222,7 +282,7 @@ export function UpgraderPreviewPanel({
                 key={`${step.step}:${step.target_sku}`}
                 data-testid="upgrader-preview-step"
                 data-step={step.step}
-                className="rounded-card border border-line/70 bg-bg/25 px-2.5 py-2 text-[11px]"
+                className="games-preview-step text-[11px]"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="min-w-0 font-semibold text-text">
@@ -245,7 +305,7 @@ export function UpgraderPreviewPanel({
         </div>
       )}
 
-      <p className="rounded-card border border-line/70 bg-bg/30 px-3 py-2 text-[10px] leading-relaxed text-text3">
+      <p className="games-rules-panel px-3 py-2 text-[10px] leading-relaxed text-text3">
         5% house edge · 1% floor · 80% cap · intrinsic valuation excludes stickers and
         provenance.
       </p>
@@ -254,7 +314,7 @@ export function UpgraderPreviewPanel({
         <div className="space-y-1">
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
+            className="games-preview-alert flex flex-wrap items-center justify-between gap-2 text-xs"
           >
             <div>
               <p>{errorMessage(executeError)}</p>
@@ -265,7 +325,12 @@ export function UpgraderPreviewPanel({
               )}
             </div>
             {onRetryExecute && (
-              <Button variant="secondary" size="xs" onClick={onRetryExecute}>
+              <Button
+                variant="secondary"
+                size="xs"
+                className="games-secondary"
+                onClick={onRetryExecute}
+              >
                 Retry
               </Button>
             )}
@@ -276,6 +341,7 @@ export function UpgraderPreviewPanel({
       <Button
         variant="primary"
         fullWidth
+        className="games-cta"
         loading={executing}
         disabled={!canExecute}
         onClick={onExecute}

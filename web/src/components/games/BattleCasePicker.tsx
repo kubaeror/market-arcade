@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type CSSProperties } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { GripVertical, Plus, RotateCcw, Star, X } from 'lucide-react'
 
@@ -198,6 +198,7 @@ export function BattleCasePicker({
         variant="secondary"
         size={compact ? 'xs' : 'sm'}
         fullWidth={!compact}
+        className="games-cta-cool"
         disabled={blocked}
         aria-label={
           count > 0
@@ -236,7 +237,7 @@ export function BattleCasePicker({
       <section
         aria-label="Selected case sequence"
         data-testid="battle-case-sequence-panel"
-        className="min-w-0 space-y-2 rounded-panel border border-line bg-surface p-3 shadow-card"
+        className="games-panel games-lineup-panel min-w-0 space-y-2.5 p-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-xs font-semibold text-text">
@@ -246,7 +247,7 @@ export function BattleCasePicker({
             <span>Entry fee per seat</span>
             <span
               data-testid="battle-fee-total"
-              className="num font-semibold text-text"
+              className="num games-count-badge inline-flex items-center rounded-full border px-2 py-0.5 font-semibold"
             >
               {formatUsd(feeTotalCents)}
             </span>
@@ -256,13 +257,13 @@ export function BattleCasePicker({
           <p
             role="status"
             data-testid="battle-sequence-empty"
-            className="rounded-card border border-dashed border-line px-3 py-3 text-center text-[11px] text-text3"
+            className="games-stat-tile text-center text-[11px] text-text3"
           >
             No cases selected yet. Add 1 to {maxCases} cases from the shared case browser
             below.
           </p>
         ) : (
-          <ol data-testid="battle-case-sequence" className="space-y-1.5">
+          <ol data-testid="battle-case-sequence" className="games-lineup">
             {sequence.map((caseId, index) => {
               const card = cardsById.get(caseId)
               const name = caseFallbackName(card, caseId)
@@ -272,12 +273,18 @@ export function BattleCasePicker({
                   data-testid="battle-sequence-item"
                   data-order={index + 1}
                   data-case-id={caseId}
-                  className="flex min-w-0 flex-wrap items-center gap-2 rounded-card border border-line/70 bg-bg/35 px-2.5 py-2"
+                  style={
+                    {
+                      '--games-accent': card?.theme.accent || 'var(--color-game-violet)',
+                    } as CSSProperties
+                  }
+                  className="games-lineup-item"
                 >
-                  <span className="flex items-center gap-1.5 text-[11px] font-semibold text-lavender">
+                  <span className="games-lineup-slot flex items-center gap-1.5 text-[11px] font-semibold">
                     <GripVertical className="size-3.5 text-text3" aria-hidden />
                     <span className="num">#{index + 1}</span>
                   </span>
+                  <span className="games-lineup-thumb size-7 shrink-0 rounded-md" aria-hidden />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-xs font-semibold text-text" title={name}>
                       {name}
@@ -287,13 +294,13 @@ export function BattleCasePicker({
                       {card ? ` · ${formatUsd(card.price_cents)}` : ''}
                     </span>
                   </span>
-                  <span className="flex shrink-0 items-center gap-1">
+                  <span className="games-lineup-controls flex shrink-0 items-center gap-1">
                     <button
                       type="button"
                       aria-label={`Move ${name} earlier`}
                       disabled={disabled || index === 0}
                       onClick={() => moveCase(index, -1)}
-                      className="flex size-7 items-center justify-center rounded-md border border-line bg-bg/50 text-[11px] text-text2 transition-colors hover:text-text disabled:opacity-35"
+                      className="flex size-7 items-center justify-center rounded-md border text-[11px] transition-colors disabled:opacity-35"
                     >
                       ↑
                     </button>
@@ -302,7 +309,7 @@ export function BattleCasePicker({
                       aria-label={`Move ${name} later`}
                       disabled={disabled || index === sequence.length - 1}
                       onClick={() => moveCase(index, 1)}
-                      className="flex size-7 items-center justify-center rounded-md border border-line bg-bg/50 text-[11px] text-text2 transition-colors hover:text-text disabled:opacity-35"
+                      className="flex size-7 items-center justify-center rounded-md border text-[11px] transition-colors disabled:opacity-35"
                     >
                       ↓
                     </button>
@@ -311,7 +318,7 @@ export function BattleCasePicker({
                       aria-label={`Remove ${name} from battle`}
                       disabled={disabled}
                       onClick={() => removeAt(index)}
-                      className="flex size-7 items-center justify-center rounded-md border border-line bg-bg/50 text-text3 transition-colors hover:border-loss/40 hover:text-loss disabled:opacity-35"
+                      className="games-lineup-remove flex size-7 items-center justify-center rounded-md border transition-colors disabled:opacity-35"
                     >
                       <X className="size-3.5" aria-hidden />
                     </button>
@@ -332,7 +339,7 @@ export function BattleCasePicker({
         <section
           aria-label="Pinned favorite cases"
           data-testid="battle-pinned-favorites"
-          className="space-y-2 rounded-panel border border-warn/25 bg-warn/5 p-2.5"
+          className="games-pinned-panel space-y-2 p-2.5"
         >
           <h3 className="flex items-center gap-1.5 text-[11px] font-semibold text-warn">
             <Star className="size-3.5" fill="currentColor" aria-hidden /> Pinned favorites
@@ -343,16 +350,22 @@ export function BattleCasePicker({
                 key={card.id}
                 data-testid="battle-pinned-case"
                 data-case-id={card.id}
-                className="flex min-w-0 flex-wrap items-center gap-2 rounded-card border border-line/70 bg-bg/35 px-2.5 py-1.5"
+                className="games-pinned-row flex min-w-0 flex-wrap items-center gap-2 px-2.5 py-1.5"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-xs font-semibold text-text" title={card.name}>
                     {card.name}
                   </span>
                   <span className="mt-0.5 flex flex-wrap items-center gap-1">
-                    <Badge tone="info">{gameRarityLabel(card.rarity)}</Badge>
-                    <Badge tone="outline">{gameFamilyLabel(card.family)}</Badge>
-                    <Badge tone="neutral">{gamePoolLabel(card.pool_type)}</Badge>
+                    <Badge tone="info" data-tone="info" className="games-chip">
+                      {gameRarityLabel(card.rarity)}
+                    </Badge>
+                    <Badge tone="outline" data-tone="outline" className="games-chip">
+                      {gameFamilyLabel(card.family)}
+                    </Badge>
+                    <Badge tone="neutral" data-tone="outline" className="games-chip">
+                      {gamePoolLabel(card.pool_type)}
+                    </Badge>
                     <span className="num text-[10px] text-text3">
                       {formatUsd(card.price_cents)}
                     </span>
@@ -365,7 +378,7 @@ export function BattleCasePicker({
         </section>
       )}
 
-      <div className="min-w-0 space-y-2.5 rounded-panel border border-line bg-surface p-3 shadow-card">
+      <div className="games-filter-shell min-w-0 space-y-2.5 p-3">
         <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
           <SearchInput
             value={search}
@@ -444,7 +457,7 @@ export function BattleCasePicker({
                   key={card.id}
                   data-testid="battle-case-option"
                   data-case-id={card.id}
-                  className="min-w-0 space-y-1.5"
+                  className="games-case-option min-w-0"
                 >
                   <GameCaseCard
                     card={card}

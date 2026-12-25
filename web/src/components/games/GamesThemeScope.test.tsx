@@ -5,14 +5,35 @@ import { render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { envelope, jsonResponse, makeCard } from '../../test/gamesFixtures'
+import { envelope, jsonResponse, makeCard, makeOutcome } from '../../test/gamesFixtures'
 import { GameCaseCard, GameCaseSpotlight } from './GameCaseCard'
 import { GameCaseFilters } from './GameCaseFilters'
+import { GameOutcomeGrid } from './GameOutcomeGrid'
 import { GameResultActions } from './GameResultActions'
 import { DEFAULT_GAME_FILTERS } from '../../lib/gameFilters'
 
 const css = readFileSync('src/index.css', 'utf8')
 const GAME_TOKEN_UTILITY = /^(?:bg|text|border|from|via|to|ring|shadow|outline|fill|stroke|accent)-game-/
+const BATCH_2_SCOPED_CLASSES = [
+  'games-ticket',
+  'games-lineup',
+  'games-lineup-item',
+  'games-choice-card',
+  'games-reveal-cell',
+  'games-reveal-pending',
+  'games-winner-banner',
+  'games-winner-crown',
+  'games-console-grid',
+  'games-inventory-card',
+  'games-ladder-rail',
+  'games-ladder-step',
+  'games-ladder-node',
+  'games-target-row',
+  'games-chance-hero',
+  'games-chance-dial',
+  'games-result-panel',
+  'games-result-heading',
+]
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -46,6 +67,7 @@ function renderUnthemed() {
           />
           <GameCaseSpotlight card={makeCard()} />
           <GameCaseFilters value={DEFAULT_GAME_FILTERS} onChange={() => undefined} />
+          <GameOutcomeGrid outcomes={[makeOutcome()]} />
           <GameResultActions
             outcomes={[
               {
@@ -89,6 +111,11 @@ describe('KeyDrop theme scope guards', () => {
     expect(actions).toHaveClass('games-result-actions')
     expect(actions).not.toHaveClass('bg-surface')
 
+    const outcomeGrid = screen.getByTestId('game-outcome-grid')
+    expect(outcomeGrid.closest('.games-theme')).toBeNull()
+    expect(outcomeGrid.querySelector('[data-testid="game-outcome"]')).toHaveClass('games-card')
+    expect(gameTokenUtilityClasses(outcomeGrid)).toEqual([])
+
     const spotlight = screen.getByTestId('case-of-day')
     expect(spotlight).toHaveClass('bg-surface')
     await waitFor(() => {
@@ -96,14 +123,27 @@ describe('KeyDrop theme scope guards', () => {
     })
   })
 
-  it('contains explicit scoped reduced-motion overrides for reel animations', () => {
+  it('contains explicit scoped reduced-motion overrides for reel, pending, winner and gauge motion', () => {
     const reducedStart = css.lastIndexOf('@media (prefers-reduced-motion: reduce)')
     expect(reducedStart).toBeGreaterThan(-1)
     const reducedBlock = css.slice(reducedStart)
     expect(reducedBlock).toContain('.games-theme .games-reel-track-settle')
     expect(reducedBlock).toContain('.games-theme .games-reel-card-settle')
+    expect(reducedBlock).toContain('.games-theme .games-reveal-pending')
+    expect(reducedBlock).toContain('.games-theme .games-winner-banner')
     expect(reducedBlock).toMatch(/animation:\s*none/)
     expect(reducedBlock).not.toContain('!important')
     expect(css).not.toContain('--games-stage-bg')
+  })
+
+  it('scopes every Batch 2 visual class selector under .games-theme', () => {
+    for (const className of BATCH_2_SCOPED_CLASSES) {
+      const classPattern = new RegExp(`\\.${className}(?![a-z0-9-])`)
+      const lines = css.split('\n').filter((line) => classPattern.test(line))
+      expect(lines.length).toBeGreaterThan(0)
+      for (const line of lines) {
+        expect(line.trim().startsWith('.games-theme ')).toBe(true)
+      }
+    }
   })
 })

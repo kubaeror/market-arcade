@@ -222,7 +222,7 @@ export function UpgraderItemPicker({
       <section
         aria-label="Upgrader stake items"
         data-testid="upgrader-item-picker"
-        className={`min-w-0 space-y-3 rounded-panel border border-line bg-surface p-4 shadow-card ${className ?? ''}`}
+        className={`games-panel games-panel-glow games-item-picker min-w-0 space-y-3 p-4 ${className ?? ''}`}
       >
         <h2 className="font-display text-sm font-semibold text-text">Stake inventory</h2>
         <div className="space-y-2" aria-hidden>
@@ -239,7 +239,7 @@ export function UpgraderItemPicker({
       <section
         aria-label="Upgrader stake items"
         data-testid="upgrader-item-picker"
-        className={`min-w-0 space-y-3 rounded-panel border border-line bg-surface p-4 shadow-card ${className ?? ''}`}
+        className={`games-panel games-panel-glow games-item-picker min-w-0 space-y-3 p-4 ${className ?? ''}`}
       >
         <h2 className="font-display text-sm font-semibold text-text">Stake inventory</h2>
         <ErrorState
@@ -256,7 +256,7 @@ export function UpgraderItemPicker({
     <section
       aria-label="Upgrader stake items"
       data-testid="upgrader-item-picker"
-      className={`min-w-0 space-y-3 rounded-panel border border-line bg-surface p-4 shadow-card ${className ?? ''}`}
+      className={`games-panel games-panel-glow games-item-picker min-w-0 space-y-3 p-4 ${className ?? ''}`}
     >
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -268,7 +268,7 @@ export function UpgraderItemPicker({
         </div>
         <span
           data-testid="upgrader-stake-units"
-          className="num rounded-full border border-line bg-bg/50 px-2 py-0.5 text-[11px] text-text2"
+          className="num games-chip games-count-badge inline-flex items-center"
         >
           {totalUnits} / {MAX_STAKE_UNITS} units
         </span>
@@ -276,7 +276,7 @@ export function UpgraderItemPicker({
 
       <div
         data-testid="upgrader-selected-stake"
-        className="space-y-2 rounded-card border border-line bg-bg/35 p-3"
+        className="games-stake-tray space-y-2 p-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-[11px] font-semibold text-text2">
@@ -290,6 +290,7 @@ export function UpgraderItemPicker({
           <Button
             variant="ghost"
             size="xs"
+            className="games-secondary"
             disabled={disabled || selectedCount === 0}
             onClick={() => onChange({ instance_ids: [], stacks: [] })}
           >
@@ -317,7 +318,7 @@ export function UpgraderItemPicker({
                 <li
                   key={`instance:${instanceId}`}
                   data-testid="upgrader-selected-line"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line/60 bg-surface/60 px-2.5 py-1.5 text-xs"
+                  className="games-stake-line flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
                 >
                   <span className="min-w-0">
                     <span className="block truncate font-semibold text-text">{name}</span>
@@ -330,7 +331,7 @@ export function UpgraderItemPicker({
                     aria-label={`Remove ${name} from stake`}
                     disabled={disabled}
                     onClick={() => removeSelected('instance', instanceId)}
-                    className="rounded px-1.5 py-1 text-xs text-text3 hover:text-loss disabled:opacity-40"
+                    className="games-stake-remove rounded px-1.5 py-1 text-xs disabled:opacity-40"
                   >
                     ×
                   </button>
@@ -357,7 +358,7 @@ export function UpgraderItemPicker({
                 <li
                   key={`stack:${input.sku}`}
                   data-testid="upgrader-selected-line"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line/60 bg-surface/60 px-2.5 py-1.5 text-xs"
+                  className="games-stake-line flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-xs"
                 >
                   <span className="min-w-0">
                     <span className="block truncate font-semibold text-text">{name}</span>
@@ -370,7 +371,7 @@ export function UpgraderItemPicker({
                     aria-label={`Remove ${name} from stake`}
                     disabled={disabled}
                     onClick={() => removeSelected('stack', input.sku)}
-                    className="rounded px-1.5 py-1 text-xs text-text3 hover:text-loss disabled:opacity-40"
+                    className="games-stake-remove rounded px-1.5 py-1 text-xs disabled:opacity-40"
                   >
                     ×
                   </button>
@@ -423,11 +424,13 @@ export function UpgraderItemPicker({
                   data-testid="upgrader-inventory-item"
                   data-item-id={entry.itemId}
                   data-kind={entry.kind}
-                  className={`flex min-w-0 flex-wrap items-center gap-2.5 rounded-card border p-2.5 ${
-                    entry.unavailableReason ? 'border-line/50 bg-bg/20 opacity-70' : 'border-line bg-bg/40'
-                  }`}
+                  data-selected={
+                    entry.kind === 'instance' ? (isSelectedInstance ? 'true' : 'false') : selectedStackQty > 0 ? 'true' : 'false'
+                  }
+                  data-unavailable={entry.unavailableReason ? 'true' : 'false'}
+                  className="games-inventory-card flex min-w-0 flex-wrap items-center gap-2.5 p-2.5"
                 >
-                  <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line bg-canvas/60">
+                  <span className="games-inventory-art flex size-10 shrink-0 items-center justify-center overflow-hidden">
                     <ItemImage image={entry.item.image} alt={entry.name} className="size-full p-1" />
                   </span>
                   <div className="min-w-0 flex-1">
@@ -438,7 +441,7 @@ export function UpgraderItemPicker({
                       {entry.sku}
                     </p>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                      <Badge tone="outline" className="px-1.5 py-0 text-micro">
+                      <Badge tone="outline" data-tone="outline" className="games-chip px-1.5 py-0 text-micro">
                         {entry.kind === 'instance' ? 'Unique' : `Stack ×${entry.maxQty}`}
                       </Badge>
                       <span className="num text-[10px] text-text3">
@@ -456,7 +459,8 @@ export function UpgraderItemPicker({
                         lockShortLabel(entry.item, worldTimeMs) && (
                           <Badge
                             tone="outline"
-                            className="px-1.5 py-0 text-micro"
+                            data-tone="outline"
+                            className="games-chip px-1.5 py-0 text-micro"
                             title={lockAriaLabel(entry.item, worldTimeMs) ?? undefined}
                           >
                             {lockShortLabel(entry.item, worldTimeMs)}
