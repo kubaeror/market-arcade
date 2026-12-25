@@ -392,11 +392,12 @@ Fix:
   builders already pass their source `market_hash_name`; fill missing source
   fields only where source provides them).
 - Regenerate/repair the committed `data/catalog.json` container SKUs so
-  `market_hash_name` is populated from the pinned source data (441 container
-  display names match PriceBook entries, including all 10 Cobblestone souvenir
-  packages). Keep catalog version/schema semantics consistent with the
-  importer/docs workflow; add validation/tests asserting container SKUs carry
-  market hash names where source has them.
+  `market_hash_name` is populated from the pinned source data (467 of 486
+  container SKUs have a source market hash name; 466 match PriceBook entries,
+  including all 10 Cobblestone souvenir packages). Keep catalog
+  version/schema semantics consistent with the importer/docs workflow; add
+  validation/tests asserting container SKUs carry market hash names where
+  source has them.
 - Make PriceBook boot apply recompute references when catalog mappings change
   (e.g., compute expected references/compare existing applied summary or
   include a catalog mapping fingerprint) while remaining revision-neutral when
