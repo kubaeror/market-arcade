@@ -13,7 +13,7 @@ export function SourceIcon({ source, className }: { source: string; className?: 
   const Icon = SOURCE_ICONS[source] ?? Tag
   return (
     <span
-      className={cn('inline-flex items-center gap-1 text-[10px] text-text3', className)}
+      className={cn('inline-flex items-center gap-1 text-micro text-text3', className)}
       title={`Source: ${sourceLabel(source)}`}
     >
       <Icon className="size-3" aria-hidden />
@@ -58,7 +58,7 @@ export function SelectCheckbox({
 export function StickerDots({ entry }: { entry: InventoryItem }) {
   const stickers = entry.stickers ?? []
   if (stickers.length === 0) {
-    return <span className="text-[10px] text-text3">No stickers</span>
+    return <span className="text-micro text-text3">No stickers</span>
   }
   return (
     <span className="inline-flex items-center gap-1">
@@ -68,18 +68,18 @@ export function StickerDots({ entry }: { entry: InventoryItem }) {
           <span
             key={`${sticker.slot}-${sticker.sticker_sku}`}
             title={`Slot ${sticker.slot + 1}: ${skuDisplayName(sticker.sticker_sku)}`}
-            className="flex size-4 items-center justify-center rounded border border-line bg-raised text-[9px] font-semibold text-text2"
+            className="flex size-4 items-center justify-center rounded border border-line bg-raised text-micro font-semibold text-text2"
           >
             {sticker.slot + 1}
           </span>
         ))}
-      <span className="num text-[10px] text-text3">{stickers.length}/4</span>
+      <span className="num text-micro text-text3">{stickers.length}/4</span>
     </span>
   )
 }
 
 export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; compact?: boolean }) {
-  const badges: Array<{ key: string; tone: 'lavender' | 'lavender-dim' | 'profit' | 'warn' | 'info' | 'loss' | 'neutral'; label: string; icon?: typeof Tag }> = []
+  const badges: Array<{ key: string; tone: 'lavender' | 'profit' | 'warn' | 'info' | 'loss' | 'neutral'; label: string; icon?: typeof Tag }> = []
   if (entry.status === 'listed') {
     badges.push({ key: 'listed', tone: 'info', label: 'Listed' })
   }
@@ -94,7 +94,7 @@ export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; 
       icon: ShieldCheck,
     })
   } else if (entry.provenance_eligible && entry.kind === 'instance') {
-    badges.push({ key: 'pedigree', tone: 'lavender-dim', label: 'Pedigree', icon: ShieldCheck })
+    badges.push({ key: 'pedigree', tone: 'info', label: 'Pedigree', icon: ShieldCheck })
   }
   if (entry.is_container) {
     const opens = entry.container_opens_available ?? 0
@@ -109,12 +109,12 @@ export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; 
     return (
       <div className="flex flex-wrap items-center gap-1">
         {badges.slice(0, 2).map((badge) => (
-          <Badge key={badge.key} tone={badge.tone} className="px-1.5 py-0 text-[9px]">
+          <Badge key={badge.key} tone={badge.tone} className="px-1.5 py-0 text-micro">
             {badge.icon && <badge.icon className="size-2.5" aria-hidden />}
             {badge.label}
           </Badge>
         ))}
-        <Badge tone="neutral" className="px-1.5 py-0 text-[9px]">
+        <Badge tone="neutral" className="px-1.5 py-0 text-micro">
           +{badges.length - 2}
         </Badge>
       </div>
@@ -123,7 +123,7 @@ export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; 
   return (
     <div className="flex flex-wrap items-center gap-1">
       {badges.map((badge) => (
-        <Badge key={badge.key} tone={badge.tone} className="px-1.5 py-0 text-[9px]">
+        <Badge key={badge.key} tone={badge.tone} className="px-1.5 py-0 text-micro">
           {badge.icon && <badge.icon className="size-2.5" aria-hidden />}
           {badge.label}
         </Badge>

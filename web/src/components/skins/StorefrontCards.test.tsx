@@ -165,6 +165,36 @@ describe('storefront shared SkinCards', () => {
     expect(within(card).getAllByText(/over Steam/i)).toHaveLength(1)
   })
 
+  it('omits the vault badge wrapper when a zero-discount promo suppresses the reference discount badge', () => {
+    renderWithProviders(
+      <VaultCard
+        item={{
+          ...vaultStack,
+          discount_vs_reference_bps: 2_000,
+          promo: {
+            id: 'promo_1',
+            kind: 'flash',
+            sku: vaultStack.sku,
+            discount_bps: 0,
+            qty_limit: 5,
+            qty_sold: 0,
+            remaining_qty: 5,
+            start_at_ms: 1_766_200_000_000,
+            end_at_ms: 1_766_210_000_000,
+            active: true,
+          },
+          provenance_eligible: false,
+        }}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+        onQuickBuy={vi.fn()}
+      />,
+    )
+    const card = screen.getByTestId('vault-card')
+    expect(within(card).queryByTestId('skin-card-badges')).not.toBeInTheDocument()
+  })
+
   it('renders over-Steam vault markup once at the price line, not as a duplicate top badge', () => {
     renderWithProviders(
       <VaultCard

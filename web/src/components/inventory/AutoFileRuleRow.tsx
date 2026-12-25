@@ -42,10 +42,10 @@ export function AutoFileRuleRow({
                           <span className="text-xs font-semibold text-text">
                             {rule.name?.trim() || `Rule ${index + 1}`}
                           </span>
-                          <Badge tone={rule.enabled ? 'profit' : 'neutral'} className="px-1.5 py-0 text-[9px]">
+                          <Badge tone={rule.enabled ? 'profit' : 'neutral'} className="px-1.5 py-0 text-micro">
                             {rule.enabled ? 'Enabled' : 'Disabled'}
                           </Badge>
-                          <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+                          <Badge tone="lavender" className="px-1.5 py-0 text-micro">
                             → {lockerLabel}
                           </Badge>
                         </div>

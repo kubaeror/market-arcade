@@ -219,7 +219,7 @@ describe('ScreenerPage regressions', () => {
     renderPage()
     expect(await screen.findByText('Row One')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
     await waitFor(() => expect(requestedPages).toContain(2))
     // The prior page must not be rendered under the new page label while loading.
     expect(screen.queryByText('Row One')).not.toBeInTheDocument()
@@ -425,7 +425,7 @@ describe('ScreenerPage regressions', () => {
     renderPage()
     expect(await screen.findByText('Row One')).toBeInTheDocument()
     fireEvent.click(screen.getByLabelText('Select Row One'))
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
     page2Gate.resolve()
     expect(await screen.findByText('Row Two')).toBeInTheDocument()
     await waitFor(() => expect(lookupRequested).toEqual(['sku_a']))

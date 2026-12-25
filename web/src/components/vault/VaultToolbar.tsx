@@ -1,9 +1,8 @@
-import { LayoutGrid, List, ShoppingCart, SlidersHorizontal, X } from 'lucide-react'
+import { ShoppingCart, SlidersHorizontal } from 'lucide-react'
 
 import type { Category, MarketFacetsResponse } from '../../api/types'
 import { collectionLabel, facetVocabularyFromApi } from '../../lib/catalogFacets'
 import { categoryLabel, intakeStateLabel } from '../../lib/enumLabels'
-import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
 import {
   VAULT_DISCOUNT_OPTIONS,
@@ -12,8 +11,10 @@ import {
   type VaultView,
 } from '../../lib/vaultFilters'
 import { Button } from '../ui/Button'
-import { IconButton } from '../ui/IconButton'
+import { CatalogToolbar } from '../ui/CatalogToolbar'
+import { FilterChips, type FilterChipItem } from '../ui/Filters'
 import { Select } from '../ui/Select'
+import { ViewToggle } from '../ui/ViewToggle'
 
 export function VaultToolbar({
   filters,
@@ -39,32 +40,25 @@ export function VaultToolbar({
   onOpenCart: () => void
 }) {
   return (
-    <div className="space-y-3">
-      <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="font-display text-2xl font-bold tracking-tight text-text">
-              VAULT730 <span className="text-lavender-dim">Storefront</span>
-            </h1>
-            <span className="rounded-full border border-purple/35 bg-purple/15 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-lavender uppercase">
-              Retail Book
-            </span>
-            {isFetching && <span className="text-[11px] text-text3">Updating quotes…</span>}
-          </div>
-          <p className="mt-1 text-xs text-text2">
-            {total > 0 ? (
-              <>
-                <span className="num font-semibold text-text">{total.toLocaleString('en-US')}</span>{' '}
-                SKUs on the shelf · live stock, promos and instant buyback quotes
-              </>
-            ) : (
-              'Curated CS2 skins, cases, capsules and keys with transparent Steam reference discounts.'
-            )}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5 text-[11px] text-text3">
+    <CatalogToolbar
+      title="Catalog"
+      meta={
+        total > 0 ? (
+          <>
+            <span className="num font-semibold text-text">{total.toLocaleString('en-US')}</span>{' '}
+            SKUs on the shelf
+            {isFetching && <span className="ml-2 text-text3">Updating quotes…</span>}
+          </>
+        ) : null
+      }
+      subtitle={
+        total > 0
+          ? 'live stock, promos and instant buyback quotes'
+          : 'Curated CS2 skins, cases, capsules and keys with transparent Steam reference discounts.'
+      }
+      actions={
+        <>
+          <label className="flex items-center gap-1.5 text-micro text-text3">
             <span className="hidden sm:inline">Sort</span>
             <Select
               aria-label="Sort VAULT730 items"
@@ -76,37 +70,11 @@ export function VaultToolbar({
             />
           </label>
 
-          <div
-            role="group"
-            aria-label="Layout"
-            className="flex items-center gap-0.5 rounded-control border border-line bg-bg/60 p-0.5"
-          >
-            {(
-              [
-                { id: 'grid', label: 'Grid view', icon: LayoutGrid },
-                { id: 'list', label: 'List view', icon: List },
-              ] as Array<{ id: VaultView; label: string; icon: typeof LayoutGrid }>
-            ).map((option) => {
-              const Icon = option.icon
-              const active = filters.view === option.id
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  aria-label={option.label}
-                  aria-pressed={active}
-                  title={option.label}
-                  onClick={() => onChange({ view: option.id })}
-                  className={cn(
-                    'flex size-7 items-center justify-center rounded-lg transition-colors',
-                    active ? 'bg-purple/25 text-lavender' : 'text-text3 hover:text-text',
-                  )}
-                >
-                  <Icon className="size-3.5" aria-hidden />
-                </button>
-              )
-            })}
-          </div>
+          <ViewToggle<VaultView>
+            value={filters.view}
+            onChange={(view) => onChange({ view })}
+            ariaLabel="Layout"
+          />
 
           <Button
             variant="secondary"
@@ -117,7 +85,7 @@ export function VaultToolbar({
           >
             Filters
             {activeCount > 0 && (
-              <span className="num rounded-full bg-lavender px-1.5 text-[10px] font-bold text-[#100f14]">
+              <span className="num rounded-full bg-lavender px-1.5 text-micro font-bold text-on-accent">
                 {activeCount}
               </span>
             )}
@@ -131,15 +99,22 @@ export function VaultToolbar({
           >
             Cart
             {cartCount > 0 && (
-              <span className="num rounded-full bg-black/20 px-1.5 text-[10px] font-bold">
+              <span className="num rounded-full bg-black/20 px-1.5 text-micro font-bold">
                 {cartCount}
               </span>
             )}
           </Button>
-        </div>
-      </div>
-      <VaultActiveChips filters={filters} categories={categories} facets={facets} onChange={onChange} />
-    </div>
+        </>
+      }
+      chips={
+        <VaultActiveChips
+          filters={filters}
+          categories={categories}
+          facets={facets}
+          onChange={onChange}
+        />
+      }
+    />
   )
 }
 
@@ -161,21 +136,21 @@ function VaultActiveChips({
   }
   if (filters.category) {
     const name =
-      categories.find((category) => category.id === filters.category)?.name ?? categoryLabel(filters.category)
+      categories.find((category) => category.id === filters.category)?.name ??
+      categoryLabel(filters.category)
     chips.push({ key: 'category', label: name, clear: { category: '' } })
   }
   if (filters.categories) {
     const label = filters.categories
       .split(',')
-      .map(
-        (id) => categories.find((category) => category.id === id)?.name ?? categoryLabel(id),
-      )
+      .map((id) => categories.find((category) => category.id === id)?.name ?? categoryLabel(id))
       .join(' + ')
     chips.push({ key: 'categories', label, clear: { categories: '' } })
   }
   if (filters.rarity) {
     const label =
-      vocab.rarities.find((option) => option.value === filters.rarity)?.label ?? filters.rarity
+      vocab.rarities.find((option) => option.value === filters.rarity)?.label ??
+      filters.rarity
     chips.push({ key: 'rarity', label, clear: { rarity: '' } })
   }
   if (filters.collection) {
@@ -226,29 +201,11 @@ function VaultActiveChips({
       clear: { intakeState: '' },
     })
   }
-  if (chips.length === 0) {
-    return null
-  }
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="micro-label text-[10px] text-text3">Active</span>
-      {chips.map((chip) => (
-        <span
-          key={chip.key}
-          className="inline-flex items-center gap-1 rounded-full border border-purple/35 bg-purple/15 py-0.5 pr-1 pl-2 text-[11px] text-lavender"
-        >
-          {chip.label}
-          <IconButton
-            label={`Clear filter ${chip.label}`}
-            size="sm"
-            tone="ghost"
-            className="size-5 text-lavender hover:bg-purple/25"
-            onClick={() => onChange(chip.clear)}
-          >
-            <X className="size-3" />
-          </IconButton>
-        </span>
-      ))}
-    </div>
-  )
+  const chipItems: FilterChipItem[] = chips.map((chip) => ({
+    key: chip.key,
+    label: chip.label,
+    onRemove: () => onChange(chip.clear),
+  }))
+  return <FilterChips chips={chipItems} />
 }
+

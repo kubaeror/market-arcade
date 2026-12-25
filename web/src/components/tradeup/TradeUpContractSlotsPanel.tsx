@@ -41,7 +41,7 @@ export function TradeUpContractSlotsPanel({
           <h2 className="font-display text-sm font-semibold tracking-tight text-text">
             Contract slots · {selectedItems.length} / {requiredSlots}
           </h2>
-          <p className="mt-0.5 text-[11px] text-text3">
+          <p className="mt-0.5 text-micro text-text3">
             {selectedItems.length === 0
               ? mode === 'covert'
                 ? `Pick ${requiredSlots} Covert skins — all same rarity and same StatTrak status.`
@@ -83,7 +83,7 @@ export function TradeUpContractSlotsPanel({
         <div className="mt-3 space-y-2">
           <InlineError error={previewError} onRetry={onRetryPreview} />
           {isApiError(previewError) && (
-            <p className="text-[11px] text-text3">
+            <p className="text-micro text-text3">
               Remove or replace conflicting inputs until the preview succeeds.
             </p>
           )}
@@ -99,7 +99,7 @@ export function TradeUpContractSlotsPanel({
         </p>
       )}
 
-      <p className="mt-3 flex items-start gap-2 rounded-card border border-warn/25 bg-warn/[0.04] p-2.5 text-[11px] text-warn">
+      <p className="mt-3 flex items-start gap-2 rounded-card border border-warn/25 bg-warn/[0.04] p-2.5 text-micro text-warn">
         <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
         Trade-Up is irreversible: signed inputs are permanently consumed, output float is mapped
         from normalized input floats and the new instance receives a reward lock. There are no

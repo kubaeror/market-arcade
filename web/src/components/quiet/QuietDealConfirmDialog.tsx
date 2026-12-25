@@ -53,7 +53,7 @@ export function QuietDealConfirmDialog({
       {preview && (
         <div className="space-y-3">
           <QuietQuoteSummary preview={preview} />
-          <div className="flex items-start gap-2 rounded-xl border border-warn/35 bg-warn/8 px-3 py-2.5 text-[11px] leading-relaxed text-warn">
+          <div className="flex items-start gap-2 rounded-card border border-warn/35 bg-warn/8 px-3 py-2.5 text-body-lg leading-relaxed text-warn">
             <ShieldAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
             <div>
               <p className="font-semibold">Explicit quiet-trade warning</p>

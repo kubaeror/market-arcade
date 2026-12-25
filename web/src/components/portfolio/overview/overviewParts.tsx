@@ -15,7 +15,7 @@ export function MiniKpi({
 }) {
   return (
     <div className="rounded-card border border-line bg-bg/45 px-3 py-2.5">
-      <p className="text-[9px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p
         className={cn(
           'num mt-1 text-sm font-semibold',
@@ -61,7 +61,7 @@ export function KpiCard({
             {value}
           </p>
         </div>
-        <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-text2">
+        <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-text2">
           {icon}
         </span>
       </div>
@@ -107,7 +107,7 @@ export function SmallStat({
 }) {
   return (
     <div className="rounded-lg border border-line bg-bg/40 px-2.5 py-2">
-      <p className="text-[9px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p className={cn('num mt-0.5 text-xs font-semibold', tone === 'loss' ? 'text-loss' : 'text-text')}>
         {value}
       </p>

@@ -114,7 +114,7 @@ function PartnerSelectorCard({
       disabled={!unlocked}
       aria-pressed={selected}
       className={cn(
-        'flex items-start gap-2.5 rounded-xl border p-2.5 text-left transition-all',
+        'flex items-start gap-2.5 rounded-card border p-2.5 text-left transition-all',
         selected
           ? 'border-lavender/50 bg-lavender/8 shadow-[0_0_0_1px_rgba(128,108,245,0.18)]'
           : 'border-line bg-bg/40 hover:border-line-strong hover:bg-white/[0.02]',
@@ -129,27 +129,27 @@ function PartnerSelectorCard({
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
           <p className="truncate font-display text-xs font-semibold text-text">{partner.name}</p>
-          {selected && <Pill active className="px-1.5 py-0 text-[9px]">Selected</Pill>}
+          {selected && <Pill active className="px-1.5 py-0 text-micro">Selected</Pill>}
         </div>
-        <p className="mt-0.5 truncate text-[10px] text-text3">
+        <p className="mt-0.5 truncate text-micro text-text3">
           {partnerKindLabel(partner.kind)} · {partnerModelMeta(partner.model).label}
         </p>
         <div className="mt-1.5 flex flex-wrap items-center gap-1">
           {!unlocked ? (
-            <Badge tone="warn" className="gap-1 px-1.5 py-0 text-[9px]">
+            <Badge tone="warn" className="gap-1 px-1.5 py-0 text-micro">
               <Lock className="size-2.5" aria-hidden /> Locked — meet in Network
             </Badge>
           ) : contact ? (
-            <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+            <Badge tone="lavender" className="px-1.5 py-0 text-micro">
               Trust L{contact.level}
             </Badge>
           ) : (
-            <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
+            <Badge tone="info" className="px-1.5 py-0 text-micro">
               {partner.inventory_positions} positions
             </Badge>
           )}
           {unlocked && (
-            <span className="num text-[10px] text-text3">{formatUsd(partner.vault_balance_cents)} Vault</span>
+            <span className="num text-micro text-text3">{formatUsd(partner.vault_balance_cents)} Vault</span>
           )}
         </div>
       </div>

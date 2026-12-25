@@ -92,7 +92,7 @@ export function InventoryTileCard({
       priceText={formatUsd(entry.unit_value_cents)}
       priceSuffix={
         isStack ? (
-          <span className="ml-1 text-[11px] font-normal text-text3">
+          <span className="ml-1 text-micro font-normal text-text3">
             / {formatUsd(tile.valueCents)}
           </span>
         ) : undefined
@@ -101,13 +101,13 @@ export function InventoryTileCard({
       belowPrice={
         <p
           className={cn(
-            'num mt-1 inline-flex items-center gap-1 text-[11px] font-medium',
+            'num mt-1 inline-flex items-center gap-1 text-micro font-medium',
             pnlPositive ? 'text-profit' : pnlNegative ? 'text-loss' : 'text-text3',
           )}
           title="Unrealized P&L vs cost basis"
         >
           {formatSignedUsd(tile.pnlCents)}
-          <span className="text-[9px] font-normal text-text3">P/L</span>
+          <span className="text-micro font-normal text-text3">P/L</span>
         </p>
       }
       meta={
@@ -119,7 +119,7 @@ export function InventoryTileCard({
             </div>
           )}
           {isStack && entry.is_container && (
-            <p className="num mt-1 text-[10px] text-text3">
+            <p className="num mt-1 text-micro text-text3">
               {entry.container_keys_owned != null && entry.container_key_sku
                 ? `${entry.container_keys_owned} key${entry.container_keys_owned === 1 ? '' : 's'} owned`
                 : 'Keyless container'}
@@ -131,7 +131,7 @@ export function InventoryTileCard({
         isStack ? (
           <span
             className={cn(
-              'num rounded-md border px-1.5 py-0.5 text-[11px] font-bold shadow-sm',
+              'num rounded-chip border px-1.5 py-0.5 text-micro font-bold shadow-sm',
               tile.qty > 1
                 ? 'border-lavender/50 bg-black/75 text-lavender'
                 : 'border-line-strong bg-black/60 text-text2',
@@ -143,7 +143,7 @@ export function InventoryTileCard({
       }
       topBadges={
         entry.promo_purchase ? (
-          <Badge tone="lavender" className="px-1.5 py-0 text-[9px]" title="Bought at a VAULT730 promo price — Vault buyback is capped">
+          <Badge tone="lavender" className="px-1.5 py-0 text-micro" title="Bought at a VAULT730 promo price — Vault buyback is capped">
             Promo purchase
           </Badge>
         ) : undefined
@@ -152,7 +152,7 @@ export function InventoryTileCard({
         <div className="flex flex-wrap items-center justify-between gap-1.5">
           <EntryBadges entry={entry} compact />
           {isStack && (
-            <span className="num text-[10px] text-text3">
+            <span className="num text-micro text-text3">
               {formatQty(entry.qty)} in stack
             </span>
           )}
@@ -187,7 +187,7 @@ export function InventoryTileGrid({
     <div
       className={cn(
         layout === 'grid'
-          ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6'
+          ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1720px]:grid-cols-6'
           : 'grid grid-cols-1 gap-2.5',
       )}
       data-testid="inventory-tiles"

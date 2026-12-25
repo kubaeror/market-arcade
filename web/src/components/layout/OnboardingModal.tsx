@@ -138,7 +138,7 @@ function InfoCard({
   return (
     <div className="rounded-card border border-line bg-raised/40 p-3.5">
       <div
-        className={`mb-2 flex size-8 items-center justify-center rounded-[9px] border ${
+        className={`mb-2 flex size-8 items-center justify-center rounded-card border ${
           tone === 'lavender-dim'
             ? 'border-lavender-dim/30 bg-lavender-dim/10 text-lavender-dim'
             : 'border-purple/35 bg-purple/15 text-lavender-dim'

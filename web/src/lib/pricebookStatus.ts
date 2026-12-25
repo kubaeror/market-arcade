@@ -1,7 +1,7 @@
 import type { MarketDataStatusResponse } from '../api/types'
 import { formatDateTime } from './format'
 
-export type ReferenceStatusTone = 'neutral' | 'mint' | 'warn' | 'info'
+export type ReferenceStatusTone = 'neutral' | 'profit' | 'warn' | 'info'
 
 export interface ReferenceStatusPresentation {
   label: string
@@ -82,7 +82,7 @@ export function presentReferenceStatus(data: MarketDataStatusResponse): Referenc
   if (data.up_to_date) {
     return {
       label: 'PriceBook applied · up to date',
-      tone: 'mint',
+      tone: 'profit',
       loaded,
       applied,
       detail: 'Loaded artifact version and hash match the PriceBook applied to the world.',

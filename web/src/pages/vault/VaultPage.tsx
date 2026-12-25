@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, RotateCcw, SlidersHorizontal, Store } from 'lucide-react'
+import { RotateCcw, Store } from 'lucide-react'
 
 import { errorMessage } from '../../api/client'
 import type { CampaignItemView, VaultItemSummary } from '../../api/types'
 import { useVaultCart } from '../../context/vaultCart'
-import {
-  useBootstrap,
-  useMarketFacets,
-  useToggleWatchlist,
-  useWatchlist,
-} from '../../hooks/queries'
+import { useBootstrap, useMarketFacets, useToggleWatchlist, useWatchlist } from '../../hooks/queries'
 import {
   useVaultCampaigns,
   useVaultDeals,
@@ -33,10 +28,12 @@ import {
   vaultFiltersToSearch,
   type VaultFilters,
 } from '../../lib/vaultFilters'
+import { StorefrontPageHeader } from '../../components/layout/PageHeader'
+import { PageShell } from '../../components/layout/PageShell'
 import { Button } from '../../components/ui/Button'
-import { Drawer } from '../../components/ui/Drawer'
-import { SkeletonCard } from '../../components/ui/Skeleton'
-import { EmptyState, ErrorState } from '../../components/ui/States'
+import { FilterDrawer, FilterSidebar } from '../../components/ui/Filters'
+import { Pagination } from '../../components/ui/Pagination'
+import { EmptyState, ErrorState, PageLoadingState } from '../../components/ui/States'
 import { useToast } from '../../components/ui/ToastContext'
 import { CampaignCarousel } from '../../components/storefront/CampaignCarousel'
 import { DealRow } from '../../components/storefront/DealRow'
@@ -209,51 +206,27 @@ export function VaultPage() {
     navigate(`/vault/${encodeURIComponent(item.sku)}`)
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-5">
-      <CampaignCarousel
-        campaigns={campaignsQuery.data?.active ?? []}
-        worldTimeMs={campaignsQuery.data?.world_time_ms ?? worldTimeMs}
-        loading={campaignsQuery.isLoading}
-        fallback={fallbackSlides}
-        onShop={goVaultLink}
-        onViewItem={openVaultItem}
-        ariaLabel="VAULT730 campaign carousel"
-        headingLevel="h2"
+    <PageShell width="wide">
+      <StorefrontPageHeader
+        title={
+          <>
+            VAULT730 <span className="text-lavender-dim">Storefront</span>
+          </>
+        }
+        eyebrow={
+          <>
+            <Store className="size-3.5" aria-hidden /> Retail Book
+          </>
+        }
+        subtitle={
+          total > 0
+            ? `${total.toLocaleString('en-US')} SKUs on the shelf · live stock, promos and instant buyback quotes.`
+            : 'Curated CS2 skins, cases, capsules and keys with transparent Steam reference discounts.'
+        }
       />
 
-      {activeCampaign && (
-        <VaultCampaignBanner
-          campaign={activeCampaign}
-          filters={filters}
-          categories={categories}
-          worldTimeMs={worldTimeMs}
-          onClear={clearCampaign}
-        />
-      )}
-
-      <VaultIntakeBar intake={intakeQuery.data} worldTimeMs={worldTimeMs} />
-
-      <FlashDealsStrip items={saleItems} worldTimeMs={worldTimeMs} loading={saleQuery.isLoading} />
-
-      {dealSections.length > 0 && (
-        <div className="space-y-8 border-y border-line py-5">
-          {dealSections.map((section) => (
-            <DealRow
-              key={section.id}
-              section={section}
-              onShopLink={goVaultLink}
-              onViewItem={openVaultItem}
-            />
-          ))}
-        </div>
-      )}
-
       <div className="flex items-start gap-4">
-        <aside className="hidden w-[250px] shrink-0 lg:block" aria-label="VAULT730 filters">
-          <div className="sticky top-[112px] max-h-[calc(100vh-128px)] overflow-y-auto rounded-panel border border-line bg-surface p-3.5">
-            {filterPanel}
-          </div>
-        </aside>
+        <FilterSidebar ariaLabel="VAULT730 filters">{filterPanel}</FilterSidebar>
 
         <div className="min-w-0 flex-1 space-y-4">
           <div id="vault-catalog" className="scroll-mt-24">
@@ -272,11 +245,7 @@ export function VaultPage() {
           </div>
 
           {itemsQuery.isLoading && !itemsQuery.data ? (
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1720px]:grid-cols-6">
-              {Array.from({ length: 12 }).map((_, index) => (
-                <SkeletonCard key={index} />
-              ))}
-            </div>
+            <PageLoadingState label="Loading the VAULT730 catalog…" />
           ) : itemsQuery.isError && !itemsQuery.data ? (
             <ErrorState
               error={itemsQuery.error}
@@ -345,44 +314,19 @@ export function VaultPage() {
             </div>
           )}
 
-          {totalPages > 1 && (
-            <nav
-              aria-label="VAULT730 pagination"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface px-3 py-2.5"
-            >
-              <p className="num text-[11px] text-text3">
-                Page <span className="text-text2">{page}</span> of{' '}
-                <span className="text-text2">{totalPages}</span> · {total.toLocaleString('en-US')}{' '}
-                SKUs · {filters.perPage} per page
-              </p>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={page <= 1 || itemsQuery.isFetching}
-                  onClick={() => goToPage(page - 1)}
-                  leftIcon={<ChevronLeft className="size-3.5" />}
-                >
-                  Prev
-                </Button>
-                <span className="num rounded-control border border-purple/45 bg-purple/20 px-2.5 py-1.5 text-xs font-semibold text-lavender">
-                  {page} / {totalPages}
-                </span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={page >= totalPages || itemsQuery.isFetching}
-                  onClick={() => goToPage(page + 1)}
-                  rightIcon={<ChevronRight className="size-3.5" />}
-                >
-                  Next
-                </Button>
-              </div>
-            </nav>
-          )}
+          <Pagination
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            perPage={filters.perPage}
+            itemLabel="SKUs"
+            ariaLabel="VAULT730 pagination"
+            disabled={itemsQuery.isFetching}
+            onPageChange={goToPage}
+          />
 
           {itemsQuery.data && (
-            <p className="text-center text-[10px] text-text3">
+            <p className="text-center text-micro text-text3">
               Prices include promoted stock caps and viewer difficulty pricing. Vault Balance settles
               retail purchases; buyback quotes are subject to dynamic intake and daily quota.
               {saleItems.length > 0 && (
@@ -402,41 +346,63 @@ export function VaultPage() {
         </div>
       </div>
 
-      <Drawer
+      <section aria-label="VAULT730 campaigns and deals" className="space-y-4 border-t border-line pt-4">
+        <CampaignCarousel
+          campaigns={campaignsQuery.data?.active ?? []}
+          worldTimeMs={campaignsQuery.data?.world_time_ms ?? worldTimeMs}
+          loading={campaignsQuery.isLoading}
+          fallback={fallbackSlides}
+          onShop={goVaultLink}
+          onViewItem={openVaultItem}
+          ariaLabel="VAULT730 campaign carousel"
+          headingLevel="h2"
+          compact
+        />
+
+        {activeCampaign && (
+          <VaultCampaignBanner
+            campaign={activeCampaign}
+            filters={filters}
+            categories={categories}
+            worldTimeMs={worldTimeMs}
+            onClear={clearCampaign}
+          />
+        )}
+
+        <VaultIntakeBar intake={intakeQuery.data} worldTimeMs={worldTimeMs} />
+
+        <FlashDealsStrip items={saleItems} worldTimeMs={worldTimeMs} loading={saleQuery.isLoading} />
+
+        {dealSections.length > 0 && (
+          <div className="space-y-6 border-y border-line py-5">
+            {dealSections.map((section) => (
+              <DealRow
+                key={section.id}
+                section={section}
+                onShopLink={goVaultLink}
+                onViewItem={openVaultItem}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
+      <FilterDrawer
         open={filtersOpen}
         onClose={() => setFiltersOpen(false)}
-        side="bottom"
-        title={
-          <span className="flex items-center gap-2">
-            <SlidersHorizontal className="size-4 text-lavender-dim" aria-hidden /> VAULT730 filters
-          </span>
-        }
-        subtitle="Filters apply live and stay synced with the URL"
-        bodyClassName="pb-2"
-        footer={
-          <div className="flex gap-2">
-            <Button
-              variant="secondary"
-              fullWidth
-              onClick={resetFilters}
-              leftIcon={<RotateCcw className="size-4" />}
-            >
-              Reset
-            </Button>
-            <Button variant="primary" fullWidth onClick={() => setFiltersOpen(false)}>
-              Show {total.toLocaleString('en-US')} results
-            </Button>
-          </div>
-        }
+        title="VAULT730 filters"
+        total={total}
+        totalLabel="results"
+        onReset={resetFilters}
       >
         {filterPanel}
-      </Drawer>
+      </FilterDrawer>
 
       <VaultBuyNowModal
         open={buyTarget != null}
         target={buyTarget}
         onClose={() => setBuyTarget(null)}
       />
-    </div>
+    </PageShell>
   )
 }

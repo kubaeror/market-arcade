@@ -68,7 +68,7 @@ export function CalendarTab() {
   if (calendarQuery.isLoading && !calendar) {
     return (
       <div className="panel-surface p-4">
-        <SkeletonRows rows={8} />
+        <SkeletonRows rows={8} label="Loading…" />
       </div>
     )
   }
@@ -156,7 +156,7 @@ export function CalendarTab() {
                         </p>
                       </div>
                       <div className="rounded-card border border-lavender/25 bg-bg/50 px-2.5 py-1.5 text-right">
-                        <p className="text-[9px] tracking-wide text-text3 uppercase">Ends in</p>
+                        <p className="text-micro tracking-wide text-text3 uppercase">Ends in</p>
                         <Countdown
                           targetMs={event.end_at_ms}
                           nowMs={worldNow}
@@ -264,12 +264,12 @@ export function CalendarTab() {
                           <Badge tone="neutral">Ended</Badge>
                         ) : started && event.ends_at_ms > worldNow ? (
                           <span className="inline-flex flex-col items-end">
-                            <span className="text-[9px] tracking-wide text-text3 uppercase">Active</span>
+                            <span className="text-micro tracking-wide text-text3 uppercase">Active</span>
                             <Countdown targetMs={event.ends_at_ms} nowMs={worldNow} className="font-semibold text-lavender" />
                           </span>
                         ) : event.starts_at_ms > 0 ? (
                           <span className="inline-flex flex-col items-end">
-                            <span className="text-[9px] tracking-wide text-text3 uppercase">Starts in</span>
+                            <span className="text-micro tracking-wide text-text3 uppercase">Starts in</span>
                             <Countdown targetMs={event.starts_at_ms} nowMs={worldNow} className="font-semibold text-lavender-dim" />
                           </span>
                         ) : (
@@ -320,7 +320,7 @@ export function CalendarTab() {
                       <p className="mt-1 text-[11px] leading-relaxed text-text2">{rumor.body}</p>
                     )}
                     <div className="mt-2 flex items-center gap-2">
-                      <span className="text-[9px] tracking-wide text-text3 uppercase">Credibility</span>
+                      <span className="text-micro tracking-wide text-text3 uppercase">Credibility</span>
                       <ProgressBar
                         value={rumor.credibility_bps}
                         max={10_000}
@@ -378,7 +378,7 @@ export function CalendarTab() {
             }
           >
             {leagueQuery.isLoading && !league ? (
-              <SkeletonRows rows={3} />
+              <SkeletonRows rows={3} label="Loading…" />
             ) : league ? (
               <div className="grid gap-2 sm:grid-cols-2">
                 <CountdownCard

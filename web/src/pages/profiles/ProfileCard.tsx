@@ -8,7 +8,7 @@ import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 
 function difficultyTone(difficulty: ProfileSummary['difficulty']) {
-  return difficulty === 'casual' ? 'profit' : difficulty === 'hardcore' ? 'loss' : 'brand'
+  return difficulty === 'casual' ? 'profit' : difficulty === 'hardcore' ? 'loss' : 'lavender'
 }
 
 export function ProfileCard({
@@ -47,7 +47,7 @@ export function ProfileCard({
           {profile.avatar.initials}
           {isActive && (
             <span className="absolute -right-0.5 -bottom-0.5 flex size-4 items-center justify-center rounded-full border-2 border-surface bg-mint">
-              <span className="size-1.5 animate-pulse-soft rounded-full bg-[#100f14]" />
+              <span className="size-1.5 animate-pulse-soft rounded-full bg-canvas" />
             </span>
           )}
         </span>
@@ -60,7 +60,7 @@ export function ProfileCard({
               {difficultyLabel(profile.difficulty)}
             </Badge>
             {isActive && (
-              <Badge tone="mint" dot>
+              <Badge tone="profit" dot>
                 Session live
               </Badge>
             )}
@@ -70,21 +70,21 @@ export function ProfileCard({
 
       <dl className="mt-3 grid grid-cols-2 gap-2">
         <div className="rounded-lg border border-line bg-canvas/45 px-2.5 py-2">
-          <dt className="text-[10px] tracking-wide text-text3 uppercase">Net worth</dt>
+          <dt className="text-micro tracking-wide text-text3 uppercase">Net worth</dt>
           <dd className="num mt-0.5 text-sm font-semibold text-lavender">
             {formatUsd(profile.net_worth_cents)}
           </dd>
         </div>
         <div className="rounded-lg border border-line bg-canvas/45 px-2.5 py-2">
-          <dt className="text-[10px] tracking-wide text-text3 uppercase">Last active</dt>
-          <dd className="mt-0.5 truncate text-[11px] text-text2">
+          <dt className="text-micro tracking-wide text-text3 uppercase">Last active</dt>
+          <dd className="mt-0.5 truncate text-micro text-text2">
             {profile.last_played_at_ms ? formatDateTime(profile.last_played_at_ms) : 'Never played'}
           </dd>
         </div>
       </dl>
 
       <div className="mt-3 flex items-center justify-between gap-2">
-        <span className="num truncate text-[10px] text-text3">
+        <span className="num truncate text-micro text-text3">
           Created {formatDateTime(profile.created_at_ms)}
         </span>
         <Button
@@ -141,7 +141,7 @@ export function NewProfileCard({
       </span>
       <span>
         <span className="block text-sm font-semibold text-white">New profile</span>
-        <span className="mt-1 block max-w-[220px] text-[11px] leading-relaxed text-text3">
+        <span className="mt-1 block max-w-[220px] text-micro leading-relaxed text-text3">
           {activeSession
             ? 'End the active session first — only one profile can play at a time.'
             : 'Pick a name, avatar colour and difficulty from Casual to Hardcore.'}

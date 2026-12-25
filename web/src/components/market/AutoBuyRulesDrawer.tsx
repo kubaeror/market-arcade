@@ -25,7 +25,7 @@ import { Badge, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { Drawer } from '../ui/Drawer'
-import { ErrorState } from '../ui/States'
+import { EmptyState, ErrorState } from '../ui/States'
 import { SkeletonRows } from '../ui/Skeleton'
 import { useToast } from '../ui/ToastContext'
 import { AutoBuyRuleForm } from './AutoBuyRuleForm'
@@ -110,7 +110,7 @@ function RuleCard({
               {autoBuyStatusLabel(rule.status)}
             </Badge>
           </div>
-          <p className="mt-0.5 text-[11px] text-text2">
+          <p className="mt-0.5 text-micro text-text2">
             {rule.label}
             {rule.base_id ? ' · all variants of this base' : ' · exact SKU'}
           </p>
@@ -161,7 +161,7 @@ function RuleCard({
         </div>
       </div>
 
-      <dl className="mt-2.5 grid grid-cols-2 gap-1.5 text-[11px] sm:grid-cols-4">
+      <dl className="mt-2.5 grid grid-cols-2 gap-1.5 text-micro sm:grid-cols-4">
         <div>
           <dt className="text-text3">Max ask</dt>
           <dd className="num font-semibold text-text">{formatUsd(rule.max_unit_price_cents)}</dd>
@@ -185,7 +185,7 @@ function RuleCard({
         </div>
       </dl>
 
-      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-text3">
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-micro text-text3">
         {rule.min_discount_bps != null && (
           <Badge tone="lavender">Min discount {rule.min_discount_bps / 100}%</Badge>
         )}
@@ -198,12 +198,12 @@ function RuleCard({
         )}
       </div>
       {predicates.length > 0 && (
-        <p className="mt-1.5 text-[10px] leading-relaxed text-text3">
+        <p className="mt-1.5 text-micro leading-relaxed text-text3">
           Predicates: {predicates.join(' · ')}
         </p>
       )}
       {latestTrigger && (
-        <p className="num mt-1.5 text-[10px] text-text2">
+        <p className="num mt-1.5 text-micro text-text2">
           Last buy {formatWorldTime(latestTrigger.at_ms)} · {formatQty(latestTrigger.qty)}u @{' '}
           {formatUsd(latestTrigger.unit_price_cents)} ({formatUsd(latestTrigger.gross_cents)})
         </p>
@@ -357,7 +357,7 @@ export function AutoBuyRulesDrawer({
         subtitle="Deterministic Market sniper rules: predicates, max price, budget, quantity, cooldown and expiry. Only actionable Market asks are eligible."
         footer={
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-text3">
+            <span className="text-micro text-text3">
               {rules.length} / 20 rule{rules.length === 1 ? '' : 's'}
             </span>
             <div className="flex gap-2">
@@ -395,7 +395,7 @@ export function AutoBuyRulesDrawer({
           )}
 
           {query.isLoading && !query.data ? (
-            <SkeletonRows rows={4} />
+            <SkeletonRows rows={4} label="Loading auto-buy rules…" />
           ) : query.isError && !query.data ? (
             <ErrorState
               error={query.error}
@@ -404,25 +404,21 @@ export function AutoBuyRulesDrawer({
               compact
             />
           ) : rules.length === 0 ? (
-            <div className="rounded-panel border border-dashed border-line-strong bg-surface/50 px-5 py-9 text-center">
-              <Crosshair className="mx-auto size-6 text-text3" aria-hidden />
-              <h3 className="mt-2 font-display text-sm font-semibold text-text">
-                No sniper rules yet
-              </h3>
-              <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-text2">
-                Create a rule to automatically buy matching Market asks within your price, budget,
-                quantity and time limits.
-              </p>
-              <Button
-                variant="primary"
-                size="sm"
-                className="mt-4"
-                onClick={startCreate}
-                leftIcon={<Plus className="size-3.5" aria-hidden />}
-              >
-                Create your first rule
-              </Button>
-            </div>
+            <EmptyState
+              icon={<Crosshair className="size-5" />}
+              title="No sniper rules yet"
+              description="Create a rule to automatically buy matching Market asks within your price, budget, quantity and time limits."
+              action={
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={startCreate}
+                  leftIcon={<Plus className="size-3.5" aria-hidden />}
+                >
+                  Create your first rule
+                </Button>
+              }
+            />
           ) : (
             <div className="space-y-2.5">
               {rules.map((rule) => (

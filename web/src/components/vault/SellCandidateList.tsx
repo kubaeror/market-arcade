@@ -40,7 +40,7 @@ export function SellCandidateList({
   return (
     <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[11px] text-text3">
+            <div className="flex items-center gap-2 text-micro text-text3">
               <span className="micro-label">Owned items</span>
               <span className="num">{selectedCount} selected</span>
             </div>
@@ -49,7 +49,7 @@ export function SellCandidateList({
                 type="button"
                 onClick={() => onClear()}
                 disabled={selectedCount === 0 || submitting}
-                className="text-[11px] font-medium text-text3 hover:text-text disabled:opacity-40"
+                className="text-micro font-medium text-text3 hover:text-text disabled:opacity-40"
               >
                 Clear
               </button>
@@ -57,7 +57,7 @@ export function SellCandidateList({
                 type="button"
                 onClick={onSelectAll}
                 disabled={submitting}
-                className="text-[11px] font-semibold text-lavender hover:underline disabled:opacity-40"
+                className="text-micro font-semibold text-lavender hover:underline disabled:opacity-40"
               >
                 Select all available
               </button>
@@ -108,7 +108,7 @@ export function SellCandidateList({
                         <span
                           className="size-11 shrink-0 overflow-hidden rounded-lg border border-line bg-bg"
                           style={{
-                            background: `radial-gradient(100% 100% at 50% 0%, ${candidate.rarityColor}2c, #16141d 72%)`,
+                            background: `radial-gradient(100% 100% at 50% 0%, ${candidate.rarityColor}2c, var(--color-hero-to) 72%)`,
                           }}
                         >
                           <ItemImage
@@ -125,7 +125,7 @@ export function SellCandidateList({
                             <RarityPill
                               label={candidate.kind === 'stack' ? 'Stack' : 'Instance'}
                               color={candidate.rarityColor}
-                              className="px-1.5 py-0 text-[10px]"
+                              className="px-1.5 py-0 text-micro"
                             />
                             {intakeStatus && (
                               <span className="hidden sm:inline-flex">
@@ -138,7 +138,7 @@ export function SellCandidateList({
                               </Badge>
                             )}
                           </div>
-                          <p className="mt-0.5 truncate text-[10px] text-text3">
+                          <p className="mt-0.5 truncate text-micro text-text3">
                             {candidate.variantLine} · {formatUsd(candidate.unitValueCents)} FVM
                           </p>
                         </div>
@@ -158,12 +158,12 @@ export function SellCandidateList({
                                     preset < candidate.available && preset !== qty,
                                 )}
                               />
-                              <p className="num mt-1 text-right text-[10px] text-text3">
+                              <p className="num mt-1 text-right text-micro text-text3">
                                 Sell {qty} of {candidate.available}
                               </p>
                             </div>
                           ) : (
-                            <span className="num text-[11px] text-text3">
+                            <span className="num text-micro text-text3">
                               {candidate.kind === 'stack'
                                 ? `${formatQty(candidate.available)} in stack`
                                 : 'Unique ×1'}

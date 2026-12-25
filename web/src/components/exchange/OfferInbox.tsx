@@ -134,7 +134,7 @@ export function OfferInbox({
   }
 
   if (offersQuery.isLoading) {
-    return <SkeletonRows rows={4} />
+    return <SkeletonRows rows={4} label="Loading…" />
   }
   if (offersQuery.isError) {
     return <ErrorState error={offersQuery.error} onRetry={() => void offersQuery.refetch()} />

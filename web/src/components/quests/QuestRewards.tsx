@@ -16,9 +16,9 @@ const REWARD_ICONS: Record<string, ReactNode> = {
   loot: <Gift className="size-3" aria-hidden />,
 }
 
-const REWARD_TONES: Record<string, 'lavender' | 'lavender-dim' | 'profit' | 'info' | 'warn' | 'outline'> = {
+const REWARD_TONES: Record<string, 'lavender' | 'info' | 'profit' | 'warn' | 'outline'> = {
   cash: 'lavender',
-  xp: 'lavender-dim',
+  xp: 'info',
   trust: 'info',
   armory_credits: 'warn',
   title: 'lavender',

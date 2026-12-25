@@ -325,11 +325,11 @@ export function QuietDealBuilder({
                   )}
                 />
               </div>
-              {cpTopupParsed.error && <span className="text-[11px] text-loss">{cpTopupParsed.error}</span>}
+              {cpTopupParsed.error && <span className="text-body-lg text-loss">{cpTopupParsed.error}</span>}
             </label>
           )}
           {mode === 'indication' && indication ? (
-            <div className="rounded-xl border border-line bg-bg/50 p-4 text-xs leading-relaxed text-text2">
+            <div className="rounded-card border border-line bg-bg/50 p-4 text-xs leading-relaxed text-text2">
               The counterparty delivers{' '}
               <span className="font-semibold text-text">
                 {indicationQty} × {indicationName}

@@ -64,7 +64,7 @@ export function TradeConfirmDialog({
             strong
           />
           {!preview.items_valid && (
-            <p className="text-[11px] text-loss">One or more selected items are no longer available.</p>
+            <p className="text-body-lg text-loss">One or more selected items are no longer available.</p>
           )}
           {submitError != null && <InlineError error={submitError} />}
         </div>

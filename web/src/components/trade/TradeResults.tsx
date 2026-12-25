@@ -1,16 +1,17 @@
-import { ChevronLeft, ChevronRight, RotateCcw, Store } from 'lucide-react'
+import { RotateCcw, Store } from 'lucide-react'
 
 import type { TradeInventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { cardFromTradeItem } from '../../lib/trade'
 import { setSelectionStackQty, type ItemSelection } from '../../lib/items'
 import { Button } from '../ui/Button'
-import { Skeleton } from '../ui/Skeleton'
+import { Pagination } from '../ui/Pagination'
+import { SkeletonGrid } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { TradeItemCard } from './TradeItemCard'
 
 const GRID_CLASS =
-  'grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4 min-[1680px]:grid-cols-5'
+  'grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4 min-[1680px]:grid-cols-5'
 
 export interface TradeResultsProps {
   items: TradeInventoryItem[]
@@ -67,17 +68,12 @@ export function TradeResults({
       )}
 
       {loading && !hasData ? (
-        <div className={GRID_CLASS} aria-label="Loading Trade inventory">
-          {Array.from({ length: 10 }).map((_, index) => (
-            <div key={index} className="rounded-[9px] border border-line bg-surface p-2">
-              <Skeleton className="h-4 w-16" />
-              <Skeleton className="mt-1 aspect-[4/3] w-full rounded-[6px]" />
-              <Skeleton className="mt-2 h-3.5 w-4/5" />
-              <Skeleton className="mt-1 h-2.5 w-1/2" />
-              <Skeleton className="mt-2 h-4 w-1/3" />
-            </div>
-          ))}
-        </div>
+        <SkeletonGrid
+          count={10}
+          label="Loading Trade inventory"
+          columnsClassName={GRID_CLASS}
+          variant="skin"
+        />
       ) : error != null && !hasData ? (
         <ErrorState error={error} title="Could not load Trade inventory" onRetry={onRetry} />
       ) : items.length === 0 ? (
@@ -90,7 +86,7 @@ export function TradeResults({
               variant="secondary"
               size="sm"
               onClick={onResetFilters}
-              leftIcon={<RotateCcw className="size-3.5" />}
+              leftIcon={<RotateCcw className="size-3.5" aria-hidden />}
             >
               Reset filters
             </Button>
@@ -98,7 +94,7 @@ export function TradeResults({
         />
       ) : (
         <div
-          className={cn(GRID_CLASS, 'transition-opacity', isFetching && 'opacity-75')}
+          className={cn('grid', GRID_CLASS, 'transition-opacity', isFetching && 'opacity-75')}
           data-testid="trade-grid"
         >
           {items.map((item, index) => {
@@ -133,38 +129,15 @@ export function TradeResults({
         </div>
       )}
 
-      {totalPages > 1 && (
-        <nav
-          aria-label="Trade pagination"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface px-3 py-2"
-        >
-          <p className="num text-[11px] text-text3">
-            Page <span className="text-text2">{page}</span> of{' '}
-            <span className="text-text2">{totalPages}</span> · {total.toLocaleString('en-US')}{' '}
-            items
-          </p>
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={page <= 1 || isFetching}
-              onClick={() => onPage(Math.max(1, page - 1))}
-              leftIcon={<ChevronLeft className="size-3.5" />}
-            >
-              Previous
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={page >= totalPages || isFetching}
-              onClick={() => onPage(Math.min(totalPages, page + 1))}
-              rightIcon={<ChevronRight className="size-3.5" />}
-            >
-              Next
-            </Button>
-          </div>
-        </nav>
-      )}
+      <Pagination
+        page={page}
+        totalPages={totalPages}
+        total={total}
+        itemLabel="items"
+        onPageChange={onPage}
+        disabled={isFetching}
+        ariaLabel="Trade pagination"
+      />
     </>
   )
 }

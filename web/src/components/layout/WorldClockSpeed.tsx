@@ -66,7 +66,7 @@ export function WorldClockSpeed({ bootstrap, status, worldTime }: WorldClockSpee
         title={`World time — advances while a session is active (${status ? formatWorldTime(worldTime) : '—'})`}
       >
         <Clock3 className="size-3.5 text-text3" aria-hidden />
-        <span className="num text-[11px] font-medium whitespace-nowrap text-text2">
+        <span className="num text-micro font-medium whitespace-nowrap text-text2">
           {status ? formatWorldTime(worldTime) : '—'}
         </span>
       </div>
@@ -86,7 +86,7 @@ export function WorldClockSpeed({ bootstrap, status, worldTime }: WorldClockSpee
                 : 'Affects the whole world'
           }
           className={cn(
-            'num inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold transition-colors',
+            'num inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-micro font-semibold transition-colors',
             disabled
               ? 'cursor-not-allowed border-line bg-raised/60 text-text3 opacity-70'
               : 'border-lavender-dim/30 bg-raised/80 text-lavender hover:border-lavender-dim/60',
@@ -100,12 +100,12 @@ export function WorldClockSpeed({ bootstrap, status, worldTime }: WorldClockSpee
           <div
             role="menu"
             aria-label="World speed presets"
-            className="absolute top-full right-0 z-50 mt-2 w-56 animate-slide-up rounded-card border border-line-strong bg-[#221f2c] p-1.5 shadow-pop"
+            className="absolute top-full right-0 z-50 mt-2 w-56 animate-slide-up rounded-card border border-line-strong bg-menu p-1.5 shadow-pop"
           >
-            <p className="num px-2 py-1.5 text-[10px] leading-snug text-text2">
+            <p className="num px-2 py-1.5 text-micro leading-snug text-text2">
               World time {status ? formatWorldTime(worldTime) : '—'}
             </p>
-            <p className="px-2 pb-1.5 text-[10px] leading-snug text-text3">
+            <p className="px-2 pb-1.5 text-micro leading-snug text-text3">
               Affects the whole world. Offline catch-up always runs at x1.
             </p>
             {presets.map((preset) => (
@@ -124,7 +124,7 @@ export function WorldClockSpeed({ bootstrap, status, worldTime }: WorldClockSpee
                 )}
               >
                 <span className="num font-semibold">x{preset}</span>
-                <span className="text-[10px] text-text3">
+                <span className="text-micro text-text3">
                   {preset === 1 ? 'Real-time' : `${preset}× game time`}
                 </span>
                 {preset === speed && <Check className="size-3.5" aria-hidden />}

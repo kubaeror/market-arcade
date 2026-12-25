@@ -21,7 +21,7 @@ export function CreditSummaryCards({ summary }: { summary: CreditSummaryView }) 
             <p className="text-[10px] tracking-wide text-text3 uppercase">Credit limit</p>
             <p className="num mt-1 text-xl font-bold text-text">{formatUsd(summary.credit_limit_cents)}</p>
           </div>
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
+          <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender">
             <CreditCard className="size-4" aria-hidden />
           </span>
         </div>
@@ -39,7 +39,7 @@ export function CreditSummaryCards({ summary }: { summary: CreditSummaryView }) 
               {formatUsd(summary.available_credit_cents)}
             </p>
           </div>
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender-dim">
+          <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender-dim">
             <Landmark className="size-4" aria-hidden />
           </span>
         </div>
@@ -56,7 +56,7 @@ export function CreditSummaryCards({ summary }: { summary: CreditSummaryView }) 
             <p className="text-[10px] tracking-wide text-text3 uppercase">House utilization</p>
             <p className="num mt-1 text-xl font-bold text-text">{utilizationPct}</p>
           </div>
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-text2">
+          <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-text2">
             <Gauge className="size-4" aria-hidden />
           </span>
         </div>
@@ -86,7 +86,7 @@ export function CreditSummaryCards({ summary }: { summary: CreditSummaryView }) 
               {formatRateBps(rates.effective_daily_rate_bps)}
             </p>
           </div>
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-info">
+          <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-info">
             <Percent className="size-4" aria-hidden />
           </span>
         </div>

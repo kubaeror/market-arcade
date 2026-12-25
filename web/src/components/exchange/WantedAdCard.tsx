@@ -77,7 +77,7 @@ export function WantedAdCard({
               {isMine && <Badge tone="lavender">Your ad</Badge>}
               <Badge tone="outline">{wantedKindLabel(ad.poster_kind)}</Badge>
             </div>
-            <p className="mt-0.5 truncate text-[11px] text-text2">
+            <p className="mt-0.5 truncate text-body-lg text-text2">
               {wantedAdTitle(ad)}
             </p>
           </div>
@@ -93,13 +93,13 @@ export function WantedAdCard({
         ))}
       </div>
 
-      <div className="grid grid-cols-2 gap-2 text-[11px]">
-        <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">Price per unit</p>
+      <div className="grid grid-cols-2 gap-2 text-body-lg">
+        <div className="rounded-inner border border-line bg-bg/50 px-2.5 py-2">
+          <p className="text-micro tracking-wide text-text3 uppercase">Price per unit</p>
           <p className="num mt-0.5 text-sm font-semibold text-lavender">{formatUsd(ad.price_per_unit_cents)}</p>
         </div>
-        <div className="rounded-lg border border-line bg-bg/50 px-2.5 py-2">
-          <p className="flex items-center gap-1 text-[9px] tracking-wide text-text3 uppercase">
+        <div className="rounded-inner border border-line bg-bg/50 px-2.5 py-2">
+          <p className="flex items-center gap-1 text-micro tracking-wide text-text3 uppercase">
             <Clock3 className="size-2.5" aria-hidden />{' '}
             {open ? 'Expires in' : 'Status'}
           </p>
@@ -110,7 +110,7 @@ export function WantedAdCard({
       </div>
 
       <div className="space-y-1.5">
-        <div className="flex items-center justify-between text-[11px]">
+        <div className="flex items-center justify-between text-body-lg">
           <span className="text-text3">
             Filled <span className="num text-text2">{ad.filled_units}</span> /{' '}
             <span className="num text-text2">{ad.quantity}</span> · {ad.remaining} open
@@ -120,7 +120,7 @@ export function WantedAdCard({
         <ProgressBar value={progress} tone={progress >= 100 ? 'profit' : 'lavender'} />
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-body-lg text-text3">
         <span className="inline-flex items-center gap-1">
           <Coins className="size-3" aria-hidden />
           Escrow <span className="num text-text2">{formatUsd(ad.escrow_remaining_cents)}</span>
@@ -135,7 +135,7 @@ export function WantedAdCard({
 
       <div
         className={cn(
-          'flex items-start gap-2 rounded-control border px-2.5 py-2 text-[11px] leading-relaxed',
+          'flex items-start gap-2 rounded-control border px-2.5 py-2 text-body-lg leading-relaxed',
           canFulfill && !isMine && open
             ? 'border-lavender-dim/25 bg-lavender-dim/6 text-lavender-dim'
             : 'border-line bg-bg/40 text-text3',
@@ -163,7 +163,7 @@ export function WantedAdCard({
             </Button>
           </footer>
         ) : (
-          <p className="flex items-center gap-1.5 border-t border-line pt-3 text-[11px] text-text3">
+          <p className="flex items-center gap-1.5 border-t border-line pt-3 text-body-lg text-text3">
             <CheckCircle2 className="size-3.5" aria-hidden />
             {ad.status === 'filled'
               ? 'Fully filled — escrow paid out to sellers.'

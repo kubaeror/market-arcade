@@ -3,7 +3,8 @@ import { Building2, Gavel, History, Layers } from 'lucide-react'
 
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { lazyNamed } from '../../lib/lazyNamed'
-import { Tabs } from '../ui/Tabs'
+import { Panel } from '../ui/Card'
+import { PageTabs } from '../ui/Tabs'
 import { SectionSkeleton } from '../layout/RouteSkeleton'
 
 const BundleLotsTab = lazyNamed<{
@@ -63,33 +64,28 @@ export function LotHouse({
 
   return (
     <div className="space-y-4">
-      <div className="panel-surface flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-lavender-dim/30 bg-lavender-dim/10 text-lavender-dim">
-            <Gavel className="size-5" aria-hidden />
-          </span>
-          <div>
-            <h2 className="font-display text-base font-semibold text-text">Lot House</h2>
-            <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-text2">
-              Escrowed whole-lot bundles, consigned Collector Auctions and failed-firm liquidations. All settlements
-              use Vault Balance and print to the Global Tape.
-            </p>
+      <Panel
+        headerVariant="feature"
+        title="Lot House"
+        subtitle="Escrowed whole-lot bundles, consigned Collector Auctions and failed-firm liquidations. All settlements use Vault Balance and print to the Global Tape."
+        icon={<Gavel className="size-5" aria-hidden />}
+        tone="lavender-dim"
+        action={
+          <div className="flex flex-wrap gap-2 text-micro text-text3">
+            <span className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-1">
+              <Layers className="size-3 text-lavender" aria-hidden /> Bundle 3% commission
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-1">
+              <Gavel className="size-3 text-lavender-dim" aria-hidden /> Auction $2 + 5%
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-1">
+              <Building2 className="size-3 text-warn" aria-hidden /> Liquidation by trust
+            </span>
           </div>
-        </div>
-        <div className="flex flex-wrap gap-2 text-[10px] text-text3">
-          <span className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-1">
-            <Layers className="size-3 text-lavender" aria-hidden /> Bundle 3% commission
-          </span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-1">
-            <Gavel className="size-3 text-lavender-dim" aria-hidden /> Auction $2 + 5%
-          </span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-1">
-            <Building2 className="size-3 text-warn" aria-hidden /> Liquidation by trust
-          </span>
-        </div>
-      </div>
+        }
+      />
 
-      <Tabs
+      <PageTabs
         items={tabs}
         value={tab}
         onChange={setTab}
@@ -118,7 +114,7 @@ export function LotHouse({
         {tab === 'history' && <MyLotsPanel profileId={profileId} onOpenLot={openLot} />}
       </Suspense>
 
-      <div className="flex items-center gap-2 text-[10px] text-text3">
+      <div className="flex items-center gap-2 text-micro text-text3">
         <History className="size-3" aria-hidden />
         Lot House history keeps settled, unsold and cancelled lots with fees, hammer prices and your bid outcomes.
       </div>

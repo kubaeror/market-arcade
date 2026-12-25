@@ -1,14 +1,15 @@
-import { Crosshair, LayoutGrid, List, ListOrdered, SlidersHorizontal, X } from 'lucide-react'
+import { Crosshair, ListOrdered, SlidersHorizontal } from 'lucide-react'
 
 import type { Category, MarketFacetsResponse } from '../../api/types'
 import { facetVocabularyFromApi } from '../../lib/catalogFacets'
-import { cn } from '../../lib/cn'
 import { formatFloatMicro, formatUsd } from '../../lib/format'
 import { MARKET_SORTS } from '../../lib/filters'
 import type { MarketFilters, MarketView } from '../../lib/filters'
 import { Button } from '../ui/Button'
-import { IconButton } from '../ui/IconButton'
+import { CatalogToolbar } from '../ui/CatalogToolbar'
+import { FilterChips, type FilterChipItem } from '../ui/Filters'
 import { Select } from '../ui/Select'
+import { ViewToggle } from '../ui/ViewToggle'
 
 export function MarketToolbar({
   filters,
@@ -40,27 +41,25 @@ export function MarketToolbar({
   onOpenAutoBuy: () => void
 }) {
   return (
-    <div className="space-y-3">
-      <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
-        <div>
-          <h2 className="text-[18px] leading-tight font-bold tracking-tight text-white">
-            Market catalog
-          </h2>
-          <p className="mt-1 text-xs text-text2">
-            {total > 0 ? (
-              <>
-                <span className="num font-semibold text-text">{total.toLocaleString('en-US')}</span>{' '}
-                skins · page {page} of {totalPages}
-                {isFetching && <span className="ml-2 text-text3">Updating quotes…</span>}
-              </>
-            ) : (
-              'Browse every listed SKU with live bid, ask, spread and Steam reference.'
-            )}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5 text-[11px] text-text3">
+    <CatalogToolbar
+      title="Market catalog"
+      meta={
+        total > 0 ? (
+          <>
+            <span className="num font-semibold text-text">{total.toLocaleString('en-US')}</span>{' '}
+            skins · page {page} of {totalPages}
+            {isFetching && <span className="ml-2 text-text3">Updating quotes…</span>}
+          </>
+        ) : null
+      }
+      subtitle={
+        total > 0
+          ? undefined
+          : 'Browse every listed SKU with live bid, ask, spread and Steam reference.'
+      }
+      actions={
+        <>
+          <label className="flex items-center gap-1.5 text-micro text-text3">
             <span className="hidden sm:inline">Sort</span>
             <Select
               aria-label="Sort market items"
@@ -72,37 +71,11 @@ export function MarketToolbar({
             />
           </label>
 
-          <div
-            role="group"
-            aria-label="Layout"
-            className="flex items-center gap-0.5 rounded-control border border-line bg-canvas/60 p-0.5"
-          >
-            {(
-              [
-                { id: 'grid', label: 'Grid view', icon: LayoutGrid },
-                { id: 'list', label: 'List view', icon: List },
-              ] as Array<{ id: MarketView; label: string; icon: typeof LayoutGrid }>
-            ).map((option) => {
-              const Icon = option.icon
-              const active = filters.view === option.id
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  aria-label={option.label}
-                  aria-pressed={active}
-                  title={option.label}
-                  onClick={() => onChange({ view: option.id })}
-                  className={cn(
-                    'flex size-7 items-center justify-center rounded-lg transition-colors',
-                    active ? 'bg-purple/25 text-lavender' : 'text-text3 hover:text-white',
-                  )}
-                >
-                  <Icon className="size-3.5" aria-hidden />
-                </button>
-              )
-            })}
-          </div>
+          <ViewToggle<MarketView>
+            value={filters.view}
+            onChange={(view) => onChange({ view })}
+            ariaLabel="Layout"
+          />
 
           <Button
             variant="secondary"
@@ -113,7 +86,7 @@ export function MarketToolbar({
           >
             Filters
             {activeCount > 0 && (
-              <span className="num rounded-full bg-purple px-1.5 text-[10px] font-bold text-white">
+              <span className="num rounded-full bg-purple px-1.5 text-micro font-bold text-white">
                 {activeCount}
               </span>
             )}
@@ -136,21 +109,22 @@ export function MarketToolbar({
           >
             My orders
             {openOrdersCount > 0 && (
-              <span className="num rounded-full bg-purple/25 px-1.5 text-[10px] font-semibold text-lavender">
+              <span className="num rounded-full bg-purple/25 px-1.5 text-micro font-semibold text-lavender">
                 {openOrdersCount}
               </span>
             )}
           </Button>
-        </div>
-      </div>
-
-      <ActiveFilterChips
-        filters={filters}
-        categories={categories}
-        facets={facets}
-        onChange={onChange}
-      />
-    </div>
+        </>
+      }
+      chips={
+        <ActiveFilterChips
+          filters={filters}
+          categories={categories}
+          facets={facets}
+          onChange={onChange}
+        />
+      }
+    />
   )
 }
 
@@ -251,29 +225,10 @@ export function ActiveFilterChips({
   if (filters.onlyWithOrders) {
     chips.push({ key: 'only_with_orders', label: 'Live quotes only', clear: { onlyWithOrders: false } })
   }
-  if (chips.length === 0) {
-    return null
-  }
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-[10px] font-semibold tracking-wide text-text3 uppercase">Active</span>
-      {chips.map((chip) => (
-        <span
-          key={chip.key}
-          className="inline-flex items-center gap-1 rounded-full border border-purple/30 bg-purple/10 py-0.5 pr-1 pl-2 text-[11px] text-lavender"
-        >
-          {chip.label}
-          <IconButton
-            label={`Clear filter ${chip.label}`}
-            size="sm"
-            tone="ghost"
-            className="size-5"
-            onClick={() => onChange(chip.clear)}
-          >
-            <X className="size-3" />
-          </IconButton>
-        </span>
-      ))}
-    </div>
-  )
+  const chipItems: FilterChipItem[] = chips.map((chip) => ({
+    key: chip.key,
+    label: chip.label,
+    onRemove: () => onChange(chip.clear),
+  }))
+  return <FilterChips chips={chipItems} />
 }

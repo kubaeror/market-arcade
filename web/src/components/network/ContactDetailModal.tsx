@@ -172,7 +172,7 @@ export function ContactDetailModal({
                         {contact.name}
                       </h2>
                       {contact.nickname && <Badge tone="lavender">“{contact.nickname}”</Badge>}
-                      <Badge tone={contact.unlocked ? 'lavender-dim' : 'warn'} className="gap-1">
+                      <Badge tone={contact.unlocked ? 'info' : 'warn'} className="gap-1">
                         {contact.unlocked ? `Trust L${contact.level}` : 'Locked'}
                       </Badge>
                     </div>
@@ -188,7 +188,7 @@ export function ContactDetailModal({
                         </Badge>
                       ))}
                       {contact.ally_of.map((pathId) => (
-                        <Badge key={pathId} tone="lavender-dim">
+                        <Badge key={pathId} tone="info">
                           Ally of {humanizeKey(pathId)}
                         </Badge>
                       ))}

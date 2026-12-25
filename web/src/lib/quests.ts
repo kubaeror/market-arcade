@@ -136,13 +136,13 @@ export function formatReward(reward: RewardDef, contactNames: Record<string, str
 
 export interface StatusMeta {
   label: string
-  tone: 'neutral' | 'lavender-dim' | 'lavender' | 'profit' | 'loss' | 'outline' | 'info' | 'warn'
+  tone: 'neutral' | 'lavender' | 'profit' | 'loss' | 'outline' | 'info' | 'warn'
 }
 
 export function questStatusMeta(status: QuestStatus | string): StatusMeta {
   switch (status) {
     case 'available':
-      return { label: 'Available', tone: 'lavender-dim' }
+      return { label: 'Available', tone: 'info' }
     case 'active':
       return { label: 'Active', tone: 'lavender' }
     case 'choice_required':

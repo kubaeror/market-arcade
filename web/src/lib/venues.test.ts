@@ -274,7 +274,7 @@ describe('quiet desk helpers', () => {
     expect(quietPctLabel(9_800)).toBe('98% FVM')
     expect(quietArchetypeLabel('rebalancing_desk')).toBe('Rebalancing desk')
     expect(quietDecisionMeta('accept').tone).toBe('profit')
-    expect(quietDecisionMeta('counter').tone).toBe('lavender')
+    expect(quietDecisionMeta('counter').tone).toBe('warn')
     expect(exposureDeltaLabel(20, 27)).toBe('+7 exposure')
     expect(exposureDeltaLabel(20, 20)).toBe('No exposure change')
   })

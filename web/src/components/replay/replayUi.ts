@@ -5,7 +5,7 @@ export const KIND_META: Record<ReplayEventKind, { label: string; tone: BadgeTone
   big_print: { label: 'Big print', tone: 'lavender' },
   auction: { label: 'Auction / lot', tone: 'warn' },
   quiet_leak: { label: 'Quiet leak', tone: 'loss' },
-  event: { label: 'Macro / news', tone: 'lavender-dim' },
+  event: { label: 'Macro / news', tone: 'info' },
   own_trade: { label: 'Your trade', tone: 'profit' },
 }
 

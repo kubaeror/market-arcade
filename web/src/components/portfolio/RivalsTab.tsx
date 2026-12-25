@@ -79,7 +79,7 @@ export function RivalsTab() {
   if (rivalsQuery.isLoading && !data) {
     return (
       <div className="panel-surface p-4">
-        <SkeletonRows rows={8} />
+        <SkeletonRows rows={8} label="Loading…" />
       </div>
     )
   }
@@ -98,7 +98,7 @@ export function RivalsTab() {
       <section className="panel-surface overflow-hidden">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-loss">
+            <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-loss">
               <Swords className="size-4" aria-hidden />
             </span>
             <div>
@@ -141,7 +141,7 @@ export function RivalsTab() {
 
       <section className="panel-surface overflow-hidden">
         <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
+          <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender">
             <Trophy className="size-4" aria-hidden />
           </span>
           <div>
@@ -184,7 +184,7 @@ export function RivalsTab() {
 
       <section className="panel-surface overflow-hidden">
         <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender-dim">
+          <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender-dim">
             <Award className="size-4" aria-hidden />
           </span>
           <div>
@@ -287,7 +287,7 @@ export function RivalsTab() {
                           <span className="text-[10px] text-text3">None yet</span>
                         ) : (
                           rival.ledger.shared_skus.slice(0, 3).map((sku) => (
-                            <Badge key={sku} tone="outline" mono className="text-[9px]" title={sku}>
+                            <Badge key={sku} tone="outline" mono className="text-micro" title={sku}>
                               {skuDisplayName(sku)}
                             </Badge>
                           ))

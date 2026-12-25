@@ -63,7 +63,7 @@ function StatCard({
 }) {
   return (
     <article className="card-surface p-3.5">
-      <p className="text-[10px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p
         className={cn(
           'num mt-1 text-lg font-bold',
@@ -72,7 +72,7 @@ function StatCard({
       >
         {value}
       </p>
-      <p className="mt-1 text-[10px] text-text3">{caption}</p>
+      <p className="mt-1 text-micro text-text3">{caption}</p>
     </article>
   )
 }

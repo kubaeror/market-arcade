@@ -31,7 +31,7 @@ export function QuietExposureGauge({ exposure }: { exposure: QuietExposureView }
             <Badge tone={band.tone}>{band.label}</Badge>
           </div>
         </div>
-        <div className="text-right text-[11px] text-text3">
+        <div className="text-right text-body-lg text-text3">
           <p>
             Cooling-off at <span className="num text-text2">{exposure.cooling_off_threshold}</span> · resume below{' '}
             <span className="num text-text2">{exposure.resume_threshold}</span>
@@ -61,19 +61,19 @@ export function QuietExposureGauge({ exposure }: { exposure: QuietExposureView }
           style={{ left: `${resumePct}%` }}
         />
       </div>
-      <p className="text-[11px] leading-relaxed text-text3">{band.description}</p>
+      <p className="text-body-lg leading-relaxed text-text3">{band.description}</p>
 
       {exposure.cooling_off && (
         <div
           role="alert"
           className={cn(
-            'flex items-start gap-2 rounded-xl border border-loss/35 bg-loss/10 px-3 py-2.5 text-xs text-loss',
+            'flex items-start gap-2 rounded-card border border-loss/35 bg-loss/10 px-3 py-2.5 text-xs text-loss',
           )}
         >
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
           <div>
             <p className="font-display font-semibold">Cooling-off active</p>
-            <p className="mt-0.5 text-[11px] leading-relaxed text-text2">
+            <p className="mt-0.5 text-body-lg leading-relaxed text-text2">
               Cipher has paused new Quiet bids, asks and deals. Exposure decays each game day; trades resume once it
               falls below {exposure.resume_threshold}.
             </p>

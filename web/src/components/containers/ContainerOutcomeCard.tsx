@@ -9,7 +9,7 @@ import { isHitOutcome } from '../../lib/containers'
 import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import { Badge, RarityPill } from '../ui/Badge'
 import { FloatBadges } from '../ui/FloatBadges'
-import { ItemImage } from '../ui/ItemImage'
+import { ItemFrame } from '../ui/ItemFrame'
 
 /** Single opened container outcome card. */
 export function ContainerOutcomeCard({
@@ -58,7 +58,7 @@ export function ContainerOutcomeCard({
       style={{
         background: hit
           ? undefined
-          : `radial-gradient(120% 140% at 0% 0%, ${color}14 0%, transparent 55%), #100f14`,
+          : `radial-gradient(120% 140% at 0% 0%, ${color}14 0%, transparent 55%), var(--color-canvas)`,
       }}
       data-testid="container-result"
       data-hit={hit ? 'true' : 'false'}
@@ -70,21 +70,20 @@ export function ContainerOutcomeCard({
         aria-label={`Select ${resolvedName}`}
         className="mt-1 size-4 shrink-0 accent-lavender"
       />
-      <span
-        className="relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
-        style={{
-          background: `radial-gradient(100% 100% at 50% 0%, ${color}2e, #16141d 72%)`,
-        }}
-      >
-        <ItemImage image={image} alt={resolvedName} className="size-full p-1" glowColor={color} />
-      </span>
+      <ItemFrame
+        image={image}
+        alt={resolvedName}
+        color={color}
+        className="size-12 shrink-0 rounded-inner"
+        imageClassName="p-1"
+      />
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <p className="line-clamp-1 text-xs font-semibold text-text" title={resolvedName}>
               {resolvedName}
             </p>
-            <p className="mt-0.5 truncate text-[10px] text-text3">
+            <p className="mt-0.5 truncate text-micro text-text3">
               {variant || 'Stackable item'}
               {outcome.float_micro != null ? ` · ${formatFloatMicro(outcome.float_micro)}` : ''}
               {outcome.pattern_label ? ` · ${outcome.pattern_label}` : ''}
@@ -98,21 +97,21 @@ export function ContainerOutcomeCard({
           <RarityPill
             label={rarityLabel(outcome.rarity)}
             color={color}
-            className="px-1.5 py-0 text-[9px]"
+            className="px-1.5 py-0 text-micro"
           />
           {hit && (
-            <Badge tone="lavender" className="px-1.5 py-0 text-[9px] font-bold">
+            <Badge tone="lavender" className="px-1.5 py-0 text-micro font-bold">
               <Flame className="size-2.5" aria-hidden /> HIT
               {outcome.big_pull ? ' · BIG PULL' : ''}
             </Badge>
           )}
           {outcome.stat_trak && outcome.edition !== 'stattrak' && (
-            <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">StatTrak™</Badge>
+            <Badge tone="info" className="px-1.5 py-0 text-micro">StatTrak™</Badge>
           )}
           {outcome.is_rare_special && (
-            <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">Rare special</Badge>
+            <Badge tone="lavender" className="px-1.5 py-0 text-micro">Rare special</Badge>
           )}
-          <Badge tone="neutral" className="px-1.5 py-0 text-[9px]">
+          <Badge tone="neutral" className="px-1.5 py-0 text-micro">
             {humanizeKey(outcome.group)}
           </Badge>
           <FloatBadges
@@ -122,7 +121,7 @@ export function ContainerOutcomeCard({
           />
         </div>
         {outcome.instance_id && (
-          <p className="num mt-1 truncate text-[9px] text-text3" title={`Instance ID: ${outcome.instance_id}`}>
+          <p className="num mt-1 truncate text-micro text-text3" title={`Instance ID: ${outcome.instance_id}`}>
             {instanceDisplayName(outcome.instance_id)}
           </p>
         )}

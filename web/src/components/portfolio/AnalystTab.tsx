@@ -119,7 +119,7 @@ export function AnalystTab() {
               </span>
             </div>
             {consensusQuery.isLoading && !consensusQuery.data ? (
-              <SkeletonRows rows={8} />
+              <SkeletonRows rows={8} label="Loading…" />
             ) : consensusQuery.isError && !consensusQuery.data ? (
               <ErrorState
                 error={consensusQuery.error}
@@ -199,7 +199,7 @@ export function AnalystTab() {
             }
           >
             {firmReports.loading && firmReports.reports.length === 0 ? (
-              <SkeletonRows rows={5} />
+              <SkeletonRows rows={5} label="Loading…" />
             ) : firmReports.error && firmReports.reports.length === 0 ? (
               <ErrorState
                 error={firmReports.error}
@@ -266,7 +266,7 @@ export function AnalystTab() {
           </Panel>
         </div>
 
-        <div className="space-y-4 xl:sticky xl:top-24">
+        <div className="space-y-4 xl:sticky xl:top-[var(--shell-sticky-top)]">
           <Panel
             title="Sentiment Poll"
             subtitle="Daily bot sentiment split"
@@ -274,7 +274,7 @@ export function AnalystTab() {
             tone="lavender"
           >
             {sentimentQuery.isLoading && !sentiment ? (
-              <SkeletonRows rows={4} />
+              <SkeletonRows rows={4} label="Loading…" />
             ) : sentimentQuery.isError && !sentiment ? (
               <ErrorState
                 error={sentimentQuery.error}
@@ -297,19 +297,19 @@ export function AnalystTab() {
                 </div>
                 <div className="grid grid-cols-3 gap-2 pt-1 text-center">
                   <div className="rounded-lg border border-line bg-bg/40 px-2 py-1.5">
-                    <p className="text-[9px] tracking-wide text-text3 uppercase">Spread</p>
+                    <p className="text-micro tracking-wide text-text3 uppercase">Spread</p>
                     <p className="num mt-0.5 text-xs font-semibold text-text">
                       {formatPercentBps(sentiment.bullish_bps - sentiment.bearish_bps)}
                     </p>
                   </div>
                   <div className="rounded-lg border border-line bg-bg/40 px-2 py-1.5">
-                    <p className="text-[9px] tracking-wide text-text3 uppercase">Bull share</p>
+                    <p className="text-micro tracking-wide text-text3 uppercase">Bull share</p>
                     <p className="num mt-0.5 text-xs font-semibold text-profit">
                       {formatPercentBps(sentiment.bullish_bps, { signed: false, decimals: 1 })}
                     </p>
                   </div>
                   <div className="rounded-lg border border-line bg-bg/40 px-2 py-1.5">
-                    <p className="text-[9px] tracking-wide text-text3 uppercase">Analysts</p>
+                    <p className="text-micro tracking-wide text-text3 uppercase">Analysts</p>
                     <p className="num mt-0.5 text-xs font-semibold text-text">
                       {(sentiment.analysts ?? []).length}
                     </p>
@@ -318,7 +318,7 @@ export function AnalystTab() {
                 {(sentiment.analysts ?? []).length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {sentiment.analysts.map((analyst) => (
-                      <Badge key={analyst.id} tone="neutral" className="text-[9px]">
+                      <Badge key={analyst.id} tone="neutral" className="text-micro">
                         {analyst.name}
                         {analyst.style ? ` · ${humanizeKey(analyst.style)}` : ''}
                       </Badge>

@@ -2,7 +2,7 @@ import { errorMessage, isApiError } from '../../../api/client'
 import type { BadgeTone } from '../../ui/Badge'
 
 export const CHALLENGE_STATUS_TONE: Record<string, BadgeTone> = {
-  offered: 'lavender-dim',
+  offered: 'info',
   active: 'lavender',
   completed: 'profit',
   claimed: 'profit',

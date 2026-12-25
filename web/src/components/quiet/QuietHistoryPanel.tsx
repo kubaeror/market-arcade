@@ -49,7 +49,7 @@ export function QuietHistoryPanel({
   )
   const skuLookup = useSkuLookup(skus)
   if (loading) {
-    return <SkeletonRows rows={5} />
+    return <SkeletonRows rows={5} label="Loading…" />
   }
   if (error) {
     return <ErrorState error={error} onRetry={onRetry} />
@@ -67,7 +67,7 @@ export function QuietHistoryPanel({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="flex items-center gap-2 text-[11px] leading-relaxed text-text3">
+        <p className="flex items-center gap-2 text-body-lg leading-relaxed text-text3">
           <EyeOff className="size-3.5 text-lavender" aria-hidden />
           Private Quiet Ledger · visible only to your profile. Realized P&amp;L total:{' '}
           <span className={cn('num font-semibold', totalPnl >= 0 ? 'text-profit' : 'text-loss')}>
@@ -104,53 +104,53 @@ export function QuietHistoryPanel({
             {entries.map((entry) => (
               <TR key={entry.id}>
                 <TD className="whitespace-nowrap">
-                  <p className="text-[11px] text-text2">{formatWorldTime(entry.at_ms)}</p>
-                  <p className="num text-[10px] text-text3" title={entry.deal_id}>
+                  <p className="text-body-lg text-text2">{formatWorldTime(entry.at_ms)}</p>
+                  <p className="num text-micro text-text3" title={entry.deal_id}>
                     {shortRef(entry.deal_id)}
                   </p>
                 </TD>
                 <TD>
                   <p className="font-display text-xs font-semibold text-text">{entry.label}</p>
-                  <p className="text-[10px] text-text3">{quietArchetypeLabel(entry.archetype)}</p>
-                  <Badge tone={entry.initiator === 'profile' ? 'lavender' : 'lavender-dim'} className="mt-1 text-[9px]">
+                  <p className="text-micro text-text3">{quietArchetypeLabel(entry.archetype)}</p>
+                  <Badge tone={entry.initiator === 'profile' ? 'lavender' : 'info'} className="mt-1 text-micro">
                     {entry.initiator === 'profile' ? 'You initiated' : 'Counterparty'}
                   </Badge>
                 </TD>
-                <TD className="max-w-[190px] text-[11px] text-text2">
+                <TD className="max-w-[190px] text-body-lg text-text2">
                   <p className="truncate" title={lineList(entry.give_instances, entry.give_stacks, skuLookup)}>
                     {lineList(entry.give_instances, entry.give_stacks, skuLookup)}
                   </p>
-                  <p className="num mt-0.5 text-[10px] text-text3">
+                  <p className="num mt-0.5 text-micro text-text3">
                     {formatUsd(entry.give_value_cents)} · {quietPctLabel(entry.give_pct_bps)} · FVM{' '}
                     {formatUsd(entry.give_fvm_cents)}
                   </p>
                 </TD>
-                <TD className="max-w-[190px] text-[11px] text-text2">
+                <TD className="max-w-[190px] text-body-lg text-text2">
                   <p className="truncate" title={lineList(entry.receive_instances, entry.receive_stacks, skuLookup)}>
                     {lineList(entry.receive_instances, entry.receive_stacks, skuLookup)}
                   </p>
-                  <p className="num mt-0.5 text-[10px] text-text3">
+                  <p className="num mt-0.5 text-micro text-text3">
                     {formatUsd(entry.receive_value_cents)} · {quietPctLabel(entry.receive_pct_bps)} · FVM{' '}
                     {formatUsd(entry.receive_fvm_cents)}
                   </p>
                 </TD>
                 <TD className="num text-right text-text2">
                   {formatUsd(entry.cut_cents)}
-                  <span className="block text-[10px] text-text3">{quietPctLabel(entry.cut_bps)}</span>
+                  <span className="block text-micro text-text3">{quietPctLabel(entry.cut_bps)}</span>
                 </TD>
-                <TD className="num text-right text-[11px] text-text2">
+                <TD className="num text-right text-body-lg text-text2">
                   {entry.profile_topup_cents > 0 ? `+${formatUsd(entry.profile_topup_cents)}` : '—'}
                   {entry.counterparty_topup_cents > 0 && (
                     <span className="block text-lavender-dim">−{formatUsd(entry.counterparty_topup_cents)}</span>
                   )}
-                  <span className="block text-[10px] text-text3">
+                  <span className="block text-micro text-text3">
                     basis {formatUsd(entry.received_cost_basis_cents)}
                   </span>
                 </TD>
                 <TD className={cn('num text-right font-semibold', entry.realized_pnl_cents >= 0 ? 'text-profit' : 'text-loss')}>
                   {formatSignedUsd(entry.realized_pnl_cents)}
                 </TD>
-                <TD className="num text-[11px] text-text2">
+                <TD className="num text-body-lg text-text2">
                   {entry.exposure_before} → {entry.exposure_after}
                 </TD>
                 <TD>
@@ -168,7 +168,7 @@ export function QuietHistoryPanel({
           </TBody>
         </Table>
       </div>
-      <p className="text-[10px] leading-relaxed text-text3">
+      <p className="text-micro leading-relaxed text-text3">
         Leaked entries mark that a rumor, Whale Watch item or Exposé was generated after settlement. Quiet Ledger
         records are never exposed in public tape, other profiles’ queries, newsroom or SSE payloads.
       </p>

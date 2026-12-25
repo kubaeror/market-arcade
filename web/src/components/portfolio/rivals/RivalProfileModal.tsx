@@ -53,7 +53,7 @@ export function RivalProfileModal({
       }
     >
       {profileQuery.isLoading && !profile ? (
-        <SkeletonRows rows={8} />
+        <SkeletonRows rows={8} label="Loading…" />
       ) : profileQuery.isError || !profile ? (
         <ErrorState
           error={profileQuery.error ?? new Error('Rival profile unavailable')}
@@ -84,7 +84,7 @@ export function RivalProfileModal({
               <p className="mt-1.5 text-xs leading-relaxed text-text2">{profile.firm.bio}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {profile.firm.home_categories.map((category) => (
-                  <Badge key={category} tone="lavender-dim">
+                  <Badge key={category} tone="info">
                     {humanizeKey(category)}
                   </Badge>
                 ))}
@@ -186,7 +186,7 @@ export function RivalProfileModal({
 function ProfileStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
-      <p className="text-[9px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p className="num mt-0.5 text-xs font-semibold text-text">{value}</p>
     </div>
   )

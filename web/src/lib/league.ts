@@ -28,7 +28,7 @@ export function capitalConditionTone(condition: string): 'profit' | 'warn' | 'lo
 
 export function leagueStatusTone(
   status: string,
-): 'profit' | 'warn' | 'loss' | 'neutral' | 'lavender-dim' {
+): 'profit' | 'warn' | 'loss' | 'neutral' | 'info' {
   switch (status.toLowerCase()) {
     case 'active':
     case 'promoted':
@@ -39,7 +39,7 @@ export function leagueStatusTone(
     case 'demoted':
       return 'loss'
     case 'provisional':
-      return 'lavender-dim'
+      return 'info'
     default:
       return 'neutral'
   }
@@ -111,7 +111,7 @@ export function rivalrySummary(ledger: RivalryLedgerEntry): RivalrySummary {
   }
 }
 
-export function rivalryLabelTone(label: string): 'loss' | 'warn' | 'lavender-dim' | 'profit' {
+export function rivalryLabelTone(label: string): 'loss' | 'warn' | 'info' | 'profit' {
   const value = label.toLowerCase()
   if (value.includes('fierce')) {
     return 'loss'
@@ -122,5 +122,5 @@ export function rivalryLabelTone(label: string): 'loss' | 'warn' | 'lavender-dim
   if (value.includes('respect') || value.includes('warm')) {
     return 'profit'
   }
-  return 'lavender-dim'
+  return 'info'
 }

@@ -69,7 +69,7 @@ export function QuietGivePanel({
     >
       <div className="space-y-3">
         {mode === 'indication' && indication ? (
-          <div className="rounded-xl border border-lavender/25 bg-lavender/6 p-3">
+          <div className="rounded-card border border-lavender/25 bg-lavender/6 p-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <p className="micro-label text-lavender/80">
@@ -81,7 +81,7 @@ export function QuietGivePanel({
                 >
                   {indicationName}
                 </p>
-                <p className="mt-0.5 text-[11px] text-text3">
+                <p className="mt-0.5 text-body-lg text-text3">
                   {indication.side === 'bid'
                     ? `Counterparty bids ${quietPctLabel(indication.pct_bps)} · ${pluralize(indication.qty_remaining, 'unit')} left`
                     : `Counterparty asks ${quietPctLabel(indication.pct_bps)} · ${pluralize(indication.qty_remaining, 'unit')} left`}
@@ -90,7 +90,7 @@ export function QuietGivePanel({
               <Badge tone="lavender">{indication.side.toUpperCase()}</Badge>
             </div>
             <div className="mt-3 flex items-center justify-between gap-2">
-              <span className="text-[11px] text-text2">Units to trade</span>
+              <span className="text-body-lg text-text2">Units to trade</span>
               <QuantityStepper
                 value={indicationQty}
                 min={1}
@@ -118,12 +118,12 @@ export function QuietGivePanel({
                 )}
               />
             </div>
-            {profileTopupError && <span className="text-[11px] text-loss">{profileTopupError}</span>}
+            {profileTopupError && <span className="text-body-lg text-loss">{profileTopupError}</span>}
           </label>
         )}
 
         {mode === 'indication' && indication?.side === 'ask' ? (
-          <div className="rounded-xl border border-line bg-bg/50 p-4 text-xs leading-relaxed text-text2">
+          <div className="rounded-card border border-line bg-bg/50 p-4 text-xs leading-relaxed text-text2">
             This is a counterparty <span className="font-semibold text-text">ask</span>. You pay from your Vault
             Balance and receive the items; no items leave your inventory. Review the quote for required Vault
             Balance, Cipher’s cut, Exposure and leak risk.
@@ -131,7 +131,7 @@ export function QuietGivePanel({
         ) : (
           <>
             {mode === 'indication' && bidQty !== indicationQty && (
-              <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-[11px] text-warn">
+              <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-body-lg text-warn">
                 Selected {bidQty} of {indicationQty} required unit{indicationQty === 1 ? '' : 's'} for this bid.
               </p>
             )}

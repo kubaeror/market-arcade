@@ -9,12 +9,12 @@ import { Tooltip } from '../ui/Tooltip'
 const CONFIDENCE_BADGE: Record<IndicativeConfidence, { label: string; tone: BadgeTone; hint: string }> = {
   live: {
     label: 'Live ref',
-    tone: 'mint',
+    tone: 'profit',
     hint: 'Effective FVM reference comes from a live PriceBook median; no confidence penalty is applied.',
   },
   heuristic: {
     label: 'Heuristic ref',
-    tone: 'lavender-dim',
+    tone: 'info',
     hint: 'No live PriceBook median is mapped for this SKU; the catalog heuristic reference is used.',
   },
   stale: {
@@ -157,7 +157,7 @@ export function IndicativeBookPanel({
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <Badge tone="lavender-dim">{book.liquidity_tier} liquidity</Badge>
+        <Badge tone="info">{book.liquidity_tier} liquidity</Badge>
         {book.supply_tier && <Badge tone="neutral">{book.supply_tier} supply</Badge>}
         <Badge tone="neutral" mono>
           {book.source}

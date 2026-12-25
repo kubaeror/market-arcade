@@ -1,29 +1,25 @@
 import { Link } from 'react-router-dom'
-import { Flame, Plus, ShoppingCart, Timer } from 'lucide-react'
+import { Plus, ShoppingCart, Timer } from 'lucide-react'
 
 import type { VaultItemSummary } from '../../api/types'
 import { useVaultCart } from '../../context/vaultCart'
 import { cn } from '../../lib/cn'
-import {
-  formatDiscountBps,
-  formatQty,
-  formatUsd,
-  humanizeKey,
-} from '../../lib/format'
+import { formatQty, formatUsd, humanizeKey } from '../../lib/format'
 import { cardFromVaultItem } from '../../lib/skinCard'
 import { tradeVariantLine } from '../../lib/trade'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { intakeMeta } from '../../lib/vault'
 import { Badge } from '../ui/Badge'
-import { maxOrderableQty, variantLineFor } from './vaultCardHelpers'
 import { Button } from '../ui/Button'
-import { buttonClasses } from '../ui/buttonClasses'
+import { ButtonLink } from '../ui/ButtonLink'
 import { Countdown } from '../ui/Countdown'
 import { IconButton } from '../ui/IconButton'
 import { Tooltip } from '../ui/Tooltip'
 import { useToast } from '../ui/ToastContext'
+import { CardActionBar, CardBadgeSet } from '../skins/CardParts'
 import { SkinCard } from '../skins/SkinCard'
 import { WatchlistButton } from '../market/WatchlistButton'
+import { maxOrderableQty, variantLineFor } from './vaultCardHelpers'
 
 export interface VaultCardProps {
   item: VaultItemSummary
@@ -85,10 +81,19 @@ export function VaultCard({
     ? item.promo.qty_limit > 0
       ? Math.min(
           10_000,
-          Math.round(((item.promo.qty_limit - item.promo.remaining_qty) / item.promo.qty_limit) * 10_000),
+          Math.round(
+            ((item.promo.qty_limit - item.promo.remaining_qty) / item.promo.qty_limit) * 10_000,
+          ),
         )
       : 0
     : 0
+
+  const promoBps = item.promo ? (item.promo.discount_bps ?? 0) : 0
+  const effectivePromoBps = promoBps > 0 ? promoBps : undefined
+  const effectiveDiscountBps =
+    !item.promo && discount != null && discount > 0 ? discount : undefined
+  const showBadges =
+    effectivePromoBps != null || effectiveDiscountBps != null || item.provenance_eligible
 
   return (
     <SkinCard
@@ -101,22 +106,13 @@ export function VaultCard({
       priceText={soldOut ? 'Sold out' : formatUsd(item.sale_cents)}
       showSteamLine={!soldOut}
       topBadges={
-        <>
-          {item.promo ? (
-            <span className="num inline-flex items-center gap-1 rounded-md bg-lavender px-1.5 py-0.5 text-[11px] leading-none font-extrabold text-[#14121b] shadow-sm">
-              <Flame className="size-3" aria-hidden /> {formatDiscountBps(item.promo.discount_bps)}
-            </span>
-          ) : discount > 0 ? (
-            <span className="num rounded-md bg-mint px-1.5 py-0.5 text-[11px] leading-none font-extrabold text-[#06170e] shadow-sm">
-              {formatDiscountBps(discount)}
-            </span>
-          ) : null}
-          {item.provenance_eligible && (
-            <span className="rounded-md border border-lavender-dim/30 bg-canvas/70 px-1.5 py-0.5 text-[9px] font-semibold text-lavender-dim backdrop-blur">
-              Pedigree
-            </span>
-          )}
-        </>
+        showBadges ? (
+          <CardBadgeSet
+            promoBps={effectivePromoBps}
+            discountBps={effectiveDiscountBps}
+            provenanceEligible={item.provenance_eligible}
+          />
+        ) : null
       }
       cornerActions={
         <WatchlistButton
@@ -159,14 +155,14 @@ export function VaultCard({
       }
       footer={
         item.stackable ? (
-          <div className="flex items-center gap-1.5">
+          <CardActionBar>
             <Button
               variant="primary"
               size="sm"
               fullWidth
               disabled={soldOut}
               onClick={() => onQuickBuy(item)}
-              className="h-8 min-w-0 flex-1 text-[11.5px]"
+              className="h-8 min-w-0 flex-1 px-2.5 text-micro"
             >
               {soldOut ? 'Sold out' : `Buy now · ${formatUsd(item.sale_cents)}`}
             </Button>
@@ -175,36 +171,38 @@ export function VaultCard({
                 label={`Add ${displayName} to VAULT730 cart`}
                 tone="default"
                 disabled={soldOut}
+                size="sm"
                 className="size-8 border border-line bg-raised/70"
                 onClick={addToCart}
               >
                 <ShoppingCart className="size-3.5" aria-hidden />
               </IconButton>
             </Tooltip>
-          </div>
+          </CardActionBar>
         ) : (
-          <div className="flex items-center gap-1.5">
-            <Link
+          <CardActionBar>
+            <ButtonLink
               to={detailPath}
-              className={cn(buttonClasses('primary', 'sm'), 'h-8 min-w-0 flex-1 text-[11.5px]')}
+              size="sm"
+              className="h-8 min-w-0 flex-1 px-2.5 text-micro"
               aria-label={`${soldOut ? 'Sold out' : 'Choose instance'} — ${displayName}`}
             >
               {soldOut ? 'Sold out' : 'Choose instance'}
-            </Link>
+            </ButtonLink>
             <Link
               to={detailPath}
-              className="inline-flex size-8 items-center justify-center rounded-control border border-line bg-raised/70 text-text2 transition-colors hover:border-purple/45 hover:text-lavender"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-control border border-line bg-raised/70 text-text2 transition-colors hover:border-purple/45 hover:text-lavender"
               aria-label={`Details for ${displayName}`}
             >
               <Plus className="size-3.5" aria-hidden />
             </Link>
-          </div>
+          </CardActionBar>
         )
       }
     >
       {item.promo && (
-        <div className="mt-2 rounded-lg border border-purple/30 bg-purple/[0.08] px-2 py-1.5">
-          <div className="flex items-center justify-between gap-2 text-[10px]">
+        <div className="mt-2 rounded-control border border-purple/30 bg-purple/[0.08] px-2 py-1.5">
+          <div className="flex items-center justify-between gap-2 text-micro">
             <span className="inline-flex items-center gap-1 font-semibold text-lavender">
               <Timer className="size-3" aria-hidden /> Flash deal
             </span>
@@ -217,17 +215,17 @@ export function VaultCard({
           </div>
           <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-purple to-lavender"
+              className="gradient-primary h-full rounded-full"
               style={{ width: `${promoProgressBps / 100}%` }}
             />
           </div>
-          <p className="num mt-1 text-[10px] text-text3">
+          <p className="num mt-1 text-micro text-text3">
             {formatQty(item.promo.remaining_qty)} of {formatQty(item.promo.qty_limit)} promo units left
           </p>
         </div>
       )}
       {!item.buyback_available && !soldOut && (
-        <Badge tone="loss" className="mt-2 self-start text-[10px]">
+        <Badge tone="loss" className="mt-2 self-start text-micro">
           Vault not buying ({humanizeKey(item.intake_state)})
         </Badge>
       )}
@@ -237,3 +235,4 @@ export function VaultCard({
     </SkinCard>
   )
 }
+

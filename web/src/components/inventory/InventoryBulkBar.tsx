@@ -98,7 +98,7 @@ export function InventoryBulkBar({
 }: InventoryBulkBarProps) {
   if (selectedEntries.length === 0) {
     return (
-      <div className="sticky bottom-3 z-30 flex flex-wrap items-center justify-between gap-2 rounded-panel border border-lavender/25 bg-[#221f2cee] px-3 py-2.5 shadow-pop backdrop-blur">
+      <div className="sticky bottom-3 z-30 flex flex-wrap items-center justify-between gap-2 rounded-panel border border-lavender/25 bg-menu/95 px-3 py-2.5 shadow-pop backdrop-blur">
         <p className="text-xs text-text2">
           Multi-select mode — tick tiles or instances to act on many items. Lockers stay separate from
           bulk actions.
@@ -154,11 +154,11 @@ export function InventoryBulkBar({
 
   return (
     <div
-      className="sticky bottom-3 z-30 space-y-2 rounded-panel border border-lavender/30 bg-[#221f2cee] px-3 py-2.5 shadow-pop backdrop-blur"
+      className="sticky bottom-3 z-30 space-y-2 rounded-panel border border-lavender/30 bg-menu/95 px-3 py-2.5 shadow-pop backdrop-blur"
       data-testid="inventory-bulk-bar"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-text3">
+        <div className="flex flex-wrap items-center gap-2 text-micro text-text3">
           <span className="micro-label text-lavender">Selection</span>
           <span className="num">
             <span className="text-text">{selectedEntries.length}</span> entr

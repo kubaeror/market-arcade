@@ -313,8 +313,8 @@ export function WantedCreateModal({ open, onClose, vaultBalanceCents }: WantedCr
               className="num h-8 w-full rounded-control border border-line bg-bg/70 px-2.5 text-xs text-text outline-none focus:border-lavender-dim/50"
             />
           </label>
-          {floatError && <p className="text-[11px] text-loss sm:col-span-2">{floatError}</p>}
-          {minStickersError && <p className="text-[11px] text-loss sm:col-span-2">{minStickersError}</p>}
+          {floatError && <p className="text-body-lg text-loss sm:col-span-2">{floatError}</p>}
+          {minStickersError && <p className="text-body-lg text-loss sm:col-span-2">{minStickersError}</p>}
           <div className="space-y-1 sm:col-span-2">
             <span className="micro-label text-text3">Required sticker (optional)</span>
             <StickerSkuPicker
@@ -363,7 +363,7 @@ export function WantedCreateModal({ open, onClose, vaultBalanceCents }: WantedCr
                 )}
               />
             </div>
-            {touched && priceError && <p className="text-[11px] text-loss">{priceError}</p>}
+            {touched && priceError && <p className="text-body-lg text-loss">{priceError}</p>}
           </label>
           <label className="space-y-1">
             <span className="micro-label text-text3">Expires after</span>
@@ -387,7 +387,7 @@ export function WantedCreateModal({ open, onClose, vaultBalanceCents }: WantedCr
             />
             <span>
               Allow partial fills
-              <span className="block text-[10px] text-text3">
+              <span className="block text-micro text-text3">
                 Sellers can deliver any quantity up to the remaining amount. Otherwise a fill must match all
                 remaining units.
               </span>
@@ -397,13 +397,13 @@ export function WantedCreateModal({ open, onClose, vaultBalanceCents }: WantedCr
 
         <div
           className={cn(
-            'flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-xs',
+            'flex items-center justify-between gap-3 rounded-card border px-3 py-2.5 text-xs',
             escrowShortfall ? 'border-loss/35 bg-loss/8' : 'border-lavender/30 bg-lavender/8',
           )}
         >
           <div>
             <p className="font-display text-xs font-semibold text-text">Escrow total (qty × price)</p>
-            <p className="mt-0.5 text-[10px] text-text3">
+            <p className="mt-0.5 text-micro text-text3">
               Vault Balance {formatUsd(vaultBalanceCents)} · refunded for unfilled units on cancel/expiry.
             </p>
           </div>
@@ -411,7 +411,7 @@ export function WantedCreateModal({ open, onClose, vaultBalanceCents }: WantedCr
             <p className={cn('num text-sm font-semibold', escrowShortfall ? 'text-loss' : 'text-lavender')}>
               {priceCents != null ? formatUsd(escrowCents) : '—'}
             </p>
-            {escrowShortfall && <p className="text-[10px] text-loss">Insufficient Vault Balance</p>}
+            {escrowShortfall && <p className="text-micro text-loss">Insufficient Vault Balance</p>}
           </div>
         </div>
 

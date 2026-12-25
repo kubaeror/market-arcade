@@ -50,7 +50,7 @@ function LineSummary({
         </span>
       ))}
       {instances.map((id) => (
-        <span key={id} className="block truncate text-[11px] text-text2">
+        <span key={id} className="block truncate text-body-lg text-text2">
           <span className="num">{instanceDisplayName(id)}</span>
         </span>
       ))}
@@ -125,7 +125,7 @@ export function QuietDealsPanel({
   })
 
   if (loading) {
-    return <SkeletonRows rows={4} />
+    return <SkeletonRows rows={4} label="Loading…" />
   }
   if (error) {
     return <ErrorState error={error} onRetry={onRetry} />
@@ -142,7 +142,7 @@ export function QuietDealsPanel({
 
   return (
     <div className="space-y-3">
-      <p className="flex items-center gap-2 text-[11px] leading-relaxed text-text3">
+      <p className="flex items-center gap-2 text-body-lg leading-relaxed text-text3">
         <EyeOff className="size-3.5 text-lavender" aria-hidden />
         Counterparties are anonymized by code and archetype. Only your own profile sees these deal terms and the
         private Quiet Ledger.
@@ -173,11 +173,11 @@ export function QuietDealsPanel({
                   <h3 className="font-display text-sm font-semibold text-text">{deal.label}</h3>
                   <Badge tone={statusTone}>{quietDealStatusLabel(deal.status)}</Badge>
                   <Badge tone="outline">{quietArchetypeLabel(deal.archetype)}</Badge>
-                  <Badge tone={deal.initiator === 'profile' ? 'lavender' : 'lavender-dim'}>
+                  <Badge tone={deal.initiator === 'profile' ? 'lavender' : 'info'}>
                     {deal.initiator === 'profile' ? 'You initiated' : 'Counterparty initiated'}
                   </Badge>
                 </div>
-                <p className="mt-0.5 flex items-center gap-1 text-[10px] text-text3">
+                <p className="mt-0.5 flex items-center gap-1 text-micro text-text3">
                   <span title={deal.id}>{shortRef(deal.id)}</span>
                   {open && (
                     <>
@@ -188,7 +188,7 @@ export function QuietDealsPanel({
                   )}
                 </p>
               </div>
-              <div className="text-right text-[11px] text-text3">
+              <div className="text-right text-body-lg text-text3">
                 <p className="num text-xs text-text2">
                   {formatUsd(deal.give_value_cents)} → {formatUsd(deal.receive_value_cents)}
                 </p>
@@ -197,24 +197,24 @@ export function QuietDealsPanel({
             </header>
 
             <div className="grid gap-2 sm:grid-cols-2">
-              <div className="rounded-xl border border-line bg-bg/50 p-2.5 text-[11px]">
+              <div className="rounded-card border border-line bg-bg/50 p-2.5 text-body-lg">
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="micro-label text-text3">You give · {quietPctLabel(deal.give_pct_bps)}</span>
                   <span className="num text-text2">{formatUsd(deal.give_value_cents)}</span>
                 </div>
                 <LineSummary instances={deal.give_instances} stacks={deal.give_stacks} lookup={lookup} />
-                <p className="num mt-1 text-[10px] text-text3">FVM {formatUsd(deal.give_fvm_cents)}</p>
+                <p className="num mt-1 text-micro text-text3">FVM {formatUsd(deal.give_fvm_cents)}</p>
                 {effectiveTopup > 0 && (
                   <p className="num mt-1 text-lavender">+ {formatUsd(effectiveTopup)} Vault top-up</p>
                 )}
               </div>
-              <div className="rounded-xl border border-line bg-bg/50 p-2.5 text-[11px]">
+              <div className="rounded-card border border-line bg-bg/50 p-2.5 text-body-lg">
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="micro-label text-text3">You receive · {quietPctLabel(deal.receive_pct_bps)}</span>
                   <span className="num text-text2">{formatUsd(deal.receive_value_cents)}</span>
                 </div>
                 <LineSummary instances={deal.receive_instances} stacks={deal.receive_stacks} lookup={lookup} />
-                <p className="num mt-1 text-[10px] text-text3">FVM {formatUsd(deal.receive_fvm_cents)}</p>
+                <p className="num mt-1 text-micro text-text3">FVM {formatUsd(deal.receive_fvm_cents)}</p>
                 {deal.counterparty_topup_cents > 0 && (
                   <p className="num mt-1 text-lavender-dim">+ {formatUsd(deal.counterparty_topup_cents)} counterparty top-up</p>
                 )}
@@ -222,32 +222,32 @@ export function QuietDealsPanel({
             </div>
 
             {deal.status === 'countered' && deal.counter_profile_topup_cents != null && (
-              <p className="rounded-control border border-lavender/30 bg-lavender/8 px-3 py-2 text-[11px] text-lavender">
+              <p className="rounded-control border border-lavender/30 bg-lavender/8 px-3 py-2 text-body-lg text-lavender">
                 Counteroffer asks for a Vault top-up of{' '}
                 <span className="num">{formatUsd(deal.counter_profile_topup_cents)}</span>.
                 {deal.decline_reason ? ` ${deal.decline_reason}` : ''}
               </p>
             )}
             {deal.decline_reason && deal.status !== 'countered' && (
-              <p className="rounded-control border border-loss/25 bg-loss/6 px-3 py-2 text-[11px] text-loss">
+              <p className="rounded-control border border-loss/25 bg-loss/6 px-3 py-2 text-body-lg text-loss">
                 {deal.decline_reason}
               </p>
             )}
             {deal.message && (
-              <p className="rounded-control border border-line bg-bg/50 px-3 py-2 text-[11px] text-text2">
+              <p className="rounded-control border border-line bg-bg/50 px-3 py-2 text-body-lg text-text2">
                 Message: {deal.message}
               </p>
             )}
             {deal.escrow && (
               <div className="space-y-1">
-                <p className="text-[10px] text-text3">
+                <p className="text-micro text-text3">
                   Escrow locked: <span className="num">{formatUsd(deal.escrow.locked_cash_cents)}</span> cash ·{' '}
                   {pluralize(deal.escrow.instance_ids.length, 'instance')} ·{' '}
                   {pluralize(deal.escrow.stack_lots.length, 'stack line')}
                 </p>
                 {deal.escrow.stack_lots.some((lot) => lot.promo_purchase) && (
-                  <p className="flex flex-wrap items-center gap-1.5 text-[10px] text-text3">
-                    <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+                  <p className="flex flex-wrap items-center gap-1.5 text-micro text-text3">
+                    <Badge tone="lavender" className="px-1.5 py-0 text-micro">
                       Promo basis
                     </Badge>
                     Promo-bought stack lots carry the capped buyback guard:{' '}
@@ -262,7 +262,7 @@ export function QuietDealsPanel({
               </div>
             )}
             {deal.settlement && (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-control border border-profit/25 bg-profit/6 px-3 py-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-control border border-profit/25 bg-profit/6 px-3 py-2 text-body-lg">
                 <span className="inline-flex items-center gap-1 text-profit">
                   <HandCoins className="size-3.5" aria-hidden /> Settled privately
                 </span>
@@ -376,7 +376,7 @@ export function QuietDealsPanel({
               <span>Cipher cut</span>
               <span className="num text-text">{formatUsd(confirm.deal.cut_cents)}</span>
             </div>
-            <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-[11px] text-warn">
+            <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-body-lg text-warn">
               Private settlement: no public tape print or market impact. Exposure may rise and a leak can surface
               later. Received items get a 30-minute lock.
             </p>

@@ -1,18 +1,12 @@
 import { Link, useLocation } from 'react-router-dom'
-import {
-  Bell,
-  Menu,
-  Search,
-  ShoppingBasket,
-  ShoppingCart,
-  Zap,
-} from 'lucide-react'
+import { Bell, Menu, Search, ShoppingBasket, ShoppingCart } from 'lucide-react'
 
 import type { BootstrapResponse, MeResponse, WorldStatusResponse } from '../../api/types'
 import { type ConnectionState } from '../../hooks/useEventStream'
 import { cn } from '../../lib/cn'
 import { routePrefetchHandlers } from '../../lib/routePrefetch'
 import { Tooltip } from '../ui/Tooltip'
+import { InstantSellButton } from '../ui/InstantSellButton'
 import { BalancePills } from './BalancePills'
 import { ConnectionIndicator } from './ConnectionIndicator'
 import { PRIMARY_NAV } from './nav'
@@ -78,7 +72,7 @@ export function TopBar({
           {...routePrefetchHandlers('/market')}
           className="flex shrink-0 items-center gap-2"
         >
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-purple/35 bg-raised">
+          <span className="flex size-8 items-center justify-center rounded-card border border-purple/35 bg-raised">
             <img src="/vault-mark.svg" alt="" className="size-6.5" />
           </span>
           <span className="hidden text-[16px] leading-none font-extrabold tracking-tight text-white sm:inline">
@@ -116,34 +110,21 @@ export function TopBar({
         </nav>
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5 lg:gap-2">
-          <button
-            type="button"
-            data-tour="instant-sell"
-            onClick={onOpenInstantSell}
-            className="inline-flex h-9 items-center gap-1 rounded-[9px] bg-gradient-to-r from-[#a4ffc0] via-[#7dffaa] to-mint px-2.5 text-xs font-black tracking-tight text-[#08150d] uppercase italic shadow-[0_8px_20px_-12px_rgba(38,255,133,0.85)] transition-all hover:brightness-105 sm:px-3.5"
-          >
-            <Zap className="size-4 fill-current" aria-hidden />
-            <span className="hidden sm:inline">Instant Sell</span>
-            <span className="sr-only sm:hidden">Instant Sell</span>
-          </button>
+          <InstantSellButton data-tour="instant-sell" responsiveLabel onClick={onOpenInstantSell} />
 
           <button
             type="button"
             data-tour="search"
             onClick={onOpenPalette}
-            className="hidden size-8 items-center justify-center gap-2 rounded-full border border-line bg-raised/60 px-0 text-left text-[11px] text-text3 transition-colors hover:border-line-strong hover:text-text2 2xl:inline-flex 2xl:w-auto 2xl:justify-start 2xl:px-3"
+            className="inline-flex size-8 shrink-0 items-center justify-center gap-2 rounded-full border border-line bg-raised/60 px-0 text-left text-micro text-text3 transition-colors hover:border-line-strong hover:text-text2 2xl:w-auto 2xl:justify-start 2xl:px-3"
             aria-label="Open command palette"
           >
             <Search className="size-3.5 shrink-0" aria-hidden />
             <span className="hidden 2xl:inline">Search skins…</span>
-            <kbd className="num hidden rounded border border-line bg-surface px-1 text-[9px] text-text3 2xl:inline">
+            <kbd className="num hidden rounded border border-line bg-surface px-1 text-micro text-text3 2xl:inline">
               ⌘K
             </kbd>
           </button>
-
-          <span className="hidden h-8 items-center rounded-full border border-line bg-raised/60 px-2 text-[10px] font-semibold tracking-wide text-text3 2xl:inline-flex">
-            USD $
-          </span>
 
           <div className="hidden lg:flex">
             <WorldClockSpeed bootstrap={bootstrap} status={status} worldTime={worldTime} />
@@ -174,7 +155,7 @@ export function TopBar({
               {vaultCartCount > 0 && (
                 <span
                   aria-hidden
-                  className="num absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#7059e8] px-1 text-[10px] leading-none font-bold text-white"
+                  className="num absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-purple-strong px-1 text-[10px] leading-none font-bold text-white"
                 >
                   {vaultCartCount > 99 ? '99+' : vaultCartCount}
                 </span>
@@ -195,7 +176,7 @@ export function TopBar({
               {basketCount > 0 && (
                 <span
                   aria-hidden
-                  className="num absolute -top-1 -right-1 flex size-4 min-w-4 items-center justify-center rounded-full bg-lavender text-[9px] font-bold text-[#100f14]"
+                  className="num absolute -top-1 -right-1 flex size-4 min-w-4 items-center justify-center rounded-full bg-lavender text-micro font-bold text-on-accent"
                 >
                   {basketCount}
                 </span>
@@ -215,7 +196,7 @@ export function TopBar({
             {unreadCount > 0 && (
               <span
                 aria-hidden
-                className="num absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#7059e8] px-1 text-[10px] leading-none font-bold text-white"
+                className="num absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-purple-strong px-1 text-[10px] leading-none font-bold text-white"
               >
                 {unreadCount > 9 ? '9+' : unreadCount}
               </span>

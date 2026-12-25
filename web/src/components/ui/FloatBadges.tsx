@@ -31,8 +31,8 @@ export function FloatBadges({
       {keys.map((key, index) => (
         <Badge
           key={key}
-          tone={key === 'min_float' ? 'mint' : 'lavender-dim'}
-          className="px-1.5 py-0 text-[9px]"
+          tone={key === 'min_float' ? 'profit' : 'info'}
+          className="px-1.5 py-0 text-micro"
         >
           {labels[index]}
         </Badge>

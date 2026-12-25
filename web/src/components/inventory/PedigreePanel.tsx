@@ -58,7 +58,7 @@ export function RecentTradesList({
   compact?: boolean
 }) {
   if (loading) {
-    return <SkeletonRows rows={3} />
+    return <SkeletonRows rows={3} label="Loading…" />
   }
   if (error) {
     return <p className="text-[11px] text-text3">Recent public trades could not be loaded.</p>
@@ -78,17 +78,17 @@ export function RecentTradesList({
               trade.venue === 'vault_retail'
                 ? 'lavender'
                 : trade.venue === 'vault_buyback'
-                  ? 'lavender-dim'
+                  ? 'info'
                   : 'neutral'
             }
-            className="px-1.5 py-0 text-[9px]"
+            className="px-1.5 py-0 text-micro"
           >
             {venueLabel(trade.venue)}
           </Badge>
           <span className="num text-text2">
             {trade.qty} × {formatUsd(trade.unit_price_cents)}
           </span>
-          {trade.big_print && <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">BIG PRINT</Badge>}
+          {trade.big_print && <Badge tone="lavender" className="px-1.5 py-0 text-micro">BIG PRINT</Badge>}
           <span className="num ml-auto text-[10px] text-text3">
             {formatWorldTime(trade.world_time_ms)}
           </span>
@@ -126,7 +126,7 @@ export function PedigreePanel({
     return (
       <div className="space-y-3">
         <Skeleton className="h-20 w-full rounded-card" />
-        <SkeletonRows rows={5} />
+        <SkeletonRows rows={5} label="Loading…" />
       </div>
     )
   }
@@ -270,12 +270,12 @@ export function PedigreePanel({
                     </span>
                     <div className="rounded-lg border border-line/80 bg-bg/40 px-2.5 py-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge tone={entry.kind === 'certified' ? 'profit' : entry.kind === 'unboxed' || entry.kind === 'forged' ? 'lavender' : 'neutral'} className="px-1.5 py-0 text-[9px]">
+                        <Badge tone={entry.kind === 'certified' ? 'profit' : entry.kind === 'unboxed' || entry.kind === 'forged' ? 'lavender' : 'neutral'} className="px-1.5 py-0 text-micro">
                           {humanizeKey(entry.kind)}
                         </Badge>
-                        {entry.big_pull && <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">BIG PULL</Badge>}
+                        {entry.big_pull && <Badge tone="lavender" className="px-1.5 py-0 text-micro">BIG PULL</Badge>}
                         {entry.venue && (
-                          <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
+                          <Badge tone="info" className="px-1.5 py-0 text-micro">
                             {venueLabel(entry.venue)}
                           </Badge>
                         )}

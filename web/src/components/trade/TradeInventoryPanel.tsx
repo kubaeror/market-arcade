@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react'
-import { PackageOpen } from 'lucide-react'
+import { Eraser, ListChecks, PackageOpen, Search } from 'lucide-react'
 
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { clearSelection, setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
 import { cardFromInventoryItem, type TradeCardData } from '../../lib/trade'
+import { Button } from '../ui/Button'
 import { SearchInput } from '../ui/SearchInput'
 import { Select } from '../ui/Select'
-import { EmptyState, InlineError } from '../ui/States'
-import { Skeleton } from '../ui/Skeleton'
+import { SkeletonGrid } from '../ui/Skeleton'
+import { EmptyState, InlineEmpty, InlineError } from '../ui/States'
 import { TradeItemCard } from './TradeItemCard'
 
 export interface TradeInventoryPanelProps {
@@ -146,25 +147,27 @@ export function TradeInventoryPanel({
           Your inventory{' '}
           <span className="num text-xs font-normal text-text3">({normalizedItems.length})</span>
         </h2>
-        <span className="num text-[10px] text-text3">{selectedUnits} selected</span>
+        <span className="num text-micro text-text3">{selectedUnits} selected</span>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
+        <Button
+          variant="secondary"
+          size="xs"
           onClick={selectAllVisible}
           disabled={filtered.length === 0}
-          className="h-7 rounded-md border border-line bg-bg/50 px-2 text-[10px] font-medium text-text2 transition-colors hover:border-line-strong hover:text-text disabled:opacity-40"
+          leftIcon={<ListChecks className="size-3" aria-hidden />}
         >
           Select all visible
-        </button>
+        </Button>
         {selectedUnits > 0 && (
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="xs"
             onClick={() => onChange(clearSelection())}
-            className="h-7 rounded-md border border-line px-2 text-[10px] text-text3 transition-colors hover:border-loss/40 hover:text-loss"
+            leftIcon={<Eraser className="size-3" aria-hidden />}
           >
             Clear
-          </button>
+          </Button>
         )}
       </div>
       <SearchInput
@@ -201,11 +204,7 @@ export function TradeInventoryPanel({
       </div>
 
       {loading && items.length === 0 ? (
-        <div className="grid grid-cols-2 gap-2">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <Skeleton key={index} className="h-40 rounded-[9px]" />
-          ))}
-        </div>
+        <SkeletonGrid count={6} label="Loading your inventory" columnsClassName="grid-cols-2 gap-2" variant="skin" />
       ) : error && items.length === 0 ? (
         <InlineError error={error} onRetry={onRetry} />
       ) : items.length === 0 ? (
@@ -216,19 +215,23 @@ export function TradeInventoryPanel({
           className="py-6"
         />
       ) : filtered.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-line px-3 py-6 text-center">
-          <p className="text-xs text-text3">No inventory items match this view.</p>
-          <button
-            type="button"
-            className="mt-2 text-[11px] font-semibold text-lavender hover:underline"
-            onClick={() => {
-              setSearch('')
-              setStatusFilter('all')
-            }}
-          >
-            Clear inventory filters
-          </button>
-        </div>
+        <InlineEmpty
+          icon={<Search className="size-3.5" aria-hidden />}
+          action={
+            <button
+              type="button"
+              className="text-micro font-semibold text-lavender hover:underline"
+              onClick={() => {
+                setSearch('')
+                setStatusFilter('all')
+              }}
+            >
+              Clear inventory filters
+            </button>
+          }
+        >
+          No inventory items match this view.
+        </InlineEmpty>
       ) : (
         <div className="grid grid-cols-2 gap-2">
           {filtered.map((item, index) => {

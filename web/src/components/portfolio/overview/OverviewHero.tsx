@@ -24,15 +24,7 @@ export function OverviewHero({
 }) {
   return (
     <>
-      <section className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(65% 130% at 4% 0%, rgba(128,108,245,0.16), transparent 58%), radial-gradient(55% 110% at 96% 0%, rgba(183,167,255,0.1), transparent 62%)',
-          }}
-        />
+      <section className="hero-surface relative overflow-hidden rounded-panel border border-line shadow-card">
         <div className="relative grid gap-5 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)] lg:items-center lg:p-5">
           <div>
             <p className="micro-label text-lavender/80">Net worth</p>
@@ -51,7 +43,7 @@ export function OverviewHero({
                 <Badge tone="lavender">{me.titles.length} title{me.titles.length === 1 ? '' : 's'}</Badge>
               )}
             </div>
-            <p className="mt-2 max-w-2xl text-[11px] leading-relaxed text-text3">
+            <p className="mt-2 max-w-2xl text-micro leading-relaxed text-text3">
               Net worth = Market + Vault balances + escrow + inventory FVM + prediction marks −
               debt. External inflows (starting balances, codes, cash rewards) are excluded from
               trading performance and League Score.

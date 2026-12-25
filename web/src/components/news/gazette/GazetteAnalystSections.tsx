@@ -110,7 +110,7 @@ export function GazetteAnalystSections({ issue }: { issue: GazetteIssue }) {
                   <TR key={`${row.profile_id}-${row.rival_id}`}>
                     <TD className="text-[11px] font-medium text-text">{row.rival_name}</TD>
                     <TD>
-                      <Badge tone="lavender-dim">{row.rivalry_label}</Badge>
+                      <Badge tone="info">{row.rivalry_label}</Badge>
                     </TD>
                     <TD className="num text-right">{row.shared_skus}</TD>
                     <TD className="num text-right">{row.challenges_played}</TD>
