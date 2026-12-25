@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { ChartSpline, Clock3 } from 'lucide-react'
 
 import { useMe } from '../../hooks/queries'
@@ -14,10 +14,12 @@ import { MarketCard } from '../../components/predictions/MarketCard'
 import { PositionsPanel } from '../../components/predictions/PositionsPanel'
 import { PredictionTapePanel } from '../../components/predictions/PredictionTape'
 import { RulesExplainer } from '../../components/predictions/RulesExplainer'
-import { SkeletonCard } from '../../components/ui/Skeleton'
+import { SkeletonGrid } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import { Tabs } from '../../components/ui/Tabs'
-import { buttonClasses } from '../../components/ui/buttonClasses'
+import { PageShell } from '../../components/layout/PageShell'
+import { Button } from '../../components/ui/Button'
+import { ButtonLink } from '../../components/ui/ButtonLink'
 import { PredictionsHero } from './PredictionsHero'
 import { ResolvedMarketsSection } from './ResolvedMarketsSection'
 import {
@@ -94,30 +96,30 @@ export function PredictionsPage() {
 
   if (marketsQuery.isLoading && !marketsQuery.data) {
     return (
-      <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-5 lg:px-6">
-        <div className="panel-surface h-40 animate-pulse" />
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <SkeletonCard key={index} />
-          ))}
-        </div>
-      </div>
+      <PageShell width="wide">
+        <div className="panel-surface h-40 animate-pulse" aria-hidden />
+        <SkeletonGrid
+          label="Loading prediction markets…"
+          count={6}
+          columnsClassName="grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3"
+        />
+      </PageShell>
     )
   }
   if (marketsQuery.isError && !marketsQuery.data) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10">
+      <PageShell width="wide">
         <ErrorState
           error={marketsQuery.error}
           title="Prediction markets unavailable"
           onRetry={() => void marketsQuery.refetch()}
         />
-      </div>
+      </PageShell>
     )
   }
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
+    <PageShell width="wide">
       <PredictionsHero
         config={config}
         openCount={openCount}
@@ -143,7 +145,7 @@ export function PredictionsPage() {
             { id: 'resolved', label: 'Resolved', count: settledMarkets.length },
           ]}
         />
-        <div className="flex items-center gap-2 text-[11px] text-text3">
+        <div className="flex items-center gap-2 text-micro text-text3">
           <Clock3 className="size-3.5" aria-hidden />
           <span className="num">World clock {formatWorldTime(worldNow)}</span>
         </div>
@@ -153,20 +155,15 @@ export function PredictionsPage() {
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-1.5">
             {(['all', 'open', 'closed'] as const).map((option) => (
-              <button
+              <Button
                 key={option}
-                type="button"
-                onClick={() => setStatus(option)}
+                variant={statusFilter === option ? 'active' : 'secondary'}
+                size="xs"
                 aria-pressed={statusFilter === option}
-                className={cn(
-                  'rounded-full border px-2.5 py-1 text-[11px] font-medium capitalize transition-colors',
-                  statusFilter === option
-                    ? 'border-lavender-dim/40 bg-lavender-dim/12 text-lavender-dim'
-                    : 'border-line bg-white/4 text-text2 hover:text-text',
-                )}
+                onClick={() => setStatus(option)}
               >
                 {option === 'all' ? 'All markets' : option === 'open' ? 'Trading open' : 'Awaiting resolution'}
-              </button>
+              </Button>
             ))}
           </div>
           {activeMarkets.length === 0 ? (
@@ -175,9 +172,9 @@ export function PredictionsPage() {
               title="No prediction markets right now"
               description="The world director creates 3–6 active markets from event templates as the world clock advances. Advance time or check back after the next tick."
               action={
-                <Link to="/news?tab=calendar" className={buttonClasses('secondary', 'sm')}>
+                <ButtonLink to="/news?tab=calendar" variant="secondary" size="sm">
                   View world calendar
-                </Link>
+                </ButtonLink>
               }
             />
           ) : filteredMarkets.length === 0 ? (
@@ -216,7 +213,7 @@ export function PredictionsPage() {
               <PositionsPanel positions={positions} worldNow={worldNow} />
             )}
             {positions.length > 0 && (
-              <p className="rounded-card border border-line bg-surface/60 px-3.5 py-2.5 text-[11px] text-text3">
+              <p className="rounded-card border border-line bg-surface/60 px-3.5 py-2.5 text-micro text-text3">
                 Open positions mark at current pool prices. Unrealized P&L is shown for open
                 markets; settled payouts are credited to Vault Balance automatically. Total
                 unrealized on open positions:{' '}
@@ -236,6 +233,6 @@ export function PredictionsPage() {
       {tab === 'resolved' && (
         <ResolvedMarketsSection settledMarkets={settledMarkets} config={config} />
       )}
-    </div>
+    </PageShell>
   )
 }

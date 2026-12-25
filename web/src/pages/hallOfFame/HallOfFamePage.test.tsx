@@ -274,6 +274,13 @@ describe('HallOfFamePage', () => {
     const floatCards = screen.getAllByTestId('hall-float-card')
     expect(floatCards).toHaveLength(2)
     const firstFloat = within(floatCards[0])
+    const floatMediaLink = firstFloat.getByRole('link', {
+      name: 'View AWP | Man-o-war (Minimal Wear) on the Market',
+    })
+    expect(floatMediaLink.className).toContain('focus-visible:outline-offset-[-2px]')
+    expect(floatMediaLink.className).toContain('rounded-card')
+    floatMediaLink.focus()
+    expect(floatMediaLink).toHaveFocus()
     expect(firstFloat.getByText('AWP | Man-o-war (Minimal Wear)')).toBeInTheDocument()
     expect(firstFloat.getByText('#1')).toBeInTheDocument()
     expect(firstFloat.getByText('Top 0.1% float')).toBeInTheDocument()
@@ -298,6 +305,11 @@ describe('HallOfFamePage', () => {
     const craftCards = screen.getAllByTestId('hall-craft-card')
     expect(craftCards).toHaveLength(1)
     const craft = within(craftCards[0])
+    const craftMediaLink = craft.getByRole('link', {
+      name: 'View M4A1-S | Printstream (Factory New) on the Market',
+    })
+    expect(craftMediaLink.className).toContain('focus-visible:outline-offset-[-2px]')
+    expect(craftMediaLink.className).toContain('rounded-card')
     expect(craft.getByText('M4A1-S | Printstream (Factory New)')).toBeInTheDocument()
     expect(craft.getByText('4-sticker combo')).toBeInTheDocument()
     expect(craft.getByText('Full-set bonus')).toBeInTheDocument()

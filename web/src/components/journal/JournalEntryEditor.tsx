@@ -80,7 +80,7 @@ export function JournalEntryEditor({
       title={
         <span className="flex flex-wrap items-center gap-2">
           <Edit3 className="size-4 text-lavender-dim" aria-hidden /> Journal entry
-          <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-[9px]">
+          <Badge tone={VENUE_TONE[entry.venue] ?? 'neutral'} className="text-micro">
             {VENUE_LABEL[entry.venue] ?? entry.venue.toUpperCase()}
           </Badge>
         </span>

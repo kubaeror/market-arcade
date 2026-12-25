@@ -61,6 +61,29 @@ pub struct RetireProfileResponse {
     pub session_ended: bool,
 }
 
+/// Request body for `POST /api/operator/profiles/{id}/delete`.
+#[derive(Debug, Deserialize)]
+pub struct DeleteProfileRequest {
+    /// Typed confirmation: must exactly match the profile display name
+    /// (leading/trailing whitespace trimmed).
+    pub confirm_name: String,
+}
+
+/// Response for `POST /api/operator/profiles/{id}/delete`.
+#[derive(Debug, Serialize)]
+pub struct DeleteProfileResponse {
+    /// World revision after the atomic delete.
+    pub revision: u64,
+    /// Stable id of the permanently deleted profile.
+    pub deleted_profile_id: String,
+    /// Display name of the deleted profile (now reusable).
+    pub deleted_profile_name: String,
+    /// Whether an active session was ended by the delete.
+    pub session_ended: bool,
+    /// Whether terminal public history was preserved (always `true`).
+    pub history_preserved: bool,
+}
+
 /// Request body for `POST /api/operator/world/reset`.
 #[derive(Debug, Deserialize)]
 pub struct ResetWorldRequest {

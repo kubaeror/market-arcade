@@ -134,9 +134,10 @@ impl World {
             .catalog
             .skus
             .iter()
-            .filter(|(_, meta)| {
-                (template.categories.is_empty()
-                    || template.categories.iter().any(|c| c == &meta.category))
+            .filter(|(sku, meta)| {
+                self.is_sku_tradable(sku)
+                    && (template.categories.is_empty()
+                        || template.categories.iter().any(|c| c == &meta.category))
                     && (collections.is_empty()
                         || meta
                             .collection

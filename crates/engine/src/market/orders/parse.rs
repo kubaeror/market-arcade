@@ -118,6 +118,7 @@ impl crate::world::World {
             return Err(WorldError::InvalidSku(String::new()));
         }
         let seed = self.market.require_seed(&sku)?;
+        self.ensure_sku_tradable(&sku)?;
         if request.qty <= 0 {
             return Err(WorldError::InvalidQty(
                 "quantity must be positive".to_string(),
@@ -233,8 +234,14 @@ impl crate::world::World {
                 continue;
             }
             if opposite_side == OrderSide::Buy
-                && order.owner_id == crate::market::MARKET_MAKER_ACTOR_ID
+                && self.is_automated_market_actor(&order.owner_id)
                 && (taker_promo_sell || price > self.promo_aware_max_buy_price(&order.sku, price))
+            {
+                continue;
+            }
+            if opposite_side == OrderSide::Sell
+                && self.is_automated_market_actor(taker_owner)
+                && self.escrow_touches_promo(&order.escrow)
             {
                 continue;
             }

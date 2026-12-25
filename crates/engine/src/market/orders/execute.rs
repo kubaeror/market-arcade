@@ -255,6 +255,7 @@ impl crate::world::World {
             .get(&request.maker_order_id)
             .cloned()
             .ok_or(WorldError::OrderNotFound)?;
+        self.ensure_sku_tradable(&maker.sku)?;
         if maker.side != OrderSide::Sell
             || maker.kind != OrderKind::Limit
             || !maker.status.is_open()

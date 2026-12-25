@@ -315,8 +315,15 @@ fn analyst_consensus_is_deterministic_bounded_and_ignores_private_or_future_data
     let mut world = new_world();
     let alice = profile(&mut world, "Alice");
     let now = T0 + DAY_MS + 60_000;
+    let expected_consensus = world
+        .catalog
+        .skus
+        .keys()
+        .filter(|sku| world.is_sku_tradable(sku))
+        .count();
     let items = world.analyst_consensus_list(now);
-    assert_eq!(items.len(), world.catalog.skus.len());
+    assert_eq!(items.len(), expected_consensus);
+    assert!(items.iter().all(|item| world.is_sku_tradable(&item.sku)));
     let again = world.analyst_consensus_list(now);
     assert_eq!(items, again);
     let mut other = new_world(); // fresh world with same seed, same time

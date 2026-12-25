@@ -122,7 +122,7 @@ export function ContactQuestlinesPanel({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <h3 className="truncate font-display text-sm font-semibold text-text">{name}</h3>
                         {contact && (
-                          <Badge tone={contact.unlocked ? 'lavender-dim' : 'outline'}>
+                          <Badge tone={contact.unlocked ? 'info' : 'outline'}>
                             {contact.unlocked ? `Trust L${contact.level}` : 'Locked contact'}
                           </Badge>
                         )}

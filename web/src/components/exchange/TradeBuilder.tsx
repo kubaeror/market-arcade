@@ -24,6 +24,7 @@ import {
   normalizeSelectableInventory,
   type ItemSelection,
 } from '../../lib/items'
+import { countNonTradableItems } from '../../lib/tradability'
 import { Button } from '../ui/Button'
 import { Panel } from '../ui/Card'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -76,6 +77,10 @@ export function TradeBuilder({
   const partners = useMemo(() => partnersQuery.data?.items ?? [], [partnersQuery.data?.items])
   const inventory = useMemo(
     () => normalizeSelectableInventory(inventoryQuery.data?.items ?? []),
+    [inventoryQuery.data?.items],
+  )
+  const hiddenNonTradableCount = useMemo(
+    () => countNonTradableItems(inventoryQuery.data?.items ?? []),
     [inventoryQuery.data?.items],
   )
   const contactsById = useMemo(
@@ -287,13 +292,13 @@ export function TradeBuilder({
                 )}
               />
             </div>
-            <span className="flex items-center justify-between text-[10px] text-text3">
+            <span className="flex items-center justify-between text-micro text-text3">
               <span>From your Vault Balance · settled with commission</span>
               <span className="num">Available {formatUsd(vaultBalanceCents)}</span>
             </span>
-            {profileTopupParsed.error && <span className="block text-[11px] text-loss">{profileTopupParsed.error}</span>}
+            {profileTopupParsed.error && <span className="block text-body-lg text-loss">{profileTopupParsed.error}</span>}
           </label>
-          <p className="text-[11px] text-text3">
+          <p className="text-body-lg text-text3">
             Partner values your items using its own model — see the middle column for the server quote.
           </p>
           <ItemPicker
@@ -302,6 +307,7 @@ export function TradeBuilder({
             onChange={setGive}
             emptyTitle="No tradable inventory"
             emptyDescription="Locked, listed or escrowed items cannot be offered."
+            excludedNonTradableCount={hiddenNonTradableCount}
           />
         </div>
       </Panel>
@@ -351,11 +357,11 @@ export function TradeBuilder({
                 )}
               />
             </div>
-            <span className="flex items-center justify-between text-[10px] text-text3">
+            <span className="flex items-center justify-between text-micro text-text3">
               <span>Paid from the partner’s Vault Balance</span>
               {selectedPartner && <span className="num">Partner has {formatUsd(selectedPartner.vault_balance_cents)}</span>}
             </span>
-            {partnerTopupParsed.error && <span className="block text-[11px] text-loss">{partnerTopupParsed.error}</span>}
+            {partnerTopupParsed.error && <span className="block text-body-lg text-loss">{partnerTopupParsed.error}</span>}
           </label>
           {!selectedPartner ? (
             <p className="py-8 text-center text-xs text-text3">Select an unlocked partner to browse their inventory.</p>
@@ -404,12 +410,12 @@ export function TradeBuilder({
               value={formatUsd(preview.profile_vault_balance_cents - preview.profile_required_vault_cents)}
             />
             {proposerDecision && (
-              <p className="pt-1 text-[11px] text-text2">
+              <p className="pt-1 text-body-lg text-text2">
                 <span className="font-semibold text-text">{proposerDecision.label}.</span> {proposerDecision.note}
               </p>
             )}
             {preview.decision === 'decline' && !counterId && selectedPartner?.kind !== 'profile' && (
-              <p className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-[11px] text-loss">
+              <p className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-body-lg text-loss">
                 The partner is expected to decline these terms — you can still send the offer, or cancel and improve it.
               </p>
             )}

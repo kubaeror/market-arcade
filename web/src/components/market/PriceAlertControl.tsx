@@ -114,7 +114,7 @@ export function PriceAlertControl({ sku, displayName }: { sku: string; displayNa
       {open && (
         <form
           onSubmit={submit}
-          className="z-30 w-64 space-y-2.5 rounded-card border border-line-strong bg-[#221f2c] p-3 shadow-pop"
+          className="z-30 w-64 space-y-2.5 rounded-card border border-line-strong bg-menu p-3 shadow-pop"
           aria-label="Price alert targets"
         >
           <p className="text-[10px] leading-relaxed text-text3">

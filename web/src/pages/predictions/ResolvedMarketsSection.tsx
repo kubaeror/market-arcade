@@ -23,7 +23,7 @@ export function ResolvedMarketsSection({
   return (
       <section className="panel-surface overflow-hidden">
         <header className="flex items-center gap-2 border-b border-line px-4 py-3">
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-profit">
+          <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-profit">
             <CheckCircle2 className="size-4" aria-hidden />
           </span>
           <div>
@@ -78,7 +78,7 @@ export function ResolvedMarketsSection({
                     </div>
                     <div className="grid shrink-0 grid-cols-3 gap-2 text-right text-[11px]">
                       <div className="rounded-lg border border-line bg-bg/45 px-2.5 py-1.5">
-                        <p className="text-[9px] tracking-wide text-text3 uppercase">Outcome</p>
+                        <p className="text-micro tracking-wide text-text3 uppercase">Outcome</p>
                         <p
                           className={cn(
                             'num mt-0.5 font-semibold',
@@ -93,13 +93,13 @@ export function ResolvedMarketsSection({
                         </p>
                       </div>
                       <div className="rounded-lg border border-line bg-bg/45 px-2.5 py-1.5">
-                        <p className="text-[9px] tracking-wide text-text3 uppercase">Final YES</p>
+                        <p className="text-micro tracking-wide text-text3 uppercase">Final YES</p>
                         <p className="num mt-0.5 font-semibold text-text">
                           {formatPredictionPercent(item.price_yes_cents)}
                         </p>
                       </div>
                       <div className="rounded-lg border border-line bg-bg/45 px-2.5 py-1.5">
-                        <p className="text-[9px] tracking-wide text-text3 uppercase">Payout</p>
+                        <p className="text-micro tracking-wide text-text3 uppercase">Payout</p>
                         <p className="num mt-0.5 font-semibold text-text">
                           {formatUsd(market.total_payout_cents)}
                         </p>

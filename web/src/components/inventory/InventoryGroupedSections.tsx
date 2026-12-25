@@ -40,12 +40,12 @@ export function InventoryGroupedSections({
             <header className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-surface/60 px-3 py-2">
               <h2 className="font-display text-sm font-semibold text-text">
                 {section.label}
-                <span className="num ml-2 text-[11px] font-normal text-text3">
+                <span className="num ml-2 text-micro font-normal text-text3">
                   {section.entries.length} entr
                   {section.entries.length === 1 ? 'y' : 'ies'} · {sectionUnits} units
                 </span>
               </h2>
-              <span className="num text-[11px] text-lavender">{formatUsd(sectionValue)}</span>
+              <span className="num text-micro text-lavender">{formatUsd(sectionValue)}</span>
             </header>
             <InventoryTileGrid
               tiles={tiles}

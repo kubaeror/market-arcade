@@ -111,10 +111,10 @@ export function GazetteTopSections({
                       >
                         {itemDisplayName({ name: row.item_name, sku: row.sku })}
                       </Link>
-                      <span className="num block text-[9px] text-text3">{formatWorldTime(row.world_time_ms)}</span>
+                      <span className="num block text-micro text-text3">{formatWorldTime(row.world_time_ms)}</span>
                     </TD>
                     <TD>
-                      <Badge tone={VENUE_TONE[row.venue] ?? 'neutral'} className="text-[9px]">
+                      <Badge tone={VENUE_TONE[row.venue] ?? 'neutral'} className="text-micro">
                         {VENUE_LABEL[row.venue] ?? row.venue.toUpperCase()}
                       </Badge>
                     </TD>

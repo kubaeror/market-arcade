@@ -258,7 +258,7 @@ export function StickerCraftModal({
                   inputSize="sm"
                 />
                 {stacksQuery.isLoading ? (
-                  <SkeletonRows rows={3} />
+                  <SkeletonRows rows={3} label="Loading…" />
                 ) : stacksQuery.isError ? (
                   <InlineError
                     error={stacksQuery.error}
@@ -300,7 +300,7 @@ export function StickerCraftModal({
                           <span
                             className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
                             style={{
-                              background: `radial-gradient(100% 100% at 50% 0%, ${stack.rarity_color}28, #16141d 72%)`,
+                              background: `radial-gradient(100% 100% at 50% 0%, ${stack.rarity_color}28, var(--color-hero-to) 72%)`,
                             }}
                           >
                             <ItemImage
@@ -313,7 +313,7 @@ export function StickerCraftModal({
                             <p className="truncate text-xs font-semibold text-text" title={stackName}>
                               {stackName}
                             </p>
-                            <p className="num mt-0.5 text-[10px] text-text3">
+                            <p className="num mt-0.5 text-micro text-text3">
                               {formatQty(stack.qty)} in stack · {formatUsd(stack.unit_value_cents)} unit FVM
                             </p>
                           </div>
@@ -359,7 +359,7 @@ export function StickerCraftModal({
           )}
 
           {totalSelected > freeSlots && (
-            <p className="text-[11px] text-loss">
+            <p className="text-micro text-loss">
               Only {freeSlots} free slot{freeSlots === 1 ? '' : 's'} remain — pick fewer stickers.
             </p>
           )}

@@ -15,17 +15,24 @@ export type BadgeTone =
   | 'brand'
   | 'mint'
 
+const INFO_TONE = 'bg-lavender-dim/12 text-lavender-dim border-lavender-dim/25'
+const BRAND_TONE = 'bg-lavender/14 text-lavender border-lavender/25'
+const PROFIT_TONE = 'bg-profit/14 text-profit border-profit/25'
+
 const TONES: Record<BadgeTone, string> = {
   neutral: 'bg-white/6 text-text2 border-white/10',
-  lavender: 'bg-lavender/14 text-lavender border-lavender/25',
-  'lavender-dim': 'bg-lavender-dim/12 text-lavender-dim border-lavender-dim/25',
-  profit: 'bg-profit/14 text-profit border-profit/25',
+  lavender: BRAND_TONE,
+  // Legacy alias kept for callers; resolves to the canonical info tone.
+  'lavender-dim': INFO_TONE,
+  profit: PROFIT_TONE,
   loss: 'bg-loss/14 text-loss border-loss/25',
   warn: 'bg-warn/14 text-warn border-warn/25',
-  info: 'bg-lavender-dim/14 text-lavender-dim border-lavender-dim/25',
+  info: INFO_TONE,
   outline: 'bg-transparent text-text2 border-line-strong',
-  brand: 'bg-purple/18 text-lavender border-purple/40',
-  mint: 'bg-mint/12 text-mint border-mint/30',
+  // Legacy alias kept for callers; resolves to the canonical brand/lavender tone.
+  brand: BRAND_TONE,
+  // Legacy alias kept for callers; resolves to the canonical profit/mint tone.
+  mint: PROFIT_TONE,
 }
 
 export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
@@ -38,7 +45,7 @@ export function Badge({ tone = 'neutral', dot = false, mono = false, className, 
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] leading-4 font-medium whitespace-nowrap',
+        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-micro leading-4 font-medium whitespace-nowrap',
         TONES[tone],
         mono && 'num tracking-tight',
         className,
@@ -63,7 +70,7 @@ export function RarityPill({ label, color, className }: RarityPillProps) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap',
+        'inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-micro font-medium whitespace-nowrap',
         className,
       )}
       style={{

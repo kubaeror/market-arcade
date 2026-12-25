@@ -17,8 +17,9 @@ import { lazyNamed } from '../../lib/lazyNamed'
 import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
+import { SkeletonRows } from '../ui/Skeleton'
 import { ErrorState } from '../ui/States'
-import { Tabs } from '../ui/Tabs'
+import { PageTabs } from '../ui/Tabs'
 import { SectionSkeleton } from '../layout/RouteSkeleton'
 import type {
   QuietBuilderRequest,
@@ -128,8 +129,8 @@ export function QuietDesk({ profileId }: QuietDeskProps) {
   }
   if (exposureQuery.isLoading || !exposureQuery.data) {
     return (
-      <div className="panel-surface p-6 text-center text-xs text-text3">
-        Checking Cipher’s clearance and Quiet Desk exposure…
+      <div className="panel-surface p-4">
+        <SkeletonRows rows={4} label="Checking Cipher’s clearance and Quiet Desk exposure…" />
       </div>
     )
   }
@@ -178,10 +179,10 @@ export function QuietDesk({ profileId }: QuietDeskProps) {
                 <h2 className="mt-0.5 font-display text-lg leading-tight font-bold tracking-tight text-text">
                   {cipher?.name ?? 'Tomasz “Cipher” Nowak'}
                 </h2>
-                <p className="mt-0.5 text-[11px] text-text2">{cipher?.role ?? 'Private broker; owns the Quiet Desk'}</p>
+                <p className="mt-0.5 text-body-lg text-text2">{cipher?.role ?? 'Private broker; owns the Quiet Desk'}</p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   <Badge tone="lavender">Cipher trust L{cipher?.level ?? 1}</Badge>
-                  <Badge tone="lavender-dim">Your cut {formatRateBps(cutBps, 1)}</Badge>
+                  <Badge tone="info">Your cut {formatRateBps(cutBps, 1)}</Badge>
                   {exposure.penalty_bps > 0 && (
                     <Badge tone="warn">Penalty +{formatRateBps(exposure.penalty_bps, 1)}</Badge>
                   )}
@@ -189,20 +190,20 @@ export function QuietDesk({ profileId }: QuietDeskProps) {
               </div>
             </div>
             <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-xl border border-line bg-bg/50 px-2 py-2">
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Trust level</p>
+              <div className="rounded-card border border-line bg-bg/50 px-2 py-2">
+                <p className="text-micro tracking-wide text-text3 uppercase">Trust level</p>
                 <p className="num mt-0.5 text-sm font-semibold text-text">L{cipher?.level ?? 1}</p>
               </div>
-              <div className="rounded-xl border border-line bg-bg/50 px-2 py-2">
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Broker cut</p>
+              <div className="rounded-card border border-line bg-bg/50 px-2 py-2">
+                <p className="text-micro tracking-wide text-text3 uppercase">Broker cut</p>
                 <p className="num mt-0.5 text-sm font-semibold text-lavender">{formatRateBps(cutBps, 1)}</p>
               </div>
-              <div className="rounded-xl border border-line bg-bg/50 px-2 py-2">
-                <p className="text-[9px] tracking-wide text-text3 uppercase">Leaks</p>
+              <div className="rounded-card border border-line bg-bg/50 px-2 py-2">
+                <p className="text-micro tracking-wide text-text3 uppercase">Leaks</p>
                 <p className="num mt-0.5 text-sm font-semibold text-text">{exposure.leak_count}</p>
               </div>
             </div>
-            <p className="text-[10px] leading-relaxed text-text3">
+            <p className="text-micro leading-relaxed text-text3">
               Cut is charged on both sides’ FVM and falls with Cipher trust: 4.0% → 3.5% → 3.0% → 2.5% → 2.0%.
             </p>
           </div>
@@ -218,8 +219,8 @@ export function QuietDesk({ profileId }: QuietDeskProps) {
         </Panel>
       </div>
 
-      <div className="flex flex-col gap-2 rounded-xl border border-line bg-surface/60 px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
-        <p className="flex items-start gap-2 text-[11px] leading-relaxed text-text2">
+      <div className="flex flex-col gap-2 rounded-card border border-line bg-surface/60 px-4 py-3 lg:flex-row lg:items-center lg:justify-between">
+        <p className="flex items-start gap-2 text-body-lg leading-relaxed text-text2">
           <EyeOff className="mt-0.5 size-3.5 shrink-0 text-lavender" aria-hidden />
           <span>
             <span className="font-semibold text-text">No public print, no leak unless Cipher’s books slip.</span>{' '}
@@ -233,7 +234,7 @@ export function QuietDesk({ profileId }: QuietDeskProps) {
         </Badge>
       </div>
 
-      <Tabs
+      <PageTabs
         items={tabs}
         value={tab}
         onChange={setTab}
@@ -285,7 +286,7 @@ export function QuietDesk({ profileId }: QuietDeskProps) {
         )}
       </Suspense>
 
-      <div className="flex flex-wrap gap-2 text-[10px] text-text3">
+      <div className="flex flex-wrap gap-2 text-micro text-text3">
         <span className="inline-flex items-center gap-1">
           <Radio className="size-3" aria-hidden /> {indications.length} live indications
         </span>

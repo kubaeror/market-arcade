@@ -18,6 +18,9 @@ impl World {
         let Some(meta) = self.catalog.sku(sku).cloned() else {
             return 0;
         };
+        if !self.is_sku_tradable(sku) || !self.is_sku_promo_eligible(sku) {
+            return 0;
+        }
         if self.vault_virtual_stock_enabled() {
             // Virtual supply already exposes deterministic baseline stock for
             // every SKU (including finite tier-0 floor supply) and must not be

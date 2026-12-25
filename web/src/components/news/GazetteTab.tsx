@@ -41,7 +41,7 @@ export function GazetteTab({
     if (issueQuery.isLoading && !issueQuery.data) {
       return (
         <div className="panel-surface p-4">
-          <SkeletonRows rows={10} />
+          <SkeletonRows rows={10} label="Loading…" />
         </div>
       )
     }
@@ -71,7 +71,7 @@ export function GazetteTab({
   if (listQuery.isLoading && !list) {
     return (
       <div className="panel-surface p-4">
-        <SkeletonRows rows={8} />
+        <SkeletonRows rows={8} label="Loading…" />
       </div>
     )
   }
@@ -94,12 +94,12 @@ export function GazetteTab({
       <section className="panel-surface overflow-hidden">
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
+            <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender">
               <BookOpen className="size-4" aria-hidden />
             </span>
             <div>
               <h2 className="font-display text-sm font-semibold text-text">The Vault Gazette archive</h2>
-              <p className="text-[11px] text-text3">
+              <p className="text-micro text-text3">
                 Weekly newspaper of the simulated economy — published at every week boundary and
                 archived for {list.items.length + 1} issue{list.items.length === 0 ? '' : 's'}.
               </p>
@@ -114,7 +114,7 @@ export function GazetteTab({
           <button
             type="button"
             onClick={() => onSelectIssue(current.issue_number)}
-            className="group relative flex min-h-[220px] flex-col overflow-hidden rounded-card border border-lavender/35 bg-gradient-to-br from-surface via-bg to-[#100f14] p-4 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-lavender/60 hover:shadow-pop"
+            className="group relative flex min-h-[220px] flex-col overflow-hidden rounded-card border border-lavender/35 bg-gradient-to-br from-surface via-bg to-canvas p-4 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-lavender/60 hover:shadow-pop"
           >
             <div
               aria-hidden
@@ -125,12 +125,12 @@ export function GazetteTab({
               }}
             />
             <div className="relative flex items-center justify-between gap-2 border-b border-white/15 pb-2">
-              <span className="font-display text-[10px] tracking-[0.3em] text-text3 uppercase">
+              <span className="font-display text-micro tracking-[0.3em] text-text3 uppercase">
                 The Vault Gazette
               </span>
               <Badge tone="lavender">Preview</Badge>
             </div>
-            <div className="relative mt-3 flex items-center gap-2 text-[10px] text-text3">
+            <div className="relative mt-3 flex items-center gap-2 text-micro text-text3">
               <span className="num">Issue #{current.issue_number}</span>
               <span>·</span>
               <span className="num">
@@ -140,10 +140,10 @@ export function GazetteTab({
             <h3 className="relative mt-2 font-display text-lg leading-snug font-bold text-text">
               {current.cover_headline}
             </h3>
-            <p className="relative mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-text2">
+            <p className="relative mt-1.5 line-clamp-2 text-micro leading-relaxed text-text2">
               {current.cover_lead}
             </p>
-            <span className="relative mt-auto flex items-center gap-1.5 pt-3 text-[11px] font-semibold text-lavender">
+            <span className="relative mt-auto flex items-center gap-1.5 pt-3 text-micro font-semibold text-lavender">
               <Sparkles className="size-3.5" aria-hidden /> Read current week preview
               <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
             </span>
@@ -154,17 +154,17 @@ export function GazetteTab({
               key={issue.issue_number}
               type="button"
               onClick={() => onSelectIssue(issue.issue_number)}
-              className="group flex min-h-[220px] flex-col overflow-hidden rounded-card border border-line bg-gradient-to-br from-surface via-bg to-[#100f14] p-4 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-line-strong hover:shadow-pop"
+              className="group flex min-h-[220px] flex-col overflow-hidden rounded-card border border-line bg-gradient-to-br from-surface via-bg to-canvas p-4 text-left shadow-card transition-all hover:-translate-y-0.5 hover:border-line-strong hover:shadow-pop"
             >
               <div className="flex items-center justify-between gap-2 border-b border-white/12 pb-2">
-                <span className="font-display text-[10px] tracking-[0.3em] text-text3 uppercase">
+                <span className="font-display text-micro tracking-[0.3em] text-text3 uppercase">
                   The Vault Gazette
                 </span>
                 <Badge tone="neutral" mono>
                   #{issue.issue_number}
                 </Badge>
               </div>
-              <div className="mt-3 flex items-center gap-2 text-[10px] text-text3">
+              <div className="mt-3 flex items-center gap-2 text-micro text-text3">
                 <CalendarClock className="size-3" aria-hidden />
                 <span className="num">
                   {formatWorldTime(issue.week_start_ms)} — {formatWorldTime(issue.week_end_ms)}
@@ -173,7 +173,7 @@ export function GazetteTab({
               <h3 className="mt-2 font-display text-base leading-snug font-bold text-text group-hover:text-lavender">
                 {issue.cover_headline}
               </h3>
-              <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-text2">
+              <p className="mt-1.5 line-clamp-2 text-micro leading-relaxed text-text2">
                 {issue.cover_lead}
               </p>
               {issue.featured_items.length > 0 && (
@@ -197,7 +197,7 @@ export function GazetteTab({
                   })}
                 </div>
               )}
-              <span className="mt-auto flex items-center gap-1.5 pt-3 text-[11px] font-semibold text-lavender-dim">
+              <span className="mt-auto flex items-center gap-1.5 pt-3 text-micro font-semibold text-lavender-dim">
                 <Newspaper className="size-3.5" aria-hidden /> Read issue
                 <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden />
               </span>

@@ -38,7 +38,7 @@ pub(super) fn select_skus(world: &crate::world::World) -> (Vec<String>, Vec<Stri
         .catalog
         .skus
         .iter()
-        .filter(|(_, meta)| meta.stackable)
+        .filter(|(id, meta)| meta.stackable && world.is_sku_tradable(id))
         .map(|(id, _)| id.clone())
         .collect();
     stackables.sort();
@@ -46,7 +46,7 @@ pub(super) fn select_skus(world: &crate::world::World) -> (Vec<String>, Vec<Stri
         .catalog
         .skus
         .iter()
-        .filter(|(_, meta)| !meta.stackable)
+        .filter(|(id, meta)| !meta.stackable && world.is_sku_tradable(id))
         .map(|(id, _)| id.clone())
         .collect();
     uniques.sort();

@@ -53,7 +53,7 @@ export function MyLotsPanel({
   })
 
   if (myQuery.isLoading) {
-    return <SkeletonRows rows={5} />
+    return <SkeletonRows rows={5} label="Loading…" />
   }
   if (myQuery.isError) {
     return <ErrorState error={myQuery.error} onRetry={() => void myQuery.refetch()} />
@@ -135,17 +135,17 @@ export function MyLotsPanel({
                   <TR key={bid.bid_id}>
                     <TD className="max-w-[220px]">
                       <p className="truncate text-xs font-semibold text-text">{bid.title || `Lot ${shortRef(bid.lot_id)}`}</p>
-                      <p className="num text-[10px] text-text3" title={bid.lot_id}>
+                      <p className="num text-micro text-text3" title={bid.lot_id}>
                         {shortRef(bid.lot_id)}
                       </p>
                     </TD>
-                    <TD className="text-[11px] text-text3">{lotKindLabel(bid.kind)}</TD>
+                    <TD className="text-body-lg text-text3">{lotKindLabel(bid.kind)}</TD>
                     <TD className="num text-right text-text">{formatUsd(bid.amount_cents)}</TD>
                     <TD>
                       <Badge
                         tone={
                           bid.status === 'active'
-                            ? 'lavender-dim'
+                            ? 'info'
                             : bid.status === 'won'
                               ? 'profit'
                               : bid.status === 'outbid'
@@ -160,7 +160,7 @@ export function MyLotsPanel({
                       <Badge tone={lotStatusTone(bid.lot_status)}>{lotStatusLabel(bid.lot_status)}</Badge>
                     </TD>
                     <TD className="num text-right text-text2">{formatUsd(bid.current_price_cents)}</TD>
-                    <TD className="whitespace-nowrap text-[11px] text-text3">
+                    <TD className="whitespace-nowrap text-body-lg text-text3">
                       {bid.lot_status === 'live' ? (
                         <span className="inline-flex items-center gap-1">
                           ends {formatCountdown(Math.max(0, bid.end_at_ms - worldTimeMs))}
@@ -201,14 +201,14 @@ export function MyLotsPanel({
                       <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
                       <Badge tone="outline">{lotKindLabel(lot.kind)}</Badge>
                     </div>
-                    <p className="mt-0.5 text-[10px] text-text3">
+                    <p className="mt-0.5 text-micro text-text3">
                       <span title={lot.id}>{shortRef(lot.id)}</span> · {lot.bid_count} bid{lot.bid_count === 1 ? '' : 's'} · {lot.watcher_count} watching
                     </p>
                   </div>
                   <p className="num shrink-0 text-sm font-semibold text-text">{lotPrice(lot)}</p>
                 </div>
                 <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
-                  <span className="text-[11px] text-text3">
+                  <span className="text-body-lg text-text3">
                     {lot.status === 'live' && lot.end_at_ms > worldTimeMs ? (
                       <>Ends in {formatCountdown(Math.max(0, lot.end_at_ms - worldTimeMs))}</>
                     ) : lot.status === 'live' ? (
@@ -261,20 +261,20 @@ function MyLotCard({
             <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
             <Badge tone="outline">{lotKindLabel(lot.kind)}</Badge>
           </div>
-          <p className="mt-0.5 text-[10px] text-text3">
+          <p className="mt-0.5 text-micro text-text3">
             <span title={lot.id}>{shortRef(lot.id)}</span> · {lot.item_count} positions ·{' '}
             {lot.unit_count} units · {lot.bid_count} bid{lot.bid_count === 1 ? '' : 's'}
           </p>
         </div>
         <div className="shrink-0 text-right">
           <p className="num text-sm font-semibold text-lavender">{lotPrice(lot)}</p>
-          <p className="text-[9px] tracking-wide text-text3 uppercase">
+          <p className="text-micro tracking-wide text-text3 uppercase">
             {lot.kind === 'bundle_buy_now' ? 'Lot price' : lot.bid_count > 0 ? 'Current bid' : 'Start'}
           </p>
         </div>
       </div>
       {lot.settlement && (
-        <div className="flex flex-wrap gap-x-3 gap-y-0.5 rounded-lg border border-profit/25 bg-profit/6 px-2.5 py-1.5 text-[10px] text-text2">
+        <div className="flex flex-wrap gap-x-3 gap-y-0.5 rounded-inner border border-profit/25 bg-profit/6 px-2.5 py-1.5 text-micro text-text2">
           <span>Hammer {formatUsd(lot.settlement.hammer_cents)}</span>
           <span>Commission {formatUsd(lot.settlement.commission_cents)}</span>
           <span>Net {formatUsd(lot.settlement.seller_proceeds_cents)}</span>
@@ -282,10 +282,10 @@ function MyLotCard({
         </div>
       )}
       {lot.reason && lot.status !== 'settled' && (
-        <p className="text-[10px] text-text3">{lot.reason}</p>
+        <p className="text-micro text-text3">{lot.reason}</p>
       )}
       <div className="flex items-center justify-between gap-2 border-t border-line pt-2">
-        <span className="text-[11px] text-text3">
+        <span className="text-body-lg text-text3">
           {open && lot.end_at_ms > nowMs ? (
             <>Ends in {formatCountdown(Math.max(0, lot.end_at_ms - nowMs))}</>
           ) : lot.closed_at_ms ? (

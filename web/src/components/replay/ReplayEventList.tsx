@@ -21,7 +21,7 @@ export function ReplayEventList({
   onSelectEvent: (event: ReplayEventOption) => void
 }) {
   return (
-          <section className="panel-surface overflow-hidden xl:sticky xl:top-24">
+          <section className="panel-surface overflow-hidden xl:sticky xl:top-[var(--shell-sticky-top)]">
             <header className="border-b border-line px-4 py-3">
               <h2 className="font-display text-sm font-semibold text-text">Events</h2>
               <p className="text-[11px] text-text3">
@@ -48,7 +48,7 @@ export function ReplayEventList({
             </header>
             <div className="max-h-[680px] overflow-y-auto p-2.5">
               {loadingEmpty ? (
-                <SkeletonRows rows={8} />
+                <SkeletonRows rows={8} label="Loading…" />
               ) : filteredEvents.length === 0 ? (
                 <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-[11px] text-text3">
                   No events match this filter yet. Big prints, auction settlements, Quiet Desk leaks,
@@ -73,10 +73,10 @@ export function ReplayEventList({
                           )}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <Badge tone={meta.tone} className="px-1.5 py-0 text-[9px]">
+                            <Badge tone={meta.tone} className="px-1.5 py-0 text-micro">
                               {meta.label}
                             </Badge>
-                            <span className="num text-[9px] text-text3">
+                            <span className="num text-micro text-text3">
                               {formatWorldTime(event.atMs)}
                             </span>
                           </div>

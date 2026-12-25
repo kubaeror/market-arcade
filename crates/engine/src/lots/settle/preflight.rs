@@ -80,6 +80,7 @@ impl crate::world::World {
             if !self.market.seeds.contains_key(&item.sku) {
                 return Err(WorldError::InvalidSku(item.sku.clone()));
             }
+            self.ensure_sku_tradable(&item.sku)?;
         }
         let _ = lot;
         Ok(())

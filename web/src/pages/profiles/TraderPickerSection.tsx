@@ -109,7 +109,7 @@ export function TraderPickerSection({
               profile is available after the session ends.
             </p>
           </div>
-          <Badge tone="brand">x{activeSession.speed}</Badge>
+          <Badge tone="lavender">x{activeSession.speed}</Badge>
         </div>
       )}
 

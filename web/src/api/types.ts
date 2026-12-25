@@ -1587,6 +1587,7 @@ export interface InventoryItem {
   container_opens_available?: number | null
   container_ev_per_open_cents?: number | null
   promo_purchase?: boolean
+  tradable?: boolean
 }
 
 export interface InventoryLockerSummary {
@@ -2182,6 +2183,7 @@ export interface VaultItemSummary {
   preview_stickers?: StickerPreview[]
   delivery_lock_ms?: number
   promo_purchase?: boolean
+  tradable?: boolean
 }
 
 export interface VaultItemsResponse {
@@ -5334,6 +5336,14 @@ export interface OperatorRetireProfileResponse {
   revision: number
   profile: OperatorProfileView
   session_ended: boolean
+}
+
+export interface OperatorDeleteProfileResponse {
+  revision: number
+  deleted_profile_id: string
+  deleted_profile_name: string
+  session_ended: boolean
+  history_preserved: boolean
 }
 
 export interface OperatorWorldResponse {

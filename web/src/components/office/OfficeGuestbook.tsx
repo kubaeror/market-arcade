@@ -26,7 +26,7 @@ export function OfficeGuestbook({
     <section className="panel-surface overflow-hidden">
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
         <div className="flex items-center gap-2.5">
-          <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender">
+          <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-lavender">
             <MessageSquareQuote className="size-4" aria-hidden />
           </span>
           <div>
@@ -85,10 +85,10 @@ export function OfficeGuestbook({
                         note.author_kind === 'rival'
                           ? 'warn'
                           : note.author_kind === 'contact'
-                            ? 'lavender-dim'
+                            ? 'info'
                             : 'neutral'
                       }
-                      className="px-1.5 py-0 text-[9px]"
+                      className="px-1.5 py-0 text-micro"
                     >
                       {humanizeKey(note.author_kind)}
                     </Badge>

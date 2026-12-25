@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { Check, Layers, Plus } from 'lucide-react'
 
 import type { InventoryItem } from '../../api/types'
@@ -15,9 +14,9 @@ import {
 } from '../../lib/inventory'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
-import { buttonClasses } from '../ui/buttonClasses'
-import { EmptyState, ErrorState } from '../ui/States'
-import { ItemImage } from '../ui/ItemImage'
+import { ButtonLink } from '../ui/ButtonLink'
+import { EmptyState, ErrorState, InlineEmpty } from '../ui/States'
+import { ItemFrame } from '../ui/ItemFrame'
 import { SearchInput } from '../ui/SearchInput'
 import { Select } from '../ui/Select'
 import { SkeletonRows } from '../ui/Skeleton'
@@ -116,13 +115,13 @@ export function TradeUpCandidatePanel({
   }, [collectionFilter, eligibleCandidates, rarityFilter, search, sort, stattrakFilter, wearFilter])
 
   return (
-    <section className="panel-surface flex max-h-[calc(100vh-140px)] min-h-[420px] flex-col overflow-hidden xl:sticky xl:top-[120px]">
+    <section className="panel-surface flex max-h-[calc(100vh-var(--shell-sticky-top)-16px)] min-h-[420px] flex-col overflow-hidden xl:sticky xl:top-[var(--shell-sticky-top)]">
       <header className="flex items-center justify-between gap-2 border-b border-line px-3 py-3">
         <div>
           <h2 className="flex items-center gap-2 font-display text-sm font-semibold text-text">
             <Layers className="size-4 text-lavender" aria-hidden /> Eligible instances
           </h2>
-          <p className="mt-0.5 text-[10px] text-text3">
+          <p className="mt-0.5 text-micro text-text3">
             {filteredCandidates.length} shown · {eligibleCandidates.length} eligible for {mode}
           </p>
         </div>
@@ -190,7 +189,7 @@ export function TradeUpCandidatePanel({
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
         {loading ? (
-          <SkeletonRows rows={6} />
+          <SkeletonRows rows={6} label="Loading eligible inputs…" />
         ) : error != null ? (
           <ErrorState
             error={error}
@@ -204,20 +203,20 @@ export function TradeUpCandidatePanel({
             description="Trade-up inputs are unlocked unique weapon skins with a trade-up rarity, not Souvenir or Contraband. Open containers or buy eligible skins to build a contract."
             action={
               <div className="flex flex-wrap justify-center gap-2">
-                <Link to="/vault" className={buttonClasses('primary', 'sm')}>
+                <ButtonLink to="/vault" variant="primary" size="sm">
                   Browse skins
-                </Link>
-                <Link to="/inventory/containers" className={buttonClasses('secondary', 'sm')}>
+                </ButtonLink>
+                <ButtonLink to="/inventory/containers" variant="secondary" size="sm">
                   Container Bay
-                </Link>
+                </ButtonLink>
               </div>
             }
             className="py-8"
           />
         ) : filteredCandidates.length === 0 ? (
-          <p className="rounded-card border border-dashed border-line px-3 py-6 text-center text-xs text-text3">
+          <InlineEmpty className="rounded-card border border-dashed border-line py-6">
             No eligible inputs match these filters.
-          </p>
+          </InlineEmpty>
         ) : (
           <ul className="space-y-1.5">
             {filteredCandidates.map((item) => {
@@ -244,24 +243,18 @@ export function TradeUpCandidatePanel({
                     data-testid="tradeup-candidate"
                     data-sku={item.sku}
                   >
-                    <span
-                      className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-line"
-                      style={{
-                        background: `radial-gradient(100% 100% at 50% 0%, ${item.rarity_color}28, #16141d 72%)`,
-                      }}
-                    >
-                      <ItemImage
-                        image={item.image}
-                        alt={displayName}
-                        className="size-full p-1"
-                        glowColor={item.rarity_color}
-                      />
-                    </span>
+                    <ItemFrame
+                      image={item.image}
+                      alt={displayName}
+                      color={item.rarity_color}
+                      className="size-10 shrink-0 rounded-inner"
+                      imageClassName="p-1"
+                    />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-[11px] font-semibold text-text" title={displayName}>
+                      <p className="truncate text-micro font-semibold text-text" title={displayName}>
                         {displayName}
                       </p>
-                      <p className="num mt-0.5 truncate text-[10px] text-text3">
+                      <p className="num mt-0.5 truncate text-micro text-text3">
                         {formatFloatMicro(item.float_micro)} ·{' '}
                         {[wearLabel(item.wear), editionLabel(item.edition)].filter(Boolean).join(' · ')}
                       </p>
@@ -269,9 +262,9 @@ export function TradeUpCandidatePanel({
                         <RarityPill
                           label={item.rarity_name}
                           color={item.rarity_color}
-                          className="px-1.5 py-0 text-[9px]"
+                          className="px-1.5 py-0 text-micro"
                         />
-                        <span className="num text-[10px] text-text2">
+                        <span className="num text-micro text-text2">
                           {formatUsd(item.unit_value_cents)}
                         </span>
                       </div>

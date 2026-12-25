@@ -25,7 +25,12 @@ impl crate::world::World {
         let profile = self
             .profile(profile_id)
             .ok_or(WorldError::ProfileNotFound)?;
-        Ok(profile.trade_favorites.iter().cloned().collect())
+        Ok(profile
+            .trade_favorites
+            .iter()
+            .filter(|sku| self.is_sku_tradable(sku))
+            .cloned()
+            .collect())
     }
 
     /// Toggles or explicitly sets a SKU in a profile's Trade favorites.
@@ -43,10 +48,18 @@ impl crate::world::World {
         if self.catalog.sku(sku).is_none() {
             return Err(WorldError::InvalidSku(sku.to_string()));
         }
+        let currently = self
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?
+            .trade_favorites
+            .contains(sku);
+        let desired = favorite.unwrap_or(!currently);
+        if desired {
+            self.ensure_sku_tradable(sku)?;
+        }
         let profile = self
             .profile_mut(profile_id)
             .ok_or(WorldError::ProfileNotFound)?;
-        let desired = favorite.unwrap_or_else(|| !profile.trade_favorites.contains(sku));
         if desired {
             profile.trade_favorites.insert(sku.to_string());
         } else {

@@ -659,3 +659,58 @@ fn promo_config_requires_achievable_hero_capacity_and_cooling() {
     bundle.config.payload.promos.featured_skus_range = vec![4, 5];
     assert_invalid(&catalog, &bundle, "promos.max_concurrent must cover");
 }
+
+#[test]
+fn non_tradable_quest_loot_is_rejected() {
+    let (catalog, mut bundle) = committed();
+    {
+        let quest = bundle
+            .quests
+            .payload
+            .quests
+            .iter_mut()
+            .find(|quest| {
+                quest
+                    .rewards
+                    .iter()
+                    .any(|reward| reward.kind == "loot" && reward.loot.is_some())
+            })
+            .expect("quest with loot reward");
+        let loot = quest
+            .rewards
+            .iter_mut()
+            .find_map(|reward| reward.loot.as_mut())
+            .expect("loot spec");
+        loot.sku = Some("key-1385_stack".to_owned());
+        loot.base_id = None;
+        loot.category = None;
+        loot.rarity = None;
+    }
+    assert_invalid(&catalog, &bundle, "not reward-eligible");
+
+    let (catalog, mut bundle) = committed();
+    {
+        let quest = bundle
+            .quests
+            .payload
+            .quests
+            .iter_mut()
+            .find(|quest| {
+                quest
+                    .rewards
+                    .iter()
+                    .any(|reward| reward.kind == "loot" && reward.loot.is_some())
+            })
+            .expect("quest with loot reward");
+        let loot = quest
+            .rewards
+            .iter_mut()
+            .find_map(|reward| reward.loot.as_mut())
+            .expect("loot spec");
+        loot.sku = None;
+        loot.base_id = None;
+        loot.category = Some("keys".to_owned());
+        loot.rarity = None;
+    }
+    assert_invalid(&catalog, &bundle, "loot pool has no reward-eligible items");
+}

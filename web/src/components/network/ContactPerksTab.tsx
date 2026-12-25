@@ -31,7 +31,7 @@ export function ContactPerksTab({ contact }: { contact: ContactDetail }) {
                               )}
                             >
                               <div className="flex items-center gap-1.5 sm:flex-col sm:items-start">
-                                <Badge tone={perk.unlocked ? 'lavender-dim' : 'outline'}>L{perk.level}</Badge>
+                                <Badge tone={perk.unlocked ? 'info' : 'outline'}>L{perk.level}</Badge>
                                 <span className="text-[10px] text-text3">Trust L{perk.level}</span>
                               </div>
                               <div className="min-w-0">
@@ -39,12 +39,12 @@ export function ContactPerksTab({ contact }: { contact: ContactDetail }) {
                                 <p className="mt-0.5 text-[11px] leading-relaxed text-text2">{perk.description}</p>
                                 <div className="mt-1.5 flex flex-wrap gap-1">
                                   {perk.feature_tags.map((tag) => (
-                                    <Badge key={tag} tone="neutral" className="px-1.5 py-0 text-[9px] font-normal">
+                                    <Badge key={tag} tone="neutral" className="px-1.5 py-0 text-micro font-normal">
                                       {humanizeKey(tag)}
                                     </Badge>
                                   ))}
                                   {perk.params.cut_bps != null && (
-                                    <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+                                    <Badge tone="lavender" className="px-1.5 py-0 text-micro">
                                       cut {formatPercentBps(perk.params.cut_bps, { signed: false, decimals: 1 })}
                                     </Badge>
                                   )}

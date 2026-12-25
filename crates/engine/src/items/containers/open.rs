@@ -126,7 +126,13 @@ impl crate::world::World {
         {
             return Err(WorldError::ProfileRetired);
         }
-        let container = resolve_container(self, &request.sku)?.clone();
+        let mut container = resolve_container(self, &request.sku)?.clone();
+        container
+            .drop_table
+            .retain(|row| self.is_sku_tradable(&row.target_sku));
+        if container.drop_table.is_empty() {
+            return Err(WorldError::ContainerNotOpenable(container.id.clone()));
+        }
         let container_qty = stack_qty(self, profile_id, &container.sku);
         let key_qty = container
             .key_sku

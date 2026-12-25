@@ -134,6 +134,7 @@ impl From<WorldError> for ApiError {
             WorldError::VaultIntakeFull { sku } => CONFLICT { "sku": sku };
             WorldError::VaultQuotaExceeded { scope, remaining } => CONFLICT { "scope": scope, "remaining": remaining };
             WorldError::VaultBuybackSuspended { sku } => CONFLICT { "sku": sku };
+            WorldError::ItemNotTradable { sku } => CONFLICT { "sku": sku };
             WorldError::VaultOutOfStock { sku, requested, available } => CONFLICT { "sku": sku, "requested": requested, "available": available };
             WorldError::VaultCheckoutConflict { changed_lines, new_total_cents } => CONFLICT { "changed_lines": changed_lines, "new_total_cents": new_total_cents };
             WorldError::DailyContractLimit { max } => CONFLICT { "max": max };
@@ -153,6 +154,7 @@ impl From<WorldError> for ApiError {
             WorldError::CollateralLocked { item_id } => CONFLICT { "item_id": item_id };
             WorldError::MarginGraceActive { deadline_ms } => CONFLICT { "deadline_ms": deadline_ms };
             WorldError::OfficeItemLocked { item_id } => CONFLICT { "item_id": item_id };
+            WorldError::ProfileDeleteBlocked { blockers } => CONFLICT { "blockers": blockers };
 
             // 410 Gone
             WorldError::CodeExpired | WorldError::CodeRevoked | WorldError::ArmoryOfferExpired(_) => GONE;

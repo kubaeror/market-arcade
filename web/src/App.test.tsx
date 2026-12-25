@@ -402,7 +402,7 @@ describe('VAULT730 app smoke', () => {
     render(<App />)
 
     expect(
-      await screen.findByRole('heading', { name: 'Best prices. Instant delivery' }),
+      await screen.findByRole('heading', { name: 'Market' }),
     ).toBeInTheDocument()
     expect(await screen.findByText('PriceBook applied · up to date')).toBeInTheDocument()
     expect(await screen.findByText('For you')).toBeInTheDocument()

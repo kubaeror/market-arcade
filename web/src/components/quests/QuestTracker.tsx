@@ -66,7 +66,7 @@ export function QuestTracker() {
         data-testid="quest-tracker"
       >
         {open ? (
-          <div className="overflow-hidden rounded-2xl border border-lavender/30 bg-[#10151cf5] shadow-pop backdrop-blur">
+          <div className="overflow-hidden rounded-2xl border border-lavender/30 bg-menu/95 shadow-pop backdrop-blur">
             <header className="flex items-center justify-between gap-2 border-b border-line bg-lavender/[0.06] px-3 py-2">
               <button
                 type="button"
@@ -81,7 +81,7 @@ export function QuestTracker() {
                   <span className="block truncate font-display text-xs font-semibold text-text">
                     Quest tracker
                   </span>
-                  <span className="block text-[10px] text-text3">
+                  <span className="block text-micro text-text3">
                     {tracked.length} pinned{readyCount > 0 ? ` · ${readyCount} ready` : ''}
                   </span>
                 </span>
@@ -109,15 +109,15 @@ export function QuestTracker() {
                         <p className="flex flex-wrap items-center gap-1.5">
                           <Link
                             to="/quests"
-                            className="truncate font-display text-[11px] font-semibold text-text hover:text-lavender"
+                            className="truncate font-display text-micro font-semibold text-text hover:text-lavender"
                           >
                             {quest.title}
                           </Link>
-                          <Badge tone={status.tone} className="px-1.5 py-0 text-[9px]">
+                          <Badge tone={status.tone} className="px-1.5 py-0 text-micro">
                             {status.label}
                           </Badge>
                         </p>
-                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[9px] text-text3">
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-micro text-text3">
                           <span>{questCategoryLabel(quest.category)}</span>
                           {remaining != null && remaining > 0 && (
                             <span className="num">expires {formatCountdown(remaining)}</span>
@@ -173,7 +173,7 @@ export function QuestTracker() {
                 )
               })}
             </ul>
-            <div className="flex items-center justify-between border-t border-line px-3 py-1.5 text-[10px] text-text3">
+            <div className="flex items-center justify-between border-t border-line px-3 py-1.5 text-micro text-text3">
               <span className="inline-flex items-center gap-1">
                 <Pin className="size-3 text-lavender" aria-hidden /> Pinned quests persist on the server
               </span>
@@ -187,14 +187,14 @@ export function QuestTracker() {
             type="button"
             onClick={() => setOpen(true)}
             className={cn(
-              'flex items-center gap-2 rounded-full border border-lavender/35 bg-[#10151cf0] px-3 py-2 text-xs font-semibold text-text shadow-pop backdrop-blur transition-colors hover:border-lavender/60',
+              'flex items-center gap-2 rounded-full border border-lavender/35 bg-menu/95 px-3 py-2 text-xs font-semibold text-text shadow-pop backdrop-blur transition-colors hover:border-lavender/60',
             )}
             aria-label="Expand quest tracker"
           >
             <ScrollText className="size-4 text-lavender" aria-hidden />
             Quest tracker
-            <span className="num text-[10px] text-text3">{tracked.length}</span>
-            {readyCount > 0 && <Badge tone="profit" className="px-1.5 py-0 text-[9px]">{readyCount} ready</Badge>}
+            <span className="num text-micro text-text3">{tracked.length}</span>
+            {readyCount > 0 && <Badge tone="profit" className="px-1.5 py-0 text-micro">{readyCount} ready</Badge>}
             <ChevronUp className="size-3.5 text-text3" aria-hidden />
           </button>
         )}

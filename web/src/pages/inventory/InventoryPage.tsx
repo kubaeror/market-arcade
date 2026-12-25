@@ -24,8 +24,10 @@ import { InventoryModals } from '../../components/inventory/InventoryModals'
 import { InventorySummaryCards } from '../../components/inventory/InventorySummaryCards'
 import { InventoryTileGrid } from '../../components/inventory/InventoryTiles'
 import { LockerSidebar } from '../../components/inventory/Lockers'
+import { PageShell } from '../../components/layout/PageShell'
 import { Button } from '../../components/ui/Button'
-import { SkeletonCard } from '../../components/ui/Skeleton'
+import { Select } from '../../components/ui/Select'
+import { SkeletonGrid } from '../../components/ui/Skeleton'
 import { EmptyState, ErrorState } from '../../components/ui/States'
 import {
   buildGroupedSections,
@@ -141,7 +143,7 @@ export function InventoryPage() {
   const hasActiveFilters = hasActiveInventoryFilters(filters)
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
+    <PageShell width="wide">
       <InventoryPageHeader
         data={data}
         filters={filters}
@@ -154,7 +156,7 @@ export function InventoryPage() {
 
       <div className="flex items-start gap-5">
         <div className="hidden w-[250px] shrink-0 lg:block">
-          <div className="sticky top-[120px] max-h-[calc(100vh-136px)] overflow-y-auto pr-0.5">
+          <div className="sticky top-[var(--shell-sticky-top)] max-h-[calc(100vh-var(--shell-sticky-top)-16px)] overflow-y-auto pr-0.5">
             <LockerSidebar
               lockers={data?.lockers ?? []}
               activeLockerId={filters.lockerId}
@@ -174,30 +176,27 @@ export function InventoryPage() {
               onOpenRules={() => setRulesOpen(true)}
               selectedCount={selectedEntries.length}
             />
-            <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2 text-[11px] text-text3 lg:hidden">
+            <div className="flex flex-wrap items-center gap-2 border-t border-line pt-2 text-micro text-text3 lg:hidden">
               <span>Locker:</span>
-              <select
+              <Select
                 aria-label="Filter by locker"
+                size="sm"
                 value={filters.lockerId}
-                onChange={(event) => updateFilters({ lockerId: event.target.value })}
-                className="h-8 rounded-control border border-line bg-bg/70 px-2 text-xs text-text"
-              >
-                <option value="">All Items</option>
-                {(data?.lockers ?? []).map((locker) => (
-                  <option key={locker.id} value={locker.id}>
-                    {locker.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(lockerId) => updateFilters({ lockerId })}
+                options={[
+                  { value: '', label: 'All Items' },
+                  ...(data?.lockers ?? []).map((locker) => ({
+                    value: locker.id,
+                    label: locker.name,
+                  })),
+                ]}
+                containerClassName="w-44"
+              />
             </div>
           </div>
 
           {inventoryQuery.isLoading && !data ? (
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-              {Array.from({ length: 12 }).map((_, index) => (
-                <SkeletonCard key={index} />
-              ))}
-            </div>
+            <SkeletonGrid label="Loading inventory…" count={12} />
           ) : inventoryQuery.isError && !data ? (
             <ErrorState
               error={inventoryQuery.error}
@@ -305,7 +304,7 @@ export function InventoryPage() {
             />
           )}
           {basketBusy && (
-            <p className="text-[11px] text-text3">Preparing Market basket leg…</p>
+            <p className="text-micro text-text3">Preparing Market basket leg…</p>
           )}
         </div>
       </div>
@@ -350,6 +349,6 @@ export function InventoryPage() {
         cancelEntries={cancelEntries}
         cancelling={cancelling}
       />
-    </div>
+    </PageShell>
   )
 }

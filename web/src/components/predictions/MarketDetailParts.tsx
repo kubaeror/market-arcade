@@ -36,14 +36,14 @@ export function MarketCardPriceSummary({
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
         <div className="rounded-lg border border-profit/20 bg-profit/[0.05] px-2.5 py-2">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">YES share</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">YES share</p>
           <p className="num mt-0.5 font-semibold text-profit">
             {formatPredictionCents(yesCents)} · {formatPredictionPercent(yesCents)}
           </p>
           <p className="mt-0.5 text-[10px] text-text3">pays 100¢ if YES</p>
         </div>
         <div className="rounded-lg border border-loss/20 bg-loss/[0.05] px-2.5 py-2">
-          <p className="text-[9px] tracking-wide text-text3 uppercase">NO share</p>
+          <p className="text-micro tracking-wide text-text3 uppercase">NO share</p>
           <p className="num mt-0.5 font-semibold text-loss">
             {formatPredictionCents(noCents)} · {formatPredictionPercent(noCents)}
           </p>

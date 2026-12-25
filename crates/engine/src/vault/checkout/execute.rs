@@ -67,7 +67,7 @@ impl crate::world::World {
                     let (takes, virtual_qty) = self.vault_stack_supply_plan(&line.sku, line.qty)?;
                     StackPlan { takes, virtual_qty }
                 } else {
-                    let takes = match self.plan_sell(
+                    let takes = match self.plan_sell_house(
                         HOUSE_RETAIL_ACTOR,
                         &line.sku,
                         true,

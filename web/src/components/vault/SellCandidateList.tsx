@@ -2,6 +2,11 @@ import type { SellCandidate } from '../../lib/sell'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import {
+  NON_TRADABLE_REASON,
+  NOT_TRADABLE_LABEL,
+  isItemTradable,
+} from '../../lib/tradability'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
 import { QuantityStepper } from '../ui/QuantityControls'
@@ -40,7 +45,7 @@ export function SellCandidateList({
   return (
     <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[11px] text-text3">
+            <div className="flex items-center gap-2 text-micro text-text3">
               <span className="micro-label">Owned items</span>
               <span className="num">{selectedCount} selected</span>
             </div>
@@ -49,7 +54,7 @@ export function SellCandidateList({
                 type="button"
                 onClick={() => onClear()}
                 disabled={selectedCount === 0 || submitting}
-                className="text-[11px] font-medium text-text3 hover:text-text disabled:opacity-40"
+                className="text-micro font-medium text-text3 hover:text-text disabled:opacity-40"
               >
                 Clear
               </button>
@@ -57,7 +62,7 @@ export function SellCandidateList({
                 type="button"
                 onClick={onSelectAll}
                 disabled={submitting}
-                className="text-[11px] font-semibold text-lavender hover:underline disabled:opacity-40"
+                className="text-micro font-semibold text-lavender hover:underline disabled:opacity-40"
               >
                 Select all available
               </button>
@@ -83,13 +88,15 @@ export function SellCandidateList({
                   const displayName = itemDisplayName({ name: candidate.name, sku: candidate.sku })
                   const qty = selection[candidate.key] ?? 0
                   const selected = qty > 0
+                  const tradable = isItemTradable(candidate)
+                  const rowDisabled = candidate.locked || !tradable || submitting
                   const intakeStatus = intakeBySku.get(candidate.sku)
                   return (
                     <div
                       key={candidate.key}
                       className={cn(
                         'rounded-card border p-2 transition-colors',
-                        candidate.locked
+                        candidate.locked || !tradable
                           ? 'border-line/70 bg-bg/30 opacity-65'
                           : selected
                             ? 'border-lavender/35 bg-lavender/[0.04]'
@@ -100,15 +107,16 @@ export function SellCandidateList({
                         <input
                           type="checkbox"
                           checked={selected}
-                          disabled={candidate.locked || submitting}
+                          disabled={rowDisabled}
                           onChange={() => toggleCandidate(candidate)}
-                          aria-label={`Select ${displayName}`}
+                          aria-label={`Select ${displayName}${tradable ? '' : ' (not tradable)'}`}
+                          title={!tradable ? NON_TRADABLE_REASON : undefined}
                           className="mt-1 size-4 shrink-0 accent-purple disabled:opacity-40"
                         />
                         <span
                           className="size-11 shrink-0 overflow-hidden rounded-lg border border-line bg-bg"
                           style={{
-                            background: `radial-gradient(100% 100% at 50% 0%, ${candidate.rarityColor}2c, #16141d 72%)`,
+                            background: `radial-gradient(100% 100% at 50% 0%, ${candidate.rarityColor}2c, var(--color-hero-to) 72%)`,
                           }}
                         >
                           <ItemImage
@@ -125,12 +133,17 @@ export function SellCandidateList({
                             <RarityPill
                               label={candidate.kind === 'stack' ? 'Stack' : 'Instance'}
                               color={candidate.rarityColor}
-                              className="px-1.5 py-0 text-[10px]"
+                              className="px-1.5 py-0 text-micro"
                             />
                             {intakeStatus && (
                               <span className="hidden sm:inline-flex">
                                 <IntakeStateBadge state={intakeStatus.intake_state} scope="SKU" />
                               </span>
+                            )}
+                            {!tradable && (
+                              <Badge tone="neutral" title={NON_TRADABLE_REASON}>
+                                {NOT_TRADABLE_LABEL}
+                              </Badge>
                             )}
                             {candidate.locked && (
                               <Badge tone="warn">
@@ -138,7 +151,7 @@ export function SellCandidateList({
                               </Badge>
                             )}
                           </div>
-                          <p className="mt-0.5 truncate text-[10px] text-text3">
+                          <p className="mt-0.5 truncate text-micro text-text3">
                             {candidate.variantLine} · {formatUsd(candidate.unitValueCents)} FVM
                           </p>
                         </div>
@@ -151,19 +164,19 @@ export function SellCandidateList({
                                 max={candidate.available}
                                 onChange={(value) => setStackQty(candidate, value)}
                                 label={`Sell quantity for ${displayName}`}
-                                disabled={submitting}
+                                disabled={submitting || !tradable}
                                 showSlider={candidate.available > 5}
                                 presets={[1, 5, 10].filter(
                                   (preset) =>
                                     preset < candidate.available && preset !== qty,
                                 )}
                               />
-                              <p className="num mt-1 text-right text-[10px] text-text3">
+                              <p className="num mt-1 text-right text-micro text-text3">
                                 Sell {qty} of {candidate.available}
                               </p>
                             </div>
                           ) : (
-                            <span className="num text-[11px] text-text3">
+                            <span className="num text-micro text-text3">
                               {candidate.kind === 'stack'
                                 ? `${formatQty(candidate.available)} in stack`
                                 : 'Unique ×1'}

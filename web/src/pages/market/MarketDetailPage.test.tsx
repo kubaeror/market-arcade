@@ -299,6 +299,28 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     expect(screen.getByRole('tab', { name: 'Order ticket' })).toBeInTheDocument()
   })
 
+  it('renders a clean empty state for direct non-tradable or missing SKU errors', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith(`/api/market/items/${SKU}`)) {
+        return jsonResponse(
+          {
+            error: {
+              code: 'sku_not_found',
+              message: 'unknown SKU',
+              sku: SKU,
+            },
+          },
+          404,
+        )
+      }
+      return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
+    })
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'SKU not found' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add to basket' })).not.toBeInTheDocument()
+  })
+
   it('keeps the order ticket visible by default and moves book/trades/stats into tabs below', async () => {
     stubApi()
     const user = userEvent.setup()

@@ -10,7 +10,7 @@ export interface AvatarProps {
 }
 
 const SIZES = {
-  xs: 'size-7 text-[10px]',
+  xs: 'size-7 text-micro',
   sm: 'size-9 text-xs',
   md: 'size-11 text-sm',
   lg: 'size-14 text-base',
@@ -38,7 +38,7 @@ export function Avatar({
       )}
       style={{
         borderColor: `${accent}55`,
-        background: `linear-gradient(140deg, ${color} 0%, ${color}cc 55%, #100f14 130%)`,
+        background: `linear-gradient(140deg, ${color} 0%, ${color}cc 55%, var(--color-canvas) 130%)`,
       }}
     >
       <span className="relative z-10 drop-shadow">{initials.slice(0, 3).toUpperCase()}</span>

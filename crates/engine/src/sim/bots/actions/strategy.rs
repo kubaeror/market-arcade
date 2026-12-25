@@ -530,6 +530,9 @@ impl World {
         categories: &[&str],
     ) -> Vec<String> {
         let allowed = |sku: &str| {
+            if !self.is_sku_tradable(sku) {
+                return false;
+            }
             categories.is_empty()
                 || self
                     .catalog
@@ -589,7 +592,7 @@ impl World {
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         let allowed = |sku: &str| {
-            if sku.is_empty() {
+            if sku.is_empty() || !self.is_sku_tradable(sku) {
                 return false;
             }
             let Some(meta) = self.catalog.sku(sku) else {
@@ -900,8 +903,8 @@ impl World {
         let mut listed = 0usize;
         let instances = self.bot_owned_unlocked_instances_bounded(&firm.actor_id, 8);
         for instance in instances {
-            if listed >= 2 {
-                break;
+            if listed >= 2 || !self.is_sku_tradable(&instance.sku) {
+                continue;
             }
             if open_sells.contains(&instance.sku) {
                 continue;
@@ -932,8 +935,8 @@ impl World {
         if listed < 2 {
             let stacks = self.bot_owned_unlocked_stacks_bounded(&firm.actor_id, 6);
             for stack in stacks {
-                if listed >= 2 {
-                    break;
+                if listed >= 2 || !self.is_sku_tradable(&stack.sku) {
+                    continue;
                 }
                 if open_sells.contains(&stack.sku) {
                     continue;
@@ -1235,7 +1238,7 @@ impl World {
         let mut listed = 0usize;
         let stacks = self.bot_owned_unlocked_stacks_bounded(&firm.actor_id, 8);
         for stack in stacks {
-            if listed >= 2 || open_sells.contains(&stack.sku) {
+            if listed >= 2 || open_sells.contains(&stack.sku) || !self.is_sku_tradable(&stack.sku) {
                 continue;
             }
             let fvm = self.sku_fvm_cents(&stack.sku).max(1);
@@ -1263,7 +1266,10 @@ impl World {
         if listed < 2 {
             let instances = self.bot_owned_unlocked_instances_bounded(&firm.actor_id, 6);
             for instance in instances {
-                if listed >= 2 || open_sells.contains(&instance.sku) {
+                if listed >= 2
+                    || open_sells.contains(&instance.sku)
+                    || !self.is_sku_tradable(&instance.sku)
+                {
                     continue;
                 }
                 let fair = crate::vault::pricing::instance_value_cents(self, &instance).max(1);
@@ -1357,9 +1363,7 @@ impl World {
                 if owned_set.contains(sku) {
                     continue;
                 }
-                if let Some(meta) = self.catalog.sku(sku)
-                    && (!meta.stackable || meta.category != "keys")
-                {
+                if self.catalog.sku(sku).is_some() && self.is_sku_tradable(sku) {
                     return Some((sku.clone(), collection.clone()));
                 }
             }
@@ -1385,7 +1389,9 @@ impl World {
             if candidates.len() >= 8 {
                 break;
             }
-            if self.catalog.sku(sku).is_some_and(|meta| !meta.stackable) && seen.insert(sku.clone())
+            if self.is_sku_tradable(sku)
+                && self.catalog.sku(sku).is_some_and(|meta| !meta.stackable)
+                && seen.insert(sku.clone())
             {
                 candidates.push(sku.clone());
             }
@@ -1409,8 +1415,8 @@ impl World {
                 .unwrap_or(0);
                 for step in 0..pool.len().min(16) {
                     let sku = &pool[(start + step) % pool.len()];
-                    if let Some(meta) = self.catalog.sku(sku)
-                        && !meta.stackable
+                    if self.is_sku_tradable(sku)
+                        && self.catalog.sku(sku).is_some_and(|meta| !meta.stackable)
                     {
                         if seen.insert(sku.clone()) {
                             candidates.push(sku.clone());
@@ -1522,10 +1528,15 @@ impl World {
         let generic = firm
             .focus_skus
             .iter()
-            .find(|sku| self.catalog.sku(sku).is_some_and(|meta| !meta.stackable))
+            .find(|sku| {
+                self.is_sku_tradable(sku)
+                    && self.catalog.sku(sku).is_some_and(|meta| !meta.stackable)
+            })
             .or_else(|| {
-                hot.iter()
-                    .find(|sku| self.catalog.sku(sku).is_some_and(|meta| !meta.stackable))
+                hot.iter().find(|sku| {
+                    self.is_sku_tradable(sku)
+                        && self.catalog.sku(sku).is_some_and(|meta| !meta.stackable)
+                })
             })
             .cloned();
         let mut generic_with_souvenir = false;
@@ -1580,13 +1591,19 @@ impl World {
                     .chain(hot.iter())
                     .chain(owned_skus.iter())
                     .find(|sku| {
-                        self.catalog
-                            .sku(sku)
-                            .is_some_and(|meta| meta.edition.as_deref() == Some("souvenir"))
+                        self.is_sku_tradable(sku)
+                            && self
+                                .catalog
+                                .sku(sku)
+                                .is_some_and(|meta| meta.edition.as_deref() == Some("souvenir"))
                     })
                     .cloned();
                 let souvenir = explicit_souvenir.or_else(|| {
                     let pool = self.catalog.skus_in_edition("souvenir");
+                    let pool: Vec<&String> = pool
+                        .iter()
+                        .filter(|sku| self.is_sku_tradable(sku))
+                        .collect();
                     if pool.is_empty() {
                         return None;
                     }
@@ -1597,7 +1614,7 @@ impl World {
                     );
                     let index =
                         usize::try_from(mix % u64::try_from(pool.len()).unwrap_or(1)).unwrap_or(0);
-                    pool.get(index).cloned()
+                    pool.get(index).map(|sku| (*sku).clone())
                 });
                 if let Some(sku) = souvenir
                     && !targets.iter().any(|target| target.sku == sku)
@@ -1736,7 +1753,7 @@ impl World {
         let open_sells = self.bot_open_order_skus(&firm.actor_id, OrderSide::Sell);
         let stacks = self.bot_owned_unlocked_stacks_bounded(&firm.actor_id, 10);
         for stack in stacks {
-            if open_sells.contains(&stack.sku) {
+            if open_sells.contains(&stack.sku) || !self.is_sku_tradable(&stack.sku) {
                 continue;
             }
             let Some(meta) = self.catalog.sku(&stack.sku) else {

@@ -62,6 +62,7 @@ impl World {
                 stack.qty > 0
                     && !stack.is_locked(now)
                     && !stack.is_collateral()
+                    && self.is_sku_tradable(&stack.sku)
                     && sku.is_none_or(|wanted| stack.sku == wanted)
             })
             .min_by(|a, b| {
@@ -88,7 +89,11 @@ impl World {
             };
         instances
             .into_iter()
-            .filter(|instance| !instance.is_escrowed() && !instance.is_locked(now))
+            .filter(|instance| {
+                !instance.is_escrowed()
+                    && !instance.is_locked(now)
+                    && self.is_sku_tradable(&instance.sku)
+            })
             .min_by(|a, b| a.sku.cmp(&b.sku).then_with(|| a.id.cmp(&b.id)))
             .map(|instance| (instance.id.clone(), instance.sku.clone()))
     }
@@ -136,7 +141,7 @@ impl World {
     /// `multiplier_bps` of each component's FVM. Each item/stack line is
     /// capped through the shared per-SKU helper before summing, so a bundle
     /// of promo-bought items can never fetch more than their promo-aware value.
-    fn bot_lot_max_buy_price(&self, lot: &Lot, multiplier_bps: i64) -> i64 {
+    pub(crate) fn bot_lot_max_buy_price(&self, lot: &Lot, multiplier_bps: i64) -> i64 {
         let base = mul_div_sat(self.lot_fvm_total(lot), multiplier_bps, 10_000).max(1);
         let mut promo_capped = 0i64;
         let mut any_capped = false;
@@ -145,15 +150,19 @@ impl World {
                 .venue_unit_fvm_cents(&item.sku, item.instance_id.as_deref())
                 .max(1);
             let unit_desired = mul_div_sat(unit_fvm, multiplier_bps, 10_000).max(1);
-            let unit_cap = self.bot_promo_aware_max_buy_price(&item.sku, unit_desired);
-            if unit_cap < unit_desired {
-                any_capped = true;
-            }
+            let mut unit_cap = self.bot_promo_aware_max_buy_price(&item.sku, unit_desired);
             let qty = if item.kind == "instance" {
                 1
             } else {
                 i64::try_from(item.qty).unwrap_or(i64::MAX)
             };
+            if let Some(basis) = self.lot_item_promo_guard_basis(item) {
+                let basis_cap = self.promo_purchase_guard_cap(basis) / qty.max(1);
+                unit_cap = unit_cap.min(basis_cap);
+            }
+            if unit_cap < unit_desired {
+                any_capped = true;
+            }
             promo_capped = promo_capped.saturating_add(unit_cap.saturating_mul(qty));
         }
         if any_capped {

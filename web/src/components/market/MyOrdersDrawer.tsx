@@ -129,7 +129,7 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
         />
 
         {query.isLoading ? (
-          <SkeletonRows rows={6} />
+          <SkeletonRows rows={6} label="Loading…" />
         ) : query.isError ? (
           <ErrorState error={query.error} onRetry={() => void query.refetch()} compact />
         ) : tab === 'open' ? (

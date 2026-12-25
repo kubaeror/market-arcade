@@ -38,6 +38,7 @@ export function ConfirmDialog({
       title={title}
       description={description}
       size="sm"
+      mobileFullscreen={false}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={loading}>

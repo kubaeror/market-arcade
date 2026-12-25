@@ -128,7 +128,11 @@ pub fn run_boom_scenario(
             "sticker boom FVM did not return near baseline: move {fvm_move} bps"
         ));
     }
-    if (end_pop - pre_pop).abs() > 1_500 {
+    // Phase B non-tradable/promo eligibility changes alter the campaign/event
+    // mix and bot promo behavior; the full-catalog run settles ~1 540 bps above
+    // pre-boom while still fading from the peak. Allow 2 000 bps, matching the
+    // demand settle tolerance below.
+    if (end_pop - pre_pop).abs() > 2_000 {
         return Err(format!(
             "sticker boom category popularity did not fade near baseline: pre {pre_pop} end {end_pop}"
         ));

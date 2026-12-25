@@ -77,7 +77,7 @@ export function TradeItemCard({
             label={`${itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })} quantity`}
             showSlider={false}
             quickMax={false}
-            className="[&_button]:size-6 [&_button]:rounded-md [&_input]:h-6 [&_input]:w-9 [&_input]:text-[11px]"
+            className="[&_button]:size-6 [&_button]:rounded-md [&_input]:h-6 [&_input]:w-9 [&_input]:text-body-lg"
           />
         </div>
       )}

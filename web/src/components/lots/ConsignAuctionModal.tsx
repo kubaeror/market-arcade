@@ -9,6 +9,7 @@ import { cn } from '../../lib/cn'
 import { formatQty, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { clearSelection, normalizeSelectableInventory, selectionUnitCount, type ItemSelection } from '../../lib/items'
+import { countNonTradableItems } from '../../lib/tradability'
 import { AUCTION_DURATIONS_MS, auctionDurationLabel } from '../../lib/lots'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -48,6 +49,10 @@ export function ConsignAuctionModal({
   const inventoryQuery = useInventoryList({ group_by: 'none' }, open)
   const inventory = useMemo(
     () => normalizeSelectableInventory(inventoryQuery.data?.items ?? []),
+    [inventoryQuery.data?.items],
+  )
+  const hiddenNonTradableCount = useMemo(
+    () => countNonTradableItems(inventoryQuery.data?.items ?? []),
     [inventoryQuery.data?.items],
   )
   const [selection, setSelection] = useState<ItemSelection>(clearSelection())
@@ -195,14 +200,14 @@ export function ConsignAuctionModal({
       >
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <div className="space-y-3">
-            <div className="flex items-center justify-between text-[11px] text-text3">
+            <div className="flex items-center justify-between text-body-lg text-text3">
               <span className="micro-label text-text3">1 · Select items</span>
               <span className="num text-text2">
                 {positions} / {MAX_POSITIONS} positions · {formatQty(units)} units
               </span>
             </div>
             {selectionWarning != null && (
-              <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-[11px] text-warn">
+              <p className="rounded-control border border-warn/30 bg-warn/8 px-3 py-2 text-body-lg text-warn">
                 {selectionWarning}
               </p>
             )}
@@ -213,8 +218,9 @@ export function ConsignAuctionModal({
               emptyTitle="No available items"
               emptyDescription="Locked, listed or escrowed items cannot be consigned."
               heightClass="max-h-[320px]"
+              excludedNonTradableCount={hiddenNonTradableCount}
             />
-            {touched && itemsError && <p className="text-[11px] text-loss">{itemsError}</p>}
+            {touched && itemsError && <p className="text-body-lg text-loss">{itemsError}</p>}
           </div>
 
           <div className="space-y-3">
@@ -230,7 +236,7 @@ export function ConsignAuctionModal({
                   touched && titleError ? 'border-loss/60' : 'border-line focus:border-lavender/50',
                 )}
               />
-              <span className="flex justify-between text-[10px] text-text3">
+              <span className="flex justify-between text-micro text-text3">
                 <span>{touched && titleError ? <span className="text-loss">{titleError}</span> : 'Plain text, max 80 chars'}</span>
                 <span className="num">{title.trim().length}/80</span>
               </span>
@@ -244,7 +250,7 @@ export function ConsignAuctionModal({
                 placeholder="Highlight the items, float, stickers or pedigree buyers should know."
                 className="w-full resize-none rounded-control border border-line bg-bg/70 px-3 py-2 text-xs text-text outline-none focus:border-lavender/50"
               />
-              <span className="flex justify-between text-[10px] text-text3">
+              <span className="flex justify-between text-micro text-text3">
                 <span>{descriptionError ?? 'Plain text, max 400 chars'}</span>
                 <span className="num">{description.length}/400</span>
               </span>
@@ -258,7 +264,7 @@ export function ConsignAuctionModal({
                   placeholder="50.00"
                   invalid={touched && Boolean(startError)}
                 />
-                {touched && startError && <span className="text-[10px] text-loss">{startError}</span>}
+                {touched && startError && <span className="text-micro text-loss">{startError}</span>}
               </label>
               <label className="space-y-1">
                 <span className="micro-label text-text3">Duration</span>
@@ -280,7 +286,7 @@ export function ConsignAuctionModal({
                   placeholder="No reserve"
                   invalid={touched && Boolean(reserveError)}
                 />
-                {touched && reserveError && <span className="text-[10px] text-loss">{reserveError}</span>}
+                {touched && reserveError && <span className="text-micro text-loss">{reserveError}</span>}
               </label>
               <label className="space-y-1">
                 <span className="micro-label text-text3">Buy now (optional)</span>
@@ -290,10 +296,10 @@ export function ConsignAuctionModal({
                   placeholder="Optional"
                   invalid={touched && Boolean(buyNowError)}
                 />
-                {touched && buyNowError && <span className="text-[10px] text-loss">{buyNowError}</span>}
+                {touched && buyNowError && <span className="text-micro text-loss">{buyNowError}</span>}
               </label>
             </div>
-            <div className="rounded-xl border border-line bg-bg/50 p-3 text-[11px] leading-relaxed text-text3">
+            <div className="rounded-card border border-line bg-bg/50 p-3 text-body-lg leading-relaxed text-text3">
               <p className="flex items-center gap-1.5 font-display text-xs font-semibold text-text">
                 <Lock className="size-3.5 text-lavender" aria-hidden /> Fees &amp; rules
               </p>
@@ -321,7 +327,7 @@ export function ConsignAuctionModal({
                 </p>
               )}
             </div>
-            <div className="rounded-xl border border-lavender-dim/20 bg-lavender-dim/4 p-3 text-[11px] leading-relaxed text-text3">
+            <div className="rounded-card border border-lavender-dim/20 bg-lavender-dim/4 p-3 text-body-lg leading-relaxed text-text3">
               <p className="font-semibold text-text2">{durationLabel} live auction</p>
               <p className="mt-1">
                 Minimum increment is max($0.50, 2% of current price). Bids in the final 5 game minutes extend the
@@ -379,7 +385,7 @@ export function ConsignAuctionModal({
               {formatUsd(LISTING_FEE_CENTS)}
             </Badge>
           </div>
-          <p className="text-[11px] text-text3">
+          <p className="text-body-lg text-text3">
             5% seller commission is deducted from the final hammer price when the auction settles.
           </p>
           {submitError != null && <InlineError error={submitError} />}

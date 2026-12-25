@@ -18,6 +18,7 @@ import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { clearSelection, normalizeSelectableInventory, type ItemSelection } from '../../lib/items'
+import { countNonTradableItems } from '../../lib/tradability'
 import { bpsToInput, parsePct, parseTopup, selectionUnitCount } from '../../lib/quietDealForm'
 import { quietPctLabel, quietDealStatusLabel } from '../../lib/quiet'
 import { itemDisplayName } from '../../lib/skuDisplay'
@@ -96,6 +97,10 @@ export function QuietDealBuilder({
 
   const inventory = useMemo(
     () => normalizeSelectableInventory(inventoryQuery.data?.items ?? []),
+    [inventoryQuery.data?.items],
+  )
+  const hiddenNonTradableCount = useMemo(
+    () => countNonTradableItems(inventoryQuery.data?.items ?? []),
     [inventoryQuery.data?.items],
   )
   const indicationInventory = useMemo(
@@ -294,6 +299,7 @@ export function QuietDealBuilder({
         bidQty={bidQty}
         inventory={inventory}
         indicationInventory={indicationInventory}
+        excludedNonTradableCount={hiddenNonTradableCount}
         give={give}
         onGiveChange={setGive}
       />
@@ -325,11 +331,11 @@ export function QuietDealBuilder({
                   )}
                 />
               </div>
-              {cpTopupParsed.error && <span className="text-[11px] text-loss">{cpTopupParsed.error}</span>}
+              {cpTopupParsed.error && <span className="text-body-lg text-loss">{cpTopupParsed.error}</span>}
             </label>
           )}
           {mode === 'indication' && indication ? (
-            <div className="rounded-xl border border-line bg-bg/50 p-4 text-xs leading-relaxed text-text2">
+            <div className="rounded-card border border-line bg-bg/50 p-4 text-xs leading-relaxed text-text2">
               The counterparty delivers{' '}
               <span className="font-semibold text-text">
                 {indicationQty} × {indicationName}

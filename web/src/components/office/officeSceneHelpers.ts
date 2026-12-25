@@ -74,7 +74,7 @@ export function officeSlotClass(
   extra?: string,
 ): string {
   return cn(
-    'relative rounded-[9px] transition-all duration-150',
+    'relative rounded-card transition-all duration-150',
     editable &&
       'cursor-pointer hover:ring-2 hover:ring-lavender-dim/50 focus-visible:z-30 focus-visible:ring-2 focus-visible:ring-lavender-dim',
     selected && 'z-30 ring-2 ring-lavender-dim ring-offset-1 ring-offset-[#100f14]',

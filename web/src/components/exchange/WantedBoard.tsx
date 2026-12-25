@@ -16,7 +16,8 @@ import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { SearchInput } from '../ui/SearchInput'
 import { Select } from '../ui/Select'
-import { SkeletonCard } from '../ui/Skeleton'
+import { Panel } from '../ui/Card'
+import { SkeletonGrid } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Tabs } from '../ui/Tabs'
 import { useToast } from '../ui/ToastContext'
@@ -113,27 +114,22 @@ export function WantedBoard() {
 
   return (
     <div className="space-y-4">
-      <div className="panel-surface flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-lavender/30 bg-lavender/10 text-lavender">
-            <Target className="size-5" aria-hidden />
-          </span>
-          <div>
-            <h2 className="font-display text-base font-semibold text-text">Wanted Board</h2>
-            <p className="mt-0.5 max-w-2xl text-xs leading-relaxed text-text2">
-              Post buy orders with escrowed Vault Balance, or fulfill other traders’ ads from your inventory for a
-              direct payout with no seller fee.
-            </p>
-          </div>
-        </div>
-        <Button
-          variant="primary"
-          leftIcon={<Plus className="size-4" />}
-          onClick={() => setCreateOpen(true)}
-        >
-          New wanted ad
-        </Button>
-      </div>
+      <Panel
+        headerVariant="feature"
+        title="Wanted Board"
+        subtitle="Post buy orders with escrowed Vault Balance, or fulfill other traders’ ads from your inventory for a direct payout with no seller fee."
+        icon={<Target className="size-5" aria-hidden />}
+        tone="lavender"
+        action={
+          <Button
+            variant="primary"
+            leftIcon={<Plus className="size-4" aria-hidden />}
+            onClick={() => setCreateOpen(true)}
+          >
+            New wanted ad
+          </Button>
+        }
+      />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <Tabs items={views} value={view} onChange={setView} variant="pills" ariaLabel="Wanted board views" />
@@ -170,11 +166,11 @@ export function WantedBoard() {
       </div>
 
       {activeQuery.isLoading ? (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <SkeletonCard key={index} />
-          ))}
-        </div>
+        <SkeletonGrid
+          count={6}
+          label="Loading wanted ads"
+          columnsClassName="gap-3 md:grid-cols-2 xl:grid-cols-3"
+        />
       ) : activeQuery.isError ? (
         <ErrorState error={activeQuery.error} onRetry={() => void activeQuery.refetch()} />
       ) : filtered.length === 0 ? (
@@ -217,7 +213,7 @@ export function WantedBoard() {
         />
       ) : (
         <>
-          <p className="text-[11px] text-text3">
+          <p className="text-micro text-text3">
             Showing <span className="num text-text2">{filtered.length}</span> ad{filtered.length === 1 ? '' : 's'}
             {view === 'for_you' ? ' matching your inventory' : ''}
           </p>

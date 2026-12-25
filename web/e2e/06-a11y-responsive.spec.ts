@@ -22,7 +22,29 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
     // Respect reduced motion so fade-in animations finish instantly; scanning
     // mid-animation produces false contrast failures on translucent ancestors.
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    const routes = ['/market', '/vault', '/inventory', '/trade', '/exchange', '/quests', '/news', '/sticker-boom', '/portfolio', '/armory', '/credit']
+    const routes = [
+      '/market',
+      '/vault',
+      '/inventory',
+      '/trade',
+      '/exchange',
+      '/quests',
+      '/news',
+      '/sticker-boom',
+      '/portfolio',
+      '/armory',
+      '/credit',
+      '/office',
+      '/operator',
+      '/journal',
+      '/replay',
+      '/trade-up',
+      '/predictions',
+      '/hall-of-fame',
+      '/collections',
+      '/screener',
+      '/network',
+    ]
     const serious: string[] = []
     const critical: string[] = []
     for (const route of routes) {
@@ -90,6 +112,140 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
     await mobileNav.getByRole('link', { name: 'Quests' }).click()
     await expect(page).toHaveURL(/\/quests$/)
     await expect(mobileNav).toBeHidden()
+  })
+
+  test('keyboard navigation works for Portfolio tabs and mobile filter drawers', async ({ ctx }) => {
+    await ctx.createTrader({
+      marketCents: 50_000,
+      vaultCents: 50_000,
+      items: [{ sku: BANANA_SKU, quantity: 5 }],
+      goto: '/portfolio',
+    })
+    const { page } = ctx
+    await waitForRouteReady(page)
+
+    // Portfolio segmented tabs expose roving focus with Arrow/Home/End keys.
+    const tablist = page.getByRole('tablist', { name: 'Portfolio sections' })
+    await expect(tablist).toBeVisible()
+    const overview = tablist.getByRole('tab', { name: 'Overview' })
+    await overview.focus()
+    await page.keyboard.press('ArrowRight')
+    const leaderboard = tablist.getByRole('tab', { name: 'Leaderboard' })
+    await expect(leaderboard).toBeFocused()
+    await expect(leaderboard).toHaveAttribute('aria-selected', 'true')
+    await expect(page).toHaveURL(/tab=leaderboard/)
+    await page.keyboard.press('Home')
+    await expect(overview).toBeFocused()
+
+    // Mobile filter bottom sheets trap focus, close on Escape and restore focus.
+    await page.setViewportSize({ width: 390, height: 844 })
+    for (const route of ['/market', '/vault', '/trade']) {
+      await gotoShell(page, route)
+      await waitForRouteReady(page)
+      const trigger = page.getByRole('button', { name: /^Filters/ }).first()
+      await trigger.focus()
+      await trigger.click()
+      const drawer = page.getByRole('dialog', { name: /filters/i })
+      await expect(drawer).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(drawer).toBeHidden()
+      await expect(trigger).toBeFocused()
+    }
+  })
+
+  test('shows search at 1280px, mobile balances at 390px and a compact Trade offer bar', async ({ ctx }) => {
+    test.setTimeout(180_000)
+    await ctx.createTrader({
+      marketCents: 50_000,
+      vaultCents: 50_000,
+      items: [{ sku: BANANA_SKU, quantity: 5 }],
+      goto: '/market',
+    })
+    const { page } = ctx
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await waitForRouteReady(page)
+
+    // Command palette entry is visible in the 1280–1535 gap where primary nav is shown.
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await gotoShell(page, '/market')
+    await waitForRouteReady(page)
+    await expect(page.getByRole('button', { name: 'Open command palette' })).toBeVisible()
+    await expect(page.locator('[data-tour="balances"]')).toBeVisible()
+    await expect(page.getByTestId('market-card').first()).toBeInViewport()
+
+    // Market/Vault keep the catalog above deal shelves within the first viewport.
+    await gotoShell(page, '/vault')
+    await waitForRouteReady(page)
+    await expect(page.getByTestId('vault-card').first()).toBeInViewport()
+
+    // Below md the balance pills collapse, so the mobile drawer exposes Market/Vault balances.
+    await page.setViewportSize({ width: 390, height: 844 })
+    const menuButton = page.getByRole('button', { name: 'Open navigation menu' })
+    await expect(menuButton).toBeVisible()
+    await menuButton.click()
+    const mobileNav = page.getByRole('dialog').filter({
+      hasText: 'Navigate the storefront and trading venue',
+    })
+    const mobileBalances = mobileNav.getByTestId('mobile-balances')
+    await expect(mobileBalances).toBeVisible()
+    await expect(mobileBalances).toContainText('Market Balance')
+    await expect(mobileBalances).toContainText('Vault Balance')
+    await expect(mobileBalances).toContainText(/\$\d[\d,]*\.\d{2}/)
+    await page.keyboard.press('Escape')
+    await expect(mobileNav).toBeHidden()
+
+    // Trade's mobile offer bar stays compact and results remain visible below it.
+    await gotoShell(page, '/trade')
+    await waitForRouteReady(page)
+    const offerBar = page.getByTestId('trade-offer-bar')
+    await expect(offerBar).toBeVisible()
+    const viewport = page.viewportSize()
+    expect(viewport).not.toBeNull()
+    const barBox = await offerBar.boundingBox()
+    expect(barBox).not.toBeNull()
+    expect(barBox!.height).toBeLessThanOrEqual(viewport!.height * 0.35)
+    const grid = page.getByTestId('trade-grid')
+    await expect(grid.getByTestId('trade-item-card').first()).toBeVisible()
+    await page.evaluate(() => window.scrollTo(0, 500))
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
+        }),
+    )
+    const barAfter = await offerBar.boundingBox()
+    expect(barAfter).not.toBeNull()
+    expect(barAfter!.height).toBeLessThanOrEqual(viewport!.height * 0.35)
+    const visibleCards = await grid.getByTestId('trade-item-card').evaluateAll((nodes) =>
+      nodes.slice(0, 24).map((node) => {
+        const rect = node.getBoundingClientRect()
+        return { top: rect.top, bottom: rect.bottom }
+      }),
+    )
+    expect(
+      visibleCards.some(
+        (card) => card.bottom > barAfter!.y + barAfter!.height && card.top < viewport!.height,
+      ),
+    ).toBe(true)
+
+    // On desktop the sticky filter rail stays below the measured offer bar while scrolling.
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await gotoShell(page, '/trade')
+    await waitForRouteReady(page)
+    const filterSidebar = page.getByTestId('trade-filter-sidebar')
+    await expect(filterSidebar).toBeVisible()
+    await page.evaluate(() => window.scrollTo(0, 600))
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()))
+        }),
+    )
+    const desktopBar = await offerBar.boundingBox()
+    const sidebarBox = await filterSidebar.boundingBox()
+    expect(desktopBar).not.toBeNull()
+    expect(sidebarBox).not.toBeNull()
+    expect(sidebarBox!.y).toBeGreaterThanOrEqual(desktopBar!.y + desktopBar!.height - 1)
   })
 
   test('has no horizontal overflow at 360–1680px across key pages', async ({ ctx }) => {

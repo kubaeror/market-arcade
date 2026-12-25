@@ -33,7 +33,7 @@ export function MarketPulseBar({ compact = false }: { compact?: boolean } = {}) 
     return (
       <div
         data-testid="market-pulse-compact"
-        className="flex min-w-0 flex-wrap items-center gap-2 rounded-card border border-line bg-surface/60 px-3 py-1.5 text-[11px]"
+        className="flex min-w-0 flex-wrap items-center gap-2 rounded-card border border-line bg-surface/60 px-3 py-1.5 text-micro"
       >
         <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-text2">
           <Activity className="size-3.5 text-lavender" aria-hidden />
@@ -50,14 +50,14 @@ export function MarketPulseBar({ compact = false }: { compact?: boolean } = {}) 
                 ? 'lavender'
                 : 'profit'
           }
-          className="px-1.5 py-0 text-[9px]"
+          className="px-1.5 py-0 text-micro"
         >
           <Gauge className="size-2.5" aria-hidden /> {humanizeKey(status.regime)}
         </Badge>
         {events.slice(0, 2).map((event) => (
           <span
             key={event.id}
-            className="inline-flex max-w-[220px] items-center gap-1 truncate rounded-full border border-purple/35 bg-purple/10 px-2 py-0.5 text-[10px] text-lavender"
+            className="inline-flex max-w-[220px] items-center gap-1 truncate rounded-full border border-purple/35 bg-purple/10 px-2 py-0.5 text-micro text-lavender"
             title={event.summary || event.description}
           >
             <Flame className="size-2.5 shrink-0" aria-hidden />
@@ -104,7 +104,7 @@ export function MarketPulseBar({ compact = false }: { compact?: boolean } = {}) 
 
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
         {events.length === 0 && macroIds.length === 0 && (
-          <span className="text-[11px] text-text3">
+          <span className="text-micro text-text3">
             No active macro events · fees, locks and intake at baseline
           </span>
         )}
@@ -112,7 +112,7 @@ export function MarketPulseBar({ compact = false }: { compact?: boolean } = {}) 
           <span
             key={event.id}
             className={cn(
-              'inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-1 text-[11px]',
+              'inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-1 text-micro',
               event.tier === 'macro'
                 ? 'border-warn/35 bg-warn/10 text-warn'
                 : 'border-purple/35 bg-purple/10 text-lavender',
@@ -139,7 +139,7 @@ export function MarketPulseBar({ compact = false }: { compact?: boolean } = {}) 
         <CampaignBoomBadges status={status} maxBooms={1} />
       </div>
 
-      <div className="flex shrink-0 items-center gap-3 text-[11px] text-text3">
+      <div className="flex shrink-0 items-center gap-3 text-micro text-text3">
         <span className="hidden items-center gap-1 sm:inline-flex">
           Breadth <span className="num text-text2">
             {formatPercentBps(index.breadth_bps, { signed: false, decimals: 0 })}

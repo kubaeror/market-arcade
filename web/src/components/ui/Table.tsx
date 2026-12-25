@@ -2,12 +2,28 @@ import type { HTMLAttributes, TableHTMLAttributes } from 'react'
 
 import { cn } from '../../lib/cn'
 
-export function Table({ className, ...rest }: TableHTMLAttributes<HTMLTableElement>) {
+export function Table({
+  className,
+  wrapperClassName,
+  compact = false,
+  ...rest
+}: TableHTMLAttributes<HTMLTableElement> & {
+  wrapperClassName?: string
+  /** Compact 11px table body copy for dense ticket/preview panels. */
+  compact?: boolean
+}) {
   return (
     // `relative` keeps a wide table's overflow scoped to this scroll container
     // (otherwise Chromium can widen the document scroll area at narrow widths).
-    <div className="relative w-full overflow-x-auto">
-      <table className={cn('w-full border-collapse text-left text-xs', className)} {...rest} />
+    <div className={cn('relative w-full overflow-x-auto', wrapperClassName)}>
+      <table
+        className={cn(
+          'w-full border-collapse text-left',
+          compact ? 'text-micro' : 'text-xs',
+          className,
+        )}
+        {...rest}
+      />
     </div>
   )
 }
@@ -16,7 +32,7 @@ export function THead({ className, ...rest }: HTMLAttributes<HTMLTableSectionEle
   return (
     <thead
       className={cn(
-        'border-b border-line text-[10px] tracking-[0.12em] text-text3 uppercase',
+        'border-b border-line text-micro tracking-[0.12em] text-text3 uppercase',
         className,
       )}
       {...rest}

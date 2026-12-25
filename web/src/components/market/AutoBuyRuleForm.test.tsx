@@ -67,4 +67,42 @@ describe('AutoBuyRuleForm', () => {
     await waitFor(() => expect(screen.getByText('ask $59.20')).toBeInTheDocument())
     expect(screen.queryByText('ask 5920¢')).not.toBeInTheDocument()
   })
+
+  it('hides non-tradable SKUs from auto-buy target results defensively', async () => {
+    const user = userEvent.setup()
+    const nonTradable = {
+      ...item,
+      sku: 'key-ak47_stack',
+      base_id: 'key-ak47',
+      name: 'AK-47 | Case Key',
+      base_name: 'AK-47 | Case Key',
+      tradable: false,
+    } as unknown as MarketItemSummary
+    vi.spyOn(marketApi, 'items').mockResolvedValue({
+      items: [item, nonTradable],
+      total: 2,
+      page: 1,
+      per_page: 8,
+      total_pages: 1,
+      revision: 1,
+      world_time_ms: 0,
+    })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <AutoBuyRuleForm
+          form={EMPTY_AUTO_BUY_FORM}
+          formError={null}
+          submitting={false}
+          editing={false}
+          onChange={vi.fn()}
+          onCancel={vi.fn()}
+          onSubmit={vi.fn()}
+        />
+      </QueryClientProvider>,
+    )
+    await user.type(screen.getByLabelText('Search SKU to target'), 'ak-47')
+    await waitFor(() => expect(screen.getByText(/AK-47 \| Redline/)).toBeInTheDocument())
+    expect(screen.queryByText('AK-47 | Case Key')).not.toBeInTheDocument()
+  })
 })

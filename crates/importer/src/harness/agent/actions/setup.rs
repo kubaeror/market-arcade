@@ -233,16 +233,27 @@ pub(in crate::harness::agent) fn setup_world(
                 Err(_) => break,
             }
         }
-        let fixture_sku = "key-1385_stack";
+        // Keys are non-tradable and rejected as credit collateral; use a
+        // deterministic tradable case stack as the large collateral fixture.
+        let fixture_sku = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(sku, meta)| {
+                meta.stackable && meta.category == "cases_capsules" && world.is_sku_tradable(sku)
+            })
+            .map(|(sku, _)| sku.clone())
+            .min()
+            .unwrap_or_else(|| first_sku.clone());
         let fixture_qty = 200u64;
-        let basis = world.catalog.sku(fixture_sku).map_or(10_000, |meta| {
+        let basis = world.catalog.sku(&fixture_sku).map_or(10_000, |meta| {
             meta.seed_price_cents
                 .max(1)
                 .saturating_mul(i64::try_from(fixture_qty).unwrap_or(1))
         });
         if let Ok(id) = world.mint_stack(
             &primary,
-            fixture_sku,
+            &fixture_sku,
             fixture_qty,
             basis,
             "harness_collateral",

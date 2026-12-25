@@ -174,7 +174,7 @@ test.describe('Armory, Predictions, Credit, Office, News, Offline Report and Ope
     const trader = await ctx.createTrader({ goto: '/market' })
     const { page } = ctx
     await expect(
-      page.getByRole('heading', { name: 'Best prices. Instant delivery' }),
+      page.getByRole('heading', { name: 'Market', exact: true }),
     ).toBeVisible()
 
     // World speed selector posts the chosen preset.

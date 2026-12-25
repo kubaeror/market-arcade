@@ -230,9 +230,11 @@ fn expected_market_order(
     min_price: Option<i64>,
     max_price: Option<i64>,
 ) -> Vec<String> {
+    let index = engine::catalog_index::CatalogIndex::from_catalog(catalog);
     let mut rows: Vec<(String, i64, Option<i64>, Option<i64>)> = catalog
         .skus
         .iter()
+        .filter(|sku| index.sku_is_tradable(&sku.id))
         .filter_map(|sku| {
             let quote = quotes.get(&sku.id)?;
             let effective = quote.best_ask_cents.unwrap_or(quote.reference_price_cents);
@@ -508,6 +510,13 @@ async fn market_and_vault_reads_match_direct_scans_across_mutations_and_ticks() 
         let mut gainers = Vec::new();
         let mut losers = Vec::new();
         for sku in &state.catalog.skus {
+            let tradable = {
+                let world = state.world.lock().await;
+                world.is_sku_tradable(&sku.id)
+            };
+            if !tradable {
+                continue;
+            }
             let quote = &quotes_anon[&sku.id];
             let Some(change) = quote.change_24h_bps else {
                 continue;
@@ -617,10 +626,12 @@ async fn market_and_vault_reads_match_direct_scans_across_mutations_and_ticks() 
             .iter()
             .map(|sku| (sku.id.clone(), sku.display_name.clone()))
             .collect();
+        let catalog_index = engine::catalog_index::CatalogIndex::from_catalog(&state.catalog);
         let mut expected: Vec<String> = state
             .catalog
             .skus
             .iter()
+            .filter(|sku| catalog_index.sku_is_retail_sellable(&sku.id))
             .filter(|sku| {
                 if sort_mode == "sale" {
                     vault_quotes[&sku.id].promo.is_some()
@@ -723,16 +734,18 @@ async fn market_and_vault_reads_match_direct_scans_across_mutations_and_ticks() 
     // Intake pagination contract + parity with the old per-SKU calculation.
     let intake = fetch_with_cookie(&app, "/api/vault/intake", None).await;
     assert_eq!(intake.status, StatusCode::OK);
-    assert_eq!(intake.json["total"], 4108);
+    assert_eq!(intake.json["total"], 4089);
     assert_eq!(intake.json["page"], 1);
     assert_eq!(intake.json["per_page"], 100);
-    assert_eq!(intake.json["total_pages"], 42);
+    assert_eq!(intake.json["total_pages"], 41);
     let intake_items = intake.json["items"].as_array().expect("intake items");
     assert_eq!(intake_items.len(), 100);
+    let catalog_index = engine::catalog_index::CatalogIndex::from_catalog(&state.catalog);
     let mut expected_skus: Vec<String> = state
         .catalog
         .skus
         .iter()
+        .filter(|sku| catalog_index.sku_is_tradable(&sku.id))
         .map(|sku| sku.id.clone())
         .collect();
     expected_skus.sort();
@@ -776,7 +789,7 @@ async fn market_and_vault_reads_match_direct_scans_across_mutations_and_ticks() 
     assert_eq!(intake_big.json["total_pages"], 9);
     let intake_end = fetch_with_cookie(&app, "/api/vault/intake?page=999", None).await;
     assert_eq!(intake_end.json["items"], json!([]));
-    assert_eq!(intake_end.json["total"], 4108);
+    assert_eq!(intake_end.json["total"], 4089);
     let intake_skus = fetch_with_cookie(
         &app,
         "/api/vault/intake?skus=sticker-34_stack,not-a-sku,sticker-34_stack",

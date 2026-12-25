@@ -4,6 +4,7 @@ import { AlertCircle, Inbox, RefreshCw, WifiOff } from 'lucide-react'
 import { apiErrorCode, errorMessage } from '../../api/client'
 import { cn } from '../../lib/cn'
 import { Button } from './Button'
+import { SkeletonGrid } from './Skeleton'
 
 export interface EmptyStateProps {
   title: string
@@ -61,7 +62,7 @@ export function ErrorState({ error, title, onRetry, className, compact = false }
       </h3>
       <p className="mt-1.5 max-w-md text-xs leading-relaxed text-text2">{errorMessage(error)}</p>
       {code && (
-        <details className="mt-2 text-[10px] text-text3">
+        <details className="mt-2 text-micro text-text3">
           <summary className="cursor-pointer select-none hover:text-text2">Error details</summary>
           <code className="num mt-1 inline-block rounded bg-black/30 px-1.5 py-0.5">
             {code}
@@ -95,6 +96,44 @@ export function InlineError({ error, onRetry }: { error: unknown; onRetry?: () =
           Retry
         </button>
       )}
+    </div>
+  )
+}
+
+export interface PageLoadingStateProps {
+  label?: string
+  count?: number
+  /** Use the compact SkinCard skeleton geometry. */
+  variant?: 'default' | 'skin'
+}
+
+/** In-page loading grid with status semantics; keeps the shell visible. */
+export function PageLoadingState({ label = 'Loading catalog…', count = 12, variant = 'skin' }: PageLoadingStateProps) {
+  return <SkeletonGrid count={count} label={label} variant={variant} />
+}
+
+/** Compact empty state for picker/search result lists. */
+export function InlineEmpty({
+  children,
+  icon,
+  action,
+  className,
+}: {
+  children: ReactNode
+  icon?: React.ReactNode
+  action?: React.ReactNode
+  className?: string
+}) {
+  return (
+    <div
+      className={cn(
+        'flex flex-wrap items-center justify-center gap-1.5 px-3 py-3 text-center text-xs text-text3',
+        className,
+      )}
+    >
+      {icon}
+      <span>{children}</span>
+      {action}
     </div>
   )
 }

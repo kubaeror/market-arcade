@@ -150,7 +150,11 @@ impl World {
             self.inventory
                 .stacks
                 .values()
-                .filter(|stack| stack.owner_id == desk_actor && stack.qty > 0)
+                .filter(|stack| {
+                    stack.owner_id == desk_actor
+                        && stack.qty > 0
+                        && self.is_sku_tradable(&stack.sku)
+                })
                 .map(|stack| stack.sku.clone())
                 .collect()
         } else {
@@ -158,7 +162,10 @@ impl World {
                 .stacks
                 .values()
                 .filter(|stack| {
-                    stack.owner_id == firm.actor_id && stack.qty > 0 && !stack.is_collateral()
+                    stack.owner_id == firm.actor_id
+                        && stack.qty > 0
+                        && !stack.is_collateral()
+                        && self.is_sku_tradable(&stack.sku)
                 })
                 .map(|stack| stack.sku.clone())
                 .collect()

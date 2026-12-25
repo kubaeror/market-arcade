@@ -11,7 +11,7 @@ import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 function kindTone(kind: string): BadgeTone {
   switch (kind) {
     case 'borrow':
-      return 'lavender-dim'
+      return 'info'
     case 'repay':
       return 'profit'
     case 'margin_call':
@@ -34,7 +34,7 @@ export function CreditHistoryPanel({
   return (
     <section className="panel-surface overflow-hidden">
       <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-        <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-text2">
+        <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-text2">
           <History className="size-4" aria-hidden />
         </span>
         <div>

@@ -189,6 +189,50 @@ describe('InventoryTileGrid shared SkinCard', () => {
     )
   })
 
+  it('labels non-tradable key stacks and preserves quantity, value and P/L display', () => {
+    const key = item({
+      kind: 'stack',
+      id: 'stk_key',
+      instance_id: null,
+      stack_id: 'stk_key',
+      sku: 'key-cs20_stack',
+      name: 'CS20 Case Key',
+      base_name: 'CS20 Case Key',
+      category: 'keys',
+      category_name: 'Keys',
+      qty: 5,
+      float_micro: null,
+      wear: null,
+      wear_name: null,
+      edition: null,
+      stickers: [],
+      sticker_previews: [],
+      value_cents: 1_000,
+      unit_value_cents: 200,
+      pnl_cents: -50,
+      item_type: 'key',
+      tradable: false,
+    })
+    const tiles = buildInventoryTiles([key], true)
+    render(
+      <InventoryTileGrid
+        tiles={tiles}
+        layout="grid"
+        selectMode={false}
+        selectedIds={new Set()}
+        onToggleEntry={vi.fn()}
+        onToggleTile={vi.fn()}
+        onOpenEntry={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+      />,
+    )
+    expect(screen.getAllByText('Not tradable').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByTitle(/Keys and collectible medals\/trophies are not tradable/).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('×5')).toBeInTheDocument()
+    expect(screen.getByText(/\$10\.00/)).toBeInTheDocument()
+    expect(screen.getByText(/-?\$0\.50/)).toBeInTheDocument()
+  })
+
   it('preserves multi-select callbacks across several tiles', async () => {
     const user = userEvent.setup()
     const onToggleEntry = vi.fn()

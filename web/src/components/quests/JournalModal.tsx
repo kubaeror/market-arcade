@@ -80,7 +80,7 @@ export function JournalModal({ open, onClose }: { open: boolean; onClose: () => 
                     {journal.campaign.legacy_unlocked ? 'Legacy contracts unlocked' : 'Legacy locked'}
                   </p>
                 </div>
-                <Badge tone={journal.campaign.paths_unlocked ? 'lavender-dim' : 'outline'}>
+                <Badge tone={journal.campaign.paths_unlocked ? 'info' : 'outline'}>
                   {chapterProgress}% campaign
                 </Badge>
               </div>
@@ -182,7 +182,7 @@ export function JournalModal({ open, onClose }: { open: boolean; onClose: () => 
                         {flag.description || 'Story flag'}
                       </p>
                     </div>
-                    <Badge tone={flag.set ? 'lavender-dim' : 'outline'} className="shrink-0">
+                    <Badge tone={flag.set ? 'info' : 'outline'} className="shrink-0">
                       {flag.set ? 'Set' : 'Unset'}
                     </Badge>
                   </div>
@@ -228,12 +228,12 @@ export function JournalModal({ open, onClose }: { open: boolean; onClose: () => 
                       <Badge tone="outline">{humanizeKey(entry.kind)}</Badge>
                       {entry.quest_id && <span className="num text-[10px] text-text3">{entry.quest_id}</span>}
                       {entry.choice_id && (
-                        <Badge tone="lavender" className="text-[9px]">
+                        <Badge tone="lavender" className="text-micro">
                           choice: {entry.choice_id}
                         </Badge>
                       )}
                       {entry.flag && (
-                        <Badge tone="lavender-dim" className="text-[9px]">
+                        <Badge tone="info" className="text-micro">
                           flag: {entry.flag}
                         </Badge>
                       )}

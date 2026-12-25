@@ -126,6 +126,47 @@ impl World {
         Ok(snapshot)
     }
 
+    /// Permanently deletes one profile atomically: ends any active session
+    /// (preserving the deferred catch-up window semantics of
+    /// [`World::retire_profile`]), runs the complete retirement cleanup, checks
+    /// that no open references remain and purges the profile row plus private
+    /// profile-scoped state. Terminal public history (Global Tape, ledger
+    /// records, terminal Wanted ads/fills, Lot records/bids/settlements,
+    /// prediction tape, shared Exchange offers and public recent trades) is
+    /// preserved. If any open reference remains, returns
+    /// [`WorldError::ProfileDeleteBlocked`] with blocker tags and leaves the
+    /// world completely unchanged. Deleting an already-retired profile is
+    /// supported; deleting a missing or already-deleted profile returns
+    /// [`WorldError::ProfileNotFound`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::ProfileNotFound`], [`WorldError::ProfileDeleteBlocked`]
+    /// or errors propagated from retirement cleanup.
+    pub fn delete_profile(&mut self, profile_id: &str, now_ms: i64) -> Result<Profile, WorldError> {
+        let removed = self
+            .profile(profile_id)
+            .ok_or(WorldError::ProfileNotFound)?
+            .clone();
+        let mut trial = self.clone();
+        if !trial
+            .profile(profile_id)
+            .is_some_and(|profile| profile.retired)
+        {
+            trial.retire_profile(profile_id, now_ms)?;
+        }
+        let cleanup_now = trial.world_time_ms.max(now_ms);
+        trial.cleanup_profile_state_for_retirement(profile_id, cleanup_now);
+        let blockers = trial.profile_purge_blockers(profile_id);
+        if !blockers.is_empty() {
+            return Err(WorldError::ProfileDeleteBlocked { blockers });
+        }
+        trial.purge_profile_state(profile_id);
+        trial.revision = trial.revision.saturating_add(1);
+        *self = trial;
+        Ok(removed)
+    }
+
     /// Number of retired profiles currently retained.
     #[must_use]
     pub fn retired_profile_count(&self) -> usize {
@@ -512,12 +553,20 @@ impl World {
     /// make purging it unsafe.
     #[must_use]
     pub fn profile_has_open_references(&self, profile_id: &str) -> bool {
+        !self.profile_purge_blockers(profile_id).is_empty()
+    }
+
+    /// Returns stable blocker tags for every open/actionable reference that
+    /// would make purging `profile_id` unsafe. Empty when quiesced.
+    #[must_use]
+    pub fn profile_purge_blockers(&self, profile_id: &str) -> Vec<&'static str> {
+        let mut blockers = Vec::new();
         if self
             .active_session
             .as_ref()
             .is_some_and(|session| session.profile_id == profile_id)
         {
-            return true;
+            blockers.push("active_session");
         }
         if self
             .market
@@ -534,7 +583,7 @@ impl World {
                     && iceberg.status == crate::market::state::IcebergStatus::Open
             })
         {
-            return true;
+            blockers.push("market_orders");
         }
         if self
             .exchange
@@ -542,18 +591,18 @@ impl World {
             .values()
             .any(|offer| offer.status.is_open() && offer.involves_profile(profile_id))
         {
-            return true;
+            blockers.push("exchange_offers");
         }
         if self.wanted.ads.values().any(|ad| {
             ad.poster_profile_id.as_deref() == Some(profile_id)
                 && (ad.status == WantedStatus::Open || ad.escrow_remaining_cents > 0)
         }) {
-            return true;
+            blockers.push("wanted_ads");
         }
         if self.quiet.deals.values().any(|deal| {
             deal.profile_id == profile_id && (deal.status.is_open() || deal.escrow.is_some())
         }) {
-            return true;
+            blockers.push("quiet_deals");
         }
         if self.lots.lots.values().any(|lot| {
             lot.is_live()
@@ -565,14 +614,14 @@ impl World {
                             && bid.status == crate::lots::LotBidStatus::Active
                     }))
         }) {
-            return true;
+            blockers.push("live_lots_or_bids");
         }
         if self.credit.accounts.get(profile_id).is_some_and(|account| {
             account.loan.is_some()
                 || !account.collateral_instances.is_empty()
                 || !account.collateral_stacks.is_empty()
         }) {
-            return true;
+            blockers.push("credit_account");
         }
         if self.predictions.markets.values().any(|market| {
             market
@@ -580,7 +629,7 @@ impl World {
                 .get(profile_id)
                 .is_some_and(|position| !position.is_empty())
         }) {
-            return true;
+            blockers.push("prediction_positions");
         }
         if self.leagues.league.memberships.contains_key(profile_id)
             || self.leagues.rival_challenges.iter().any(|challenge| {
@@ -588,7 +637,7 @@ impl World {
                     && matches!(challenge.status.as_str(), "offered" | "active")
             })
         {
-            return true;
+            blockers.push("league_membership");
         }
         if self
             .inventory
@@ -601,16 +650,26 @@ impl World {
                 .values()
                 .any(|stack| stack.owner_id == profile_id && stack.is_collateral())
         {
-            return true;
+            blockers.push("escrowed_inventory");
         }
-        self.profile(profile_id)
+        if self
+            .profile(profile_id)
             .is_some_and(|profile| profile.escrow != crate::profile::Balances::default())
+        {
+            blockers.push("escrow_balance");
+        }
+        blockers
     }
 
-    /// Removes a quiesced retired profile and all per-profile state. Global
-    /// bounded market histories (Global Tape, market recent trades, MIB and
-    /// historical ledger tail for other profiles) are retained by design;
-    /// this profile's own ledger tail and private records are removed.
+    /// Removes a quiesced retired profile and its private per-profile state.
+    /// Terminal public history is retained by design: Global Tape prints,
+    /// ledger records, public market recent trades, terminal Wanted ads and
+    /// fills, Lot House records/bids/settlements, prediction tape entries,
+    /// prediction subject references needed for active markets and terminal
+    /// Exchange offers shared with another local profile. Private state
+    /// (inventory, progression, credit, office, journal, Quiet history,
+    /// vault intake quotas, idempotency entries, MIB signals and per-profile
+    /// notifications) is removed.
     #[allow(clippy::too_many_lines)]
     fn purge_profile_state(&mut self, profile_id: &str) {
         let mut removed_item_ids: BTreeSet<String> = BTreeSet::new();
@@ -659,19 +718,27 @@ impl World {
             .icebergs
             .retain(|_, iceberg| iceberg.owner_id != profile_id);
 
-        // Exchange / OTC per-profile records.
+        // Exchange: remove private desk offers owned by the deleted profile,
+        // but keep terminal offers where another local profile is a
+        // counterparty so that profile's trade history stays intact.
         let partner_ref = format!("{}{}", crate::venues::PROFILE_PREFIX, profile_id);
-        self.exchange
-            .offers
-            .retain(|_, offer| offer.profile_id != profile_id && offer.partner_id != partner_ref);
+        self.exchange.offers.retain(|_, offer| {
+            let deleted_is_player = offer.profile_id == profile_id;
+            let deleted_is_partner = offer.partner_id == partner_ref;
+            if !deleted_is_player && !deleted_is_partner {
+                return true;
+            }
+            if deleted_is_partner && offer.profile_id != profile_id {
+                return true;
+            }
+            deleted_is_player && offer.partner_id.starts_with(crate::venues::PROFILE_PREFIX)
+        });
         self.otc
             .trades
             .retain(|trade| trade.profile_id != profile_id);
 
-        // Wanted ads posted by the profile.
-        self.wanted.ads.retain(|_, ad| {
-            ad.poster_profile_id.as_deref() != Some(profile_id) && ad.poster_id != profile_id
-        });
+        // Wanted ads/fills are public terminal history after cleanup cancelled
+        // any open ad (escrow refunded); preserve them.
 
         // Quiet Desk: remove private per-profile history and scrub leaks.
         let removed_deals: BTreeSet<String> = self
@@ -696,16 +763,16 @@ impl World {
             .depth_usage
             .retain(|key, _| !key.starts_with(&depth_prefix));
 
-        // Lot House: remove owned lots and watcher entries.
-        self.lots.lots.retain(|_, lot| {
-            lot.owner_id != profile_id && lot.owner_profile_id.as_deref() != Some(profile_id)
-        });
+        // Lot House: preserve terminal lots, bids and settlements as public
+        // history; only drop watcher entries for the deleted profile.
         for lot in self.lots.lots.values_mut() {
             lot.watchers.remove(profile_id);
         }
 
-        // Credit, progression, journal, offline report, catch-up progress.
+        // Credit, vault intake quotas, progression, journal, offline report,
+        // catch-up progress.
         self.credit.accounts.remove(profile_id);
+        self.vault.quotas.remove(profile_id);
         self.progression.players.remove(profile_id);
         if self
             .catchup_progress
@@ -767,9 +834,9 @@ impl World {
         }
 
         // Predictions: positions are already gone; scrub resolved/void subject
-        // refs and this actor's tape rows. Keep an active Open/Closed subject
-        // id so `profile_upper_half` resolves NO (missing profile) rather than
-        // VOID (missing parameter).
+        // refs. Keep an active Open/Closed subject id so `profile_upper_half`
+        // resolves NO (missing profile) rather than VOID (missing parameter),
+        // and preserve prediction tape entries as public trade history.
         for market in self.predictions.markets.values_mut() {
             market.positions.remove(profile_id);
             let active = matches!(
@@ -781,12 +848,9 @@ impl World {
                 market.params.profile_id = None;
             }
         }
-        self.predictions
-            .tape
-            .retain(|entry| entry.actor_id != profile_id);
 
-        // Profile ledger tail, idempotency cache and MIB signals.
-        self.ledger.retain(|entry| entry.profile_id != profile_id);
+        // Idempotency cache entries, MIB signals and private credentials are
+        // removed; the append-only ledger is preserved as public history.
         self.idempotency
             .entries
             .retain(|_, entry| entry.profile_id != profile_id);

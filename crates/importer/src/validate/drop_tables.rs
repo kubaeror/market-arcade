@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context, Result, bail};
 
 use crate::drop_tables::check_drop_table_sum;
-use crate::model::{BaseItem, DropEntry, Sku};
+use crate::model::{BaseItem, DropEntry, Sku, is_base_item_tradable};
 
 fn validate_drop_entry_kind(
     container: &crate::model::Container,
@@ -112,6 +112,13 @@ fn validate_drop_entry<'a>(
             container.id, entry.target_sku
         )
     })?;
+    if !is_base_item_tradable(base) {
+        bail!(
+            "container `{}` drop entry `{}` targets non-tradable item",
+            container.id,
+            entry.target_sku
+        );
+    }
     if sku.base_id != base.id
         || entry.target_kind != sku.kind
         || entry.target_type != base.item_type

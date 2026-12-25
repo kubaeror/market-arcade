@@ -77,7 +77,7 @@ export function ContactCard({
               <p className="truncate text-[11px] text-text2">{contact.role}</p>
               <p className="mt-0.5 truncate text-[10px] text-text3">{contact.firm}</p>
             </div>
-            <Badge tone={locked ? 'outline' : 'lavender-dim'} className="shrink-0 gap-1">
+            <Badge tone={locked ? 'outline' : 'info'} className="shrink-0 gap-1">
               {locked ? 'Locked' : `Trust L${contact.level}`}
             </Badge>
           </div>
@@ -104,7 +104,7 @@ export function ContactCard({
           </Badge>
         ))}
         {allyPaths.map((pathId) => (
-          <Badge key={`ally-${pathId}`} tone="lavender-dim">
+          <Badge key={`ally-${pathId}`} tone="info">
             Ally · {pathName(paths, pathId)}
           </Badge>
         ))}

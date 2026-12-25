@@ -2,6 +2,7 @@ import type { PartnerInfo } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
 import { TRADE_SORTS, type TradeFilters } from '../../lib/tradeFilters'
+import { Button } from '../ui/Button'
 import { Select } from '../ui/Select'
 import { InlineError } from '../ui/States'
 
@@ -60,7 +61,7 @@ export function TradeToolbar({
       : undefined
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface px-3 py-2">
-      <label className="flex min-w-0 items-center gap-2 text-[11px] text-text3">
+      <label className="flex min-w-0 items-center gap-2 text-micro text-text3">
         <span className="whitespace-nowrap">Trade with:</span>
         <Select
           aria-label="Trade partner"
@@ -77,14 +78,14 @@ export function TradeToolbar({
         />
       </label>
       {selectedPartner && (
-        <span className="num hidden text-[11px] text-text3 sm:inline">
+        <span className="num hidden text-micro text-text3 sm:inline">
           {selectedPartner.inventory_positions} positions ·{' '}
           {formatUsd(selectedPartner.vault_balance_cents)} partner Vault
         </span>
       )}
       {partnersError != null && <InlineError error={partnersError} onRetry={onRetryPartners} />}
       <div className="ml-auto flex flex-wrap items-center gap-2">
-        <span className="text-[11px] text-text3">
+        <span className="text-micro text-text3">
           <span className="num font-semibold text-text2">{total.toLocaleString('en-US')}</span>{' '}
           items
         </span>
@@ -97,27 +98,19 @@ export function TradeToolbar({
           options={TRADE_SORTS.map((option) => ({ value: option.value, label: option.label }))}
         />
         {onCopyLink && (
-          <button
-            type="button"
-            onClick={onCopyLink}
-            className="h-8 rounded-control border border-line bg-bg/50 px-2.5 text-[11px] font-medium text-text2 transition-colors hover:border-line-strong hover:text-text"
-          >
+          <Button variant="secondary" size="sm" onClick={onCopyLink}>
             Copy link
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
+        <Button
+          variant={filters.onlyBelowSteam ? 'active' : 'secondary'}
+          size="sm"
           aria-pressed={filters.onlyBelowSteam}
           onClick={() => onFilterChange({ onlyBelowSteam: !filters.onlyBelowSteam, page: 1 })}
-          className={cn(
-            'h-8 rounded-control border px-2.5 text-[11px] font-medium transition-colors',
-            filters.onlyBelowSteam
-              ? 'border-mint/45 bg-mint/12 text-mint'
-              : 'border-line bg-bg/50 text-text2 hover:border-line-strong hover:text-text',
-          )}
+          className={cn(filters.onlyBelowSteam && 'font-semibold')}
         >
           Only below Steam
-        </button>
+        </Button>
       </div>
     </div>
   )

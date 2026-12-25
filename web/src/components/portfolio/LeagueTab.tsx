@@ -84,7 +84,7 @@ export function LeagueTab() {
   if (leagueQuery.isLoading && !league) {
     return (
       <div className="panel-surface p-4">
-        <SkeletonRows rows={8} />
+        <SkeletonRows rows={8} label="Loading…" />
       </div>
     )
   }

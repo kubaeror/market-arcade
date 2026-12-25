@@ -384,3 +384,41 @@ fn one_sided_collection_membership_is_rejected() {
     base.collections = vec![collection_id];
     assert_invalid(&reverse, &dir, "does not contain that base");
 }
+
+#[test]
+fn non_tradable_container_drop_target_is_rejected() {
+    let (mut catalog, dir) = committed();
+    let key_base = catalog
+        .base_items
+        .iter()
+        .find(|base| base.id == "key-1385")
+        .cloned()
+        .expect("key base");
+    let key_sku = catalog
+        .skus
+        .iter()
+        .find(|sku| sku.id == "key-1385_stack")
+        .cloned()
+        .expect("key sku");
+    let mut mutated = false;
+    for container in &mut catalog.containers {
+        if let Some(entry) = container.drop_table.first_mut() {
+            entry.target_base_id = key_base.id.clone();
+            entry.target_sku = key_sku.id.clone();
+            entry.target_kind = key_sku.kind.clone();
+            entry.target_type = key_base.item_type.clone();
+            entry.rarity = key_base.rarity.clone();
+            entry.group = key_base.rarity.clone();
+            entry.is_rare_special = false;
+            entry.stat_trak_chance_bps = 0;
+            entry.stat_trak_sku = None;
+            mutated = true;
+            break;
+        }
+    }
+    assert!(
+        mutated,
+        "curated catalog must contain a container drop table"
+    );
+    assert_invalid(&catalog, &dir, "targets non-tradable item");
+}

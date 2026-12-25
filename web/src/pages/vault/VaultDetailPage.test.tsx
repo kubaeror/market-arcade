@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { VaultItemDetail, VaultItemSummary } from '../../api/types'
+import type { InventoryItem, VaultItemDetail, VaultItemSummary } from '../../api/types'
 import { VaultCartProvider } from '../../context/VaultCartContext'
 import { ToastProvider } from '../../components/ui/ToastProvider'
 import { VaultDetailPage } from './VaultDetailPage'
@@ -135,16 +135,18 @@ function jsonResponse(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) } as Response
 }
 
-function stubApi() {
+function stubApi(options: { detail?: VaultItemDetail; inventoryItems?: InventoryItem[] } = {}) {
+  const activeDetail = options.detail ?? detail
+  const similarItems = activeDetail.sku === other.sku ? [] : [other]
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
     const url = String(input)
-    if (url.startsWith(`/api/vault/items/${SKU}`)) {
-      return jsonResponse(detail)
+    if (url.startsWith(`/api/vault/items/${activeDetail.sku}`)) {
+      return jsonResponse(activeDetail)
     }
     if (url.startsWith('/api/vault/items')) {
       return jsonResponse({
-        items: [other],
-        total: 1,
+        items: similarItems,
+        total: similarItems.length,
         page: 1,
         per_page: 9,
         total_pages: 1,
@@ -165,14 +167,15 @@ function stubApi() {
       })
     }
     if (url.startsWith('/api/inventory')) {
+      const items = options.inventoryItems ?? []
       return jsonResponse({
-        items: [],
+        items,
         groups: [],
-        total: 0,
+        total: items.length,
         instance_count: 0,
-        stack_count: 0,
-        total_units: 0,
-        total_value_cents: 0,
+        stack_count: items.length,
+        total_units: items.reduce((sum, item) => sum + item.qty, 0),
+        total_value_cents: items.reduce((sum, item) => sum + item.value_cents, 0),
         total_cost_basis_cents: 0,
         total_pnl_cents: 0,
         lockers: [],
@@ -226,7 +229,7 @@ function stubApi() {
   })
 }
 
-function renderPage() {
+function renderPage(sku = SKU) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -234,7 +237,7 @@ function renderPage() {
     <QueryClientProvider client={client}>
       <ToastProvider>
         <VaultCartProvider profileId="p_0001">
-          <MemoryRouter initialEntries={[`/vault/${SKU}`]}>
+          <MemoryRouter initialEntries={[`/vault/${sku}`]}>
             <Routes>
               <Route path="/vault/:sku" element={<VaultDetailPage />} />
             </Routes>
@@ -275,5 +278,91 @@ describe('VaultDetailPage CS.MONEY layout', () => {
       'href',
       '/vault/skin-y_ft_normal',
     )
+  })
+
+  it('shows a non-tradable key at normal price with buyback, promo and trade disabled but purchase available', async () => {
+    const keySku = 'key-cs20_stack'
+    const keyDetail: VaultItemDetail = {
+      ...detail,
+      sku: keySku,
+      base_id: 'key-cs20',
+      name: 'CS20 Case Key',
+      base_name: 'CS20 Case Key',
+      category: 'keys',
+      category_name: 'Keys',
+      collection: null,
+      collection_name: null,
+      wear: null,
+      wear_name: null,
+      edition: null,
+      kind: 'stackable',
+      stackable: true,
+      image: 'key-cs20.png',
+      rarity: 'rarity_common',
+      rarity_name: 'Base Grade',
+      rarity_color: '#b0c3d9',
+      provenance_class: 'none',
+      provenance_eligible: false,
+      sale_cents: 250,
+      reference_price_cents: 260,
+      fvm_cents: 250,
+      buyback_cents: null,
+      buyback_available: false,
+      discount_vs_reference_bps: 0,
+      promo_purchase: false,
+      tradable: false,
+      variants: [],
+      instances: [],
+      quote: {
+        ...detail.quote,
+        sku: keySku,
+        stackable: true,
+        sale_cents: 250,
+        buyback_cents: null,
+        normal_buyback_cents: null,
+        promo: detail.promo,
+        buyback_suspended: false,
+        stock_units: 5,
+      },
+      history: [],
+      recent_trades: [],
+    }
+    const ownedKey = {
+      kind: 'stack',
+      id: 'stk_key',
+      instance_id: null,
+      stack_id: 'stk_key',
+      sku: keySku,
+      name: 'CS20 Case Key',
+      base_name: 'CS20 Case Key',
+      image: 'key-cs20.png',
+      rarity_color: '#b0c3d9',
+      qty: 2,
+      locked: false,
+      status: 'available',
+      unit_value_cents: 250,
+      value_cents: 500,
+      wear_name: null,
+      edition: null,
+      float_micro: null,
+      stickers: [],
+      tradable: false,
+    } as unknown as InventoryItem
+    stubApi({ detail: keyDetail, inventoryItems: [ownedKey] })
+    renderPage(keySku)
+
+    expect(await screen.findByRole('heading', { name: 'CS20 Case Key' })).toBeInTheDocument()
+    expect(screen.getAllByText('Not tradable').length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByText(/PROMO/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Flash deal/)).not.toBeInTheDocument()
+    expect(screen.getAllByText('$2.50').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByRole('button', { name: 'Add to cart' })).toBeEnabled()
+    expect(screen.getAllByRole('button', { name: /Buy now/ })[0]).toBeEnabled()
+    expect(screen.queryByRole('link', { name: 'Trade' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Trade unavailable' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sell yours' })).toBeDisabled()
+    expect(
+      screen.getAllByText(/Keys and collectible medals\/trophies are not tradable/).length,
+    ).toBeGreaterThanOrEqual(1)
   })
 })

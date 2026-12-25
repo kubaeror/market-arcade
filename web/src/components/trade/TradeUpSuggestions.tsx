@@ -41,7 +41,7 @@ function SuggestionCard({
   const extraCount = Math.max(0, suggestion.receive_items.length - 1)
   return (
     <article
-      className="flex min-w-0 items-center gap-2 rounded-lg border border-line bg-bg/45 p-2"
+      className="flex min-w-0 items-center gap-2 rounded-inner border border-line bg-bg/45 p-2"
       data-testid="trade-suggestion-card"
     >
       <div
@@ -66,10 +66,10 @@ function SuggestionCard({
           {primaryName ?? 'Receive bundle'}
           {extraCount > 0 ? ` +${extraCount}` : ''}
         </p>
-        <p className="num mt-0.5 text-[11px] font-semibold text-mint">
+        <p className="num mt-0.5 text-body-lg font-semibold text-mint">
           {formatUsd(suggestion.partner_value_cents)}
         </p>
-        <p className="num mt-0.5 text-[10px] text-text3">
+        <p className="num mt-0.5 text-micro text-text3">
           {suggestion.profile_topup_cents > 0
             ? `Top up ${formatUsd(suggestion.profile_topup_cents)}`
             : 'No top-up needed'}
@@ -82,7 +82,7 @@ function SuggestionCard({
         type="button"
         onClick={() => onApply(suggestion)}
         aria-label={`Apply ${primaryName ?? 'suggestion'} · ${formatUsd(suggestion.partner_value_cents)}`}
-        className="h-7 shrink-0 rounded-md border border-purple/45 bg-purple/15 px-2 text-[11px] font-semibold text-lavender transition-colors hover:bg-purple/25"
+        className="h-7 shrink-0 rounded-md border border-purple/45 bg-purple/15 px-2 text-body-lg font-semibold text-lavender transition-colors hover:bg-purple/25"
       >
         Apply
       </button>
@@ -134,21 +134,21 @@ export function TradeUpSuggestions({
           <button
             type="button"
             onClick={() => onCoverCounter(counterCents)}
-            className="inline-flex h-8 items-center gap-1 rounded-control border border-mint/35 bg-mint/10 px-2.5 text-[11px] font-semibold text-mint transition-colors hover:bg-mint/20"
+            className="inline-flex h-8 items-center gap-1 rounded-control border border-mint/35 bg-mint/10 px-2.5 text-body-lg font-semibold text-mint transition-colors hover:bg-mint/20"
           >
             <Wand2 className="size-3.5" aria-hidden /> Cover difference ({formatUsd(counterCents)})
           </button>
         )}
       </div>
       {giveCount === 0 ? (
-        <p className="mt-2 text-[11px] text-text3">
+        <p className="mt-2 text-body-lg text-text3">
           Select items from your inventory to see server-priced receive suggestions and one-click
           upgrades.
         </p>
       ) : suggestQuery.isLoading && !data ? (
         <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {Array.from({ length: 3 }).map((_, index) => (
-            <Skeleton key={index} className="h-[70px] rounded-lg" />
+            <Skeleton key={index} className="h-[70px] rounded-inner" />
           ))}
         </div>
       ) : suggestQuery.isError && !data ? (
@@ -161,11 +161,11 @@ export function TradeUpSuggestions({
       ) : data ? (
         <div className="mt-2 space-y-2.5">
           <div>
-            <p className="mb-1.5 flex items-center gap-1 text-[10px] font-semibold tracking-wide text-text3 uppercase">
+            <p className="mb-1.5 flex items-center gap-1 text-micro font-semibold tracking-wide text-text3 uppercase">
               <ArrowUpRight className="size-3" aria-hidden /> What you can get
             </p>
             {data.suggestions.length === 0 ? (
-              <p className="text-[11px] text-text3">
+              <p className="text-body-lg text-text3">
                 No affordable receive combination fits this give selection and budget.
               </p>
             ) : (
@@ -184,7 +184,7 @@ export function TradeUpSuggestions({
           </div>
           {data.upgrade_targets.length > 0 && (
             <div>
-              <p className="mb-1.5 text-[10px] font-semibold tracking-wide text-text3 uppercase">
+              <p className="mb-1.5 text-micro font-semibold tracking-wide text-text3 uppercase">
                 Trade up to
               </p>
               <div className={cn('grid gap-2 sm:grid-cols-2 xl:grid-cols-3')}>
@@ -200,7 +200,7 @@ export function TradeUpSuggestions({
               </div>
             </div>
           )}
-          <p className="num text-[10px] text-text3">
+          <p className="num text-micro text-text3">
             Server valuation · give {formatUsd(data.give_value_cents)} · top-up budget{' '}
             {formatUsd(data.topup_budget_cents)}
           </p>

@@ -194,7 +194,7 @@ export function MoveToLockerModal({
                     <span className="flex items-center gap-1.5 text-xs font-semibold">
                       <span className="truncate">{locker.name}</span>
                       {locker.is_main && (
-                        <span className="rounded border border-line px-1 text-[9px] font-normal text-text3 uppercase">
+                        <span className="rounded border border-line px-1 text-micro font-normal text-text3 uppercase">
                           Main
                         </span>
                       )}

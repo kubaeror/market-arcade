@@ -97,6 +97,37 @@ summary, and uploads `web/coverage` as the `web-coverage` artifact (7-day
 retention). When adding tests, update the baseline table and thresholds
 together; never lower a threshold without a documented reason.
 
+Design-system guard tests live in `web/src/lib/designSystemGuards.test.ts`
+and run with the normal Vitest suite. They scan production source for
+functional text below 10px, raw hex color utility classes, literal inline-style
+hex, arbitrary radii, page-root max-widths, legacy Badge tone aliases in both
+literal and dynamic `tone={…}` expressions/helper maps, hand-rolled
+`role="tablist"` markup and icon-only `<button>` elements without an accessible
+label; they also assert the shared token set in `web/src/index.css`. Legacy
+files queued for later phases are listed in explicit allowlists inside the
+test; shrink those sets as pages migrate and never add new entries for new
+UI. Shared primitives have focused component tests in
+`web/src/components/ui/primitives.test.tsx`,
+`web/src/components/skins/CardParts.test.tsx`,
+`web/src/components/inventory/InventoryPageHeader.test.tsx`, plus the existing
+`FilterPanel`/`SkinCard`/card storefront suites and `layout/TopBar`/
+`MobileNavDrawer`/`TradeOfferBar` responsive controls. Remaining allowlist
+entries are limited to the decorative OfficeScene art, the public
+landing/picker intrinsic widths and the documented SkinCard radius contract.
+
+`web/e2e/06-a11y-responsive.spec.ts` runs axe (wcag2a/2aa/21a/21aa) across
+21 routes (Market, VAULT730, Inventory, Trade, Exchange, Quests, News,
+Sticker Boom, Portfolio, Armory, Credit, Office, Operator, Journal, Replay,
+Trade-Up, Predictions, Hall of Fame, Collections, Screener, Network), keyboard
+tests for Portfolio segmented tabs and the Market/Vault/Trade mobile filter
+drawers, layout assertions at 390/1280 (command-palette entry visible at 1280,
+mobile drawer wallet balances, compact Trade offer bar with visible results,
+desktop sticky rail offset below the offer bar), and the horizontal-overflow
+sweep at 360–1680px. Visual regression is covered by these deterministic
+layout/visibility assertions rather than pixel snapshots so CI does not depend
+on font/GPU rasterisation baselines; add pixel snapshots only with a documented
+baseline/update workflow.
+
 ## Web bundle-size budget
 
 `web/scripts/check-bundle-size.mjs` inspects `web/dist` after `npm run build`
@@ -114,21 +145,28 @@ job, so a regression fails the PR. The script prints every measured raw/gzip
 size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
-Baseline and budgets on 2026-12-24 (Node 26, Vite production build; includes
-the Auto-Buy / Sniper rules drawer chunk):
+Baseline and budgets on 2026-12-25 (Node 26, Vite production build; includes
+the Auto-Buy / Sniper rules drawer chunk and the integrated H/B/F marketplace
+changes). After Phase H0/H1 foundations + Market/Vault, H2/H3 Trade +
+Exchange/Quiet/Lots, H4/H5 Inventory, Containers, Trade-Up, Auto-Buy and
+secondary-page alignment, H6 QA/polish, and the B/F non-tradable/delete
+integration the measured build is 2,106,417 B raw / 654,382 B gzip total JS
+(one shared bundle per route + entry; CSS counted separately), 152,623 B raw /
+20,961 B gzip CSS and 457,163 B raw / 141,128 B gzip entry JS — still within
+the unchanged budgets below:
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (173 chunks) | 2,114,224 B | 2,160,000 B | 645,350 B | 665,000 B |
-| Total CSS (1 file) | 154,632 B | 165,000 B | 20,791 B | 22,500 B |
-| Largest JS chunk (`assets/index-*.js`) | 452,416 B | 600,000 B | 139,853 B | 175,000 B |
-| Entry JS (`assets/index-*.js`) | 452,416 B | 600,000 B | 139,853 B | 175,000 B |
-| Entry CSS (`assets/index-*.css`) | 154,632 B | 165,000 B | 20,791 B | 22,500 B |
+| Total JS (all chunks) | 2,106,417 B | 2,160,000 B | 654,382 B | 665,000 B |
+| Total CSS (1 file) | 152,623 B | 165,000 B | 20,961 B | 22,500 B |
+| Largest JS chunk (`assets/index-*.js`) | 457,163 B | 600,000 B | 141,128 B | 175,000 B |
+| Entry JS (`assets/index-*.js`) | 457,163 B | 600,000 B | 141,128 B | 175,000 B |
+| Entry CSS (`assets/index-*.css`) | 152,623 B | 165,000 B | 20,961 B | 22,500 B |
 
 Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting
 reduces the entry payload substantially (`543→452 kB` raw) while aggregate
 gzip rises as chunks compress independently; the total-JS gzip budget was
-raised deliberately to 650,000 B for that trade-off. To update
+raised deliberately to 665,000 B for that trade-off. To update
 after an intentional size change: run the build and script, confirm the
 increase is expected/reviewed (e.g. a new dependency or route), then update
 `BUDGETS` in `web/scripts/check-bundle-size.mjs` and the table above in the

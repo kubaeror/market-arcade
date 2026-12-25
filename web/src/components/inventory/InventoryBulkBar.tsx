@@ -20,6 +20,7 @@ import {
   tradeUpModeForRarity,
   tradeUpSlotCount,
 } from '../../lib/inventory'
+import { NON_TRADABLE_REASON, isItemTradable } from '../../lib/tradability'
 import { Button } from '../ui/Button'
 import { Tooltip } from '../ui/Tooltip'
 
@@ -98,7 +99,7 @@ export function InventoryBulkBar({
 }: InventoryBulkBarProps) {
   if (selectedEntries.length === 0) {
     return (
-      <div className="sticky bottom-3 z-30 flex flex-wrap items-center justify-between gap-2 rounded-panel border border-lavender/25 bg-[#221f2cee] px-3 py-2.5 shadow-pop backdrop-blur">
+      <div className="sticky bottom-3 z-30 flex flex-wrap items-center justify-between gap-2 rounded-panel border border-lavender/25 bg-menu/95 px-3 py-2.5 shadow-pop backdrop-blur">
         <p className="text-xs text-text2">
           Multi-select mode — tick tiles or instances to act on many items. Lockers stay separate from
           bulk actions.
@@ -116,6 +117,7 @@ export function InventoryBulkBar({
   const allAvailable = selectedEntries.every(
     (entry) => !entry.locked && entry.status === 'available',
   )
+  const allTradable = selectedEntries.every((entry) => isItemTradable(entry))
   const singleSku = uniqueSkus.size === 1
   const allInstances = selectedEntries.every((entry) => entry.kind === 'instance')
   const allContainers = selectedEntries.every(
@@ -138,27 +140,30 @@ export function InventoryBulkBar({
     ? 'Trade-up inputs must be unique skin instances (stacks cannot be used).'
     : !allAvailable
       ? 'All inputs must be unlocked and available.'
-      : !selectedEntries.every(isTradeUpEligible)
-        ? 'Only eligible weapon skins (not Souvenir, Contraband, knives, gloves or locked) can be used.'
-        : !sameRarity
-          ? 'All inputs must share the same rarity.'
-          : !sameStattrak
-            ? 'All inputs must be StatTrak or all non-StatTrak.'
-            : !tradeUpMode
-              ? 'This rarity cannot be used in a trade-up contract.'
-              : selectedEntries.length > tradeUpSlotCount(tradeUpMode)
-                ? `This contract accepts at most ${tradeUpSlotCount(tradeUpMode)} inputs.`
-                : null
+      : !allTradable
+        ? NON_TRADABLE_REASON
+        : !selectedEntries.every(isTradeUpEligible)
+          ? 'Only eligible weapon skins (not Souvenir, Contraband, knives, gloves or locked) can be used.'
+          : !sameRarity
+            ? 'All inputs must share the same rarity.'
+            : !sameStattrak
+              ? 'All inputs must be StatTrak or all non-StatTrak.'
+              : !tradeUpMode
+                ? 'This rarity cannot be used in a trade-up contract.'
+                : selectedEntries.length > tradeUpSlotCount(tradeUpMode)
+                  ? `This contract accepts at most ${tradeUpSlotCount(tradeUpMode)} inputs.`
+                  : null
 
   const unavailableHint = 'All selected items must be available (not locked or listed in orders).'
+  const tradingHint = !allTradable ? NON_TRADABLE_REASON : unavailableHint
 
   return (
     <div
-      className="sticky bottom-3 z-30 space-y-2 rounded-panel border border-lavender/30 bg-[#221f2cee] px-3 py-2.5 shadow-pop backdrop-blur"
+      className="sticky bottom-3 z-30 space-y-2 rounded-panel border border-lavender/30 bg-menu/95 px-3 py-2.5 shadow-pop backdrop-blur"
       data-testid="inventory-bulk-bar"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 text-[11px] text-text3">
+        <div className="flex flex-wrap items-center gap-2 text-micro text-text3">
           <span className="micro-label text-lavender">Selection</span>
           <span className="num">
             <span className="text-text">{selectedEntries.length}</span> entr
@@ -190,23 +195,29 @@ export function InventoryBulkBar({
           label="Sell to Market"
           icon={<Store className="size-3.5" />}
           tone="lavender-dim"
-          disabled={!allAvailable || selectedEntries.length === 0}
-          hint={unavailableHint}
+          disabled={!allAvailable || !allTradable || selectedEntries.length === 0}
+          hint={tradingHint}
           onClick={() => onSellToMarket(selectedEntries)}
         />
         <BulkAction
           label="Sell to VAULT730"
           icon={<Tag className="size-3.5" />}
           tone="lavender"
-          disabled={!allAvailable}
-          hint={unavailableHint}
+          disabled={!allAvailable || !allTradable}
+          hint={tradingHint}
           onClick={() => onSellToVault(selectedEntries)}
         />
         <BulkAction
           label="List on Market"
           icon={<ListChecks className="size-3.5" />}
-          disabled={!allAvailable || !singleSku}
-          hint={!allAvailable ? unavailableHint : 'Select items of a single SKU to list together.'}
+          disabled={!allAvailable || !allTradable || !singleSku}
+          hint={
+            !allTradable
+              ? NON_TRADABLE_REASON
+              : !allAvailable
+                ? unavailableHint
+                : 'Select items of a single SKU to list together.'
+          }
           onClick={() => onList(selectedEntries)}
         />
         <BulkAction
@@ -219,8 +230,8 @@ export function InventoryBulkBar({
         <BulkAction
           label="Exchange"
           icon={<ArrowLeftRight className="size-3.5" />}
-          disabled={!allAvailable}
-          hint={unavailableHint}
+          disabled={!allAvailable || !allTradable}
+          hint={tradingHint}
           onClick={() => onExchange(selectedEntries)}
         />
         <BulkAction
@@ -248,15 +259,24 @@ export function InventoryBulkBar({
         <BulkAction
           label="Add to basket"
           icon={<ShoppingBasket className="size-3.5" />}
-          disabled={!allAvailable || !singleSku}
+          disabled={!allAvailable || !allTradable || !singleSku}
           hint={
-            !allAvailable
-              ? unavailableHint
-              : 'Select items of a single SKU to add one Market sell leg to the basket.'
+            !allTradable
+              ? NON_TRADABLE_REASON
+              : !allAvailable
+                ? unavailableHint
+                : 'Select items of a single SKU to add one Market sell leg to the basket.'
           }
           onClick={() => onAddToBasket(selectedEntries)}
         />
       </div>
+      {!allTradable && (
+        <p role="note" className="flex items-start gap-1.5 text-[11px] leading-snug text-warn">
+          <XCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          {NON_TRADABLE_REASON} Moving to a locker, opening containers and cancelling orders remain
+          available.
+        </p>
+      )}
     </div>
   )
 }

@@ -97,7 +97,7 @@ export function NotificationsDrawer({
             )}
           >
             {tab.label}
-            <span className="num ml-1 text-[9px] text-text3">{countFor(tab.id)}</span>
+            <span className="num ml-1 text-micro text-text3">{countFor(tab.id)}</span>
           </button>
         ))}
       </div>
@@ -166,7 +166,7 @@ export function NotificationsDrawer({
                           {item.title}
                         </p>
                         {!read && (
-                          <span className="shrink-0 text-[9px] font-semibold tracking-wide text-lavender-dim uppercase">
+                          <span className="shrink-0 text-micro font-semibold tracking-wide text-lavender-dim uppercase">
                             New
                           </span>
                         )}

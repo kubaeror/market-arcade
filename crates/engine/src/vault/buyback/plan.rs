@@ -100,6 +100,7 @@ pub(super) fn plan_buyback(
                     unlock_at_ms: unlock,
                 });
             }
+            world.ensure_sku_tradable(&instance.sku)?;
             let meta = world
                 .catalog
                 .sku(&instance.sku)

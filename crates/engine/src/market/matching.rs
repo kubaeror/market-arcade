@@ -98,12 +98,21 @@ fn collect_virtual_orders(
         }
         // Backed MM buys never fill against promo-tagged taker lots/instances
         // (persistent marker, including after promo/overhang expiry), and an
-        // overpriced MM bid above the current promo-aware cap is skipped even
-        // if a promo was created without an immediate requote.
+        // overpriced automated bid above the current promo-aware cap is
+        // skipped even if a promo was created without an immediate requote.
         if let Some(world) = world
             && opposite == OrderSide::Buy
-            && order.owner_id == crate::market::MARKET_MAKER_ACTOR_ID
+            && world.is_automated_market_actor(&order.owner_id)
             && (taker_promo_sell || price > world.promo_aware_max_buy_price(&order.sku, price))
+        {
+            continue;
+        }
+        // A-1: automated taker buy orders also never lift a resting sell
+        // whose escrow carries promo-purchased units.
+        if let Some(world) = world
+            && taker_side == OrderSide::Buy
+            && world.is_automated_market_actor(taker_owner)
+            && world.escrow_touches_promo(&order.escrow)
         {
             continue;
         }

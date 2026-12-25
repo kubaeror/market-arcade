@@ -1,6 +1,4 @@
 import {
-  ChevronLeft,
-  ChevronRight,
   Layers,
   ListPlus,
   RefreshCw,
@@ -21,9 +19,11 @@ import {
   formatUsd,
   humanizeKey,
 } from '../../lib/format'
-import { Badge } from '../ui/Badge'
+import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
+import { Pagination } from '../ui/Pagination'
+import { SectionHeading } from '../ui/SectionHeading'
 import { SearchInput } from '../ui/SearchInput'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
@@ -102,13 +102,11 @@ export function ScreenerResults({
 
             <section className="panel-surface overflow-hidden">
               <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
-                <div>
-                  <h2 className="font-display text-sm font-semibold text-text">Results</h2>
-                  <p className="text-[11px] text-text3">
-                    {totalMatches} matching SKUs · page {currentPage} of {totalPages}
-                    {isFetching ? ' · refreshing…' : ''}
-                  </p>
-                </div>
+                <SectionHeading
+                  size="sm"
+                  title="Results"
+                  subtitle={`${totalMatches} matching SKUs · page ${currentPage} of ${totalPages}${isFetching ? ' · refreshing…' : ''}`}
+                />
                 <div className="flex flex-wrap items-center gap-2">
                   <SearchInput
                     value={search}
@@ -140,14 +138,14 @@ export function ScreenerResults({
                 </div>
               ) : loading && !hasData ? (
                 <div className="p-4">
-                  <SkeletonRows rows={10} />
+                  <SkeletonRows rows={10} label="Loading screener results…" />
                 </div>
               ) : (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-bg/35 px-4 py-2.5 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-bg/35 px-4 py-2.5 text-micro">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge
-                        tone={selectedSkus.length > 0 ? 'lavender-dim' : 'neutral'}
+                        tone={selectedSkus.length > 0 ? 'info' : 'neutral'}
                         mono
                       >
                         {selectedSkus.length} selected
@@ -180,7 +178,7 @@ export function ScreenerResults({
                         </>
                       )}
                     </div>
-                    <span className="flex items-center gap-1.5 text-[10px] text-text3">
+                    <span className="flex items-center gap-1.5 text-micro text-text3">
                       <ListPlus className="size-3.5" aria-hidden /> Basket has {basketCount}/
                       10 legs · ladder opens the Market ticket
                     </span>
@@ -259,20 +257,12 @@ export function ScreenerResults({
                                     >
                                       {displayName}
                                     </p>
-                                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-text3">
-                                      <span
-                                        className="rounded-full px-1.5 py-0.5"
-                                        style={{
-                                          color: row.rarity_color,
-                                          backgroundColor: `${row.rarity_color}18`,
-                                        }}
-                                      >
-                                        {row.rarity_name}
-                                      </span>
+                                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-micro text-text3">
+                                      <RarityPill label={row.rarity_name} color={row.rarity_color} />
                                       <span>{row.category_name}</span>
                                     </div>
                                     <span
-                                      className="num block max-w-[200px] truncate text-[9px] text-text3"
+                                      className="num block max-w-[200px] truncate text-micro text-text3"
                                       title={row.sku}
                                     >
                                       {row.sku}
@@ -295,36 +285,28 @@ export function ScreenerResults({
                           })}
                         </TBody>
                       </Table>
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
-                        <p className="text-[11px] text-text3">
-                          Showing {(currentPage - 1) * pageSize + 1}–
-                          {Math.min(currentPage * pageSize, totalMatches)} of {totalMatches} ·{' '}
+                      <div className="space-y-2 border-t border-line px-4 py-3">
+                        <p className="text-micro text-text3">
                           {formatQty(rowsCount)} SKUs scanned · saved screens &amp; alerts stay on
                           this profile in this browser
                         </p>
-                        <div className="flex items-center gap-2">
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={onPrevPage}
-                            disabled={currentPage <= 1}
-                            leftIcon={<ChevronLeft className="size-3.5" />}
-                          >
-                            Prev
-                          </Button>
-                          <span className="num text-xs text-text2">
-                            {currentPage} / {totalPages}
-                          </span>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={onNextPage}
-                            disabled={currentPage >= totalPages}
-                            rightIcon={<ChevronRight className="size-3.5" />}
-                          >
-                            Next
-                          </Button>
-                        </div>
+                        <Pagination
+                          page={currentPage}
+                          totalPages={totalPages}
+                          total={totalMatches}
+                          perPage={pageSize}
+                          itemLabel="matching SKUs"
+                          ariaLabel="Screener pagination"
+                          showFirstLast={false}
+                          onPageChange={(next) => {
+                            if (next > currentPage) {
+                              onNextPage()
+                            } else if (next < currentPage) {
+                              onPrevPage()
+                            }
+                          }}
+                          className="border-0 bg-transparent px-0 py-0"
+                        />
                       </div>
                     </>
                   )}
@@ -394,7 +376,7 @@ function ScreenerCell({ column, row }: { column: ScreenerColumnId; row: Screener
                 : row.intake_state === 'full'
                   ? 'loss'
                   : row.intake_state === 'reopening'
-                    ? 'lavender-dim'
+                    ? 'info'
                     : 'neutral'
           }
         >

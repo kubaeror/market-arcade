@@ -19,14 +19,14 @@ export function OfficeMobileSummary({
           <section className="panel-surface overflow-hidden xl:hidden">
             <header className="border-b border-line px-4 py-3">
               <h2 className="font-display text-sm font-semibold text-text">Room contents</h2>
-              <p className="text-[11px] text-text3">
+              <p className="text-micro text-text3">
                 Simplified list of your current office layout — edit with the picker below.
               </p>
             </header>
             <div className="grid gap-3 p-4 text-xs sm:grid-cols-2">
               <div>
-                <p className="mb-1 text-[10px] tracking-wide text-text3 uppercase">Theme</p>
-                <div className="flex items-center gap-2 rounded-lg border border-line bg-bg/40 px-2.5 py-1.5">
+                <p className="mb-1 text-micro tracking-wide text-text3 uppercase">Theme</p>
+                <div className="flex items-center gap-2 rounded-card border border-line bg-bg/40 px-2.5 py-1.5">
                   <span
                     aria-hidden
                     className="size-5 rounded-md border border-white/10"
@@ -36,10 +36,10 @@ export function OfficeMobileSummary({
                 </div>
               </div>
               <div>
-                <p className="mb-1 text-[10px] tracking-wide text-text3 uppercase">Furniture</p>
+                <p className="mb-1 text-micro tracking-wide text-text3 uppercase">Furniture</p>
                 <ul className="space-y-1">
                   {furnitureEntries.map((entry) => (
-                    <li key={entry.slot} className="flex items-center gap-2 text-[11px]">
+                    <li key={entry.slot} className="flex items-center gap-2 text-micro">
                       <span
                         aria-hidden
                         className="size-2.5 rounded-full"
@@ -52,8 +52,8 @@ export function OfficeMobileSummary({
                 </ul>
               </div>
               <div>
-                <p className="mb-1 text-[10px] tracking-wide text-text3 uppercase">Wall &amp; floor decor</p>
-                <ul className="space-y-1 text-[11px] text-text2">
+                <p className="mb-1 text-micro tracking-wide text-text3 uppercase">Wall &amp; floor decor</p>
+                <ul className="space-y-1 text-micro text-text2">
                   {layout.wall.map((id, index) => (
                     <li key={`m-wall-${index}`}>
                       Wall {index + 1}:{' '}
@@ -73,8 +73,8 @@ export function OfficeMobileSummary({
                 </ul>
               </div>
               <div>
-                <p className="mb-1 text-[10px] tracking-wide text-text3 uppercase">Trophies</p>
-                <ul className="space-y-1 text-[11px] text-text2">
+                <p className="mb-1 text-micro tracking-wide text-text3 uppercase">Trophies</p>
+                <ul className="space-y-1 text-micro text-text2">
                   {layout.trophies.map((id, index) =>
                     id ? (
                       <li key={`m-trophy-${index}`}>
@@ -89,8 +89,8 @@ export function OfficeMobileSummary({
                     <li className="text-text3">No trophies placed yet.</li>
                   )}
                 </ul>
-                <p className="mt-2 mb-1 text-[10px] tracking-wide text-text3 uppercase">Showcase</p>
-                <ul className="space-y-1 text-[11px] text-text2">
+                <p className="mt-2 mb-1 text-micro tracking-wide text-text3 uppercase">Showcase</p>
+                <ul className="space-y-1 text-micro text-text2">
                   {displayItems.length === 0 ? (
                     <li className="text-text3">No items on display yet.</li>
                   ) : (

@@ -104,7 +104,7 @@ export function ScreenerSavedScreensPanel({
                               </p>
                             </div>
                             <Badge
-                              tone={validationError ? 'loss' : matchedCount > 0 ? 'lavender-dim' : 'neutral'}
+                              tone={validationError ? 'loss' : matchedCount > 0 ? 'info' : 'neutral'}
                               mono
                             >
                               {validationError

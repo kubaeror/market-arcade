@@ -58,7 +58,7 @@ export function OfflineReportDetails({ report }: { report: OfflineReport }) {
                             {formatWorldTime(fill.at_ms)}
                           </TD>
                           <TD>
-                            <Badge tone={VENUE_TONE[fill.venue] ?? 'neutral'} className="text-[9px]">
+                            <Badge tone={VENUE_TONE[fill.venue] ?? 'neutral'} className="text-micro">
                               {VENUE_LABEL[fill.venue] ?? fill.venue.toUpperCase()}
                             </Badge>
                           </TD>
@@ -137,7 +137,7 @@ export function OfflineReportDetails({ report }: { report: OfflineReport }) {
                     <ul className="space-y-1.5 text-[11px] text-text2">
                       {leaks.map((leak) => (
                         <li key={leak.id}>
-                          <Badge tone="warn" className="mr-1.5 text-[9px]">
+                          <Badge tone="warn" className="mr-1.5 text-micro">
                             {humanizeKey(leak.tier)}
                           </Badge>
                           {leak.headline}

@@ -17,7 +17,11 @@ impl World {
         self.vault
             .promos
             .iter()
-            .filter(|promo| promo.end_at_ms > now_ms && promo.remaining() > 0)
+            .filter(|promo| {
+                promo.end_at_ms > now_ms
+                    && promo.remaining() > 0
+                    && self.is_sku_promo_eligible(&promo.sku)
+            })
             .count()
     }
 
@@ -27,7 +31,7 @@ impl World {
         self.vault
             .promos
             .iter()
-            .filter(|promo| promo.is_active(now_ms))
+            .filter(|promo| promo.is_active(now_ms) && self.is_sku_promo_eligible(&promo.sku))
             .count()
     }
 

@@ -32,7 +32,7 @@ export function StickerCraftSummary({
             slot placement, cost basis and collector uplift.
           </p>
         ) : previewLoading && !activePreview ? (
-          <SkeletonRows rows={4} />
+          <SkeletonRows rows={4} label="Loading…" />
         ) : previewError != null ? (
           <InlineError error={previewError} />
         ) : activePreview ? (

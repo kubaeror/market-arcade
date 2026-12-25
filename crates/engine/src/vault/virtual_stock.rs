@@ -241,6 +241,9 @@ fn construct_offer(
 /// the same RNG sequence as the curated seeder.
 #[must_use]
 pub fn virtual_offer_pool(world: &World, sku: &str) -> Vec<ItemInstance> {
+    if !world.is_sku_retail_sellable(sku) {
+        return Vec::new();
+    }
     let Some(meta) = world.catalog.sku(sku) else {
         return Vec::new();
     };
@@ -731,7 +734,7 @@ impl World {
         let unlocked_concrete = self.available_units(HOUSE_RETAIL_ACTOR, sku, true);
         let take_concrete = qty.min(unlocked_concrete);
         let takes = if take_concrete > 0 {
-            match self.plan_sell(HOUSE_RETAIL_ACTOR, sku, true, take_concrete, None)? {
+            match self.plan_sell_house(HOUSE_RETAIL_ACTOR, sku, true, take_concrete, None)? {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             }
@@ -790,6 +793,9 @@ impl World {
     /// Deterministic virtual baseline stock for `sku` if it exists.
     #[must_use]
     pub fn vault_virtual_base_stock_for(&self, sku: &str) -> Option<u64> {
+        if !self.is_sku_retail_sellable(sku) {
+            return None;
+        }
         let meta = self.catalog.sku(sku)?;
         Some(virtual_base_stock_with_tier(
             self.seed,

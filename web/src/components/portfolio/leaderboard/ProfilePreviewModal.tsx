@@ -79,7 +79,7 @@ export function ProfilePreviewModal({
               <div className="flex flex-wrap items-center gap-1.5">
                 <h3 className="font-display text-lg font-bold text-text">{selected.name}</h3>
                 {selected.participant_type === 'profile' ? (
-                  <Badge tone="lavender-dim">{difficultyLabel(selected.difficulty)}</Badge>
+                  <Badge tone="info">{difficultyLabel(selected.difficulty)}</Badge>
                 ) : (
                   <Badge tone="warn">{humanizeKey(selected.archetype ?? 'bot firm')}</Badge>
                 )}
@@ -96,7 +96,7 @@ export function ProfilePreviewModal({
             <MiniStat label="Rank" value={`#${selected.rank}`} />
             <MiniStat label="Net worth" value={formatUsd(selected.net_worth_cents)} />
             <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
-              <p className="text-[9px] tracking-wide text-text3 uppercase">7D change</p>
+              <p className="text-micro tracking-wide text-text3 uppercase">7D change</p>
               {selected.change_7d_cents != null ? (
                 <p
                   className={cn(
@@ -134,7 +134,7 @@ export function ProfilePreviewModal({
               <p className="mt-1 leading-relaxed text-text2">{rival.firm.bio}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <Badge tone="neutral">Path {humanizeKey(rival.firm.path)}</Badge>
-                <Badge tone="lavender-dim">Risk {humanizeKey(rival.firm.risk_profile)}</Badge>
+                <Badge tone="info">Risk {humanizeKey(rival.firm.risk_profile)}</Badge>
                 <Badge tone="lavender">Capital tier {rival.firm.capital_tier}</Badge>
               </div>
             </div>
@@ -186,7 +186,7 @@ export function ProfilePreviewModal({
 function MiniStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
-      <p className="text-[9px] tracking-wide text-text3 uppercase">{label}</p>
+      <p className="text-micro tracking-wide text-text3 uppercase">{label}</p>
       <p className="num mt-0.5 text-xs font-semibold text-text">{value}</p>
     </div>
   )

@@ -9,10 +9,9 @@ import { useContacts, useMe } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useLots, useMyLots } from '../../hooks/venueQueries'
-import { cn } from '../../lib/cn'
 import { invalidateVenues } from '../../lib/invalidation'
 import { Button } from '../ui/Button'
-import { SkeletonCard } from '../ui/Skeleton'
+import { SkeletonGrid } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Tooltip } from '../ui/Tooltip'
 import { useToast } from '../ui/ToastContext'
@@ -136,7 +135,7 @@ export function AuctionsTab({
       </div>
 
       {!consignEligible && (
-        <div className="flex items-start gap-2 rounded-xl border border-line bg-bg/40 px-3 py-2 text-[11px] leading-relaxed text-text3">
+        <div className="flex items-start gap-2 rounded-card border border-line bg-bg/40 px-3 py-2 text-body-lg leading-relaxed text-text3">
           <Lock className="mt-0.5 size-3.5 shrink-0 text-warn" aria-hidden />
           <span>
             {consignNote}{' '}
@@ -150,21 +149,17 @@ export function AuctionsTab({
           {filters.map((item) => {
             const Icon = item.icon
             return (
-              <button
+              <Button
                 key={item.id}
-                type="button"
+                size="sm"
+                variant={filter === item.id ? 'active' : 'secondary'}
                 onClick={() => setFilter(item.id)}
                 aria-pressed={filter === item.id}
-                className={cn(
-                  'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors',
-                  filter === item.id
-                    ? 'border-lavender-dim/45 bg-lavender-dim/12 text-lavender-dim'
-                    : 'border-line bg-white/3 text-text2 hover:border-line-strong hover:text-text',
-                )}
+                leftIcon={Icon ? <Icon className="size-3" aria-hidden /> : undefined}
+                className="rounded-full"
               >
-                {Icon && <Icon className="size-3" aria-hidden />}
                 {item.label}
-              </button>
+              </Button>
             )
           })}
         </div>
@@ -179,11 +174,11 @@ export function AuctionsTab({
       </div>
 
       {lotsQuery.isLoading ? (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <SkeletonCard key={index} />
-          ))}
-        </div>
+        <SkeletonGrid
+          count={6}
+          label="Loading collector auctions"
+          columnsClassName="gap-3 md:grid-cols-2 xl:grid-cols-3"
+        />
       ) : lotsQuery.isError ? (
         <ErrorState error={lotsQuery.error} onRetry={() => void lotsQuery.refetch()} />
       ) : filtered.length === 0 ? (
@@ -245,7 +240,7 @@ export function AuctionsTab({
         }}
         vaultBalanceCents={vaultBalanceCents}
       />
-      <p className="text-[10px] text-text3">
+      <p className="text-micro text-text3">
         Signed in as <span className="text-text2">{me.data?.name ?? 'trader'}</span>. Auction listing fee and
         commissions are set by the house config ($2 + 5% in v1).
       </p>

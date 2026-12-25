@@ -11,7 +11,10 @@ import { BorrowPanel } from '../../components/credit/BorrowPanel'
 import { CollateralManager } from '../../components/credit/CollateralManager'
 import { CreditHistoryPanel } from '../../components/credit/CreditHistoryPanel'
 import { CreditSummaryCards } from '../../components/credit/CreditSummaryCards'
+import { PageHeader } from '../../components/layout/PageHeader'
+import { PageShell } from '../../components/layout/PageShell'
 import { Badge } from '../../components/ui/Badge'
+import { SectionHeading } from '../../components/ui/SectionHeading'
 import { Skeleton, SkeletonRows } from '../../components/ui/Skeleton'
 import { ErrorState } from '../../components/ui/States'
 
@@ -24,29 +27,29 @@ export function CreditPage() {
 
   if (summaryQuery.isLoading && !summary) {
     return (
-      <div className="mx-auto max-w-[1320px] space-y-4 px-4 py-5 lg:px-6">
-        <div className="panel-surface h-36 animate-pulse" />
+      <PageShell width="reading">
+        <div className="panel-surface h-36 animate-pulse" aria-hidden />
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {Array.from({ length: 4 }).map((_, index) => (
             <Skeleton key={index} className="h-28 rounded-card" />
           ))}
         </div>
         <div className="panel-surface p-4">
-          <SkeletonRows rows={6} />
+          <SkeletonRows rows={6} label="Loading credit summary…" />
         </div>
-      </div>
+      </PageShell>
     )
   }
 
   if (summaryQuery.isError || !summary) {
     return (
-      <div className="mx-auto max-w-3xl px-4 py-10 lg:px-6">
+      <PageShell width="reading">
         <ErrorState
           error={summaryQuery.error ?? new Error('Credit summary unavailable')}
           title="Credit unavailable"
           onRetry={() => void summaryQuery.refetch()}
         />
-      </div>
+      </PageShell>
     )
   }
 
@@ -55,8 +58,8 @@ export function CreditPage() {
   const hasLoan = Boolean(summary.loan)
 
   return (
-    <div className="mx-auto max-w-[1320px] space-y-4 px-4 py-4 lg:px-6 lg:py-5">
-      <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[11px] text-text3">
+    <PageShell width="reading">
+      <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-micro text-text3">
         <Link
           to="/portfolio"
           className="inline-flex items-center gap-1 text-text2 transition-colors hover:text-lavender-dim"
@@ -67,78 +70,66 @@ export function CreditPage() {
         <span>Credit</span>
       </nav>
 
-      <section className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(60% 120% at 4% 0%, rgba(128,108,245,0.15), transparent 58%), radial-gradient(55% 110% at 96% 0%, rgba(183,167,255,0.1), transparent 62%), linear-gradient(125deg, #221f2c 0%, #16141d 62%, #221f2c 100%)',
-          }}
-        />
-        <div className="relative grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,380px)] lg:items-center lg:p-5">
-          <div className="flex items-start gap-3.5">
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-lavender/35 bg-lavender/10 text-lavender shadow-[0_0_28px_-10px_rgba(128,108,245,0.8)]">
-              <CreditCard className="size-5" aria-hidden />
+      <PageHeader
+        hero
+        icon={<CreditCard className="size-5" aria-hidden />}
+        eyebrow="VAULT730 Credit · Inventory Lombard"
+        title="Borrow Vault Balance against your skins."
+        subtitle={
+          <>
+            Pledge unlocked inventory as collateral, borrow up to{' '}
+            {formatLtvPercent(rates.effective_max_ltv_bps)} of its haircut value, and manage your
+            LTV before margin calls. Pledged items stay yours and remain in net worth, but are
+            locked in place until the loan is repaid.
+          </>
+        }
+        badges={
+          <>
+            <Badge tone="lavender">{formatRateBps(rates.effective_daily_rate_bps)} / day</Badge>
+            <Badge tone="info">
+              Origination fee {formatRateBps(rates.origination_fee_bps)}
+            </Badge>
+            <Badge tone="neutral">
+              Grace {formatDuration(rates.grace_period_ms)} · Liquidate at{' '}
+              {formatLtvPercent(rates.liquidation_ltv_bps)}
+            </Badge>
+            {hasLoan ? (
+              <Badge tone="warn" dot>
+                Active loan
+              </Badge>
+            ) : (
+              <Badge tone="profit" dot>
+                No active loan
+              </Badge>
+            )}
+          </>
+        }
+      >
+        <div className="max-w-md rounded-card border border-line bg-bg/45 p-3 text-micro">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-text3">Vault Balance</span>
+            <span className="num text-sm font-semibold text-lavender">
+              {formatUsd(summary.balance_vault_cents)}
             </span>
-            <div>
-              <p className="micro-label text-lavender/80">VAULT730 Credit · Inventory Lombard</p>
-              <h1 className="mt-1 font-display text-xl font-bold tracking-tight text-text sm:text-2xl">
-                Borrow Vault Balance against your skins.
-              </h1>
-              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-text2">
-                Pledge unlocked inventory as collateral, borrow up to{' '}
-                {formatLtvPercent(rates.effective_max_ltv_bps)} of its haircut value, and manage
-                your LTV before margin calls. Pledged items stay yours and remain in net worth, but
-                are locked in place until the loan is repaid.
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                <Badge tone="lavender">
-                  {formatRateBps(rates.effective_daily_rate_bps)} / day
-                </Badge>
-                <Badge tone="lavender-dim">Origination fee {formatRateBps(rates.origination_fee_bps)}</Badge>
-                <Badge tone="neutral">
-                  Grace {formatDuration(rates.grace_period_ms)} · Liquidate at{' '}
-                  {formatLtvPercent(rates.liquidation_ltv_bps)}
-                </Badge>
-                {hasLoan ? (
-                  <Badge tone="warn" dot>
-                    Active loan
-                  </Badge>
-                ) : (
-                  <Badge tone="profit" dot>
-                    No active loan
-                  </Badge>
-                )}
-              </div>
-            </div>
           </div>
-          <div className="rounded-card border border-line bg-bg/45 p-3 text-[11px]">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-text3">Vault Balance</span>
-              <span className="num text-sm font-semibold text-lavender">
-                {formatUsd(summary.balance_vault_cents)}
-              </span>
-            </div>
-            <div className="mt-1.5 flex items-center justify-between gap-2">
-              <span className="text-text3">Pledged collateral</span>
-              <span className="num text-xs font-semibold text-text">
-                {formatUsd(summary.collateral_value_cents)}
-              </span>
-            </div>
-            <div className="mt-1.5 flex items-center justify-between gap-2">
-              <span className="text-text3">Current LTV</span>
-              <span className="num text-xs font-semibold text-text">
-                {hasLoan ? formatLtvPercent(summary.ltv_bps) : '—'}
-              </span>
-            </div>
-            <div className="mt-2 border-t border-line pt-2 text-[10px] leading-relaxed text-text3">
-              Loans disburse Vault Balance and are repaid from Vault Balance only. Borrowing is not
-              external inflow; interest and fees reduce net worth and League Score.
-            </div>
+          <div className="mt-1.5 flex items-center justify-between gap-2">
+            <span className="text-text3">Pledged collateral</span>
+            <span className="num text-xs font-semibold text-text">
+              {formatUsd(summary.collateral_value_cents)}
+            </span>
+          </div>
+          <div className="mt-1.5 flex items-center justify-between gap-2">
+            <span className="text-text3">Current LTV</span>
+            <span className="num text-xs font-semibold text-text">
+              {hasLoan ? formatLtvPercent(summary.ltv_bps) : '—'}
+            </span>
+          </div>
+          <div className="mt-2 border-t border-line pt-2 text-micro leading-relaxed text-text3">
+            Loans disburse Vault Balance and are repaid from Vault Balance only. Borrowing is not
+            external inflow; interest and fees reduce net worth and League Score.
           </div>
         </div>
-      </section>
+      </PageHeader>
 
       <CreditSummaryCards summary={summary} />
 
@@ -159,17 +150,12 @@ export function CreditPage() {
           />
           <section className="panel-surface overflow-hidden">
             <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-              <span className="flex size-8 items-center justify-center rounded-[9px] border border-line bg-raised text-lavender-dim">
-                <Info className="size-4" aria-hidden />
-              </span>
-              <div>
-                <h2 className="font-display text-sm font-semibold text-text">
-                  No active loan — eligibility &amp; terms
-                </h2>
-                <p className="text-[11px] text-text3">
-                  Every non-retired profile can borrow once per loan against eligible inventory
-                </p>
-              </div>
+              <SectionHeading
+                size="sm"
+                icon={<Info className="size-4" aria-hidden />}
+                title="No active loan — eligibility & terms"
+                subtitle="Every non-retired profile can borrow once per loan against eligible inventory"
+              />
             </header>
             <div className="grid gap-3 p-4 text-xs md:grid-cols-3">
               <div className="rounded-card border border-line bg-bg/40 p-3">
@@ -187,7 +173,7 @@ export function CreditPage() {
                 <p className="flex items-center gap-1.5 font-display text-xs font-semibold text-text">
                   <CreditCard className="size-3.5 text-lavender-dim" aria-hidden /> Terms
                 </p>
-                <dl className="mt-1.5 space-y-1.5 text-[11px]">
+                <dl className="mt-1.5 space-y-1.5 text-micro">
                   <TermRow label="Max LTV" value={formatLtvPercent(rates.effective_max_ltv_bps)} />
                   <TermRow label="Daily rate" value={`${formatRateBps(rates.effective_daily_rate_bps)} / day`} />
                   <TermRow label="Origination fee" value={formatRateBps(rates.origination_fee_bps)} />
@@ -210,7 +196,7 @@ export function CreditPage() {
                   {formatRateBps(rates.liquidation_discount_bps)} discount (public LIQUIDATION
                   prints) to repay interest then principal and refunds any excess.
                 </p>
-                <p className="mt-1.5 text-[11px] text-text3">
+                <p className="mt-1.5 text-micro text-text3">
                   House credit pool: {formatUsd(rates.house_available_cents)} available of{' '}
                   {formatUsd(rates.house_credit_budget_cents)}. Tightening starts at{' '}
                   {formatLtvPercent(rates.utilization_tighten_threshold_bps)} utilization.
@@ -235,11 +221,11 @@ export function CreditPage() {
         />
       )}
 
-      <p className="px-1 text-[10px] leading-relaxed text-text3">
+      <p className="px-1 text-micro leading-relaxed text-text3">
         Credit values, limits, haircuts, previews, interest and liquidation outcomes are computed
         by the Rust engine at world time {formatWorldTime(worldNow)}. All amounts are simulated.
       </p>
-    </div>
+    </PageShell>
   )
 }
 
