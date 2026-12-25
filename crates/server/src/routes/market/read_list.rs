@@ -51,6 +51,7 @@ pub(crate) fn cheapest_asks_by_sku(world: &World) -> BTreeMap<&str, &Order> {
     cheapest
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn summary_for(
     index: &CatalogIndex,
     world: &World,
