@@ -17,6 +17,7 @@ const CONFLICT: StatusCode = StatusCode::CONFLICT;
 const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 const GONE: StatusCode = StatusCode::GONE;
 const NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
+const SERVICE_UNAVAILABLE: StatusCode = StatusCode::SERVICE_UNAVAILABLE;
 
 /// Maps one `WorldError` variant to its status and optional JSON extras.
 ///
@@ -55,6 +56,7 @@ macro_rules! world_error_mapping {
 }
 
 impl From<WorldError> for ApiError {
+    #[allow(clippy::too_many_lines)]
     fn from(err: WorldError) -> Self {
         let code = err.code();
         let message = err.to_string();
@@ -85,8 +87,17 @@ impl From<WorldError> for ApiError {
                 | WorldError::LotSelfBid | WorldError::InvalidLot(_)
                 | WorldError::InvalidPrediction(_) | WorldError::InvalidCollateral(_)
                 | WorldError::InvalidCreditAmount(_) | WorldError::InvalidOfficeLayout(_)
-                | WorldError::InvalidTradeJournal(_) => BAD_REQUEST;
+                | WorldError::InvalidTradeJournal(_)
+                | WorldError::InvalidGameRequest(_)
+                | WorldError::InvalidGamePreferences(_)
+                | WorldError::InvalidUpgradePlan(_)
+                | WorldError::UpgradeTargetInvalid(_)
+                | WorldError::UpgradeTargetTooCheap
+                | WorldError::UpgradeChanceTooLow
+                | WorldError::UpgradeTooManyItems
+                | WorldError::UpgradeItemUnavailable(_) => BAD_REQUEST;
             WorldError::InsufficientFunds { required_cents, available_cents } => BAD_REQUEST { "required_cents": required_cents, "available_cents": available_cents };
+            WorldError::GameResultActionFailed { item_id, code: item_code, message: _ } => BAD_REQUEST { "item_id": item_id, "item_code": item_code };
             WorldError::InsufficientItems { sku, requested, available } => BAD_REQUEST { "sku": sku, "requested": requested, "available": available };
             WorldError::ItemLocked { item_id, unlock_at_ms } => BAD_REQUEST { "item_id": item_id, "unlock_at_ms": unlock_at_ms };
             WorldError::MissingKeys { container_sku, key_sku, required, available } => BAD_REQUEST { "container_sku": container_sku, "key_sku": key_sku, "required": required, "available": available };
@@ -105,7 +116,8 @@ impl From<WorldError> for ApiError {
                 | WorldError::WantedAdNotFound | WorldError::QuietDealNotFound
                 | WorldError::LotNotFound | WorldError::EventNotFound(_)
                 | WorldError::RivalNotFound(_) | WorldError::ChallengeNotFound(_)
-                | WorldError::PredictionMarketNotFound(_) => NOT_FOUND;
+                | WorldError::PredictionMarketNotFound(_)
+                | WorldError::GameCaseNotFound(_) => NOT_FOUND;
             WorldError::InstanceNotFound { instance_id } => NOT_FOUND { "instance_id": instance_id };
             WorldError::PartnerNotFound(partner) => NOT_FOUND { "partner": partner };
             WorldError::OtcDeskNotFound(desk) => NOT_FOUND { "desk": desk };
@@ -130,7 +142,11 @@ impl From<WorldError> for ApiError {
                 | WorldError::ChallengeNotAvailable(_) | WorldError::AlreadyInLeague
                 | WorldError::NotInLeague | WorldError::MarketClosed
                 | WorldError::PredictionCapExceeded(_) | WorldError::CreditNoLoan
-                | WorldError::CreditLoanExists => CONFLICT;
+                | WorldError::CreditLoanExists
+                | WorldError::GameCaseUnavailableSeason(_)
+                | WorldError::GameCaseUnavailableEvent(_)
+                | WorldError::StaleSeasonClaim => CONFLICT;
+            WorldError::InsufficientBattleBots { requested, available } => CONFLICT { "requested": requested, "available": available };
             WorldError::VaultIntakeFull { sku } => CONFLICT { "sku": sku };
             WorldError::VaultQuotaExceeded { scope, remaining } => CONFLICT { "scope": scope, "remaining": remaining };
             WorldError::VaultBuybackSuspended { sku } => CONFLICT { "sku": sku };
@@ -160,6 +176,9 @@ impl From<WorldError> for ApiError {
 
             // 410 Gone
             WorldError::CodeExpired | WorldError::CodeRevoked | WorldError::ArmoryOfferExpired(_) => GONE;
+
+            // 503 Service Unavailable
+            WorldError::GamesUnavailable => SERVICE_UNAVAILABLE;
 
         )
     }

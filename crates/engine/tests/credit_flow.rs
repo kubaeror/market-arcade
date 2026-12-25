@@ -239,6 +239,7 @@ fn borrow_repay_accounting_ltv_house_budget_and_collateral_blocking() {
                     instance_id: Some(instance.clone()),
                     sku: None,
                     qty: None,
+                    stack_id: None,
                 }],
             },
         )
@@ -252,6 +253,7 @@ fn borrow_repay_accounting_ltv_house_budget_and_collateral_blocking() {
                     instance_id: None,
                     sku: Some(stack_sku.clone()),
                     qty: Some(1),
+                    stack_id: None,
                 }],
             },
         )

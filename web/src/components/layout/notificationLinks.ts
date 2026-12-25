@@ -1,6 +1,15 @@
 /** Deep links into the destination that owns each notification kind. */
 export function deepLinkFor(kind: string): { to: string; label: string } {
   const value = kind.toLowerCase()
+  // Progression claims open the Arcade Pass; watchlist/wanted matches, case
+  // opens, upgrader and battle results belong to game history. These branches
+  // must win over the generic watchlist/wanted/offer branches below.
+  if (value === 'game_progression_claim') {
+    return { to: '/games/progression', label: 'Open Arcade Pass' }
+  }
+  if (value.startsWith('game_')) {
+    return { to: '/games/history', label: 'Open game history' }
+  }
   if (value.includes('auction_ending') || value.includes('liquidation_ending')) {
     return { to: '/exchange?tab=lots', label: 'Open Lot House' }
   }
@@ -79,6 +88,12 @@ export type NotificationFilterTab =
 /** Maps a notification kind to its filter tab (exported for tests). */
 export function notificationTabFor(kind: string): Exclude<NotificationFilterTab, 'all'> {
   const value = kind.toLowerCase()
+  // Every game-kind notification is filtered under Alerts, never Orders/Other;
+  // checked early so game_wanted_match/game_watchlist_match cannot fall into
+  // the generic wanted/watchlist rules below.
+  if (value.startsWith('game_')) {
+    return 'alerts'
+  }
   if (value.includes('trade_lock')) {
     // Trade-lock expiries are trade-offer lifecycle events, so they live in
     // Orders even though their deep link opens the Trade workspace.

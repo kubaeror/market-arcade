@@ -53,6 +53,10 @@ pub enum LedgerKind {
     CreditRepayment,
     /// Credit origination/liquidation fee.
     CreditFee,
+    /// VAULT730 game case opening purchase (cash sink to House Treasury).
+    GameCaseOpen,
+    /// VAULT730 game case battle entry fee (cash sink to House Treasury).
+    GameBattleEntry,
     /// House Liquidation Desk proceeds credited before debt repayment.
     LiquidationProceeds,
     /// Operator adjustment.

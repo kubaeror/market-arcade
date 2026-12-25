@@ -1391,6 +1391,7 @@ fn armory_and_liquidation_sourced_profit_cover_all_source_filtered_objectives() 
                 instance_id: Some(instance.id.clone()),
                 sku: None,
                 qty: Some(1),
+                stack_id: None,
             }],
         }
     } else {
@@ -1406,6 +1407,7 @@ fn armory_and_liquidation_sourced_profit_cover_all_source_filtered_objectives() 
                 instance_id: None,
                 sku: Some(stack.sku.clone()),
                 qty: Some(stack.qty),
+                stack_id: None,
             }],
         }
     };
@@ -1487,6 +1489,7 @@ fn armory_and_liquidation_sourced_profit_cover_all_source_filtered_objectives() 
             instance_id: Some(instance_id.clone()),
             sku: None,
             qty: Some(1),
+            stack_id: None,
         }],
     };
     boost_until_profit(
@@ -1621,6 +1624,7 @@ fn otc_trade_records_trade_objective_xp_and_trust() {
             instance_id: Some(liq_id),
             sku: None,
             qty: Some(1),
+            stack_id: None,
         }],
     };
     boost_until_profit(&mut world, &alice, &request, liq_basis, 12_000, 60);
@@ -2005,6 +2009,7 @@ fn buyback_unique_profitable(world: &mut World, alice: &str, sku: &str, min_prof
             instance_id: Some(id),
             sku: None,
             qty: Some(1),
+            stack_id: None,
         }],
     };
     boost_until_profit(world, alice, &request, 100, min_profit, 60);
@@ -2494,6 +2499,7 @@ fn real_engine_campaign_chapters_one_through_eleven() {
                 instance_id: Some(instance.id),
                 sku: None,
                 qty: Some(1),
+                stack_id: None,
             }],
         }
     } else {
@@ -2515,6 +2521,7 @@ fn real_engine_campaign_chapters_one_through_eleven() {
                 instance_id: None,
                 sku: Some(stack.sku.clone()),
                 qty: Some(stack.qty),
+                stack_id: None,
             }],
         }
     };
@@ -2590,6 +2597,7 @@ fn real_engine_campaign_chapters_one_through_eleven() {
             instance_id: Some(first_id),
             sku: None,
             qty: Some(1),
+            stack_id: None,
         }],
     };
     boost_until_profit(&mut world, &alice, &liq_request, first_basis, 2_500, 60);

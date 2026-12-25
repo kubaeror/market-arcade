@@ -186,6 +186,11 @@ impl World {
         if limit == 0 {
             return Vec::new();
         }
+        let bot_stats_before = self.games.bot_stats.len();
+        self.games.prune_inactive_bot_stats(&self.bots);
+        if self.games.bot_stats.len() != bot_stats_before {
+            self.revision = self.revision.saturating_add(1);
+        }
         let mut candidates: Vec<(i64, String)> = self
             .profiles
             .iter()
@@ -243,6 +248,12 @@ impl World {
             .world_time_ms
             .max(profile.retired_at_ms.unwrap_or(now_ms));
         self.cleanup_profile_state_for_retirement(profile_id, cleanup_now);
+        self.games.cleanup_profile(profile_id);
+        let bot_stats_before = self.games.bot_stats.len();
+        self.games.prune_inactive_bot_stats(&self.bots);
+        if self.games.bot_stats.len() != bot_stats_before {
+            self.revision = self.revision.saturating_add(1);
+        }
         if self.profile_has_open_references(profile_id) {
             return false;
         }
@@ -542,6 +553,17 @@ impl World {
                 "Retirement residual escrow refund",
                 now_ms,
             );
+            changed = true;
+        }
+        let games_profiles_before = self.games.profiles.len();
+        let games_feed_before = self.games.feed.len();
+        let bot_stats_before = self.games.bot_stats.len();
+        self.games.cleanup_profile(profile_id);
+        self.games.prune_inactive_bot_stats(&self.bots);
+        if self.games.profiles.len() != games_profiles_before
+            || self.games.feed.len() != games_feed_before
+            || self.games.bot_stats.len() != bot_stats_before
+        {
             changed = true;
         }
         if changed {
@@ -848,6 +870,10 @@ impl World {
                 market.params.profile_id = None;
             }
         }
+
+        // Games profile state/history/stats/preferences/progression and feed.
+        self.games.cleanup_profile(profile_id);
+        self.games.prune_inactive_bot_stats(&self.bots);
 
         // Idempotency cache entries, MIB signals and private credentials are
         // removed; the append-only ledger is preserved as public history.

@@ -1,5 +1,7 @@
 //! Operator routes under `/api/operator/*` (Bearer `OPERATOR_KEY` required).
 
+use std::sync::Arc;
+
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -417,7 +419,7 @@ pub async fn reset_world(
     }
     let now = now_ms();
     let seed = request.seed.unwrap_or_else(random_world_seed);
-    let (new_world, _) = initialize_new_world_with_pricebook(
+    let (mut new_world, _) = initialize_new_world_with_pricebook(
         &state.catalog,
         &state.content,
         &state.config,
@@ -429,6 +431,11 @@ pub async fn reset_world(
             .map(|loaded| (&loaded.book, loaded.sha256.as_str())),
     )
     .map_err(ApiError::from)?;
+    if let Some(games_catalog) = &state.games_catalog {
+        new_world
+            .attach_games_catalog_arc(Arc::clone(games_catalog))
+            .map_err(ApiError::from)?;
+    }
     let revision = state.replace_world(new_world).await?;
     info!(seed, revision, "operator reset world");
     state.broadcast(json!({

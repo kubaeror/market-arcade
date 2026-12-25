@@ -9,6 +9,13 @@ const EXACT_ROUTES: Record<string, RoutePageKey> = {
   '/': 'profilePicker',
   '/profiles': 'profilePicker',
   '/market': 'market',
+  '/games': 'gamesHub',
+  '/games/cases': 'gamesCases',
+  '/games/upgrader': 'gamesUpgrader',
+  '/games/history': 'gamesHistory',
+  '/games/battles': 'gamesBattles',
+  '/games/progression': 'gamesProgression',
+  '/games/leaderboards': 'gamesLeaderboards',
   '/collections': 'collections',
   '/hall-of-fame': 'hallOfFame',
   '/vault': 'vault',
@@ -36,6 +43,7 @@ const EXACT_ROUTES: Record<string, RoutePageKey> = {
 
 const DYNAMIC_ROUTES: Array<[RegExp, RoutePageKey]> = [
   [/^\/market\/[^/]+$/, 'marketDetail'],
+  [/^\/games\/cases\/[^/]+$/, 'gamesCases'],
   [/^\/vault\/[^/]+$/, 'vaultDetail'],
   [/^\/predictions\/[^/]+$/, 'predictionDetail'],
   [/^\/office\/public\/[^/]+$/, 'officePublic'],
@@ -44,6 +52,12 @@ const DYNAMIC_ROUTES: Array<[RegExp, RoutePageKey]> = [
 /** Primary navigation routes worth warming during browser idle time. */
 export const PRIMARY_PREFETCH_PATHS = [
   '/market',
+  '/games',
+  '/games/upgrader',
+  '/games/history',
+  '/games/battles',
+  '/games/progression',
+  '/games/leaderboards',
   '/collections',
   '/hall-of-fame',
   '/vault',

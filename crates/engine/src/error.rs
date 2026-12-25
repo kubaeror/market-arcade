@@ -105,6 +105,63 @@ pub enum WorldError {
     /// Unknown SKU or market actor referenced by an order/query.
     #[error("unknown SKU `{0}`")]
     InvalidSku(String),
+    /// Malformed or invalid games request.
+    #[error("invalid game request: {0}")]
+    InvalidGameRequest(String),
+    /// Games artifact or usable pricing is unavailable.
+    #[error("games unavailable")]
+    GamesUnavailable,
+    /// Invalid game preferences patch or stored preference shape.
+    #[error("invalid game preferences: {0}")]
+    InvalidGamePreferences(String),
+    /// Malformed Upgrader plan shape.
+    #[error("invalid upgrade plan: {0}")]
+    InvalidUpgradePlan(String),
+    /// Upgrader target is excluded, missing, vanilla or lacks a usable price.
+    #[error("upgrade target is invalid: {0}")]
+    UpgradeTargetInvalid(String),
+    /// Upgrader target expected intrinsic value does not exceed the stake.
+    #[error("upgrade target is not more valuable than the stake")]
+    UpgradeTargetTooCheap,
+    /// Upgrader raw chance is below the 1% floor.
+    #[error("upgrade chance is below the 1% floor")]
+    UpgradeChanceTooLow,
+    /// Upgrader stake exceeds 20 item units.
+    #[error("upgrade stake exceeds 20 item units")]
+    UpgradeTooManyItems,
+    /// Upgrader item is unavailable (locked, escrowed, collateral, promo or insufficient stack units).
+    #[error("upgrade item is unavailable: {0}")]
+    UpgradeItemUnavailable(String),
+    /// Atomic game result action batch failed for one item.
+    #[error("{message}")]
+    GameResultActionFailed {
+        /// Failing item reference id.
+        item_id: String,
+        /// Error code of the failing item action.
+        code: String,
+        /// Human-readable failure reason.
+        message: String,
+    },
+    /// Unknown game case id.
+    #[error("game case `{0}` not found")]
+    GameCaseNotFound(String),
+    /// Seasonal game case is unavailable outside its season.
+    #[error("game case `{0}` is unavailable this season")]
+    GameCaseUnavailableSeason(String),
+    /// Event-tagged game case requires an active matching long-lived event/boom.
+    #[error("game case `{0}` is unavailable without an active event")]
+    GameCaseUnavailableEvent(String),
+    /// Fewer eligible bots than requested for a case battle.
+    #[error("insufficient battle bots: requested {requested}, available {available}")]
+    InsufficientBattleBots {
+        /// Requested opponent count.
+        requested: u32,
+        /// Eligible bot count.
+        available: u32,
+    },
+    /// Progression claim targets a season other than the current one.
+    #[error("stale season claim: the current season has changed")]
+    StaleSeasonClaim,
     /// The SKU is known but is not tradable anywhere (keys and collectible
     /// medals/trophies).
     #[error("item `{sku}` is not tradable")]
@@ -647,6 +704,21 @@ impl WorldError {
             Self::InvalidAmount(_) => "invalid_amount",
             Self::Snapshot(_) => "internal_error",
             Self::InvalidSku(_) => "sku_not_found",
+            Self::InvalidGameRequest(_) => "invalid_game_request",
+            Self::GamesUnavailable => "games_unavailable",
+            Self::InvalidGamePreferences(_) => "invalid_game_preferences",
+            Self::InvalidUpgradePlan(_) => "invalid_upgrade_plan",
+            Self::UpgradeTargetInvalid(_) => "upgrade_target_invalid",
+            Self::UpgradeTargetTooCheap => "upgrade_target_too_cheap",
+            Self::UpgradeChanceTooLow => "upgrade_chance_too_low",
+            Self::UpgradeTooManyItems => "upgrade_too_many_items",
+            Self::UpgradeItemUnavailable(_) => "upgrade_item_unavailable",
+            Self::GameResultActionFailed { .. } => "game_result_action_failed",
+            Self::GameCaseNotFound(_) => "game_case_not_found",
+            Self::GameCaseUnavailableSeason(_) => "game_case_unavailable_season",
+            Self::GameCaseUnavailableEvent(_) => "game_case_unavailable_event",
+            Self::InsufficientBattleBots { .. } => "insufficient_battle_bots",
+            Self::StaleSeasonClaim => "stale_season_claim",
             Self::ItemNotTradable { .. } => "item_not_tradable",
             Self::InvalidPrice(_) => "invalid_price",
             Self::InvalidQty(_) => "invalid_qty",

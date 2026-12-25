@@ -70,6 +70,32 @@ code, operator, SSE and media contracts anchor the route sections below.
   retry). Only mutating successes are cached (all wired endpoints mutate on
   success); a hypothetical no-op success is returned without cache insertion.
   Requests without the header keep the domain-guard retry behavior below.
+- **Required games idempotency keys:** every VAULT730 Games Arcade mutation
+  (`POST /api/games/cases/{case_id}/open`, `PATCH /api/games/preferences`,
+  `POST /api/games/progression/claim`, `POST /api/games/upgrader/execute`,
+  `POST /api/games/battles`, `POST /api/games/result-actions/sell-to-vault`)
+  requires `X-Idempotency-Key`; missing or invalid headers return `400
+  invalid_request`. Scopes are `games.cases.open`,
+  `games.preferences.patch`, `games.progression.claim`,
+  `games.upgrader.execute`, `games.battles.execute` and
+  `games.result_actions.sell_to_vault`. Canonical request hashes include the
+  path case id and optional qty, the preference patch fields (distinguishing
+  an absent field from explicit `null`, especially
+  `auto_sell_threshold_cents`), the decoded canonical
+  `ClaimGameProgressionRequest` (`season_index` plus `target` kind
+  `pass_tier`/`tier` or `mission`/`mission_id`), the decoded canonical
+  `UpgradeRequest` (`instance_ids`, ordered `stacks`, single `target_sku` or
+  ordered `steps`), the decoded canonical `BattleRequest` (ordered `case_ids`,
+  `opponents`, `mode`) and ordered result item refs (`kind`, `item_id`, qty
+  presence/value) plus threshold. Successful responses replay the original
+  body/revision after
+  restart without recharging, rerolling, double-consuming stake, duplicating
+  items, double-claiming or double-crediting; validation failures are never
+  cached; same key with a different canonical body returns
+  `409 idempotency_key_reused`. `POST /api/games/upgrader/targets`,
+  `POST /api/games/upgrader/preview` and
+  `POST /api/games/battles/quote` are read-only and need no idempotency
+  key.
 - Amounts are integer USD cents. Percentages are basis points. The frontend
   formats only (see `web/src/lib/format.ts`); the engine never uses floats in
   economic rules.
@@ -99,7 +125,13 @@ High-value read endpoints support strong, deterministic ETag revalidation via
 - `GET /api/collections` (viewer-scoped ownership progress),
 - `GET /api/collections/{id}` (collection id and viewer-scoped ownership),
 - `GET /api/hall-of-fame` (`limit` and optional viewer standing),
-- `GET /api/market/facets` (catalog-derived body hash).
+- `GET /api/market/facets` (catalog-derived body hash),
+- `GET /api/games/overview` and alias `GET /api/games/cases` (normalized
+  family/season/available/rarity/pool_type/event_tag/sort/order query),
+- `GET /api/games/cases/{case_id}` (case id),
+- `GET /api/games/feed` (`limit`),
+- `GET /api/games/leaderboards` (normalized `scope`, `board` and effective
+  `limit`).
 
 Except `/api/market/facets` (which hashes its catalog-derived response body),
 each `200 OK` carries a strong quoted `ETag` hashed from the route namespace,
@@ -482,6 +514,25 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/exchange/trade/favorites` | session cookie | `toggle_trade_favorite` |
 | `POST` | `/api/exchange/preview` | session cookie | `preview_offer` |
 | `GET` | `/api/float/{sku}` | public | `get_float` |
+| `GET` | `/api/games/overview` | public | `overview` |
+| `GET` | `/api/games/cases` | public | `overview` |
+| `GET` | `/api/games/cases/{case_id}` | public | `case_detail` |
+| `POST` | `/api/games/cases/{case_id}/open` | session cookie | `open_case` |
+| `GET` | `/api/games/history` | session cookie | `history` |
+| `GET` | `/api/games/stats` | session cookie | `stats` |
+| `GET` | `/api/games/preferences` | session cookie | `preferences` |
+| `PATCH` | `/api/games/preferences` | session cookie | `patch_preferences` |
+| `GET` | `/api/games/feed` | public | `feed` |
+| `GET` | `/api/games/progression` | session cookie | `progression` |
+| `POST` | `/api/games/progression/claim` | session cookie | `progression_claim` |
+| `GET` | `/api/games/leaderboards` | public | `leaderboards` |
+| `POST` | `/api/games/upgrader/targets` | public (optional session) | `upgrader_targets` |
+| `POST` | `/api/games/upgrader/preview` | session cookie | `upgrader_preview` |
+| `POST` | `/api/games/upgrader/execute` | session cookie | `upgrader_execute` |
+| `POST` | `/api/games/battles/quote` | session cookie | `battle_quote` |
+| `POST` | `/api/games/battles` | session cookie | `battle_execute` |
+| `POST` | `/api/games/result-actions/sell-to-vault/preview` | session cookie | `result_action_preview` |
+| `POST` | `/api/games/result-actions/sell-to-vault` | session cookie | `result_action_execute` |
 | `GET` | `/api/gazette` | public | `list_gazette` |
 | `GET` | `/api/gazette/{issue}` | public | `gazette_detail` |
 | `GET` | `/api/booms` | public | `routes::booms::booms` |
@@ -677,18 +728,18 @@ server-side.
 
 | HTTP | `error.code` values |
 | --- | --- |
-| 400 Bad Request | `confirmation_required`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
-| 404 Not Found | `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_shop_value`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 404 Not Found | `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
 | 422 Unprocessable Entity | `invalid_request` (JSON decoded but required field/type invalid) |
 | 429 Too Many Requests | `rate_limited` (read/mutation rate limit, client-error reporting or operator-auth throttling; includes `Retry-After`) |
 | 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error` |
-| 503 Service Unavailable | `sse_unavailable` (concurrent `/api/events` subscriber cap reached), `writer_lock_lost` (mutating API calls after this process lost the PostgreSQL writer lock; `/api/ready` also uses HTTP 503 with its readiness JSON shape) |
+| 503 Service Unavailable | `games_unavailable`, `sse_unavailable` (concurrent `/api/events` subscriber cap reached), `writer_lock_lost` (mutating API calls after this process lost the PostgreSQL writer lock; `/api/ready` also uses HTTP 503 with its readiness JSON shape) |
 | 504 Gateway Timeout | `request_timeout` (safe non-SSE `GET`/`HEAD` request exceeded `REQUEST_TIMEOUT_SECS`; mutations are not cancelled) |
 
 ## Health
@@ -1031,6 +1082,12 @@ Public config subset for the app shell and profile picker. No auth.
       "badge": "UP TO -50%", "theme": "sticker_boom", "accent": "#38bdf8",
       "discount_bps": 5120, "ends_at_ms": 604886400000, "countdown_ms": 43200000
     }
+  },
+  "games": {
+    "available": true,
+    "version": "1.0.0",
+    "case_count": 100,
+    "season_count": 4
   }
 }
 ```
@@ -1038,7 +1095,11 @@ Public config subset for the app shell and profile picker. No auth.
 `active_session` is either `null` or a `SessionInfo`. Exact catalog/content
 counts reflect the loaded data files. `campaign_summary` is the Batch P shell
 ticker summary (active/upcoming hero campaigns, active promo count, active
-boom kinds and the headline campaign).
+boom kinds and the headline campaign). `games` reports the optional
+`DATA_DIR/games.json` artifact loaded fail-closed at bootstrap: `available` is
+`false`, `version` is `null`, and counts are `0` when the file is absent;
+otherwise `version` is the artifact games version with loaded case and season
+counts.
 
 ### `GET /api/world/status`
 
@@ -4302,6 +4363,477 @@ rejected; the daily cap resets per game day.
   `activated` entry and sets `activated_at_ms`/`backfilled` rather than
   fabricating per-instance history; all subsequent eligible events append
   normally.
+
+## VAULT730 Games Arcade
+
+Games endpoints expose the committed optional `data/games.json` artifact
+(100 cases, 4 seasons) with fail-closed pricing. Generated artifact, odds,
+progression and disclosure rules live in [`docs/GAMES.md`](GAMES.md); runtime
+state, value contracts, snapshot compatibility and cleanup semantics live in
+[`docs/ARCHITECTURE.md`](ARCHITECTURE.md#vault730-games-arcade).
+
+- **Availability and fail-closed behavior:** the server validates
+  `DATA_DIR/games.json` once at bootstrap and attaches immutable runtime
+  catalogs to the world; missing artifacts leave games unavailable. Public
+  overview reports `available: false` with empty cases, and persisted
+  history/stats/feed/preferences reads remain available. Case detail,
+  progression, opening, Upgrader, battles and result mutations fail closed with
+  `503 games_unavailable` when the artifact, a required definition or usable
+  pricing is unavailable. Malformed, invalid, catalog-reference,
+  event-tag or PriceBook-mismatched present artifacts fail bootstrap closed.
+- **Values and wallets:** all game chance, EV, basis and reporting math uses
+  intrinsic value (`base usable reference * (10_000 + float_premium_bps + pattern_premium_bps) / 10_000`,
+  half-up `i128`); stickers and provenance are excluded. Only positive
+  `live_listing` PriceBook median prices are usable (`version = phase` only for
+  `Phase 1..4`, `Ruby`, `Sapphire`, `Black Pearl`, `Emerald`; else `None`).
+  Games debit/credit only `Wallet::Vault`; game outcomes award items only —
+  never wallet credit, free cases or cash. Reference EV/RTP is labelled
+  alongside live EV/RTP and both are **FVM-estimated intrinsic value**, not
+  cash; actual Vault buyback proceeds can be below FVM EV after step-downs,
+  margins and intake rules, and Market listings incur existing fees/margins
+  and price risk. Game outcomes are mathematically random draws over explicit
+  tables; deterministic seeds/serials are an **audit trail for simulation
+  reproducibility, not a provably-fair real-money fairness claim**.
+- **Envelopes, caching and auth:** every read returns
+  `RevisionEnvelope<T>` (`revision`, `world_time_ms`, `data`) unless noted.
+  Public cached reads (`GET /api/games/overview`, its alias
+  `GET /api/games/cases`, `GET /api/games/cases/{case_id}`,
+  `GET /api/games/feed`, `GET /api/games/leaderboards`) send strong
+  deterministic `ETag` + `Cache-Control: public, no-cache, must-revalidate`,
+  support `If-None-Match`/`304` and `HEAD`, and never embed per-profile
+  favorite/preference flags. Session reads require the active `vault_session`
+  cookie; `GET /api/games/upgrader/targets` is public with optional session
+  (stale/invalid cookies treated as anonymous). Retired profiles are rejected
+  with `409 profile_retired`; retirement/purge removes profile game
+  state/history/stats/preferences/progression and profile-authored feed
+  entries, and inactive/retired/bankrupt bots are pruned from bot stats and
+  leaderboards.
+- **Required idempotency keys:** every game mutation requires
+  `X-Idempotency-Key` (missing/invalid → `400 invalid_request`) and uses
+  `commit_idempotent_mutation` with scopes `games.cases.open`,
+  `games.preferences.patch`, `games.progression.claim`,
+  `games.upgrader.execute`, `games.battles.execute` and
+  `games.result_actions.sell_to_vault`. Canonical request hashes cover the
+  profile/route, case/item ids, qty, mode, plan steps, refs, season and
+  threshold; the preference patch canonical JSON distinguishes an absent field
+  from explicit `null`. Validation failures are never cached. Replays with the
+  same key/body (including after a shared-store restart) return the identical
+  response/revision without recharging, rerolling, double-consuming stake,
+  duplicating items, double-claiming or double-crediting; key reuse with a
+  different canonical body returns `409 idempotency_key_reused`. All request
+  DTOs/engine request structs use `#[serde(deny_unknown_fields)]`: unknown
+  fields return `422 invalid_request` (never `invalid_upgrade_plan`).
+- **Legacy snapshots:** `WORLD_SCHEMA_VERSION` remains `1`. Persisted games
+  state is omitted while empty, so legacy snapshots without games usage stay
+  byte-identical and decode with empty games state; denormalized history/feed
+  remains readable without the artifact.
+
+### Public reads and cache contract
+
+- `GET /api/games/overview` (alias `GET /api/games/cases`) — public. Returns
+  `RevisionEnvelope<GameCasesOverview>` (`available`, `games_version`,
+  `case_count`, `current_season`, `case_of_day`, `cases`, `upgrader_rules`,
+  `battle_rules`). Each case card includes `id`, `name`, `description`,
+  `family`, `rarity`, `pool_type`, `season_id`, `event_tag`, `price_cents`,
+  `top_chance_bps`, `theme`, `tags`, `available`, `unavailable_reason`
+  (`"season"` or `"event"` when locked), `reference_ev_cents`,
+  `reference_rtp_bps`, `live_ev_cents`, `live_rtp_bps`, `drop_count` and
+  `pricing_source` (`"pricebook_live_listing_median_price_cents"`). Query keys
+  are strictly whitelisted — unknown keys, duplicate keys, malformed values or
+  invalid combinations return `400 invalid_request`:
+  - `family=standard|seasonal|chance_1|chance_5|chance_10|coinflip_50_50|ultra_0_1`
+  - `season=<season id>` (safe token `<= 64` ASCII alphanumerics/`_`/`-`;
+    must be a known artifact season when the artifact is loaded)
+  - `available=true|false`
+  - `rarity=common|uncommon|rare|epic|legendary|mythic`
+  - `pool_type=knife_only|glove_only|sticker_only|agent_only|charm_only|weapon_only|mixed`
+  - `event_tag=world_event:<kind>|boom:<kind>` (kind safe token `<= 64`
+    ASCII alphanumerics/`_`/`-`)
+  - `sort=rarity|price|family|name|top_chance|season` (default `rarity`, stable
+    `id` tie-break)
+  - `order=asc|desc` (default `asc`)
+
+  `current_season` reports `season_index`, `season_number`, `id`, `name`,
+  `theme`, `started_at_ms`, `ends_at_ms`, `remaining_ms`, `next_season_id` and
+  `day_index` from `world_time_ms`. `case_of_day` is the deterministic
+  presentation-only spotlight `(day_index % candidate_len)` over sorted
+  non-event-gated season-available case ids; event start/end cannot relock it
+  mid-day. `upgrader_rules` reports the fixed rules (`house_edge_bps: 500`,
+  `max_chance_bps: 8000`, `min_raw_chance_bps: 100`, `max_stake_units: 20`,
+  `max_plan_steps: 5`, presets `×1.5`/`×2`/`×5`/`×10`/`50/50`);
+  `battle_rules` reports modes `highest`/`underdog`, cases `1..=5` and
+  opponents `1..=3`. An absent artifact returns `available: false` and empty
+  case lists; unusable drop pricing fails closed with `503 games_unavailable`.
+- `GET /api/games/cases/{case_id}` — public. Returns
+  `RevisionEnvelope<GameCaseDetail>` (`card`, `drop_table`) with explicit
+  drop entries (`sku`, `name`, `image`, `category`, `rarity`, `stackable`,
+  `probability_bps`, `is_top_tier`, `expected_intrinsic_value_cents`,
+  `live_intrinsic_value_cents`; probabilities sum to 10,000 bps). Unknown ids
+  return `404 game_case_not_found`; absent artifact or unusable pricing returns
+  `503 games_unavailable`.
+- `GET /api/games/feed?limit=1..50` — public. Returns
+  `RevisionEnvelope<GameFeedPage>` (`items`, `total`) newest-first, strict
+  query whitelist (`limit` default `50`, integer `1..=50`; unknown/duplicate/
+  invalid keys → `400 invalid_request`). Entries expose only public-safe
+  fields (`id`, `at_ms`, `world_time_ms`, `kind` = `case_open`/`upgrader_win`/
+  `battle_win`, `actor_id`, `actor_kind`, `actor_name`, optional `case_id`,
+  `case_rarity`, `pool_type`, `sku`, `mode`, `value_cents`, `big_pull`). The
+  feed is bounded to `50` global real entries with no fabricated entries and
+  no private balances. Case drops enter only at or above the explicit v1
+  visibility floor `GAME_FEED_MIN_VALUE_CENTS = 500` cents (not per-world
+  configurable); Upgrader wins and battle winners (including bot wins from
+  player-initiated battles, with mode) are always included. Entries are
+  removed on profile retire/purge.
+
+### Session reads, preferences and case opening
+
+- `GET /api/games/history?cursor=o:<offset>&limit=1..50` — session cookie.
+  Returns `RevisionEnvelope<GameHistoryPage>` (`items`, `next_cursor`,
+  `total`), newest first, default limit `20`; cursor must be
+  `o:<nonnegative decimal integer>` matching `o:<offset>` with at most 20
+  digits; unknown/duplicate keys or invalid limits/cursors return
+  `400 invalid_request`. History is bounded to `50` records per profile with
+  compact `kind`-tagged records (`case_open`, `upgrade`, `battle`); each
+  record is at most `12,288` bytes and keeps compact per-outcome tuples with
+  item refs, SKU, intrinsic values, rolls and unique float/pattern keys — no
+  display names/images. Reads work without the games artifact via denormalized
+  fields; retired profiles return `409 profile_retired`.
+- `GET /api/games/stats` — session cookie. Returns
+  `RevisionEnvelope<GameStatsView>` (`lifetime`, derived current `season`,
+  `history_limit`). `lifetime` includes `cases_opened`,
+  `case_open_requests`, `case_spend_cents`, `case_prize_value_cents`,
+  `upgrade_attempts`, `upgrade_wins`, `upgrade_plan_wins`,
+  `upgrade_staked_value_cents`, `upgrade_target_expected_value_cents`,
+  `upgrade_delivered_value_cents`, `battles_played_highest`,
+  `battles_played_underdog`, `battles_won_highest`, `battles_won_underdog`,
+  `battle_entry_spend_cents`, `battle_prize_value_cents`,
+  `largest_single_pull_value_cents`, `largest_single_pull_at_ms`,
+  `largest_upgrade_value_cents`, `largest_upgrade_value_at_ms`,
+  `best_upgrade_multiplier_bps`, `best_upgrade_multiplier_at_ms`,
+  `last_battle_win_at_ms`, `last_underdog_win_at_ms`,
+  `knife_only_cases_opened`, `family_counts`, `pool_type_counts`; `season`
+  exposes current-season counters, claim counts and world-time/derived
+  rollover values. Read-only and available without the artifact.
+- `GET /api/games/preferences` — session cookie. Returns
+  `RevisionEnvelope<GamesPreferences>` (`favorite_case_ids`,
+  `favorite_target_skus`, `instant_resolve`, `default_battle_mode`,
+  `auto_sell_threshold_cents`). Available without the artifact; never mutates
+  world state.
+- `PATCH /api/games/preferences` — session cookie + required
+  `X-Idempotency-Key` (scope `games.preferences.patch`; canonical request hash
+  from the decoded patch). Accepts bounded `GamePreferencesPatch`:
+  `favorite_case_ids` and `favorite_target_skus` (each at most `50` unique
+  non-empty strings `<= 64` characters), `instant_resolve` (bool),
+  `default_battle_mode` (`highest`|`underdog`) and `auto_sell_threshold_cents`
+  (`1..=MAX_PRICE_CENTS` or `null`). Each field is optional: an absent field
+  leaves the stored value unchanged, while explicit `null` for
+  `auto_sell_threshold_cents` clears the threshold (hash/patch canonical JSON
+  preserves the distinction). Unknown fields return `422 invalid_request`;
+  invalid favorites/thresholds return `400 invalid_game_preferences`; malformed
+  JSON returns `400 invalid_request`. Success returns
+  `RevisionEnvelope<GamesPreferences>` and broadcasts
+  `games_preferences_patch`; replays return the original body/revision and key
+  reuse with a different patch returns `409 idempotency_key_reused`.
+- `POST /api/games/cases/{case_id}/open` — session cookie + required
+  `X-Idempotency-Key` (scope `games.cases.open`; canonical hash covers path
+  `case_id` and optional `qty`). Request body is
+  `{"qty": <1..=100>}` (`qty` omitted or `null` defaults to `1`; unknown
+  fields return `422 invalid_request`; out-of-range qty returns
+  `400 invalid_game_request`). Execution is atomic: validate profile, case,
+  availability and usable pricing, validate `qty * price_cents` funds
+  (`i128` checked) upfront, debit `Wallet::Vault` once, book to house, roll
+  independently with replacement from the case drop table using
+  `StreamRng::derive(seed, "games_case_open", serial)`, increment the serial
+  once per request (not per open), mint exact-SKU unlocked outcomes (stackable
+  qty 1; unique bounds∩wear float/pattern; `promo_purchase: false`, no
+  stickers, source `game_case`, creation provenance, auto-file, MIB
+  supply/big-pull signals) and append one compact history record. Response is
+  `RevisionEnvelope<OpenGameCasesResult>` (`record_id`, `serial`, `case_id`,
+  `qty`, `price_per_open_cents`, `total_cost_cents`, `outcomes`,
+  `total_estimated_value_cents`, `best_value_cents`, `big_pull_count`,
+  `message`) where each outcome is `{kind, item_id, sku,
+  estimated_value_cents, roll_bps, float_micro?, pattern_tier?,
+  pattern_seed?}`. The compact `qty=100` body is at most `32,768` bytes
+  (`GAME_WIRE_MAX_BYTES`). Errors: `400 insufficient_funds` (extras
+  `required_cents`/`available_cents`), `400 invalid_game_request`,
+  `404 game_case_not_found`, `409 game_case_unavailable_season`, `409
+  game_case_unavailable_event`, `503 games_unavailable`, `422 invalid_request`
+  for unknown fields, `400 invalid_request` for missing/invalid key.
+  Validation failures are not cached; replays return the original
+  body/revision without recharging or minting again; broadcasts
+  `games_case_open` on fresh success.
+
+### Progression, claims and leaderboards
+
+- `GET /api/games/progression` — session cookie. Returns
+  `RevisionEnvelope<GameProgressionView>` (`season`, `xp`, `current_tier`,
+  `tiers` 10 entries, `missions` 5 current-season entries, `achievements`
+  12 lifetime entries, `titles` earned cosmetic titles,
+  `forfeiting_unclaimed_tiers`, `forfeiting_unclaimed_missions`,
+  `forfeit_warning`). Strictly read-only: it derives the effective
+  current-season view when stored state is old, never mutates/resets, never
+  bumps the revision, consumes no serial/RNG and exposes no favorite or private
+  preference flags. An absent games artifact returns `503 games_unavailable`;
+  retired profiles return `409 profile_retired`.
+- `POST /api/games/progression/claim` — session cookie + required
+  `X-Idempotency-Key` (scope `games.progression.claim`; canonical hash from the
+  decoded request). The exact body is `ClaimGameProgressionRequest` with
+  `#[serde(deny_unknown_fields)]`:
+  `{"season_index":<u32>,"target":{"kind":"pass_tier","tier":<u8>}}` or
+  `{"season_index":<u32>,"target":{"kind":"mission","mission_id":"..."}}`.
+  Unknown/missing/extra fields return `422 invalid_request`; missing/invalid
+  key returns `400 invalid_request`. A mismatched `season_index` returns
+  `409 stale_season_claim` even with a fresh key; an already-claimed,
+  incomplete or unknown target returns `400 invalid_game_request` with no
+  mutation and is not cached. Success returns
+  `RevisionEnvelope<ClaimGameProgressionResult>` (`claimed`, `target`,
+  `season_index`, `title_id`, `xp_awarded`, `xp_total`), grants only
+  game-owned cosmetic titles and mission XP (no cash/items/EV, no serial/RNG
+  use), bumps the revision and broadcasts `games_progression_claim`. Replays
+  with the same key/canonical body (including after a shared-store restart)
+  return the identical body/revision without duplicate XP/title; same key with
+  a different body returns `409 idempotency_key_reused`; absent artifact
+  returns `503 games_unavailable`.
+- `GET /api/games/leaderboards?scope=lifetime|season&board=largest_pull|upgrader_value|upgrader_multiplier|battle_wins|underdog_wins|season_xp&limit=1..20`
+  — public, read-only, cached public ETag. Both `scope` and `board` are
+  required query parameters; missing/invalid/unknown/duplicate keys or
+  `limit` outside `1..=20` return `400 invalid_request` (default `limit` 20).
+  Returns `RevisionEnvelope<GameLeaderboardPage>` (`scope`, `board`, `limit`,
+  `season`, `entries` at most `limit`) with entries `{rank, actor_id,
+  actor_kind, display_name, avatar_initials, avatar_color, value, value_unit,
+  achieved_at_world_time_ms, season_index}`. Value units are `cents`
+  (`largest_pull`, `upgrader_value`), `bps` (`upgrader_multiplier`), `wins`
+  (`battle_wins`, `underdog_wins`) and `xp` (`season_xp`). Boards are derived
+  on read from bounded stats (no stored top-20); ranked value desc, earliest
+  achievement `world_time_ms` asc, then `actor_id` asc. `largest_pull`,
+  `upgrader_value`, `upgrader_multiplier` and `season_xp` include players
+  only; `battle_wins` and `underdog_wins` include active players and bots
+  from player-initiated battles. Retired profiles and
+  inactive/former/bankrupt/analyst bots are excluded and cleaned, with no
+  private balances or favorite flags. An absent games artifact returns
+  `503 games_unavailable`.
+
+### Upgrader: target search, preview and execution
+
+- `POST /api/games/upgrader/targets` — public with optional active session
+  (`optional_viewer`; stale/invalid cookies treated as anonymous). Request is
+  `UpgraderTargetRequest` with `#[serde(deny_unknown_fields)]`: `q` (optional
+  case-insensitive search, at most `64` characters over SKU/display/base name),
+  `category` (one of the 15 eligible catalog categories), `min_value_cents` /
+  `max_value_cents` (non-negative, min `<=` max), `preset`
+  (`x1_5|x2|x5|x10|fifty_fifty`, requires positive `stake_value_cents`),
+  `stake_value_cents` (positive advisory stake), `favorites_only` (bool;
+  `true` without an active session returns `401 unauthorized`), `cursor`
+  (`o:<offset>`), `limit` (`1..=50`, default `20`). Invalid bounds, category,
+  cursor, limit or preset returns `400 invalid_game_request`; unknown fields /
+  invalid enum shape returns `422 invalid_request`; absent artifact returns
+  `503 games_unavailable`. Response is `RevisionEnvelope<UpgraderTargetPage>`
+  (`items`, `total`, `next_cursor`); each row has `sku`, `name`, `category`,
+  `rarity`, `image`, `stackable`, `expected_value_cents`,
+  `advisory_chance_bps` and `favorite`. Non-tradable SKUs (keys and the five
+  collectible medal/trophy kinds) are excluded from search and favorites rows.
+  Anonymous rows report `favorite: false`; an active session merges only that
+  profile's favorite target SKUs. Presets are advisory suggestions only — the
+  exact formula remains authoritative. POST responses are non-cached (no
+  ETag/cache headers), do not use the idempotency cache and never mutate world
+  state.
+- `POST /api/games/upgrader/preview` — session cookie (no idempotency key).
+  Request is `UpgradeRequest` (`#[serde(deny_unknown_fields)]`:
+  `instance_ids` unique ids, `stacks` of `{sku, qty}` unique stackable SKUs
+  with positive qty, total stake `1..=20` units, and exactly one of
+  `target_sku` or 1..=5 ordered `steps` of `{target_sku}`; `stop_on_win` or any
+  unknown field returns `422 invalid_request`, never `invalid_upgrade_plan`;
+  malformed JSON returns `400 invalid_request`). Stake items must be owned,
+  unlocked, non-escrowed/non-collateral/non-reserved, non-promo, tradable and
+  usable priced; target SKUs must use the 15-category allowlist (only
+  `cases_capsules`/`keys` excluded), be non-vanilla, tradable and have usable
+  pricing (non-tradable stakes/targets report `item_not_tradable`);
+  require target expected value strictly greater than stake
+  (`upgrade_target_too_cheap`) and raw chance `>= 100` bps
+  (`upgrade_chance_too_low`, never clamped up), then cap at `8,000` bps.
+  Business validation failures (locked/promo/unavailable items,
+  `item_not_tradable` stakes/targets, `upgrade_too_many_items`,
+  `upgrade_target_too_cheap`, `upgrade_chance_too_low`, vanilla/excluded/unpriced
+  `upgrade_target_invalid`, or plan-shape `invalid_upgrade_plan`) return
+  **HTTP 200** `RevisionEnvelope<UpgradePreviewResult>` with `valid: false` and
+  `errors: [{code, message, field?}]` and no `preview`. A valid request
+  returns `valid: true` with `preview` (`input_summaries`, `stake_value_cents`,
+  `expected_basis_cents`, `eligible_units`, `requested_units`, per-step
+  `step`/`target_sku`/`target_name`/`target_category`/`target_rarity`/
+  `target_image`/`target_expected_value_cents`/`stake_value_cents`/
+  `raw_chance_bps`/`chance_bps`/`capped`/`expected_prize_value_cents`,
+  `cumulative_success_bps`, `cumulative_expected_prize_value_cents`). Preview
+  is read-only: no mutation, persistence, cache, serial/RNG use or broadcast;
+  an absent artifact returns `503 games_unavailable`.
+- `POST /api/games/upgrader/execute` — session cookie + required
+  `X-Idempotency-Key` (scope `games.upgrader.execute`; canonical request hash
+  from the decoded `UpgradeRequest` in fixed struct field order, independent
+  of wire JSON field order). Executes the atomic single or all-or-nothing
+  `1..=5`-step ladder: consume stake inputs once (instance removal / exact
+  `ItemStack` lot allocation sorted by `(acquired_at_ms, id)` with half-up
+  basis split preserving remaining lot basis and negative MIB supply
+  signals), increment the serial once, roll sequentially from the single
+  `games_upgrade` stream `(seed, "games_upgrade", serial)`, win iff
+  `roll_bps < chance_bps`; only the terminal winning step mints that step's
+  target with the initial consumed basis (intermediate targets never minted;
+  any loss ends the plan and forfeits stake). Success returns
+  `RevisionEnvelope<UpgradeResult>` (`record_id`, `serial`, `won`,
+  `input_summaries`, `stake_value_cents`, `expected_basis_cents`,
+  `consumed_basis_cents`, `steps`, `terminal_step`, `delivered`,
+  `delivered_expected_value_cents`,
+  `delivered_actual_intrinsic_value_cents`, `message`) and broadcasts
+  `games_upgrader_execute`. Validation errors return `400` structured codes
+  (`upgrade_target_invalid`, `upgrade_target_too_cheap`,
+  `upgrade_chance_too_low`, `upgrade_too_many_items`,
+  `upgrade_item_unavailable`, `invalid_upgrade_plan`,
+  `invalid_game_request`)
+  with no mutation and are not cached; non-tradable stakes or targets return
+  `409 item_not_tradable` with the `sku` extra; unknown fields/`stop_on_win`
+  return `422 invalid_request`; missing/invalid `X-Idempotency-Key` returns
+  `400 invalid_request`; absent artifact or unusable stake/target pricing
+  returns `503 games_unavailable`. Replays with the same key/canonical body
+  (including after a shared-store restart) return the identical body/revision
+  without double-consuming stake, rerolling or minting again; same key with a
+  different canonical body returns `409 idempotency_key_reused`.
+
+### Case Battles: quote and execution
+
+- `POST /api/games/battles/quote` — session cookie, strictly read-only (no
+  idempotency key, no ETag/cache headers, no mutation, no serial/RNG
+  consumption, no revision broadcast, no bot week/budget mutation). Request is
+  `BattleRequest` (`#[serde(deny_unknown_fields)]`: `case_ids` ordered
+  `1..=5` with repetition allowed, `opponents` `1..=3` (seats `1..=4`: seat 0
+  player + bots), optional `mode: "highest"|"underdog"` default `"highest"`).
+  HTTP 200 `RevisionEnvelope<BattleQuote>` returns `valid`, `errors`, `mode`,
+  `case_ids`, `case_cards`, `entry_fee_cents`, `opponents`, `eligible_bots`,
+  `selected_bots` and `can_execute`; case cards and bot views never embed
+  per-profile favorite/preference flags. Eligible bots are active,
+  non-analyst `BotFirm`s with an actor venue account, sufficient
+  `venue_balance(actor_id, Wallet::Vault)` and effective current-week budget
+  covering the summed entry fee using game time `week_index(world_time_ms)`
+  (never real `now_ms`); selection is deterministic by hash of
+  `(world.seed, planned_serial = world.games.next_serial, actor_id)` with
+  `actor_id` tie-break. The roster is non-binding and may change at execute.
+  Business validation failures (`invalid_game_request` bounds,
+  `game_case_not_found`, `game_case_unavailable_season`,
+  `game_case_unavailable_event`, `insufficient_battle_bots`) return HTTP 200
+  `valid: false`, `can_execute: false` and structured
+  `errors: [{code, message, field?}]`. Missing/invalid session returns
+  `401 unauthorized`, malformed JSON returns `400 invalid_request`, invalid
+  enum/unknown fields return `422 invalid_request`, and an absent games
+  artifact or unusable pricing returns `503 games_unavailable`.
+- `POST /api/games/battles` — session cookie + required
+  `X-Idempotency-Key` (scope `games.battles.execute`; canonical request hash
+  from the decoded `BattleRequest`, independent of wire JSON field order).
+  Execution re-validates and re-selects bots atomically on a trial clone: player funds,
+  case existence/availability/pricing and unique SKU refs; rolls selected bot
+  weeks using game time `world.world_time_ms` via `bot_roll_week`, re-checks
+  active/non-analyst/actor/Vault balance/weekly budget and charges each
+  selected bot's weekly budget via `bot_charge_budget(fee)` before any wallet
+  debit; fewer eligible bots than `opponents` fails
+  `409 insufficient_battle_bots` (extras `requested`/`available`) before
+  mutation with no partial table/subsidy/replenishment. All seats pay the
+  identical summed case entry fee (debited from `Wallet::Vault`, booked to
+  house revenue); the serial increments once; every seat opens every case in
+  sequence order from `StreamRng::derive(seed, "games_battle", serial)` (seat
+  `0..N` ascending, case order; one `below(10_000)` per opening plus
+  unique-attribute draws where needed — roll order is independent of mode).
+  Winner rules use identical rolls in both modes: `highest` selects highest
+  total `estimated_value_cents`, tie-break sorted-descending outcome value
+  vector lexicographically higher, then uniform `tie_rng.below(tied_count)`
+  from the same stream in ascending tied-seat order; `underdog` selects lowest
+  total, tie-break sorted-descending vector lexicographically lower, then the
+  same uniform draw; no further rolls follow and there is no split pot. All
+  outcomes from all seats are minted directly to the winner's inventory (no
+  duplicate mint/transfer) as unlocked items source `game_battle` (auto-file
+  only for the player; bot-safe mint path has no profile-only calls),
+  creation provenance, MIB supply/big-pull signals; cost basis equals the
+  winner's own entry fee allocated across minted outcomes proportional to
+  estimated intrinsic value (half-up/largest-remainder deterministic rule,
+  sum exactly winner entry fee), loser entry is realized loss and
+  `player_net_cents = player_won_outcome_value_cents - player_entry_fee`
+  (0 outcome value on loss). Success returns `RevisionEnvelope<BattleResult>`
+  (`record_id`, `serial`, `mode`, `case_ids`, `case_cards`, `entry_fee_cents`,
+  `seats` with compact outcomes, `winner_seat`, `tie_break`,
+  `player_net_cents`, `player_outcome_value_cents`,
+  `total_outcome_value_cents`, `message`) and broadcasts
+  `games_battle_execute`. Structured errors include `400 invalid_game_request`,
+  `404 game_case_not_found`, `409 game_case_unavailable_season`,
+  `409 game_case_unavailable_event`, `409 insufficient_battle_bots` (extras
+  `requested`, `available`), `400 insufficient_funds` (extras
+  `required_cents`, `available_cents`), `503 games_unavailable`,
+  `422 invalid_request` for invalid mode/unknown fields, and `400
+  invalid_request` for a missing/invalid idempotency key. Validation failures
+  are never cached; replays with the same key/canonical body (including after
+  a shared-store restart) return the identical body/revision without double
+  debit, bot budget charge, reroll or duplicate minting; same key with a
+  different canonical body returns `409 idempotency_key_reused`.
+
+### Result actions: Sell below threshold to VAULT
+
+- `POST /api/games/result-actions/sell-to-vault/preview` — session cookie,
+  read-only (no idempotency key, no ETag/cache headers, no broadcast or
+  mutation). Body is `GameResultSellRequest` (`#[serde(deny_unknown_fields)]`:
+  `items` 1..=100 of `{kind: "instance"|"stack", item_id: 1..=64 non-empty
+  chars, qty?: 1}` — when present qty must be `1`, duplicate `(kind,item_id)`
+  refs rejected; optional `threshold_cents` 1..=`MAX_PRICE_CENTS`; unknown
+  fields return `422 invalid_request`; empty/oversized/invalid shape returns
+  `400 invalid_game_request`). Selection uses the strict comparator **strictly `< threshold_cents`**
+  (`current_intrinsic_value_cents < threshold_cents`) when a threshold is
+  provided (an absent threshold selects all valid items). HTTP 200
+  `RevisionEnvelope<GameResultSellPreview>` returns per-item `lines` (`kind`,
+  `item_id`, `sku`, `qty`, `current_intrinsic_value_cents`, `selected`,
+  `skip_reason` e.g. `threshold_not_met`, `buyback_unit_cents`,
+  `buyback_total_cents`, `error`), `selected_count`, `total_proceeds_cents`,
+  `wallet_vault_cents` and `can_execute`. Business-invalid/unpriced lines are
+  reported inside the 200 preview (`selected: false`, `error.code`,
+  `can_execute: false`), including `games_unavailable` for missing usable
+  prices (never 0) and `item_not_tradable` for non-tradable items; an absent
+  games artifact returns top-level `503 games_unavailable`.
+- `POST /api/games/result-actions/sell-to-vault` — session cookie + required
+  `X-Idempotency-Key` (scope `games.result_actions.sell_to_vault`; canonical
+  hash covers ordered refs `kind`/`item_id`/qty presence/value plus optional
+  threshold). Execution is all-or-nothing atomic on a trial clone: validate
+  every referenced game-origin item (source in `game_case`/`upgrader`/
+  `game_battle`, ownership, unlocked, non-promo, non-collateral/non-escrow,
+  tradable, usable PriceBook reference, buyback available/state, strict
+  threshold selection), then delegate selected items to the existing VAULT buyback
+  with exact internal `stack_id` lot identity and existing half-up basis
+  handling — no bypass of buyback step-downs, margins or suspension, and no
+  silent server auto-sell outside this user-triggered confirmed batch.
+  Success returns `RevisionEnvelope<GameResultSellResult>` (`sold` lines with
+  `proceeds_cents`/`ledger_entry_id`, `skipped` lines,
+  `total_proceeds_cents`, `wallet_vault_after_cents`) where `sold` proceeds
+  sum exactly to actual Vault wallet credits; follow-up sales do not pollute
+  game history. Any per-item validation or buyback failure (including
+  `item_not_tradable` for non-tradable items) returns `400
+  game_result_action_failed` with the exact extras `item_id` and `item_code`
+  (plus `message`):
+
+  ```json
+  {
+    "error": {
+      "code": "game_result_action_failed",
+      "message": "VAULT730 buyback for `sku` is temporarily suspended",
+      "item_id": "inst_000123",
+      "item_code": "vault_buyback_suspended"
+    }
+  }
+  ```
+
+  and leaves the world byte-identical (no partial sale); any missing usable
+  pricing reference returns `503 games_unavailable` (never 0). No selected
+  items, empty/oversized/invalid shape, invalid `qty`/item ids and duplicate
+  `(kind, item_id)` refs return `400 invalid_game_request`; unknown fields
+  return `422 invalid_request`. Unknown/foreign refs are surfaced as `400
+  game_result_action_failed` with `item_id` and `item_code` carrying the
+  underlying code (`instance_not_found` for unknown/foreign instances,
+  `insufficient_items` for unknown/foreign stacks, `invalid_game_request` for
+  non-game-origin/promo/escrowed refs); missing/invalid authentication uses
+  the existing session auth contract (`401 unauthorized`/session errors).
+  Replays (including after restart) return the identical body and revision
+  without re-selling or double-crediting; same key with a different canonical
+  body returns `409 idempotency_key_reused`.
 
 ## Server-Sent Events
 

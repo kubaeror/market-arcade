@@ -852,6 +852,7 @@ fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
                     instance_id: None,
                     sku: Some(sku.to_string()),
                     qty: Some(1),
+                    stack_id: None,
                 }],
             },
         )

@@ -3,6 +3,7 @@
 pub mod auto_buy;
 pub mod codes;
 pub mod collections;
+pub mod games;
 pub mod hall_of_fame;
 pub mod health;
 pub mod inventory;
@@ -20,6 +21,7 @@ pub mod world;
 pub use auto_buy::*;
 pub use codes::*;
 pub use collections::*;
+pub use games::*;
 pub use hall_of_fame::*;
 pub use health::*;
 pub use inventory::*;

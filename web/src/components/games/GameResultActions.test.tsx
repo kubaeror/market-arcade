@@ -1,0 +1,364 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type { GameOutcomeRef } from '../../api/games'
+import { errorResponse, jsonResponse, makeSellPreview, makeSellResult } from '../../test/gamesFixtures'
+import { GameResultActions } from './GameResultActions'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+const single: GameOutcomeRef[] = [
+  {
+    kind: 'instance',
+    item_id: 'inst_1',
+    sku: 'skin-ak47-redline_ft_normal',
+    estimated_value_cents: 2_000,
+  },
+]
+
+const multiple: GameOutcomeRef[] = [
+  { kind: 'instance', item_id: 'inst_1', sku: 'skin-ak47-redline_ft_normal', estimated_value_cents: 2_000 },
+  { kind: 'instance', item_id: 'inst_2', sku: 'skin-target', estimated_value_cents: 8_000 },
+  { kind: 'stack', item_id: 'stk_1', sku: 'sticker-mystery', estimated_value_cents: 600 },
+]
+
+function buybackPreview() {
+  return {
+    revision: 3,
+    world_time_ms: 1_766_210_000_000,
+    lines: [
+      {
+        index: 0,
+        kind: 'instance',
+        instance_id: 'inst_1',
+        sku: 'skin-ak47-redline_ft_normal',
+        qty: 1,
+        unit_price_cents: 1_500,
+        line_total_cents: 1_500,
+        retail_sale_cents: 1_900,
+        intake_state: 'open',
+        category_state: 'open',
+      },
+    ],
+    total_cents: 1_500,
+    item_count: 1,
+    quota: { used_units: 0, limit_units: 10, remaining_units: 10 },
+    reserve_cents: 10_000,
+    reserve_after_cents: 8_500,
+    balance_cents: 100_000,
+    quota_reset_at_ms: null,
+  }
+}
+
+function buybackResult() {
+  return {
+    revision: 4,
+    world_time_ms: 1_766_210_000_000,
+    sold_instances: ['inst_1'],
+    sold_stacks: [],
+    total_cents: 1_500,
+    balance_after_cents: 101_500,
+    reserve_after_cents: 8_500,
+    ledger_entry_id: 9,
+    quota: { used_units: 1, limit_units: 10, remaining_units: 9 },
+    message: 'Sold to VAULT730',
+  }
+}
+
+function Probe() {
+  const location = useLocation()
+  return <output data-testid="location">{`${location.pathname}${location.search}`}</output>
+}
+
+function renderActions(
+  outcomes: GameOutcomeRef[],
+  options: {
+    thresholdDefault?: number | null
+    fetchImpl: (url: URL, init?: RequestInit) => Promise<Response> | Response
+    onDone?: () => void
+  },
+) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    return options.fetchImpl(url, init)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  return {
+    fetchMock,
+    ...render(
+      <MemoryRouter initialEntries={['/games/cases/gcase_0001']}>
+        <QueryClientProvider client={client}>
+          <Routes>
+            <Route
+              path="*"
+              element={
+                <>
+                  <GameResultActions
+                    outcomes={outcomes}
+                    thresholdDefault={options.thresholdDefault}
+                    onDone={options.onDone}
+                  />
+                  <Probe />
+                </>
+              }
+            />
+          </Routes>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    ),
+  }
+}
+
+describe('GameResultActions', () => {
+  it('Keep dismisses with no API call', async () => {
+    const onDone = vi.fn()
+    const { fetchMock } = renderActions(single, {
+      fetchImpl: () => {
+        throw new Error('no API expected')
+      },
+      onDone,
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Keep' }))
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(screen.getByTestId('game-results-kept')).toBeInTheDocument()
+  })
+
+  it('single Sell to VAULT previews then executes via existing buyback endpoints; cancel skips execute', async () => {
+    const calls: Array<{ path: string; body: unknown }> = []
+    renderActions(single, {
+      fetchImpl: (url, init) => {
+        if (url.pathname === '/api/vault/buyback/preview') {
+          calls.push({ path: url.pathname, body: JSON.parse(String(init?.body)) })
+          return jsonResponse(buybackPreview())
+        }
+        if (url.pathname === '/api/vault/buyback') {
+          calls.push({ path: url.pathname, body: JSON.parse(String(init?.body)) })
+          return jsonResponse(buybackResult())
+        }
+        return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+      },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Sell to VAULT' }))
+    await screen.findByRole('dialog', { name: /Sell to VAULT/i })
+    expect(screen.getByTestId('game-single-sell-total')).toHaveTextContent('$15.00')
+    expect(calls).toEqual([
+      { path: '/api/vault/buyback/preview', body: { items: [{ instance_id: 'inst_1', qty: 1 }] } },
+    ])
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(calls.filter((call) => call.path === '/api/vault/buyback')).toHaveLength(0)
+
+    await user.click(screen.getByRole('button', { name: 'Sell to VAULT' }))
+    await screen.findByRole('dialog', { name: /Sell to VAULT/i })
+    expect(screen.getByTestId('game-single-sell-total')).toHaveTextContent('$15.00')
+    await user.click(screen.getByRole('button', { name: /Confirm sell/i }))
+    expect(await screen.findByText(/Sale complete/i)).toBeInTheDocument()
+    expect(calls.filter((call) => call.path === '/api/vault/buyback')).toEqual([
+      { path: '/api/vault/buyback', body: { items: [{ instance_id: 'inst_1', qty: 1 }] } },
+    ])
+  })
+
+  it('Sell all below $X previews strict threshold, executes atomic batch with idempotency key and reports proceeds', async () => {
+    const requests: Array<{ path: string; method: string; key: string | null; body: Record<string, unknown> }> = []
+    renderActions(multiple, {
+      thresholdDefault: 5_000,
+      fetchImpl: (url, init) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>
+        if (url.pathname === '/api/games/result-actions/sell-to-vault/preview') {
+          requests.push({
+            path: url.pathname,
+            method: init?.method ?? 'GET',
+            key: headers['X-Idempotency-Key'] ?? null,
+            body: JSON.parse(String(init?.body)),
+          })
+          return jsonResponse({ revision: 3, world_time_ms: 1_766_210_000_000, ...makeSellPreview() })
+        }
+        if (url.pathname === '/api/games/result-actions/sell-to-vault') {
+          requests.push({
+            path: url.pathname,
+            method: init?.method ?? 'GET',
+            key: headers['X-Idempotency-Key'] ?? null,
+            body: JSON.parse(String(init?.body)),
+          })
+          return jsonResponse({ revision: 4, world_time_ms: 1_766_210_000_000, ...makeSellResult() })
+        }
+        return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+      },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Sell all below $X' }))
+    const threshold = await screen.findByRole('textbox', { name: /Threshold/i })
+    expect(threshold).toHaveValue('50.00')
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0].path).toBe('/api/games/result-actions/sell-to-vault/preview')
+    expect(requests[0].method).toBe('POST')
+    expect(requests[0].key).toBeNull()
+    expect(requests[0].body).toEqual({
+      items: multiple.map((item) => ({ kind: item.kind, item_id: item.item_id })),
+      threshold_cents: 5_000,
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('game-batch-sell-total')).toHaveTextContent('$15.00')
+    })
+    expect(screen.getByText('threshold_not_met')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Confirm sell/i }))
+    expect(await screen.findByTestId('game-result-sell-success')).toHaveTextContent('$15.00')
+    expect(screen.getByTestId('game-result-sell-success')).toHaveTextContent('Sold 1')
+    expect(screen.getByTestId('game-result-sell-success')).toHaveTextContent('Skipped 1')
+    expect(requests).toHaveLength(2)
+    expect(requests[1].path).toBe('/api/games/result-actions/sell-to-vault')
+    expect(requests[1].method).toBe('POST')
+    expect(requests[1].key).toBeTruthy()
+    expect(requests[1].body).toEqual(requests[0].body)
+
+    // Corrected threshold uses an integer cents value and a fresh key on the next sale.
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    await user.click(screen.getByRole('button', { name: 'Sell all below $X' }))
+    const nextThreshold = await screen.findByRole('textbox', { name: /Threshold/i })
+    await user.clear(nextThreshold)
+    await user.type(nextThreshold, '12.34')
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (request) =>
+            request.path === '/api/games/result-actions/sell-to-vault/preview' &&
+            request.body.threshold_cents === 1_234,
+        ),
+      ).toBe(true)
+    })
+    const newPreview = requests.filter((r) => r.path.endsWith('/preview')).at(-1)
+    expect(newPreview?.body.items).toEqual(requests[0].body.items)
+    expect(newPreview?.body.threshold_cents).toBe(1_234)
+    const firstExecuteKey = requests.find((request) =>
+      request.path.endsWith('/sell-to-vault'),
+    )?.key
+    await waitFor(() => {
+      expect(screen.getByTestId('game-batch-sell-total')).toHaveTextContent('$15.00')
+    })
+    await user.click(screen.getByRole('button', { name: /Confirm sell/i }))
+    await waitFor(() => {
+      expect(
+        requests.filter((request) => request.path.endsWith('/sell-to-vault')),
+      ).toHaveLength(2)
+    })
+    const secondExecute = requests.filter((request) =>
+      request.path.endsWith('/sell-to-vault'),
+    )[1]
+    expect(secondExecute.body.threshold_cents).toBe(1_234)
+    expect(secondExecute.key).not.toBe(firstExecuteKey)
+  })
+
+  it('retries batch execute with the same key on network failure and keeps item list on error', async () => {
+    const executeKeys: Array<string | null> = []
+    let attempts = 0
+    renderActions(multiple, {
+      thresholdDefault: 5_000,
+      fetchImpl: (url, init) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>
+        if (url.pathname === '/api/games/result-actions/sell-to-vault/preview') {
+          return jsonResponse({ revision: 3, world_time_ms: 1_766_210_000_000, ...makeSellPreview() })
+        }
+        if (url.pathname === '/api/games/result-actions/sell-to-vault') {
+          executeKeys.push(headers['X-Idempotency-Key'] ?? null)
+          attempts += 1
+          if (attempts === 1) {
+            return Promise.reject(new TypeError('Failed to fetch'))
+          }
+          return jsonResponse({ revision: 4, world_time_ms: 1_766_210_000_000, ...makeSellResult() })
+        }
+        return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+      },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Sell all below $X' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('game-batch-sell-total')).toHaveTextContent('$15.00')
+    })
+    await user.click(screen.getByRole('button', { name: /Confirm sell/i }))
+    expect(await screen.findByText(/Cannot reach the VAULT730 server/i)).toBeInTheDocument()
+    expect(screen.getAllByTestId('game-sell-line')).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: /Retry sell/i }))
+    await screen.findByTestId('game-result-sell-success')
+    expect(executeKeys).toHaveLength(2)
+    expect(executeKeys[0]).toBeTruthy()
+    expect(executeKeys[1]).toBe(executeKeys[0])
+    expect(screen.getByTestId('game-result-sell-success')).toBeInTheDocument()
+  })
+
+  it('shows per-item item_id and item_code errors and keeps positions on atomic failure', async () => {
+    renderActions(multiple, {
+      thresholdDefault: 5_000,
+      fetchImpl: (url) => {
+        if (url.pathname === '/api/games/result-actions/sell-to-vault/preview') {
+          return jsonResponse({ revision: 3, world_time_ms: 1_766_210_000_000, ...makeSellPreview() })
+        }
+        if (url.pathname === '/api/games/result-actions/sell-to-vault') {
+          return errorResponse('game_result_action_failed', 'buyback rejected', 400, {
+            item_id: 'inst_2',
+            item_code: 'vault_buyback_suspended',
+          })
+        }
+        return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+      },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Sell all below $X' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('game-batch-sell-total')).toHaveTextContent('$15.00')
+    })
+    await user.click(screen.getByRole('button', { name: /Confirm sell/i }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('inst_2')
+    expect(alert).toHaveTextContent('vault_buyback_suspended')
+    expect(screen.getAllByTestId('game-sell-line')).toHaveLength(2)
+  })
+
+  it('reuses Market listing flow for single and multiple outcomes; disables blocked items', async () => {
+    renderActions(single, {
+      fetchImpl: () => errorResponse('not_found', 'no api', 404),
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'List on Market' }))
+    expect(screen.getByTestId('location')).toHaveTextContent(
+      '/market/skin-ak47-redline_ft_normal?intent=sell',
+    )
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  it('opens the shared multi-SKU Market links modal for multiple outcomes', async () => {
+    renderActions(multiple, {
+      fetchImpl: () => errorResponse('not_found', 'no api', 404),
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'List on Market' }))
+    const dialog = await screen.findByRole('dialog', { name: /List on Market/i })
+    expect(dialog).toHaveTextContent('skin-target')
+    expect(dialog).toHaveTextContent('sticker-mystery')
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  it('disables sell/list actions for locked or promo outcomes with a clear reason', () => {
+    renderActions(
+      [{ ...single[0], locked: true, promo: true }],
+      { fetchImpl: () => errorResponse('not_found', 'no api', 404) },
+    )
+    expect(screen.getByRole('button', { name: 'Sell to VAULT' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sell all below $X' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'List on Market' })).toBeDisabled()
+    expect(screen.getByText(/Locked result item/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Keep' })).toBeEnabled()
+  })
+})

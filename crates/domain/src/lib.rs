@@ -12,6 +12,7 @@ pub mod config;
 pub mod content;
 pub mod enums;
 pub mod error;
+pub mod games;
 pub mod money;
 pub mod pricebook;
 pub mod rng;

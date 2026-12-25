@@ -268,6 +268,7 @@ fn vault_retail_allows_keys_at_normal_price_and_rejects_hidden_collectibles() {
             instance_id: None,
             sku: Some(KEY.to_string()),
             qty: Some(1),
+            stack_id: None,
         }],
     };
     assert!(matches!(
@@ -282,6 +283,7 @@ fn vault_retail_allows_keys_at_normal_price_and_rejects_hidden_collectibles() {
             instance_id: Some(key_instance),
             sku: None,
             qty: Some(1),
+            stack_id: None,
         }],
     };
     assert!(matches!(

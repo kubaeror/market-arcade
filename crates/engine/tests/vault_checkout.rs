@@ -360,11 +360,13 @@ fn buyback_moves_items_credits_vault_emits_tape_and_enforces_guards() {
                 instance_id: None,
                 sku: Some(STICKER.to_string()),
                 qty: Some(2),
+                stack_id: None,
             },
             BuybackLineRequest {
                 instance_id: Some(knife_id.clone()),
                 sku: None,
                 qty: Some(1),
+                stack_id: None,
             },
         ],
     };
@@ -443,6 +445,7 @@ fn buyback_moves_items_credits_vault_emits_tape_and_enforces_guards() {
             instance_id: Some(locked_id),
             sku: None,
             qty: None,
+            stack_id: None,
         }],
     };
     let err = world
@@ -462,6 +465,7 @@ fn buyback_moves_items_credits_vault_emits_tape_and_enforces_guards() {
             instance_id: None,
             sku: Some(STICKER.to_string()),
             qty: Some(1),
+            stack_id: None,
         }],
     };
     let err = world.preview_buyback(&seller, &full_req).expect_err("full");
@@ -525,6 +529,7 @@ fn buyback_never_pays_more_than_guarded_sale_price() {
             instance_id: Some(knife_id),
             sku: None,
             qty: None,
+            stack_id: None,
         }],
     };
     if let Ok(preview) = world.preview_buyback(&seller, &request) {

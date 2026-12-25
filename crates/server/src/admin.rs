@@ -5,6 +5,7 @@
 //! operator HTTP endpoints; the CLI exists for bootstrap and local operations.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use domain::Difficulty;
@@ -63,6 +64,63 @@ pub struct ResetSummary {
     pub demo_profile_id: Option<String>,
 }
 
+/// Validated data artifacts prepared for an admin CLI world reset.
+struct ResetContext {
+    catalog: domain::catalog::Catalog,
+    content: domain::content::ContentBundle,
+    pricebook: Option<crate::pricebook::LoadedPriceBook>,
+    games: Option<crate::games::LoadedGames>,
+}
+
+impl ResetContext {
+    fn load(data_dir: &Path) -> anyhow::Result<Self> {
+        let catalog =
+            load_catalog_data(data_dir).map_err(|err| anyhow::anyhow!("load catalog: {err}"))?;
+        let content = load_content_data(&data_dir.join("content"))
+            .map_err(|err| anyhow::anyhow!("load content: {err}"))?;
+        let pricebook = crate::pricebook::load_pricebook_data(data_dir)
+            .map_err(|err| anyhow::anyhow!("load pricebook: {err}"))?;
+        let games = crate::games::load_games_data(
+            data_dir,
+            &catalog,
+            &content,
+            pricebook.as_ref().map(|loaded| &loaded.book),
+        )
+        .map_err(|err| anyhow::anyhow!("load games: {err}"))?;
+        Ok(Self {
+            catalog,
+            content,
+            pricebook,
+            games,
+        })
+    }
+}
+
+fn initialize_reset_world(
+    context: &ResetContext,
+    seed: u64,
+    now: i64,
+) -> anyhow::Result<engine::World> {
+    let (mut world, _) = initialize_new_world_with_pricebook(
+        &context.catalog,
+        &context.content,
+        &context.content.config,
+        seed,
+        now,
+        context
+            .pricebook
+            .as_ref()
+            .map(|loaded| (&loaded.book, loaded.sha256.as_str())),
+    )
+    .map_err(|err| anyhow::anyhow!("initialize world: {err}"))?;
+    if let Some(games) = &context.games {
+        world
+            .attach_games_catalog_arc(Arc::clone(&games.catalog))
+            .map_err(|err| anyhow::anyhow!("attach games catalog: {err}"))?;
+    }
+    Ok(world)
+}
+
 /// Atomically replaces the stored snapshot with a fresh world for `seed`.
 ///
 /// The operator HTTP endpoint remains the in-process reset path; this helper
@@ -75,13 +133,7 @@ pub struct ResetSummary {
 /// unreachable/migration fails, the world cannot be initialized or the
 /// snapshot cannot be replaced.
 pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSummary> {
-    let catalog = load_catalog_data(&options.data_dir)
-        .map_err(|err| anyhow::anyhow!("load catalog: {err}"))?;
-    let content = load_content_data(&options.data_dir.join("content"))
-        .map_err(|err| anyhow::anyhow!("load content: {err}"))?;
-    let pricebook = crate::pricebook::load_pricebook_data(&options.data_dir)
-        .map_err(|err| anyhow::anyhow!("load pricebook: {err}"))?;
-    let config = content.config.clone();
+    let context = ResetContext::load(&options.data_dir)?;
     let pool = persistence::db::connect(&options.database_url)
         .await
         .context("connect to PostgreSQL")?;
@@ -101,17 +153,7 @@ pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSumma
             .context("run migrations")?;
         let now = now_ms();
         let seed = options.seed.unwrap_or_else(random_world_seed);
-        let (mut world, _) = initialize_new_world_with_pricebook(
-            &catalog,
-            &content,
-            &config,
-            seed,
-            now,
-            pricebook
-                .as_ref()
-                .map(|loaded| (&loaded.book, loaded.sha256.as_str())),
-        )
-        .map_err(|err| anyhow::anyhow!("initialize world: {err}"))?;
+        let mut world = initialize_reset_world(&context, seed, now)?;
         let demo_profile_id = match options.demo_profile.as_deref() {
             Some(name) => {
                 let profile = world
@@ -200,7 +242,7 @@ mod tests {
     use persistence::{MemoryWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard};
     use serde_json::json;
 
-    use super::write_reset_snapshot;
+    use super::{ResetContext, initialize_reset_world, write_reset_snapshot};
 
     fn snapshot(revision: u64) -> StoredWorld {
         StoredWorld::from_world_value(json!({ "revision": revision }), 1_000)
@@ -295,6 +337,22 @@ mod tests {
             self.clears.fetch_add(1, Ordering::SeqCst);
             self.inner.clear().await
         }
+    }
+
+    #[test]
+    fn admin_reset_attaches_loaded_games_catalog_before_snapshot_save() {
+        let data_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let context = ResetContext::load(&data_dir).expect("load reset context");
+        let world = initialize_reset_world(&context, 77, 1_766_210_000_000)
+            .expect("initialize reset world");
+        assert!(world.games_available());
+        assert_eq!(world.games_catalog.version(), Some("1.0.0"));
+        assert_eq!(world.games_catalog.case_count(), 100);
+        assert_eq!(world.games_catalog.seasons().len(), 4);
+        assert!(world.games.is_empty());
+        let snapshot = world.to_snapshot_value().expect("serialize reset snapshot");
+        assert!(snapshot.get("games").is_none());
+        assert!(snapshot.get("games_catalog").is_none());
     }
 
     #[tokio::test]

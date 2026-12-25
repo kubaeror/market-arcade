@@ -5,6 +5,7 @@ import {
   pageKeyForPath,
   prefetchAllowed,
   prefetchRoute,
+  PRIMARY_PREFETCH_PATHS,
   routePrefetchHandlers,
   scheduleIdleRoutePrefetch,
 } from './routePrefetch'
@@ -29,7 +30,46 @@ describe('route chunk prefetching', () => {
     expect(pageKeyForPath('/vault730')).toBe('vault')
     expect(pageKeyForPath('/inventory/containers')).toBe('containerBay')
     expect(pageKeyForPath('/profiles')).toBe('profilePicker')
+    expect(pageKeyForPath('/games')).toBe('gamesHub')
+    expect(pageKeyForPath('/games/')).toBe('gamesHub')
+    expect(pageKeyForPath('/games/cases')).toBe('gamesCases')
+    expect(pageKeyForPath('/games/cases/gcase_0001')).toBe('gamesCases')
+    expect(pageKeyForPath('/games/cases/gcase_0001?foo=1')).toBe('gamesCases')
+    expect(pageKeyForPath('/games/history')).toBe('gamesHistory')
+    expect(pageKeyForPath('/games/history/')).toBe('gamesHistory')
+    expect(pageKeyForPath('/games/upgrader')).toBe('gamesUpgrader')
+    expect(pageKeyForPath('/games/upgrader/')).toBe('gamesUpgrader')
+    expect(pageKeyForPath('/games/battles')).toBe('gamesBattles')
+    expect(pageKeyForPath('/games/battles/')).toBe('gamesBattles')
+    expect(pageKeyForPath('/games/progression')).toBe('gamesProgression')
+    expect(pageKeyForPath('/games/progression/')).toBe('gamesProgression')
+    expect(pageKeyForPath('/games/leaderboards')).toBe('gamesLeaderboards')
+    expect(pageKeyForPath('/games/leaderboards/')).toBe('gamesLeaderboards')
     expect(pageKeyForPath('/does-not-exist')).toBeNull()
+  })
+
+  it('prefetches the Games hub, cases, history, upgrader and battles route chunks', async () => {
+    const hub = await loadRoutePage('gamesHub')
+    expect(typeof hub.GamesHubPage).toBe('function')
+    const cases = await loadRoutePage('gamesCases')
+    expect(typeof cases.GamesCasesPage).toBe('function')
+    expect(typeof cases.GameCaseDetailPage).toBe('function')
+    const history = await loadRoutePage('gamesHistory')
+    expect(typeof history.GamesHistoryPage).toBe('function')
+    const upgrader = await loadRoutePage('gamesUpgrader')
+    expect(typeof upgrader.GamesUpgraderPage).toBe('function')
+    const battles = await loadRoutePage('gamesBattles')
+    expect(typeof battles.GamesBattlesPage).toBe('function')
+    const progression = await loadRoutePage('gamesProgression')
+    expect(typeof progression.GamesProgressionPage).toBe('function')
+    const leaderboards = await loadRoutePage('gamesLeaderboards')
+    expect(typeof leaderboards.GamesLeaderboardsPage).toBe('function')
+    expect(PRIMARY_PREFETCH_PATHS).toContain('/games')
+    expect(PRIMARY_PREFETCH_PATHS).toContain('/games/history')
+    expect(PRIMARY_PREFETCH_PATHS).toContain('/games/upgrader')
+    expect(PRIMARY_PREFETCH_PATHS).toContain('/games/battles')
+    expect(PRIMARY_PREFETCH_PATHS).toContain('/games/progression')
+    expect(PRIMARY_PREFETCH_PATHS).toContain('/games/leaderboards')
   })
 
   it('respects Save-Data and slow 2G connections', () => {

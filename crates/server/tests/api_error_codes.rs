@@ -241,6 +241,7 @@ fn status_from_ident(ident: &str) -> u16 {
         "NOT_FOUND" => 404,
         "CONFLICT" => 409,
         "GONE" => 410,
+        "SERVICE_UNAVAILABLE" => 503,
         "INTERNAL_SERVER_ERROR" => 500,
         other => panic!("unexpected status identifier `{other}` in error mapping"),
     }
@@ -703,4 +704,81 @@ async fn representative_error_envelopes_preserve_json_contract() {
     let json: serde_json::Value = serde_json::from_slice(&body).expect("json error body");
     assert_eq!(json["error"]["code"], "invalid_wallet");
     assert_eq!(json["error"]["message"], "invalid wallet `cash`");
+}
+
+#[tokio::test]
+async fn game_result_action_failed_envelope_pins_exact_item_extras() {
+    let err = WorldError::GameResultActionFailed {
+        item_id: "inst_000123".to_string(),
+        code: "vault_buyback_suspended".to_string(),
+        message: "VAULT730 buyback for `sku` is temporarily suspended".to_string(),
+    };
+    assert_eq!(err.code(), "game_result_action_failed");
+    let response = ApiError::from(err).into_response();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("error body");
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("json error body");
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "error": {
+                "code": "game_result_action_failed",
+                "message": "VAULT730 buyback for `sku` is temporarily suspended",
+                "item_id": "inst_000123",
+                "item_code": "vault_buyback_suspended",
+            }
+        })
+    );
+}
+
+#[tokio::test]
+async fn unknown_request_fields_map_to_422_invalid_request() {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct StrictBody {
+        qty: u32,
+    }
+
+    async fn handler(
+        server::extract::ApiJson(body): server::extract::ApiJson<StrictBody>,
+    ) -> axum::Json<u32> {
+        axum::Json(body.qty)
+    }
+
+    let app = axum::Router::new().route("/strict", axum::routing::post(handler));
+    let request = Request::builder()
+        .method("POST")
+        .uri("/strict")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"qty":1,"stop_on_win":true}"#))
+        .expect("request");
+    let response = app.oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("error body");
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("json error body");
+    assert_eq!(json["error"]["code"], "invalid_request");
+}
+
+#[test]
+fn preferences_patch_absent_and_explicit_null_have_distinct_request_hashes() {
+    let absent: engine::games::GamePreferencesPatch =
+        serde_json::from_str("{}").expect("absent patch");
+    let explicit_null: engine::games::GamePreferencesPatch =
+        serde_json::from_str(r#"{"auto_sell_threshold_cents":null}"#).expect("null patch");
+    assert_eq!(serde_json::to_string(&absent).expect("absent json"), "{}");
+    assert_eq!(
+        serde_json::to_string(&explicit_null).expect("null json"),
+        r#"{"auto_sell_threshold_cents":null}"#
+    );
+    let absent_hash = server::idempotency::request_hash(&absent).expect("hash absent");
+    let null_hash = server::idempotency::request_hash(&explicit_null).expect("hash null");
+    assert_ne!(absent_hash, null_hash);
 }

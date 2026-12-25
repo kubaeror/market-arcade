@@ -444,6 +444,7 @@ impl World {
                 instance_id: None,
                 sku: Some(sku.to_string()),
                 qty: Some(qty),
+                stack_id: None,
             }],
         };
         if self.preview_buyback(&firm.actor_id, &request).is_err() {

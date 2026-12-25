@@ -4,6 +4,13 @@ import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
 export type RoutePageKey =
   | 'profilePicker'
   | 'market'
+  | 'gamesHub'
+  | 'gamesCases'
+  | 'gamesUpgrader'
+  | 'gamesHistory'
+  | 'gamesBattles'
+  | 'gamesProgression'
+  | 'gamesLeaderboards'
   | 'marketDetail'
   | 'collections'
   | 'hallOfFame'
@@ -34,6 +41,13 @@ type PageModule = Record<string, unknown>
 type PageLoader = () => Promise<PageModule>
 
 const pageLoaders: Record<RoutePageKey, PageLoader> = {
+  gamesHub: () => import('../pages/games/GamesHubPage'),
+  gamesCases: () => import('../pages/games/GamesCasesPage'),
+  gamesUpgrader: () => import('../pages/games/GamesUpgraderPage'),
+  gamesHistory: () => import('../pages/games/GamesHistoryPage'),
+  gamesBattles: () => import('../pages/games/GamesBattlesPage'),
+  gamesProgression: () => import('../pages/games/GamesProgressionPage'),
+  gamesLeaderboards: () => import('../pages/games/GamesLeaderboardsPage'),
   profilePicker: () => import('../pages/profiles/ProfilePickerPage'),
   market: () => import('../pages/market/MarketPage'),
   marketDetail: () => import('../pages/market/MarketDetailPage'),

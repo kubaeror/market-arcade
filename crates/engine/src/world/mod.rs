@@ -15,6 +15,7 @@ use crate::codes::Code;
 use crate::contacts::ContactDefinition;
 use crate::error::WorldError;
 use crate::exchange::{ExchangeState, OtcState};
+use crate::games::{GamesCatalog, GamesState};
 use crate::inventory::InventoryState;
 use crate::ledger::LedgerEntry;
 use crate::lots::LotsState;
@@ -222,6 +223,14 @@ pub struct World {
     /// instead of deep-copying thousands of SKU entries.
     #[serde(skip, default)]
     pub catalog: Arc<CatalogIndex>,
+    /// Transient validated games runtime catalog (never serialized; rebuilt
+    /// by bootstrap after hydration/reset).
+    #[serde(skip, default)]
+    pub games_catalog: Arc<GamesCatalog>,
+    /// Bounded persisted games state; omitted from snapshots while empty so
+    /// legacy/empty snapshots remain byte-identical.
+    #[serde(default, skip_serializing_if = "GamesState::is_empty")]
+    pub games: GamesState,
     /// Transient guard suppressing public progression signals during private
     /// Quiet Desk settlements (never serialized).
     #[serde(skip, default)]
