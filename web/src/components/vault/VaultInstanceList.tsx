@@ -6,6 +6,7 @@ import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import { formatFloatMicro, formatPercentBps, formatUsd } from '../../lib/format'
 import { certificateTierLabel } from '../../lib/vault'
 import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { isItemTradable } from '../../lib/tradability'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { FloatBadges } from '../ui/FloatBadges'
@@ -31,7 +32,9 @@ export function VaultInstanceList({
     )
   }
 
-  const promoExhausted = detail.promo != null && detail.promo.remaining_qty <= 0
+  const tradable = isItemTradable(detail)
+  const activePromo = tradable ? detail.promo : null
+  const promoExhausted = activePromo != null && activePromo.remaining_qty <= 0
   const displayName = itemDisplayName({ name: detail.name, base_name: detail.base_name, sku: detail.sku })
 
   return (
@@ -145,7 +148,7 @@ export function VaultInstanceList({
                   )}
                 </p>
               </div>
-              {instance.promo_id && (
+              {tradable && instance.promo_id && (
                 <Badge tone="lavender" title={instance.promo_id}>
                   Promo price
                 </Badge>

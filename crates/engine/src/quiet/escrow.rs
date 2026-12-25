@@ -41,6 +41,9 @@ impl crate::world::World {
                     .ok_or_else(|| WorldError::InstanceNotFound {
                         instance_id: id.clone(),
                     })?;
+            if instance.owner_id == profile_id {
+                self.ensure_sku_tradable(&instance.sku)?;
+            }
             if instance.owner_id == profile_id && instance.is_collateral() {
                 return Err(WorldError::CollateralLocked {
                     item_id: id.clone(),

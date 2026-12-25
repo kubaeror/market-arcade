@@ -26,6 +26,7 @@ export function QuietGivePanel({
   bidQty,
   inventory,
   indicationInventory,
+  excludedNonTradableCount,
   give,
   onGiveChange,
 }: {
@@ -41,6 +42,7 @@ export function QuietGivePanel({
   bidQty: number
   inventory: InventoryItem[]
   indicationInventory: InventoryItem[]
+  excludedNonTradableCount?: number
   give: ItemSelection
   onGiveChange: (selection: ItemSelection) => void
 }) {
@@ -148,6 +150,7 @@ export function QuietGivePanel({
                   : 'Locked, listed or escrowed items cannot be traded quietly.'
               }
               heightClass="max-h-[360px]"
+              excludedNonTradableCount={mode === 'indication' ? 0 : excludedNonTradableCount}
             />
           </>
         )}

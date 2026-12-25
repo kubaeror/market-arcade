@@ -27,6 +27,11 @@ import { inventoryLockStatusLabel } from '../../lib/inventory'
 import { instanceDisplayName, itemDisplayName, stackDisplayName } from '../../lib/skuDisplay'
 import { shortRef } from '../../lib/actorLabels'
 import { certificateTierLabel } from '../../lib/vault'
+import {
+  NON_TRADABLE_REASON,
+  NOT_TRADABLE_LABEL,
+  isItemNonTradable,
+} from '../../lib/tradability'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/buttonClasses'
@@ -79,8 +84,14 @@ export function InstanceDetailDrawer({
   const isInstance = entry?.kind === 'instance'
   const instanceId = entry?.instance_id ?? (isInstance ? entry?.id : null) ?? ''
   const isStack = entry?.kind === 'stack'
+  const tradable = entry ? !isItemNonTradable(entry) : true
   const blockedByLock = Boolean(entry && (entry.locked || entry.status !== 'available'))
   const blockedReason = entry ? inventoryLockStatusLabel(entry, worldTimeMs) : ''
+  const tradeDisabledReason = !tradable
+    ? NON_TRADABLE_REASON
+    : blockedByLock
+      ? blockedReason
+      : null
   const stickerCount = entry?.stickers?.length ?? 0
   const freeSlots = Math.max(0, 4 - stickerCount)
   const needsCreditCheck = Boolean(open && isInstance && stickerCount > 0)
@@ -165,6 +176,11 @@ export function InstanceDetailDrawer({
           {entry.locked && entry.status !== 'listed' && (
             <Badge tone="warn" className="px-1.5 py-0 text-micro">Locked</Badge>
           )}
+          {!tradable && (
+            <Badge tone="neutral" className="px-1.5 py-0 text-[9px]" title={NON_TRADABLE_REASON}>
+              {NOT_TRADABLE_LABEL}
+            </Badge>
+          )}
           {cert && (
             <Badge tone="profit" className="px-1.5 py-0 text-micro">
               <ShieldCheck className="size-2.5" aria-hidden /> {certificateTierLabel(cert.tier)}
@@ -209,6 +225,11 @@ export function InstanceDetailDrawer({
               {cert && (
                 <Badge tone="profit">
                   <Award className="size-3" aria-hidden /> {certificateTierLabel(cert.tier)}
+                </Badge>
+              )}
+              {!tradable && (
+                <Badge tone="neutral" title={NON_TRADABLE_REASON}>
+                  {NOT_TRADABLE_LABEL}
                 </Badge>
               )}
               {entry.is_container && (
@@ -311,8 +332,8 @@ export function InstanceDetailDrawer({
             <section className="rounded-card border border-line bg-bg/40 p-3">
               <h3 className="micro-label mb-2 text-text3">Sell &amp; trade</h3>
               <div className="flex flex-wrap items-center gap-2">
-                {blockedByLock ? (
-                  <Tooltip content={blockedReason}>
+                {tradeDisabledReason ? (
+                  <Tooltip content={tradeDisabledReason}>
                     <span>
                       <Button variant="primary" size="sm" disabled>
                         Sell to VAULT730
@@ -324,8 +345,8 @@ export function InstanceDetailDrawer({
                     Sell to VAULT730
                   </Button>
                 )}
-                {blockedByLock ? (
-                  <Tooltip content={blockedReason}>
+                {tradeDisabledReason ? (
+                  <Tooltip content={tradeDisabledReason}>
                     <span>
                       <Button variant="secondary" size="sm" disabled leftIcon={<Store className="size-3.5" />}>
                         List on Market
@@ -341,13 +362,23 @@ export function InstanceDetailDrawer({
                     <Store className="size-3.5" aria-hidden /> List on Market
                   </Link>
                 )}
-                <Link
-                  to={`/exchange?give=${encodeURIComponent(`${entry.kind}:${entry.id}`)}`}
-                  onClick={onClose}
-                  className={buttonClasses('secondary', 'sm')}
-                >
-                  <ArrowLeftRight className="size-3.5" aria-hidden /> Exchange
-                </Link>
+                {tradeDisabledReason ? (
+                  <Tooltip content={tradeDisabledReason}>
+                    <span>
+                      <Button variant="secondary" size="sm" disabled leftIcon={<ArrowLeftRight className="size-3.5" />}>
+                        Exchange
+                      </Button>
+                    </span>
+                  </Tooltip>
+                ) : (
+                  <Link
+                    to={`/exchange?give=${encodeURIComponent(`${entry.kind}:${entry.id}`)}`}
+                    onClick={onClose}
+                    className={buttonClasses('secondary', 'sm')}
+                  >
+                    <ArrowLeftRight className="size-3.5" aria-hidden /> Exchange
+                  </Link>
+                )}
                 <Button
                   variant="secondary"
                   size="sm"
@@ -357,15 +388,19 @@ export function InstanceDetailDrawer({
                   Move to locker
                 </Button>
               </div>
-              {blockedByLock && (
-                <p className="mt-2 flex items-start gap-1.5 text-micro text-warn">
-                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                  {blockedByLock
-                    ? `${blockedReason} — selling and listing unlock when the item becomes available.`
-                    : ''}
+              {!tradable && (
+                <p role="note" className="mt-2 flex items-start gap-1.5 text-micro text-text2">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warn" aria-hidden />
+                  {NON_TRADABLE_REASON} Moving to a locker, stickers and certification stay available.
                 </p>
               )}
-              {isStack && (
+              {tradable && blockedByLock && (
+                <p className="mt-2 flex items-start gap-1.5 text-micro text-warn">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                  {blockedReason} — selling and listing unlock when the item becomes available.
+                </p>
+              )}
+              {isStack && tradable && (
                 <p className="mt-2 text-micro text-text3">
                   Stack sales support partial quantities ({entry.qty} available) in the sell modal.
                 </p>

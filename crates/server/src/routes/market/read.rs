@@ -29,7 +29,7 @@ use super::read_list::{cheapest_asks_by_sku, summary_for};
 ///
 /// # Errors
 ///
-/// Returns `404 sku_not_found` for unknown SKUs.
+/// Returns `404 sku_not_found` for unknown or non-tradable SKUs.
 #[allow(clippy::too_many_lines)]
 pub async fn item_detail(
     State(state): State<AppState>,
@@ -41,6 +41,9 @@ pub async fn item_detail(
         return Err(sku_not_found(&sku_id));
     };
     let world = state.world.lock().await;
+    if !world.is_sku_tradable(&sku.id) {
+        return Err(sku_not_found(&sku_id));
+    }
     let viewer = optional_viewer(&state, &headers, &world);
     let etag = EtagBuilder::new("market.item_detail")
         .field("catalog_version", state.catalog.catalog_version.as_str())
@@ -153,9 +156,12 @@ pub async fn item_book(
     if state.catalog_lookup().sku(&sku_id).is_none() {
         return Err(sku_not_found(&sku_id));
     }
+    let world = state.world.lock().await;
+    if !world.is_sku_tradable(&sku_id) {
+        return Err(sku_not_found(&sku_id));
+    }
     let depth =
         usize::try_from(query_u64(&query, "depth")?.unwrap_or(20).clamp(1, 100)).unwrap_or(20);
-    let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
     let book = world
         .order_book(&sku_id, viewer.as_deref(), depth)
@@ -182,8 +188,11 @@ pub async fn item_trades(
     if state.catalog_lookup().sku(&sku_id).is_none() {
         return Err(sku_not_found(&sku_id));
     }
-    let filter = super::tape::parse_tape_filter(&query, Some(sku_id))?;
     let world = state.world.lock().await;
+    if !world.is_sku_tradable(&sku_id) {
+        return Err(sku_not_found(&sku_id));
+    }
+    let filter = super::tape::parse_tape_filter(&query, Some(sku_id))?;
     let page = world.tape_query(&filter);
     let mut response = TapeResponse::from(page);
     response.revision = world.revision;
@@ -205,6 +214,10 @@ pub async fn item_candles(
     if state.catalog_lookup().sku(&sku_id).is_none() {
         return Err(sku_not_found(&sku_id));
     }
+    let world = state.world.lock().await;
+    if !world.is_sku_tradable(&sku_id) {
+        return Err(sku_not_found(&sku_id));
+    }
     let interval_raw = query
         .get("interval")
         .map(|value| value.trim())
@@ -214,7 +227,6 @@ pub async fn item_candles(
         .map_err(|_| ApiError::bad_request("invalid_interval", "interval must be 5m, 1h or 1d"))?;
     let limit =
         usize::try_from(query_u64(&query, "limit")?.unwrap_or(200).clamp(1, 500)).unwrap_or(200);
-    let world = state.world.lock().await;
     let candles = world
         .candles(&sku_id, interval, limit)
         .map_err(ApiError::from)?;
@@ -278,12 +290,18 @@ pub async fn facets(State(state): State<AppState>, headers: HeaderMap) -> Respon
     let mut sticker_effect_counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut tournament_counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut team_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let world = state.world.lock().await;
+    let mut total_skus = 0usize;
     let base_collection: BTreeMap<&str, Option<&str>> = catalog
         .base_items
         .iter()
         .map(|base| (base.id.as_str(), base.collection.as_deref()))
         .collect();
     for sku in &catalog.skus {
+        if !world.is_sku_tradable(&sku.id) {
+            continue;
+        }
+        total_skus += 1;
         *category_counts.entry(sku.category.as_str()).or_insert(0) += 1;
         *rarity_counts.entry(sku.rarity.as_str()).or_insert(0) += 1;
         if let Some(wear) = sku.wear.as_deref() {
@@ -382,7 +400,7 @@ pub async fn facets(State(state): State<AppState>, headers: HeaderMap) -> Respon
         sticker_effects: sorted_facet_options(sticker_effect_counts),
         tournaments: sorted_facet_options(tournament_counts),
         teams: sorted_facet_options(team_counts),
-        total_skus: catalog.skus.len(),
+        total_skus,
         catalog_version: catalog.catalog_version.clone(),
     };
     let body = match serde_json::to_vec(&response) {
@@ -432,6 +450,9 @@ pub async fn movers(
     let mut gainers: Vec<MoverCandidate<'_>> = Vec::new();
     let mut losers: Vec<MoverCandidate<'_>> = Vec::new();
     for sku in &state.catalog.skus {
+        if !world.is_sku_tradable(&sku.id) {
+            continue;
+        }
         let lite = world
             .quote_lite_with_book(&sku.id, None, &books)
             .map_err(ApiError::from)?;

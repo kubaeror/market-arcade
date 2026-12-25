@@ -4,6 +4,7 @@ import { Eraser, ListChecks, PackageOpen, Search } from 'lucide-react'
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { clearSelection, setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
+import { NON_TRADABLE_REASON, countNonTradableItems, filterTradableItems } from '../../lib/tradability'
 import { cardFromInventoryItem, type TradeCardData } from '../../lib/trade'
 import { Button } from '../ui/Button'
 import { SearchInput } from '../ui/SearchInput'
@@ -46,13 +47,15 @@ export function TradeInventoryPanel({
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [sort, setSort] = useState('value_desc')
+  const hiddenNonTradable = useMemo(() => countNonTradableItems(items), [items])
+  const tradableItems = useMemo(() => filterTradableItems(items), [items])
 
   // Merge available stack rows sharing a SKU into one selectable card so the
   // UI never shows duplicate stack cards with the same selection state.
   const normalizedItems = useMemo(() => {
     const mergedStacks = new Map<string, InventoryItem>()
     const out: InventoryItem[] = []
-    for (const item of items) {
+    for (const item of tradableItems) {
       if (item.kind !== 'stack' || !isInventoryCardAvailable(item)) {
         out.push(item)
         continue
@@ -72,7 +75,7 @@ export function TradeInventoryPanel({
       }
     }
     return out
-  }, [items])
+  }, [tradableItems])
 
   const availableStackQty = useMemo(() => {
     const map = new Map<string, number>()
@@ -170,6 +173,15 @@ export function TradeInventoryPanel({
           </Button>
         )}
       </div>
+      {hiddenNonTradable > 0 && (
+        <p
+          role="note"
+          className="rounded-control border border-line bg-bg/50 px-2.5 py-1.5 text-[10px] leading-relaxed text-text3"
+        >
+          {hiddenNonTradable} non-tradable item{hiddenNonTradable === 1 ? '' : 's'} hidden —{' '}
+          {NON_TRADABLE_REASON}
+        </p>
+      )}
       <SearchInput
         value={search}
         onChange={setSearch}
@@ -207,10 +219,14 @@ export function TradeInventoryPanel({
         <SkeletonGrid count={6} label="Loading your inventory" columnsClassName="grid-cols-2 gap-2" variant="skin" />
       ) : error && items.length === 0 ? (
         <InlineError error={error} onRetry={onRetry} />
-      ) : items.length === 0 ? (
+      ) : tradableItems.length === 0 ? (
         <EmptyState
-          title="Your inventory is empty"
-          description="Buy items on the Market or VAULT730 to start trading."
+          title={hiddenNonTradable > 0 ? 'No tradable inventory' : 'Your inventory is empty'}
+          description={
+            hiddenNonTradable > 0
+              ? `${NON_TRADABLE_REASON} Your items stay owned in Inventory.`
+              : 'Buy items on the Market or VAULT730 to start trading.'
+          }
           icon={<PackageOpen className="size-5" />}
           className="py-6"
         />

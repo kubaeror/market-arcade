@@ -77,7 +77,7 @@ impl World {
             .vault
             .promos
             .iter()
-            .filter(|promo| promo.is_active(now_ms))
+            .filter(|promo| promo.is_active(now_ms) && self.is_sku_promo_eligible(&promo.sku))
             .fold(BTreeMap::new(), |mut map, promo| {
                 let replace = map.get(promo.sku.as_str()).is_none_or(|current| {
                     promo
@@ -93,6 +93,9 @@ impl World {
             });
         let mut real_deals = Vec::new();
         for sku in self.catalog.skus.keys() {
+            if !self.is_sku_promo_eligible(sku) || !self.is_sku_retail_sellable(sku) {
+                continue;
+            }
             if self.vault_stock_units(sku) == 0 {
                 continue;
             }

@@ -70,9 +70,10 @@ pub(crate) fn parse_sku_list(raw: &str) -> Result<Vec<String>, ApiError> {
 }
 
 /// `GET /api/catalog/lookup?skus=a,b,c` — public bounded batch lookup
-/// returning market summary cards for known SKUs (max 100 unique SKUs).
+/// returning market summary cards for known tradable SKUs (max 100 unique
+/// SKUs); unknown and non-tradable SKUs are reported in `missing`.
 /// Optional session cookie applies own-quote-excluded FVM like the market
-/// summary routes; unknown SKUs are reported in `missing`.
+/// summary routes.
 ///
 /// # Errors
 ///
@@ -108,7 +109,9 @@ pub async fn lookup(
     let mut missing = Vec::new();
     let cheapest_asks = crate::routes::market::read_list::cheapest_asks_by_sku(&world);
     for sku_id in requested {
-        if let Some(sku) = index.sku(&sku_id) {
+        if let Some(sku) = index.sku(&sku_id)
+            && world.is_sku_tradable(&sku.id)
+        {
             let cheapest_ask = cheapest_asks.get(sku.id.as_str()).copied();
             items.push(summary_for(
                 index,

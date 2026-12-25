@@ -12,6 +12,7 @@ import { cn } from '../../lib/cn'
 import { formatFloatMicro, formatQty, formatSignedUsd, formatUsd, pluralWord } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
+import { isItemTradable } from '../../lib/tradability'
 import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
 import { formatWantedCriteria } from '../../lib/wanted'
 import { Badge } from '../ui/Badge'
@@ -64,6 +65,24 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
     return map
   }, [inventoryQuery.data?.items])
 
+  const tradableMatches = useMemo(
+    () =>
+      matches.filter((match) => {
+        if (match.kind === 'instance' && match.instance_id) {
+          const item = inventoryById.get(match.instance_id)
+          return item == null || isItemTradable(item)
+        }
+        const item = inventoryBySku.get(match.sku)
+        return item == null || isItemTradable(item)
+      }),
+    [matches, inventoryById, inventoryBySku],
+  )
+  const tradableMatchUnits = useMemo(
+    () => tradableMatches.reduce((total, match) => total + (match.kind === 'stack' ? match.qty : 1), 0),
+    [tradableMatches],
+  )
+  const hiddenNonTradableMatches = matches.length - tradableMatches.length
+
   // Prefill the maximum matching selection whenever a new ad is opened.
   // Never reset the completed result view when the post-fulfill refetch
   // changes the remaining matches.
@@ -71,7 +90,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
     if (!open || !ad || !matchesQuery.data || result) {
       return
     }
-    const key = `${ad.id}:${matchesQuery.data.total_units}:${matches.length}`
+    const key = `${ad.id}:${tradableMatchUnits}:${tradableMatches.length}`
     if (initKeyRef.current === key) {
       return
     }
@@ -79,7 +98,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
     let budget = ad.remaining
     const instances: string[] = []
     const stacks: StackLine[] = []
-    for (const match of matches) {
+    for (const match of tradableMatches) {
       if (budget <= 0) {
         break
       }
@@ -97,7 +116,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
     setSelection({ instances, stacks })
     setResult(null)
     setSubmitError(null)
-  }, [ad, matches, matchesQuery.data, open, result])
+  }, [ad, matchesQuery.data, open, result, tradableMatches, tradableMatchUnits])
 
   useResetOnChange(open, () => {
     if (!open) {
@@ -247,25 +266,32 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                 compact
                 onRetry={() => void matchesQuery.refetch()}
               />
-            ) : matches.length === 0 ? (
+            ) : tradableMatches.length === 0 ? (
               <EmptyState
                 icon={<PackageSearch className="size-5" />}
                 title="No matching items"
-                description="None of your unlocked, unescrowed items satisfy this ad's criteria right now."
+                description={
+                  hiddenNonTradableMatches > 0
+                    ? 'Matching items you own are non-tradable and cannot fulfill wanted ads.'
+                    : "None of your unlocked, unescrowed items satisfy this ad's criteria right now."
+                }
               />
             ) : (
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-body-lg text-text3">
                   <span>
-                    Matches in your inventory: <span className="num text-text2">{matchesQuery.data?.total_units ?? 0}</span>{' '}
+                    Matches in your inventory: <span className="num text-text2">{tradableMatchUnits}</span>{' '}
                     units
                   </span>
+                  {hiddenNonTradableMatches > 0 && (
+                    <span className="text-warn">{hiddenNonTradableMatches} non-tradable hidden</span>
+                  )}
                   <span className="num text-text2">
                     Selected {selectedUnits} / {requiredUnits}
                   </span>
                 </div>
                 <div className="max-h-[340px] space-y-1.5 overflow-y-auto pr-1">
-                  {matches.map((match) => {
+                  {tradableMatches.map((match) => {
                     const isInstance = match.kind === 'instance' && Boolean(match.instance_id)
                     if (isInstance) {
                       const id = match.instance_id ?? ''

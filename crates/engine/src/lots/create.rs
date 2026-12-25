@@ -184,6 +184,7 @@ impl crate::world::World {
                     available: 0,
                 });
             }
+            self.ensure_sku_tradable(&instance.sku)?;
             if instance.is_locked(now) {
                 return Err(WorldError::ItemLocked {
                     item_id: id.clone(),
@@ -201,6 +202,7 @@ impl crate::world::World {
             let Some(meta) = self.catalog.sku(&line.sku) else {
                 return Err(WorldError::InvalidSku(line.sku.clone()));
             };
+            self.ensure_sku_tradable(&line.sku)?;
             if !meta.stackable {
                 return Err(WorldError::InvalidLot(format!(
                     "`{}` is not stackable",
@@ -222,6 +224,56 @@ impl crate::world::World {
         Ok(())
     }
 
+    /// Effective basis used for the permanent automated promo guard on a lot
+    /// position, or `None` when the item is a normal tradable item with known
+    /// non-promo basis.
+    ///
+    /// Pre-B1 lots stored zero cost basis and `promo_purchase = false` for
+    /// every position. For instances we can recover the live inventory
+    /// instance's promo flag/basis; for stack positions without metadata we
+    /// conservatively guard the position at its current FVM component so
+    /// automated bids/buy-now can never exceed a safe guard cap.
+    pub(crate) fn lot_item_promo_guard_basis(&self, item: &LotItem) -> Option<i64> {
+        let instance = if item.kind == "instance" {
+            item.instance_id
+                .as_deref()
+                .and_then(|id| self.inventory.instances.get(id))
+        } else {
+            None
+        };
+        let promo = item.promo_purchase || instance.is_some_and(|instance| instance.promo_purchase);
+        let basis = instance
+            .map(|instance| instance.cost_basis_cents)
+            .filter(|basis| *basis > 0)
+            .unwrap_or(item.cost_basis_cents);
+        if promo || basis <= 0 {
+            let fallback = if basis > 0 {
+                basis
+            } else {
+                let qty = if item.kind == "instance" {
+                    1
+                } else {
+                    item.qty.max(1)
+                };
+                let unit = self
+                    .venue_unit_fvm_cents(&item.sku, item.instance_id.as_deref())
+                    .max(1);
+                unit.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX))
+            };
+            return Some(fallback.max(1));
+        }
+        None
+    }
+
+    /// Whether any lot position needs the permanent promo cost-basis guard
+    /// (promo-purchased or legacy missing metadata).
+    #[must_use]
+    pub fn lot_has_promo_guard(&self, lot: &Lot) -> bool {
+        lot.items
+            .iter()
+            .any(|item| self.lot_item_promo_guard_basis(item).is_some())
+    }
+
     /// Escrows item inputs into lot positions.
     pub(super) fn escrow_lot_items(
         &mut self,
@@ -233,7 +285,7 @@ impl crate::world::World {
         let marker = format!("lot:{lot_id}");
         let mut items = Vec::new();
         for id in instances {
-            let (sku, origin_source) = {
+            let (sku, origin_source, cost_basis_cents, promo_purchase) = {
                 let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                     WorldError::InstanceNotFound {
                         instance_id: id.clone(),
@@ -243,6 +295,8 @@ impl crate::world::World {
                 (
                     instance.sku.clone(),
                     instance.effective_origin_source().to_string(),
+                    instance.cost_basis_cents,
+                    instance.promo_purchase,
                 )
             };
             items.push(LotItem {
@@ -250,9 +304,9 @@ impl crate::world::World {
                 instance_id: Some(id.clone()),
                 sku,
                 qty: 1,
-                cost_basis_cents: 0,
+                cost_basis_cents,
                 origin_source,
-                promo_purchase: false,
+                promo_purchase,
             });
         }
         for line in stacks {
@@ -274,6 +328,13 @@ impl crate::world::World {
                         )
                     },
                 );
+            let promo_purchase = promo_purchase
+                || takes.iter().any(|take| {
+                    self.inventory
+                        .stacks
+                        .get(&take.stack_id)
+                        .is_some_and(|stack| stack.promo_purchase)
+                });
             self.apply_stack_plan(owner_id, &line.sku, &takes)?;
             items.push(LotItem {
                 kind: "stack".to_string(),
@@ -359,6 +420,14 @@ impl crate::world::World {
             return Err(WorldError::InvalidLot(
                 "bundle must contain at least one item".to_string(),
             ));
+        }
+        for id in &request.instances {
+            if let Some(instance) = self.inventory.instances.get(id) {
+                self.ensure_sku_tradable(&instance.sku)?;
+            }
+        }
+        for line in &request.stacks {
+            self.ensure_sku_tradable(&line.sku)?;
         }
         let fvm = self.bundle_fvm_total(&request.instances, &request.stacks);
         let discount_bps = {

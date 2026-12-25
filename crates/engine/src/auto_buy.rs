@@ -856,14 +856,27 @@ impl crate::world::World {
     ) -> Result<(), WorldError> {
         normalize_auto_buy_rule(rule);
         validate_auto_buy_rule_bounds(rule, now_ms, is_new || expiry_must_be_future)?;
-        self.validate_auto_buy_rule_catalog(rule)
+        self.validate_auto_buy_rule_catalog(rule, false)
     }
 
-    fn validate_auto_buy_rule_catalog(&self, rule: &AutoBuyRule) -> Result<(), WorldError> {
+    /// Catalog validation for one rule. `allow_legacy_non_tradable` is set
+    /// only for hydrated snapshot rules: pre-B1 snapshots may contain rules
+    /// targeting now-non-tradable SKUs/bases. Those rules validate and remain
+    /// persisted but are inert (candidate/ask selection and auto-buy fill
+    /// defense reject non-tradables); fresh create/update passes `false` and
+    /// rejects them with `ItemNotTradable`.
+    fn validate_auto_buy_rule_catalog(
+        &self,
+        rule: &AutoBuyRule,
+        allow_legacy_non_tradable: bool,
+    ) -> Result<(), WorldError> {
         match (&rule.sku, &rule.base_id) {
             (Some(sku), None) => {
                 if !self.market.seeds.contains_key(sku) && !self.catalog.skus.contains_key(sku) {
                     return Err(WorldError::InvalidSku(sku.clone()));
+                }
+                if self.catalog.sku(sku).is_some() && !allow_legacy_non_tradable {
+                    self.ensure_sku_tradable(sku)?;
                 }
                 let stackable = self.catalog.sku(sku).map_or_else(
                     || self.market.seed(sku).is_some_and(|seed| seed.stackable),
@@ -881,6 +894,9 @@ impl crate::world::World {
                         "unknown base item `{base}`"
                     )));
                 };
+                if !allow_legacy_non_tradable && !self.is_base_tradable(base) {
+                    return Err(WorldError::ItemNotTradable { sku: base.clone() });
+                }
                 if !meta.stackable && rule.max_qty_per_fill != 1 {
                     return Err(WorldError::InvalidAutoBuyRule(
                         "max_qty_per_fill must be 1 for unique base-item rules".to_string(),
@@ -926,7 +942,7 @@ impl crate::world::World {
             let Some(price) = order.price_cents else {
                 continue;
             };
-            if price <= 0 {
+            if price <= 0 || !self.is_sku_tradable(&order.sku) {
                 continue;
             }
             grouped.entry(order.sku.clone()).or_default().push((
@@ -969,6 +985,9 @@ impl crate::world::World {
         // evaluate in global price-time priority, not per-SKU order.
         let mut candidates: Vec<(i64, u64, String, String)> = Vec::new();
         for sku in &candidate_skus {
+            if !self.is_sku_tradable(sku) {
+                continue;
+            }
             let Some(order_ids) = ask_index.get(sku) else {
                 continue;
             };
@@ -1021,6 +1040,9 @@ impl crate::world::World {
             let Some(meta) = self.catalog.sku(&sku) else {
                 continue;
             };
+            if !self.is_sku_tradable(&sku) {
+                continue;
+            }
             if let Some(min_discount_bps) = rule.min_discount_bps {
                 let Ok(reference) = self.market_reference_price(&sku) else {
                     continue;
@@ -1326,12 +1348,13 @@ impl crate::world::World {
     pub(crate) fn validate_auto_buy_against_catalog(&self) -> Result<(), WorldError> {
         for rules in self.auto_buy.profiles.values() {
             for rule in rules.values() {
-                self.validate_auto_buy_rule_catalog(rule).map_err(|err| {
-                    WorldError::Snapshot(format!(
-                        "snapshot auto_buy rule `{}` references invalid catalog data: {err}",
-                        rule.id
-                    ))
-                })?;
+                self.validate_auto_buy_rule_catalog(rule, true)
+                    .map_err(|err| {
+                        WorldError::Snapshot(format!(
+                            "snapshot auto_buy rule `{}` references invalid catalog data: {err}",
+                            rule.id
+                        ))
+                    })?;
             }
         }
         Ok(())

@@ -12,7 +12,7 @@ use engine::world::World;
 
 const T0: i64 = 1_700_006_400_000;
 const STACK: &str = "sticker-34_stack";
-const KEY: &str = "key-1385_stack";
+const KEY: &str = "sticker-356_stack";
 const UNIQUE: &str = "skin-24736fc09703_fn_normal";
 
 fn profile(world: &mut World, name: &str, difficulty: Difficulty) -> String {

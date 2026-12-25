@@ -4,6 +4,11 @@ import { useVaultCart } from '../../context/vaultCart'
 import { formatDiscountBps, formatQty, formatUsd } from '../../lib/format'
 import { cardFromVaultItem } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import {
+  NON_TRADABLE_REASON,
+  NOT_TRADABLE_LABEL,
+  isItemTradable,
+} from '../../lib/tradability'
 import { intakeMeta } from '../../lib/vault'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -29,12 +34,14 @@ export function VaultListRow({
   const toast = useToast()
   const detailPath = `/vault/${encodeURIComponent(item.sku)}`
   const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
+  const tradable = isItemTradable(item)
+  const promo = tradable ? item.promo : null
   const orderable = maxOrderableQty(item)
   const soldOut = orderable <= 0
   const discount = item.discount_vs_reference_bps
   const data = cardFromVaultItem(item)
   const showBadges =
-    Boolean(item.promo) ||
+    Boolean(promo) ||
     (discount != null && discount > 0) ||
     item.provenance_eligible
 
@@ -50,7 +57,7 @@ export function VaultListRow({
       variantLine: variantLineFor(item),
       unitPriceCents: item.sale_cents,
       stockLimit: orderable,
-      promoId: item.promo?.id ?? null,
+      promoId: promo?.id ?? null,
     })
     toast.success(`${displayName} added to your VAULT730 cart.`, 'Added to cart')
   }
@@ -68,12 +75,18 @@ export function VaultListRow({
       priceText={soldOut ? 'Sold out' : formatUsd(item.sale_cents)}
       showSteamLine
       topBadges={
-        showBadges ? (
+        !tradable || showBadges ? (
           <CardBadgeSet
-            promoBps={item.promo?.discount_bps}
-            discountBps={item.promo ? null : discount}
+            promoBps={promo?.discount_bps}
+            discountBps={promo ? null : discount}
             provenanceEligible={item.provenance_eligible}
-          />
+          >
+            {!tradable && (
+              <Badge tone="neutral" className="px-1.5 py-0 text-micro" title={NON_TRADABLE_REASON}>
+                {NOT_TRADABLE_LABEL}
+              </Badge>
+            )}
+          </CardBadgeSet>
         ) : null
       }
       belowPrice={
@@ -81,7 +94,7 @@ export function VaultListRow({
           <span className="num">
             Steam <span className="text-text2">{formatUsd(item.reference_price_cents)}</span>
           </span>
-          <span className="num">
+          <span className="num" title={!tradable ? NON_TRADABLE_REASON : undefined}>
             Buyback{' '}
             {item.buyback_available && item.buyback_cents != null ? (
               <span className="text-mint">{formatUsd(item.buyback_cents)}</span>
@@ -92,9 +105,9 @@ export function VaultListRow({
           <span className="num">
             FVM <span className="text-text2">{formatUsd(item.fvm_cents)}</span>
           </span>
-          {item.promo && (
+          {promo && (
             <Countdown
-              targetMs={item.promo.end_at_ms}
+              targetMs={promo.end_at_ms}
               nowMs={worldTimeMs}
               prefix="promo ends"
               className="text-lavender"
@@ -112,9 +125,9 @@ export function VaultListRow({
               ? 'FULL'
               : intakeMeta(item.intake_state).shortLabel}
           </p>
-          {item.promo && (
+          {promo && (
             <p className="num mt-0.5 text-lavender">
-              {formatDiscountBps(item.promo.discount_bps)} promo
+              {formatDiscountBps(promo.discount_bps)} promo
             </p>
           )}
         </>

@@ -528,6 +528,9 @@ pub(super) async fn list_items(
     let needs_volume = filters.sort == "top_volume";
     let mut rows: Vec<MarketListRow<'_>> = Vec::new();
     for sku in &state.catalog.skus {
+        if !world.is_sku_tradable(&sku.id) {
+            continue;
+        }
         if !static_filters_match(index, sku, &filters) {
             continue;
         }

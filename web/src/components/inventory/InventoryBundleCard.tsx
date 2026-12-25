@@ -18,6 +18,11 @@ import {
 } from '../../lib/format'
 import type { InventoryTile } from '../../lib/inventory'
 import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
+import {
+  NON_TRADABLE_REASON,
+  NOT_TRADABLE_LABEL,
+  isItemNonTradable,
+} from '../../lib/tradability'
 import { certificateTierLabel } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemFrame } from '../ui/ItemFrame'
@@ -54,6 +59,7 @@ export function InventoryBundleCard({
   const lock = tileLockSummary(tile, worldTimeMs)
   const lockedCount = tile.entries.filter((entry) => entry.locked || entry.status === 'listed').length
   const certifiedCount = tile.entries.filter((entry) => entry.certificate).length
+  const nonTradableCount = tile.entries.filter(isItemNonTradable).length
   const rangeLabel =
     tile.minUnitValueCents === tile.maxUnitValueCents
       ? formatUsd(tile.minUnitValueCents)
@@ -147,6 +153,11 @@ export function InventoryBundleCard({
                 .join(' · ')}
             </p>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {nonTradableCount > 0 && (
+                <Badge tone="neutral" className="px-1.5 py-0 text-[9px]" title={NON_TRADABLE_REASON}>
+                  {nonTradableCount} {NOT_TRADABLE_LABEL.toLowerCase()}
+                </Badge>
+              )}
               {certifiedCount > 0 && (
                 <Badge tone="profit" className="px-1.5 py-0 text-micro">
                   <ShieldCheck className="size-2.5" aria-hidden /> {certifiedCount} certified
@@ -257,6 +268,11 @@ export function InventoryBundleCard({
                 )}
                 {entry.provenance_eligible && !entry.certificate && (
                   <Badge tone="info" className="px-1.5 py-0 text-micro">Pedigree</Badge>
+                )}
+                {isItemNonTradable(entry) && (
+                  <Badge tone="neutral" className="px-1.5 py-0 text-[9px]" title={NON_TRADABLE_REASON}>
+                    {NOT_TRADABLE_LABEL}
+                  </Badge>
                 )}
                 <StickerDots entry={entry} />
                 <span className="num ml-auto text-text">{formatUsd(entry.value_cents)}</span>

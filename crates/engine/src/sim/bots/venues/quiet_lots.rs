@@ -120,6 +120,13 @@ impl World {
             .cloned()
             .collect();
         for lot in lots {
+            if lot
+                .items
+                .iter()
+                .any(|item| !self.is_sku_tradable(&item.sku))
+            {
+                continue;
+            }
             let Some(price) = lot.price_cents.or(lot.buy_now_cents) else {
                 continue;
             };
@@ -194,6 +201,13 @@ impl World {
             .cloned()
             .collect();
         for lot in lots {
+            if lot
+                .items
+                .iter()
+                .any(|item| !self.is_sku_tradable(&item.sku))
+            {
+                continue;
+            }
             let fvm = self.lot_fvm_total(&lot);
             if fvm <= 0 {
                 continue;
@@ -246,6 +260,13 @@ impl World {
             .cloned()
             .collect();
         for lot in lots {
+            if lot
+                .items
+                .iter()
+                .any(|item| !self.is_sku_tradable(&item.sku))
+            {
+                continue;
+            }
             let fvm = self.lot_fvm_total(&lot);
             if fvm <= 0 {
                 continue;

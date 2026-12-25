@@ -15,6 +15,7 @@ import { useToast } from '../../components/ui/ToastContext'
 import { shortRef } from '../../lib/actorLabels'
 import { offerStatusMeta } from '../../lib/exchange'
 import { clearSelection, setSelectionStackQty, type ItemSelection } from '../../lib/items'
+import { filterTradableItems } from '../../lib/tradability'
 import { cardFromTradeItem, type TradeCardData } from '../../lib/trade'
 import {
   activeTradeFilterCount,
@@ -104,7 +105,14 @@ export function TradePage() {
   const tradeQuery = useTradeItems(apiParams)
   const inventoryQuery = useInventoryList({ group_by: 'none' })
   const items = tradeQuery.data?.items ?? []
-  const inventoryItems = inventoryQuery.data?.items ?? []
+  const inventoryItems = useMemo(
+    () => inventoryQuery.data?.items ?? [],
+    [inventoryQuery.data?.items],
+  )
+  const tradableInventoryCount = useMemo(
+    () => filterTradableItems(inventoryItems).length,
+    [inventoryItems],
+  )
   const worldTimeMs = tradeQuery.data?.world_time_ms ?? liveNow
   const selectedPartner =
     partners.find((partner) => partner.id === partnerId) ?? tradeQuery.data?.partner ?? null
@@ -272,7 +280,7 @@ export function TradePage() {
       }
     >
       <TradePageHeader
-        inventoryCount={inventoryItems.length}
+        inventoryCount={tradableInventoryCount}
         activeFilterCount={activeCount}
         onOpenInventory={() => setInventoryOpen(true)}
         onOpenFilters={() => setFiltersOpen(true)}

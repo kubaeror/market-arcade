@@ -4,6 +4,7 @@
 
 import type { CreditRatesView, InventoryItem } from '../api/types'
 import { formatUsd } from './format'
+import { isItemTradable } from './tradability'
 
 export type LtvTone = 'safe' | 'warn' | 'danger'
 
@@ -174,7 +175,8 @@ export function eligibleCollateralItems(
       !pledged.has(item.id) &&
       !item.locked &&
       !item.escrow_order_id &&
-      item.status === 'available',
+      item.status === 'available' &&
+      isItemTradable(item),
   )
 }
 
@@ -188,6 +190,9 @@ export function collateralRequestFromItems(items: InventoryItem[]): CollateralSe
   const instanceIds: string[] = []
   const stacks: Array<{ sku: string; qty: number }> = []
   for (const item of items) {
+    if (!isItemTradable(item)) {
+      continue
+    }
     if (item.instance_id || item.kind === 'instance') {
       instanceIds.push(item.instance_id ?? item.id)
     } else {

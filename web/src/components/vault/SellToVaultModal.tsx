@@ -13,6 +13,7 @@ import { useWorldNow } from '../../hooks/useWorldNow'
 
 import { formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { isItemTradable } from '../../lib/tradability'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
   buildBuybackItems,
@@ -81,7 +82,7 @@ export function SellToVaultModal({
       const next: Record<string, number> = {}
       for (const entry of initialSelection ?? []) {
         const candidate = candidates.find((item) => item.key === entry.key)
-        if (!candidate || candidate.locked) {
+        if (!candidate || candidate.locked || !isItemTradable(candidate)) {
           continue
         }
         next[candidate.key] =
@@ -113,8 +114,9 @@ export function SellToVaultModal({
       candidates
         .map((candidate) => ({
           candidate,
-          qty:
-            candidate.kind === 'stack'
+          qty: !isItemTradable(candidate)
+            ? 0
+            : candidate.kind === 'stack'
               ? Math.min(candidate.available, Math.max(0, selection[candidate.key] ?? 0))
               : selection[candidate.key]
                 ? 1
@@ -212,7 +214,7 @@ export function SellToVaultModal({
       : null)
 
   const toggleCandidate = (candidate: SellCandidate) => {
-    if (candidate.locked || success) {
+    if (candidate.locked || !isItemTradable(candidate) || success) {
       return
     }
     setSelection((current) => {
@@ -227,6 +229,9 @@ export function SellToVaultModal({
   }
 
   const setStackQty = (candidate: SellCandidate, qty: number) => {
+    if (!isItemTradable(candidate)) {
+      return
+    }
     setSelection((current) => ({
       ...current,
       [candidate.key]: Math.min(candidate.available, Math.max(1, qty)),
@@ -236,7 +241,7 @@ export function SellToVaultModal({
   const selectAllAvailable = () => {
     const next: Record<string, number> = {}
     for (const candidate of candidates) {
-      if (!candidate.locked) {
+      if (!candidate.locked && isItemTradable(candidate)) {
         next[candidate.key] = candidate.kind === 'stack' ? candidate.available : 1
       }
     }
@@ -271,7 +276,13 @@ export function SellToVaultModal({
   }
 
   const execute = useCallback(async () => {
-    if (submitting || !preview || blocked || selectedLines.length === 0) {
+    if (
+      submitting ||
+      !preview ||
+      blocked ||
+      selectedLines.length === 0 ||
+      selectedLines.some((line) => !isItemTradable(line.candidate))
+    ) {
       return
     }
     setSubmitting(true)
@@ -294,7 +305,7 @@ export function SellToVaultModal({
     } finally {
       setSubmitting(false)
     }
-  }, [blocked, preview, queryClient, requestItems, selectedLines.length, submitting, toast])
+  }, [blocked, preview, queryClient, requestItems, selectedLines, submitting, toast])
 
   const visibleCandidates = useMemo(() => {
     const term = search.trim().toLowerCase()

@@ -117,6 +117,7 @@ impl crate::world::World {
         };
         let capped_give = promo_aware_line_value_cents(
             self,
+            profile_id,
             &request.give_instances,
             &request.give_stacks,
             give_pct,
@@ -375,8 +376,13 @@ impl crate::world::World {
             0
         };
         if indication.side == QuietIndicationSide::Bid {
-            let capped_give =
-                promo_aware_line_value_cents(self, &give_instances, &give_stacks, give_pct);
+            let capped_give = promo_aware_line_value_cents(
+                self,
+                profile_id,
+                &give_instances,
+                &give_stacks,
+                give_pct,
+            );
             if capped_give > 0 {
                 give_value = give_value.min(capped_give);
             }

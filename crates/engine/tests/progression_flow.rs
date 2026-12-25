@@ -1159,7 +1159,7 @@ fn reward_loot_minting_is_deterministic_with_reward_lock() {
     assert_eq!(first.sku, second.sku);
     // Explicit SKU locks and FVM basis.
     let explicit = domain::content::LootSpec {
-        sku: Some("key-1385_stack".to_string()),
+        sku: Some("crate-4669_stack".to_string()),
         quantity: 1,
         ..Default::default()
     };
@@ -1173,7 +1173,7 @@ fn reward_loot_minting_is_deterministic_with_reward_lock() {
         T0,
     )
     .expect("explicit loot");
-    assert_eq!(grant.sku, "key-1385_stack");
+    assert_eq!(grant.sku, "crate-4669_stack");
     assert_eq!(grant.qty, 1);
     let stack = world
         .owned_stacks(&alice)

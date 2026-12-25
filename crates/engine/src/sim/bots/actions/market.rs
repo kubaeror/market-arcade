@@ -15,6 +15,9 @@ impl World {
         }
         let volatility = self.bots.regime.metrics.volatility_bps;
         for sku in skus {
+            if !self.is_sku_tradable(&sku) {
+                continue;
+            }
             let Ok(quote) = self.quote_core(&sku, Some(&firm.actor_id)) else {
                 continue;
             };
@@ -148,9 +151,15 @@ impl World {
         let regime = self.sim_regime_label();
         let risk_mult = regime_risk_multiplier_bps(&regime);
         let cash = self.venue_balance(&firm.actor_id, Wallet::Market);
-        let mut candidates: Vec<String> = firm.focus_skus.iter().take(3).cloned().collect();
+        let mut candidates: Vec<String> = firm
+            .focus_skus
+            .iter()
+            .filter(|sku| self.is_sku_tradable(sku))
+            .take(3)
+            .cloned()
+            .collect();
         for sku in hot.iter().take(3) {
-            if !candidates.contains(sku) {
+            if self.is_sku_tradable(sku) && !candidates.contains(sku) {
                 candidates.push(sku.clone());
             }
         }
@@ -255,9 +264,15 @@ impl World {
         let regime = self.sim_regime_label();
         let risk_mult = regime_risk_multiplier_bps(&regime);
         let tick = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
-        let mut candidates: Vec<String> = firm.focus_skus.iter().take(3).cloned().collect();
+        let mut candidates: Vec<String> = firm
+            .focus_skus
+            .iter()
+            .filter(|sku| self.is_sku_tradable(sku))
+            .take(3)
+            .cloned()
+            .collect();
         for sku in hot.iter().take(4) {
-            if !candidates.contains(sku) {
+            if self.is_sku_tradable(sku) && !candidates.contains(sku) {
                 candidates.push(sku.clone());
             }
         }

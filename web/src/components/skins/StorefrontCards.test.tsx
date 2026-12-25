@@ -9,6 +9,7 @@ import { VaultCartProvider } from '../../context/VaultCartContext'
 import { ToastProvider } from '../ui/ToastProvider'
 import { MarketCard } from '../market/MarketCard'
 import { VaultCard } from '../vault/VaultCard'
+import { VaultListRow } from '../vault/VaultListRow'
 
 const marketStack: MarketItemSummary = {
   sku: 'sticker-34_stack',
@@ -98,6 +99,36 @@ const vaultStack: VaultItemSummary = {
   promo: null,
   discount_vs_reference_bps: 2_000,
   promo_purchase: false,
+}
+
+const vaultKey: VaultItemSummary = {
+  ...vaultStack,
+  sku: 'key-cs20_stack',
+  base_id: 'key-cs20',
+  name: 'CS20 Case Key',
+  base_name: 'CS20 Case Key',
+  category: 'keys',
+  category_name: 'Keys',
+  reference_price_cents: 260,
+  fvm_cents: 250,
+  sale_cents: 250,
+  buyback_cents: null,
+  buyback_available: false,
+  stock_units: 5,
+  discount_vs_reference_bps: 0,
+  promo: {
+    id: 'promo_key',
+    kind: 'flash',
+    sku: 'key-cs20_stack',
+    discount_bps: 1_100,
+    qty_limit: 10,
+    qty_sold: 10,
+    remaining_qty: 0,
+    start_at_ms: 1,
+    end_at_ms: 10_000_000,
+    active: true,
+  },
+  tradable: false,
 }
 
 function renderWithProviders(node: React.ReactNode) {
@@ -193,6 +224,42 @@ describe('storefront shared SkinCards', () => {
     )
     const card = screen.getByTestId('vault-card')
     expect(within(card).queryByTestId('skin-card-badges')).not.toBeInTheDocument()
+  })
+
+  it('shows keys as non-tradable at normal price without promo badge or buyback while keeping purchase enabled', () => {
+    renderWithProviders(
+      <VaultCard
+        item={vaultKey}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+        onQuickBuy={vi.fn()}
+      />,
+    )
+    const card = screen.getByTestId('vault-card')
+    expect(within(card).getAllByText('Not tradable').length).toBeGreaterThanOrEqual(1)
+    expect(within(card).getByText(/Not tradable · buyback off/)).toBeInTheDocument()
+    expect(within(card).queryByText(/Flash deal/)).not.toBeInTheDocument()
+    expect(within(card).queryByText(/promo units left/)).not.toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: /Buy now/ })).toBeEnabled()
+    expect(within(card).getAllByText(/\$2\.50/).length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('shows the same key state in the Vault list row', () => {
+    renderWithProviders(
+      <VaultListRow
+        item={vaultKey}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+        onQuickBuy={vi.fn()}
+      />,
+    )
+    const row = screen.getByTestId('vault-list-row')
+    expect(within(row).getByText('Not tradable')).toBeInTheDocument()
+    expect(within(row).queryByText(/promo ends/)).not.toBeInTheDocument()
+    expect(within(row).getByText('Buy now')).toBeEnabled()
+    expect(within(row).getByText('Off')).toBeInTheDocument()
   })
 
   it('renders over-Steam vault markup once at the price line, not as a duplicate top badge', () => {

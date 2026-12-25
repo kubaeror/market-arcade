@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use super::budget::actor_trade_items;
 use super::types::TradeInventoryItem;
 use crate::error::WorldError;
-use crate::exchange::partners::{PartnerItemSide, partner_line_value_cents, resolve_partner};
+use crate::exchange::partners::{
+    PartnerItemSide, partner_line_value_cents, partner_line_value_cents_for_owner, resolve_partner,
+};
 use crate::exchange::state::{ExchangeLineQuote, PartnerDecision, PartnerModel, PartnerRef};
 use crate::valuation::mul_div_sat;
 use crate::venues::StackLine;
@@ -152,6 +154,7 @@ fn validate_give(
                 unlock_at_ms: instance.unlock_at_ms.unwrap_or(now),
             });
         }
+        world.ensure_sku_tradable(&instance.sku)?;
         total = total.saturating_add(partner_line_value_cents(
             world,
             partner.model,
@@ -171,6 +174,7 @@ fn validate_give(
         let Some(meta) = world.catalog.sku(&line.sku) else {
             return Err(WorldError::InvalidSku(line.sku.clone()));
         };
+        world.ensure_sku_tradable(&line.sku)?;
         if !meta.stackable {
             return Err(WorldError::InvalidOffer(format!(
                 "`{}` is not stackable",
@@ -178,9 +182,11 @@ fn validate_give(
             )));
         }
         *stack_totals.entry(line.sku.clone()).or_insert(0) += line.qty;
-        total = total.saturating_add(partner_line_value_cents(
+        let owner = viewer.unwrap_or_default();
+        total = total.saturating_add(partner_line_value_cents_for_owner(
             world,
             partner.model,
+            owner,
             &line.sku,
             None,
             line.qty,

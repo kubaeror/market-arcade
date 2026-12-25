@@ -1,0 +1,82 @@
+import { render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { describe, expect, it, vi } from 'vitest'
+
+import type { InventoryItem } from '../../api/types'
+import { TradeInventoryPanel } from './TradeInventoryPanel'
+
+function item(overrides: Partial<InventoryItem> = {}): InventoryItem {
+  return {
+    kind: 'instance',
+    id: 'inst_1',
+    instance_id: 'inst_1',
+    stack_id: null,
+    sku: 'skin-ak-redline_ft_normal',
+    base_id: 'skin-ak-redline',
+    name: 'AK-47 | Redline',
+    base_name: 'AK-47 | Redline',
+    image: 'skin-ak.png',
+    category: 'rifles',
+    category_name: 'Rifles',
+    rarity: 'rarity_mythical_weapon',
+    rarity_name: 'Restricted',
+    rarity_color: '#8847ff',
+    collection: null,
+    collection_name: null,
+    qty: 1,
+    float_micro: 123_456,
+    wear: 'ft',
+    wear_name: 'Field-Tested',
+    edition: 'normal',
+    pattern_label: null,
+    pattern_tier: null,
+    stickers: [],
+    locked: false,
+    lock_kind: null,
+    unlock_at_ms: null,
+    escrow_order_id: null,
+    status: 'available',
+    cost_basis_cents: 1_000,
+    unit_cost_cents: 1_000,
+    value_cents: 1_200,
+    unit_value_cents: 1_200,
+    pnl_cents: 200,
+    acquired_at_ms: 1,
+    source: 'vault',
+    locker_id: null,
+    effective_locker_id: 'locker_1',
+    tags: [],
+    provenance_eligible: false,
+    ...overrides,
+  }
+}
+
+describe('TradeInventoryPanel', () => {
+  it('excludes non-tradable inventory from selectable trade cards and explains the filter', () => {
+    const tradable = item({ id: 'inst_ok', instance_id: 'inst_ok', name: 'AK-47 | Tradable' })
+    const key = item({
+      kind: 'stack',
+      id: 'stk_key',
+      instance_id: null,
+      stack_id: 'stk_key',
+      sku: 'key-cs20_stack',
+      name: 'CS20 Case Key',
+      qty: 4,
+      tradable: false,
+    })
+    render(
+      <MemoryRouter>
+        <TradeInventoryPanel
+          items={[tradable, key]}
+          selection={{ instances: [], stacks: [] }}
+          onChange={vi.fn()}
+          worldTimeMs={1_766_210_000_000}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('note')).toHaveTextContent(/1 non-tradable item hidden/i)
+    expect(screen.getByText('AK-47 | Tradable')).toBeInTheDocument()
+    expect(screen.queryByText('CS20 Case Key')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('trade-item-card')).toHaveLength(1)
+  })
+})

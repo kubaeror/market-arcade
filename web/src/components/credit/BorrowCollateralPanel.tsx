@@ -4,6 +4,7 @@ import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { NON_TRADABLE_REASON } from '../../lib/tradability'
 import { readableAccentText } from '../ui/badgeUtils'
 import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
@@ -15,13 +16,16 @@ export function BorrowCollateralPanel({
   selectedIds,
   onToggle,
   onClearSelection,
+  excludedNonTradableCount,
 }: {
   eligible: InventoryItem[]
   inventoryLoading: boolean
   selectedIds: string[]
   onToggle: (id: string) => void
   onClearSelection: () => void
+  excludedNonTradableCount?: number
 }) {
+  const hiddenNonTradable = excludedNonTradableCount ?? 0
   return (
       <section className="panel-surface overflow-hidden">
         <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
@@ -43,6 +47,16 @@ export function BorrowCollateralPanel({
           )}
         </header>
         <div className="max-h-[560px] overflow-y-auto p-3">
+          {hiddenNonTradable > 0 && (
+            <p
+              role="note"
+              className="mb-2.5 rounded-control border border-line bg-bg/50 px-2.5 py-1.5 text-[11px] leading-relaxed text-text3"
+              title={NON_TRADABLE_REASON}
+            >
+              {hiddenNonTradable} non-tradable item{hiddenNonTradable === 1 ? '' : 's'} excluded from
+              collateral — keys and collectible medals/trophies cannot be pledged.
+            </p>
+          )}
           {inventoryLoading ? (
             <div className="space-y-2">
               {Array.from({ length: 4 }).map((_, index) => (

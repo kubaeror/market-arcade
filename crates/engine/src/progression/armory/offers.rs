@@ -119,8 +119,9 @@ pub fn armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
         .catalog
         .skus
         .iter()
-        .filter(|(_, meta)| {
+        .filter(|(sku, meta)| {
             !meta.stackable
+                && world.is_sku_retail_sellable(sku)
                 && theme
                     .categories
                     .iter()
@@ -132,8 +133,9 @@ pub fn armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
         .catalog
         .skus
         .iter()
-        .filter(|(_, meta)| {
+        .filter(|(sku, meta)| {
             meta.stackable
+                && world.is_sku_retail_sellable(sku)
                 && theme
                     .categories
                     .iter()
@@ -162,7 +164,7 @@ pub fn armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
             .catalog
             .skus
             .iter()
-            .filter(|(_, meta)| !meta.stackable)
+            .filter(|(sku, meta)| !meta.stackable && world.is_sku_retail_sellable(sku))
             .map(|(sku, _)| sku)
             .collect();
         filler.sort();

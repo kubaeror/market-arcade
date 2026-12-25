@@ -17,8 +17,9 @@ impl World {
             .catalog
             .skus
             .iter()
-            .filter(|(_, meta)| {
-                categories.is_empty() || categories.iter().any(|c| c == &meta.category)
+            .filter(|(sku, meta)| {
+                self.is_sku_tradable(sku)
+                    && (categories.is_empty() || categories.iter().any(|c| c == &meta.category))
             })
             .filter(|(_, meta)| liquidity.is_none_or(|tier| meta.liquidity_tier == tier))
             .map(|(id, meta)| (meta.seed_price_cents.max(1).cast_unsigned(), id.clone()))

@@ -371,6 +371,7 @@ impl crate::world::World {
         let Some(meta) = self.catalog.sku(&request.sku) else {
             return Err(WorldError::InvalidSku(request.sku.clone()));
         };
+        self.ensure_sku_tradable(&request.sku)?;
         if request.qty == 0 {
             return Err(WorldError::InvalidQty(
                 "quantity must be positive".to_string(),
@@ -405,26 +406,49 @@ impl crate::world::World {
         let mut quote_price = quote_base;
         // When the profile sells to the desk, the desk is the final buyer:
         // cap its bid at the shared promo-aware bot max buy price (active promo
-        // sale or post-promo cooling ramp).
+        // sale or post-promo cooling ramp) plus the permanent A-1 promo
+        // purchase cost-basis guard.
+        let promo_basis_cap = if side == "sell" {
+            if meta.stackable {
+                self.promo_purchase_sale_unit_cap(profile_id, &request.sku, request.qty)
+            } else {
+                // Match execution selection exactly: OTC unique sells pick the
+                // lowest instance ids, so the guard must consider those ids
+                // rather than plan_sell's non-promo-first ordering.
+                let selected: Vec<String> = available_instances(self, profile_id, &request.sku)
+                    .into_iter()
+                    .take(usize::try_from(request.qty).unwrap_or(usize::MAX))
+                    .collect();
+                self.promo_purchase_unit_cap_for_instances(&selected)
+            }
+        } else {
+            None
+        };
         if side == "sell" {
             quote_price = self
                 .promo_aware_max_buy_price(&request.sku, quote_price)
                 .max(1);
+            if let Some(cap) = promo_basis_cap {
+                quote_price = quote_price.min(cap);
+            }
         }
         let band = 500i64;
         let min_unit = crate::valuation::mul_div_sat(quote_price, 10_000 - band, 10_000).max(1);
         let band_max =
             crate::valuation::mul_div_sat(quote_base, 10_000 + band, 10_000).max(min_unit);
         // A negotiated sell price must never exceed the promo-aware desk bid
-        // either, otherwise the +5% negotiation band lets promo stock bypass
-        // the cap enforced on `quote_price`. Compute the normal band edge from
-        // the uncapped quote and apply the promo-aware ramp once so cooling
-        // keeps a proportional slice of the band headroom instead of
-        // double-ramping an already cooled quote.
+        // (or the permanent promo-purchase basis guard) either, otherwise the
+        // +5% negotiation band lets promo stock bypass the cap enforced on
+        // `quote_price`. Compute the normal band edge from the uncapped quote
+        // and apply the promo-aware ramp once so cooling keeps a proportional
+        // slice of the band headroom instead of double-ramping an already
+        // cooled quote.
         let max_unit = if side == "sell" {
-            self.promo_aware_max_buy_price(&request.sku, band_max)
-                .max(quote_price)
-                .max(min_unit)
+            let capped = self
+                .promo_aware_max_buy_price(&request.sku, band_max)
+                .max(quote_price);
+            let capped = promo_basis_cap.map_or(capped, |cap| capped.min(cap));
+            capped.max(min_unit)
         } else {
             band_max
         };

@@ -24,7 +24,7 @@ pub fn instance_matches_criteria(
     let Some(meta) = world.catalog.sku(&instance.sku) else {
         return false;
     };
-    if meta.stackable {
+    if !world.is_sku_tradable(&instance.sku) || meta.stackable {
         return false;
     }
     if let Some(sku) = &criteria.sku
@@ -103,7 +103,7 @@ pub fn sku_matches_criteria(
     let Some(meta) = world.catalog.sku(sku) else {
         return false;
     };
-    if !meta.stackable || criteria.requires_unique() {
+    if !world.is_sku_tradable(sku) || !meta.stackable || criteria.requires_unique() {
         return false;
     }
     if let Some(wanted_sku) = &criteria.sku
@@ -130,17 +130,19 @@ pub(super) fn validate_ad_request(
             "criteria must specify sku or base_id".to_string(),
         ));
     }
-    if let Some(sku) = &criteria.sku
-        && world.catalog.sku(sku).is_none()
-    {
-        return Err(WorldError::InvalidSku(sku.clone()));
+    if let Some(sku) = &criteria.sku {
+        if world.catalog.sku(sku).is_none() {
+            return Err(WorldError::InvalidSku(sku.clone()));
+        }
+        world.ensure_sku_tradable(sku)?;
     }
-    if let Some(base) = &criteria.base_id
-        && world.catalog.base(base).is_none()
-    {
-        return Err(WorldError::InvalidWantedAd(format!(
-            "unknown base item `{base}`"
-        )));
+    if let Some(base) = &criteria.base_id {
+        if world.catalog.base(base).is_none() {
+            return Err(WorldError::InvalidWantedAd(format!(
+                "unknown base item `{base}`"
+            )));
+        }
+        world.ensure_base_tradable(base)?;
     }
     if request.quantity == 0 {
         return Err(WorldError::InvalidQty(
@@ -406,6 +408,9 @@ impl crate::world::World {
             .ads
             .get(ad_id)
             .ok_or(WorldError::WantedAdNotFound)?;
+        if ad.status == WantedStatus::Open && self.wanted_ad_targets_non_tradable(ad) {
+            return Err(WorldError::WantedAdNotFound);
+        }
         Ok(self.wanted_matches_for_profile(profile_id, ad))
     }
 }

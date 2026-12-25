@@ -18,6 +18,9 @@ pub(crate) fn trade_item_base(
     sku: &str,
     instance_id: Option<&str>,
 ) -> Option<TradeInventoryItem> {
+    if !world.is_sku_tradable(sku) {
+        return None;
+    }
     let meta = world.catalog.sku(sku)?;
     let base = world.catalog.base(&meta.base_id);
     let name = if meta.display_name.is_empty() {

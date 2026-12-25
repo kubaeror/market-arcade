@@ -332,3 +332,63 @@ fn catalog_runtime_validation_rejects_broken_collection_membership() {
         "{err}"
     );
 }
+
+#[test]
+fn catalog_non_tradable_classification_covers_exact_full_catalog_counts() {
+    use domain::catalog::{NON_TRADABLE_COLLECTIBLE_KINDS, is_base_item_tradable};
+
+    let catalog = load_catalog();
+    let non_tradable: Vec<_> = catalog
+        .base_items
+        .iter()
+        .filter(|base| !is_base_item_tradable(base))
+        .collect();
+    let keys = non_tradable
+        .iter()
+        .filter(|base| base.item_type == "key" || base.category == "keys")
+        .count();
+    assert_eq!(keys, 39, "all 39 key base items are non-tradable");
+    let collectible_counts: std::collections::BTreeMap<&str, usize> = catalog
+        .base_items
+        .iter()
+        .filter(|base| !is_base_item_tradable(base) && base.item_type != "key")
+        .fold(std::collections::BTreeMap::new(), |mut map, base| {
+            *map.entry(base.kind.as_deref().unwrap_or("")).or_insert(0) += 1;
+            map
+        });
+    let expected = [
+        ("service_medal", 75usize),
+        ("premier_season_coin", 145),
+        ("tournament_finalist_trophy", 100),
+        ("old_pick_em_trophy", 33),
+        ("fantasy_trophy", 9),
+    ];
+    for (kind, count) in expected {
+        assert!(NON_TRADABLE_COLLECTIBLE_KINDS.contains(&kind));
+        assert_eq!(collectible_counts.get(kind).copied().unwrap_or(0), count);
+    }
+    assert_eq!(non_tradable.len(), 39 + 362);
+    let non_tradable_ids: std::collections::BTreeSet<&str> =
+        non_tradable.iter().map(|base| base.id.as_str()).collect();
+    let non_tradable_skus = catalog
+        .skus
+        .iter()
+        .filter(|sku| non_tradable_ids.contains(sku.base_id.as_str()))
+        .count();
+    assert_eq!(non_tradable_skus, 39 + 362);
+    assert!(
+        catalog
+            .base_items
+            .iter()
+            .filter(|base| base.kind.as_deref() == Some("pin"))
+            .all(is_base_item_tradable),
+        "pins stay tradable"
+    );
+    assert!(
+        catalog
+            .base_items
+            .iter()
+            .filter(|base| base.item_type == "key")
+            .all(|base| !is_base_item_tradable(base))
+    );
+}

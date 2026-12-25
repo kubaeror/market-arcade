@@ -6,6 +6,11 @@ import { useVaultCart } from '../../context/vaultCart'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd, humanizeKey } from '../../lib/format'
 import { cardFromVaultItem } from '../../lib/skinCard'
+import {
+  NON_TRADABLE_REASON,
+  NOT_TRADABLE_LABEL,
+  isItemTradable,
+} from '../../lib/tradability'
 import { tradeVariantLine } from '../../lib/trade'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { intakeMeta } from '../../lib/vault'
@@ -42,6 +47,8 @@ export function VaultCard({
   const toast = useToast()
   const detailPath = `/vault/${encodeURIComponent(item.sku)}`
   const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
+  const tradable = isItemTradable(item)
+  const promo = tradable ? item.promo : null
   const orderable = maxOrderableQty(item)
   const soldOut = orderable <= 0
   const intake = intakeMeta(item.intake_state)
@@ -69,7 +76,7 @@ export function VaultCard({
       variantLine: variantLineFor(item),
       unitPriceCents: item.sale_cents,
       stockLimit: orderable,
-      promoId: item.promo?.id ?? null,
+      promoId: promo?.id ?? null,
     })
     toast.success(
       `${displayName} added to your VAULT730 cart · ${formatUsd(item.sale_cents)} each.`,
@@ -77,21 +84,21 @@ export function VaultCard({
     )
   }
 
-  const promoProgressBps = item.promo
-    ? item.promo.qty_limit > 0
+  const promoProgressBps = promo
+    ? promo.qty_limit > 0
       ? Math.min(
           10_000,
           Math.round(
-            ((item.promo.qty_limit - item.promo.remaining_qty) / item.promo.qty_limit) * 10_000,
+            ((promo.qty_limit - promo.remaining_qty) / promo.qty_limit) * 10_000,
           ),
         )
       : 0
     : 0
 
-  const promoBps = item.promo ? (item.promo.discount_bps ?? 0) : 0
+  const promoBps = promo ? (promo.discount_bps ?? 0) : 0
   const effectivePromoBps = promoBps > 0 ? promoBps : undefined
   const effectiveDiscountBps =
-    !item.promo && discount != null && discount > 0 ? discount : undefined
+    !promo && discount != null && discount > 0 ? discount : undefined
   const showBadges =
     effectivePromoBps != null || effectiveDiscountBps != null || item.provenance_eligible
 
@@ -106,12 +113,18 @@ export function VaultCard({
       priceText={soldOut ? 'Sold out' : formatUsd(item.sale_cents)}
       showSteamLine={!soldOut}
       topBadges={
-        showBadges ? (
+        !tradable || showBadges ? (
           <CardBadgeSet
             promoBps={effectivePromoBps}
             discountBps={effectiveDiscountBps}
             provenanceEligible={item.provenance_eligible}
-          />
+          >
+            {!tradable && (
+              <Badge tone="neutral" className="px-1.5 py-0 text-micro" title={NON_TRADABLE_REASON}>
+                {NOT_TRADABLE_LABEL}
+              </Badge>
+            )}
+          </CardBadgeSet>
         ) : null
       }
       cornerActions={
@@ -125,7 +138,7 @@ export function VaultCard({
       }
       meta={
         <>
-          <p className="num">
+          <p className="num" title={!tradable ? NON_TRADABLE_REASON : undefined}>
             Buyback{' '}
             {item.buyback_available && item.buyback_cents != null ? (
               <span className="text-mint">{formatUsd(item.buyback_cents)}</span>
@@ -200,14 +213,14 @@ export function VaultCard({
         )
       }
     >
-      {item.promo && (
+      {promo && (
         <div className="mt-2 rounded-control border border-purple/30 bg-purple/[0.08] px-2 py-1.5">
           <div className="flex items-center justify-between gap-2 text-micro">
             <span className="inline-flex items-center gap-1 font-semibold text-lavender">
               <Timer className="size-3" aria-hidden /> Flash deal
             </span>
             <Countdown
-              targetMs={item.promo.end_at_ms}
+              targetMs={promo.end_at_ms}
               nowMs={worldTimeMs}
               prefix="ends"
               className="text-lavender"
@@ -220,14 +233,20 @@ export function VaultCard({
             />
           </div>
           <p className="num mt-1 text-micro text-text3">
-            {formatQty(item.promo.remaining_qty)} of {formatQty(item.promo.qty_limit)} promo units left
+            {formatQty(promo.remaining_qty)} of {formatQty(promo.qty_limit)} promo units left
           </p>
         </div>
       )}
       {!item.buyback_available && !soldOut && (
-        <Badge tone="loss" className="mt-2 self-start text-micro">
-          Vault not buying ({humanizeKey(item.intake_state)})
-        </Badge>
+        tradable ? (
+          <Badge tone="loss" className="mt-2 self-start text-micro">
+            Vault not buying ({humanizeKey(item.intake_state)})
+          </Badge>
+        ) : (
+          <Badge tone="neutral" className="mt-2 self-start text-micro" title={NON_TRADABLE_REASON}>
+            Not tradable · buyback off
+          </Badge>
+        )
       )}
       {item.promo_purchase && (
         <span className="sr-only">Promo purchase · capped Vault buyback guard applies</span>

@@ -99,6 +99,13 @@ pub enum WorldError {
     /// Unknown SKU or market actor referenced by an order/query.
     #[error("unknown SKU `{0}`")]
     InvalidSku(String),
+    /// The SKU is known but is not tradable anywhere (keys and collectible
+    /// medals/trophies).
+    #[error("item `{sku}` is not tradable")]
+    ItemNotTradable {
+        /// Rejected SKU id.
+        sku: String,
+    },
     /// Order/limit price is zero, negative, overflowed or missing.
     #[error("invalid price: {0}")]
     InvalidPrice(String),
@@ -611,6 +618,7 @@ impl WorldError {
             Self::InvalidAmount(_) => "invalid_amount",
             Self::Snapshot(_) => "internal_error",
             Self::InvalidSku(_) => "sku_not_found",
+            Self::ItemNotTradable { .. } => "item_not_tradable",
             Self::InvalidPrice(_) => "invalid_price",
             Self::InvalidQty(_) => "invalid_qty",
             Self::InvalidOrderKind(_) => "invalid_order_kind",

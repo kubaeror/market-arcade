@@ -18,6 +18,7 @@ import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { clearSelection, normalizeSelectableInventory, type ItemSelection } from '../../lib/items'
+import { countNonTradableItems } from '../../lib/tradability'
 import { bpsToInput, parsePct, parseTopup, selectionUnitCount } from '../../lib/quietDealForm'
 import { quietPctLabel, quietDealStatusLabel } from '../../lib/quiet'
 import { itemDisplayName } from '../../lib/skuDisplay'
@@ -96,6 +97,10 @@ export function QuietDealBuilder({
 
   const inventory = useMemo(
     () => normalizeSelectableInventory(inventoryQuery.data?.items ?? []),
+    [inventoryQuery.data?.items],
+  )
+  const hiddenNonTradableCount = useMemo(
+    () => countNonTradableItems(inventoryQuery.data?.items ?? []),
     [inventoryQuery.data?.items],
   )
   const indicationInventory = useMemo(
@@ -294,6 +299,7 @@ export function QuietDealBuilder({
         bidQty={bidQty}
         inventory={inventory}
         indicationInventory={indicationInventory}
+        excludedNonTradableCount={hiddenNonTradableCount}
         give={give}
         onGiveChange={setGive}
       />

@@ -7,6 +7,7 @@ import { patternTierLabel, wearText } from '../../lib/enumLabels'
 import { formatFloatMicro, formatQty, formatUsd } from '../../lib/format'
 import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { filterTradableItems } from '../../lib/tradability'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemRow } from '../ui/ItemRow'
 import { SearchInput } from '../ui/SearchInput'
@@ -28,12 +29,14 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('all')
   const [category, setCategory] = useState('all')
-  const skus = useMemo(() => items.map((item) => item.sku), [items])
+  const tradableItems = useMemo(() => filterTradableItems(items), [items])
+  const hiddenNonTradable = items.length - tradableItems.length
+  const skus = useMemo(() => tradableItems.map((item) => item.sku), [tradableItems])
   const lookup = useSkuLookup(skus)
 
   const categories = useMemo(() => {
     const unique = new Map<string, string>()
-    for (const item of items) {
+    for (const item of tradableItems) {
       const detail = lookup.get(item.sku)
       const value = categoryKey(item, detail?.category ?? item.category)
       const fallback = item.sku.split(/[-_]/)[0] ?? item.sku
@@ -46,11 +49,11 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
       }
     }
     return [...unique.entries()].map(([value, label]) => ({ value, label }))
-  }, [items, lookup])
+  }, [tradableItems, lookup])
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return items.filter((item) => {
+    return tradableItems.filter((item) => {
       if (kind !== 'all' && item.kind !== kind) {
         return false
       }
@@ -64,13 +67,17 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
       const name = itemDisplayName({ name: detail?.name ?? item.name, sku: item.sku })
       return `${name} ${item.wear ?? ''} ${item.edition ?? ''}`.toLowerCase().includes(needle)
     })
-  }, [items, query, kind, category, lookup])
+  }, [tradableItems, query, kind, category, lookup])
 
-  if (items.length === 0) {
+  if (tradableItems.length === 0) {
     return (
       <EmptyState
-        title="Partner inventory is empty"
-        description="This partner has no available items to trade right now."
+        title={hiddenNonTradable > 0 ? 'No tradable partner items' : 'Partner inventory is empty'}
+        description={
+          hiddenNonTradable > 0
+            ? 'This partner only has non-tradable items available right now.'
+            : 'This partner has no available items to trade right now.'
+        }
         icon={<PackageOpen className="size-5" />}
         className="py-8"
       />
@@ -79,6 +86,11 @@ export function PartnerReceivePicker({ items, selection, onChange }: PartnerRece
 
   return (
     <div className="space-y-2.5">
+      {hiddenNonTradable > 0 && (
+        <p role="note" className="rounded-control border border-line bg-bg/50 px-2.5 py-1.5 text-micro text-text3">
+          {hiddenNonTradable} non-tradable partner item{hiddenNonTradable === 1 ? '' : 's'} hidden.
+        </p>
+      )}
       <SearchInput value={query} onChange={setQuery} placeholder="Search partner items…" inputSize="sm" />
       <div className="grid grid-cols-2 gap-2">
         <Select

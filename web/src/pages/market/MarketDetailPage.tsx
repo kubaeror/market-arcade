@@ -124,13 +124,19 @@ export function MarketDetailPage() {
   }
 
   if (detailQuery.isError || !detail) {
-    const notFound = isApiError(detailQuery.error) && detailQuery.error.code === 'sku_not_found'
+    const errorCode = isApiError(detailQuery.error) ? detailQuery.error.code : null
+    const notFound = errorCode === 'sku_not_found'
+    const notTradable = errorCode === 'item_not_tradable'
     return (
       <PageShell width="wide">
-        {notFound ? (
+        {notFound || notTradable ? (
           <EmptyState
-            title="SKU not found"
-            description="That market SKU does not exist in this world's catalog. It may have been mistyped or belong to a newer catalog version."
+            title={notTradable ? 'This item is not tradable on the Market' : 'SKU not found'}
+            description={
+              notTradable
+                ? 'Keys and collectible medals/trophies are not listed on the Market. Keys remain purchasable in VAULT730 at normal price.'
+                : "That market SKU does not exist in this world's catalog. It may have been mistyped or belong to a newer catalog version."
+            }
             action={
               <ButtonLink to="/market" variant="market" size="sm">
                 Back to Market

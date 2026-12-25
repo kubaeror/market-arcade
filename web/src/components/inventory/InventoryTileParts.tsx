@@ -4,6 +4,11 @@ import { Package, ShieldCheck, Tag } from 'lucide-react'
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { sourceLabel } from '../../lib/inventory'
+import {
+  NON_TRADABLE_REASON,
+  NOT_TRADABLE_LABEL,
+  isItemNonTradable,
+} from '../../lib/tradability'
 import { SOURCE_ICONS } from './inventoryTileHelpers'
 import { certificateTierLabel } from '../../lib/vault'
 import { Badge } from '../ui/Badge'
@@ -79,7 +84,21 @@ export function StickerDots({ entry }: { entry: InventoryItem }) {
 }
 
 export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; compact?: boolean }) {
-  const badges: Array<{ key: string; tone: 'lavender' | 'profit' | 'warn' | 'info' | 'loss' | 'neutral'; label: string; icon?: typeof Tag }> = []
+  const badges: Array<{
+    key: string
+    tone: 'lavender' | 'profit' | 'warn' | 'info' | 'loss' | 'neutral'
+    label: string
+    icon?: typeof Tag
+    title?: string
+  }> = []
+  if (isItemNonTradable(entry)) {
+    badges.push({
+      key: 'not_tradable',
+      tone: 'neutral',
+      label: NOT_TRADABLE_LABEL,
+      title: NON_TRADABLE_REASON,
+    })
+  }
   if (entry.status === 'listed') {
     badges.push({ key: 'listed', tone: 'info', label: 'Listed' })
   }
@@ -109,7 +128,12 @@ export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; 
     return (
       <div className="flex flex-wrap items-center gap-1">
         {badges.slice(0, 2).map((badge) => (
-          <Badge key={badge.key} tone={badge.tone} className="px-1.5 py-0 text-micro">
+          <Badge
+            key={badge.key}
+            tone={badge.tone}
+            title={badge.title}
+            className="px-1.5 py-0 text-micro"
+          >
             {badge.icon && <badge.icon className="size-2.5" aria-hidden />}
             {badge.label}
           </Badge>
@@ -123,7 +147,12 @@ export function EntryBadges({ entry, compact = false }: { entry: InventoryItem; 
   return (
     <div className="flex flex-wrap items-center gap-1">
       {badges.map((badge) => (
-        <Badge key={badge.key} tone={badge.tone} className="px-1.5 py-0 text-micro">
+        <Badge
+          key={badge.key}
+          tone={badge.tone}
+          title={badge.title}
+          className="px-1.5 py-0 text-micro"
+        >
           {badge.icon && <badge.icon className="size-2.5" aria-hidden />}
           {badge.label}
         </Badge>

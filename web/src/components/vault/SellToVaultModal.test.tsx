@@ -1,0 +1,144 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import type { SellCandidate } from '../../lib/sell'
+import { ToastProvider } from '../ui/ToastProvider'
+import { SellToVaultModal } from './SellToVaultModal'
+
+function jsonResponse(body: unknown, status = 200) {
+  return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) } as Response
+}
+
+const keyCandidate: SellCandidate = {
+  key: 'stack:stk_key',
+  kind: 'stack',
+  id: 'stk_key',
+  sku: 'key-cs20_stack',
+  name: 'CS20 Case Key',
+  variantLine: 'Stack',
+  image: 'key.png',
+  rarityColor: '#b0c3d9',
+  available: 5,
+  locked: false,
+  status: 'available',
+  unitValueCents: 250,
+  tradable: false,
+}
+
+const stickerCandidate: SellCandidate = {
+  key: 'stack:stk_sticker',
+  kind: 'stack',
+  id: 'stk_sticker',
+  sku: 'sticker-34_stack',
+  name: 'Sticker | Banana',
+  variantLine: 'Stack',
+  image: 'sticker.png',
+  rarityColor: '#b0c3d9',
+  available: 2,
+  locked: false,
+  status: 'available',
+  unitValueCents: 100,
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('SellToVaultModal tradability guards', () => {
+  it('shows non-tradable rows disabled and excludes them from select-all and preview requests', async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/vault/intake')) {
+        return jsonResponse({
+          categories: [],
+          items: [],
+          total: 0,
+          page: 1,
+          per_page: 100,
+          total_pages: 1,
+          user_quota: null,
+          quota_reset_at_ms: null,
+          window_ms: 86_400_000,
+          revision: 3,
+          world_time_ms: 1_766_210_000_000,
+        })
+      }
+      if (url.startsWith('/api/watchlist')) {
+        return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
+      }
+      if (url.startsWith('/api/vault/items/')) {
+        return jsonResponse({
+          quote: { tier_multiplier_bps: 10_000, reserve_multiplier_bps: 10_000 },
+        })
+      }
+      if (url.startsWith('/api/vault/buyback/preview')) {
+        return jsonResponse({
+          revision: 3,
+          world_time_ms: 1_766_210_000_000,
+          lines: [],
+          total_cents: 100,
+          item_count: 2,
+          quota: {
+            used_units: 0,
+            used_value_cents: 0,
+            used_sku_units: {},
+            limit_units: 100,
+            limit_value_cents: 100_000,
+            per_sku_limit_units: 10,
+            mina_bonus_bps: 0,
+            window_ms: 86_400_000,
+            reset_at_ms: null,
+          },
+          reserve_cents: 1_000,
+          reserve_after_cents: 1_000,
+          balance_cents: 50_000,
+          quota_reset_at_ms: null,
+        })
+      }
+      return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter>
+            <SellToVaultModal
+              open
+              onClose={vi.fn()}
+              candidates={[keyCandidate, stickerCandidate]}
+              worldTimeMs={1_766_210_000_000}
+            />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+
+    expect(screen.getAllByText('Not tradable').length).toBeGreaterThanOrEqual(1)
+    const keyCheckbox = screen.getByRole('checkbox', {
+      name: 'Select CS20 Case Key (not tradable)',
+    })
+    expect(keyCheckbox).toBeDisabled()
+    const stickerCheckbox = screen.getByRole('checkbox', { name: 'Select Sticker | Banana' })
+    expect(stickerCheckbox).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: 'Select all available' }))
+    await waitFor(() => {
+      const previewCall = fetchMock.mock.calls.find(([url]) =>
+        String(url).startsWith('/api/vault/buyback/preview'),
+      )
+      expect(previewCall).toBeTruthy()
+      const init = previewCall?.[1] as RequestInit | undefined
+      const body = JSON.parse(String(init?.body)) as { items: Array<{ sku?: string; qty?: number }> }
+      expect(body.items).toEqual([{ sku: 'sticker-34_stack', qty: 2 }])
+    })
+    expect(keyCheckbox).not.toBeChecked()
+  })
+})

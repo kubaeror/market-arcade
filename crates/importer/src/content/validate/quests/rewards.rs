@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use anyhow::{Result, bail};
 
 use crate::content::REWARD_KINDS;
-use crate::model::Catalog;
+use crate::model::{Catalog, is_base_item_tradable};
 
 use super::super::events::EventsContext;
 use super::loot::validate_loot_shape;
@@ -84,12 +84,23 @@ pub(super) fn validate_reward_refs(
         "loot" => {
             let loot = reward.loot.as_ref().expect("checked shape");
             if let Some(sku) = &loot.sku {
-                if !catalog.skus.iter().any(|s| s.id == *sku) {
+                let Some(meta) = catalog.skus.iter().find(|s| s.id == *sku) else {
                     bail!("quest `{owner}` loot references missing SKU `{sku}`");
+                };
+                if !catalog
+                    .base_items
+                    .iter()
+                    .find(|b| b.id == meta.base_id)
+                    .is_some_and(is_base_item_tradable)
+                {
+                    bail!("quest `{owner}` loot SKU `{sku}` is not reward-eligible");
                 }
             } else if let Some(base_id) = &loot.base_id {
-                if !catalog.base_items.iter().any(|b| b.id == *base_id) {
+                let Some(base) = catalog.base_items.iter().find(|b| b.id == *base_id) else {
                     bail!("quest `{owner}` loot references missing base item `{base_id}`");
+                };
+                if !is_base_item_tradable(base) {
+                    bail!("quest `{owner}` loot base item `{base_id}` is not reward-eligible");
                 }
             } else {
                 if let Some(category) = loot
@@ -105,6 +116,23 @@ pub(super) fn validate_reward_refs(
                     .filter(|rarity| !catalog.rarities.iter().any(|r| r.id == *rarity))
                 {
                     bail!("quest `{owner}` loot references missing rarity `{rarity}`");
+                }
+                let eligible = catalog.skus.iter().any(|sku| {
+                    loot.category
+                        .as_deref()
+                        .is_none_or(|category| sku.category == category)
+                        && loot
+                            .rarity
+                            .as_deref()
+                            .is_none_or(|rarity| sku.rarity == rarity)
+                        && catalog
+                            .base_items
+                            .iter()
+                            .find(|base| base.id == sku.base_id)
+                            .is_some_and(is_base_item_tradable)
+                });
+                if !eligible {
+                    bail!("quest `{owner}` loot pool has no reward-eligible items");
                 }
             }
         }

@@ -3,6 +3,7 @@
 import type { BuybackLineRequest, InventoryItem } from '../api/types'
 import { editionLabel } from './catalogFacets'
 import { formatFloatMicro, formatUsd, pluralize } from './format'
+import { isItemTradable } from './tradability'
 
 export interface SellCandidate {
   key: string
@@ -19,6 +20,8 @@ export interface SellCandidate {
   locked: boolean
   status: string
   unitValueCents: number
+  /** Explicit false for keys and hidden collectible kinds; missing = tradable. */
+  tradable?: boolean
 }
 
 export function sellCandidateFromInventory(item: InventoryItem): SellCandidate {
@@ -44,6 +47,7 @@ export function sellCandidateFromInventory(item: InventoryItem): SellCandidate {
     locked: item.locked || item.status !== 'available',
     status: item.status,
     unitValueCents: item.unit_value_cents,
+    tradable: isItemTradable(item),
   }
 }
 

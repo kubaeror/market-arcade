@@ -15,6 +15,7 @@ import { formatFloatMicro } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { buybackBlockedReason, isBuybackBlocked, promotionProgress } from '../../lib/vault'
 import { sellCandidateFromInventory } from '../../lib/sell'
+import { NON_TRADABLE_REASON, isItemTradable } from '../../lib/tradability'
 import { PageShell } from '../../components/layout/PageShell'
 import { Button } from '../../components/ui/Button'
 import { ButtonLink } from '../../components/ui/ButtonLink'
@@ -76,7 +77,7 @@ export function VaultDetailPage() {
     [ownedEntries],
   )
   const sellableCandidates = useMemo(
-    () => sellCandidates.filter((candidate) => !candidate.locked),
+    () => sellCandidates.filter((candidate) => !candidate.locked && isItemTradable(candidate)),
     [sellCandidates],
   )
   const ownedUnits = useMemo(
@@ -110,13 +111,24 @@ export function VaultDetailPage() {
   }
 
   if (detailQuery.isError || !detail) {
-    const notFound = isApiError(detailQuery.error) && detailQuery.error.code === 'sku_not_found'
+    const errorCode =
+      isApiError(detailQuery.error) ? detailQuery.error.code : null
+    const notFound = errorCode === 'sku_not_found'
+    const notTradable = errorCode === 'item_not_tradable'
     return (
       <PageShell width="wide">
-        {notFound ? (
+        {notFound || notTradable ? (
           <EmptyState
-            title="SKU not found on the VAULT730 shelf"
-            description="That SKU does not exist in this world's catalog. It may have been mistyped or belong to a newer catalog version."
+            title={
+              notTradable
+                ? 'This item is not available in VAULT730'
+                : 'SKU not found on the VAULT730 shelf'
+            }
+            description={
+              notTradable
+                ? 'This SKU is not part of the VAULT730 retail or trading catalog.'
+                : "That SKU does not exist in this world's catalog. It may have been mistyped or belong to a newer catalog version."
+            }
             action={
               <ButtonLink to="/vault" variant="primary" size="sm">
                 Back to VAULT730
@@ -143,15 +155,16 @@ export function VaultDetailPage() {
   const soldOut = orderable <= 0
   const blocked = isBuybackBlocked(detail.intake_state, detail.category_state)
   const blockedReason = buybackBlockedReason(detail.intake_state, detail.category_state)
-  const sellDisabledReason =
-    blockedReason ??
-    (sellableCandidates.length === 0 ? 'All owned copies are locked or listed in open orders.' : null)
+  const sellDisabledReason = !isItemTradable(detail)
+    ? NON_TRADABLE_REASON
+    : blockedReason ??
+      (sellableCandidates.length === 0 ? 'All owned copies are locked or listed in open orders.' : null)
   const quota = detail.quota ?? intakeQuery.data?.user_quota ?? null
   const quotaReset = detail.quota?.reset_at_ms ?? intakeQuery.data?.quota_reset_at_ms ?? null
   const categoryStatus = intakeQuery.data?.categories.find(
     (category) => category.category === detail.category,
   )
-  const promo = detail.promo
+  const promo = isItemTradable(detail) ? detail.promo : null
   const promoProgress = promo ? promotionProgress(promo.qty_sold, promo.qty_limit) : 0
 
   const onToggleWatch = (targetSku: string, next: boolean) => {

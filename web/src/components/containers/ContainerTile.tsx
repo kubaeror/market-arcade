@@ -88,12 +88,12 @@ export function ContainerTileCard({
   const missingKeys = tile.requiresKey && tile.keysOwned === 0
   const partialKeys = tile.requiresKey && tile.keysOwned > 0 && tile.keysOwned < tile.qty
   const canOpenAny = maxOpens >= 1
-  const keysHref = `/market?search=${encodeURIComponent(tile.keySku ?? keyLabel)}`
+  const keysHref = `/vault?search=${encodeURIComponent(tile.keySku ?? keyLabel)}`
   const maxReason = !tile.requiresKey
     ? `No containers left in this stack.`
     : `Need ${tile.requiresKey ? 'containers and matching keys' : 'containers'} to open — you have ${pluralize(tile.qty, 'container')} and ${pluralize(tile.keysOwned, 'key')}.`
   const keylessReason = tile.requiresKey
-    ? `This container requires ${keyLabel}. Find keys on the Market.`
+    ? `This container requires ${keyLabel}. Buy keys in VAULT730 at normal price.`
     : 'No containers left to open.'
 
   return (
@@ -207,7 +207,7 @@ export function ContainerTileCard({
                 leftIcon={<Search className="size-3.5" aria-hidden />}
                 className="border-lavender-dim/40 text-lavender-dim"
               >
-                Find keys on Market
+                Find keys in VAULT730
               </ButtonLink>
             )}
           </div>
