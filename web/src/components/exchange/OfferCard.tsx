@@ -1,6 +1,6 @@
 import { ArrowDownLeft, ArrowUpRight, Clock3, MessageSquare, ShieldCheck } from 'lucide-react'
 
-import type { ExchangeOffer, PartnerInfo } from '../../api/types'
+import type { ExchangeOffer, InventoryItem, MarketItemSummary, PartnerInfo } from '../../api/types'
 import { useActorDirectory } from '../../hooks/useActorDirectory'
 import { shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
@@ -13,11 +13,151 @@ import {
 } from '../../lib/exchange'
 import { formatRateBps, formatSignedUsd, formatUsd, pluralWord } from '../../lib/format'
 import { instanceDisplayName, isRawItemId, itemDisplayName } from '../../lib/skuDisplay'
+import { tradeVariantLine } from '../../lib/trade'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
+import { ItemImage } from '../ui/ItemImage'
 import { Tooltip } from '../ui/Tooltip'
 import { PartnerAvatar } from './PartnerSelector'
+
+export interface OfferItemLookups {
+  inventoryById?: Map<string, InventoryItem>
+  inventoryBySku?: Map<string, InventoryItem>
+  skuLookup?: Map<string, MarketItemSummary>
+}
+
+export interface OfferItemTileProps {
+  label: string
+  qty: number
+  image?: string | null
+  rarityColor?: string | null
+  rarityName?: string | null
+  variant?: string | null
+}
+
+/** Compact CS.MONEY-style item tile shared by offer cards and contact inbox. */
+export function OfferItemTile({
+  label,
+  qty,
+  image,
+  rarityColor,
+  rarityName,
+  variant,
+}: OfferItemTileProps) {
+  const glow = rarityColor ? `${rarityColor}2e` : 'rgb(129 126 143 / 0.14)'
+  return (
+    <article
+      className="min-w-0 rounded-card border border-line bg-surface/70 p-1.5"
+      data-testid="offer-item-tile"
+    >
+      <div
+        className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-inner border border-line/70"
+        style={{
+          background: `radial-gradient(90% 80% at 50% 35%, ${glow}, var(--color-canvas) 82%)`,
+        }}
+      >
+        <ItemImage image={image ?? undefined} alt={label} className="size-full p-1" />
+        <span className="num absolute right-1 bottom-1 rounded-chip border border-line bg-canvas/90 px-1 text-micro leading-4 font-semibold text-text">
+          ×{qty}
+        </span>
+      </div>
+      <p
+        className="mt-1 line-clamp-2 min-h-[2.2em] text-micro leading-tight font-semibold text-text"
+        title={label}
+      >
+        {label}
+      </p>
+      {(rarityName || variant) && (
+        <p className="num mt-0.5 truncate text-micro text-text3">
+          {[rarityName, variant].filter(Boolean).join(' · ')}
+        </p>
+      )}
+    </article>
+  )
+}
+
+export function OfferLinesGrid({
+  instances,
+  stacks,
+  inventoryNames,
+  lookups,
+  emptyLabel,
+}: {
+  instances: string[]
+  stacks: Array<{ sku: string; qty: number }>
+  inventoryNames?: Map<string, string>
+  lookups?: OfferItemLookups
+  emptyLabel: string
+}) {
+  if (instances.length === 0 && stacks.length === 0) {
+    return <p className="text-body-lg text-text3">{emptyLabel}</p>
+  }
+  const names = inventoryNames ?? new Map<string, string>()
+  const tiles: OfferItemTileProps[] = []
+  for (const id of instances) {
+    const inventoryItem = lookups?.inventoryById?.get(id)
+    const knownName = names.get(id)
+    const label =
+      inventoryItem != null
+        ? itemDisplayName({
+            name: inventoryItem.name,
+            base_name: inventoryItem.base_name,
+            sku: inventoryItem.sku,
+          })
+        : knownName && !isRawItemId(knownName)
+          ? knownName
+          : instanceDisplayName(id)
+    tiles.push({
+      label,
+      qty: 1,
+      image: inventoryItem?.image,
+      rarityColor: inventoryItem?.rarity_color,
+      rarityName: inventoryItem?.rarity_name,
+      variant: inventoryItem
+        ? tradeVariantLine({
+            kind: inventoryItem.kind,
+            edition: inventoryItem.edition,
+            wear: inventoryItem.wear,
+            float_micro: inventoryItem.float_micro,
+            qty: 1,
+          })
+        : null,
+    })
+  }
+  for (const line of stacks) {
+    const inventoryItem = lookups?.inventoryBySku?.get(line.sku)
+    const summary = lookups?.skuLookup?.get(line.sku)
+    const label = itemDisplayName({
+      name: summary?.name ?? inventoryItem?.name ?? names.get(line.sku),
+      base_name: summary?.base_name ?? inventoryItem?.base_name,
+      sku: line.sku,
+    })
+    tiles.push({
+      label,
+      qty: line.qty,
+      image: summary?.image ?? inventoryItem?.image,
+      rarityColor: summary?.rarity_color ?? inventoryItem?.rarity_color,
+      rarityName: summary?.rarity_name ?? inventoryItem?.rarity_name,
+      variant: `×${line.qty}`,
+    })
+  }
+  return (
+    <div className="grid grid-cols-2 gap-1.5">
+      {tiles.map((tile, index) => (
+        <OfferItemTile
+          key={`${tile.label}:${tile.qty}:${index}`}
+          label={tile.label}
+          qty={tile.qty}
+          image={tile.image}
+          rarityColor={tile.rarityColor}
+          rarityName={tile.rarityName}
+          variant={tile.variant}
+        />
+      ))}
+    </div>
+  )
+}
 
 export interface OfferCardProps {
   offer: ExchangeOffer
@@ -27,50 +167,11 @@ export interface OfferCardProps {
   worldTimeMs: number
   busy?: boolean
   inventoryNames?: Map<string, string>
+  lookups?: OfferItemLookups
   onAccept?: (offer: ExchangeOffer) => void
   onDecline?: (offer: ExchangeOffer) => void
   onCounter?: (offer: ExchangeOffer) => void
   onCancel?: (offer: ExchangeOffer) => void
-}
-
-function LineList({
-  instances,
-  stacks,
-  inventoryNames,
-  emptyLabel,
-}: {
-  instances: string[]
-  stacks: Array<{ sku: string; qty: number }>
-  inventoryNames: Map<string, string>
-  emptyLabel: string
-}) {
-  if (instances.length === 0 && stacks.length === 0) {
-    return <p className="text-body-lg text-text3">{emptyLabel}</p>
-  }
-  return (
-    <ul className="space-y-1 text-body-lg">
-      {instances.map((id) => {
-        const knownName = inventoryNames.get(id)
-        const label = knownName && !isRawItemId(knownName) ? knownName : instanceDisplayName(id)
-        return (
-          <li key={id} className="flex items-center justify-between gap-2">
-            <span className="truncate text-text2" title={label}>
-              {label}
-            </span>
-            <span className="num shrink-0 text-micro text-text3">×1</span>
-          </li>
-        )
-      })}
-      {stacks.map((line) => (
-        <li key={line.sku} className="flex items-center justify-between gap-2">
-          <span className="truncate text-text2" title={itemDisplayName({ name: inventoryNames.get(line.sku), sku: line.sku })}>
-            {itemDisplayName({ name: inventoryNames.get(line.sku), sku: line.sku })}
-          </span>
-          <span className="num shrink-0 text-micro text-text3">×{line.qty}</span>
-        </li>
-      ))}
-    </ul>
-  )
 }
 
 export function OfferCard({
@@ -81,6 +182,7 @@ export function OfferCard({
   worldTimeMs,
   busy = false,
   inventoryNames,
+  lookups,
   onAccept,
   onDecline,
   onCounter,
@@ -117,7 +219,13 @@ export function OfferCard({
   const names = inventoryNames ?? new Map<string, string>()
 
   return (
-    <Card className={cn('space-y-3', incoming && open && 'border-lavender-dim/25')} data-testid="offer-card">
+    <Card
+      className={cn(
+        'space-y-3 transition-colors',
+        incoming && open && 'border-lavender-dim/30',
+      )}
+      data-testid="offer-card"
+    >
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2.5">
           <PartnerAvatar
@@ -148,7 +256,8 @@ export function OfferCard({
               <span className="num" title={offer.id}>
                 {shortRef(offer.id)}
               </span>{' '}
-              · {partner ? partnerKindLabel(partner.kind) : 'Partner'} · {modelMeta.label}
+              · {partner ? partnerKindLabel(partner.kind) : partnerKindLabel(offer.model === 'profile' ? 'profile' : 'partner')}{' '}
+              · {modelMeta.label}
             </p>
             <p className="mt-1 flex items-center gap-1 text-micro text-text3">
               <Clock3 className="size-3" aria-hidden />
@@ -166,56 +275,61 @@ export function OfferCard({
             </p>
           </div>
         </div>
-        <div className="text-right">
+        <div className="min-w-0 text-right">
           <p className="num text-sm font-semibold text-text">
             {formatUsd(giveValue)}
             <span className="mx-1 text-text3">→</span>
             {formatUsd(receiveValue)}
           </p>
           <p className="text-micro text-text3">Partner value: you give → you receive</p>
+          <p className="text-body-lg text-text3">
+            Commission <span className="num">{formatUsd(offer.commission_cents)}</span>
+          </p>
         </div>
       </header>
 
       <div className="grid gap-2 sm:grid-cols-2">
-        <div className="rounded-card border border-line bg-bg/50 p-3">
-          <div className="mb-2 flex items-center justify-between">
+        <section className="rounded-card border border-line bg-bg/50 p-2.5" aria-label="You give">
+          <div className="mb-2 flex items-center justify-between gap-2">
             <span className="micro-label flex items-center gap-1 text-text3">
               <ArrowUpRight className="size-3 text-loss" aria-hidden /> You give
             </span>
             <span className="num text-body-lg text-text2">{formatUsd(giveValue)}</span>
           </div>
-          <LineList
+          <OfferLinesGrid
             instances={giveInstances}
             stacks={giveStacks}
             inventoryNames={names}
+            lookups={lookups}
             emptyLabel="No items — Vault top-up only"
           />
           {effectiveTopup > 0 && (
             <p className="num mt-2 text-body-lg text-lavender">+ {formatUsd(effectiveTopup)} Vault top-up</p>
           )}
-        </div>
-        <div className="rounded-card border border-line bg-bg/50 p-3">
-          <div className="mb-2 flex items-center justify-between">
+        </section>
+        <section className="rounded-card border border-line bg-bg/50 p-2.5" aria-label="You receive">
+          <div className="mb-2 flex items-center justify-between gap-2">
             <span className="micro-label flex items-center gap-1 text-text3">
               <ArrowDownLeft className="size-3 text-profit" aria-hidden /> You receive
             </span>
             <span className="num text-body-lg text-text2">{formatUsd(receiveValue)}</span>
           </div>
-          <LineList
+          <OfferLinesGrid
             instances={receiveInstances}
             stacks={receiveStacks}
             inventoryNames={names}
+            lookups={lookups}
             emptyLabel="No items — partner top-up only"
           />
           {theirTopup > 0 && (
             <p className="num mt-2 text-body-lg text-lavender-dim">+ {formatUsd(theirTopup)} partner top-up</p>
           )}
-        </div>
+        </section>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-body-lg text-text3">
         <span>
-          Commission {formatUsd(offer.commission_cents)} ·{' '}
+          Exchange commission {formatUsd(offer.commission_cents)} ·{' '}
           <Tooltip content="Exchange commission is charged in Vault Balance on the received-side item gross.">
             <span className="cursor-help underline decoration-dotted">rate {formatRateBps(offer.commission_bps, 1)}</span>
           </Tooltip>

@@ -44,14 +44,16 @@ export default defineConfig({
         'src/api/types.ts',
         'src/main.tsx',
       ],
-      // Ratchet baseline: full-src coverage on 2026-12-22 was about
-      // statements 38.6%, branches 31.0%, functions 31.2%, lines 39.1%.
-      // Keep thresholds slightly below measured values; raise them with new tests.
+      // Ratchet baseline: full-src coverage on 2026-12-25 was statements
+      // 71.49%, branches 65.22%, functions 62.44%, lines 72.33% (584 tests /
+      // 134 files, including the Phase D2a CS.MONEY Exchange/trader parity
+      // suites). Keep thresholds ~9 points below measured values so small
+      // coverage drift does not fail the gate.
       thresholds: {
-        statements: 38,
-        branches: 30,
-        functions: 30,
-        lines: 38,
+        statements: 62,
+        branches: 55,
+        functions: 53,
+        lines: 63,
       },
     },
   },

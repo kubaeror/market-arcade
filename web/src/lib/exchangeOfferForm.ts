@@ -1,23 +1,13 @@
 import type { ExchangeOfferStatus } from '../api/types'
-import { parseUsdToCents } from './format'
 
-/** Form parsing + toast copy helpers for the Exchange trade builder. */
-export function parseTopupInput(raw: string): { cents: number | null; error: string | null } {
-  const trimmed = raw.trim()
-  if (!trimmed) {
-    return { cents: 0, error: null }
-  }
-  if (/^\$?0+(\.0{1,2})?$/.test(trimmed.replace(/[,\s]/g, ''))) {
-    return { cents: 0, error: null }
-  }
-  const cents = parseUsdToCents(trimmed)
-  if (cents == null) {
-    return { cents: null, error: 'Enter a USD amount like 12.50' }
-  }
-  return { cents, error: null }
-}
+/** Offer toast copy helpers for the Exchange trade builder. */
+export { parseTopupInput } from './trade'
 
-export function statusToast(status: ExchangeOfferStatus): { tone: 'success' | 'info' | 'warning'; title: string; message: string } {
+export function statusToast(status: ExchangeOfferStatus): {
+  tone: 'success' | 'info' | 'warning'
+  title: string
+  message: string
+} {
   switch (status) {
     case 'accepted':
       return {

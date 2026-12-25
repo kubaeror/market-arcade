@@ -34,6 +34,10 @@ export interface TradeOfferBarProps {
   isPending: boolean
   onSubmit: () => void
   partnerName: string
+  submitLabel?: string
+  message?: string
+  onMessageChange?: (value: string) => void
+  messageMaxLength?: number
 }
 
 export function TradeOfferBar({
@@ -60,6 +64,10 @@ export function TradeOfferBar({
   isPending,
   onSubmit,
   partnerName,
+  submitLabel = 'Trade',
+  message,
+  onMessageChange,
+  messageMaxLength = 240,
 }: TradeOfferBarProps) {
   const [termsOpen, setTermsOpen] = useState(false)
   const yourOffer = preview ? preview.profile_gives_value_cents : hasTerms ? null : 0
@@ -136,7 +144,7 @@ export function TradeOfferBar({
             loading={isPending}
             className="min-w-[76px] sm:min-w-[92px]"
           >
-            Trade
+            {submitLabel}
           </Button>
         </div>
       </div>
@@ -205,6 +213,22 @@ export function TradeOfferBar({
               </div>
             </FilterField>
           </div>
+          {onMessageChange && (
+            <div className="min-w-[160px] flex-1 basis-[200px]">
+              <FilterField label="Message (optional)">
+                <input
+                  value={message ?? ''}
+                  onChange={(event) =>
+                    onMessageChange(event.target.value.slice(0, messageMaxLength))
+                  }
+                  maxLength={messageMaxLength}
+                  placeholder="Add a short note for the partner…"
+                  aria-label="Offer message"
+                  className="h-8 w-full min-w-0 rounded-control border border-line bg-bg/80 px-2 text-xs text-text outline-none focus:border-purple/60"
+                />
+              </FilterField>
+            </div>
+          )}
           <Button
             variant={autoCover ? 'active' : 'secondary'}
             size="sm"

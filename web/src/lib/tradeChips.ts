@@ -1,6 +1,6 @@
-import { wearLabel } from '../../lib/catalogFacets'
-import { formatFloatMicro, formatPercentBps, formatUsd } from '../../lib/format'
-import type { TradeFilters } from '../../lib/tradeFilters'
+import { wearLabel } from './catalogFacets'
+import { formatFloatMicro, formatPercentBps, formatUsd } from './format'
+import type { TradeFilters } from './tradeFilters'
 
 export interface TradeChip {
   key: string

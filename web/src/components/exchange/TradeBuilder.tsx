@@ -1,39 +1,21 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CircleDollarSign, Sparkles } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useSearchParams } from 'react-router-dom'
 
-import { errorMessage } from '../../api/client'
-import { exchangeApi } from '../../api/endpoints'
-import type {
-  ExchangeOffer,
-  ExchangeOfferRequest,
-  ExchangePreview,
-} from '../../api/types'
-import { useKeyedAsync } from '../../hooks/useKeyedAsync'
+import type { ExchangeOffer } from '../../api/types'
+import { statusToast } from '../../lib/exchangeOfferForm'
 import { useInventoryList } from '../../hooks/inventoryQueries'
+import { useTradeFavoritesController } from '../../hooks/useTradeFavorites'
+import { useTradeOffer } from '../../hooks/useTradeOffer'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
-import { useContacts } from '../../hooks/queries'
-import { useExchangePartners, usePartnerDetail } from '../../hooks/venueQueries'
-import { cn } from '../../lib/cn'
-import { exchangePreviewDecisionMeta } from '../../lib/exchange'
-import { parseTopupInput, statusToast } from '../../lib/exchangeOfferForm'
-import { formatUsd } from '../../lib/format'
-import { invalidateVenues } from '../../lib/invalidation'
+import { useExchangePartners, useTradeItems } from '../../hooks/venueQueries'
 import {
-  clearSelection,
-  normalizeSelectableInventory,
-  type ItemSelection,
-} from '../../lib/items'
-import { countNonTradableItems } from '../../lib/tradability'
-import { Button } from '../ui/Button'
-import { Panel } from '../ui/Card'
-import { ConfirmDialog } from '../ui/ConfirmDialog'
-import { InlineError } from '../ui/States'
-import { useToast } from '../ui/ToastContext'
-import { ItemPicker } from '../venues/ItemPicker'
-import { ExchangeSummaryPanel, SummaryRow } from './ExchangeSummary'
-import { PartnerReceivePicker } from './PartnerReceivePicker'
-import { PartnerSelectorPanel } from './PartnerSelector'
+  DEFAULT_TRADE_FILTERS,
+  parseTradeFilters,
+  tradeFiltersToApiParams,
+  writeTradeFiltersToParams,
+  type TradeFilters,
+} from '../../lib/tradeFilters'
+import { TradeWorkspace } from '../trade/TradeWorkspace'
 
 export interface ExchangeDraft {
   offer: ExchangeOffer
@@ -49,6 +31,11 @@ export interface TradeBuilderProps {
   onCreated: (offer: ExchangeOffer) => void
 }
 
+/**
+ * `/exchange?tab=trade` CS.MONEY trade workspace. Shares layout, cards,
+ * filters, partners, favorites, offer bar and inspect/confirm UX with `/trade`
+ * while preserving Exchange counter drafts, messages and legacy offer rules.
+ */
 export function TradeBuilder({
   profileId,
   vaultBalanceCents,
@@ -57,372 +44,168 @@ export function TradeBuilder({
   onDraftConsumed,
   onCreated,
 }: TradeBuilderProps) {
-  const queryClient = useQueryClient()
-  const toast = useToast()
-  const partnersQuery = useExchangePartners()
-  const contactsQuery = useContacts()
-  const inventoryQuery = useInventoryList({ group_by: 'none' })
-
-  const [partnerId, setPartnerId] = useState(initialPartnerId ?? 'trade_desk')
-  const [counterId, setCounterId] = useState<string | null>(null)
-  const [give, setGive] = useState<ItemSelection>(clearSelection())
-  const [receive, setReceive] = useState<ItemSelection>(clearSelection())
-  const [profileTopup, setProfileTopup] = useState('')
-  const [partnerTopup, setPartnerTopup] = useState('')
-  const [message, setMessage] = useState('')
-  const [previewNonce, setPreviewNonce] = useState(0)
-  const [confirmOpen, setConfirmOpen] = useState(false)
-  const [submitError, setSubmitError] = useState<unknown>(null)
-
-  const partners = useMemo(() => partnersQuery.data?.items ?? [], [partnersQuery.data?.items])
-  const inventory = useMemo(
-    () => normalizeSelectableInventory(inventoryQuery.data?.items ?? []),
-    [inventoryQuery.data?.items],
-  )
-  const hiddenNonTradableCount = useMemo(
-    () => countNonTradableItems(inventoryQuery.data?.items ?? []),
-    [inventoryQuery.data?.items],
-  )
-  const contactsById = useMemo(
-    () => new Map((contactsQuery.data?.items ?? []).map((contact) => [contact.id, contact])),
-    [contactsQuery.data?.items],
+  const [searchParams, setSearchParams] = useSearchParams()
+  const latestParamsRef = useRef<URLSearchParams>(new URLSearchParams(searchParams))
+  useEffect(() => {
+    latestParamsRef.current = searchParams
+  }, [searchParams])
+  const applyParams = useCallback(
+    (mutate: (prev: URLSearchParams) => URLSearchParams) => {
+      const next = mutate(new URLSearchParams(latestParamsRef.current))
+      latestParamsRef.current = next
+      setSearchParams(next, { replace: true })
+    },
+    [setSearchParams],
   )
 
-  useResetOnChange(initialPartnerId, () => {
-    if (initialPartnerId) {
-      setPartnerId(initialPartnerId)
+  const filters = useMemo(() => parseTradeFilters(searchParams), [searchParams])
+  const updateFilters = useCallback(
+    (patch: Partial<TradeFilters>) => {
+      applyParams((prev) => {
+        const current = parseTradeFilters(prev)
+        return writeTradeFiltersToParams(prev, { ...current, ...patch })
+      })
+    },
+    [applyParams],
+  )
+  const resetFilters = useCallback(() => {
+    applyParams((prev) => writeTradeFiltersToParams(prev, DEFAULT_TRADE_FILTERS))
+  }, [applyParams])
+
+  const draftPartnerId = useMemo(() => {
+    if (!draft) {
+      return null
     }
-  })
+    const mine = draft.offer.profile_id === profileId
+    return mine ? draft.offer.partner_id : `profile_${draft.offer.profile_id}`
+  }, [draft, profileId])
 
-  // Prefill the builder when the user clicks Counter on an inbox offer.
+  const partnersQuery = useExchangePartners()
+  const partners = useMemo(() => partnersQuery.data?.items ?? [], [partnersQuery.data?.items])
+  const requestedPartner =
+    draftPartnerId ??
+    (searchParams.get('partner')?.trim() || initialPartnerId || 'trade_desk')
+  const matchedPartner = partners.find(
+    (partner) => partner.id === requestedPartner && partner.unlocked,
+  )
+  const fallbackPartner =
+    partners.find((partner) => partner.id === 'trade_desk' && partner.unlocked) ??
+    partners.find((partner) => partner.unlocked)
+  const partnerId = matchedPartner?.id ?? fallbackPartner?.id ?? requestedPartner
+
+  const handlePartnerChange = (nextId: string) => {
+    applyParams((prev) => {
+      const params = new URLSearchParams(prev)
+      if (nextId === 'trade_desk') {
+        params.delete('partner')
+      } else {
+        params.set('partner', nextId)
+      }
+      return params
+    })
+  }
+
+  const apiParams = useMemo(
+    () => tradeFiltersToApiParams(filters, partnerId),
+    [filters, partnerId],
+  )
+  const tradeQuery = useTradeItems(apiParams)
+  const inventoryQuery = useInventoryList({ group_by: 'none' })
+  const selectedPartner =
+    partners.find((partner) => partner.id === partnerId) ?? tradeQuery.data?.partner ?? null
+
+  const offer = useTradeOffer(partnerId, {
+    allowDeclineSubmit: true,
+    errorTitle: 'Offer not sent',
+    noticeForStatus: statusToast,
+    onCreated,
+  })
+  const { favoriteSet, handleToggleFavorite } = useTradeFavoritesController(profileId)
+
   useResetOnChange(draft, () => {
     if (!draft) {
       return
     }
-    const offer = draft.offer
-    const mine = offer.profile_id === profileId
-    setPartnerId(mine ? offer.partner_id : `profile_${offer.profile_id}`)
-    setCounterId(draft.counterId)
-    setGive({
-      instances: mine ? offer.profile_gives_instances : offer.profile_receives_instances,
-      stacks: mine ? offer.profile_gives_stacks : offer.profile_receives_stacks,
+    const existing = draft.offer
+    const mine = existing.profile_id === profileId
+    offer.setCounterId(draft.counterId)
+    offer.setGive({
+      instances: mine ? existing.profile_gives_instances : existing.profile_receives_instances,
+      stacks: mine ? existing.profile_gives_stacks : existing.profile_receives_stacks,
     })
-    setReceive({
-      instances: mine ? offer.profile_receives_instances : offer.profile_gives_instances,
-      stacks: mine ? offer.profile_receives_stacks : offer.profile_gives_stacks,
+    offer.setReceive({
+      instances: mine ? existing.profile_receives_instances : existing.profile_gives_instances,
+      stacks: mine ? existing.profile_receives_stacks : existing.profile_gives_stacks,
     })
-    setProfileTopup(offer.profile_topup_cents > 0 ? (offer.profile_topup_cents / 100).toFixed(2) : '')
-    setPartnerTopup(offer.partner_topup_cents > 0 ? (offer.partner_topup_cents / 100).toFixed(2) : '')
-    setMessage(offer.message ?? '')
-    setSubmitError(null)
-  })
-  useEffect(() => {
-    if (draft) {
-      onDraftConsumed()
-    }
-  }, [draft, onDraftConsumed])
-
-  const directPartner = useMemo(
-    () => partners.find((partner) => partner.id === partnerId) ?? null,
-    [partners, partnerId],
-  )
-  const fallbackPartner = useMemo(() => {
-    if (!partnersQuery.data || directPartner || partners.length === 0) {
-      return null
-    }
-    return (
-      partners.find((partner) => partner.unlocked && partner.id === 'trade_desk') ??
-      partners.find((partner) => partner.unlocked) ??
-      null
+    offer.setProfileTopup(
+      existing.profile_topup_cents > 0 ? (existing.profile_topup_cents / 100).toFixed(2) : '',
     )
-  }, [directPartner, partners, partnersQuery.data])
-  const selectedPartner = directPartner ?? fallbackPartner
-  const effectivePartnerId = selectedPartner?.id ?? partnerId
-  const partnerDetail = usePartnerDetail(selectedPartner ? effectivePartnerId : null)
-  const partnerInventory = partnerDetail.data?.inventory ?? []
-
-  const profileTopupParsed = useMemo(() => parseTopupInput(profileTopup), [profileTopup])
-  const partnerTopupParsed = useMemo(() => parseTopupInput(partnerTopup), [partnerTopup])
-  const topupError = profileTopupParsed.error ?? partnerTopupParsed.error
-  const hasTerms =
-    give.instances.length > 0 ||
-    give.stacks.length > 0 ||
-    receive.instances.length > 0 ||
-    receive.stacks.length > 0 ||
-    (profileTopupParsed.cents ?? 0) > 0 ||
-    (partnerTopupParsed.cents ?? 0) > 0
-
-  const requestBody = useMemo<ExchangeOfferRequest | null>(() => {
-    if (!selectedPartner || profileTopupParsed.cents == null || partnerTopupParsed.cents == null) {
-      return null
-    }
-    return {
-      partner_id: selectedPartner.id,
-      give_instances: give.instances,
-      give_stacks: give.stacks,
-      receive_instances: receive.instances,
-      receive_stacks: receive.stacks,
-      profile_topup_cents: profileTopupParsed.cents,
-      partner_topup_cents: partnerTopupParsed.cents,
-      message: message.trim(),
-    }
-  }, [selectedPartner, give, receive, profileTopupParsed.cents, partnerTopupParsed.cents, message])
-
-  const termsSignature = useMemo(
-    () => JSON.stringify(requestBody ?? null),
-    [requestBody],
-  )
-
-  const previewKey = requestBody && hasTerms ? `${termsSignature}:${previewNonce}` : null
-  const {
-    data: preview,
-    error: previewError,
-    loading: previewLoading,
-  } = useKeyedAsync<ExchangePreview>(
-    previewKey,
-    () => exchangeApi.preview(requestBody as ExchangeOfferRequest),
-    260,
-  )
-
-  const mutation = useMutation({
-    mutationFn: async (body: ExchangeOfferRequest) => {
-      if (counterId) {
-        return exchangeApi.counterOffer(counterId, body)
-      }
-      return exchangeApi.createOffer(body)
-    },
-    onSuccess: (offer) => {
-      invalidateVenues(queryClient)
-      const notice = statusToast(offer.status)
-      toast[notice.tone](notice.message, notice.title)
-      setConfirmOpen(false)
-      setSubmitError(null)
-      setCounterId(null)
-      setGive(clearSelection())
-      setReceive(clearSelection())
-      setProfileTopup('')
-      setPartnerTopup('')
-      setMessage('')
-      onCreated(offer)
-    },
-    onError: (error) => {
-      setSubmitError(error)
-      toast.error(errorMessage(error), 'Offer not sent')
-    },
+    offer.setPartnerTopup(
+      existing.partner_topup_cents > 0 ? (existing.partner_topup_cents / 100).toFixed(2) : '',
+    )
+    offer.setAutoCover(false)
+    offer.setMessage(existing.message ?? '')
+    offer.setSubmitError(null)
+    offer.setConfirmOpen(false)
+    offer.setLastOffer(null)
   })
 
-  const resetTerms = () => {
-    setCounterId(null)
-    setGive(clearSelection())
-    setReceive(clearSelection())
-    setProfileTopup('')
-    setPartnerTopup('')
-    setMessage('')
-    setSubmitError(null)
-  }
+  const currentPartnerParam = searchParams.get('partner')?.trim() ?? ''
+  useEffect(() => {
+    if (!draft || !draftPartnerId) {
+      return
+    }
+    const targetParam = draftPartnerId === 'trade_desk' ? '' : draftPartnerId
+    if (currentPartnerParam !== targetParam) {
+      applyParams((prev) => {
+        const params = new URLSearchParams(prev)
+        if (targetParam) {
+          params.set('partner', targetParam)
+        } else {
+          params.delete('partner')
+        }
+        return params
+      })
+      return
+    }
+    onDraftConsumed()
+  }, [draft, draftPartnerId, currentPartnerParam, applyParams, onDraftConsumed])
 
-  const canSubmit =
-    Boolean(preview) &&
-    !previewLoading &&
-    !topupError &&
-    preview?.items_valid === true &&
-    preview?.profile_can_afford === true &&
-    preview?.partner_can_afford === true &&
-    !mutation.isPending
+  const partnerName =
+    selectedPartner?.name ?? tradeQuery.data?.partner?.name ?? 'VAULT730 Trade Desk'
 
-  const decisionMeta = preview ? exchangePreviewDecisionMeta(preview.decision) : null
   const proposerDecision =
-    preview && counterId === null && preview.partner.kind === 'profile'
-      ? exchangePreviewDecisionMeta('manual')
-      : decisionMeta
-
-  const selectedUnits =
-    give.instances.length +
-    give.stacks.reduce((sum, line) => sum + line.qty, 0) +
-    receive.instances.length +
-    receive.stacks.reduce((sum, line) => sum + line.qty, 0)
+    offer.preview && offer.counterId === null && offer.preview.partner.kind === 'profile'
+      ? 'manual'
+      : (offer.preview?.decision ?? null)
 
   return (
-    <div className="space-y-4">
-      <PartnerSelectorPanel
-        partners={partners}
-        selectedId={effectivePartnerId}
-        contactsById={contactsById}
-        loading={partnersQuery.isLoading}
-        error={partnersQuery.isError ? partnersQuery.error : null}
-        onRetry={() => void partnersQuery.refetch()}
-        onSelect={(partner) => {
-          setPartnerId(partner.id)
-          setCounterId(null)
-          setSubmitError(null)
-        }}
-      />
-
-      <div
-        data-testid="trade-builder-columns"
-        className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_350px_minmax(0,1fr)]"
-      >
-        <Panel
-          className="min-w-0"
-          title="You give"
-        subtitle={`${give.instances.length} instance${give.instances.length === 1 ? '' : 's'} · ${give.stacks.reduce((sum, line) => sum + line.qty, 0)} stack units`}
-        icon={<CircleDollarSign className="size-4" />}
-        action={
-          selectedUnits > 0 ? (
-            <Button variant="ghost" size="xs" onClick={resetTerms}>
-              Clear all
-            </Button>
-          ) : null
-        }
-      >
-        <div className="space-y-3">
-          <label className="block space-y-1">
-            <span className="micro-label text-text3">+ Vault Balance top-up</span>
-            <div className="relative">
-              <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-xs text-text3">$</span>
-              <input
-                value={profileTopup}
-                onChange={(event) => setProfileTopup(event.target.value)}
-                inputMode="decimal"
-                placeholder="0.00"
-                aria-label="Your Vault top-up amount"
-                className={cn(
-                  'num h-9 w-full rounded-control border bg-bg/70 pr-3 pl-7 text-sm text-text outline-none',
-                  profileTopupParsed.error ? 'border-loss/60' : 'border-line focus:border-lavender-dim/50',
-                )}
-              />
-            </div>
-            <span className="flex items-center justify-between text-micro text-text3">
-              <span>From your Vault Balance · settled with commission</span>
-              <span className="num">Available {formatUsd(vaultBalanceCents)}</span>
-            </span>
-            {profileTopupParsed.error && <span className="block text-body-lg text-loss">{profileTopupParsed.error}</span>}
-          </label>
-          <p className="text-body-lg text-text3">
-            Partner values your items using its own model — see the middle column for the server quote.
-          </p>
-          <ItemPicker
-            items={inventory}
-            selection={give}
-            onChange={setGive}
-            emptyTitle="No tradable inventory"
-            emptyDescription="Locked, listed or escrowed items cannot be offered."
-            excludedNonTradableCount={hiddenNonTradableCount}
-          />
-        </div>
-      </Panel>
-
-      <ExchangeSummaryPanel
-        selectedPartner={selectedPartner}
-        selectedContact={selectedPartner?.contact ? contactsById.get(selectedPartner.contact) : undefined}
-        counterId={counterId}
-        hasTerms={hasTerms}
-        topupError={topupError}
-        preview={preview}
-        previewError={previewError}
-        previewLoading={previewLoading}
-        onRetryPreview={() => setPreviewNonce((value) => value + 1)}
-        onSetProfileTopup={setProfileTopup}
-        message={message}
-        onMessageChange={setMessage}
-        submitError={submitError}
-        canSubmit={canSubmit}
-        isPending={mutation.isPending}
-        onSubmit={() => {
-          setSubmitError(null)
-          setConfirmOpen(true)
-        }}
-      />
-
-        <Panel
-          className="min-w-0"
-          title="You receive"
-        subtitle={`${receive.instances.length} instance${receive.instances.length === 1 ? '' : 's'} · ${receive.stacks.reduce((sum, line) => sum + line.qty, 0)} stack units`}
-        icon={<Sparkles className="size-4" />}
-      >
-        <div className="space-y-3">
-          <label className="block space-y-1">
-            <span className="micro-label text-text3">+ Partner Vault top-up to you</span>
-            <div className="relative">
-              <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-xs text-text3">$</span>
-              <input
-                value={partnerTopup}
-                onChange={(event) => setPartnerTopup(event.target.value)}
-                inputMode="decimal"
-                placeholder="0.00"
-                aria-label="Partner Vault top-up amount"
-                className={cn(
-                  'num h-9 w-full rounded-control border bg-bg/70 pr-3 pl-7 text-sm text-text outline-none',
-                  partnerTopupParsed.error ? 'border-loss/60' : 'border-line focus:border-lavender-dim/50',
-                )}
-              />
-            </div>
-            <span className="flex items-center justify-between text-micro text-text3">
-              <span>Paid from the partner’s Vault Balance</span>
-              {selectedPartner && <span className="num">Partner has {formatUsd(selectedPartner.vault_balance_cents)}</span>}
-            </span>
-            {partnerTopupParsed.error && <span className="block text-body-lg text-loss">{partnerTopupParsed.error}</span>}
-          </label>
-          {!selectedPartner ? (
-            <p className="py-8 text-center text-xs text-text3">Select an unlocked partner to browse their inventory.</p>
-          ) : partnerDetail.isLoading ? (
-            <p className="py-8 text-center text-xs text-text3">Loading partner inventory…</p>
-          ) : partnerDetail.isError ? (
-            <InlineError error={partnerDetail.error} onRetry={() => void partnerDetail.refetch()} />
-          ) : (
-            <PartnerReceivePicker
-              items={partnerInventory}
-              selection={receive}
-              onChange={setReceive}
-            />
-          )}
-        </div>
-        </Panel>
-      </div>
-
-      <ConfirmDialog
-        open={confirmOpen && preview != null && requestBody != null && selectedPartner != null}
-        onClose={() => {
-          if (!mutation.isPending) {
-            setConfirmOpen(false)
-          }
-        }}
-        title={counterId ? 'Send counter offer?' : `Request trade with ${selectedPartner?.name ?? 'partner'}?`}
-        description="This action is final once accepted by the partner."
-        confirmLabel={counterId ? 'Send counter offer' : 'Request trade'}
-        variant="primary"
-        loading={mutation.isPending}
-        onConfirm={() => {
-          if (requestBody) {
-            setSubmitError(null)
-            mutation.mutate(requestBody)
-          }
-        }}
-      >
-        {preview && (
-          <div className="space-y-2 text-xs">
-            <SummaryRow label="You give (partner value)" value={formatUsd(preview.profile_gives_value_cents)} />
-            <SummaryRow label="You receive (partner value)" value={formatUsd(preview.partner_gives_value_cents)} />
-            <SummaryRow label="Exchange commission" value={formatUsd(preview.commission_cents)} />
-            <SummaryRow label="Vault required" value={formatUsd(preview.profile_required_vault_cents)} />
-            <SummaryRow
-              label="Vault Balance after"
-              value={formatUsd(preview.profile_vault_balance_cents - preview.profile_required_vault_cents)}
-            />
-            {proposerDecision && (
-              <p className="pt-1 text-body-lg text-text2">
-                <span className="font-semibold text-text">{proposerDecision.label}.</span> {proposerDecision.note}
-              </p>
-            )}
-            {preview.decision === 'decline' && !counterId && selectedPartner?.kind !== 'profile' && (
-              <p className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-body-lg text-loss">
-                The partner is expected to decline these terms — you can still send the offer, or cancel and improve it.
-              </p>
-            )}
-            {submitError != null && <InlineError error={submitError} />}
-          </div>
-        )}
-      </ConfirmDialog>
-    </div>
+    <TradeWorkspace
+      profileId={profileId}
+      vaultBalanceCents={vaultBalanceCents}
+      filters={filters}
+      onChangeFilters={updateFilters}
+      onResetFilters={resetFilters}
+      partnerId={partnerId}
+      partners={partners}
+      selectedPartner={selectedPartner}
+      partnersError={partnersQuery.isError ? partnersQuery.error : null}
+      onRetryPartners={() => void partnersQuery.refetch()}
+      onPartnerChange={handlePartnerChange}
+      tradeQuery={tradeQuery}
+      inventoryQuery={inventoryQuery}
+      favorites={favoriteSet}
+      onToggleFavorite={handleToggleFavorite}
+      offer={offer}
+      showMessage
+      offerBarSubmitLabel={offer.counterId ? 'Send counter offer' : 'Request trade'}
+      confirmTitle={
+        offer.counterId ? 'Send counter offer?' : `Request trade with ${partnerName}?`
+      }
+      confirmDescription="This action is final once accepted by the partner."
+      confirmLabel={offer.counterId ? 'Send counter offer' : 'Request trade'}
+      confirmDecision={proposerDecision}
+      showDeclineWarning={offer.counterId === null && selectedPartner?.kind !== 'profile'}
+    />
   )
 }

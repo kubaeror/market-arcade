@@ -81,21 +81,22 @@ not imported by tests, and excludes:
 There is no generated runtime code in `web/src/` today; if codegen is added
 later, exclude its output directory explicitly and document it here.
 
-Measured baseline on 2026-12-23 (425 tests / 91 files):
+Measured baseline on 2026-12-25 (584 tests / 134 files, including the Phase
+D2a CS.MONEY Exchange/trader parity and partner-inbox suites):
 
 | Metric | Measured | CI threshold (`vite.config.ts`) |
 | --- | ---: | ---: |
-| Statements | 47.60% (6,972 / 14,644) | 38% |
-| Branches | 40.31% (7,229 / 17,930) | 30% |
-| Functions | 39.11% (1,891 / 4,835) | 30% |
-| Lines | 48.31% (6,636 / 13,735) | 38% |
+| Statements | 71.49% (8,314 / 11,628) | 62% |
+| Branches | 65.22% (9,026 / 13,838) | 55% |
+| Functions | 62.44% (2,240 / 3,587) | 53% |
+| Lines | 72.33% (7,927 / 10,958) | 63% |
 
-The thresholds keep headroom below the measured baseline so small coverage
-drift (e.g. a single statement) does not fail the gate. CI fails if any metric
-falls below its threshold, adds the total table to the GitHub Actions job
-summary, and uploads `web/coverage` as the `web-coverage` artifact (7-day
-retention). When adding tests, update the baseline table and thresholds
-together; never lower a threshold without a documented reason.
+The thresholds keep ~9 points of headroom below the measured baseline so
+small coverage drift (e.g. a single statement) does not fail the gate. CI
+fails if any metric falls below its threshold, adds the total table to the
+GitHub Actions job summary, and uploads `web/coverage` as the `web-coverage`
+artifact (7-day retention). When adding tests, update the baseline table and
+thresholds together; never lower a threshold without a documented reason.
 
 Design-system guard tests live in `web/src/lib/designSystemGuards.test.ts`
 and run with the normal Vitest suite. They scan production source for
@@ -123,9 +124,13 @@ tests for Portfolio segmented tabs and the Market/Vault/Trade mobile filter
 drawers, layout assertions at 390/1280 (command-palette entry visible at 1280,
 mobile drawer wallet balances, compact Trade offer bar with visible results,
 desktop sticky rail offset below the offer bar), and the horizontal-overflow
-sweep at 360–1680px. Visual regression is covered by these deterministic
-layout/visibility assertions rather than pixel snapshots so CI does not depend
-on font/GPU rasterisation baselines; add pixel snapshots only with a documented
+sweep at 360–1680px. `web/e2e/04-exchange-quests.spec.ts` and
+`web/e2e/09-exchange-trade.spec.ts` cover the CS.MONEY Exchange trade builder
+(deep-linked contact/trader books, URL-synced filters/search/sort/favorites,
+inspect modal, mobile drawers, offer create and counter draft/confirm flows).
+Visual regression is covered by these deterministic layout/visibility
+assertions rather than pixel snapshots so CI does not depend on font/GPU
+rasterisation baselines; add pixel snapshots only with a documented
 baseline/update workflow.
 
 ## Web bundle-size budget
@@ -146,22 +151,23 @@ size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
 Baseline and budgets on 2026-12-25 (Node 26, Vite production build; includes
-the Auto-Buy / Sniper rules drawer chunk and the integrated H/B/F marketplace
-changes). After Phase H0/H1 foundations + Market/Vault, H2/H3 Trade +
-Exchange/Quiet/Lots, H4/H5 Inventory, Containers, Trade-Up, Auto-Buy and
-secondary-page alignment, H6 QA/polish, and the B/F non-tradable/delete
-integration the measured build is 2,106,417 B raw / 654,382 B gzip total JS
-(one shared bundle per route + entry; CSS counted separately), 152,623 B raw /
-20,961 B gzip CSS and 457,163 B raw / 141,128 B gzip entry JS — still within
-the unchanged budgets below:
+the Auto-Buy / Sniper rules drawer chunk, the integrated H/B/F marketplace
+changes and the Phase D2a CS.MONEY Exchange/trader workspace extraction). After
+Phase H0/H1 foundations + Market/Vault, H2/H3 Trade + Exchange/Quiet/Lots, H4/H5
+Inventory, Containers, Trade-Up, Auto-Buy and secondary-page alignment, H6
+QA/polish, B/F non-tradable/delete integration and D2a shared TradeWorkspace /
+offer inbox card parity the measured build is 2,100,592 B raw / 653,675 B gzip
+total JS (one shared bundle per route + entry; CSS counted separately),
+152,792 B raw / 20,982 B gzip CSS and 457,327 B raw / 141,207 B gzip entry JS —
+still within the unchanged budgets below:
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,106,417 B | 2,160,000 B | 654,382 B | 665,000 B |
-| Total CSS (1 file) | 152,623 B | 165,000 B | 20,961 B | 22,500 B |
-| Largest JS chunk (`assets/index-*.js`) | 457,163 B | 600,000 B | 141,128 B | 175,000 B |
-| Entry JS (`assets/index-*.js`) | 457,163 B | 600,000 B | 141,128 B | 175,000 B |
-| Entry CSS (`assets/index-*.css`) | 152,623 B | 165,000 B | 20,961 B | 22,500 B |
+| Total JS (all chunks) | 2,100,592 B | 2,160,000 B | 653,675 B | 665,000 B |
+| Total CSS (1 file) | 152,792 B | 165,000 B | 20,982 B | 22,500 B |
+| Largest JS chunk (`assets/index-*.js`) | 457,327 B | 600,000 B | 141,207 B | 175,000 B |
+| Entry JS (`assets/index-*.js`) | 457,327 B | 600,000 B | 141,207 B | 175,000 B |
+| Entry CSS (`assets/index-*.css`) | 152,792 B | 165,000 B | 20,982 B | 22,500 B |
 
 Budgets carry ~1–8% headroom over the baseline. Route/overlay code-splitting
 reduces the entry payload substantially (`543→452 kB` raw) while aggregate

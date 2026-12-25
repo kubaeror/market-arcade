@@ -1,8 +1,10 @@
 import type { ExchangePreview } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { exchangePreviewDecisionMeta } from '../../lib/exchange'
 import { formatUsd } from '../../lib/format'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { InlineError } from '../ui/States'
+import { DecisionBadge } from '../ui/StatusBadge'
 
 function SummaryRow({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
@@ -22,6 +24,14 @@ export interface TradeConfirmDialogProps {
   canSubmit: boolean
   onClose: () => void
   onConfirm: () => void
+  title?: string
+  description?: string
+  confirmLabel?: string
+  /** Show the server decision (Exchange builder keeps the proposer warning). */
+  decision?: string | null
+  /** Explicit warning when the partner is predicted to decline. */
+  declineWarning?: boolean
+  message?: string
 }
 
 export function TradeConfirmDialog({
@@ -33,7 +43,14 @@ export function TradeConfirmDialog({
   canSubmit,
   onClose,
   onConfirm,
+  title,
+  description,
+  confirmLabel = 'Confirm trade',
+  decision,
+  declineWarning = false,
+  message,
 }: TradeConfirmDialogProps) {
+  const decisionMeta = decision ? exchangePreviewDecisionMeta(decision) : null
   return (
     <ConfirmDialog
       open={open && preview != null}
@@ -42,9 +59,9 @@ export function TradeConfirmDialog({
           onClose()
         }
       }}
-      title={`Confirm trade with ${partnerName}?`}
-      description="Accepted trades settle immediately and atomically."
-      confirmLabel="Confirm trade"
+      title={title ?? `Confirm trade with ${partnerName}?`}
+      description={description ?? 'Accepted trades settle immediately and atomically.'}
+      confirmLabel={confirmLabel}
       variant="primary"
       loading={loading}
       disabled={!canSubmit}
@@ -63,6 +80,18 @@ export function TradeConfirmDialog({
             value={formatUsd(preview.profile_vault_balance_cents - preview.profile_required_vault_cents)}
             strong
           />
+          {message && (
+            <p className="rounded-control border border-line bg-bg/50 px-3 py-2 text-body-lg leading-relaxed text-text2">
+              Message: {message}
+            </p>
+          )}
+          {decisionMeta && <DecisionBadge decision={decision ?? 'manual'} block />}
+          {declineWarning && (
+            <p className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-body-lg text-loss">
+              The partner is expected to decline these terms — you can still send the offer, or cancel and
+              improve it.
+            </p>
+          )}
           {!preview.items_valid && (
             <p className="text-body-lg text-loss">One or more selected items are no longer available.</p>
           )}

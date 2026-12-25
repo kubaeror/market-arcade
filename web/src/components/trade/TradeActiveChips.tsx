@@ -1,5 +1,5 @@
 import type { TradeFilters } from '../../lib/tradeFilters'
-import type { TradeChip } from '../../pages/trade/tradeChips'
+import type { TradeChip } from '../../lib/tradeChips'
 import { FilterChips } from '../ui/Filters'
 
 export interface TradeActiveChipsProps {

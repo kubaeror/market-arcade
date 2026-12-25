@@ -186,6 +186,7 @@ export interface TradeOfferTerms {
   receiveStacks: Array<{ sku: string; qty: number }>
   profileTopupCents: number
   partnerTopupCents: number
+  message?: string
 }
 
 export function buildTradeOfferRequest(terms: TradeOfferTerms): ExchangeOfferRequest {
@@ -197,7 +198,7 @@ export function buildTradeOfferRequest(terms: TradeOfferTerms): ExchangeOfferReq
     receive_stacks: terms.receiveStacks,
     profile_topup_cents: terms.profileTopupCents,
     partner_topup_cents: terms.partnerTopupCents,
-    message: '',
+    message: terms.message ?? '',
   }
 }
 

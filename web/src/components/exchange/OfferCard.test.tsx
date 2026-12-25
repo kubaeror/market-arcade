@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { ExchangeOffer } from '../../api/types'
+import type { ExchangeOffer, InventoryItem, MarketItemSummary } from '../../api/types'
 import { OfferCard } from './OfferCard'
 
 const incomingLocal: ExchangeOffer = {
@@ -67,5 +67,64 @@ describe('OfferCard', () => {
     expect(onCounter).toHaveBeenCalledWith(incomingLocal)
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }))
     expect(onDecline).toHaveBeenCalledWith(incomingLocal)
+  })
+
+  it('renders CS.MONEY item tiles with catalog lookup metadata and variant quantities', () => {
+    const lookups = {
+      skuLookup: new Map<string, MarketItemSummary>([
+        [
+          'sticker-34_stack',
+          {
+            sku: 'sticker-34_stack',
+            name: 'Sticker | Banana',
+            base_name: 'Sticker | Banana',
+            image: 'sticker-34.png',
+            rarity_name: 'Consumer Grade',
+            rarity_color: '#b0c3d9',
+          } as MarketItemSummary,
+        ],
+      ]),
+      inventoryById: new Map<string, InventoryItem>([
+        [
+          'inst_9',
+          {
+            kind: 'instance',
+            id: 'inst_9',
+            instance_id: 'inst_9',
+            sku: 'skin-ak_ft_normal',
+            name: 'AK-47 | Redline',
+            base_name: 'AK-47 | Redline',
+            image: 'ak.png',
+            rarity_name: 'Classified',
+            rarity_color: '#d32ce6',
+            wear: 'ft',
+            edition: 'normal',
+            float_micro: 123_456,
+          } as InventoryItem,
+        ],
+      ]),
+    }
+    const offerWithInstance: ExchangeOffer = {
+      ...incomingLocal,
+      profile_receives_instances: ['inst_9'],
+      profile_receives_stacks: [{ sku: 'sticker-34_stack', qty: 3 }],
+    }
+    render(
+      <OfferCard
+        offer={offerWithInstance}
+        profileId="p_me"
+        partner={undefined}
+        incoming
+        worldTimeMs={2_000}
+        lookups={lookups}
+      />,
+    )
+    const tiles = screen.getAllByTestId('offer-item-tile')
+    expect(tiles).toHaveLength(3)
+    expect(screen.getByText('AK-47 | Redline')).toBeInTheDocument()
+    expect(screen.getAllByText('Sticker | Banana').length).toBeGreaterThan(0)
+    expect(document.querySelector('img[src="/images/ak.png"]')).toBeTruthy()
+    expect(document.querySelector('img[src="/images/sticker-34.png"]')).toBeTruthy()
+    expect(screen.getAllByText('×3').length).toBeGreaterThan(0)
   })
 })

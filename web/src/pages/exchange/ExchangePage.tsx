@@ -69,7 +69,18 @@ export function ExchangePage() {
   const profileId = meQuery.data?.id ?? ''
 
   const setTab = (next: ExchangeTab) => {
-    setSearchParams(next === 'trade' ? {} : { tab: next }, { replace: true })
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev)
+        if (next === 'trade') {
+          params.delete('tab')
+        } else {
+          params.set('tab', next)
+        }
+        return params
+      },
+      { replace: true },
+    )
   }
 
   const openCounter = (offer: ExchangeOffer) => {
