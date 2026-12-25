@@ -110,6 +110,11 @@ impl crate::world::World {
     /// Opens containers atomically, consuming containers and matching keys,
     /// rolling deterministic RNG outcomes and minting locked outputs.
     ///
+    /// Input containers/keys intentionally do not enforce trade locks (legacy
+    /// behavior: even a locked container remains openable); outputs receive a
+    /// fresh `LockKind::Container` lock with `LockScope::Market` (blocking
+    /// Market, allowed within Platform 2).
+    ///
     /// # Errors
     ///
     /// Returns structured quantity, item, missing-key and container errors;

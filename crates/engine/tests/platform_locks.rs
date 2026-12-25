@@ -21,11 +21,11 @@ use engine::games::{
     GameResultItemKind, GameResultItemRef, GameResultSellRequest, UpgradeRequest, UpgradeStackInput,
 };
 use engine::inventory::MoveInventoryRequest;
-use engine::items::StickerScrapeRequest;
 use engine::items::stickers::{StickerCraftRequest, StickerLineRequest};
-use engine::lots::CreateBundleRequest;
+use engine::items::{ContainerOpenRequest, StickerScrapeRequest};
+use engine::lots::{CreateBundleRequest, LotStatus};
 use engine::market::requests::{BasketLegRequest, BasketRequest, OrderRequest};
-use engine::quiet::QuietDealRequest;
+use engine::quiet::{QuietDealRequest, QuietDealStatus, QuietDecision};
 use engine::vault::{
     BuybackLineRequest, BuybackRequest, CheckoutLineRequest, CheckoutRequest, IntakeState,
     sku_quote,
@@ -944,7 +944,7 @@ fn snapshot_lock_scopes_default_legacy_roundtrip_and_validate() {
 }
 
 #[test]
-fn allocation_and_market_maker_see_platform_scoped_locks() {
+fn available_units_and_sell_planning_use_platform_scoped_locks() {
     let mut world = setup();
     let owner = profile(&mut world, "MakerView");
     // A Market-acquired stack (NonMarket lock) is available to Market actors.
@@ -1117,5 +1117,417 @@ fn macro_multiplier_scales_reward_lock_duration_and_scope() {
     assert_locked_for(
         world.plan_sell_for(TradePlatform::Market, &owner, STICKER, true, 1, None),
         T0 + 43_200_000,
+    );
+}
+
+#[test]
+fn lot_cancel_and_expiry_preserve_stack_lock_metadata_and_validate_snapshot() {
+    let mut world = setup();
+    let owner = profile(&mut world, "LotLockOwner");
+    let unlock = T0 + 10 * 86_400_000;
+    let _stack_id = world
+        .mint_stack_scoped(
+            &owner,
+            STICKER,
+            3,
+            300,
+            "vault",
+            Some(unlock),
+            Some(LockKind::Reward),
+            LockScope::Market,
+        )
+        .expect("platform2 locked lot stack");
+    assert_locked_for(
+        world.plan_sell_for(TradePlatform::Market, &owner, STICKER, true, 1, None),
+        unlock,
+    );
+    let cancel_lot = world
+        .create_bundle_lot(
+            &owner,
+            &CreateBundleRequest {
+                stacks: vec![StackLine {
+                    sku: STICKER.to_string(),
+                    qty: 1,
+                }],
+                price_cents: 1_000,
+                duration_days: 1,
+                title: "Cancel lock lot".to_string(),
+                ..CreateBundleRequest::default()
+            },
+            T0,
+        )
+        .expect("bundle lot allowed within Platform 2");
+    let lot_item = &world.lot_snapshot(&cancel_lot.id).expect("lot").items[0];
+    assert_eq!(lot_item.qty, 1);
+    assert_eq!(lot_item.unlock_at_ms, Some(unlock));
+    assert_eq!(lot_item.lock_kind, Some(LockKind::Reward));
+    assert_eq!(lot_item.lock_scope, LockScope::Market);
+
+    // Snapshot validation covers escrow LotItem lock records.
+    let mut malformed = world.to_snapshot_value().expect("snapshot");
+    malformed["lots"]["lots"][&cancel_lot.id]["items"][0]["lock_scope"] =
+        serde_json::json!("non_market");
+    malformed["lots"]["lots"][&cancel_lot.id]["items"][0]["unlock_at_ms"] = serde_json::Value::Null;
+    malformed["lots"]["lots"][&cancel_lot.id]["items"][0]["lock_kind"] = serde_json::Value::Null;
+    let err = World::from_snapshot_value(malformed).expect_err("malformed LotItem lock record");
+    assert!(
+        err.to_string().contains("lock_scope"),
+        "unexpected error: {err}"
+    );
+
+    let cancelled = world
+        .cancel_lot(&owner, &cancel_lot.id, T0)
+        .expect("cancel lot");
+    assert_eq!(cancelled.status, LotStatus::Cancelled);
+    let returned = world
+        .inventory
+        .stacks
+        .values()
+        .find(|stack| stack.owner_id == owner && stack.sku == STICKER && stack.qty == 1)
+        .cloned()
+        .expect("cancelled stack returned");
+    assert_eq!(returned.unlock_at_ms, Some(unlock));
+    assert_eq!(returned.lock_kind, Some(LockKind::Reward));
+    assert_eq!(returned.lock_scope, LockScope::Market);
+    assert_locked_for(
+        world.plan_sell_for(TradePlatform::Market, &owner, STICKER, true, 1, None),
+        unlock,
+    );
+
+    // Expiry/unsold path preserves the exact same lock metadata.
+    let expiry_lot = world
+        .create_bundle_lot(
+            &owner,
+            &CreateBundleRequest {
+                stacks: vec![StackLine {
+                    sku: STICKER.to_string(),
+                    qty: 1,
+                }],
+                price_cents: 1_000,
+                duration_days: 1,
+                title: "Expire lock lot".to_string(),
+                ..CreateBundleRequest::default()
+            },
+            T0,
+        )
+        .expect("bundle lot for expiry");
+    let tick_ms = world.rules.tick_ms.max(1);
+    let day_ticks = u64::try_from(86_400_000 / tick_ms).unwrap_or(288) + 1;
+    world.advance_ticks(day_ticks);
+    assert_eq!(
+        world
+            .lot_snapshot(&expiry_lot.id)
+            .expect("expired lot")
+            .status,
+        LotStatus::Unsold
+    );
+    let owner_stacks: Vec<_> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == owner && stack.sku == STICKER)
+        .collect();
+    assert_eq!(owner_stacks.iter().map(|stack| stack.qty).sum::<u64>(), 3);
+    for stack in owner_stacks {
+        assert_eq!(stack.unlock_at_ms, Some(unlock));
+        assert_eq!(stack.lock_kind, Some(LockKind::Reward));
+        assert_eq!(stack.lock_scope, LockScope::Market);
+    }
+    assert_locked_for(
+        world.plan_sell_for(TradePlatform::Market, &owner, STICKER, true, 1, None),
+        unlock,
+    );
+}
+
+#[test]
+fn quiet_cancel_and_expiry_preserve_stack_lock_metadata_and_validate_snapshot() {
+    let mut world = setup();
+    let owner = profile(&mut world, "QuietLockOwner");
+    fund(&mut world, &owner, 1_000_000, 1_000_000_000);
+    unlock_contact(&mut world, &owner, ContactId::CipherNowak, 1);
+    let _ = world.quiet_indications(&owner).expect("seed quiet books");
+    let cp = world
+        .quiet
+        .counterparties
+        .values()
+        .next()
+        .cloned()
+        .expect("quiet counterparty");
+    let receive_sku = world
+        .quiet_counterparty_holdings(&cp.id)
+        .iter()
+        .find(|(sku, qty)| **qty >= 2 && sku.ends_with("_stack") && sku.as_str() != STICKER)
+        .map(|(sku, _)| sku.clone())
+        .or_else(|| {
+            world
+                .quiet_counterparty_holdings(&cp.id)
+                .iter()
+                .find(|(_, qty)| **qty >= 2)
+                .map(|(sku, _)| sku.clone())
+        })
+        .expect("counterparty stack holding");
+    let own_unlock = T0 + 10 * 86_400_000;
+    let _own_stack = world
+        .mint_stack_scoped(
+            &owner,
+            STICKER,
+            3,
+            300,
+            "vault",
+            Some(own_unlock),
+            Some(LockKind::Reward),
+            LockScope::Market,
+        )
+        .expect("quiet locked stack");
+    let base_request = QuietDealRequest {
+        counterparty_id: Some(cp.id.clone()),
+        give_stacks: vec![StackLine {
+            sku: STICKER.to_string(),
+            qty: 1,
+        }],
+        receive_stacks: vec![StackLine {
+            sku: receive_sku,
+            qty: 1,
+        }],
+        ..QuietDealRequest::default()
+    };
+    let probe = world
+        .preview_quiet_deal(&owner, &base_request)
+        .expect("quiet probe");
+    let required = engine::valuation::mul_div_sat(
+        probe.receive_value_cents,
+        10_000 + cp.archetype.margin_bps(),
+        10_000,
+    );
+    let topup = (required * 80 / 100)
+        .saturating_sub(probe.give_value_cents)
+        .max(0);
+    let request = QuietDealRequest {
+        profile_topup_cents: topup,
+        ..base_request
+    };
+    let preview = world
+        .preview_quiet_deal(&owner, &request)
+        .expect("quiet preview");
+    assert_eq!(preview.decision, QuietDecision::Counter);
+    let deal = world
+        .create_quiet_deal(&owner, &request, T0)
+        .expect("countered quiet deal");
+    assert_eq!(deal.status, QuietDealStatus::Countered);
+    let escrow = deal.escrow.as_ref().expect("quiet escrow");
+    assert_eq!(escrow.stack_lots.len(), 1);
+    let escrow_lot = &escrow.stack_lots[0];
+    assert_eq!(escrow_lot.unlock_at_ms, Some(own_unlock));
+    assert_eq!(escrow_lot.lock_kind, Some(LockKind::Reward));
+    assert_eq!(escrow_lot.lock_scope, LockScope::Market);
+
+    // Snapshot validation covers Quiet escrow BasisStackLot lock records.
+    let mut malformed = world.to_snapshot_value().expect("snapshot");
+    malformed["quiet"]["deals"][&deal.id]["escrow"]["stack_lots"][0]["lock_scope"] =
+        serde_json::json!("non_market");
+    malformed["quiet"]["deals"][&deal.id]["escrow"]["stack_lots"][0]["unlock_at_ms"] =
+        serde_json::Value::Null;
+    malformed["quiet"]["deals"][&deal.id]["escrow"]["stack_lots"][0]["lock_kind"] =
+        serde_json::Value::Null;
+    let err =
+        World::from_snapshot_value(malformed).expect_err("malformed Quiet stack lot lock record");
+    assert!(
+        err.to_string().contains("lock_scope"),
+        "unexpected error: {err}"
+    );
+
+    let cancelled = world
+        .cancel_quiet_deal(&owner, &deal.id, T0)
+        .expect("cancel quiet deal");
+    assert_eq!(cancelled.status, QuietDealStatus::Cancelled);
+    let check_owner_stacks = |world: &World| {
+        let stacks: Vec<_> = world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == owner && stack.sku == STICKER)
+            .collect();
+        assert_eq!(stacks.iter().map(|stack| stack.qty).sum::<u64>(), 3);
+        for stack in stacks {
+            assert_eq!(stack.unlock_at_ms, Some(own_unlock));
+            assert_eq!(stack.lock_kind, Some(LockKind::Reward));
+            assert_eq!(stack.lock_scope, LockScope::Market);
+        }
+    };
+    check_owner_stacks(&world);
+    assert_locked_for(
+        world.plan_sell_for(TradePlatform::Market, &owner, STICKER, true, 1, None),
+        own_unlock,
+    );
+
+    // Tick expiry path releases the escrow through `release_quiet_escrow`
+    // and preserves the same lock metadata.
+    let expiry_deal = world
+        .create_quiet_deal(&owner, &request, T0)
+        .expect("second countered quiet deal");
+    let tick_ms = world.rules.tick_ms.max(1);
+    let remaining_ms = expiry_deal
+        .expires_at_ms
+        .saturating_sub(world.world_time_ms);
+    let ticks = u64::try_from(remaining_ms.div_euclid(tick_ms).saturating_add(2)).unwrap_or(1);
+    world.advance_ticks(ticks);
+    assert_eq!(
+        world
+            .quiet_deal(&owner, &expiry_deal.id)
+            .expect("expired deal")
+            .status,
+        QuietDealStatus::Expired
+    );
+    check_owner_stacks(&world);
+    assert_locked_for(
+        world.plan_sell_for(TradePlatform::Market, &owner, STICKER, true, 1, None),
+        own_unlock,
+    );
+}
+
+#[test]
+fn container_open_ignores_input_nonmarket_lock_but_outputs_block_market() {
+    let mut world = setup();
+    let owner = profile(&mut world, "ContainerLocks");
+    let container = world
+        .catalog
+        .containers_by_sku
+        .values()
+        .find(|container| container.requires_key && container.key_sku.is_some())
+        .cloned()
+        .expect("keyed container");
+    let key_sku = container.key_sku.clone().expect("key sku");
+    let unlock = T0 + 600_000;
+    let container_id = world
+        .mint_stack_scoped(
+            &owner,
+            &container.sku,
+            1,
+            100,
+            "vault",
+            Some(unlock),
+            Some(LockKind::Purchase),
+            LockScope::NonMarket,
+        )
+        .expect("locked container input");
+    let _key_id = world
+        .mint_stack_scoped(
+            &owner,
+            &key_sku,
+            1,
+            100,
+            "vault",
+            Some(unlock),
+            Some(LockKind::Purchase),
+            LockScope::NonMarket,
+        )
+        .expect("locked key input");
+    let container_stack = world
+        .inventory
+        .stacks
+        .get(&container_id)
+        .expect("container stack");
+    assert!(container_stack.is_locked_for(T0, TradePlatform::NonMarket));
+    let result = world
+        .open_containers(
+            &owner,
+            &ContainerOpenRequest {
+                sku: container.sku.clone(),
+                qty: Some(1),
+                all_possible: None,
+            },
+            T0,
+        )
+        .expect("locked inputs remain openable by documented product behavior");
+    assert_eq!(result.opened_qty, 1);
+    assert_eq!(result.consumed_containers, 1);
+    assert_eq!(result.consumed_keys, 1);
+    assert!(!result.results.is_empty());
+    let mut outputs_checked = 0usize;
+    for outcome in &result.results {
+        if let Some(instance_id) = &outcome.instance_id {
+            let instance = world
+                .inventory
+                .instances
+                .get(instance_id)
+                .expect("instance output");
+            assert_eq!(instance.lock_kind, Some(LockKind::Container));
+            assert_eq!(instance.lock_scope, LockScope::Market);
+            assert_eq!(instance.unlock_at_ms, Some(result.lock_until_ms));
+            assert!(instance.is_locked_for(T0, TradePlatform::Market));
+            assert!(!instance.is_locked_for(T0, TradePlatform::NonMarket));
+            outputs_checked += 1;
+        }
+        if let Some(stack_id) = &outcome.stack_id {
+            let stack = world.inventory.stacks.get(stack_id).expect("stack output");
+            assert_eq!(stack.lock_kind, Some(LockKind::Container));
+            assert_eq!(stack.lock_scope, LockScope::Market);
+            assert_eq!(stack.unlock_at_ms, Some(result.lock_until_ms));
+            assert!(stack.is_locked_for(T0, TradePlatform::Market));
+            assert!(!stack.is_locked_for(T0, TradePlatform::NonMarket));
+            outputs_checked += 1;
+        }
+    }
+    assert!(outputs_checked >= 1, "container should mint output items");
+    assert_eq!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == owner && stack.sku == container.sku)
+            .map(|stack| stack.qty)
+            .sum::<u64>(),
+        0
+    );
+    assert_eq!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == owner && stack.sku == key_sku)
+            .map(|stack| stack.qty)
+            .sum::<u64>(),
+        0
+    );
+}
+
+#[test]
+fn snapshot_validation_rejects_malformed_order_escrow_stack_lot_locks() {
+    let mut world = setup();
+    let owner = profile(&mut world, "OrderEscrowSnapshot");
+    let unlock = T0 + 600_000;
+    let _stack_id = world
+        .mint_stack_scoped(
+            &owner,
+            STICKER,
+            2,
+            200,
+            "market",
+            Some(unlock),
+            Some(LockKind::Purchase),
+            LockScope::NonMarket,
+        )
+        .expect("market locked stack");
+    let placed = world
+        .place_order(&owner, &sell_order(STICKER, 999_999, 1), T0)
+        .expect("resting sell escrow");
+    let order_id = placed.order.id.clone();
+    let snapshot = world.to_snapshot_value().expect("snapshot");
+    let lot = &snapshot["market"]["orders"][&order_id]["escrow"]["stack_lots"][0];
+    assert_eq!(lot["lock_scope"], "non_market");
+    assert_eq!(lot["unlock_at_ms"], serde_json::json!(unlock));
+    assert_eq!(lot["lock_kind"], "purchase");
+    let mut malformed = snapshot;
+    malformed["market"]["orders"][&order_id]["escrow"]["stack_lots"][0]["lock_scope"] =
+        serde_json::json!("market");
+    malformed["market"]["orders"][&order_id]["escrow"]["stack_lots"][0]["unlock_at_ms"] =
+        serde_json::Value::Null;
+    malformed["market"]["orders"][&order_id]["escrow"]["stack_lots"][0]["lock_kind"] =
+        serde_json::Value::Null;
+    let err = World::from_snapshot_value(malformed)
+        .expect_err("malformed order escrow StackLot lock record");
+    assert!(
+        err.to_string().contains("lock_scope"),
+        "unexpected error: {err}"
     );
 }

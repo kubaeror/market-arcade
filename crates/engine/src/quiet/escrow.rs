@@ -109,6 +109,9 @@ impl crate::world::World {
                     cost_basis_cents: lot.cost_basis_cents,
                     origin_source: lot.origin_source,
                     promo_purchase: lot.promo_purchase,
+                    unlock_at_ms: lot.unlock_at_ms,
+                    lock_kind: lot.lock_kind,
+                    lock_scope: lot.lock_scope,
                 });
             }
         }
@@ -165,9 +168,9 @@ impl crate::world::World {
                     cost_basis_cents: lot.cost_basis_cents,
                     origin_source: lot.origin_source.clone(),
                     promo_purchase: lot.promo_purchase,
-                    unlock_at_ms: None,
-                    lock_kind: None,
-                    lock_scope: domain::enums::LockScope::Both,
+                    unlock_at_ms: lot.unlock_at_ms,
+                    lock_kind: lot.lock_kind,
+                    lock_scope: lot.lock_scope,
                 })
                 .collect();
             self.return_stack_lots(&deal.profile_id, &lots, "quiet");

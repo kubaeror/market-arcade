@@ -117,6 +117,8 @@ pub(super) fn group_entries(
                     .map_or_else(|| "Main Shelf".to_string(), |locker| locker.name.clone());
                 (format!("locker:{id}"), label)
             }
+            // Legacy any-lock status grouping; E2 will finalize per-platform
+            // status/filter semantics (see inventory list entries).
             "status" => (
                 format!("status:{}", entry.status),
                 match entry.status.as_str() {

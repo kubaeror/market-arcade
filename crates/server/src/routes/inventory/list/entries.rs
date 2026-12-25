@@ -70,6 +70,9 @@ pub(super) fn build_entries(
                 .find(|c| c.id == id)
                 .map(|c| c.name.clone())
         });
+        // Legacy status contract: `locked` means locked on any platform
+        // (any-lock bit), not venue-specific. Per-platform flags are exposed
+        // separately; E2 finalizes per-platform status/filter semantics.
         let status = if item.escrow_order_id.is_some() {
             "listed".to_string()
         } else if item.locked {
@@ -170,6 +173,7 @@ pub(super) fn build_entries(
                 .find(|c| c.id == id)
                 .map(|c| c.name.clone())
         });
+        // Legacy any-platform lock status; see instance entry note above.
         let status = if stack.locked {
             "locked".to_string()
         } else {

@@ -7,7 +7,7 @@
 //! matching pipeline. No orders are synthetic or unbacked; curated worlds
 //! (< `6_000` SKUs) never seed or trade this venue.
 
-use domain::enums::TradePlatform;
+use domain::enums::{LockKind, LockScope, TradePlatform};
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::content::config::MarketMakerConfig;
@@ -30,6 +30,15 @@ pub const BACKED_MARKET_MAKER_SOURCE: &str = "backed_market_maker";
 pub const MAX_BACKED_MARKET_MAKER_ACTIVE_SKUS: usize = 128;
 /// Source label on seeded MM inventory.
 pub const MARKET_MAKER_SEED_SOURCE: &str = "market_maker_seed";
+
+type MarketMakerStackMergeKey = (
+    String,
+    String,
+    bool,
+    Option<i64>,
+    Option<LockKind>,
+    LockScope,
+);
 
 /// Backed Market Maker venue operational status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -781,12 +790,13 @@ impl World {
     }
 
     /// Consolidates free, unlocked, non-collateral MM stacks with identical
-    /// SKU/origin/promo provenance by summing quantity and cost basis. Keeps
-    /// deterministic lowest id and drops duplicate stack records so repeated
-    /// cancel/return cycles cannot fragment snapshot inventory.
+    /// SKU/origin/promo provenance and identical lock metadata by summing
+    /// quantity and cost basis. Keeps deterministic lowest id and drops
+    /// duplicate stack records so repeated cancel/return cycles cannot
+    /// fragment snapshot inventory without dropping lock scope/expiry.
     fn merge_market_maker_stacks(&mut self, actor: &str) -> usize {
         let now = self.world_time_ms;
-        let mut groups: BTreeMap<(String, String, bool), Vec<String>> = BTreeMap::new();
+        let mut groups: BTreeMap<MarketMakerStackMergeKey, Vec<String>> = BTreeMap::new();
         let stack_ids: Vec<String> = if let Some(ids) = self.indexed_owned_stack_ids(actor) {
             let mut ids: Vec<String> = ids.cloned().collect();
             ids.sort();
@@ -817,6 +827,9 @@ impl World {
                 stack.sku.clone(),
                 stack.effective_origin_source().to_string(),
                 stack.promo_purchase,
+                stack.unlock_at_ms,
+                stack.lock_kind,
+                stack.lock_scope,
             );
             groups.entry(key).or_default().push(stack.id.clone());
         }
@@ -854,7 +867,6 @@ impl World {
                 if min_acquired != i64::MAX {
                     stack.acquired_at_ms = min_acquired;
                 }
-                stack.clear_trade_lock();
             }
             for (id, sku) in remove_ids {
                 if let Some(stack) = self.inventory.stacks.remove(&id) {

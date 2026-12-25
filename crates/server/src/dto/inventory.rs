@@ -74,7 +74,9 @@ pub struct InventoryEntryDto {
     pub sticker_previews: Vec<engine::items::stickers::StickerPreview>,
     /// Whether the entry is locked now (any active lock, legacy flag).
     pub locked: bool,
-    /// Platform scope of the active lock (`market`, `non_market`, `both`).
+    /// Stored lock platform scope (`market`, `non_market`, `both`). `both`
+    /// is also the neutral default for unlocked/legacy records; use
+    /// `locked_market`/`locked_non_market` or `unlock_at_ms` for active state.
     pub lock_scope: String,
     /// Whether the entry is locked for Market actions now.
     pub locked_market: bool,
@@ -86,7 +88,9 @@ pub struct InventoryEntryDto {
     pub unlock_at_ms: Option<i64>,
     /// Escrow order id when listed.
     pub escrow_order_id: Option<String>,
-    /// Derived status (`available`, `locked`, `listed`).
+    /// Derived legacy status (`available`, `locked`, `listed`) using any
+    /// active lock (`locked`) rather than per-platform availability; E2 will
+    /// finalize the per-platform status/filter contract.
     pub status: String,
     /// Cost basis of this entry in cents.
     pub cost_basis_cents: i64,

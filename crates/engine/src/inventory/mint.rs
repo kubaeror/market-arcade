@@ -331,7 +331,9 @@ impl crate::world::World {
         id
     }
 
-    /// Returns stack lots to `owner_id` as fresh unlocked stacks.
+    /// Returns stack lots to `owner_id`, preserving each lot's lock fields
+    /// (`unlock_at_ms`, `lock_kind`, `lock_scope`) along with provenance and
+    /// promo marker.
     pub fn return_stack_lots(&mut self, owner_id: &str, lots: &[StackLot], source: &str) {
         for lot in lots {
             if lot.qty == 0 {

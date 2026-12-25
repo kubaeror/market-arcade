@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use domain::catalog::{Catalog, parse_catalog};
 use domain::content::config::GameConfig;
-use domain::enums::Difficulty;
+use domain::enums::{Difficulty, LockKind, LockScope};
 use domain::pricebook::{
     APP_ID, Availability, CURRENCY, GAME, PRICE_UNIT, PriceBook, PriceBookCoverage, PriceBookEntry,
     PriceBookSource, SCHEMA_VERSION, SKINPORT_API_BASE, SKINPORT_HISTORY_URL, SKINPORT_ITEMS_URL,
@@ -2173,4 +2173,103 @@ fn seed_only_hydration_campaign_promos_defer_mm_requote_without_order_mutation()
         "restart/catch-up parity after deferred promo requote"
     );
     assert_mm_invariants(&original);
+}
+
+#[test]
+fn market_maker_stack_consolidation_preserves_lock_metadata() {
+    let mut fixture = default_fixture(749);
+    let world = &mut fixture.world;
+    let actor = MARKET_MAKER_ACTOR_ID;
+    let sku = fixture
+        .catalog
+        .skus
+        .iter()
+        .find(|sku| {
+            sku.stackable
+                && world.is_sku_tradable(&sku.id)
+                && !world.market_maker.active_skus.contains(&sku.id)
+        })
+        .map(|sku| sku.id.clone())
+        .expect("inactive stackable catalog SKU");
+    let unlock_a = world.world_time_ms + 600_000;
+    let unlock_b = unlock_a + 300_000;
+    let source = "test_mm_lock";
+    let origin = "test_mm_lock_origin";
+    // Two identical-lock stacks should consolidate into one stack while
+    // preserving that lock metadata; the third stack has different lock
+    // metadata and must stay separate instead of inheriting/clearing locks.
+    world
+        .mint_stack_with_origin_scoped(
+            actor,
+            &sku,
+            2,
+            200,
+            source,
+            origin,
+            Some(unlock_a),
+            Some(LockKind::Reward),
+            LockScope::NonMarket,
+        )
+        .expect("first MM stack");
+    world
+        .mint_stack_with_origin_scoped(
+            actor,
+            &sku,
+            3,
+            300,
+            source,
+            origin,
+            Some(unlock_a),
+            Some(LockKind::Reward),
+            LockScope::NonMarket,
+        )
+        .expect("second MM stack");
+    world
+        .mint_stack_with_origin_scoped(
+            actor,
+            &sku,
+            4,
+            400,
+            source,
+            origin,
+            Some(unlock_b),
+            Some(LockKind::Purchase),
+            LockScope::NonMarket,
+        )
+        .expect("third MM stack with different lock expiry/kind");
+    world
+        .requote_market_maker(world.world_time_ms, true)
+        .expect("requote consolidates stacks");
+    let stacks: Vec<_> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| {
+            stack.owner_id == actor && stack.sku == sku && stack.effective_origin_source() == origin
+        })
+        .collect();
+    assert_eq!(
+        stacks.len(),
+        2,
+        "identical-lock stacks consolidate; different lock metadata stays separate"
+    );
+    let mut saw_unlock_a = false;
+    let mut saw_unlock_b = false;
+    for stack in stacks {
+        if stack.unlock_at_ms == Some(unlock_a) {
+            assert_eq!(stack.qty, 5);
+            assert_eq!(stack.lock_kind, Some(LockKind::Reward));
+            assert_eq!(stack.lock_scope, LockScope::NonMarket);
+            assert_eq!(stack.cost_basis_total_cents, 500);
+            saw_unlock_a = true;
+        } else {
+            assert_eq!(stack.unlock_at_ms, Some(unlock_b));
+            assert_eq!(stack.qty, 4);
+            assert_eq!(stack.lock_kind, Some(LockKind::Purchase));
+            assert_eq!(stack.lock_scope, LockScope::NonMarket);
+            assert_eq!(stack.cost_basis_total_cents, 400);
+            saw_unlock_b = true;
+        }
+    }
+    assert!(saw_unlock_a && saw_unlock_b);
 }

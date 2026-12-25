@@ -3936,7 +3936,13 @@ action).
 Requires active session cookie. Same response shape for both. Each entry
 exposes `lock_scope` (`market`, `non_market`, `both`), per-platform flags
 `locked_market`/`locked_non_market`, and the legacy `locked` bit (any active
-lock) for compatibility. Query
+lock) for compatibility. `lock_scope` is the stored scope record; `both` is
+also the neutral default on unlocked/legacy records, so clients must use
+`locked_market`/`locked_non_market` (or `unlock_at_ms`) to determine active
+locks. Legacy `locked`, derived `status` (`available|locked|listed`), and
+`status=`/group-by filtering intentionally keep any-active-lock semantics in
+E1 and do not model per-platform availability; E2 will finalize the
+per-platform status/filter contract together with UI/API docs. Query
 parameters: `group_by` (`none`, `stack` default, `base_skin`, `category`,
 `rarity`, `collection`, `locker`, `status`, `source`), `sort` (`name`,
 `rarity`, `unit_fvm`, `value`, `stack_value`, `qty`, `float`, `wear`, `pnl`,
@@ -4175,9 +4181,11 @@ bounded by containers, matching keys and `crafting.containers.max_bulk_open`
 `estimated_value_cents`, `estimated_stat_trak_value_cents`), `lock_ms`,
 `big_pull_threshold_cents`. EV uses current FVM and configured StatTrak
 chances; key-required containers consume keys. Open is atomic: consumes
-containers and keys (locked containers are openable), rolls deterministic RNG
-(seed + open serial), mints outputs with derived float/wear, pattern
-seed/label, `lock_kind: container` for `reward_lock_ms × trade-lock
+containers and keys (input trade locks are intentionally not enforced, so
+locked containers/keys remain openable; outputs receive `lock_kind: container`
+and `lock_scope: market`, blocking Market for the lock duration), rolls
+deterministic RNG (seed + open serial), mints outputs with derived float/wear,
+pattern seed/label, `lock_kind: container` for `reward_lock_ms × trade-lock
 multiplier`, inherits proportional container + key basis, auto-files outputs,
 emits `SupplyChange`/`AttentionSignal` (`big_pull`), records `unboxed`
 provenance (BIG PULL flag) for eligible instances and returns `revision`,
