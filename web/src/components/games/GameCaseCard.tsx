@@ -94,7 +94,7 @@ export function GameCaseCard({
             layout === 'list' ? 'h-24 w-24 sm:h-28 sm:w-32' : 'aspect-[16/10] w-full',
           )}
           style={{
-            background: `radial-gradient(100% 100% at 50% 20%, ${accent}33, #15131c 78%)`,
+            background: `radial-gradient(100% 100% at 50% 20%, ${accent}33, var(--color-hero-to) 78%)`,
           }}
         >
           {heroImage ? (
@@ -132,7 +132,7 @@ export function GameCaseCard({
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <Badge tone="lavender-dim">{gameRarityLabel(card.rarity)}</Badge>
+            <Badge tone="info">{gameRarityLabel(card.rarity)}</Badge>
             <Badge tone="outline">{gameFamilyLabel(card.family)}</Badge>
             <Badge tone="neutral">{gamePoolLabel(card.pool_type)}</Badge>
             <Badge tone="lavender" mono>
@@ -190,14 +190,14 @@ export function GameCaseSpotlight({ card }: { card: GameCaseCardModel }) {
       aria-label="Case of the Day"
       className="relative min-w-0 overflow-hidden rounded-panel border border-line-strong bg-surface p-4 shadow-card"
       style={{
-        background: `radial-gradient(110% 130% at 0% 0%, ${accent}2e, transparent 62%), #282633`,
+        background: `radial-gradient(110% 130% at 0% 0%, ${accent}2e, transparent 62%), var(--color-surface)`,
       }}
     >
       <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center">
         <div
           className="flex size-20 shrink-0 items-center justify-center rounded-2xl border border-white/10"
           style={{
-            background: `radial-gradient(100% 100% at 50% 30%, ${accent}44, #15131c 80%)`,
+            background: `radial-gradient(100% 100% at 50% 30%, ${accent}44, var(--color-hero-to) 80%)`,
           }}
         >
           <Gamepad2 className="size-10" style={{ color: accent }} aria-hidden />
@@ -211,7 +211,7 @@ export function GameCaseSpotlight({ card }: { card: GameCaseCardModel }) {
           </h2>
           <p className="mt-1 line-clamp-2 text-xs text-text2">{card.description}</p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <Badge tone="lavender-dim">{gameRarityLabel(card.rarity)}</Badge>
+            <Badge tone="info">{gameRarityLabel(card.rarity)}</Badge>
             <Badge tone="outline">{gameFamilyLabel(card.family)}</Badge>
             <Badge tone="neutral">{gamePoolLabel(card.pool_type)}</Badge>
             <Badge tone="lavender" mono>
@@ -245,7 +245,7 @@ export function GameCaseSpotlight({ card }: { card: GameCaseCardModel }) {
         </div>
         <Link
           to={`/games/cases/${encodeURIComponent(card.id)}`}
-          className="inline-flex h-10 shrink-0 items-center justify-center rounded-control bg-gradient-to-b from-[#7560ec] to-[#6f58e6] px-4 font-display text-sm font-semibold text-white transition-all hover:brightness-110"
+          className="inline-flex h-10 shrink-0 items-center justify-center rounded-control gradient-primary px-4 font-display text-sm font-semibold text-on-primary transition-all hover:brightness-110"
         >
           Open case page
         </Link>

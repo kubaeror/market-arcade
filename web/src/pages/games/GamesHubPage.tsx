@@ -14,6 +14,7 @@ import {
 import { useGamesOverview } from '../../hooks/gamesQueries'
 import { formatCountdown, formatQty } from '../../lib/format'
 import { routePrefetchHandlers } from '../../lib/routePrefetch'
+import { PageShell } from '../../components/layout/PageShell'
 import { GameCaseSpotlight } from '../../components/games/GameCaseCard'
 import { Badge } from '../../components/ui/Badge'
 import { Skeleton } from '../../components/ui/Skeleton'
@@ -27,7 +28,7 @@ export function GamesHubPage() {
 
   if (overviewQuery.isLoading && !overview) {
     return (
-      <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
+      <PageShell width="wide">
         <div className="panel-surface space-y-3 p-5">
           <Skeleton className="h-7 w-56" />
           <Skeleton className="h-3 w-96 max-w-full" />
@@ -37,19 +38,19 @@ export function GamesHubPage() {
           <Skeleton className="h-44 w-full rounded-panel" />
           <Skeleton className="h-44 w-full rounded-panel" />
         </div>
-      </div>
+      </PageShell>
     )
   }
 
   if (overviewQuery.isError && !overview) {
     return (
-      <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
+      <PageShell width="wide">
         <ErrorState
           error={overviewQuery.error}
           title="Could not load the Games Arcade"
           onRetry={() => void overviewQuery.refetch()}
         />
-      </div>
+      </PageShell>
     )
   }
 
@@ -63,7 +64,7 @@ export function GamesHubPage() {
     season && overview ? overview.world_time_ms + season.remaining_ms : null
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
+    <PageShell width="wide">
       <header className="relative overflow-hidden rounded-panel border border-line bg-surface p-4 shadow-card lg:p-5">
         <div
           aria-hidden
@@ -122,7 +123,7 @@ export function GamesHubPage() {
           action={
             <Link
               to="/games/cases"
-              className="inline-flex h-9 items-center rounded-[9px] border border-line bg-raised px-3 text-xs font-semibold text-text hover:border-line-strong"
+              className="inline-flex h-9 items-center rounded-card border border-line bg-raised px-3 text-xs font-semibold text-text hover:border-line-strong"
             >
               Browse cases
             </Link>
@@ -280,6 +281,6 @@ export function GamesHubPage() {
           </div>
         </>
       )}
-    </div>
+    </PageShell>
   )
 }

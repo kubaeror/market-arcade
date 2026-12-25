@@ -350,7 +350,7 @@ export function BattleCasePicker({
                     {card.name}
                   </span>
                   <span className="mt-0.5 flex flex-wrap items-center gap-1">
-                    <Badge tone="lavender-dim">{gameRarityLabel(card.rarity)}</Badge>
+                    <Badge tone="info">{gameRarityLabel(card.rarity)}</Badge>
                     <Badge tone="outline">{gameFamilyLabel(card.family)}</Badge>
                     <Badge tone="neutral">{gamePoolLabel(card.pool_type)}</Badge>
                     <span className="num text-[10px] text-text3">

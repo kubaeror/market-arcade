@@ -157,7 +157,7 @@ export function BattleSeatReveal({
                         <span className="min-w-0 truncate font-semibold text-text">
                           Seat {seat.seat_index} · {seat.actor_name}
                         </span>
-                        <Badge tone="neutral" className="px-1.5 py-0 text-[9px] uppercase">
+                        <Badge tone="neutral" className="px-1.5 py-0 text-micro uppercase">
                           {seat.actor_kind}
                         </Badge>
                       </div>
@@ -217,7 +217,7 @@ export function BattleSeatReveal({
                     Seat {seat.seat_index} · {seat.actor_name}
                   </span>
                   {seat.seat_index === result.winner_seat && (
-                    <Badge tone="profit" className="px-1.5 py-0 text-[9px]">
+                    <Badge tone="profit" className="px-1.5 py-0 text-micro">
                       Winner
                     </Badge>
                   )}

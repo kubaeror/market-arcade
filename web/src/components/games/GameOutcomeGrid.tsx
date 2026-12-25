@@ -82,7 +82,7 @@ export function GameOutcomeGrid({
                   <span className="num text-sm font-bold text-text">
                     {formatUsd(outcome.estimated_value_cents)}
                   </span>
-                  <Badge tone="outline" mono className="px-1.5 py-0 text-[9px]">
+                  <Badge tone="outline" mono className="px-1.5 py-0 text-micro">
                     roll {outcome.roll_bps} bps ({formatPercentBps(outcome.roll_bps, { signed: false, trim: true })})
                   </Badge>
                 </div>

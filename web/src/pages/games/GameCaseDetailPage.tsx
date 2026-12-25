@@ -12,6 +12,7 @@ import {
 } from '../../hooks/gamesQueries'
 import { useMe } from '../../hooks/queries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
+import { PageShell } from '../../components/layout/PageShell'
 import {
   isAmbiguousGameMutationError,
   pendingRequestAfterError,
@@ -138,7 +139,7 @@ export function GameCaseDetailPage() {
 
   if (detailQuery.isLoading && !detail) {
     return (
-      <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
+      <PageShell width="wide">
         <Skeleton className="h-5 w-40" />
         <div className="panel-surface space-y-3 p-5">
           <Skeleton className="h-8 w-72" />
@@ -146,13 +147,13 @@ export function GameCaseDetailPage() {
           <Skeleton className="h-28 w-full" />
         </div>
         <Skeleton className="h-64 w-full rounded-panel" />
-      </div>
+      </PageShell>
     )
   }
 
   if (detailQuery.isError && !detail) {
     return (
-      <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
+      <PageShell width="wide">
         <Link to="/games/cases" className="inline-flex items-center gap-1.5 text-xs text-text2 hover:text-lavender">
           <ArrowLeft className="size-3.5" aria-hidden /> Case browser
         </Link>
@@ -165,7 +166,7 @@ export function GameCaseDetailPage() {
           }
           onRetry={() => void detailQuery.refetch()}
         />
-      </div>
+      </PageShell>
     )
   }
 
@@ -201,7 +202,7 @@ export function GameCaseDetailPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
+    <PageShell width="wide">
       <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-[11px] text-text3">
         <Link to="/games" className="inline-flex items-center gap-1 text-text2 hover:text-lavender">
           <ArrowLeft className="size-3.5" aria-hidden /> Games
@@ -219,7 +220,7 @@ export function GameCaseDetailPage() {
         data-case-id={card.id}
         className="relative min-w-0 overflow-hidden rounded-panel border border-line-strong bg-surface p-4 shadow-card lg:p-5"
         style={{
-          background: `radial-gradient(90% 130% at 0% 0%, ${accent}2b, transparent 58%), #282633`,
+          background: `radial-gradient(90% 130% at 0% 0%, ${accent}2b, transparent 58%), var(--color-surface)`,
         }}
       >
         <div className="relative flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -260,7 +261,7 @@ export function GameCaseDetailPage() {
             </div>
             <p className="mt-3 text-xs leading-relaxed text-text2">{card.description}</p>
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              <Badge tone="lavender-dim">{gameRarityLabel(card.rarity)}</Badge>
+              <Badge tone="info">{gameRarityLabel(card.rarity)}</Badge>
               <Badge tone="outline">{gameFamilyLabel(card.family)}</Badge>
               <Badge tone="neutral">{gamePoolLabel(card.pool_type)}</Badge>
               <Badge tone="lavender" mono>
@@ -417,14 +418,14 @@ export function GameCaseDetailPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <Link
                     to="/inventory"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
                   >
                     <Package className="size-3.5" aria-hidden /> Open inventory
                   </Link>
                   {firstOutcome && (
                     <Link
                       to={`/market/${encodeURIComponent(firstOutcome.sku)}`}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
                     >
                       <ExternalLink className="size-3.5" aria-hidden /> Open on Market
                     </Link>
@@ -455,6 +456,6 @@ export function GameCaseDetailPage() {
       </div>
 
       <GamePreferencesPanel />
-    </div>
+    </PageShell>
   )
 }

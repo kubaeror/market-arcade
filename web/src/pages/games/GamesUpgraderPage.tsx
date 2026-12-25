@@ -20,6 +20,7 @@ import {
 } from '../../lib/gameRequests'
 import { prefersReducedMotion } from '../../lib/gameReplay'
 import { formatUsd, formatWorldTime } from '../../lib/format'
+import { PageShell } from '../../components/layout/PageShell'
 import { UpgraderItemPicker, type UpgraderStakeSelection } from '../../components/games/UpgraderItemPicker'
 import {
   UpgraderLadderBuilder,
@@ -301,7 +302,7 @@ export function GamesUpgraderPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
+    <PageShell width="wide">
       <nav aria-label="Breadcrumb" className="text-[11px] text-text3">
         <Link to="/games" className="inline-flex items-center gap-1 text-text2 hover:text-lavender">
           ← Games
@@ -322,7 +323,7 @@ export function GamesUpgraderPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Link
               to="/games/history"
-              className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
+              className="inline-flex h-8 items-center gap-1.5 rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
             >
               History
             </Link>
@@ -468,7 +469,7 @@ export function GamesUpgraderPage() {
                 </Button>
                 <Link
                   to="/games/history"
-                  className="inline-flex h-8 items-center rounded-[9px] px-2 text-xs font-semibold text-lavender hover:underline"
+                  className="inline-flex h-8 items-center rounded-card px-2 text-xs font-semibold text-lavender hover:underline"
                 >
                   View in game history
                 </Link>
@@ -487,6 +488,6 @@ export function GamesUpgraderPage() {
       >
         {replayRecord && <GameReplayPanel record={replayRecord} />}
       </Modal>
-    </div>
+    </PageShell>
   )
 }

@@ -18,6 +18,7 @@ import {
   type PendingGameRequest,
 } from '../../lib/gameRequests'
 import { formatSignedUsd, formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
+import { PageShell } from '../../components/layout/PageShell'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Skeleton } from '../../components/ui/Skeleton'
@@ -181,7 +182,7 @@ export function GamesBattlesPage() {
   )
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
+    <PageShell width="wide">
       <nav aria-label="Breadcrumb" className="text-[11px] text-text3">
         <Link
           to="/games"
@@ -209,7 +210,7 @@ export function GamesBattlesPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Link
               to="/games/history"
-              className="inline-flex h-8 items-center gap-1.5 rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
+              className="inline-flex h-8 items-center gap-1.5 rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
             >
               History &amp; replay
             </Link>
@@ -341,7 +342,7 @@ export function GamesBattlesPage() {
                           <div className="min-w-0 flex-1">
                             <p className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-text">
                               <span className="truncate">Seat {index + 1} · {bot.name}</span>
-                              <Badge tone="outline" className="px-1.5 py-0 text-[9px] normal-case">
+                              <Badge tone="outline" className="px-1.5 py-0 text-micro normal-case">
                                 {humanizeKey(bot.archetype)}
                               </Badge>
                             </p>
@@ -512,7 +513,7 @@ export function GamesBattlesPage() {
                 </Button>
                 <Link
                   to="/games/history"
-                  className="inline-flex h-8 items-center rounded-[9px] px-2 text-xs font-semibold text-lavender hover:underline"
+                  className="inline-flex h-8 items-center rounded-card px-2 text-xs font-semibold text-lavender hover:underline"
                 >
                   View in game history
                 </Link>
@@ -521,6 +522,6 @@ export function GamesBattlesPage() {
           )}
         </aside>
       </div>
-    </div>
+    </PageShell>
   )
 }

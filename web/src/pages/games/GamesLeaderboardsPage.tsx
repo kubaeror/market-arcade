@@ -9,6 +9,7 @@ import type {
 import { useGameLeaderboards } from '../../hooks/gamesQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { formatCountdown } from '../../lib/format'
+import { PageShell } from '../../components/layout/PageShell'
 import { GameLeaderboardTable } from '../../components/games/GameLeaderboardTable'
 import { Tabs } from '../../components/ui/Tabs'
 import { Skeleton } from '../../components/ui/Skeleton'
@@ -52,10 +53,7 @@ export function GamesLeaderboardsPage() {
     : 0
 
   return (
-    <div
-      data-testid="games-leaderboards-page"
-      className="mx-auto min-w-0 max-w-[1720px] space-y-4 px-4 py-4 lg:px-6"
-    >
+    <PageShell width="wide" data-testid="games-leaderboards-page" className="min-w-0">
       <nav aria-label="Breadcrumb" className="text-[11px] text-text3">
         <Link
           to="/games"
@@ -148,6 +146,6 @@ export function GamesLeaderboardsPage() {
           <GameLeaderboardTable page={page} />
         </div>
       ) : null}
-    </div>
+    </PageShell>
   )
 }

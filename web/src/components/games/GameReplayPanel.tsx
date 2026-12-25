@@ -188,7 +188,7 @@ function CaseOpenReplay({
           {record.qty} × {caseName}
         </Badge>
         <span className="num text-[10px] text-text3">{record.case_id}</span>
-        <Badge tone="lavender-dim">{gameRarityLabel(record.rarity)}</Badge>
+        <Badge tone="info">{gameRarityLabel(record.rarity)}</Badge>
         <Badge tone="neutral">{gameFamilyLabel(record.family)}</Badge>
         <Badge tone="neutral">{gamePoolLabel(record.pool_type)}</Badge>
         <Badge tone="lavender" mono>

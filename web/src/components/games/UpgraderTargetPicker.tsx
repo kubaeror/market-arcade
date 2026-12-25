@@ -138,12 +138,12 @@ function TargetRow({
           {target.sku}
         </p>
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <Badge tone="neutral" className="px-1.5 py-0 text-[9px]">
+          <Badge tone="neutral" className="px-1.5 py-0 text-micro">
             {CATEGORY_LABELS[target.category as (typeof ELIGIBLE_CATEGORIES)[number]] ??
               humanizeKey(target.category)}
           </Badge>
           {target.stackable && (
-            <Badge tone="outline" className="px-1.5 py-0 text-[9px]">
+            <Badge tone="outline" className="px-1.5 py-0 text-micro">
               Stackable
             </Badge>
           )}

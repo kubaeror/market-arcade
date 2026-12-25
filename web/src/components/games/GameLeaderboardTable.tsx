@@ -134,13 +134,13 @@ export function GameLeaderboardTable({ page }: { page: GameLeaderboardPage }) {
                           </span>
                           <span className="mt-0.5 inline-flex items-center gap-1">
                             <Badge
-                              tone={entry.actor_kind === 'bot' ? 'outline' : 'lavender-dim'}
-                              className="px-1.5 py-0 text-[9px]"
+                              tone={entry.actor_kind === 'bot' ? 'outline' : 'info'}
+                              className="px-1.5 py-0 text-micro"
                             >
                               {actorKindLabel(entry)}
                             </Badge>
                             {seasonLabelFor(page, entry) && (
-                              <span className="num text-[9px] text-text3">
+                              <span className="num text-micro text-text3">
                                 {seasonLabelFor(page, entry)}
                               </span>
                             )}

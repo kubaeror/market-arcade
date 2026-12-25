@@ -11,6 +11,7 @@ import {
   parseGameFilters,
 } from '../../lib/gameFilters'
 import { formatQty } from '../../lib/format'
+import { PageShell } from '../../components/layout/PageShell'
 import { GameCaseCard, GameCaseSpotlight } from '../../components/games/GameCaseCard'
 import { GameCaseFilters } from '../../components/games/GameCaseFilters'
 import { Button } from '../../components/ui/Button'
@@ -94,7 +95,7 @@ export function GamesCasesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
+    <PageShell width="wide">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="micro-label flex items-center gap-1.5 text-lavender-dim">
@@ -136,7 +137,7 @@ export function GamesCasesPage() {
           action={
             <Link
               to="/games"
-              className="inline-flex h-8 items-center rounded-[9px] border border-line bg-raised px-3 text-xs font-semibold text-text hover:border-line-strong"
+              className="inline-flex h-8 items-center rounded-card border border-line bg-raised px-3 text-xs font-semibold text-text hover:border-line-strong"
             >
               Back to Games hub
             </Link>
@@ -218,7 +219,7 @@ export function GamesCasesPage() {
           )}
         </>
       )}
-    </div>
+    </PageShell>
   )
 }
 

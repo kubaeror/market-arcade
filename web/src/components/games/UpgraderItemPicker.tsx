@@ -425,7 +425,7 @@ export function UpgraderItemPicker({
                       {entry.sku}
                     </p>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                      <Badge tone="outline" className="px-1.5 py-0 text-[9px]">
+                      <Badge tone="outline" className="px-1.5 py-0 text-micro">
                         {entry.kind === 'instance' ? 'Unique' : `Stack ×${entry.maxQty}`}
                       </Badge>
                       <span className="num text-[10px] text-text3">

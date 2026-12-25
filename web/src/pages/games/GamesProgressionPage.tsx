@@ -19,6 +19,7 @@ import {
   type PendingGameRequest,
 } from '../../lib/gameRequests'
 import { formatQty } from '../../lib/format'
+import { PageShell } from '../../components/layout/PageShell'
 import { GameAchievementsPanel } from '../../components/games/GameAchievementsPanel'
 import { GameMissionsPanel } from '../../components/games/GameMissionsPanel'
 import { GamePassPanel } from '../../components/games/GamePassPanel'
@@ -94,10 +95,7 @@ export function GamesProgressionPage() {
     lastTarget != null
 
   return (
-    <div
-      data-testid="games-progression-page"
-      className="mx-auto min-w-0 max-w-[1720px] space-y-4 px-4 py-4 lg:px-6"
-    >
+    <PageShell width="wide" data-testid="games-progression-page" className="min-w-0">
       <nav aria-label="Breadcrumb" className="text-[11px] text-text3">
         <Link
           to="/games"
@@ -125,20 +123,20 @@ export function GamesProgressionPage() {
           <Link
             to="/games/cases"
             title="Favorite cases on the cases list; full game preferences are on any case detail page."
-            className="inline-flex h-8 items-center rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
+            className="inline-flex h-8 items-center rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
           >
             <Sparkles className="mr-1.5 size-3.5" aria-hidden /> Preferences &amp; favorites
             in game cases
           </Link>
           <Link
             to="/games/leaderboards"
-            className="inline-flex h-8 items-center rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
+            className="inline-flex h-8 items-center rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
           >
             <Trophy className="mr-1.5 size-3.5" aria-hidden /> Leaderboards
           </Link>
           <Link
             to="/games/history"
-            className="inline-flex h-8 items-center rounded-[9px] border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
+            className="inline-flex h-8 items-center rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
           >
             History &amp; stats
           </Link>
@@ -267,6 +265,6 @@ export function GamesProgressionPage() {
           onRetry={() => void progressionQuery.refetch()}
         />
       )}
-    </div>
+    </PageShell>
   )
 }

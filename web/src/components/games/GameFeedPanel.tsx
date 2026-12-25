@@ -78,11 +78,11 @@ export function GameFeedPanel({ limit = 50 }: { limit?: number }) {
                     <p className="flex flex-wrap items-center gap-1.5 font-semibold text-text">
                       {humanizeKey(entry.kind)}
                       <span className="font-normal text-text3">· {entry.actor_name}</span>
-                      <Badge tone={entry.actor_kind === 'bot' ? 'info' : 'lavender-dim'} className="px-1.5 py-0 text-[9px]">
+                      <Badge tone="info" className="px-1.5 py-0 text-micro">
                         {entry.actor_kind === 'bot' ? 'Bot' : 'Profile'}
                       </Badge>
                       {entry.big_pull && (
-                        <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+                        <Badge tone="lavender" className="px-1.5 py-0 text-micro">
                           BIG PULL
                         </Badge>
                       )}
@@ -99,17 +99,17 @@ export function GameFeedPanel({ limit = 50 }: { limit?: number }) {
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   {entry.case_rarity && (
-                    <Badge tone="lavender-dim" className="px-1.5 py-0 text-[9px]">
+                    <Badge tone="info" className="px-1.5 py-0 text-micro">
                       {gameRarityLabel(entry.case_rarity)}
                     </Badge>
                   )}
                   {entry.pool_type && (
-                    <Badge tone="neutral" className="px-1.5 py-0 text-[9px]">
+                    <Badge tone="neutral" className="px-1.5 py-0 text-micro">
                       {gamePoolLabel(entry.pool_type)}
                     </Badge>
                   )}
                   {entry.mode && (
-                    <Badge tone="outline" className="px-1.5 py-0 text-[9px]">
+                    <Badge tone="outline" className="px-1.5 py-0 text-micro">
                       {entry.mode === 'highest' ? 'Highest' : 'Underdog'}
                     </Badge>
                   )}

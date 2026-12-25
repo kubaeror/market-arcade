@@ -128,7 +128,7 @@ export function GameAchievementsPanel({ view }: { view: GameProgressionView }) {
               >
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs font-semibold text-text">{title.name}</span>
-                  <Badge tone="lavender" className="px-1.5 py-0 text-[9px]">
+                  <Badge tone="lavender" className="px-1.5 py-0 text-micro">
                     {title.kind === 'badge' ? 'Badge' : 'Title'}
                   </Badge>
                 </div>

@@ -155,7 +155,7 @@ export function GameCaseFilters({
               aria-pressed={value.view === view}
               onClick={() => patch({ view })}
               className={cn(
-                'rounded-[6px] px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors',
+                'rounded-inner px-2.5 py-1 text-[11px] font-semibold capitalize transition-colors',
                 value.view === view ? 'bg-raised2 text-text' : 'text-text3 hover:text-text2',
               )}
             >

@@ -19,6 +19,7 @@ import {
 } from '../../lib/format'
 import { decodeCompactOutcome, resolveCaseName } from '../../lib/gameReplay'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { PageShell } from '../../components/layout/PageShell'
 import { GameFeedPanel } from '../../components/games/GameFeedPanel'
 import { GameReplayPanel } from '../../components/games/GameReplayPanel'
 import { GameStatsPanel } from '../../components/games/GameStatsPanel'
@@ -75,7 +76,7 @@ function RecordSummary({
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Badge tone="lavender-dim">{recordKindLabel(record.kind)}</Badge>
+            <Badge tone="info">{recordKindLabel(record.kind)}</Badge>
             <span className="num text-[11px] text-text2">{record.id}</span>
             <span className="num text-[10px] text-text3">serial {record.serial}</span>
           </div>
@@ -251,7 +252,7 @@ export function GamesHistoryPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1720px] space-y-4 px-4 py-4 lg:px-6">
+    <PageShell width="wide">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <nav aria-label="Breadcrumb" className="mb-1 text-[11px] text-text3">
@@ -329,7 +330,7 @@ export function GamesHistoryPage() {
                 action={
                   <Link
                     to="/games/cases"
-                    className="inline-flex h-8 items-center rounded-[9px] bg-gradient-to-b from-[#7560ec] to-[#6f58e6] px-3 text-xs font-semibold text-white"
+                    className="inline-flex h-8 items-center rounded-card gradient-primary px-3 text-xs font-semibold text-on-primary"
                   >
                     Browse game cases
                   </Link>
@@ -385,6 +386,6 @@ export function GamesHistoryPage() {
       >
         {replayRecord && <GameReplayPanel record={replayRecord} />}
       </Modal>
-    </div>
+    </PageShell>
   )
 }
