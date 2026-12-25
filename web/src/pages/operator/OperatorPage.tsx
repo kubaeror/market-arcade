@@ -30,7 +30,7 @@ import { WorldTab } from '../../components/operator/WorldTab'
 const TABS = [
   { id: 'world', label: 'World summary' },
   { id: 'codes', label: 'Voucher codes' },
-  { id: 'profiles', label: 'Profiles & retire' },
+  { id: 'profiles', label: 'Profiles & delete' },
   { id: 'reset', label: 'Danger zone' },
 ] as const
 
@@ -161,7 +161,7 @@ export function OperatorPage() {
         icon={<TerminalSquare className="size-5" aria-hidden />}
         eyebrow="Operator only · Control Room"
         title="World control, voucher codes & profiles."
-        subtitle="Protected by the operator Bearer key kept in memory for this tab (optionally remembered in sessionStorage when explicitly chosen). Generate and revoke voucher codes, retire profiles, inspect the single world snapshot and perform a typed-confirmation world reset. All operator actions are broadcast as world revisions."
+        subtitle="Protected by the operator Bearer key kept in memory for this tab (optionally remembered in sessionStorage when explicitly chosen). Generate and revoke voucher codes, retire or permanently delete profiles, inspect the single world snapshot and perform a typed-confirmation world reset. All operator actions are broadcast as world revisions."
         badges={
           <>
             {hasKey ? (

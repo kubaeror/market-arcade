@@ -34,6 +34,7 @@ import type {
   OperatorCodesResponse,
   OperatorCreateCodeRequest,
   OperatorCreateCodeResponse,
+  OperatorDeleteProfileResponse,
   OperatorProfilesResponse,
   OperatorResetWorldResponse,
   OperatorRetireProfileResponse,
@@ -273,6 +274,15 @@ export const operatorApi = {
     request<OperatorRetireProfileResponse>(
       `/operator/profiles/${encodeURIComponent(id)}/retire`,
       { method: 'POST', body: {}, headers: operatorHeaders(key) },
+    ),
+  deleteProfile: (key: string, id: string, confirmName: string) =>
+    request<OperatorDeleteProfileResponse>(
+      `/operator/profiles/${encodeURIComponent(id)}/delete`,
+      {
+        method: 'POST',
+        body: { confirm_name: confirmName },
+        headers: operatorHeaders(key),
+      },
     ),
   world: (key: string) =>
     request<OperatorWorldResponse>('/operator/world', {

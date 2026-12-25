@@ -40,6 +40,12 @@ pub enum WorldError {
     /// The profile was already retired.
     #[error("profile is already retired")]
     ProfileAlreadyRetired,
+    /// The profile cannot be permanently deleted while open references remain.
+    #[error("profile deletion blocked by remaining references: {blockers:?}")]
+    ProfileDeleteBlocked {
+        /// Stable blocker tags such as `active_session` or `market_orders`.
+        blockers: Vec<&'static str>,
+    },
     /// Another profile holds the single active session.
     #[error("world is already being played by {profile_name}")]
     SessionActive {
@@ -601,6 +607,7 @@ impl WorldError {
             Self::ProfileNotFound => "profile_not_found",
             Self::ProfileRetired => "profile_retired",
             Self::ProfileAlreadyRetired => "profile_already_retired",
+            Self::ProfileDeleteBlocked { .. } => "profile_delete_blocked",
             Self::SessionActive { .. } => "session_active",
             Self::NoActiveSession => "no_active_session",
             Self::SessionMismatch => "session_mismatch",

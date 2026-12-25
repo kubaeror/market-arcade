@@ -6,6 +6,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use domain::Wallet;
+use engine::WorldError;
 use engine::codes::NewCode;
 use engine::world::{
     DEFAULT_PURGE_LIMIT, DEFAULT_RETIRED_PROFILE_RETENTION_MS, MAX_PURGE_LIMIT,
@@ -16,9 +17,10 @@ use tracing::info;
 
 use crate::bootstrap::random_world_seed;
 use crate::dto::{
-    CreateCodeRequest, CreateCodeResponse, OperatorCodesResponse, OperatorProfilesResponse,
-    OperatorWorldResponse, PurgeRetiredProfilesRequest, PurgeRetiredProfilesResponse,
-    ResetWorldRequest, ResetWorldResponse, RetireProfileResponse, RevokeCodeResponse,
+    CreateCodeRequest, CreateCodeResponse, DeleteProfileRequest, DeleteProfileResponse,
+    OperatorCodesResponse, OperatorProfilesResponse, OperatorWorldResponse,
+    PurgeRetiredProfilesRequest, PurgeRetiredProfilesResponse, ResetWorldRequest,
+    ResetWorldResponse, RetireProfileResponse, RevokeCodeResponse,
 };
 use crate::error::ApiError;
 use crate::extract::ApiJson;
@@ -34,6 +36,7 @@ pub fn router() -> Router<AppState> {
         .route("/operator/profiles", get(list_profiles))
         .route("/operator/profiles/purge", post(purge_retired_profiles))
         .route("/operator/profiles/{id}/retire", post(retire_profile))
+        .route("/operator/profiles/{id}/delete", post(delete_profile))
         .route("/operator/world", get(world_summary))
         .route("/operator/world/reset", post(reset_world))
         .route(
@@ -210,6 +213,79 @@ pub async fn retire_profile(
         revision,
         profile: view,
         session_ended,
+    }))
+}
+
+/// `POST /api/operator/profiles/{id}/delete` — permanent atomic delete.
+/// Requires `{"confirm_name":"<profile name>"}` matching the profile display
+/// name exactly (after trimming surrounding whitespace). Ends any active
+/// session, runs retirement cleanup, returns explicit blocker errors without
+/// mutating state, then purges the profile row and private state while
+/// preserving terminal public history.
+///
+/// # Errors
+///
+/// Returns structured not-found, confirmation mismatch, blocker or
+/// persistence API errors.
+pub async fn delete_profile(
+    State(state): State<AppState>,
+    Path(profile_id): Path<String>,
+    ApiJson(request): ApiJson<DeleteProfileRequest>,
+) -> Result<Json<DeleteProfileResponse>, ApiError> {
+    let now = now_ms();
+    let ((deleted, session_ended), revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let Some(profile_name) = world
+                .profile(&profile_id)
+                .map(|profile| profile.name.clone())
+            else {
+                return Err(ApiError::from(WorldError::ProfileNotFound));
+            };
+            if request.confirm_name.trim() != profile_name.trim() {
+                return Err(ApiError::bad_request(
+                    "profile_confirmation_mismatch",
+                    "confirm_name must exactly match the profile display name",
+                ));
+            }
+            let session_ended = world
+                .active_session
+                .as_ref()
+                .is_some_and(|session| session.profile_id == profile_id);
+            let deleted = world
+                .delete_profile(&profile_id, now)
+                .map_err(ApiError::from)?;
+            Ok((deleted, session_ended))
+        })
+        .await?;
+    info!(
+        profile_id = %deleted.id,
+        session_ended, "operator permanently deleted profile"
+    );
+    if session_ended {
+        state.broadcast(json!({
+            "type": "session",
+            "revision": revision,
+            "reason": "profile_deleted",
+            "active": null,
+            "speed": 1,
+            "world_time_ms": world_time_ms,
+            "ended_profile_id": profile_id,
+        }));
+    } else {
+        state.broadcast(json!({
+            "type": "revision",
+            "revision": revision,
+            "world_time_ms": world_time_ms,
+            "reason": "profile_deleted",
+            "profile_id": profile_id,
+        }));
+    }
+    Ok(Json(DeleteProfileResponse {
+        revision,
+        deleted_profile_id: deleted.id,
+        deleted_profile_name: deleted.name,
+        session_ended,
+        history_preserved: true,
     }))
 }
 

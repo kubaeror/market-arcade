@@ -243,10 +243,14 @@ parentheses; all validated at startup by the server):
 5. Operator `POST /api/operator/profiles/{id}/retire` soft-deletes a profile,
    ends its session if active, cancels/refunds open Market, Exchange, Wanted,
    Quiet, Lot House, credit and prediction state, keeps bounded history under
-   the stable id and frees the display name. `POST /api/operator/profiles/purge`
-   removes quiesced retired profiles older than the retention cutoff (default
-   30 days) in bounded batches. `POST /api/operator/world/reset` requires
-   `{"confirm":"RESET"}` (and optional `seed`) and replaces the world.
+   the stable id and frees the display name. Operator
+   `POST /api/operator/profiles/{id}/delete` permanently deletes a profile
+   atomically (with typed `confirm_name`) after the same retire cleanup and
+   purge, preserving terminal public history.
+   `POST /api/operator/profiles/purge` removes quiesced retired profiles older
+   than the retention cutoff (default 30 days) in bounded batches.
+   `POST /api/operator/world/reset` requires `{"confirm":"RESET"}` (and
+   optional `seed`) and replaces the world.
 6. Restart recovery: startup loads the persisted snapshot, clears any
    persisted active session, advances at most the bounded startup budget
    (default 32 ticks = 160 game minutes; `STARTUP_CATCHUP_MAX_TICKS`) offline at
@@ -273,10 +277,12 @@ parentheses; all validated at startup by the server):
   the engine operation, serializes the snapshot off the lock and async
   executor (Tokio blocking pool), writes it to the store, and only then swaps
   the trial into the in-memory world. Operator profile retire uses
-  `commit_mutation`; operator profile purge uses `commit_mutation_if` so a
-  true no-op (no purge and no cleanup revision change) skips serialization
-  while any cleanup/purge mutation persists atomically, and a failed save
-  rolls the purge back. If snapshot serialization or `WorldStore::save` fails,
+  `commit_mutation`; operator profile delete uses `commit_mutation` (single
+  atomic retire-cleanup-plus-purge trial); operator profile purge uses
+  `commit_mutation_if` so a true no-op (no purge and no cleanup revision
+  change) skips serialization while any cleanup/purge mutation persists
+  atomically, and a failed save rolls the purge back. If snapshot
+  serialization or `WorldStore::save` fails,
   the trial is discarded: balances, inventory, escrow, orders, profiles,
   votes/tape, revision and tick state remain identical to the pre-request
   snapshot, the response is the structured `500 internal_error`, and
@@ -545,6 +551,7 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/operator/lots/{id}/cancel` | Bearer operator | `crate::routes::lots::operator_cancel_lot` |
 | `GET` | `/api/operator/profiles` | Bearer operator | `list_profiles` |
 | `POST` | `/api/operator/profiles/purge` | Bearer operator | `purge_retired_profiles` |
+| `POST` | `/api/operator/profiles/{id}/delete` | Bearer operator | `delete_profile` |
 | `POST` | `/api/operator/profiles/{id}/retire` | Bearer operator | `retire_profile` |
 | `GET` | `/api/operator/quiet/summary` | Bearer operator | `crate::routes::quiet::operator_quiet_summary` |
 | `GET` | `/api/operator/world` | Bearer operator | `world_summary` |
@@ -658,11 +665,11 @@ server-side.
 
 | HTTP | `error.code` values |
 | --- | --- |
-| 400 Bad Request | `confirmation_required`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `provenance_ineligible`, `self_match`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 400 Bad Request | `confirmation_required`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
 | 404 Not Found | `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
@@ -1737,8 +1744,10 @@ watchlist alerts and price-alert targets. Residual escrow is refunded,
 `retired` and `retired_at_ms` are set, the profile leaves the public
 picker/ranking/leaderboard and the
 display name becomes reusable. Bounded history (profile journal, bounded world
-ledger tail, public tape) stays under the stable id until optional purge. A
-second retire returns `409 profile_already_retired` without mutating state.
+ledger tail, public tape, Wanted/Lot records) stays under the stable id while
+retired; a later delete/purge removes private profile state but preserves
+terminal public history (see delete/purge below). A second retire returns
+`409 profile_already_retired` without mutating state.
 If the ended session was in deferred catch-up, the real-clock anchor is rebased
 by the unprocessed interval so the next session processes the remaining ticks
 exactly once; stale catch-up progress is cleared. Broadcasts a `session` event
@@ -1763,23 +1772,96 @@ when the active session ended, otherwise a `revision` event.
 **Errors:** `404 profile_not_found`; `409 profile_already_retired`; `500
 internal_error`.
 
+### `POST /api/operator/profiles/{id}/delete`
+
+Permanently deletes one profile atomically (retire cleanup + purge). This is
+the Control Room **Delete** action; no player-facing delete exists in the
+profile picker. The request body requires typed confirmation:
+
+```json
+{ "confirm_name": "Alice" }
+```
+
+`confirm_name` is trimmed and must match the profile display name exactly
+(case-sensitive); a mismatch returns `400 profile_confirmation_mismatch` and
+mutates nothing. Missing/unknown profile ids return `404 profile_not_found`
+(also for repeating a delete after the profile was removed). Deleting an
+already-retired profile is supported; it skips retirement and directly
+re-cleans, verifies quiescence and purges.
+
+If the profile holds the active session, it is ended with the same semantics
+as retire (speed → x1, `session_ended_at_ms` set, deferred catch-up window
+preserved). The complete retirement cleanup runs first (cancel/refund open
+Market orders/ladders/icebergs, Exchange offers, Wanted ads, Quiet deals, Lot
+House lots/bids, prediction positions, credit loans/collateral, office/league
+rival state and residual escrow). If any open reference still remains after
+cleanup the endpoint fails closed with `409 profile_delete_blocked` and a
+`blockers` array (for example `["active_session"]`, `["market_orders"]`,
+`["wanted_ads"]`, `["live_lots_or_bids"]`) without partial mutation. On
+success it removes the profile row and private per-profile state (inventory,
+progression, credit account, office/guestbook authorship, trade journal,
+offline report, league/rival records, Quiet deals/ledger/exposure/depth,
+private Exchange desk offers, private OTC history, rolling vault intake
+quotas, idempotency cache entries, MIB signals, code redemption links) and
+bumps the revision.
+
+**History policy:** terminal public history is preserved under the deleted
+stable id and remains readable: Global Tape prints and public market recent
+trades, ledger records, terminal Wanted ads and fills, Lot House
+records/bids/settlements, prediction tape entries and active
+`profile_upper_half` subject references (resolved/voided markets scrub the
+subject). Terminal Exchange offers shared with another local profile are kept
+for that counterparty's history. Public actor ids with no remaining profile
+row render through the `/api/actors` fallback (`Trader`); leaderboards,
+picker, Hall of Fame and active rankings exclude the deleted profile. The
+display name remains reusable.
+
+The handler runs through `commit_mutation` (trial clone + atomic snapshot
+save). A blocker, validation error, serialization failure or store failure
+rolls back completely with no in-memory or persisted mutation. Broadcasts a
+`session` event with `reason: "profile_deleted"` when the active session
+ended, otherwise a `revision` event.
+
+**200 OK**
+
+```json
+{
+  "revision": 15,
+  "deleted_profile_id": "p_0001",
+  "deleted_profile_name": "Alice",
+  "session_ended": true,
+  "history_preserved": true
+}
+```
+
+**Errors:** `400 profile_confirmation_mismatch`; `404 profile_not_found`;
+`409 profile_delete_blocked` (+ `blockers`); `500 internal_error` (plus
+standard `401 unauthorized`/`403 forbidden`). Unlike retire, deleting an
+already-deleted profile returns `404 profile_not_found` rather than being
+idempotent success; the missing profile is also absent from
+`/api/operator/profiles`.
+
 ### `POST /api/operator/profiles/purge`
 
-Bounded retention/purge for **retired** profiles. Each selected profile is
-re-quiesced with the same retirement cleanup and removed only when it has no
-remaining open references (orders, offers, ads, Quiet deals, live lots/bids,
-credit loan/collateral, prediction positions, league membership or active
-rival challenge); non-quiesced candidates are skipped and remain listed.
-Removes the profile row plus per-profile state (owned inventory, progression,
-office/guestbook authorship, credit account, trade journal, offline report,
-league/rival records, Quiet history/exposure/depth, owned/historical lot/ads,
-profile ledger tail, idempotency cache entries and MIB signals). Active
-profiles are never removed.
-Global bounded market histories (Global Tape, per-SKU recent trades and
-other profiles' ledger tail) remain by design. Active `profile_upper_half`
-subject markets keep their `params.profile_id` reference so a purged profile
-resolves `NO` (missing rank) rather than `VOID` (missing parameter); resolved
-or voided markets have the reference scrubbed.
+Bounded retention/purge for **retired** profiles (smoke cleanup / retention
+sweep). Each selected profile is re-quiesced with the same retirement cleanup
+and removed only when it has no remaining open references (orders, offers,
+ads, Quiet deals, live lots/bids, credit loan/collateral, prediction
+positions, league membership or active rival challenge); non-quiesced
+candidates are skipped silently and remain listed.
+Removes the profile row plus private per-profile state: owned inventory,
+progression, office/guestbook authorship, credit account, trade journal,
+offline report, league/rival records, Quiet history/exposure/depth, private
+Exchange desk offers, private OTC history, rolling vault intake quotas,
+idempotency cache entries and MIB signals. Active profiles are never removed.
+Batch purge applies the same
+history policy as delete: Global Tape, public market recent trades, ledger
+records, terminal Wanted ads/fills, Lot House records/bids/settlements,
+prediction tape entries and terminal Exchange offers shared with another
+local profile remain by design. Active `profile_upper_half` subject markets
+keep their `params.profile_id` reference so a purged profile resolves `NO`
+(missing rank) rather than `VOID` (missing parameter); resolved or voided
+markets have the reference scrubbed.
 
 The handler runs through `AppState::commit_mutation_if`: skipped/no-op calls
 with no cleanup mutation do not serialize or write a snapshot, while any
