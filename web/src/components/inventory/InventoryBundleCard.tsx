@@ -154,7 +154,7 @@ export function InventoryBundleCard({
             </p>
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               {nonTradableCount > 0 && (
-                <Badge tone="neutral" className="px-1.5 py-0 text-[9px]" title={NON_TRADABLE_REASON}>
+                <Badge tone="neutral" className="px-1.5 py-0 text-micro" title={NON_TRADABLE_REASON}>
                   {nonTradableCount} {NOT_TRADABLE_LABEL.toLowerCase()}
                 </Badge>
               )}
@@ -270,7 +270,7 @@ export function InventoryBundleCard({
                   <Badge tone="info" className="px-1.5 py-0 text-micro">Pedigree</Badge>
                 )}
                 {isItemNonTradable(entry) && (
-                  <Badge tone="neutral" className="px-1.5 py-0 text-[9px]" title={NON_TRADABLE_REASON}>
+                  <Badge tone="neutral" className="px-1.5 py-0 text-micro" title={NON_TRADABLE_REASON}>
                     {NOT_TRADABLE_LABEL}
                   </Badge>
                 )}

@@ -177,7 +177,7 @@ export function InstanceDetailDrawer({
             <Badge tone="warn" className="px-1.5 py-0 text-micro">Locked</Badge>
           )}
           {!tradable && (
-            <Badge tone="neutral" className="px-1.5 py-0 text-[9px]" title={NON_TRADABLE_REASON}>
+            <Badge tone="neutral" className="px-1.5 py-0 text-micro" title={NON_TRADABLE_REASON}>
               {NOT_TRADABLE_LABEL}
             </Badge>
           )}
