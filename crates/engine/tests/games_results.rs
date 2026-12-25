@@ -1304,6 +1304,18 @@ fn preview_and_execute_do_not_bypass_buyback_quotes_or_mutate_on_preview() {
         .expect("sold instance moved to house");
     assert_eq!(sold_instance.owner_id, engine::vault::HOUSE_RETAIL_ACTOR);
     assert_eq!(sold_instance.source, "vault_buyback");
+    assert_eq!(
+        world
+            .vault_effective_sku_state(STICKER)
+            .buyback_pressure_bps,
+        300,
+        "game result stack sale delegates to Vault buyback pressure"
+    );
+    assert_eq!(
+        world.vault_effective_sku_state(KNIFE).buyback_pressure_bps,
+        300,
+        "game result instance sale delegates to Vault buyback pressure"
+    );
     assert!(
         world
             .games

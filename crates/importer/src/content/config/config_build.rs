@@ -75,10 +75,15 @@ pub fn build() -> ContentEnvelope<Config> {
                         ("medium".to_owned(), 80),
                         ("low".to_owned(), 25),
                     ]),
+                    vault_buyback_size_reference_units: BTreeMap::from([
+                        ("high".to_owned(), 8),
+                        ("medium".to_owned(), 4),
+                        ("low".to_owned(), 2),
+                    ]),
                     venue_weights_bps: BTreeMap::from([
                         ("market".to_owned(), 10_000),
                         ("vault_retail".to_owned(), 8_000),
-                        ("vault_buyback".to_owned(), 6_000),
+                        ("vault_buyback".to_owned(), 10_000),
                         ("exchange".to_owned(), 5_000),
                         ("wanted".to_owned(), 5_000),
                         ("otc".to_owned(), 4_000),
@@ -120,6 +125,8 @@ pub fn build() -> ContentEnvelope<Config> {
                     volatility_premium_max_bps: 2_500,
                     min_sale_cents: 1,
                     min_buyback_cents: 1,
+                    buyback_pressure_per_unit_bps: 300,
+                    buyback_pressure_max_bps: 3_000,
                 },
                 intake: VaultIntake {
                     k_soft_bps: 13_000,

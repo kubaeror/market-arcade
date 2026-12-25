@@ -137,7 +137,9 @@
       "demand_pressure_max_bps": 4000,
       "volatility_premium_max_bps": 2500,
       "min_sale_cents": 1,
-      "min_buyback_cents": 1
+      "min_buyback_cents": 1,
+      "buyback_pressure_per_unit_bps": 300,
+      "buyback_pressure_max_bps": 3000
     },
     "intake": {
       "k_soft_bps": 13000,
@@ -685,6 +687,11 @@
         "low": 25,
         "medium": 80
       },
+      "vault_buyback_size_reference_units": {
+        "high": 8,
+        "low": 2,
+        "medium": 4
+      },
       "venue_weights_bps": {
         "auction": 5000,
         "bundle": 4000,
@@ -693,7 +700,7 @@
         "market": 10000,
         "otc": 4000,
         "quiet": 0,
-        "vault_buyback": 6000,
+        "vault_buyback": 10000,
         "vault_retail": 8000,
         "wanted": 5000
       }

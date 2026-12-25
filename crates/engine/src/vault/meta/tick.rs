@@ -171,6 +171,10 @@ impl crate::world::World {
         let mut market_iter = market.skus.iter().peekable();
         let mut catalog_iter = catalog.skus.iter().peekable();
         for (sku, state) in skus.iter_mut() {
+            if state.buyback_pressure_bps > 0 {
+                let decay = (state.buyback_pressure_bps / 64).max(1);
+                state.buyback_pressure_bps = (state.buyback_pressure_bps - decay).max(0);
+            }
             while catalog_iter
                 .peek()
                 .is_some_and(|(key, _)| key.as_str() < sku.as_str())

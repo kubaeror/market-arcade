@@ -121,6 +121,7 @@ pub struct TapeImpactRules {
     pub max_print_impact_bps: i64,
     pub max_size_ratio_bps: i64,
     pub size_reference_units: BTreeMap<String, i64>,
+    pub vault_buyback_size_reference_units: BTreeMap<String, i64>,
     pub venue_weights_bps: BTreeMap<String, i64>,
 }
 
@@ -182,6 +183,8 @@ pub struct VaultPricing {
     pub volatility_premium_max_bps: u64,
     pub min_sale_cents: i64,
     pub min_buyback_cents: i64,
+    pub buyback_pressure_per_unit_bps: u64,
+    pub buyback_pressure_max_bps: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

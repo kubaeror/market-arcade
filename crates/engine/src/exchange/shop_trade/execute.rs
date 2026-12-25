@@ -366,6 +366,7 @@ pub(super) fn execute_shop_trade_inner(
                     0,
                     now_ms,
                 )?;
+                world.add_vault_buyback_pressure(&give.sku, 1);
                 tape_entry_ids.push(entry.id);
                 world.emit_mib(MibSignal::SupplyChange {
                     sku: give.sku.clone(),
@@ -424,6 +425,7 @@ pub(super) fn execute_shop_trade_inner(
                     0,
                     now_ms,
                 )?;
+                world.add_vault_buyback_pressure(&give.sku, give.qty);
                 tape_entry_ids.push(entry.id);
                 world.emit_mib(MibSignal::SupplyChange {
                     sku: give.sku.clone(),

@@ -11,6 +11,7 @@ use engine::mib::MibSignal;
 use engine::tape::TapeFilter;
 use engine::vault::{
     BuybackLineRequest, BuybackRequest, CheckoutLineRequest, CheckoutRequest, HOUSE_RETAIL_ACTOR,
+    instance_quote, sku_quote,
 };
 use engine::world::World;
 
@@ -393,6 +394,16 @@ fn buyback_moves_items_credits_vault_emits_tape_and_enforces_guards() {
     assert_eq!(world.vault_stock_units(KNIFE), 1);
     assert_eq!(
         world
+            .vault_effective_sku_state(STICKER)
+            .buyback_pressure_bps,
+        600
+    );
+    assert_eq!(
+        world.vault_effective_sku_state(KNIFE).buyback_pressure_bps,
+        300
+    );
+    assert_eq!(
+        world
             .inventory
             .stacks
             .values()
@@ -549,6 +560,147 @@ fn buyback_never_pays_more_than_guarded_sale_price() {
         assert!(preview.lines[0].unit_price_cents < sale);
         assert!(preview.lines[0].unit_price_cents <= engine::vault::buyback_guard_cap(sale, 300));
     }
+}
+
+#[test]
+fn buyback_pressure_lowers_sale_and_next_quote_and_caps_on_bulk() {
+    let (mut world, seller) = setup();
+    world
+        .mint_stack(&seller, STICKER, 12, 100, "test", None, None)
+        .expect("sticker stack");
+    let knife_id = world
+        .mint_instance(
+            &seller,
+            KNIFE,
+            123_456,
+            Some("fn".into()),
+            Some("normal".into()),
+            10_000,
+            "test",
+            None,
+            None,
+        )
+        .expect("knife");
+    reset_stock_for_buyback(&mut world, STICKER);
+    reset_stock_for_buyback(&mut world, KNIFE);
+    let base_quote = sku_quote(&world, STICKER, Some(&seller)).expect("base quote");
+    let base_sale = base_quote.sale_cents;
+    let base_buyback = base_quote.buyback_cents.expect("base buyback");
+    let one_request = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(STICKER.to_string()),
+            qty: Some(1),
+            stack_id: None,
+        }],
+    };
+    world
+        .execute_buyback(&seller, &one_request, T0)
+        .expect("single buyback");
+    assert_eq!(
+        world
+            .vault_effective_sku_state(STICKER)
+            .buyback_pressure_bps,
+        300
+    );
+    let after_single = sku_quote(&world, STICKER, Some(&seller)).expect("after single");
+    assert!(after_single.sale_cents < base_sale);
+    assert!(
+        after_single
+            .buyback_cents
+            .is_some_and(|quote| quote < base_buyback)
+    );
+    let next_preview = world
+        .preview_buyback(&seller, &one_request)
+        .expect("next preview");
+    assert!(next_preview.lines[0].unit_price_cents < base_buyback);
+
+    // A 10-unit buyback adds per_unit × qty and clamps at the 3000 bps cap.
+    let bulk_request = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(STICKER.to_string()),
+            qty: Some(10),
+            stack_id: None,
+        }],
+    };
+    world
+        .execute_buyback(&seller, &bulk_request, T0 + 1)
+        .expect("bulk buyback");
+    assert_eq!(
+        world
+            .vault_effective_sku_state(STICKER)
+            .buyback_pressure_bps,
+        3_000
+    );
+
+    // Unique instance buyback also adds pressure and drops its own quotes.
+    let knife = world
+        .inventory
+        .instances
+        .get(&knife_id)
+        .expect("knife")
+        .clone();
+    let base_instance = instance_quote(&world, &knife, Some(&seller)).expect("instance base");
+    let base_instance_sale = base_instance.sale_cents;
+    let base_instance_buyback = base_instance.buyback_cents.expect("instance buyback");
+    let instance_request = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: Some(knife_id.clone()),
+            sku: None,
+            qty: Some(1),
+            stack_id: None,
+        }],
+    };
+    world
+        .execute_buyback(&seller, &instance_request, T0 + 2)
+        .expect("instance buyback");
+    assert_eq!(
+        world.vault_effective_sku_state(KNIFE).buyback_pressure_bps,
+        300
+    );
+    let after_instance = instance_quote(&world, &knife, Some(&seller)).expect("instance after");
+    assert!(after_instance.sale_cents < base_instance_sale);
+    assert!(
+        after_instance
+            .buyback_cents
+            .is_some_and(|quote| quote < base_instance_buyback)
+    );
+}
+
+#[test]
+fn buyback_pressure_suspension_is_reported_through_plan_validation() {
+    let (mut world, seller) = setup();
+    world
+        .mint_stack(&seller, STICKER, 1, 100, "test", None, None)
+        .expect("stack");
+    reset_stock_for_buyback(&mut world, STICKER);
+    let state = world.market.ensure_state(STICKER).expect("market state");
+    state.seed_price_cents = 10;
+    state.reference_price_cents = 10;
+    state.reference_anchor_cents = 10;
+    state.fvm_cents = 10;
+    state.fvm_tick_start_cents = 10;
+    let request = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(STICKER.to_string()),
+            qty: Some(1),
+            stack_id: None,
+        }],
+    };
+    assert!(
+        world.preview_buyback(&seller, &request).is_ok(),
+        "baseline quote is valid before pressure"
+    );
+    world.vault_ensure_sku_state(STICKER).buyback_pressure_bps = 100_000;
+    let quote = sku_quote(&world, STICKER, Some(&seller)).expect("suspended quote");
+    assert!(quote.buyback_cents.is_none());
+    assert!(quote.buyback_suspended);
+    let err = world
+        .preview_buyback(&seller, &request)
+        .expect_err("suspended buyback");
+    assert_eq!(err.code(), "vault_buyback_suspended");
 }
 
 #[test]

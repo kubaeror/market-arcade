@@ -595,6 +595,18 @@ fn execute_transfers_give_items_and_consumes_promo_for_received_items() {
         world.vault_stock_units(STICKER),
         house_stock_sticker_before + 2
     );
+    assert_eq!(
+        world
+            .vault_effective_sku_state(STICKER)
+            .buyback_pressure_bps,
+        600,
+        "shop trade stack give adds per-unit pressure × qty"
+    );
+    assert_eq!(
+        world.vault_effective_sku_state(KNIFE).buyback_pressure_bps,
+        300,
+        "shop trade instance give adds one unit of pressure"
+    );
     assert_eq!(result.removed_instances, vec![cheap_give.clone()]);
     assert_eq!(result.removed_stacks.len(), 1);
     assert_eq!(result.removed_stacks[0].qty, 2);

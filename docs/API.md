@@ -3035,7 +3035,10 @@ print.
   `base_impact_bps × venue_weight_bps × min(notional / (reference × size_reference_units), max_size_ratio_bps)`
   of the distance, with a minimum `min_impact_cents` (so every print has a
   non-zero effect unless clamped at the minimum price) and a per-print cap
-  `max_print_impact_bps`. Each tick pulls the reference toward a drifting anchor
+  `max_print_impact_bps`. For `vault_buyback` prints the smaller
+  `vault_buyback_size_reference_units` (high 8, medium 4, low 2) replaces
+  `size_reference_units` and the venue weight is 10000 bps. Each tick pulls
+  the reference toward a drifting anchor
   by `tick_mean_reversion_bps`; once per game day the anchor mean-reverts toward
   the catalog seed and receives a deterministic bounded drift from the world
   seed/SKU/day. `World::apply_reference_shock(sku, delta_bps)` and
@@ -3393,16 +3396,26 @@ related legacy venue state; legacy owned items remain owned in inventory.
   `vault_base_markup_bps`, `vault_base_buyback_margin_bps`,
   `promo_stock_multiplier_micro` and intake capacity. Quotes are integer math
   with half-up rounding and $0.01 floors where configured.
-- **Sale:** `sale = reference × (1 + markup + supply/demand/volatility terms)`.
-  When an active promo targets the SKU, the promo base price is
-  `reference × (1 − discount_bps)` instead of markup/pressure. Unique skin
+- **Sale:** `sale = reference × (1 + markup + supply/demand/volatility terms − buyback_pressure)`
+  with `buyback_pressure` in bps and a 500 bps sale-bps floor. When an active
+  promo targets the SKU, the promo base price is
+  `reference × (1 − discount_bps)` instead of markup/pressure (promo prices are
+  unaffected by buyback pressure). Unique skin
   instances add shared float/pattern/sticker premiums (computed from the
   instance and current sticker reference values) plus the bounded provenance
   premium, capped by `crafting.unique_pricing.total_premium_cap_bps` and
   provenance `total_cap`.
-- **Buyback:** `normal = reference × (1 − base_margin − overstock)`, then
+- **Buyback:** `normal = reference × clamp(1 − base_margin − overstock − buyback_pressure, 0..1)`,
+  then
   multiplied by the `LIMITED` tiered multiplier and the house-reserve step-down
-  multiplier. The hard guard is always enforced with a floor:
+  multiplier. Each executed buyback line (stack or unique instance; Vault
+  buyback, Shop Trade give lines and game/sim delegations through
+  `execute_buyback`) adds `min(buyback_pressure_max_bps, buyback_pressure_per_unit_bps × qty)`
+  to the SKU's `buyback_pressure_bps` state, clamped to the cap (300 bps/unit,
+  3000 bps max by default), materializing untouched virtual SKU state.
+  Liquidation prints do not add buyback pressure. The meta tick decays positive
+  pressure by `max(pressure / 64, 1)` down to zero while preserving it across
+  unrelated intake/target recomputes. The hard guard is always enforced with a floor:
   `buyback ≤ floor(sale_effective × (1 − min_buyback_margin_bps / 10 000))`,
   including promo prices. If the guarded cap is below the minimum buyback
   cent, buyback is suspended for that SKU (`vault_buyback_suspended`).
@@ -3781,7 +3794,8 @@ omitted). Items must be owned, unlocked and not escrowed. Preview returns
 `reset_at_ms`), `reserve_cents`, `reserve_after_cents`, `balance_cents`,
 `quota_reset_at_ms`. Execute atomically credits Vault Balance (one
 `VaultBuyback` ledger entry), transfers instances/stack quantities into the
-Retail Book, updates stock/quota/house reserve/prices, records public
+Retail Book, updates stock/quota/house reserve/prices and the SKU's decaying
+`buyback_pressure_bps`, records public
 `vault_buyback` tape prints and MIB `CapitalFlow`/`SupplyChange`, records
 public provenance trades for eligible instances and returns `sold_instances`,
 `sold_stacks` (`sku`, `qty`, `unit_price_cents`, `total_cents`), `total_cents`,

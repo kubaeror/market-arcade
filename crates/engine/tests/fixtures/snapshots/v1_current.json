@@ -2167,6 +2167,11 @@
           "low": 25,
           "medium": 80
         },
+        "vault_buyback_size_reference_units": {
+          "high": 8,
+          "low": 2,
+          "medium": 4
+        },
         "venue_weights_bps": {
           "auction": 5000,
           "bundle": 4000,
@@ -2175,7 +2180,7 @@
           "market": 10000,
           "otc": 4000,
           "quiet": 0,
-          "vault_buyback": 6000,
+          "vault_buyback": 10000,
           "vault_retail": 8000,
           "wanted": 5000
         }
@@ -2329,6 +2334,8 @@
       },
       "min_buyback_margin_bps": 300,
       "pricing": {
+        "buyback_pressure_max_bps": 3000,
+        "buyback_pressure_per_unit_bps": 300,
         "demand_pressure_max_bps": 4000,
         "min_buyback_cents": 1,
         "min_sale_cents": 1,
@@ -2344,8 +2351,8 @@
     "catalog_fingerprint": "b2b61a8c48250b37",
     "catalog_structure_fingerprint": "366edcc2a5ffd537",
     "catalog_version": "1.0.0",
-    "config_fingerprint": "cc2d8ab1d4bc6e26",
-    "content_fingerprint": "990a001365dd171e",
+    "config_fingerprint": "50d96a48775abcb0",
+    "content_fingerprint": "1ff804de457aaf05",
     "content_version": "1.0.0"
   },
   "speed": 1,

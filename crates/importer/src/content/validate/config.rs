@@ -108,6 +108,15 @@ fn check_valuation(config: &Config) -> Result<()> {
         if impact.size_reference_units.get(tier).copied().unwrap_or(0) <= 0 {
             bail!("valuation.tape_impact.size_reference_units missing `{tier}`");
         }
+        if impact
+            .vault_buyback_size_reference_units
+            .get(tier)
+            .copied()
+            .unwrap_or(0)
+            <= 0
+        {
+            bail!("valuation.tape_impact.vault_buyback_size_reference_units missing `{tier}`");
+        }
         if config
             .valuation
             .fvm
@@ -183,6 +192,11 @@ fn check_difficulty(config: &Config) -> Result<()> {
 fn check_vault_and_quiet(config: &Config, catalog: &Catalog) -> Result<()> {
     if config.vault.intake.k_soft_bps >= config.vault.intake.k_hard_bps {
         bail!("k_soft must be below k_hard");
+    }
+    if config.vault.pricing.buyback_pressure_per_unit_bps
+        > config.vault.pricing.buyback_pressure_max_bps
+    {
+        bail!("vault.pricing buyback pressure per-unit rate exceeds its cap");
     }
     for category in config.vault.intake.category_caps.keys() {
         check_catalog_category(catalog, category)?;

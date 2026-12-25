@@ -679,6 +679,48 @@ fn virtual_category_caps_and_buyback_guards_match_tracked_supply() {
 }
 
 #[test]
+fn virtual_untouched_sku_buyback_materializes_pressure_state_and_moves_quotes() {
+    let mut fixture = synthetic_virtual_fixture(742);
+    let profile = funded_profile(&mut fixture.world, "Virtual Pressure");
+    let stack_sku = ready_stackable_sku(&fixture.world, &fixture.catalog);
+    let world = &mut fixture.world;
+    assert!(
+        !world.vault.skus.contains_key(&stack_sku),
+        "fixture SKU should be untouched before buyback"
+    );
+    let base = sku_quote(world, &stack_sku, Some(&profile)).expect("base quote");
+    let base_sale = base.sale_cents;
+    let base_buyback = base.buyback_cents.expect("base buyback");
+    world
+        .mint_stack(&profile, &stack_sku, 1, 100, "test_owned", None, None)
+        .expect("owned stack");
+    let request = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(stack_sku.clone()),
+            qty: Some(1),
+            stack_id: None,
+        }],
+    };
+    world
+        .execute_buyback(&profile, &request, world.world_time_ms)
+        .expect("virtual buyback");
+    let state = world
+        .vault
+        .skus
+        .get(&stack_sku)
+        .expect("buyback materialized state for untouched virtual SKU");
+    assert_eq!(state.buyback_pressure_bps, 300);
+    let after = sku_quote(world, &stack_sku, Some(&profile)).expect("after quote");
+    assert!(after.sale_cents < base_sale);
+    assert!(
+        after
+            .buyback_cents
+            .is_some_and(|quote| quote < base_buyback)
+    );
+}
+
+#[test]
 fn virtual_default_caps_leave_buyback_headroom_and_curated_stays_unscaled() {
     let mut fixture = synthetic_virtual_fixture(738);
     let statuses = fixture.world.vault_all_category_statuses();
