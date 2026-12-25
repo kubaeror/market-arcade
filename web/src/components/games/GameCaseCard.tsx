@@ -1,4 +1,4 @@
-import { useMemo, type CSSProperties } from 'react'
+import { useCallback, useMemo, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { Gamepad2, Lock, Star } from 'lucide-react'
 
@@ -211,15 +211,24 @@ export function GameCaseSpotlight({
   heroImage?: string | null
 }) {
   const accent = card.theme.accent || '#806cf5'
+  const [themed, setThemed] = useState(false)
+  const setSectionRef = useCallback((node: HTMLElement | null) => {
+    if (node) {
+      setThemed(node.closest('.games-theme') !== null)
+    }
+  }, [])
+  // Only resolve catalog art inside the themed arcade surfaces; the unthemed
+  // hub keeps the hidden image and must not issue an extra lookup request.
   const heroSkus = useMemo(
-    () => (heroImage ? [] : card.theme.hero_skus.slice(0, 1)),
-    [card.theme.hero_skus, heroImage],
+    () => (heroImage || !themed ? [] : card.theme.hero_skus.slice(0, 1)),
+    [card.theme.hero_skus, heroImage, themed],
   )
-  const lookup = useSkuLookup(heroSkus, undefined, heroSkus.length > 0)
+  const lookup = useSkuLookup(heroSkus, undefined, themed && heroSkus.length > 0)
   const resolvedHeroImage =
     heroImage ?? (heroSkus.length > 0 ? (lookup.get(heroSkus[0])?.image ?? null) : null)
   return (
     <section
+      ref={setSectionRef}
       data-testid="case-of-day"
       data-case-id={card.id}
       aria-label="Case of the Day"

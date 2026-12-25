@@ -916,6 +916,69 @@
     padding: 0.75rem;
   }
 
+  /* Shared odds/EV/open component semantics: no direct game-* token utilities
+     in shared components, so they stay storefront-neutral outside the scope. */
+  .games-theme .games-odds-head {
+    border-color: var(--color-game-line);
+    background-color: color-mix(in srgb, var(--color-game-panel-2) 70%, transparent);
+    color: color-mix(in srgb, var(--color-game-cyan) 80%, transparent);
+    letter-spacing: 0.1em;
+  }
+
+  .games-theme .games-odds-row {
+    border-color: color-mix(in srgb, var(--color-game-line) 60%, transparent);
+  }
+
+  .games-theme .games-odds-row:hover {
+    background-color: color-mix(in srgb, var(--color-game-panel-2) 45%, transparent);
+  }
+
+  .games-theme .games-odds-foot {
+    border-color: var(--color-game-line);
+    background-color: color-mix(in srgb, var(--color-game-panel-2) 50%, transparent);
+  }
+
+  .games-theme .games-odds-total {
+    color: var(--color-game-cyan);
+  }
+
+  .games-theme .games-ev-tile,
+  .games-theme .games-open-tile {
+    border-color: var(--color-game-line);
+    background-color: rgb(7 6 20 / 0.45);
+  }
+
+  .games-theme .games-ev-note {
+    border-color: color-mix(in srgb, var(--color-game-line) 70%, transparent);
+    background-color: rgb(7 6 20 / 0.35);
+  }
+
+  .games-theme .games-ev-total {
+    color: var(--color-game-cyan);
+  }
+
+  .games-theme .games-open-eyebrow {
+    color: color-mix(in srgb, var(--color-game-cyan) 75%, transparent);
+    letter-spacing: 0.12em;
+  }
+
+  .games-theme .games-open-total {
+    color: var(--color-game-cyan);
+    font-weight: 700;
+  }
+
+  .games-theme .games-open-alert-warn {
+    border-color: rgb(255 176 32 / 0.35);
+    background-color: rgb(255 176 32 / 0.1);
+    color: var(--color-game-gold);
+  }
+
+  .games-theme .games-open-alert-loss {
+    border-color: rgb(255 92 122 / 0.35);
+    background-color: rgb(255 92 122 / 0.1);
+    color: var(--color-game-loss);
+  }
+
   /* ---------------------------------------------------------------------- *
    * Case Battle + Upgrader visual layer (Batch 2). Every selector is scoped
    * under .games-theme so shared components stay unthemed elsewhere.

@@ -1,5 +1,5 @@
 /// <reference types="node" />
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
@@ -13,7 +13,10 @@ import { GameResultActions } from './GameResultActions'
 import { DEFAULT_GAME_FILTERS } from '../../lib/gameFilters'
 
 const css = readFileSync('src/index.css', 'utf8')
-const GAME_TOKEN_UTILITY = /^(?:bg|text|border|from|via|to|ring|shadow|outline|fill|stroke|accent)-game-/
+const GAME_TOKEN_UTILITY =
+  /^(?:[^\s:]+:)*(?:bg|text|border|from|via|to|ring|shadow|outline|fill|stroke|accent)-game-/
+const GAME_TOKEN_UTILITY_SOURCE =
+  /(?:^|[^\w-])(?:[a-z0-9-]+:)*(?:bg|text|border|from|via|to|ring|shadow|outline|fill|stroke|accent)-game-[a-z0-9-]+/m
 const BATCH_2_SCOPED_CLASSES = [
   'games-hero-icon',
   'games-pill-link',
@@ -90,23 +93,25 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function renderUnthemed() {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () =>
-      jsonResponse(
-        envelope({
-          items: [{ sku: 'skin-ak47-redline_ft_normal', image: 'hero.png' }],
-          missing: [],
-          revision: 3,
-        }),
-      ),
+function catalogLookupFetch() {
+  return vi.fn(async () =>
+    jsonResponse(
+      envelope({
+        items: [{ sku: 'skin-ak47-redline_ft_normal', image: 'hero.png' }],
+        missing: [],
+        revision: 3,
+      }),
     ),
   )
+}
+
+function renderUnthemed() {
+  const fetchMock = catalogLookupFetch()
+  vi.stubGlobal('fetch', fetchMock)
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
-  return render(
+  const view = render(
     <MemoryRouter>
       <QueryClientProvider client={client}>
         <div data-testid="unthemed-root">
@@ -132,6 +137,25 @@ function renderUnthemed() {
       </QueryClientProvider>
     </MemoryRouter>,
   )
+  return { ...view, fetchMock }
+}
+
+function renderThemedSpotlight() {
+  const fetchMock = catalogLookupFetch()
+  vi.stubGlobal('fetch', fetchMock)
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const view = render(
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <div className="games-theme">
+          <GameCaseSpotlight card={makeCard()} />
+        </div>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  )
+  return { ...view, fetchMock }
 }
 
 function gameTokenUtilityClasses(root: HTMLElement): string[] {
@@ -142,7 +166,7 @@ function gameTokenUtilityClasses(root: HTMLElement): string[] {
 
 describe('KeyDrop theme scope guards', () => {
   it('keeps shared game components on default storefront classes without games-theme', async () => {
-    const { container } = renderUnthemed()
+    const { container, fetchMock } = renderUnthemed()
     expect(container.querySelector('.games-theme')).toBeNull()
     expect(gameTokenUtilityClasses(container)).toEqual([])
 
@@ -168,9 +192,35 @@ describe('KeyDrop theme scope guards', () => {
 
     const spotlight = screen.getByTestId('case-of-day')
     expect(spotlight).toHaveClass('bg-surface')
+    expect(spotlight.querySelector('img')).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('resolves Case of the Day catalog art only inside the themed scope', async () => {
+    const { fetchMock } = renderThemedSpotlight()
+    const spotlight = screen.getByTestId('case-of-day')
     await waitFor(() => {
-      expect(spotlight.querySelector('img[src="/images/hero.png"]')).toHaveClass('hidden')
+      expect(spotlight.querySelector('img[src="/images/hero.png"]')).toHaveClass(
+        'games-spotlight-image',
+      )
     })
+    expect(fetchMock).toHaveBeenCalled()
+  })
+
+  it('catches variant-prefixed direct game utilities in shared components', () => {
+    expect(GAME_TOKEN_UTILITY.test('hover:text-game-gold')).toBe(true)
+    expect(GAME_TOKEN_UTILITY.test('md:hover:bg-game-panel')).toBe(true)
+    expect(GAME_TOKEN_UTILITY.test('sm:border-game-line-strong')).toBe(true)
+    expect(GAME_TOKEN_UTILITY.test('games-card')).toBe(false)
+    expect(GAME_TOKEN_UTILITY.test('text-text')).toBe(false)
+
+    const files = readdirSync('src/components/games').filter(
+      (name) => name.endsWith('.tsx') && !name.endsWith('.test.tsx'),
+    )
+    const offenders = files.filter((name) =>
+      GAME_TOKEN_UTILITY_SOURCE.test(readFileSync(`src/components/games/${name}`, 'utf8')),
+    )
+    expect(offenders).toEqual([])
   })
 
   it('contains explicit scoped reduced-motion overrides for reel, pending, winner and gauge motion', () => {
@@ -184,6 +234,22 @@ describe('KeyDrop theme scope guards', () => {
     expect(reducedBlock).toMatch(/animation:\s*none/)
     expect(reducedBlock).not.toContain('!important')
     expect(css).not.toContain('--games-stage-bg')
+  })
+
+  it('scopes every games-* selector in index.css under .games-theme', () => {
+    const offenders = css
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => /^\.games-[a-z0-9-]+/.test(line))
+      .filter(
+        (line) =>
+          line !== '.games-theme {' &&
+          !line.startsWith('.games-theme ') &&
+          !line.startsWith('.games-theme,') &&
+          !line.startsWith('.games-theme:') &&
+          !line.startsWith('.games-theme.'),
+      )
+    expect(offenders).toEqual([])
   })
 
   it('scopes every Batch 2 visual class selector under .games-theme', () => {

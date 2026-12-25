@@ -18,7 +18,7 @@ export function GameCaseOddsTable({ entries, lookup }: GameCaseOddsTableProps) {
     <div className="games-panel min-w-0 overflow-x-auto rounded-panel border border-line bg-surface">
       <table className="w-full min-w-[560px] border-collapse text-left text-xs">
         <caption className="sr-only">Explicit case drop table and odds</caption>
-        <thead className="border-b border-game-line bg-game-panel-2/70 text-[10px] tracking-[0.1em] text-game-cyan/80 uppercase">
+        <thead className="games-odds-head border-b border-line bg-raised/40 text-[10px] tracking-wide text-text3 uppercase">
           <tr>
             <th scope="col" className="px-3 py-2.5 font-semibold">Item</th>
             <th scope="col" className="px-3 py-2.5 font-semibold">Category</th>
@@ -41,7 +41,7 @@ export function GameCaseOddsTable({ entries, lookup }: GameCaseOddsTableProps) {
                 data-testid="game-odds-row"
                 data-sku={entry.sku}
                 data-top-tier={entry.is_top_tier ? 'true' : 'false'}
-                className="border-b border-game-line/60 transition-colors last:border-b-0 hover:bg-game-panel-2/45"
+                className="games-odds-row border-b border-line/60 transition-colors last:border-b-0"
               >
                 <td className="px-3 py-2.5">
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -49,7 +49,7 @@ export function GameCaseOddsTable({ entries, lookup }: GameCaseOddsTableProps) {
                       <ItemImage image={image} alt={name} className="size-full p-1" />
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-white" title={name}>
+                      <p className="truncate text-xs font-semibold text-text" title={name}>
                         {name}
                       </p>
                       <p className="num truncate text-[10px] text-text3" title={entry.sku}>
@@ -75,7 +75,7 @@ export function GameCaseOddsTable({ entries, lookup }: GameCaseOddsTableProps) {
                     )}
                   </div>
                 </td>
-                <td className="num px-3 py-2.5 text-right font-bold text-white">
+                <td className="num px-3 py-2.5 text-right font-bold text-text">
                   {formatPercentBps(entry.probability_bps, { signed: false })}
                 </td>
                 <td className="num px-3 py-2.5 text-right text-text2">
@@ -88,14 +88,14 @@ export function GameCaseOddsTable({ entries, lookup }: GameCaseOddsTableProps) {
             )
           })}
         </tbody>
-        <tfoot className="border-t border-game-line bg-game-panel-2/50">
+        <tfoot className="games-odds-foot border-t border-line bg-raised/30">
           <tr>
             <td colSpan={2} className="px-3 py-2.5 text-[11px] font-semibold text-text2">
               Total probability (server table)
             </td>
             <td
               data-testid="game-odds-total"
-              className="num px-3 py-2.5 text-right font-bold text-game-cyan"
+              className="games-odds-total num px-3 py-2.5 text-right font-bold text-text"
             >
               {formatPercentBps(totalBps, { signed: false })}
             </td>
