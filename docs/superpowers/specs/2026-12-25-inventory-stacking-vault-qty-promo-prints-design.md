@@ -1,0 +1,685 @@
+# Inventory Stacking, Vault Bulk Quantity, Prints/Ticker/Trade, Sticker Stock/Buyback & Non-tradable Policy — Design
+
+Date: 2026-12-25
+Status: Approved (2026-12-25) — includes user amendments: souvenir-only stickers completely untradable, larger sticker stock, stronger buyback impact for all tradable items.
+Scope: follow-ups discovered during production verification:
+
+1. Stack identical stackable drops and consolidate already-broken inventory lots.
+2. Add an on-card quantity slider to VAULT730 storefront stackable items.
+3. Allow bulk purchase of skins without a unique float (catalog SKUs with no
+   authored float bounds, e.g. vanilla knives).
+4. Show `BUY`/`SELL` side and `PROMO` tags on public print surfaces.
+5. Fix the header Tape ticker: real item names and auto-cycling prints.
+6. Trade workspace layout: both item grids nearly half the screen, centered
+   offer summary/price info and Trade button.
+7. Trade stack quantity bug: the UI stepper displayed the full stack
+   quantity even when selection stored qty 1, and clicking a stack selected
+   qty 1. The player gave "the whole stack" as shown, but the offer payload
+   contained qty 1 per stack. The engine correctly removed the 14 given unique
+   skins and decremented each given sticker stack by 1; the remaining copies
+   were other stack lots from 200 opened containers. Fix selection/display and
+   default whole-stack selection in Trade and Shop trade.
+8. Container PriceBook mapping bug: `build_container_base` passed
+   `market_hash_name: None`, so all 486 container SKUs (including Cobblestone
+   Souvenir Packages) never mapped to `data/pricebook.json` live medians and
+   fell back to the $30-capped heuristic. PriceBook has realistic live medians
+   (e.g. ESL One Katowice 2015 Cobblestone $968.38; DreamHack 2014 Cobblestone
+   $10,232.86). Fix importer mapping, committed catalog data and boot re-apply
+   so container prices resolve from PriceBook.
+9. Float Museum ranking/display: it ranked by variant-range percentile (so a
+   0.060009 Butterfly Ultraviolet at its 0.0600 variant minimum outranked a
+   0.000043 Gamma Doppler), rounded floats to 4 decimals (0.060009 → 0.0600,
+   0.000043 → 0.0000) and labeled range-percentile thresholds as global
+   "Top 0.01% float". Change the board to rank globally by raw `float_micro`
+   ascending, show precise floats and clarify range-percentile labels.
+10. Non-tradable collectibles (all): every item in the `collectibles`
+    category (`type=collectible`: coins, passes, stars, souvenir tokens,
+    medals, trophies, badges; 604 base items) is still tradable and appears in
+    Vault retail/promos. Make all collectibles non-tradable and hidden from
+    Vault retail/promos/trading; keys remain non-tradable but
+    retail-purchasable and pins remain tradable. Update copy/docs/tests (604
+    collectibles + 39 keys = 643 non-tradable base items/SKUs).
+11. Sticker stock: sticker virtual stock comes from PriceBook listing tiers
+    `[1,4,8,16,36,80]` (plus `10..60` fallback), leaving most stickers at 1–16
+    units and popular ones capped at 80 (production: 143,319 sticker units).
+    Raise sticker stock substantially (target ~10M units, per-SKU 200–6,400)
+    with sticker-aware category caps so buybacks remain accepted.
+12. Buyback price impact: make Vault buyback (`skup`) visibly move prices for
+    all tradable items (stackable and unique instances, all buyback paths):
+    stronger buyback tape-print impact plus explicit decaying buyback
+    sell-pressure in the Vault pricing/demand model.
+13. Souvenir-only stickers: 924 stickers were never sold in capsules and exist
+    only as factory-applied stickers on Souvenir package weapons (no-crate
+    tournament team/autograph/event stickers from 2014–2019). They are in the
+    catalog and still sold in Vault/Market (237 with live PriceBook entries,
+    687 with heuristic prices/fallback stock) although the game has no
+    acquisition path for them. Make them completely untradable, same policy as
+    collectibles (non-tradable and non-retail-sellable, hidden from Vault
+    retail/promos and every player venue), keeping catalog entries for legacy
+    owned copies.
+
+## 1. Intent
+
+A player opened 200 containers and saw 200 separate qty-1 stack rows in
+Inventory because every container/game drop mints a fresh `ItemStack` and the
+engine never merges identical lots. The storefront only exposes the quantity
+slider inside the item detail page, while the grid/list cards buy or add one
+unit; vanilla knives with no authored float still present random instance
+floats and cannot be bought in bulk. Recent public prints from active VAULT730
+promos look like arbitrary prices because the UI hides the trade side and the
+promo reference; the header ticker additionally falls back to generic SKU
+labels and only shows two static prints. The Trade workspace gives the
+inventory panel a narrow sidebar while the partner grid takes most of the
+width, and the offer summary/Trade button are left-aligned.
+
+The fix makes stacking real in the engine (not only cosmetic), preserves
+platform-lock and promo-buyback protections, fixes existing saved inventory
+without a world reset, makes floatless skins honestly floatless and
+bulk-buyable, and keeps the UI compact, accessible and consistent.
+
+Collectible coins, passes, stars, souvenir tokens, medals, trophies and badges
+are still tradable in Vault retail even though the policy already treats some
+collectible rewards as non-tradable; the rule should cover the whole
+`collectibles` category while pins stay tradable. Sticker supply is too thin
+(most SKUs at 1–16 units, top 80) and buyback barely moves sticker prices;
+sticker stock should be much deeper while buyback prints and sell pressure
+should visibly lower prices. Finally, 924 souvenir-only stickers (never in
+capsules, only factory-applied on Souvenir weapons) still appear in Vault and
+Market with no legitimate acquisition path and should be hidden from
+sale/trading.
+
+## 2. Goals
+
+- One visible stack per compatible owner/SKU lot across Inventory, Container
+  Bay, summary counts, sell/move/exchange flows, and container/game results.
+- Existing compatible stacks in a loaded snapshot are consolidated
+  deterministically and idempotently.
+- Bulk opens defer auto-filing so same-batch drops merge before a locker is
+  assigned; all auto-file flows pass the resolved locker into minting so a new
+  drop merges into the correct locker.
+- Stackable VAULT730 grid and list cards expose a quantity slider bounded by
+  the same server-computed `maxOrderableQty` (stock + promo cap); it drives
+  both Buy now and Add to cart without opening the detail page.
+- Floatless unique skins (`!stackable` and both float bounds `None`) have no
+  float/pattern premium, deterministic identical offers, and are purchasable
+  by quantity through Vault storefront/cart/Buy now and Vault Shop trade
+  receive. Inventory still stores them as unique instances (already bundled
+  visually by SKU in Inventory).
+- Public print tables show the trade side (`BUY`/`SELL`) and a `PROMO` badge
+  when the print's `related_ids` contains a promo id (`promo_*`).
+- Header TickerStrip resolves real catalog names for tape/promo SKUs and
+  auto-cycles through fetched prints (pause on hover/focus; reduced-motion
+  safe).
+- Trade workspace shows inventory and partner/shop grids side by side at
+  roughly half width each on desktop, with filters in a drawer/trigger and a
+  centered offer summary + Trade button.
+- Trade/Shop stack cards display the actual selected quantity in the stepper
+  and select the whole available stack by default; confirmation/preview shows
+  exact quantities.
+- Container SKUs carry `market_hash_name` and resolve live PriceBook references
+  at boot/new world; Cobblestone and other containers stop using the low
+  heuristic fallback. PriceBook boot apply recomputes when catalog mappings
+  change even if the artifact version/sha is unchanged.
+- Float Museum ranks concrete unique instances globally by raw `float_micro`
+  ascending (lowest float = rarest), then rarity tier/value/instance id;
+  variant-range percentile remains shown as secondary context with precise
+  float display and clear "of range" labels.
+- All `collectibles`-category base items (604: coins, passes, stars, souvenir
+  tokens, medals, trophies, badges; `type=collectible`) are non-tradable and
+  hidden from Vault retail/promos/trading (same policy as the existing
+  medal/trophy rule); keys remain non-tradable but retail-purchasable, pins
+  stay tradable, and existing owned collectibles remain in inventory with
+  `tradable: false`.
+- Sticker virtual stock is much deeper: sticker SKUs use a sticker-specific
+  supply-tier baseline (`[200, 400, 800, 1600, 3200, 6400]` units for tiers
+  0..5) and a `200..800` deterministic fallback for unmapped stickers; sticker
+  category unit/FVM caps are raised and the sticker house-share guard is
+  intentionally relaxed so the category stays below cap and accepts buybacks.
+  Existing worlds pick up the new sticker baselines at boot while preserving
+  sold units and concrete house stock.
+- Buyback materially moves prices for all tradable items (stackable and unique
+  instances across every buyback path): `VaultBuyback` prints use a stronger
+  venue weight and buyback-specific size reference (so single and bulk
+  buybacks move the reference), and each buyback adds decaying sell-pressure
+  that lowers the Vault sale price and next buyback quote independently of the
+  larger stock tiers.
+- The 924 souvenir-only stickers (no-crate tournament stickers from 2014–2019)
+  are marked `souvenir_only` and are completely untradable, same policy as
+  collectibles: non-tradable and non-retail-sellable; they stay in the catalog
+  for snapshot/legacy compatibility but disappear from Vault retail/promos,
+  Market, Exchange, Wanted, Quiet, Lots, auto-buy and trading; existing owned
+  copies stay in inventory with `tradable: false`.
+- No snapshot schema version bump is needed: additive behavior/hydration only
+  (new catalog/snapshot/config fields use serde defaults).
+
+## 3. Non-goals
+
+- No change to unique-instance bundling behavior in Inventory
+  (`buildInventoryTiles` already collapses identical unique SKUs into a bundle
+  tile).
+- No merging of lots with different lock metadata, promo flags, collateral
+  markers, lockers, source, or origin. Those distinctions carry gameplay and
+  buyback-cap meaning and stay separate cards.
+- No new trade/checkout endpoints; existing checkout/shop endpoints gain
+  additive bulk-line support for floatless unique SKUs.
+- No quantity slider on Market order-book pages.
+- No retroactive change to cost-basis totals or valuation; merging sums cost
+  basis and quantities exactly.
+- No external/Steam pricing integration.
+- No change to the already-correct Exchange settlement removal logic; only the
+  Trade UI selection/quantity display and default stack quantity are fixed.
+- No new heuristic pricing tables for containers beyond the PriceBook fix.
+- No new acquisition path for souvenir-only stickers (no sticker drops from
+  souvenir packages, no scraping refund) and no removal of those entries from
+  the catalog; they are hidden from venues and remain only for legacy owned
+  copies/snapshot compatibility.
+- No change to pins tradability; keys remain non-tradable but
+  retail-purchasable.
+- No new sticker pricing heuristics for souvenir-only stickers; they simply
+  stop being sold.
+- No change to the active-promo discount formula; buyback pressure affects
+  normal sale/reference/buyback quotes while a promo remains promo-priced.
+- No change to sticker crafting or scraping mechanics.
+
+## 4. Stacking design
+
+### 4.1 Merge key and behavior
+
+A new internal stack-mint path accepts the complete lot metadata up front
+(`locker_id`, `promo_purchase`, `collateral_id`) instead of callers mutating
+those fields after mint. `insert_stack` first looks for an existing stack with
+the same:
+
+- `owner_id`, `sku`
+- `source`, effective `origin_source`
+- `unlock_at_ms`, `lock_kind`, `lock_scope` (normalized lock fields)
+- `locker_id`
+- `promo_purchase`
+- `collateral_id`
+
+If found, it adds `qty` and `cost_basis_total_cents` (saturating), keeps the
+existing stack id and earliest `acquired_at_ms`, and returns that id. Otherwise
+it creates a new `stk_*` row as before. No owner-index update is needed when
+merging into an existing row.
+
+Callers that currently mint and then set `promo_purchase` or `collateral_id`
+(Vault checkout, exchange shop trade, credit collateral) pass those flags into
+the mint path so merge compatibility is evaluated correctly at insert time.
+
+### 4.2 Auto-file ordering
+
+- `auto_file_stack` callers resolve the matching locker before minting (shared
+  helper) and pass `locker_id` into the mint path, so new drops merge directly
+  into an existing stack in that locker and return the canonical stack id.
+- Bulk container opens and game-case bulk opens defer auto-filing until all
+  outcomes are minted; same-batch stackable outcomes merge with `locker_id:
+  None`, then auto-file runs once per distinct stack id. Container/game result
+  payloads carry the canonical stack id (repeated for multiple drops of the
+  same SKU is acceptable; UI outcome helpers already aggregate stack candidates
+  by SKU/stack id and must dedupe market links by SKU).
+
+### 4.3 Existing inventory consolidation
+
+Add a deterministic, idempotent engine consolidation pass over all stacks
+(owner/SKU/key order, canonical lowest stack id, preserving total qty and cost
+basis, keeping earliest `acquired_at_ms`, updating/rebuilding the transient
+owner index). It runs during snapshot hydration before venue seeding, so a
+restart/deploy fixes existing compatible stacks without a world reset. It is
+revision-neutral like other hydration steps and leaves snapshots with no
+compatible duplicates unchanged.
+
+### 4.4 Edge cases
+
+- Different lock expiry/scope/kind: separate stacks (e.g., two separate opens
+  at different world times with different unlock timestamps, or promo vs
+  non-promo purchases). This preserves per-platform locks and the promo
+  buyback cap.
+- Same-batch 200-container open shares one `lock_until_ms` and merges into one
+  stack per SKU.
+- Cost basis: merged lot basis is the exact sum; partial stack sales/moves
+  continue using existing proportional split helpers.
+- Existing tests that intentionally create two lots with different metadata
+  stay separate; tests creating identical lots twice should now assert a
+  merged stack (update deliberately).
+
+## 5. Vault quantity slider and floatless bulk purchase
+
+### 5.1 Floatless unique SKUs
+
+- Predicate: a catalog SKU is **floatless unique** when `!stackable` and both
+  `min_float_micro` and `max_float_micro` are `None` (current catalog: 40
+  vanilla knife normal/StatTrak SKUs). Expose a shared engine helper
+  (`sku_is_floatless_unique` / `sku_is_bulk_purchasable`) and an additive
+  `bulk_purchasable: bool` field on `VaultItemSummary` (flattened into detail)
+  and `ShopCatalogItem`.
+- Virtual offer pool for floatless SKUs produces identical offers:
+  `float_micro = 0`, no pattern seed/tier/label, deterministic slot ids
+  unchanged. `unique_premiums` / `unique_premiums_cashout` skip float and
+  pattern premiums for floatless SKUs (sticker/provenance rules unchanged), so
+  every offer has the same SKU quote sale/buyback price.
+- Vault detail for a floatless SKU hides the per-instance picker and shows the
+  same quantity control/cart/Buy-now flow as stackables.
+- Checkout:
+  - `sku + qty` lines are accepted when `meta.stackable` or floatless unique.
+  - Preview for floatless bulk line returns `kind: "bulk"`, unit price from
+    `sku_quote` (promo included, no instance premiums), `available =
+    vault_purchasable_stock_units_at` bounded by promo remaining, and normal
+    promo/conflict fields.
+  - Execute selects the first `qty` available house offers deterministically
+    (`vault_available_offer_instances_at` order), transfers virtual offers via
+    `mint_virtual_purchase_instance` + `vault_sell_virtual_slot` and concrete
+    offers via owner transfer + `vault_adjust_stock(-1)`; applies purchase
+    locks/basis per unit, auto-files, consumes promo qty, records one public
+    print per line with qty, updates stock/MIB/history/progress, and returns
+    all new ids in `purchased_instances` (no `purchased_stacks` entry).
+  - `CheckoutResult.item_count` and total include bulk quantities; existing
+    stack lines remain unchanged.
+- Vault Shop trade receive: accept `sku + qty` receive lines for floatless
+  unique SKUs with the same deterministic offer selection and per-unit basis;
+  catalog cards treat them as bulk-purchasable (quantity stepper instead of
+  instance picker).
+- Cart: add a quantity line kind for bulk (or reuse the quantity-line cart
+  model with explicit `bulk` kind) so `buildCheckoutRequest` sends `sku + qty`
+  and preview matching works by SKU; cart UI shows quantity stepper/removal
+  and unit total like stacks.
+
+### 5.2 Slider UI
+
+- `VaultCard` (grid) and `VaultListRow` (list) keep a local selected quantity,
+  clamped to `1..maxOrderableQty(item)`; reset/clamp when the server max
+  changes. Slider is shown for `bulk_purchasable` items with `orderable > 1`
+  and hidden when sold out or max is 1.
+- Compact control: range input plus numeric `×N` readout (and accessible
+  labels), consistent with the existing `QuantityStepper` styling; no separate
+  detail-page navigation required.
+- `Buy now` passes the selected quantity to `openQuickBuy(item, qty)` and the
+  existing `VaultBuyNowModal` (server preview validates stock/promo/price).
+  Button label shows the selected total.
+- `Add to cart` adds the selected quantity; tooltip/toast mention the selected
+  quantity.
+- Unique instances with authored float bounds keep current instance-picker
+  behavior.
+
+## 6. Public print tags and header TickerStrip
+
+### 6.1 Print tags
+
+- Add shared web helpers for print side (`buy` → `BUY`, `sell` → `SELL`,
+  other/missing → neutral fallback) and promo detection
+  (`related_ids.some(id => id.startsWith('promo_'))`).
+- Render compact badges alongside venue in public print tables: rival profile
+  modal, leaderboard profile preview, Office public page recent prints, Market
+  recent trades, Vault recent trades, and the global tape where entries show
+  venue/side. `PROMO` badge title explains the print executed at an active
+  VAULT730 promo price; side badge uses existing badge tones.
+- Keep existing table columns/layout stable; no backend schema change.
+
+### 6.2 TickerStrip
+
+- `TickerStrip` fetches tape entries and currently calls
+  `skuDisplayName(entry.sku)` for each chip (causing `Collectible #1032` /
+  `Skin #...` fallbacks) and slices only two static entries. Resolve all
+  fetched tape SKUs (and the active promo SKU) through `useSkuLookup` and
+  render `itemDisplayName({ name, sku })`.
+- Auto-cycle the visible tape chips through the fetched prints when more than
+  two exist (e.g., rotate one/page every 5 seconds with a smooth transition).
+  Pause rotation while the pointer/focus is within the tape segment; honor
+  `prefers-reduced-motion` by disabling automatic rotation. Keep the existing
+  Tape link to `/news?tab=tape` and BIG badge behavior.
+
+## 7. Trade workspace layout
+
+- Remove the persistent filter column and narrow inventory sidebar from the
+  desktop workspace grid. Filters remain available through the existing
+  `FilterDrawer` via a Filters trigger visible on all breakpoints (active
+  count badge preserved).
+- Desktop (`lg`/`xl`) main workspace is two near-equal columns
+  (`grid-cols-2`, each `minmax(0,1fr)`): left = "Your inventory" panel, right
+  = partner/shop inventory panel (toolbar + results + pagination). Both panels
+  get consistent panel styling, independent vertical scrolling bounded to the
+  viewport, and responsive card grids sized for half-width columns. Below
+  `lg`, keep the current stacked/drawer fallback so mobile remains usable.
+- Center the offer summary bar content: price summary blocks, status/blockers,
+  terms inputs and the primary Trade button are centered in a bounded centered
+  container (`mx-auto`, centered flex rows) on both `TradeOfferBar` and
+  `ShopOfferBar`; on narrow screens they wrap cleanly and keep the button
+  reachable. Sticky behavior and existing test ids/labels remain.
+- Preserve the existing inventory drawer trigger for mobile and test ids
+  (`trade-shell`, `trade-workspace-grid`, `trade-offer-bar`, etc.) with updated
+  layout assertions.
+
+## 8. Trade stack quantity selection bug
+
+Root cause in web trade picker:
+- `TradeInventoryPanel` selects a stack with qty `1` on click (and `1` in
+  `Select all visible`), while `TradeItemCard` passes `item.qty` (the full
+  stack total) as the `QuantityStepper` value. The stepper therefore shows
+  e.g. `36` while `offer.give_stacks` contains `{sku, qty: 1}`.
+- `TradeResults` / `useTradeOffer.toggleSiteItem` and `ShopTradeWorkspace`
+  similarly select qty 1 on stack click, and `TradeItemCard` never receives the
+  actual selected quantity.
+- Fix:
+  - Add `selectedQty` to `TradeItemCard` and use it for the stepper value
+    (clamped `1..maxQty`); render an explicit `Selected X of N` readout so the
+    actual quantity is unambiguous.
+  - Clicking a stack card selects the **whole available stack quantity**
+    (`maxQty`) by default (both give inventory and receive partner/shop
+    stacks); clicking a selected stack clears it. `Select all visible` selects
+    full stack quantities.
+  - Stepper changes update selection qty immediately; confirmation/preview
+    displays exact line quantities (Trade confirm dialog adds give/receive line
+    qty summary; Shop dialog already lists lines).
+  - Tests cover stepper value = selected qty, default full-stack selection,
+    stepper reduction, payload `give_stacks` qty matches UI, and both Trade
+    and Shop modes.
+
+## 9. Container PriceBook mapping bug
+
+Root cause:
+- `crates/importer/src/builder/stackables.rs::build_container_base` passed
+  `market_hash_name: None` instead of `krate.market_hash_name.clone()`, so all
+  486 container SKUs in `data/catalog.json` have `market_hash_name: null`.
+- PriceBook boot apply matches by `(market_hash_name, version)`; containers
+  therefore fell back to `stackable_seed_price_cents` heuristic (souvenir
+  packages capped at 3,000 cents), ignoring live medians already present in
+  `data/pricebook.json`.
+- `apply_pricebook_inner` also returns `Unchanged` early when version + sha +
+  supply-tier format match, so a catalog mapping fix with the same pricebook
+  artifact would not re-resolve existing worlds at boot.
+
+Fix:
+- Importer passes `krate.market_hash_name.clone()` (and verify other stackable
+  builders already pass their source `market_hash_name`; fill missing source
+  fields only where source provides them).
+- Regenerate/repair the committed `data/catalog.json` container SKUs so
+  `market_hash_name` is populated from the pinned source data (441 container
+  display names match PriceBook entries, including all 10 Cobblestone souvenir
+  packages). Keep catalog version/schema semantics consistent with the
+  importer/docs workflow; add validation/tests asserting container SKUs carry
+  market hash names where source has them.
+- Make PriceBook boot apply recompute references when catalog mappings change
+  (e.g., compute expected references/compare existing applied summary or
+  include a catalog mapping fingerprint) while remaining revision-neutral when
+  truly unchanged. Existing worlds then update container references at boot
+  without requiring a reset; new worlds use the PriceBook references from
+  creation.
+- Verify expected references from `data/pricebook.json`:
+  ESL One Katowice 2015 Cobblestone Souvenir Package median 96,838 cents
+  ($968.38), DreamHack 2014 Cobblestone Souvenir Package median 1,023,286 cents
+  ($10,232.86); promo discounts apply to these references. Add regression tests
+  for both SKUs and for container mapping coverage.
+
+## 10. Float Museum ranking and display
+
+- Server `compare_float_rank` changes from percentile-first to raw float-first:
+  `a.instance.float_micro.cmp(&b.instance.float_micro)`, then rarity tier
+  descending, display value descending, instance id ascending. `best_float`
+  stats reflect the raw-float leader consistently; variant percentile remains
+  in payloads as secondary info.
+- Frontend Float Museum shows float with micro precision (6 decimals, e.g.
+  `0.060009`, `0.000043`) via a dedicated formatter (do not globally change
+  the 4-decimal formatter used elsewhere); rename/annotate the percentile as
+  "Variant position (of range)" and update `floatPercentileLabel` usage/title
+  so it is clearly relative to the variant range. Show a short instance ref
+  on Float Museum cards so two distinct instances with identical floats are
+  visibly distinct.
+- Clarify shared float badges/tier labels as range-based (e.g. `Top 0.01% of
+  range`, `Top 0.1% of range`, `Top 1% of range`, …) while keeping `Min float`
+  for exact minimum; update affected web tests and server ordering tests.
+
+## 11. Non-tradable collectibles (all `collectibles` category)
+
+- Replace the five-kind allowlist policy with a category/type predicate: every
+  base item with `item_type == "collectible"` or `category == "collectibles"`
+  is non-tradable regardless of `kind`. This covers all 604 collectible base
+  items/SKUs: coins (`coin`, `pick_em_coin`, `map_contributor_coin`,
+  `operation_coin`, `premier_season_coin`), passes (`tournament_pass`,
+  `operation_pass`), `stars_for_operation`, `souvenir_token`, medals/trophies
+  and the 2 null-kind badges. Pins (`item_type == "pin"`, `category == "pins"`,
+  79 base items) stay tradable.
+- Keys remain non-tradable via key classification (39 base items/SKUs) and stay
+  retail-sellable at normal price (existing behavior). Total non-tradable base
+  items/SKUs: 604 collectibles + 39 keys = 643.
+- Shared predicate in `domain::catalog` (e.g.,
+  `is_collectible_classification(item_type, category)`) used by
+  `is_tradable_classification` and by `engine::catalog_index`:
+  `sku_is_tradable`/`base_is_tradable` return false for collectibles and keys;
+  `sku_is_retail_sellable` returns false for collectibles (hidden from Vault
+  retail/promos/intake/buyback) and true for keys. Remove the old
+  `NON_TRADABLE_COLLECTIBLE_KINDS` kind-list checks from engine/server/web
+  comments and tests.
+- Because all venue guards derive from the shared classification, collectibles
+  disappear from Vault retail/promos/intake/buyback, Market, Exchange, Wanted,
+  Quiet, Lots, auto-buy and trading surfaces; existing owned collectible
+  stacks/instances remain in inventory with `tradable: false` (dynamic
+  classification; `world/cleanup.rs` cancels stale orders/listings/auto-buy
+  rules/ads on hydration as it does for other non-tradables).
+- Exclude non-retail-sellable SKUs (collectibles and souvenir-only stickers)
+  from virtual stock/category cap accounting (virtual stock treated as 0 /
+  excluded from category units/FVM/house capital and category cap statuses) so
+  hidden items do not consume category caps or trigger `Full`; keys remain
+  counted. Category states recompute at hydration/boot.
+- Update user-facing copy from "keys and collectible medals/trophies" to
+  "keys and collectibles" (`NON_TRADABLE_REASON`, `NON_TRADABLE_ERROR_MESSAGE`,
+  market/Vault/trade/credit/venue empty-state notes), docs (`CATALOG.md`,
+  `API.md`, `BALANCE.md`, importer docs template), domain/importer/server tests
+  and counts (604 collectibles + 39 keys = 643).
+
+## 12. Sticker stock increase
+
+Root cause: virtual stackable stock uses
+`STACKABLE_BASE_UNITS = [1,4,8,16,36,80]` for every stackable category, with
+`[10,60]` fallback for unmapped SKUs. Most sticker SKUs map to PriceBook tiers
+0–3 (1–16 units), only 286 reach 80, and unmapped stickers get 10–60;
+production has 143,319 sticker units (top 80).
+
+- Add category-aware virtual supply baselines in `vault/supply.rs`:
+  `STICKER_STACKABLE_BASE_UNITS = [200, 400, 800, 1600, 3200, 6400]` (tier
+  0..5) and sticker fallback range `[200, 800]` for unmapped stickers. Sticker
+  `target_units` stays `base + 1`. Other stackable categories keep the current
+  table; unique tiers unchanged.
+- Extend the baseline helper with category input (e.g.,
+  `virtual_base_stock_with_tier_for_category`) and update all callers
+  (`virtual_stock.rs`, `intake/caps.rs`, `seed.rs`, hydration/reconcile) so
+  sticker stock is consistent everywhere.
+- Raise sticker category caps in `data/content/config.json` (and domain
+  defaults + importer `config_build.rs`): `max_units` 4,000 → 100,000,
+  `max_fvm_cents` 3,000,000 → 80,000,000, `max_share_house_bps` 600 → 15,000.
+  In virtual mode this scales to ~14.55M unit cap and ~$454M FVM cap at current
+  reference scale; the >10,000 share cap is intentionally relaxed for stickers
+  (`effective_virtual_category_cap` already preserves explicitly relaxed caps)
+  because ~10M sticker units / ~$160M FVM would otherwise exceed the 80% share
+  ceiling and mark the category `Full`, blocking buybacks.
+- Expected stock: sticker baseline total ~10.0M units across ~11,003 sold
+  sticker SKUs after souvenir-only exclusion; per-SKU 200 (tier 0 / fallback
+  floor) up to 6,400 (tier 5). Buyback headroom remains in caps.
+- Existing worlds: changing the baseline table must not require a reset. Bump
+  the supply baseline format/version (e.g., `SUPPLY_TIER_FORMAT_VERSION` to 2 or
+  add a persisted baseline version) and reconcile touched virtual stackable
+  SKUs at boot/hydration: preserve concrete house stock (buybacks) and
+  cumulative `virtual_sold_units`, set
+  `virtual_remaining = max(new_baseline - sold_units, 0)`, stock override =
+  concrete + remaining (drop override when equal to baseline), resync
+  materialized `SkuVaultState.target_units_micro`/intake state and recompute
+  category states. Untouched SKUs derive the new baseline automatically.
+  Hydration stays deterministic/idempotent and revision-neutral when nothing
+  changes.
+- Tests: sticker tier table and fallback, category cap scaling/relaxed share,
+  existing-world reconciliation preserves sold units/concrete stock, sticker
+  category not `Full` after baseline application, buyback still accepted.
+
+## 13. Buyback price impact (`skup`) — all tradable items
+
+Root cause/gap: buyback already records a `VaultBuyback` tape print and adds
+stock, but impact is weak: venue weight 6,000 bps and `size_reference_units`
+200/80/25 per liquidity tier, so a single-unit buyback moves the reference only
+~0.02–0.2% (or 1 cent min); with larger sticker stock, stock-relative supply
+pressure becomes even smaller, and buyback does not feed demand/sell-pressure.
+Buyback must visibly affect price for every tradable item (stackable SKUs and
+unique skin instances), on every buyback path (Vault buyback execute, Shop
+Trade/Exchange buyback prints; liquidation keeps its own venue weight).
+
+- Tape print: raise `valuation.tape_impact.venue_weights_bps.vault_buyback`
+  from 6,000 to 10,000 and add
+  `valuation.tape_impact.vault_buyback_size_reference_units` default
+  `{high: 8, medium: 4, low: 2}` used instead of `size_reference_units` for
+  `Venue::VaultBuyback` prints in `valuation::apply_tape_print`. Result: a
+  single buyback print moves the reference by roughly 0.8–2.5% (capped at
+  `max_print_impact_bps = 250` per print), bulk buybacks hit the cap; existing
+  tick mean reversion still fades impact over time.
+- Explicit buyback sell-pressure: add `SkuVaultState::buyback_pressure_bps`
+  (serde default 0) and config fields under `vault.pricing`:
+  `buyback_pressure_per_unit_bps` default 300 and
+  `buyback_pressure_max_bps` default 3,000. Every executed buyback line —
+  stack lines and unique instance lines, plus Shop Trade/Exchange buyback
+  prints — adds `min(max, per_unit * qty)` to the SKU's pressure (clamped at
+  max) through a shared helper so all `Venue::VaultBuyback` paths behave the
+  same. In `sku_sale_bps` subtract `buyback_pressure_bps` from the sale bps
+  (after promo short-circuit; floor 500 bps), and include it in the buyback
+  quote `raw_ratio` (`10_000 - margin - overstock - pressure`, clamped
+  0..10_000) so the next buyback quote also falls. `instance_quote` uses the
+  same SKU sale/buyback basis, so unique skins inherit pressure too. Pressure
+  decays each meta tick (`pressure -= pressure / 64`, dropping to 0) so effects
+  fade over game hours while demand/stock mean reversion also applies.
+- Effects: buying back 1 item adds ~300 bps sell-pressure (~3% Vault sale
+  price drop) plus tape-print reference drop and stock increase; 10 units
+  reach the 3,000 bps cap (visible drop) plus max print impact; applies to
+  stickers, cases/capsules, pins, patches, graffiti, charms, agents, music kits,
+  containers and unique skins/knives/gloves. Active promo prices stay
+  promo-priced; pressure still lowers reference/next buyback quote and applies
+  when promo ends. Non-tradable items (keys, collectibles, souvenir-only
+  stickers) have buyback disabled as today and are unaffected.
+- Config plumbing: add fields to `domain` `TapeImpactValuation` /
+  `VaultPricingConfig` with serde defaults, importer `TapeImpactRules` /
+  `VaultPricing` + `config_build.rs`, regenerate `data/content/config.json`,
+  update docs `CONTENT.md`/`API.md`; legacy snapshot fixtures decode via
+  defaults. `SkuVaultState` field is additive (no snapshot version bump).
+- Tests: single/bulk buyback reference moves per formula and cap; pressure
+  raises/lowers sale and next buyback quote for both stackables and unique
+  instances; all buyback print paths add pressure; decay each tick; promo sale
+  price unaffected; legacy config JSON defaults; sticker stock stays below
+  category cap so buyback accepted.
+
+## 14. Souvenir-only stickers
+
+Finding: source `stickers.json` has 11,927 stickers; 924 have `crates: []` and
+a `tournament` field (team 486, autograph 400, event 38; majors 2014–2019,
+effects Gold 641 / Other 243 / Foil 40). These are stickers that were never
+sold in capsules and only existed factory-applied on Souvenir package weapons
+(e.g., `Sticker | NAF (Gold) | Cologne 2016`,
+`Sticker | Astralis | Atlanta 2017`, `Sticker | 100 Thieves | Boston 2018`,
+Katowice 2014 foil team stickers). The 225 no-crate non-tournament stickers
+(e.g., `Howling Dawn`, `King on the Field`) are not souvenir-only and stay
+tradable. All 924 are present in `data/catalog.json` as stackable sticker
+SKUs, none appear in any container drop table, 237 map to live PriceBook
+listings and 687 have no `market_hash_name`/PriceBook entry (heuristic seed
+price + fallback stock 10–60). Production Vault lists them for sale (e.g.,
+`sticker-1408_stack` stock 47 / sale 384 / ref 446; `sticker-1846_stack` stock
+40 / state full). The game has no acquisition path for standalone souvenir-only
+stickers (selected sticker capsules do not contain them, souvenir package drops
+do not attach stickers, and scraping destroys applied stickers), so they must
+not be sold or traded.
+
+- Importer: mark base item `souvenir_only: true` when the source sticker has
+  empty `crates` and `tournament.is_some()`; add additive
+  `BaseItem::souvenir_only` (`#[serde(default)]`, skipped when false or
+  serialized explicitly) and SKU tag `souvenir_only`, update importer
+  model/validation, regenerate `data/catalog.json` (924 base items/SKUs tagged;
+  keep them in the catalog for snapshot compatibility). Update
+  `docs/CATALOG.md`.
+- Domain/engine classification: extend the shared tradability predicate so
+  `souvenir_only` stickers are completely untradable, same policy as
+  collectibles: non-tradable and non-retail-sellable, hidden from Vault
+  retail/promos/intake/buyback and every player venue (keys still
+  retail-sellable, pins tradable). Carry `souvenir_only` in runtime
+  `BaseMeta`/`SkuMeta` from the catalog at boot (no snapshot version bump).
+  Existing worlds immediately hide them from Vault retail/promos/intake/buyback,
+  Market, Exchange, Wanted, Quiet, Lots, auto-buy and trading;
+  `world/cleanup.rs` cancels stale orders/listings/auto-buy rules/ads; active
+  promo views/eligibility guards exclude them. Existing player-owned copies
+  remain in inventory with `tradable: false`. Exclude hidden souvenir-only stock
+  from virtual sticker category cap units/FVM (section 11 hidden-stock
+  exclusion) so sticker caps are not polluted.
+- Counts: 924 souvenir-only stickers non-tradable + non-retail-sellable; Vault
+  retail sticker SKUs drop from 11,927 to 11,003; total non-tradable base
+  items = 604 collectibles + 39 keys + 924 souvenir-only = 1,567.
+- Copy: update non-tradable reason/error copy to mention keys, collectibles and
+  souvenir-only stickers; docs (`CATALOG.md`, `API.md`, `BALANCE.md`, importer
+  docs) and web/server tests updated. The `souvenir_only` catalog tag is kept
+  for lookup/filtering; no extra UI filter is required for hiding.
+- Tests: importer detection counts exactly 924 and representative names; none
+  in container drop tables; catalog validation/fixture tests; engine
+  tradability/retail-sellable false for souvenir-only, true for pins and
+  keys-retail-sellable; Vault/Market list/detail API excludes them; owned
+  legacy inventory copy shows `tradable: false`; sticker category caps exclude
+  hidden stock.
+
+## 15. Testing and verification
+
+- Rust engine tests: merge on identical mint, no merge across lock/promo/
+  collateral/locker/source differences, cost basis and qty preservation, bulk
+  container open with repeated stackable drop yields one stack, game-case bulk
+  open merges, hydration consolidation is deterministic/idempotent and fixes
+  existing duplicate lots, auto-file flows return canonical id.
+- Rust engine/server tests for floatless bulk: virtual offers uniform price/no
+  premiums, checkout preview/execute bulk qty transfers distinct offers,
+  promo/stock bounds, Shop trade receive bulk, API `bulk_purchasable` flag.
+- Web unit tests: VaultCard/VaultListRow slider bounds, hidden states, Buy now
+  qty, Add to cart qty, max clamp, floatless bulk cards/detail/cart; print
+  helper and badge rendering; TickerStrip lookup names + rotation/pause; Trade
+  layout/offer bar centered markup, Trade/Shop stack selection qty + stepper
+  display + payload; existing inventory tile tests unchanged.
+- Rust importer/engine tests: container `market_hash_name` mapping, PriceBook
+  boot re-apply after catalog mapping change, Cobblestone reference/promo
+  prices resolve from live medians, full catalog validation/golden checks.
+- Float Museum tests: raw-float global ordering (0.000043 before 0.060009),
+  duplicate-float distinct instances still listed with instance refs, 6-decimal
+  display, range-based badge/percentile labels, updated stats.
+- Non-tradable collectibles tests: domain classification/counts (604
+  collectibles + 39 keys = 643; all collectible kinds and null-kind badges
+  non-tradable, pins tradable), catalog data test, Vault catalog/promos exclude
+  all collectible SKUs, existing owned collectible inventory `tradable: false`,
+  hidden stock excluded from category caps, updated copy.
+- Sticker stock tests: sticker tier table/fallback bounds, sticker category cap
+  scaling and relaxed share guard, existing-world reconciliation preserves
+  sold units and concrete house stock, sticker category stays below cap and
+  accepts buyback, stock totals match expected range.
+- Buyback impact tests: single/bulk buyback reference movement and per-print
+  cap, sell-pressure added on stack/unique buybacks, sale/next-buyback quote
+  drop, tick decay, promo price unaffected, legacy config defaults.
+- Souvenir-only sticker tests: importer detection exactly 924 with
+  representative names, none in container drops, `souvenir_only` catalog
+  flag/tag and validation, engine/API tradability + retail-sellability false,
+  Vault/Market list/detail excludes them, owned legacy inventory `tradable:
+  false`, hidden stock excluded from sticker caps.
+- Run full Rust tests/format/clippy, web lint/typecheck/Vitest/build/bundle
+  budget, targeted E2E if affected; update docs if behavior/API docs mention
+  stacking, storefront controls, trade layout, tape, catalog mapping, Hall of
+  Fame ranking, non-tradable collectibles/souvenir-only stickers, sticker stock
+  or buyback price impact.
+
+## 16. Risks
+
+- Mint merge changes engine semantics; careful audit of post-mint mutations
+  (`promo_purchase`, `collateral_id`, `locker_id`) and tests that assume every
+  mint creates a new id.
+- Hydration consolidation must not alter locks/promo/collateral lots or total
+  value/basis, and must stay deterministic across loads.
+- Floatless bulk checkout must never select locked/escrowed/collateral offers
+  and must preserve promo caps, cost basis totals and tape/MIB consistency.
+- Slider state must not exceed refreshed stock/promo caps; server preview stays
+  authoritative on checkout.
+- Ticker rotation must not steal focus/clickability or violate reduced-motion
+  preferences; Trade layout must keep keyboard/filter/inventory access intact.
+- Raising sticker stock and relaxing the sticker share cap changes virtual
+  category FVM/capital-share math; verify category state never flips `Full`
+  (which would block buybacks) and that boot reconciliation preserves sold
+  units/concrete house stock on existing snapshots.
+- Buyback pressure/tape-impact tuning affects sale and buyback quotes across
+  stackable and unique items; keep caps/decay bounded, ensure promo pricing is
+  unchanged while active, and update existing pricing/buyback test expectations
+  deliberately.
+- Souvenir-only sticker detection depends on source `crates`/`tournament`
+  data; validate the exact 924 set against pinned source and ensure catalog
+  regeneration does not change unrelated tags/prices; hidden SKUs must stay in
+  the catalog for legacy inventory/snapshot compatibility.
