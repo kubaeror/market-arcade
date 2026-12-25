@@ -130,7 +130,7 @@ describe('BattleCasePicker', () => {
     const pinned = screen.getByTestId('battle-pinned-favorites')
     expect(pinned).toHaveTextContent('Favorite Rare Case')
     expect(
-      within(pinned).getByRole('button', { name: /Add Favorite Rare Case to battle/i }),
+      within(pinned).getByRole('button', { name: /^Add to battle.*Favorite Rare Case/i }),
     ).toBeInTheDocument()
 
     const favoriteButton = screen
@@ -239,8 +239,8 @@ describe('BattleCasePicker', () => {
     const addAlpha = screen
       .getAllByTestId('battle-case-option')
       .find((node) => node.getAttribute('data-case-id') === 'gcase_0001')!
-    await user.click(within(addAlpha).getByRole('button', { name: /Add Alpha Case to battle/i }))
-    await user.click(within(addAlpha).getByRole('button', { name: /Add Alpha Case to battle/i }))
+    await user.click(within(addAlpha).getByRole('button', { name: /^Add to battle.*Alpha Case/i }))
+    await user.click(within(addAlpha).getByRole('button', { name: /^Add to battle.*Alpha Case/i }))
     expect(screen.getByTestId('sequence-state')).toHaveTextContent(
       'gcase_0002,gcase_0001,gcase_0001',
     )

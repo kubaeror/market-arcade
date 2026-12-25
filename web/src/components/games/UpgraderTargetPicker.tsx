@@ -185,7 +185,7 @@ function TargetRow({
           size="sm"
           disabled={disabled}
           aria-pressed={selected}
-          aria-label={`Use ${name} as target`}
+          aria-label={`Use target: ${name}`}
           onClick={onUse}
         >
           Use target

@@ -189,8 +189,6 @@ export function BattleCasePicker({
     )
   }
 
-  const addButtonLabel = (card: GameCaseCardModel) => `Add ${card.name} to battle`
-
   const addButton = (card: GameCaseCardModel, compact = false) => {
     const count = selectedCounts.get(card.id) ?? 0
     const blocked = disabled || atLimit || !card.available
@@ -201,7 +199,11 @@ export function BattleCasePicker({
         size={compact ? 'xs' : 'sm'}
         fullWidth={!compact}
         disabled={blocked}
-        aria-label={addButtonLabel(card)}
+        aria-label={
+          count > 0
+            ? `Add to battle · in sequence ×${count}: ${card.name}`
+            : `Add to battle: ${card.name}`
+        }
         title={
           !card.available
             ? lockLabel || 'Case unavailable'

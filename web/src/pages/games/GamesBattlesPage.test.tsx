@@ -266,13 +266,12 @@ function renderBattles(options: {
 async function addCase(
   user: ReturnType<typeof userEvent.setup>,
   caseId: string,
-  name: string,
 ) {
   const option = (await screen.findAllByTestId('battle-case-option')).find(
     (node) => node.getAttribute('data-case-id') === caseId,
   )!
   await user.click(
-    within(option).getByRole('button', { name: `Add ${name} to battle` }),
+    within(option).getByRole('button', { name: /^Add to battle/ }),
   )
 }
 
@@ -287,7 +286,7 @@ describe('GamesBattlesPage', () => {
       ],
     })
 
-    await addCase(user, 'gcase_0001', 'Alpha Case')
+    await addCase(user, 'gcase_0001')
     await waitFor(() => expect(made.quoteCalls).toHaveLength(1))
     expect(made.quoteCalls[0].body).toEqual({
       case_ids: ['gcase_0001'],
@@ -337,12 +336,12 @@ describe('GamesBattlesPage', () => {
       ],
     })
 
-    await user.click(screen.getByRole('button', { name: 'Underdog' }))
-    expect(screen.getByRole('button', { name: 'Underdog' })).toHaveAttribute(
+    await user.click(screen.getByRole('button', { name: /^Underdog/i }))
+    expect(screen.getByRole('button', { name: /^Underdog/i })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
-    await addCase(user, 'gcase_0001', 'Alpha Case')
+    await addCase(user, 'gcase_0001')
     await waitFor(() => expect(made.quoteCalls).toHaveLength(1))
     expect(made.quoteCalls[0].body.mode).toBe('underdog')
 
@@ -419,7 +418,7 @@ describe('GamesBattlesPage', () => {
       ],
     })
 
-    await addCase(user, 'gcase_0001', 'Alpha Case')
+    await addCase(user, 'gcase_0001')
     const quoteErrors = await screen.findByTestId('battle-quote-errors')
     expect(quoteErrors).toHaveTextContent('insufficient_battle_bots')
     expect(quoteErrors).toHaveTextContent(
@@ -429,7 +428,7 @@ describe('GamesBattlesPage', () => {
     expect(screen.getByRole('button', { name: 'Execute battle' })).toBeDisabled()
     expect(made.executeCalls).toHaveLength(0)
 
-    await user.click(screen.getByRole('button', { name: '3-way' }))
+    await user.click(screen.getByRole('button', { name: /^3-way/i }))
     await waitFor(() => expect(made.quoteCalls).toHaveLength(2))
     expect(made.quoteCalls[1].body.opponents).toBe(2)
 
@@ -454,7 +453,7 @@ describe('GamesBattlesPage', () => {
   it('replayRevealUsesStoredResultNoMutation', async () => {
     const user = userEvent.setup()
     const made = renderBattles({ preferences: { instant_resolve: true } })
-    await addCase(user, 'gcase_0001', 'Alpha Case')
+    await addCase(user, 'gcase_0001')
     const executeButton = await screen.findByRole('button', { name: 'Execute battle' })
     await waitFor(() => expect(executeButton).toBeEnabled())
     await user.click(executeButton)
@@ -477,17 +476,17 @@ describe('GamesBattlesPage', () => {
     const user = userEvent.setup()
     const made = renderBattles({ preferences: { instant_resolve: true } })
     await screen.findAllByTestId('battle-case-option')
-    expect(screen.getByRole('button', { name: 'Highest' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /^Highest/i })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
-    expect(screen.getByRole('button', { name: '1v1' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /^1v1/i })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
 
     for (let index = 0; index < 5; index += 1) {
-      await addCase(user, 'gcase_0001', 'Alpha Case')
+      await addCase(user, 'gcase_0001')
       await waitFor(() => expect(made.quoteCalls.length).toBe(index + 1))
       expect(made.quoteCalls[index].body.case_ids).toHaveLength(index + 1)
       expect(made.quoteCalls[index].body.opponents).toBe(1)
@@ -510,7 +509,7 @@ describe('GamesBattlesPage', () => {
       '4',
       '5',
     ])
-    const addButtons = screen.getAllByRole('button', { name: /^Add .+ to battle$/i })
+    const addButtons = screen.getAllByRole('button', { name: /^Add to battle/ })
     expect(addButtons.every((button) => (button as HTMLButtonElement).disabled)).toBe(true)
 
     await user.click(screen.getAllByRole('button', { name: /Remove Alpha Case from battle/i })[0])
@@ -518,21 +517,21 @@ describe('GamesBattlesPage', () => {
     expect(made.quoteCalls[5].body.case_ids).toHaveLength(4)
     expect(
       screen
-        .getAllByRole('button', { name: 'Add Alpha Case to battle' })
+        .getAllByRole('button', { name: /^Add to battle.*Alpha Case/i })
         .some((button) => !(button as HTMLButtonElement).disabled),
     ).toBe(true)
 
-    await user.click(screen.getByRole('button', { name: '3-way' }))
+    await user.click(screen.getByRole('button', { name: /^3-way/i }))
     await waitFor(() => {
       const last = made.quoteCalls[made.quoteCalls.length - 1]
       expect(last.body.opponents).toBe(2)
     })
-    await user.click(screen.getByRole('button', { name: '4-way' }))
+    await user.click(screen.getByRole('button', { name: /^4-way/i }))
     await waitFor(() => {
       const last = made.quoteCalls[made.quoteCalls.length - 1]
       expect(last.body.opponents).toBe(3)
     })
-    await user.click(screen.getByRole('button', { name: '1v1' }))
+    await user.click(screen.getByRole('button', { name: /^1v1/i }))
     await waitFor(() => {
       const last = made.quoteCalls[made.quoteCalls.length - 1]
       expect(last.body.opponents).toBe(1)

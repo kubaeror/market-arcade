@@ -76,7 +76,6 @@ export function GameCaseCard({
       className={cn(
         'group relative flex min-w-0 flex-col overflow-hidden rounded-panel border border-line bg-surface p-3 shadow-card transition-colors hover:border-lavender-dim/55',
         layout === 'list' && 'sm:flex-row sm:items-stretch sm:gap-4',
-        !card.available && 'opacity-80',
       )}
     >
       {favoriteControl && (
@@ -84,7 +83,6 @@ export function GameCaseCard({
       )}
       <Link
         to={`/games/cases/${encodeURIComponent(card.id)}`}
-        aria-label={`${card.name} case details`}
         className={cn(
           'flex min-w-0 flex-1 outline-none',
           layout === 'list' ? 'gap-3' : 'flex-col',

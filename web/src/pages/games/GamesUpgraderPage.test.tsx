@@ -214,7 +214,7 @@ async function selectStake(user: ReturnType<typeof userEvent.setup>, id = 'inst_
 
 async function selectTarget(
   user: ReturnType<typeof userEvent.setup>,
-  name: RegExp | string = /Use AWP \| Dragon Lore as target/i,
+  name: RegExp | string = /Use target: AWP \| Dragon Lore/i,
 ) {
   const button = await screen.findByRole('button', { name })
   await user.click(button)
@@ -485,7 +485,7 @@ describe('GamesUpgraderPage', () => {
     expect(screen.getByTestId('upgrader-ladder-copy')).toHaveTextContent(/no stop or cash-out/i)
     expect(screen.getByTestId('upgrader-ladder-copy')).toHaveTextContent(/1-step plan stops on/i)
 
-    await selectTarget(user, /Use First Target as target/i)
+    await selectTarget(user, /Use target: First Target/i)
     await waitFor(() => expect(made.previewCalls.length).toBeGreaterThan(0))
     expect(made.previewCalls[0].body).toMatchObject({
       instance_ids: ['inst_1'],
@@ -499,7 +499,7 @@ describe('GamesUpgraderPage', () => {
     expect(steps[1]).toHaveAttribute('data-step-index', '1')
 
     await user.click(screen.getByRole('button', { name: /Select step 2/i }))
-    await selectTarget(user, /Use Second Target as target/i)
+    await selectTarget(user, /Use target: Second Target/i)
 
     await waitFor(() => {
       expect(
@@ -610,7 +610,7 @@ describe('GamesUpgraderPage', () => {
     await user.click(newUpgrade)
     expect(screen.queryByTestId('upgrader-result')).not.toBeInTheDocument()
     expect(screen.getByTestId('upgrader-selected-stake')).toHaveTextContent(/No stake selected/i)
-    expect(screen.getByRole('button', { name: /Use AWP \| Dragon Lore as target/i })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /Use target: AWP \| Dragon Lore/i })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
@@ -661,7 +661,7 @@ describe('GamesUpgraderPage', () => {
 
     await selectStake(user)
     expect(executeButton).toBeDisabled()
-    await selectTarget(user, /Use First Target as target/i)
+    await selectTarget(user, /Use target: First Target/i)
 
     const panel = screen.getByTestId('upgrader-preview-panel')
     await waitFor(() => {
@@ -679,7 +679,7 @@ describe('GamesUpgraderPage', () => {
     expect(made.previewCalls.length).toBeGreaterThan(0)
     expect(made.executeCalls).toHaveLength(0)
 
-    await selectTarget(user, /Use Second Target as target/i)
+    await selectTarget(user, /Use target: Second Target/i)
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Execute upgrade/i })).toBeEnabled()
     })
@@ -756,14 +756,14 @@ describe('GamesUpgraderPage', () => {
       ],
     })
     await selectStake(user)
-    await selectTarget(user, /Use Loading Target as target/i)
+    await selectTarget(user, /Use target: Loading Target/i)
     await waitFor(() => expect(made.previewCalls).toHaveLength(1))
     const loadingStep = screen.getByTestId('upgrader-ladder-step')
     expect(loadingStep).toHaveTextContent('Loading Target')
     expect(loadingStep).not.toHaveTextContent('skin-loading_target_fn_normal')
     expect(loadingStep).toHaveTextContent(/No valid preview yet/i)
 
-    await selectTarget(user, /Use Invalid Target as target/i)
+    await selectTarget(user, /Use target: Invalid Target/i)
     const panel = screen.getByTestId('upgrader-preview-panel')
     await waitFor(() => {
       expect(within(panel).getByText('upgrade_target_too_cheap')).toBeInTheDocument()

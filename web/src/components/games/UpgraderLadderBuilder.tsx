@@ -127,12 +127,12 @@ export function UpgraderLadderBuilder({
             >
               <button
                 type="button"
-                aria-label={`Select step ${index + 1}`}
                 aria-pressed={active}
                 disabled={disabled}
                 onClick={() => onActiveIndexChange(index)}
                 className="flex min-w-0 flex-1 items-center gap-2 text-left disabled:opacity-50"
               >
+                <span className="sr-only">Select step {index + 1} </span>
                 <span className="num flex size-6 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-[10px] font-bold text-text2">
                   {index + 1}
                 </span>
@@ -164,12 +164,12 @@ export function UpgraderLadderBuilder({
               </button>
               <button
                 type="button"
-                aria-label={`Remove step ${index + 1}`}
                 disabled={disabled || steps.length <= 1}
                 onClick={() => removeStep(index)}
                 className="rounded px-1.5 py-1 text-xs text-text3 transition-colors hover:text-loss disabled:opacity-30"
               >
-                ×
+                <span className="sr-only">Remove step {index + 1}</span>
+                <span aria-hidden>×</span>
               </button>
             </li>
           )

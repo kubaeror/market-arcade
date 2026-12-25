@@ -47,8 +47,8 @@ describe('BattleModeSelector', () => {
       />,
     )
 
-    const highest = screen.getByRole('button', { name: 'Highest' })
-    const underdog = screen.getByRole('button', { name: 'Underdog' })
+    const highest = screen.getByRole('button', { name: /^Highest/i })
+    const underdog = screen.getByRole('button', { name: /^Underdog/i })
     expect(highest).toHaveAttribute('aria-pressed', 'true')
     expect(underdog).toHaveAttribute('aria-pressed', 'false')
 
@@ -72,19 +72,19 @@ describe('BattleModeSelector', () => {
     await user.click(highest)
     expect(onModeChange).toHaveBeenLastCalledWith('highest')
 
-    expect(screen.getByRole('button', { name: '1v1' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /^1v1/i })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
-    await user.click(screen.getByRole('button', { name: '3-way' }))
+    await user.click(screen.getByRole('button', { name: /^3-way/i }))
     expect(onOpponentsChange).toHaveBeenCalledWith(2)
-    expect(screen.getByRole('button', { name: '3-way' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /^3-way/i })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
-    await user.click(screen.getByRole('button', { name: '4-way' }))
+    await user.click(screen.getByRole('button', { name: /^4-way/i }))
     expect(onOpponentsChange).toHaveBeenLastCalledWith(3)
-    expect(screen.getByRole('button', { name: '4-way' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /^4-way/i })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
@@ -100,10 +100,10 @@ describe('BattleModeSelector', () => {
         disabled
       />,
     )
-    expect(screen.getByRole('button', { name: 'Highest' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Underdog' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '1v1' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '3-way' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '4-way' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^Highest/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^Underdog/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^1v1/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^3-way/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /^4-way/i })).toBeDisabled()
   })
 })

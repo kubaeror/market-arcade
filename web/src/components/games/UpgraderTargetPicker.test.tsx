@@ -128,7 +128,7 @@ describe('UpgraderTargetPicker', () => {
     expect(row).toHaveTextContent('Target Alpha')
     expect(row).toHaveTextContent('$200.00')
     expect(within(row).getByTestId('upgrader-target-advisory-chance')).toHaveTextContent('47.50%')
-    await user.click(within(row).getByRole('button', { name: /Use Target Alpha as target/i }))
+    await user.click(within(row).getByRole('button', { name: /Use target: Target Alpha/i }))
     expect(made.onSelectTarget).toHaveBeenCalledWith(
       expect.objectContaining({ sku: 'skin-target-a', expected_value_cents: 20_000 }),
     )

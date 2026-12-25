@@ -80,7 +80,6 @@ export function BattleModeSelector({
             <button
               key={item.value}
               type="button"
-              aria-label={item.label}
               aria-pressed={active}
               disabled={disabled}
               onClick={() => onModeChange(item.value)}
@@ -143,7 +142,6 @@ export function BattleModeSelector({
               <button
                 key={item.value}
                 type="button"
-                aria-label={item.label}
                 aria-pressed={active}
                 disabled={disabled}
                 onClick={() => onOpponentsChange(item.value)}
