@@ -4,7 +4,7 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
   test('filters, sorts, saves filters and settles a below-Steam trade', async ({ ctx }) => {
     await ctx.createTrader({
       vaultCents: 100_000,
-      items: [{ sku: 'sticker-34_stack', quantity: 3 }],
+      items: [{ sku: 'sticker-10498_stack', quantity: 3 }],
       goto: '/trade',
     })
     const { page } = ctx
@@ -45,12 +45,12 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
     await page.getByLabel('Trade partner').selectOption('trade_desk')
     await expect(page).not.toHaveURL(/partner=/)
 
-    await page.getByLabel('Search Trade inventory').fill('Copenhagen 2024 Souvenir')
-    await expect(page).toHaveURL(/search=Copenhagen\+2024\+Souvenir/)
+    await page.getByLabel('Search Trade inventory').fill('IEM (Foil)')
+    await expect(page).toHaveURL(/search=IEM/)
     const siteCard = page
       .getByTestId('trade-grid')
       .getByTestId('trade-item-card')
-      .filter({ hasText: 'Copenhagen 2024 Souvenir Package' })
+      .filter({ hasText: 'Sticker | IEM (Foil) | Cologne 2026' })
       .filter({ has: page.locator('button[aria-pressed]:not([disabled])') })
       .first()
     await expect(siteCard).toBeVisible()
