@@ -45,12 +45,12 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
     await page.getByLabel('Trade partner').selectOption('trade_desk')
     await expect(page).not.toHaveURL(/partner=/)
 
-    await page.getByLabel('Search Trade inventory').fill('Banana')
-    await expect(page).toHaveURL(/search=Banana/)
+    await page.getByLabel('Search Trade inventory').fill('Copenhagen 2024 Souvenir')
+    await expect(page).toHaveURL(/search=Copenhagen\+2024\+Souvenir/)
     const siteCard = page
       .getByTestId('trade-grid')
       .getByTestId('trade-item-card')
-      .filter({ hasText: 'Sticker | Banana' })
+      .filter({ hasText: 'Copenhagen 2024 Souvenir Package' })
       .filter({ has: page.locator('button[aria-pressed]:not([disabled])') })
       .first()
     await expect(siteCard).toBeVisible()
