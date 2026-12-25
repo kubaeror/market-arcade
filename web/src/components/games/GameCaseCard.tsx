@@ -1,8 +1,9 @@
-import type { CSSProperties } from 'react'
+import { useMemo, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { Gamepad2, Lock, Star } from 'lucide-react'
 
 import type { GameCaseCard as GameCaseCardModel } from '../../api/games'
+import { useSkuLookup } from '../../hooks/useSkuLookup'
 import {
   gameFamilyLabel,
   gamePoolLabel,
@@ -44,11 +45,12 @@ export function GameCaseCard({
       aria-pressed={favorite}
       disabled={favoritePending}
       onClick={() => onToggleFavorite()}
+      data-active={favorite ? 'true' : 'false'}
       className={cn(
-        'flex size-7 items-center justify-center rounded-md border transition-all disabled:opacity-50',
+        'games-favorite flex size-7 items-center justify-center rounded-md border bg-canvas/85 transition-colors disabled:opacity-50',
         favorite
-          ? 'border-game-gold/60 bg-game-panel/80 text-game-gold shadow-[0_0_16px_-4px_rgba(255,209,102,0.7)]'
-          : 'border-game-line bg-game-panel/80 text-text2 hover:border-game-gold/55 hover:text-game-gold hover:shadow-[0_0_14px_-4px_rgba(255,209,102,0.55)]',
+          ? 'border-warn/55 text-warn'
+          : 'border-line text-text2 hover:border-warn/50 hover:text-warn',
       )}
     >
       <Star className="size-3.5" fill={favorite ? 'currentColor' : 'none'} aria-hidden />
@@ -58,7 +60,8 @@ export function GameCaseCard({
       data-testid="game-case-favorite"
       aria-label="Favorite case"
       title="Favorite case"
-      className="flex size-7 items-center justify-center rounded-md border border-game-gold/60 bg-game-panel/80 text-game-gold shadow-[0_0_16px_-4px_rgba(255,209,102,0.7)]"
+      data-active="true"
+      className="games-favorite flex size-7 items-center justify-center rounded-md border border-warn/55 bg-canvas/85 text-warn"
     >
       <Star className="size-3.5" fill="currentColor" aria-hidden />
     </span>
@@ -86,7 +89,7 @@ export function GameCaseCard({
       <Link
         to={`/games/cases/${encodeURIComponent(card.id)}`}
         className={cn(
-          'relative z-[2] flex min-w-0 flex-1 outline-none',
+          'games-card-link flex min-w-0 flex-1 outline-none',
           layout === 'list' ? 'gap-3' : 'flex-col',
         )}
       >
@@ -117,7 +120,7 @@ export function GameCaseCard({
             </span>
           )}
           {card.season_id && (
-            <span className="games-chip absolute top-2 left-2 capitalize">
+            <span className="games-chip absolute top-2 left-2 rounded-full border border-white/15 bg-black/55 px-2 py-0.5 text-[10px] font-medium text-text2 capitalize">
               {card.season_id}
             </span>
           )}
@@ -125,7 +128,7 @@ export function GameCaseCard({
 
         <div className="min-w-0 flex-1 pt-2.5 sm:pt-0">
           <div className="min-w-0 pr-9">
-            <h3 className="line-clamp-2 font-display text-sm leading-snug font-bold text-white sm:text-[15px]">
+            <h3 className="games-card-title line-clamp-2 font-display text-sm leading-snug font-semibold text-text">
               {card.name}
             </h3>
             <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-text3">
@@ -160,16 +163,16 @@ export function GameCaseCard({
 
           <div className="mt-3 flex flex-wrap items-end justify-between gap-2">
             <div>
-              <p className="num games-outcome-value text-xl leading-none font-bold">
+              <p className="num games-outcome-value games-card-price text-lg leading-none font-bold text-text">
                 {formatUsd(card.price_cents)}
               </p>
-              <p className="mt-1 text-[10px] tracking-[0.08em] text-text3 uppercase">
+              <p className="mt-1 text-[10px] tracking-wide text-text3 uppercase">
                 <span>Reference EV</span>{' '}
-                <span className="num text-text2">{formatUsd(card.reference_ev_cents)}</span>
+                <span className="num">{formatUsd(card.reference_ev_cents)}</span>
               </p>
               <p className="text-[10px] text-text3">
-                Live EV <span className="num text-text2">{formatUsd(card.live_ev_cents)}</span> ·{' '}
-                <span className="num text-text2">
+                Live EV <span className="num">{formatUsd(card.live_ev_cents)}</span> ·{' '}
+                <span className="num">
                   {formatPercentBps(card.reference_rtp_bps, { signed: false })} RTP
                 </span>
               </p>
@@ -198,15 +201,29 @@ export function GameCaseCard({
 }
 
 /** Presentation-only Case of the Day spotlight using unchanged server price
- * and odds/EV/RTP values (never a discount). */
-export function GameCaseSpotlight({ card }: { card: GameCaseCardModel }) {
+ * and odds/EV/RTP values (never a discount). Resolves catalog art from the
+ * card theme's hero SKUs when available, otherwise falls back to the icon. */
+export function GameCaseSpotlight({
+  card,
+  heroImage,
+}: {
+  card: GameCaseCardModel
+  heroImage?: string | null
+}) {
   const accent = card.theme.accent || '#806cf5'
+  const heroSkus = useMemo(
+    () => (heroImage ? [] : card.theme.hero_skus.slice(0, 1)),
+    [card.theme.hero_skus, heroImage],
+  )
+  const lookup = useSkuLookup(heroSkus, undefined, heroSkus.length > 0)
+  const resolvedHeroImage =
+    heroImage ?? (heroSkus.length > 0 ? (lookup.get(heroSkus[0])?.image ?? null) : null)
   return (
     <section
       data-testid="case-of-day"
       data-case-id={card.id}
       aria-label="Case of the Day"
-      className="games-card games-card-accent games-panel-glow relative min-w-0 overflow-hidden rounded-panel border border-line-strong bg-surface p-4 shadow-card"
+      className="games-card games-card-accent games-panel-glow group relative min-w-0 overflow-hidden rounded-panel border border-line-strong bg-surface p-4 shadow-card"
       style={
         {
           '--games-accent': accent,
@@ -216,12 +233,26 @@ export function GameCaseSpotlight({ card }: { card: GameCaseCardModel }) {
     >
       <div className="relative z-[2] flex min-w-0 flex-col gap-4 sm:flex-row sm:items-center">
         <div
+          data-has-art={resolvedHeroImage ? 'true' : 'false'}
           className="games-art-stage games-spotlight-art flex size-20 shrink-0 items-center justify-center rounded-2xl border border-white/10"
           style={{
             background: `radial-gradient(100% 100% at 50% 30%, ${accent}44, var(--games-art-bg, var(--color-hero-to)) 80%)`,
           }}
         >
-          <Gamepad2 className="size-10" style={{ color: accent }} aria-hidden />
+          {resolvedHeroImage && (
+            <img
+              src={`/images/${encodeURIComponent(resolvedHeroImage)}`}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              className="games-spotlight-image hidden max-h-[82%] max-w-[82%] object-contain drop-shadow-[0_12px_18px_rgba(0,0,0,0.5)] transition-transform duration-300 group-hover:scale-105"
+            />
+          )}
+          <Gamepad2
+            className="games-spotlight-fallback size-10"
+            style={{ color: accent }}
+            aria-hidden
+          />
         </div>
         <div className="min-w-0 flex-1">
           <p className="games-kicker text-[10px] font-semibold tracking-[0.14em] text-lavender uppercase">

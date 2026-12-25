@@ -358,7 +358,7 @@ export function GameResultActions({
     <section
       aria-label="Game result actions"
       data-testid="game-result-actions"
-      className="games-panel min-w-0 space-y-2.5 rounded-panel border border-line bg-surface p-3"
+      className="games-panel games-result-actions min-w-0 space-y-2.5"
     >
       <div className="flex flex-wrap items-center gap-2">
         <Button

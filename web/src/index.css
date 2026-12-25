@@ -344,7 +344,6 @@
   .games-theme {
     --games-accent: var(--color-game-violet);
     --games-art-bg: #0b0920;
-    --games-stage-bg: linear-gradient(180deg, rgb(25 22 56 / 0.9), rgb(7 6 20 / 0.96));
     background:
       radial-gradient(70% 46% at 12% 0%, rgb(59 130 255 / 0.16), transparent 62%),
       radial-gradient(60% 42% at 92% 0%, rgb(139 92 255 / 0.18), transparent 64%),
@@ -393,15 +392,6 @@
       inset 0 1px 0 rgb(255 255 255 / 0.07),
       0 20px 46px -30px rgb(0 0 0 / 0.95);
     color: #f4f5ff;
-  }
-
-  .games-theme .games-panel-glow {
-    border-color: var(--color-game-line-strong);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.08),
-      0 0 0 1px rgb(139 92 255 / 0.14),
-      0 22px 52px -28px var(--color-game-glow-cyan),
-      0 26px 64px -34px var(--color-game-glow-violet);
   }
 
   .games-theme .games-hero {
@@ -506,6 +496,19 @@
       linear-gradient(160deg, var(--color-game-panel-2), var(--color-game-panel));
     background: var(--games-spotlight-bg);
     border-color: color-mix(in srgb, var(--games-accent) 40%, var(--color-game-line));
+  }
+
+  .games-theme .games-panel-glow {
+    border-color: var(--color-game-line-strong);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.08),
+      0 0 0 1px rgb(139 92 255 / 0.14),
+      0 22px 52px -28px var(--color-game-glow-cyan),
+      0 26px 64px -34px var(--color-game-glow-violet);
+  }
+
+  .games-theme .games-card-accent.games-panel-glow {
+    border-color: color-mix(in srgb, var(--games-accent) 46%, var(--color-game-line-strong));
   }
 
   .games-theme .games-card-accent:hover,
@@ -671,6 +674,14 @@
     height: 6rem;
   }
 
+  .games-theme .games-spotlight-image {
+    display: block;
+  }
+
+  .games-theme .games-spotlight-art[data-has-art='true'] .games-spotlight-fallback {
+    display: none;
+  }
+
   .games-theme .games-replay-panel {
     padding: 1rem;
   }
@@ -803,6 +814,107 @@
     color: #ffffff;
     text-shadow: 0 0 16px rgb(53 231 255 / 0.28);
   }
+
+  /* Shared-component semantics: all game styling lives here under .games-theme
+     so unthemed pages (hub, history, battles/upgrader until Batch 2) keep the
+     default storefront classes untouched. */
+  .games-theme .games-card-link {
+    position: relative;
+    z-index: 2;
+  }
+
+  .games-theme .games-card-title {
+    font-weight: 700;
+    color: #ffffff;
+  }
+
+  @media (min-width: 640px) {
+    .games-theme .games-card-title {
+      font-size: 0.9375rem;
+    }
+  }
+
+  .games-theme .games-card-price {
+    font-size: 1.25rem;
+  }
+
+  .games-theme .games-favorite {
+    border-color: var(--color-game-line);
+    background-color: rgb(17 15 39 / 0.8);
+    transition:
+      color 140ms ease,
+      border-color 140ms ease,
+      box-shadow 140ms ease;
+  }
+
+  .games-theme .games-favorite:hover:not(:disabled) {
+    border-color: rgb(255 209 102 / 0.55);
+    color: var(--color-game-gold);
+    box-shadow: 0 0 14px -4px rgb(255 209 102 / 0.55);
+  }
+
+  .games-theme .games-favorite[data-active='true'] {
+    border-color: rgb(255 209 102 / 0.6);
+    background-color: rgb(17 15 39 / 0.8);
+    color: var(--color-game-gold);
+    box-shadow: 0 0 16px -4px rgb(255 209 102 / 0.7);
+  }
+
+  .games-theme .games-filter-label {
+    color: rgb(53 231 255 / 0.75);
+    letter-spacing: 0.1em;
+  }
+
+  .games-theme .games-filter-input {
+    border-color: var(--color-game-line);
+    background-color: rgb(7 6 20 / 0.7);
+    transition:
+      border-color 140ms ease,
+      box-shadow 140ms ease;
+  }
+
+  .games-theme .games-filter-input:focus {
+    border-color: rgb(53 231 255 / 0.6);
+  }
+
+  .games-theme .games-filter-footer {
+    border-top: 1px solid color-mix(in srgb, var(--color-game-line) 70%, transparent);
+    padding-top: 0.625rem;
+  }
+
+  .games-theme .games-view-toggle {
+    border-color: var(--color-game-line);
+    border-radius: 9999px;
+    background-color: rgb(7 6 20 / 0.6);
+    padding: 0.25rem;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  }
+
+  .games-theme .games-view-toggle-btn {
+    border: 1px solid transparent;
+    border-radius: 9999px;
+    padding: 0.25rem 0.75rem;
+    transition:
+      color 150ms ease,
+      border-color 150ms ease,
+      background-color 150ms ease,
+      box-shadow 150ms ease;
+  }
+
+  .games-theme .games-view-toggle-btn[aria-pressed='true'] {
+    border-color: rgb(53 231 255 / 0.5);
+    background-image: linear-gradient(
+      90deg,
+      rgb(53 231 255 / 0.2),
+      rgb(139 92 255 / 0.25)
+    );
+    color: #ffffff;
+    box-shadow: 0 0 14px -2px rgb(53 231 255 / 0.55);
+  }
+
+  .games-theme .games-result-actions {
+    padding: 0.75rem;
+  }
 }
 
 @keyframes game-glow-pulse {
@@ -866,5 +978,18 @@
     box-shadow:
       0 0 0 1px rgb(255 209 102 / 0.68),
       0 0 34px -6px rgb(53 231 255 / 0.55);
+  }
+}
+
+/* Explicit reduced-motion override (unlayered so it outranks the themed
+   animation rules without relying on the global !important backstop). */
+@media (prefers-reduced-motion: reduce) {
+  .games-theme .games-reel-track-settle,
+  .games-theme .games-reel-card-settle,
+  .games-theme .games-gauge::after,
+  .games-theme .games-hero::after,
+  .games-theme .games-card:hover::after,
+  .games-theme .games-card:focus-within::after {
+    animation: none;
   }
 }

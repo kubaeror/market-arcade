@@ -237,8 +237,42 @@ describe('GameCaseDetailPage', () => {
     }
   })
 
-  it('renders the opening reel final state immediately without animation under reduced motion/instant resolve', async () => {
+  it('renders the opening reel final state immediately without animation under reduced motion alone', async () => {
     setReducedMotion(true)
+    const outcomes = [
+      makeOutcome(),
+      makeOutcome({
+        item_id: 'inst_2',
+        sku: 'skin-mystery_fn_normal',
+        estimated_value_cents: 9_999,
+        roll_bps: 9_900,
+      }),
+    ]
+    renderDetail({
+      preferences: { instant_resolve: false },
+      openHandlers: [() => jsonResponse(envelope(makeOpenResult({ qty: 2, outcomes })))],
+    })
+    await screen.findByTestId('game-odds-total')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Open case/i }))
+    await waitFor(() => expect(screen.getAllByTestId('game-outcome')).toHaveLength(2))
+
+    const reel = screen.getByTestId('game-opening-reel')
+    expect(reel).toHaveAttribute('data-animated', 'false')
+    expect(reel).toHaveAttribute('data-revealed-count', '2')
+    expect(screen.getByTestId('game-opening-reel-track')).not.toHaveClass(
+      'games-reel-track-settle',
+    )
+    const cards = screen.getAllByTestId('game-opening-reel-card')
+    expect(cards).toHaveLength(2)
+    for (const card of cards) {
+      expect(card).not.toHaveClass('games-reel-card-settle')
+    }
+    expect(screen.queryByRole('button', { name: /Skip reveal/i })).not.toBeInTheDocument()
+  })
+
+  it('renders the opening reel final state immediately without animation under instant_resolve alone', async () => {
+    setReducedMotion(false)
     const outcomes = [
       makeOutcome(),
       makeOutcome({
