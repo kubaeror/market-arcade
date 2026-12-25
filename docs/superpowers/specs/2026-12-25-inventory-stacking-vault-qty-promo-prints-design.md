@@ -2,6 +2,7 @@
 
 Date: 2026-12-25
 Status: Approved (2026-12-25) — includes user amendments: souvenir-only stickers completely untradable, larger sticker stock, stronger buyback impact for all tradable items.
+Deploy assumption (2026-12-25, user-approved): production database may be completely reset at deploy (fresh world). Existing-world migrations for sticker config/baseline and PriceBook mapping are therefore NOT required for this release; the plan relies on fresh world creation with the new catalog/config/PriceBook. Serde defaults stay for legacy fixture decoding; golden fixtures are updated to current catalog/config. Do NOT implement `hydrate_rules_from_config` legacy-value migrations, `supply_baseline_version`/legacy baseline helper/union scan, or `AppliedPriceBook.mapping_fingerprint` unless a test genuinely requires it.
 Scope: follow-ups discovered during production verification:
 
 1. Stack identical stackable drops and consolidate already-broken inventory lots.
@@ -471,27 +472,17 @@ Fix:
   source has them. Regeneration command must use `--full` (committed catalog is
   the 38,346-SKU full catalog) and keep `--generated-at
   2026-12-20T00:00:00Z`.
-- Make PriceBook boot apply recompute references when catalog mappings change:
-  add `AppliedPriceBook.mapping_fingerprint` (additive `#[serde(default)]`
-  string, deterministic fingerprint over sorted `(sku, market_hash_name, phase?)`
-  catalog mapping rows including `None` names/phases; empty legacy value forces
-  recompute) and include it in the `Unchanged` early-return comparison in
-  `market/pricebook.rs`. Compute the fingerprint **before** the early return.
-  Engine currently has no `sha2` dependency: either add `sha2` to engine
-  (update Cargo.lock/audit) or use an existing deterministic engine hash and
-  document the choice; do not depend on server-only code. Unchanged artifact +
-  unchanged mapping stays revision-neutral; changed mapping re-applies
-  references/supply tiers at boot without a reset; new worlds use PriceBook
-  references from creation. Document whether `/api/market-data/status` exposes
-  the fingerprint (default: keep existing summary fields unchanged).
-- Verify expected references from `data/pricebook.json`:
+- PriceBook mapping fingerprint / existing-world boot re-apply is **deferred**
+  under the fresh-world reset deploy assumption: container mapping + fresh
+  world creation covers production. Do not add `AppliedPriceBook.mapping_fingerprint`
+  or new engine hash dependencies in this release; keep existing unchanged
+  behavior and tests. Verify expected references from `data/pricebook.json`:
   ESL One Katowice 2015 Cobblestone Souvenir Package median 96,838 cents
   ($968.38), DreamHack 2014 Cobblestone Souvenir Package median 1,023,286 cents
   ($10,232.86); promo discounts apply to these references. Add regression tests
-  for both SKUs, container mapping coverage, legacy summary without fingerprint
-  re-applying, and unchanged mapping+sha remaining `Unchanged`. Update golden
-  snapshot fixtures/fingerprints affected by the catalog change in the same
-  batch.
+  for both SKUs and container mapping coverage (fresh-world references resolve
+  from live medians). Update golden snapshot fixtures/fingerprints affected by
+  the catalog change in the same batch.
 
 ## 10. Float Museum ranking and display
 
@@ -615,51 +606,28 @@ production has 143,319 sticker units (top 80).
   ceiling and mark the category `Full`, blocking buybacks. The scaling
   denominator stays the catalog sticker SKU count (11,927) even though hidden
   souvenir-only stock is excluded from units/FVM sums.
-- **Existing config migration (P0):** `hydrate_rules_from_config` only replaces
-  whole default sections, so existing snapshots keep old sticker caps and old
-  buyback weight. Add explicit legacy-value migrations in hydration (only when
-  the loaded value matches the exact old default, preserving unrelated
-  non-default overrides): sticker caps `(4,000, 3,000,000, 600)` →
-  `(100,000, 80,000,000, 15,000)` and
-  `venue_weights_bps.vault_buyback 6,000` → `10,000`; give every new config
-  field a **field-level** serde default (where the struct has no struct-level
-  default). Update golden fixtures/fingerprints (`v1_current.json`,
-  `snapshot_migrations.rs`, `games_snapshot.rs`) in the same batch that changes
-  config/catalog; recompute `vault.category_states` at the end of hydration
-  after migrations/hidden-stock exclusion. Add migration tests with a snapshot
-  containing non-default unrelated fields.
+- **Existing config migration — DROPPED under reset deploy assumption:** do not
+  implement `hydrate_rules_from_config` legacy-value migrations for sticker
+  caps or buyback venue weight. Fresh world creation uses the new config
+  directly. Still give every new config field a **field-level** serde default
+  (`TapeImpactValuation` has no struct-level default; legacy fixtures must
+  decode) and update golden fixtures/fingerprints (`v1_current.json`,
+  `snapshot_migrations.rs`, `games_snapshot.rs`) to current catalog/config in
+  the same batch that changes them.
 - Expected stock: sticker baseline total ~10.0M units across ~11,003 sold
   sticker SKUs after souvenir-only exclusion; per-SKU 200 (tier 0 / fallback
   floor) up to 6,400 (tier 5). Buyback headroom remains in caps.
-- **Existing-world baseline migration (P0):** changing the baseline table must
-  not require a reset, and must work for worlds with or without an
-  `AppliedPriceBook`. Add a persisted baseline version (e.g.,
-  `VaultState.supply_baseline_version: u32`, serde default 0; set current
-  version in seed/new-world paths so fresh worlds are not treated as legacy) —
-  do not rely on bumping `SUPPLY_TIER_FORMAT_VERSION` alone. Add a dedicated
-  hydration migration function before/reconciled with PriceBook supply
-  handling. When version is old:
-  1. compute the legacy baseline using a frozen old helper
-     (`[1,4,8,16,36,80]` table, `[10,60]` fallback; not the new helper);
-  2. scan the union of `vault.skus` and `vault.stock_units` (SKUs with only a
-     stock override and no materialized state must migrate too) and derive
-     legacy `virtual_sold_units` from the legacy baseline **before** switching
-     to the new baseline (otherwise old stock overrides look like huge sales);
-  3. preserve concrete house stock (buybacks), set `virtual_remaining =
-     max(new_baseline - sold_units, 0)`, stock override = concrete + remaining
-     (drop override when equal to new baseline);
-  4. resync materialized `SkuVaultState.target_units_micro`/intake state and
-     recompute category states; set the new baseline version so a second
-     hydration is a no-op. Hydration stays deterministic/idempotent and
-     revision-neutral when nothing changes. Test legacy snapshot with a
-     stock-only override, missing `vault.skus` entry and missing
-     `virtual_sold_units`.
+- **Existing-world baseline migration — DROPPED under reset deploy assumption:**
+  do not implement `supply_baseline_version`, frozen legacy baseline helper, or
+  union-scan hydration migration. Production DB reset creates a fresh world
+  with the new baseline directly. Existing legacy snapshot fixtures must still
+  decode via serde defaults and existing snapshot tests updated where sticker
+  stock expectations change.
 - Tests: sticker tier table/fallback and category-aware target callers,
-  category cap scaling/relaxed share, existing-world baseline/config migration
-  preserves sold units/concrete stock, legacy snapshot derivation, sticker
-  category not `Full` after baseline application, buyback still accepted;
-  update existing virtual stock/caps/intake/pricebook tests that hardcode old
-  sticker stock/caps (largest test-churn area).
+  category cap scaling/relaxed share, sticker category not `Full` after baseline
+  application, buyback still accepted; update existing virtual
+  stock/caps/intake/pricebook tests that hardcode old sticker stock/caps
+  (largest test-churn area).
 
 ## 13. Buyback price impact (`skup`) — all tradable items
 
@@ -708,24 +676,23 @@ Trade/Exchange buyback prints; liquidation keeps its own venue weight).
   promo-priced; pressure still lowers reference/next buyback quote and applies
   when promo ends. Non-tradable items (keys, collectibles, souvenir-only
   stickers) have buyback disabled as today and are unaffected.
-- Config plumbing and legacy migration: add fields to `domain`
-  `TapeImpactValuation` / `VaultPricingConfig` with **field-level** serde
-  defaults (`TapeImpactValuation` has no struct-level default; legacy fixtures
-  must decode), importer `TapeImpactRules` / `VaultPricing` +
-  `config_build.rs`, regenerate `data/content/config.json`, update docs
-  `CONTENT.md`/`API.md`. Add hydration migration for legacy
-  `venue_weights_bps.vault_buyback 6,000 -> 10,000` (only when it matches the
-  old default) and update golden fixtures/fingerprints (`v1_current.json`,
-  `snapshot_migrations.rs`, `games_snapshot.rs`) in the config batch.
-  `SkuVaultState::buyback_pressure_bps` is additive (no snapshot version bump).
+- Config plumbing (no legacy migration under reset deploy assumption): add
+  fields to `domain` `TapeImpactValuation` / `VaultPricingConfig` with
+  **field-level** serde defaults (`TapeImpactValuation` has no struct-level
+  default; legacy fixtures must decode), importer `TapeImpactRules` /
+  `VaultPricing` + `config_build.rs`, regenerate `data/content/config.json`,
+  update docs `CONTENT.md`/`API.md`. Do NOT add hydration migration for old
+  `venue_weights_bps.vault_buyback 6,000`; fresh world uses new config. Update
+  golden fixtures/fingerprints (`v1_current.json`, `snapshot_migrations.rs`,
+  `games_snapshot.rs`) in the config batch. `SkuVaultState::buyback_pressure_bps`
+  is additive (no snapshot version bump).
 - Tests: single/bulk buyback reference moves per exact formula and cap;
   pressure raises/lowers sale and next buyback quote for both stackables and
   unique instances; all buyback print paths add pressure (Vault buyback stack +
   instance, Shop Trade/Exchange, sim/games); liquidation excluded; decay
-  reaches 0; promo sale price unaffected; legacy config JSON defaults and
-  legacy snapshot weight migration; existing pricing/shop/buyback/games
-  expectations updated deliberately; sticker stock stays below category cap so
-  buyback accepted.
+  reaches 0; promo sale price unaffected; legacy config JSON defaults; existing
+  pricing/shop/buyback/games expectations updated deliberately; sticker stock
+  stays below category cap so buyback accepted.
 
 ## 14. Souvenir-only stickers
 
