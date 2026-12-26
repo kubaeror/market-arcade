@@ -155,17 +155,20 @@ music kits have no market name and are not tradable in CS2.
 
 ### 4.3 Sticker eligibility: no stickers on knives or gloves
 
-- Real CS2 rule: only weapon skins (pistols/rifles/SMGs/heavy and default
-  weapons) can take stickers; **knives**, **gloves** and agents have no sticker
-  slots. Current engine only checks `!meta.stackable` (unique instance), seed
-  generators apply stickers to arbitrary unique variants and Vault/inventory UI
-  displays `4 free sticker slots` for every unique instance.
-- Fix in engine: shared `sticker_slots_for_sku`/eligibility helper keyed on
-  catalog base category (`knives`, `gloves`, `agents` have 0 slots; weapon
-  skins have configured max slots). Enforce in sticker preview/apply
-  validation, seed sticker application (Trade Desk partner/desk/other seeded
-  uniques), valuation uplift/EV assumptions, and any auto-seed path; allow
-  scraping an already-applied legacy sticker only as cleanup if needed.
+- Real CS2 rule (since Feb 2024): weapon skins (pistols/rifles/SMGs/heavy and
+  default weapons) can take up to **5** stickers; **knives**, **gloves** and
+  **agents** have **0** sticker slots. Current engine only checks
+  `!meta.stackable` (unique instance), caps at 4 everywhere, seed generators
+  apply stickers to arbitrary unique variants, `bot_sticker_craft` only checks
+  `stickers.len() < 4`, and Vault/inventory UI displays `4 free sticker slots`
+  for every unique instance.
+- Fix in engine: shared `sticker_slots_for_sku`/`sticker_max_slots` helper
+  keyed on catalog base category (`knives`, `gloves`, `agents` = 0; eligible
+  weapon skins = 5). Enforce in sticker preview/apply validation,
+  `bot_sticker_craft` target selection, seed sticker application (Trade Desk
+  partner/desk/other seeded uniques), valuation uplift/EV assumptions, and any
+  auto-seed path; allow scraping an already-applied legacy sticker only as
+  cleanup if needed. Update UI slot/copy/tests to 5/0.
 - Fix in web/API: `InstanceDetailDrawer`/`StickerCraftModal` disable Apply with
   a clear reason for knives/gloves; `VaultInstanceList` and inventory/trade
   cards do not advertise free sticker slots on ineligible items; hide/omit
@@ -691,15 +694,18 @@ Scale, performance & state budgets:
 1. **Catalog cleanup + sticker eligibility + reset readiness:** importer
    exclusions (10 capsules, 6 music kits), regenerate catalog/validators/
    goldens/docs; full DB wipe + fresh seed 730 rollout checks; shared
-   sticker-slot eligibility helper (no stickers/slots on knives/gloves/agents),
-   engine validation, seed cleanup, valuation/UI.
+   sticker-slot eligibility helper (5 slots on eligible weapon skins, 0 on
+   knives/gloves/agents), engine validation, bot craft target filter, seed
+   cleanup, valuation/UI.
 2. **Naming + money audit:** DTO display names/name resolver, fix all P0/P1
    raw-name surfaces (§5); server USD copy/structured errors, shared input
    parsers, replay/CSV consistency, round-trip tests (§5.1).
 3. **Transfers, top-ups & balance accounting:** implement/verify §4.5 across
    every settlement path and recipient type; immediate recipient balance/net
    worth/agent treasury updates, receipts/tape visibility, conservation/refund
-   tests/harness. (Independent of simulation rewrite.)
+   tests/harness; remove implicit faucet provisioning and replace with explicit
+   external-sector/treasury funding accounts + world money-supply accounting.
+   (Independent of simulation rewrite.)
 4. **Grouping & trade/Vault buy-all:** shared group helpers; Inventory bundle
    qty/actions; Trade grouped cards/selection/confirm aggregation; Vault offer
    selection + Buy all; consistent Select all/Clear across all inventory
@@ -711,20 +717,29 @@ Scale, performance & state budgets:
    account per firm/rival, no shared legacy actors), procedural identity
    generator and population bands (~1,000 active default, 2,000 stress),
    dynamic flippers/entrants/bankruptcies/retirements and archive, generated
-   firms in rivals/league/directory/Exchange partners with dynamic rival
-   reassignment, compact snapshot encoding and bounded scheduler; full-asset
-   isolation/accounting tests + harness (§4.4, §8.2).
-7. **Account-backed Market/Vault liquidity + UI parity:** sharded liquidity
-   desks/agent strategies covering every tradable SKU, real account-owned
-   offers/bids/fills/settlement, depth/offer/level selection and u32 unique
-   offer slots, Market/Vault API+UI integration replacing display-only/
-   indicative panels, concrete owner attribution in tape/receipts, active
-   market makers/agents print; tests (§8.3, §8.4).
-8. **Dynamics, volatility, scale & deploy:** faster all-SKU price fluctuations
-   (speed-aware §8.5), full-sim flow/momentum/regime behavior, snapshot/perf
-   benchmarks at 1,000 active (2,000 stress), full harness short+long, web
-   typecheck/lint/tests/build/bundle/E2E, docs, final review, confirmed full DB
-   wipe + fresh-world seed 730 deploy with post-deploy verification.
+   firms wired into rivals/league/directory/Exchange partners/Wanted/Quiet/
+   public profiles with dynamic rival reassignment; live per-agent accounting/
+   risk budgets/PnL; macro external-sector funding + money-supply ledger;
+   compact persistence/transaction architecture and bounded fair scheduler;
+   full-asset isolation/accounting/conservation tests + harness (§4.4, §8.2,
+   §12 P0 2/6/7/8/10).
+7. **Account-backed Market/Vault liquidity + multi-venue agents + UI parity:**
+   indexed per-SKU order books/matching (O(levels), price-time queues, no
+   cancel-all flicker), sharded liquidity desks/agent strategies covering every
+   tradable SKU; real account-owned offers/bids/fills/settlement; depth/offer/
+   level selection and u32 unique offer slots; global supply/float/unique-
+   instance ledger and case/trade-up/sticker/armory supply chain; continuous
+   participation across Exchange/OTC/Quiet/Wanted/Lots/Predictions/Games;
+   Market/Vault API+UI integration replacing display-only/indicative panels,
+   owner attribution in tape/receipts, active market makers/agents print;
+   tests (§8.3, §8.4, §12 P0 1/3/5).
+8. **Dynamics, realism, scale & deploy:** faster all-SKU price fluctuations
+   (speed-aware §8.5), heterogeneous beliefs/fundamentals/news diffusion/
+   seasonality/NPC rivalries (§12 P0 4/11), UI/API pagination+observability,
+   snapshot/commit/matching perf benchmarks at 1,000 active (2,000 stress),
+   multi-week soak/invariant harness, full harness short+long, web typecheck/
+   lint/tests/build/bundle/E2E, docs, final review, confirmed full DB wipe +
+   fresh-world seed 730 deploy with post-deploy verification.
 
 Phases 1–5 can ship before the simulation rewrite while phases 6–8 are built;
 phase 6 feeds phase 7, which resolves Market Maker/rival public activity.
@@ -759,6 +774,17 @@ Each phase can land as a separate PR/branch once planned.
   recipient balance+net worth rise by exact amount, agent spends received
   funds next action, refunds/idempotency/conservation hold; top-ups never
   vanish into house unless house is counterparty.
+- Full-sim gap items (§12 P0): every venue/archetype has continuous real
+  economic activity; generated firms first-class in leaderboard/rivals/league/
+  directory; indexed order book matching O(levels) with no cancel-all flicker;
+  all-SKU price formation from account flows/fundamentals; conserved global
+  supply/float/unique ledger with true 5-slot sticker eligibility; no implicit
+  money faucets and tracked external-sector/money supply; live per-agent
+  accounting/risk budgets; mutation/commit persistence benchmarked at 1,000/
+  2,000 agents without full-world clone blowups; fair deterministic scheduler
+  and deadline preservation across x1/x1000/catch-up; NPC news/rival dynamics;
+  multi-week soak with wealth/inflation bounds and zero account/conservation
+  violations; paginated/observable UI/API.
 - Volatility: deterministic samples across tiers/all-SKU untouched + touched;
   x1000 realized ranges > x1; bounds/positive prices/snapshot cap/no riskless
   loop; charts/offers move coherently.
@@ -826,3 +852,171 @@ Each phase can land as a separate PR/branch once planned.
 - Name/money audit findings (P0/P1/P2 surfaces, raw-cent server strings,
   divergent dollar parsers; audit report at `/tmp/opencode/name-audit.md`) are
   folded into phases 1–2 above.
+- Full-simulation gap audit (§12) is accepted as part of scope: P0 gaps
+  (agent participation across all venues, indexed order book/matching, global
+  supply/float ledger, macro money/external-sector accounting, live per-agent
+  accounting/risk budgets, compact incremental persistence, heterogeneous
+  beliefs/news, 5-slot sticker eligibility) must be implemented/tested before
+  calling the result a "full simulation"; P1 realism upgrades are tracked and
+  scheduled without weakening P0 invariants.
+
+## 12. Full-simulation & realism gap audit (checked 2026-12-26)
+
+Audit of current engine + current spec against "full simulation, huge scale,
+realism". Already covered: per-rival isolated accounts, ~1,000 active/2,000
+stress population, procedural dynamic firms, account-owned liquidity for every
+SKU, speed-aware volatility, transfer/top-up credit invariant, full DB wipe,
+name/money cleanup, grouping/bulk actions. Confirmed missing items:
+
+### P0 — required before this is a credible full simulation
+
+1. **Agent participation & venue coverage.** Bot venue activity is a single
+   global round-robin: `bot_venue_activity_for_tick`
+   (`sim/bots/venues/mod.rs:179-210`) wakes only ONE eligible firm every 4
+   ticks, cycling 9 venue slots (Exchange/OTC/Quiet/Bundle/Auction/
+   Liquidation/Circle); bots don't fulfill Wanted ads (only create), don't post
+   Quiet indications (only take house indications), don't create/counter
+   Exchange offers beyond that single slot, don't play Games
+   battles/upgrader/cases, and only analyst+whale archetypes trade predictions
+   (`sim/bots/archetypes/predictions.rs`, `market.rs`). Only ~5 focus SKUs per
+   firm and 4 per market maker; legacy backed MM is one actor capped at 128 SKUs
+   (`market/backed.rs`). Required: continuous multi-venue agent ecosystems
+   (makers/takers/arbitrageurs/collectors/unboxers/casuals/analysts) acting
+   from opportunities + indexed event queues, not one global action per 4
+   ticks; bots create/fill/cancel Wanted, Quiet, Exchange/OTC, lots/auctions,
+   predictions, containers/trade-ups/sticker crafts/armory and (where sensible)
+   game sinks; every active firm should show real economic activity.
+2. **Dynamic population actually wired everywhere.** Current roster is static
+   `firms.json` (28) and `spawn_bot_entrant` only runs after bankruptcy of a
+   former firm (7-day delay, 8-name pool, inherits same-archetype tier/
+   categories). Leaderboard (`leagues/views.rs`) and rival resolution
+   (`world_events/rivals/mod.rs`, `ledger.rs`) read `leagues.content.firms` /
+   pools, not generated agents. Required: generated firms first-class in
+   leaderboard (paginated/searchable), rivals, league divisions, Exchange
+   partner lists, Wanted/Quiet/public profiles and old-tape history; archive
+   tombstones; content validators/goldens updated; identity generator with
+   unique names/slugs/initials/colors/bios/strategies (no collisions/abuse).
+3. **Market microstructure & matching performance.** Matching/preview linearly
+   scans ALL open orders across the world per fill/preview
+   (`market/matching.rs` `collect_virtual_orders`/`choose_best_index`) and
+   the book is a global `BTreeMap<order_id, Order>`; there is no per-SKU
+   price-level index/price-time queue. At 1,000 agents/orders this is O(total
+   orders × fills). Required: indexed per-SKU order books (price levels +
+   FIFO queues), O(levels) quote/match/preview, partial fills, cancel/replace
+   priority, quote TTL/requote without cancel-all flicker (currently
+   `bot_market_maker` cancels ALL firm orders every cadence in
+   `sim/bots/actions/market.rs`), maker/taker fee economics, self-trade
+   prevention, iceberg/hidden-size priority, and account-backed multi-level
+   ladders.
+4. **All-SKU price formation & heterogeneous agents.** `on_market_tick`
+   reprices only materialized `market.skus` states (`market/tick.rs`), so the
+   vast majority of 38k SKUs remain static at seed until touched; backed MM
+   quotes a single actor/limited list. Agents share one FVM/catalog model with
+   small bias/margins; no heterogeneous beliefs, fundamental/supply-demand
+   models (case EV, trade-up parity, float/pattern scarcity, collection/
+   event/news forecasts), private signals, learning/strategy evolution, or
+   inventory-risk optimization. Required: deterministic all-SKU price process
+   driven by real account flows + fundamentals; differentiated agent models/
+   horizons/risk preferences; event/news/analyst information diffusing
+   heterogeneously; no anonymous prices.
+5. **Global supply, unique instances & float ledger.** Vault/house stock is a
+   per-SKU virtual baseline (`vault/virtual_stock.rs`) and unique offers are
+   deterministic slot attributes; float estimates are proxies (500 stackable/
+   25 unique) rather than minted circulation. Case openings/keys/trade-ups/
+   sticker crafts/armory redemptions are only `unboxer_alchemist` activity;
+   no end-to-end supply chain or global unique-instance inventory/float/
+   pattern/provenance ledger connecting Market/Vault/lots/Exchange/agents.
+   Required: one conserved world supply ledger per SKU (circulating, house,
+   escrow, locked, converted/destroyed via cases/trade-ups/stickers), true
+   case/drop/wear/float distributions or explicitly modeled supply inflows,
+   unique instance identity/ownership shared across all venues, and price/
+   valuation inputs from actual supply/demand/floats.
+   - Also fix `bot_sticker_craft` eligibility (currently only
+     `stickers.len() < 4`, no knife/glove/agent exclusion; use 5 slots on
+     eligible weapon skins, 0 on knives/gloves/agents).
+6. **Money supply, external sector & agent funding.** Money is minted directly:
+   `ensure_venue_account` auto-provisions arbitrary actor ids with default
+   balances (contacts 5M/3M cents, bots 1M/1M, unknown 500k/500k; see
+   `venues.rs:221-244`) and `bot_register` writes account balances without a
+   funding source (`sim/bots/init/register.rs:69-90`); bot entrants/fees/promos/
+   house stock have no macro funding ledger. Required: explicit external-sector/
+   treasury/investor accounts funding entrants, house seed stock and promos;
+   total money supply and per-venue conservation tracked/audited; no implicit
+   faucets; dynamic entry capital sourced (not minted); monitor inflation/
+   wealth concentration.
+7. **Live per-agent accounting, risk & budgets.** Bots use a static weekly
+   budget set from initial capital once at registration (not scaled by current
+   equity/cash/top-ups/profits), and net worth/leaderboard snapshots update
+   only in periodic maintenance (~every 72 ticks). Required: real-time account
+   wallet/PnL/cost-basis/PnL-by-strategy-venue, risk limits (position/exposure/
+   inventory/drawdown) based on live equity, received top-ups/sale proceeds
+   immediately spendable/budgeted, public net worth/stats updated on
+   settlement, full transfer conservation/tests (§4.5). Decide scope for
+   agent-to-agent credit/funding/operating costs (P1).
+8. **Transaction/persistence architecture for 1k–2k agents.** Every mutation
+   clones the entire World (`commit_mutation_if`, `server/state.rs`) and
+   serializes+saves the full snapshot as PostgreSQL JSONB; tick persistence and
+   read APIs similarly capture/serialize under lock. At 1,000+ agents with
+   inventories/orders/live accounts this will exceed latency/memory budgets.
+   Required: compact/binary or compressed snapshot format (full wipe allows
+   schema redesign), copy-on-write/incremental/delta commits or transactional
+   accounts (avoid full-world clone per action), off-thread snapshots/
+   checkpoints with bounded durability cadence, compact integer entity indexes
+   rebuilt on hydration, and APIs that avoid full-world cloning/payload bloat;
+   benchmark at 1,000/2,000 active and x1000 catch-up.
+9. **Scale UI/API/observability.** Leaderboard currently returns all
+   participants unpaginated; generated firms need directory/search/pagination/
+   virtualized tables, public profiles, counterparty attribution and balance
+   deltas in receipts; operator/API metrics needed for population by archetype,
+   births/deaths, money supply, fees/PnL distribution, fills per venue, SKU
+   coverage/spread/depth/volatility, snapshot bytes/tick latency, failed/
+   starved agent actions; SSE backpressure/coalescing at high print volume;
+   tape/candles capped/rolled up/downsampled so 1,000 agents don't flood
+   history or break charts.
+10. **Time/fairness/determinism under accelerated speed.** Bounded scheduler
+    must be deterministic, fair/no-starvation and preserve all deadlines
+    (interest, loans, auctions, lots, predictions, offers, promos) at x1…
+    x1000 and during offline catch-up, with documented semantics for speed-
+    amplified volatility; tests compare same seed/speed/replay and validate
+    fair agent action distribution across catch-up batches. Add time-of-day/
+    weekday/session/event-burst activity seasonality for agents (casuals
+    evenings/weekends, collectors around campaigns, news bursts).
+11. **News/events/rivals realism.** Most agents react only to shared
+    regime/boom/promo/hot lists; news/wires/Gazette/analysts/sentiment don't
+    feed private heterogeneous decisions. Rivalry ledger is tape-overlap score
+    only; no NPC-vs-NPC rivalry/challenges, liquidity-share/price wars,
+    reputation/client flow, sponsorships, acquisition/ownership dynamics.
+    Required: information diffusion/heterogeneous reactions, event probability/
+    surprise effects, narrative/rival stats that reflect quote/fill competition
+    and firm lifecycle, NPC challenges/rivalries (not only player).
+12. **Invariant/soak verification.** Add world-level randomized conservation
+    (cash/items/minted/burned), account isolation/no shared actors, every
+    tradable SKU executable quote/fill coverage, population/wealth distribution
+    bounds (no runaway concentration/inflation), no dead/stuck agents, snapshot
+    round-trip/compression/hydration/determinism, crash recovery, multi-week
+    soak, and UI E2E with generated firms/top-ups.
+
+### P1 — realism upgrades (schedule after P0)
+
+- Agent-to-agent credit/deposits/funding, margin/leverage/risk-based credit
+  pricing, defaults/contagion beyond house Lombard; optional operating costs,
+  dividends, external investors/fund flows.
+- Richer order types/frictions: stop/stop-limit/trailing orders, pegged MM
+  quotes, maker/taker rebates, latency/adverse selection, configurable trade
+  holds/fees (current purchase lock 30m vs realistic 7-day holds; decide game
+  vs realism profile), price limits/circuit-breakers if desired.
+- True sticker slot policy already P0: 5 slots on weapon skins, 0 on knives/
+  gloves/agents; sticker scrape/craft economics; verify all seeders/bots/UI.
+- Deeper prediction markets (order book/AMM depth, diverse participant beliefs,
+  event calendar/resolution sources), richer Wanted/Quiet/OTC negotiation,
+  auction strategy/sniping, consignment/inventory financing.
+- Deeper firm identity/personality generator (distinct strategy parameters,
+  risk horizons, category preferences, voices/bios, history, brand/reputation,
+  seasonal league stories, sponsors/ownership/spin-offs), plus anti-offensive/
+  duplicate name filtering and localization-safe copy.
+- Economy dashboard/operator tools: seed/scale/pause/adjust population, inspect
+  agent decisions/ledgers, live macro/supply/flow charts, alerting on money
+  anomalies or skipped ticks.
+- Richer game-economy demand simulation (NPC case battles/upgrader/container
+  openings/sticker crafts/armory) calibrated so case/key/sticker/trade-up
+  supply-demand chains breathe without dominating player agency.
