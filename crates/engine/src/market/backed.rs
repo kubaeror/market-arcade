@@ -1360,8 +1360,13 @@ impl World {
                     qty: qty_i64,
                     ..OrderRequest::default()
                 };
-                if let Ok(outcome) = self.place_order_internal(&actor, &request, now_ms, false)
-                    && outcome.order.status.is_open()
+                if let Ok(outcome) = self.place_order_internal(
+                    &actor,
+                    &request,
+                    &crate::market::MarketOrderSelection::default(),
+                    now_ms,
+                    false,
+                ) && outcome.order.status.is_open()
                     && outcome.order.remaining_qty > 0
                 {
                     self.market_maker
@@ -1389,8 +1394,13 @@ impl World {
                     qty: qty_i64,
                     ..OrderRequest::default()
                 };
-                if let Ok(outcome) = self.place_order_internal(&actor, &request, now_ms, false)
-                    && outcome.order.status.is_open()
+                if let Ok(outcome) = self.place_order_internal(
+                    &actor,
+                    &request,
+                    &crate::market::MarketOrderSelection::default(),
+                    now_ms,
+                    false,
+                ) && outcome.order.status.is_open()
                     && outcome.order.remaining_qty > 0
                 {
                     self.market_maker

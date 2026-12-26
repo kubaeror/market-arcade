@@ -102,8 +102,16 @@ export function OrderPreviewSummary({ preview }: { preview: OrderPreview }) {
           value={preview.worst_fill_price_cents != null ? formatUsd(preview.worst_fill_price_cents) : '—'}
         />
         <Metric
-          label="Avg fill price"
-          value={preview.average_fill_price_cents != null ? formatUsd(preview.average_fill_price_cents) : '—'}
+          label="Weighted avg fill"
+          value={
+            (preview.weighted_average_price_cents ?? preview.average_fill_price_cents) != null
+              ? formatUsd(
+                  preview.weighted_average_price_cents ??
+                    preview.average_fill_price_cents ??
+                    0,
+                )
+              : '—'
+          }
         />
         <Metric
           label="Best opposite price"
@@ -113,6 +121,13 @@ export function OrderPreviewSummary({ preview }: { preview: OrderPreview }) {
           label="Immediate fills"
           value={`${formatQty(preview.immediate_fill_qty)} units · ${formatUsd(preview.immediate_gross_cents)}`}
         />
+        {(preview.partial_fill || (preview.unfilled_qty ?? 0) > 0) && (
+          <Metric
+            label="Partial fill"
+            value={`${formatQty(preview.unfilled_qty ?? Math.max(0, preview.qty - preview.immediate_fill_qty))} unfilled`}
+            tone="warn"
+          />
+        )}
         <Metric label="Resting qty" value={formatQty(preview.resting_qty)} />
         {preview.resting_qty > 0 && (
           <Metric label="Resting notional" value={formatUsd(preview.resting_notional_cents)} />

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { AlertTriangle, CheckCircle2, Gift } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { formatApiError } from '../../api/client'
+import { formatApiError, isApiError } from '../../api/client'
 import { vaultApi } from '../../api/endpoints'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
@@ -67,6 +67,7 @@ export function VaultBuyNowModal({
   const [reloadNonce, setReloadNonce] = useState(0)
   const [submitting, setSubmitting] = useState(false)
   const [checkoutError, setCheckoutError] = useState<unknown>(null)
+  const [staleOffer, setStaleOffer] = useState(false)
   const [success, setSuccess] = useState<CheckoutResultResponse | null>(null)
   const targetKey = target ? JSON.stringify(target) : ''
   const lines = useMemo<BuyNowTargetLine[]>(
@@ -78,6 +79,9 @@ export function VaultBuyNowModal({
   useResetOnChange(`${open}:${targetKey}:${reloadNonce}`, () => {
     setCheckoutError(null)
     setSuccess(null)
+  })
+  useResetOnChange(`${open}:${targetKey}`, () => {
+    setStaleOffer(false)
   })
   const previewKey = open && target ? `${targetKey}:${reloadNonce}` : null
   const {
@@ -112,6 +116,10 @@ export function VaultBuyNowModal({
       invalidateVaultCommerce(queryClient)
     } catch (error) {
       setCheckoutError(error)
+      setStaleOffer(
+        isApiError(error) &&
+          (error.code === 'vault_offer_stale' || error.code === 'vault_checkout_conflict'),
+      )
       toast.error(
         formatApiError(error),
         'Checkout failed',
@@ -290,6 +298,15 @@ export function VaultBuyNowModal({
 
           {previewError != null && (
             <InlineError error={previewError} onRetry={() => setReloadNonce((value) => value + 1)} />
+          )}
+          {staleOffer && (
+            <p
+              role="alert"
+              data-testid="vault-offer-stale"
+              className="rounded-control border border-warn/30 bg-warn/[0.06] px-3 py-2 text-xs text-warn"
+            >
+              Offer expired or changed — refreshed prices. Review the new offer and confirm again.
+            </p>
           )}
           {checkoutError != null && (
             <p role="alert" className="rounded-control border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss">

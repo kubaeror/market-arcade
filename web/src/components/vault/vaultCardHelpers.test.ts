@@ -134,5 +134,20 @@ describe('vaultCardHelpers', () => {
     expect(
       vaultOfferPricing({ sale_cents: 100, offer_count: 1, ask_min_cents: 100 } as VaultItemSummary),
     ).toBeNull()
+    expect(
+      vaultOfferPricing({
+        sale_cents: 80,
+        offer_count: 2,
+        ask_min_cents: 95,
+        ask_max_cents: 140,
+        offer_depth_units: 2,
+      } as VaultItemSummary),
+    ).toEqual({
+      fromCents: 95,
+      toCents: 140,
+      offerCount: 2,
+      depthUnits: 2,
+      rangeLabel: '$0.95 – $1.40',
+    })
   })
 })

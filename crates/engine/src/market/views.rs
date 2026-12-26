@@ -159,8 +159,14 @@ pub struct TradeView {
     pub fee_cents: i64,
     /// Buyer profile/actor id.
     pub buyer_id: String,
+    /// Resolved public buyer display label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buyer_label: Option<String>,
     /// Seller profile/actor id.
     pub seller_id: String,
+    /// Resolved public seller display label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seller_label: Option<String>,
     /// Aggressor side.
     pub side: OrderSide,
     /// Taker order id.
@@ -204,12 +210,27 @@ pub struct CancelOrderOutcome {
 /// Previewed fill level for an order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderPreviewLevel {
+    /// 1-based fill walk level index.
+    #[serde(default)]
+    pub level: u8,
     /// Execution price in cents.
     pub price_cents: i64,
     /// Units expected at this price.
     pub qty: u64,
+    /// Cumulative units filled down to this level.
+    #[serde(default)]
+    pub cumulative_qty: u64,
     /// Gross value in cents.
     pub gross_cents: i64,
+    /// Public owner labels matched at this level.
+    #[serde(default)]
+    pub owner_labels: Vec<String>,
+    /// Concrete derived quote ids matched at this level.
+    #[serde(default)]
+    pub quote_ids: Vec<String>,
+    /// Source tags matched at this level (`liquidity_desk` / `order_book`).
+    #[serde(default)]
+    pub sources: Vec<String>,
 }
 
 /// Full preview of a limit/market/iceberg order against the current book.
@@ -265,6 +286,25 @@ pub struct OrderPreview {
     pub levels: Vec<OrderPreviewLevel>,
     /// Whether at least one crossed resting order was skipped for self-match.
     pub self_match_skipped: bool,
+    /// Weighted average immediate fill price (same value as
+    /// `average_fill_price_cents`, explicit T36 name).
+    #[serde(default)]
+    pub weighted_average_price_cents: Option<i64>,
+    /// Whether an IOC market order filled only part of the requested quantity.
+    #[serde(default)]
+    pub partial_fill: bool,
+    /// Quantity left unfilled after immediate matching.
+    #[serde(default)]
+    pub unfilled_qty: u64,
+    /// Selected derived quote id echoed from the request, when supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_quote_id: Option<String>,
+    /// Liquidity book generation used for the preview.
+    #[serde(default)]
+    pub quote_generation: u64,
+    /// Executable book source tag (`liquidity_desk` / `order_book`).
+    #[serde(default)]
+    pub book_source: String,
 }
 
 /// Ladder child order view with progress.

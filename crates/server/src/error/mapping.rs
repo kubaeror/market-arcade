@@ -148,6 +148,7 @@ impl From<WorldError> for ApiError {
                 | WorldError::GameCaseUnavailableEvent(_)
                 | WorldError::StaleSeasonClaim => CONFLICT;
             WorldError::InsufficientBattleBots { requested, available } => CONFLICT { "requested": requested, "available": available };
+            WorldError::VaultOfferStale { offer_id, reason } => CONFLICT { "offer_id": offer_id, "reason": reason };
             WorldError::VaultIntakeFull { sku } => CONFLICT { "sku": sku };
             WorldError::VaultQuotaExceeded { scope, remaining } => CONFLICT { "scope": scope, "remaining": remaining };
             WorldError::VaultBuybackSuspended { sku } => CONFLICT { "sku": sku };

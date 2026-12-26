@@ -494,6 +494,120 @@ describe('SellToVaultModal execute guard', () => {
   })
 })
 
+describe('SellToVaultModal bid depth selection', () => {
+  it('renders selectable bid levels and attaches offer id/generation/price floor to buyback requests', async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/vault/buyback/preview')) {
+        return jsonResponse({
+          revision: 3,
+          world_time_ms: 1_766_210_000_000,
+          lines: [],
+          total_cents: 100,
+          item_count: 1,
+          quota: {
+            used_units: 0,
+            used_value_cents: 0,
+            used_sku_units: {},
+            limit_units: 100,
+            limit_value_cents: 100_000,
+            per_sku_limit_units: 10,
+            mina_bonus_bps: 0,
+            window_ms: 86_400_000,
+            reset_at_ms: null,
+          },
+          reserve_cents: 1_000,
+          reserve_after_cents: 1_000,
+          balance_cents: 50_000,
+          quota_reset_at_ms: null,
+        })
+      }
+      if (url.startsWith('/api/vault/intake')) {
+        return jsonResponse({
+          categories: [],
+          items: [],
+          total: 0,
+          page: 1,
+          per_page: 100,
+          total_pages: 1,
+          user_quota: null,
+          quota_reset_at_ms: null,
+          window_ms: 86_400_000,
+          revision: 3,
+          world_time_ms: 1_766_210_000_000,
+        })
+      }
+      if (url.startsWith('/api/watchlist')) {
+        return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
+      }
+      return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter>
+            <SellToVaultModal
+              open
+              onClose={vi.fn()}
+              candidates={[stickerCandidate]}
+              initialSelection={[{ key: 'stack:stk_sticker', qty: 1 }]}
+              tierMultiplierBps={10_000}
+              reserveMultiplierBps={10_000}
+              bidLevels={[
+                {
+                  level: 1,
+                  price_cents: 90,
+                  qty: 5,
+                  cumulative_qty: 5,
+                  offer_id: 0xc000_0001,
+                  owner_actor_id: 'vault_retail',
+                  owner_label: 'VAULT730 Store',
+                  source: 'vault_house_buyback',
+                  executable: true,
+                  generation: 12,
+                  revision: 4,
+                  issued_tick: 100,
+                  expires_tick: 105,
+                  ttl_ticks: 5,
+                  expires_at_ms: 1_766_210_300_000,
+                },
+              ]}
+              offerGeneration={12}
+              offerExpiresAtMs={1_766_210_300_000}
+              worldTimeMs={1_766_210_000_000}
+            />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByTestId('sell-bid-depth')).toHaveTextContent('VAULT730 Store')
+    expect(screen.getByTestId('sell-bid-depth')).toHaveTextContent('vault_house_buyback')
+    await user.click(screen.getByTestId('sell-bid-level'))
+    expect(screen.getByTestId('sell-bid-selected')).toHaveTextContent('floor $0.90')
+    await waitFor(() => {
+      const calls = fetchMock.mock.calls.filter(([url]) =>
+        String(url).startsWith('/api/vault/buyback/preview'),
+      )
+      expect(calls.length).toBeGreaterThanOrEqual(2)
+      const last = calls[calls.length - 1]
+      const init = last?.[1] as RequestInit | undefined
+      const body = JSON.parse(String(init?.body)) as {
+        items: Array<{ offer_id?: number; expected_generation?: number; min_price_cents?: number }>
+      }
+      expect(body.items[0]).toMatchObject({
+        offer_id: 0xc000_0001,
+        expected_generation: 12,
+        min_price_cents: 90,
+      })
+    })
+  })
+})
+
 const NOW_GROUP = 1_766_210_000_000
 
 function inventorySellCandidate(overrides: {

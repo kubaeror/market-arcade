@@ -992,6 +992,20 @@ export interface MarketItemSummary {
   sticker_slots_free?: number
   delivery_lock_ms?: number
   promo_purchase?: boolean
+  /** Source tag of the best executable bid offer. */
+  best_bid_source?: string | null
+  /** Source tag of the best executable ask offer. */
+  best_ask_source?: string | null
+  /** Total executable bid depth units in the capped top depth. */
+  bid_depth_units?: number
+  /** Total executable ask depth units in the capped top depth. */
+  ask_depth_units?: number
+  /** Number of executable bid levels in the capped top depth. */
+  bid_level_count?: number
+  /** Number of executable ask levels in the capped top depth. */
+  ask_level_count?: number
+  /** Number of executable offers visible in the capped top depth. */
+  offer_count?: number
 }
 
 export interface MarketItemsResponse {
@@ -1156,6 +1170,45 @@ export interface IndicativeBook {
   levels: IndicativeLevel[]
 }
 
+export interface MarketDepthOffer {
+  quote_id?: string | null
+  order_id?: string | null
+  owner_actor_id: string
+  owner_label: string
+  source: string
+  price_cents: number
+  qty: number
+  executable: boolean
+  generation: number
+  revision: number
+  issued_tick: number
+  expires_tick: number
+  ttl_ticks: number
+  expires_at_ms: number
+  level: number
+}
+
+export interface MarketDepthLevel {
+  level: number
+  price_cents: number
+  qty: number
+  cumulative_qty: number
+  order_count: number
+  offers: MarketDepthOffer[]
+}
+
+export interface MarketDepthBook {
+  sku: string
+  executable: boolean
+  source: string
+  generation: number
+  revision: number
+  mid_cents: number | null
+  spread_bps: number | null
+  bids: MarketDepthLevel[]
+  asks: MarketDepthLevel[]
+}
+
 export interface MarketItemDetail extends MarketItemSummary {
   description: string | null
   variants: MarketVariantSummary[]
@@ -1163,6 +1216,7 @@ export interface MarketItemDetail extends MarketItemSummary {
   stats: MarketQuote
   consensus: ConsensusSnapshot | null
   indicative_book?: IndicativeBook | null
+  executable_book?: MarketDepthBook | null
   revision: number
   world_time_ms: number
 }
@@ -1214,6 +1268,7 @@ export interface OrderBookResponse {
   fvm_cents: number
   own_orders: OrderView[]
   indicative_book?: IndicativeBook | null
+  executable_book?: MarketDepthBook | null
   revision: number
   world_time_ms: number
 }
@@ -1250,12 +1305,22 @@ export interface OrderRequest {
   instance_ids?: string[] | null
   max_price_per_unit_cents?: number | null
   min_price_per_unit_cents?: number | null
+  quote_id?: string | null
+  expected_generation?: number | null
+  max_slippage_bps?: number | null
+  max_price_cents?: number | null
+  min_price_cents?: number | null
 }
 
 export interface OrderPreviewLevel {
+  level?: number
   price_cents: number
   qty: number
+  cumulative_qty?: number
   gross_cents: number
+  owner_labels?: string[]
+  quote_ids?: string[]
+  sources?: string[]
 }
 
 export interface OrderPreview {
@@ -1284,6 +1349,12 @@ export interface OrderPreview {
   available_cash_cents: number
   levels: OrderPreviewLevel[]
   self_match_skipped: boolean
+  weighted_average_price_cents?: number | null
+  partial_fill?: boolean
+  unfilled_qty?: number
+  selected_quote_id?: string | null
+  quote_generation?: number
+  book_source?: string
 }
 
 export interface OrderPreviewResponse extends OrderPreview {
@@ -1301,7 +1372,9 @@ export interface TradeView {
   gross_cents: number
   fee_cents: number
   buyer_id: string
+  buyer_label?: string | null
   seller_id: string
+  seller_label?: string | null
   side: OrderSide
   order_id: string
   maker_order_id: string | null
@@ -2293,6 +2366,73 @@ export interface VaultInstanceSummary {
   sale_cents: number
   buyback_cents: number | null
   promo_id: string | null
+  /** Deterministic u32 offer id for selection/validation. */
+  offer_id?: number
+  /** Slot/level id (u32, supports slots above 255). */
+  slot_id?: number
+  /** 1-based ask level index best-first. */
+  level?: number
+  /** Unit price in cents (same as sale_cents). */
+  price_cents?: number
+  /** Executable quantity at this offer (1 for unique instances). */
+  available_qty?: number
+  owner_actor_id?: string
+  owner_label?: string
+  source?: string
+  executable?: boolean
+  generation?: number
+  revision?: number
+  issued_tick?: number
+  expires_tick?: number
+  ttl_ticks?: number
+  expires_at_ms?: number
+}
+
+export interface VaultOfferSummary {
+  offer_id: number
+  slot_id: number
+  level: number
+  price_cents: number
+  available_qty: number
+  owner_actor_id: string
+  owner_label: string
+  source: string
+  executable: boolean
+  generation: number
+  revision: number
+  issued_tick: number
+  expires_tick: number
+  ttl_ticks: number
+  expires_at_ms: number
+  kind: 'instance' | 'stack_level' | string
+  instance_id?: string | null
+  float_micro?: number | null
+  floatless: boolean
+  wear: string | null
+  edition: string | null
+  pattern_seed?: number | null
+  pattern_label?: string | null
+  pattern_tier?: string | null
+  promo_id?: string | null
+}
+
+export interface VaultOfferLevel {
+  level: number
+  price_cents: number
+  qty: number
+  cumulative_qty: number
+  offer_id: number
+  owner_actor_id: string
+  owner_label: string
+  source: string
+  executable: boolean
+  generation: number
+  revision: number
+  issued_tick: number
+  expires_tick: number
+  ttl_ticks: number
+  expires_at_ms: number
+  promo_id?: string | null
 }
 
 export interface VaultSkuQuote {
@@ -2348,6 +2488,18 @@ export interface VaultItemDetail extends VaultItemSummary {
   quota: QuotaSummary | null
   history: VaultPricePoint[]
   recent_trades: TapeEntry[]
+  offers?: VaultOfferSummary[]
+  offers_truncated?: boolean
+  ask_levels?: VaultOfferLevel[]
+  bid_levels?: VaultOfferLevel[]
+  offer_generation?: number
+  offer_revision?: number
+  offer_issued_tick?: number
+  offer_expires_tick?: number
+  offer_expires_at_ms?: number
+  offer_ttl_ticks?: number
+  offer_source?: string
+  buyback_depth_units?: number
   revision: number
   world_time_ms: number
 }
@@ -2406,12 +2558,18 @@ export interface CheckoutLineRequest {
   sku?: string | null
   qty?: number | null
   expected_unit_price_cents?: number | null
+  offer_id?: number | null
+  offer_ids?: number[] | null
+  expected_generation?: number | null
+  max_price_cents?: number | null
 }
 
 export interface CheckoutRequest {
   items: CheckoutLineRequest[]
   expected_total_cents?: number | null
   accept_changed?: boolean
+  offer_generation?: number | null
+  max_slippage_bps?: number | null
 }
 
 export interface CheckoutLineView {
@@ -2430,6 +2588,14 @@ export interface CheckoutLineView {
   valid: boolean
   line_total_cents: number
   reason: string | null
+  selected_offer_ids?: number[]
+  offer_generation?: number
+  offer_expires_tick?: number
+  offer_expires_at_ms?: number
+  offer_ttl_ticks?: number
+  weighted_average_price_cents?: number
+  slippage_bps?: number
+  offer_source?: string
 }
 
 export interface CheckoutChange {
@@ -2458,6 +2624,13 @@ export interface CheckoutPreviewResponse {
   shortfall_cents: number
   item_count: number
   requires_confirmation: boolean
+  offer_generation?: number
+  offer_revision?: number
+  offer_expires_tick?: number
+  offer_expires_at_ms?: number
+  offer_ttl_ticks?: number
+  offer_source?: string
+  max_slippage_bps?: number | null
 }
 
 export interface CheckoutStackResult {
@@ -2483,12 +2656,18 @@ export interface CheckoutResultResponse {
   counterparty_label?: string | null
   profile_balance_delta_cents?: number | null
   counterparty_balance_delta_cents?: number | null
+  purchased_offer_ids?: number[]
+  counterparty_actor_id?: string | null
+  counterparty_source?: string | null
 }
 
 export interface BuybackLineRequest {
   instance_id?: string | null
   sku?: string | null
   qty?: number | null
+  offer_id?: number | null
+  expected_generation?: number | null
+  min_price_cents?: number | null
 }
 
 export interface BuybackRequest {
@@ -2507,6 +2686,12 @@ export interface BuybackLineQuote {
   retail_sale_cents: number
   intake_state: IntakeState | string
   category_state: IntakeState | string
+  selected_offer_id?: number | null
+  offer_generation?: number
+  offer_expires_tick?: number
+  offer_expires_at_ms?: number
+  offer_ttl_ticks?: number
+  offer_source?: string
 }
 
 export interface BuybackPreviewResponse {
@@ -2520,6 +2705,13 @@ export interface BuybackPreviewResponse {
   reserve_after_cents: number
   balance_cents: number
   quota_reset_at_ms: number | null
+  offer_generation?: number
+  offer_revision?: number
+  offer_expires_tick?: number
+  offer_expires_at_ms?: number
+  offer_ttl_ticks?: number
+  offer_source?: string
+  bid_depth_units?: number
 }
 
 export interface BuybackStackSold {
@@ -2544,6 +2736,9 @@ export interface BuybackResultResponse {
   counterparty_label?: string | null
   profile_balance_delta_cents?: number | null
   counterparty_balance_delta_cents?: number | null
+  sold_offer_ids?: number[]
+  counterparty_actor_id?: string | null
+  counterparty_source?: string | null
 }
 
 // ---------------------------------------------------------------------------

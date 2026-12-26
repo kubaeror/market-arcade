@@ -237,6 +237,10 @@ export function VaultInstanceList({
             className="card-surface flex flex-col gap-3 p-3 transition-colors hover:border-lavender/35 lg:flex-row lg:items-center"
             data-testid="vault-instance-row"
             data-instance-id={instance.id}
+            data-offer-id={instance.offer_id ?? undefined}
+            data-slot-id={instance.slot_id ?? undefined}
+            data-owner-label={instance.owner_label ?? undefined}
+            data-source={instance.source ?? undefined}
           >
             {onBuyMany && (
               <input
@@ -309,6 +313,17 @@ export function VaultInstanceList({
                 <span>
                   Wear <span className="text-text2">{wearLabel(instance.wear) ?? '—'}</span>
                 </span>
+                {instance.offer_id != null && (
+                  <span
+                    className="num"
+                    data-testid="vault-offer-meta"
+                    title={`Offer #${instance.offer_id} · ${instance.owner_label ?? 'VAULT730 Store'} · ${instance.source ?? 'vault_house_retail'}`}
+                  >
+                    Offer #{instance.offer_id}
+                    {instance.owner_label ? ` · ${instance.owner_label}` : ''}
+                    {instance.source ? ` · ${instance.source}` : ''}
+                  </span>
+                )}
                 {showPattern && (
                   <span>
                     Pattern seed{' '}

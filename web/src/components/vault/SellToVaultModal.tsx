@@ -4,7 +4,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { errorMessage, isApiError, formatApiError } from '../../api/client'
 import { vaultApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
-import type { BuybackPreviewResponse, BuybackResultResponse } from '../../api/types'
+import type {
+  BuybackPreviewResponse,
+  BuybackResultResponse,
+  VaultOfferLevel,
+} from '../../api/types'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useVaultIntakeForSkus } from '../../hooks/vaultQueries'
@@ -52,6 +56,9 @@ export interface SellToVaultModalProps {
   initialSelection?: Array<{ key: string; qty?: number }>
   tierMultiplierBps?: number | null
   reserveMultiplierBps?: number | null
+  bidLevels?: VaultOfferLevel[]
+  offerGeneration?: number
+  offerExpiresAtMs?: number
   worldTimeMs?: number
 }
 
@@ -136,6 +143,9 @@ export function SellToVaultModal({
   initialSelection,
   tierMultiplierBps,
   reserveMultiplierBps,
+  bidLevels,
+  offerGeneration,
+  offerExpiresAtMs,
   worldTimeMs,
 }: SellToVaultModalProps) {
   const liveNow = useWorldNow()
@@ -157,6 +167,7 @@ export function SellToVaultModal({
   const [executeError, setExecuteError] = useState<unknown>(null)
   const [success, setSuccess] = useState<BuybackResultResponse | null>(null)
   const [receiptLines, setReceiptLines] = useState<SellReceiptLine[]>([])
+  const [selectedBidOfferId, setSelectedBidOfferId] = useState<number | null>(null)
 
   useResetOnChange(open, () => {
     if (open) {
@@ -180,11 +191,13 @@ export function SellToVaultModal({
       setSuccess(null)
       setReceiptLines([])
       setExecuteError(null)
+      setSelectedBidOfferId(null)
     } else {
       setSuccess(null)
       setReceiptLines([])
       setSelection({})
       setExecuteError(null)
+      setSelectedBidOfferId(null)
     }
   })
 
@@ -227,18 +240,32 @@ export function SellToVaultModal({
     [selectedLines],
   )
 
-  const requestItems = useMemo(
+  const selectedBidLevel = useMemo(
     () =>
-      buildBuybackItems(
-        selectedLines.map((line) => ({
-          kind: line.candidate.kind,
-          id: line.candidate.id,
-          sku: line.candidate.sku,
-          qty: line.qty,
-        })),
-      ),
-    [selectedLines],
+      selectedBidOfferId == null
+        ? null
+        : (bidLevels ?? []).find((level) => level.offer_id === selectedBidOfferId) ?? null,
+    [bidLevels, selectedBidOfferId],
   )
+  const requestItems = useMemo(() => {
+    const items = buildBuybackItems(
+      selectedLines.map((line) => ({
+        kind: line.candidate.kind,
+        id: line.candidate.id,
+        sku: line.candidate.sku,
+        qty: line.qty,
+      })),
+    )
+    if (!selectedBidLevel) {
+      return items
+    }
+    return items.map((item) => ({
+      ...item,
+      offer_id: selectedBidLevel.offer_id,
+      ...(offerGeneration != null ? { expected_generation: offerGeneration } : {}),
+      min_price_cents: selectedBidLevel.price_cents,
+    }))
+  }, [selectedLines, selectedBidLevel, offerGeneration])
   const requestSignature = useMemo(() => JSON.stringify(requestItems), [requestItems])
   const primarySku = selectedLines[0]?.candidate.sku ?? ''
   const quoteQuery = useQuery({
@@ -562,6 +589,68 @@ export function SellToVaultModal({
             selectedValueCents={selectedValueCents}
             previewQuoteBySku={previewQuoteBySku}
           />
+          {bidLevels && bidLevels.length > 0 && (
+            <section
+              aria-label="VAULT730 buyback bid depth"
+              data-testid="sell-bid-depth"
+              className="rounded-card border border-line bg-bg/40 p-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-micro font-medium text-text2">
+                  Buyback bid depth{' '}
+                  <span className="font-normal text-text3">
+                    · {bidLevels.length} level{bidLevels.length === 1 ? '' : 's'}
+                    {offerExpiresAtMs != null ? ` · expires ${new Date(offerExpiresAtMs).toISOString().slice(11, 16)} UTC` : ''}
+                  </span>
+                </p>
+                {selectedBidOfferId != null && (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setSelectedBidOfferId(null)}
+                  >
+                    Clear bid level
+                  </Button>
+                )}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {bidLevels.map((level) => {
+                  const selected = selectedBidOfferId === level.offer_id
+                  return (
+                    <button
+                      key={level.offer_id}
+                      type="button"
+                      disabled={submitting}
+                      onClick={() =>
+                        setSelectedBidOfferId(selected ? null : level.offer_id)
+                      }
+                      aria-pressed={selected}
+                      aria-label={`Select buyback bid level ${level.level} from ${level.owner_label}: ${formatUsd(level.price_cents)} for up to ${level.qty} units`}
+                      data-testid="sell-bid-level"
+                      data-offer-id={level.offer_id}
+                      className={`num rounded-md border px-2 py-1 text-left text-micro transition-colors ${
+                        selected
+                          ? 'border-lavender/60 bg-lavender/15 text-lavender'
+                          : 'border-line bg-surface/60 text-text2 hover:border-lavender/40'
+                      }`}
+                    >
+                      <span className="block font-semibold text-text">
+                        {formatUsd(level.price_cents)}
+                      </span>
+                      <span className="block text-text3">
+                        ×{level.qty} · {level.owner_label} · {level.source}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              {selectedBidLevel && (
+                <p className="mt-1.5 text-micro text-text3" data-testid="sell-bid-selected">
+                  Selected level {selectedBidLevel.level} · floor {formatUsd(selectedBidLevel.price_cents)}
+                </p>
+              )}
+            </section>
+          )}
           <SellPreviewSection
             intakeError={intakeQuery.isError}
             selectedCount={selectedLines.length}

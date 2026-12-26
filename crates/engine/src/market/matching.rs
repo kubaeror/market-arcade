@@ -133,6 +133,7 @@ pub fn simulate_match(
         qty,
         false,
         &[],
+        None,
     )
     .0
 }
@@ -157,6 +158,7 @@ pub fn simulate_match_with_stats(
         qty,
         false,
         &[],
+        None,
     )
 }
 
@@ -173,6 +175,7 @@ pub(crate) fn simulate_match_for_world(
     price_limit: Option<i64>,
     qty: u64,
     taker_promo_sell: bool,
+    selected_quote_id: Option<&str>,
 ) -> SimMatch {
     simulate_match_for_world_with_stats(
         world,
@@ -183,6 +186,7 @@ pub(crate) fn simulate_match_for_world(
         price_limit,
         qty,
         taker_promo_sell,
+        selected_quote_id,
     )
     .0
 }
@@ -199,6 +203,7 @@ pub(crate) fn simulate_match_for_world_with_stats(
     price_limit: Option<i64>,
     qty: u64,
     taker_promo_sell: bool,
+    selected_quote_id: Option<&str>,
 ) -> (SimMatch, BookQueryStats) {
     let derived: Vec<LiquidityQuoteLevel> = if world.liquidity_executable_enabled() {
         world.liquidity_book(sku).map_or_else(
@@ -221,6 +226,7 @@ pub(crate) fn simulate_match_for_world_with_stats(
         qty,
         taker_promo_sell,
         &derived,
+        selected_quote_id,
     )
 }
 
@@ -235,6 +241,7 @@ fn simulate_match_inner(
     qty: u64,
     taker_promo_sell: bool,
     derived: &[LiquidityQuoteLevel],
+    selected_quote_id: Option<&str>,
 ) -> (SimMatch, BookQueryStats) {
     let opposite = taker_side.opposite();
     let mut stats = BookQueryStats::default();
@@ -251,7 +258,24 @@ fn simulate_match_inner(
             stats,
         )
     };
-    let real_levels = market.book_index.side_levels(sku, opposite);
+    let selected_derived: Vec<LiquidityQuoteLevel> =
+        selected_quote_id.map_or_else(Vec::new, |quote_id| {
+            derived
+                .iter()
+                .filter(|level| level.quote_id == quote_id)
+                .cloned()
+                .collect()
+        });
+    let derived: &[LiquidityQuoteLevel] = if selected_quote_id.is_some() {
+        &selected_derived
+    } else {
+        derived
+    };
+    let real_levels = if selected_quote_id.is_some() {
+        None
+    } else {
+        market.book_index.side_levels(sku, opposite)
+    };
     if real_levels.is_none() && derived.is_empty() {
         return empty(false);
     }

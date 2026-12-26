@@ -11,7 +11,7 @@ use domain::catalog::Sku;
 use engine::items::stickers::sticker_previews_for_legal_instance;
 use engine::market::{Order, OrderSide};
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
-use engine::vault::sku_is_floatless_unique;
+use engine::vault::{sku_bulk_purchasable, sku_is_floatless_unique};
 use engine::world::World;
 
 use crate::catalog_index::CatalogIndex;
@@ -64,7 +64,9 @@ pub(crate) fn summary_for(
     let quote = world
         .quote_with_book(&sku.id, viewer, books)
         .map_err(ApiError::from)?;
-    let (bid_side, ask_side) = books.public_book(sku.id.as_str());
+    let depth = world
+        .market_depth_summary(&sku.id, viewer)
+        .map_err(ApiError::from)?;
     let base = index.base(sku.base_id.as_str());
     let rarity = index.rarity(sku.rarity.as_str());
     let category = index.category(sku.category.as_str());
@@ -89,6 +91,7 @@ pub(crate) fn summary_for(
         .and_then(|instance_id| world.inventory.instances.get(instance_id));
     let meta = world.catalog.sku(&sku.id);
     let floatless = meta.is_some_and(sku_is_floatless_unique);
+    let bulk_purchasable = meta.is_some_and(sku_bulk_purchasable);
     let raw_preview_float = preview_instance.map(|instance| instance.float_micro);
     let preview_float = FloatViewFields::for_sku(
         raw_preview_float,
@@ -140,10 +143,10 @@ pub(crate) fn summary_for(
         fvm_cents: quote.fvm_cents,
         confidence_bps: quote.confidence_bps,
         last_price_cents: quote.last_price_cents,
-        best_bid_cents: quote.best_bid_cents,
-        best_bid_qty: bid_side.map(|(_, qty)| qty),
-        best_ask_cents: quote.best_ask_cents,
-        best_ask_qty: ask_side.map(|(_, qty)| qty),
+        best_bid_cents: depth.best_bid_cents.or(quote.best_bid_cents),
+        best_bid_qty: depth.best_bid_qty,
+        best_ask_cents: depth.best_ask_cents.or(quote.best_ask_cents),
+        best_ask_qty: depth.best_ask_qty,
         mid_cents: quote.mid_cents,
         spread_bps: quote.spread_bps,
         change_24h_bps: quote.change_24h_bps,
@@ -174,6 +177,14 @@ pub(crate) fn summary_for(
         sticker_slots_free: sticker_slots.saturating_sub(sticker_slots_used),
         delivery_lock_ms: world.purchase_lock_ms(),
         promo_purchase: false,
+        bulk_purchasable,
+        best_bid_source: depth.best_bid_source,
+        best_ask_source: depth.best_ask_source,
+        bid_depth_units: depth.bid_depth_units,
+        ask_depth_units: depth.ask_depth_units,
+        bid_level_count: depth.bid_level_count,
+        ask_level_count: depth.ask_level_count,
+        offer_count: depth.offer_count,
     })
 }
 
@@ -550,12 +561,12 @@ pub(super) async fn list_items(
         if !static_filters_match(index, sku, &filters) {
             continue;
         }
-        let (bid_side, ask_side) = books.public_book(sku.id.as_str());
-        let best_bid_cents = bid_side.map(|(price, _)| price);
-        let best_ask_cents = ask_side.map(|(price, _)| price);
-        let reference_price_cents = world
-            .market_reference_price(&sku.id)
+        let lite = world
+            .quote_lite_with_book(&sku.id, viewer.as_deref(), &books)
             .map_err(ApiError::from)?;
+        let best_bid_cents = lite.best_bid_cents;
+        let best_ask_cents = lite.best_ask_cents;
+        let reference_price_cents = lite.reference_price_cents;
         let discount_bps = best_ask_cents.and_then(|ask| {
             if reference_price_cents > 0 {
                 Some(mul_div_sat(
@@ -569,9 +580,6 @@ pub(super) async fn list_items(
         });
         let (_, spread_bps) = engine::market::mid_and_spread(best_bid_cents, best_ask_cents);
         let (volume_24h_qty, volume_24h_gross_cents) = if needs_volume {
-            let lite = world
-                .quote_lite_with_book(&sku.id, viewer.as_deref(), &books)
-                .map_err(ApiError::from)?;
             (lite.volume_24h_qty, lite.volume_24h_gross_cents)
         } else {
             (0, 0)

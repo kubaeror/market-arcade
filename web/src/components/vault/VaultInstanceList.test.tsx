@@ -288,6 +288,54 @@ describe('VaultInstanceList multi-offer selection', () => {
     return { ...result, onBuyMany, onBuy }
   }
 
+  it('renders concrete u32 offer metadata and keeps offer ids in Buy-all selection', async () => {
+    const user = userEvent.setup()
+    const withOffers = [
+      instance({
+        id: 'vinst_299_skin-x_fn_normal',
+        sale_cents: 100,
+        promo_id: null,
+        offer_id: 299,
+        slot_id: 299,
+        level: 1,
+        price_cents: 100,
+        available_qty: 1,
+        owner_actor_id: 'vault_retail',
+        owner_label: 'VAULT730 Store',
+        source: 'vault_house_retail',
+        executable: true,
+        generation: 12,
+        revision: 4,
+        issued_tick: 100,
+        expires_tick: 105,
+        ttl_ticks: 5,
+        expires_at_ms: 1_766_210_300_000,
+      }),
+      instance({
+        id: 'vinst_300_skin-x_fn_normal',
+        sale_cents: 200,
+        promo_id: null,
+        offer_id: 300,
+        slot_id: 300,
+        owner_label: 'VAULT730 Store',
+        source: 'vault_house_retail',
+        executable: true,
+      }),
+    ]
+    const onBuyMany = vi.fn()
+    renderList({ instances: withOffers, onBuyMany })
+    const rows = screen.getAllByTestId('vault-instance-row')
+    expect(rows[0]).toHaveAttribute('data-offer-id', '299')
+    expect(rows[0]).toHaveAttribute('data-slot-id', '299')
+    expect(rows[0]).toHaveAttribute('data-owner-label', 'VAULT730 Store')
+    expect(rows[0]).toHaveAttribute('data-source', 'vault_house_retail')
+    expect(within(rows[0]!).getByTestId('vault-offer-meta')).toHaveTextContent(
+      'Offer #299 · VAULT730 Store · vault_house_retail',
+    )
+    await user.click(screen.getByRole('button', { name: 'Buy all 2 · $3.00' }))
+    expect(onBuyMany).toHaveBeenCalledWith(withOffers)
+  })
+
   it('shows per-offer checkboxes and Buy all 3 with the summed total', async () => {
     const user = userEvent.setup()
     const onBuyMany = vi.fn()

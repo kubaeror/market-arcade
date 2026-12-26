@@ -19,12 +19,15 @@ export function LimitTicket({
   owned,
   selectedIds,
   onSelectedIdsChange,
+  prefill,
 }: TicketModeProps) {
   const unique = !stackable
   const initialPrice =
-    side === 'buy' ? (bestAskCents ?? referenceCents) : (bestBidCents ?? referenceCents)
+    prefill?.priceCents ??
+    (side === 'buy' ? (bestAskCents ?? referenceCents) : (bestBidCents ?? referenceCents))
   const [price, setPrice] = useState(centsToInput(initialPrice))
-  const [qty, setQty] = useState('1')
+  const [qty, setQty] = useState(String(prefill?.qty && prefill.qty > 0 ? prefill.qty : 1))
+  const quoteId = prefill?.quoteId ?? null
   const submission = useOrderSubmission(sku)
 
   const validation = useMemo(
@@ -38,8 +41,9 @@ export function LimitTicket({
         selectedIds,
         availableStack: owned.availableStack,
         availableStackReason: owned.stackBlockedReason,
+        quoteId,
       }),
-    [sku, side, price, qty, unique, selectedIds, owned.availableStack, owned.stackBlockedReason],
+    [sku, side, price, qty, unique, selectedIds, owned.availableStack, owned.stackBlockedReason, quoteId],
   )
   const request = validation.request
   const freshPreview = submission.freshPreview(request)

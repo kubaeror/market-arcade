@@ -14,7 +14,10 @@ use crate::error::WorldError;
 use crate::ledger::LedgerKind;
 use crate::mib::MibSignal;
 use crate::vault::intake::QuotaSummary;
-use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState};
+use crate::vault::offers::{
+    VAULT_BUYBACK_SOURCE, VAULT_OFFER_SOURCE, VaultBuybackSelection, vault_offer_schedule,
+};
+use crate::vault::state::{HOUSE_RETAIL_ACTOR, HOUSE_TREASURY_ACTOR, IntakeState};
 
 /// One buyback line: unique instance id or stackable SKU + qty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +69,24 @@ pub struct BuybackLineQuote {
     pub intake_state: IntakeState,
     /// Category intake state.
     pub category_state: IntakeState,
+    /// Selected buyback bid level offer id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_offer_id: Option<u32>,
+    /// Offer generation used by the preview.
+    #[serde(default)]
+    pub offer_generation: u64,
+    /// Tick when the offer generation expires.
+    #[serde(default)]
+    pub offer_expires_tick: u64,
+    /// Game timestamp of offer expiry in milliseconds.
+    #[serde(default)]
+    pub offer_expires_at_ms: i64,
+    /// Offer lifetime in ticks.
+    #[serde(default)]
+    pub offer_ttl_ticks: u64,
+    /// Offer source tag (`vault_house_buyback`).
+    #[serde(default)]
+    pub offer_source: String,
 }
 
 /// Buyback preview response.
@@ -87,6 +108,27 @@ pub struct BuybackPreview {
     pub balance_cents: i64,
     /// Quota reset timestamp after this sale, if any.
     pub quota_reset_at_ms: Option<i64>,
+    /// Offer generation used by the preview.
+    #[serde(default)]
+    pub offer_generation: u64,
+    /// World revision when read.
+    #[serde(default)]
+    pub offer_revision: u64,
+    /// Tick when the offer generation expires.
+    #[serde(default)]
+    pub offer_expires_tick: u64,
+    /// Game timestamp of offer expiry in milliseconds.
+    #[serde(default)]
+    pub offer_expires_at_ms: i64,
+    /// Offer lifetime in ticks.
+    #[serde(default)]
+    pub offer_ttl_ticks: u64,
+    /// Offer source tag (`vault_house_buyback`).
+    #[serde(default)]
+    pub offer_source: String,
+    /// Executable buyback bid depth units at the current quote.
+    #[serde(default)]
+    pub bid_depth_units: u64,
 }
 
 /// One sold stack line result.
@@ -134,6 +176,15 @@ pub struct BuybackResult {
     /// payout).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counterparty_balance_delta_cents: Option<i64>,
+    /// Selected/executed buyback bid offer ids.
+    #[serde(default)]
+    pub sold_offer_ids: Vec<u32>,
+    /// Counterparty account actor id (`vault_treasury`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_actor_id: Option<String>,
+    /// Counterparty source tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_source: Option<String>,
 }
 
 mod plan;
@@ -171,10 +222,33 @@ impl crate::world::World {
         profile_id: &str,
         request: &BuybackRequest,
     ) -> Result<BuybackPreview, WorldError> {
-        let plan = plan_buyback(self, profile_id, request)?;
+        self.preview_buyback_with_selection(profile_id, request, &VaultBuybackSelection::default())
+    }
+
+    /// Previews a buyback with additive T36 bid-level selection/guards.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same buyback errors as [`World::preview_buyback`] plus
+    /// `vault_offer_stale` selection conflicts.
+    pub fn preview_buyback_with_selection(
+        &self,
+        profile_id: &str,
+        request: &BuybackRequest,
+        selection: &VaultBuybackSelection,
+    ) -> Result<BuybackPreview, WorldError> {
+        let plan = plan_buyback(self, profile_id, request, selection)?;
         let reserve = self.vault_reserve_cents();
         let quota_reset_at_ms = plan.quota_before.reset_at_ms;
         let balance_cents = self.venue_balance(profile_id, domain::Wallet::Vault);
+        let (generation, issued, expires_tick, ttl_ticks, _cur, expires_at_ms) =
+            vault_offer_schedule(self);
+        let _ = issued;
+        let first_sku = plan.lines.first().map(|line| line.sku.clone());
+        let bid_depth_units = first_sku
+            .as_deref()
+            .and_then(|sku| self.vault_offer_book(sku, Some(profile_id)).ok())
+            .map_or(0, |book| book.buyback_depth_units);
         let lines = plan
             .lines
             .iter()
@@ -191,6 +265,12 @@ impl crate::world::World {
                 retail_sale_cents: line.retail_sale_cents,
                 intake_state: line.intake_state,
                 category_state: line.category_state,
+                selected_offer_id: line.selected_offer_id,
+                offer_generation: generation,
+                offer_expires_tick: expires_tick,
+                offer_expires_at_ms: expires_at_ms,
+                offer_ttl_ticks: ttl_ticks,
+                offer_source: VAULT_BUYBACK_SOURCE.to_string(),
             })
             .collect();
         Ok(BuybackPreview {
@@ -202,6 +282,13 @@ impl crate::world::World {
             reserve_after_cents: reserve.saturating_sub(plan.total_cents),
             balance_cents,
             quota_reset_at_ms,
+            offer_generation: generation,
+            offer_revision: self.revision,
+            offer_expires_tick: expires_tick,
+            offer_expires_at_ms: expires_at_ms,
+            offer_ttl_ticks: ttl_ticks,
+            offer_source: VAULT_BUYBACK_SOURCE.to_string(),
+            bid_depth_units,
         })
     }
 
@@ -220,8 +307,30 @@ impl crate::world::World {
         request: &BuybackRequest,
         now_ms: i64,
     ) -> Result<BuybackResult, WorldError> {
+        self.execute_buyback_with_selection(
+            profile_id,
+            request,
+            &VaultBuybackSelection::default(),
+            now_ms,
+        )
+    }
+
+    /// Executes a buyback with additive T36 bid-level selection/guards.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`World::execute_buyback`] plus
+    /// `vault_offer_stale` selection conflicts.
+    #[allow(clippy::too_many_lines)]
+    pub fn execute_buyback_with_selection(
+        &mut self,
+        profile_id: &str,
+        request: &BuybackRequest,
+        selection: &VaultBuybackSelection,
+        now_ms: i64,
+    ) -> Result<BuybackResult, WorldError> {
         self.ensure_actor_can_act(profile_id)?;
-        let plan = plan_buyback(self, profile_id, request)?;
+        let plan = plan_buyback(self, profile_id, request, selection)?;
         let total = plan.total_cents;
         let balance_before = self.venue_balance(profile_id, Wallet::Vault);
         let reserve_before = self.vault_reserve_cents();
@@ -600,8 +709,12 @@ impl crate::world::World {
             }
         }
         let quota = self.vault_quota_limits(profile_id);
-        let counterparty_label =
-            crate::economy::public_actor_label(self, crate::vault::state::HOUSE_TREASURY_ACTOR);
+        let sold_offer_ids = plan
+            .lines
+            .iter()
+            .filter_map(|line| line.selected_offer_id)
+            .collect::<Vec<_>>();
+        let counterparty_label = crate::economy::public_actor_label(self, HOUSE_TREASURY_ACTOR);
         self.revision = self.revision.saturating_add(1);
         Ok(BuybackResult {
             sold_instances,
@@ -616,6 +729,9 @@ impl crate::world::World {
             counterparty_label: Some(counterparty_label),
             profile_balance_delta_cents: Some(total),
             counterparty_balance_delta_cents: Some(total.saturating_neg()),
+            sold_offer_ids,
+            counterparty_actor_id: Some(HOUSE_TREASURY_ACTOR.to_string()),
+            counterparty_source: Some(VAULT_OFFER_SOURCE.to_string()),
         })
     }
 }

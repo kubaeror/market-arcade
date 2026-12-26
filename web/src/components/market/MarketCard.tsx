@@ -66,6 +66,13 @@ export const MarketCard = memo(function MarketCard({
           qty: data.qty,
         })
   const askQtyLabel = marketBestAskQtyLabel(item)
+  const depthLine =
+    item.best_bid_source != null ||
+    item.best_ask_source != null ||
+    (item.bid_depth_units ?? 0) > 0 ||
+    (item.ask_depth_units ?? 0) > 0
+      ? `Depth ${formatQty(item.bid_depth_units ?? 0)} bid / ${formatQty(item.ask_depth_units ?? 0)} ask · ${item.best_ask_source ?? item.best_bid_source ?? 'book'}`
+      : null
   const hasDiscountBadge = item.best_ask_cents != null && discountBps != null && discountBps > 0
   const showBadges = hasDiscountBadge || item.provenance_eligible
   const bulkBuyable = marketItemBulkBuyable(item)
@@ -104,13 +111,22 @@ export const MarketCard = memo(function MarketCard({
       priceText={formatUsd(price.primary)}
       showSteamLine
       belowPrice={
-        askQtyLabel ? (
-          <p
-            className="num mt-1 max-w-full text-micro leading-tight font-semibold break-words text-mint"
-            title={`${askQtyLabel} — ${displayName}`}
-          >
-            {askQtyLabel}
-          </p>
+        askQtyLabel || depthLine ? (
+          <div className="mt-1 max-w-full leading-tight">
+            {askQtyLabel && (
+              <p
+                className="num text-micro font-semibold break-words text-mint"
+                title={`${askQtyLabel} — ${displayName}`}
+              >
+                {askQtyLabel}
+              </p>
+            )}
+            {depthLine && (
+              <p className="num text-[10px] break-words text-text3" data-testid="market-card-depth">
+                {depthLine}
+              </p>
+            )}
+          </div>
         ) : undefined
       }
       topBadges={
@@ -249,13 +265,28 @@ export const MarketListRow = memo(function MarketListRow({
       }
       belowPrice={
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-text3">
-          <span className="num">
+          <span
+            className="num"
+            title={item.best_bid_source ? `Source: ${item.best_bid_source}` : undefined}
+          >
             Bid {item.best_bid_cents != null ? formatUsd(item.best_bid_cents) : '—'}
+            {item.best_bid_qty != null ? ` ×${formatQty(item.best_bid_qty)}` : ''}
           </span>
-          <span className="num" title={askQtyLabel ?? undefined}>
+          <span
+            className="num"
+            title={
+              askQtyLabel ?? (item.best_ask_source ? `Source: ${item.best_ask_source}` : undefined)
+            }
+          >
             {askQtyLabel ??
               `Ask ${item.best_ask_cents != null ? formatUsd(item.best_ask_cents) : '—'}`}
           </span>
+          {(item.bid_depth_units != null || item.ask_depth_units != null) && (
+            <span className="num" data-testid="market-list-depth">
+              Depth {formatQty(item.bid_depth_units ?? 0)}/{formatQty(item.ask_depth_units ?? 0)} ·{' '}
+              {item.best_ask_source ?? item.best_bid_source ?? 'book'}
+            </span>
+          )}
           <span className="num">
             Spread{' '}
             {item.spread_bps != null

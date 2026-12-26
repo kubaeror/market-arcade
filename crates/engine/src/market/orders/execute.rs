@@ -7,10 +7,9 @@ use crate::market::matching::{
     SimMatch, consume_sell_escrow, on_iceberg_child_filled, order_add_fill,
     simulate_match_for_world,
 };
-use crate::market::orders::order_price_limit;
 use crate::market::orders::parse::ParsedOrder;
 use crate::market::orders::taker::TakerState;
-use crate::market::requests::{OrderRequest, RequestOrderKind};
+use crate::market::requests::{MarketOrderSelection, OrderRequest, RequestOrderKind};
 use crate::market::settlement::FillParams;
 use crate::market::state::{OrderEscrow, OrderKind, OrderSide, OrderStatus};
 use crate::market::views::{PlaceOrderOutcome, TradeView};
@@ -89,7 +88,23 @@ impl crate::world::World {
         request: &OrderRequest,
         now_ms: i64,
     ) -> Result<PlaceOrderOutcome, WorldError> {
-        self.place_order_internal(owner_id, request, now_ms, true)
+        self.place_order_with_selection(owner_id, request, &MarketOrderSelection::default(), now_ms)
+    }
+
+    /// Places an order with additive T36 selection/guard fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same validation/settlement errors as [`World::place_order`]
+    /// plus generation/slippage/price-cap selection conflicts.
+    pub fn place_order_with_selection(
+        &mut self,
+        owner_id: &str,
+        request: &OrderRequest,
+        selection: &MarketOrderSelection,
+        now_ms: i64,
+    ) -> Result<PlaceOrderOutcome, WorldError> {
+        self.place_order_internal(owner_id, request, selection, now_ms, true)
     }
 
     #[allow(clippy::too_many_lines)]
@@ -97,6 +112,7 @@ impl crate::world::World {
         &mut self,
         owner_id: &str,
         request: &OrderRequest,
+        selection: &MarketOrderSelection,
         now_ms: i64,
         bump_revision: bool,
     ) -> Result<PlaceOrderOutcome, WorldError> {
@@ -106,7 +122,13 @@ impl crate::world::World {
             // placement atomically on a trial clone so any failure leaves zero
             // partial mint/settlement/escrow mutation.
             let mut trial = self.clone();
-            let result = trial.place_order_internal_inner(owner_id, request, now_ms, bump_revision);
+            let result = trial.place_order_internal_inner(
+                owner_id,
+                request,
+                selection,
+                now_ms,
+                bump_revision,
+            );
             return match result {
                 Ok(outcome) => {
                     *self = trial;
@@ -115,7 +137,7 @@ impl crate::world::World {
                 Err(err) => Err(err),
             };
         }
-        self.place_order_internal_inner(owner_id, request, now_ms, bump_revision)
+        self.place_order_internal_inner(owner_id, request, selection, now_ms, bump_revision)
     }
 
     /// Cheap pre-check so orders that cannot touch derived liquidity skip the
@@ -124,7 +146,9 @@ impl crate::world::World {
         let Ok(parsed) = self.parse_order_request(request) else {
             return false;
         };
-        let Ok(price_limit) = order_price_limit(&parsed, true) else {
+        let Ok(price_limit) =
+            crate::market::orders::parse::order_price_limit_with_selection(&parsed, true)
+        else {
             return false;
         };
         let sim = simulate_match_for_world(
@@ -136,6 +160,7 @@ impl crate::world::World {
             price_limit,
             parsed.qty,
             false,
+            parsed.quote_id.as_deref(),
         );
         sim.fills
             .iter()
@@ -147,16 +172,18 @@ impl crate::world::World {
         &mut self,
         owner_id: &str,
         request: &OrderRequest,
+        selection: &MarketOrderSelection,
         now_ms: i64,
         bump_revision: bool,
     ) -> Result<PlaceOrderOutcome, WorldError> {
         validate_owner_actor(self, owner_id)?;
-        let parsed = self.parse_order_request(request)?;
+        let parsed = self.parse_order_request_with_selection(request, selection)?;
         let max_pending = self.rules.max_pending_orders.max(1);
         if self.open_order_count(owner_id) >= max_pending {
             return Err(WorldError::OrderLimit { max: max_pending });
         }
-        let price_limit = order_price_limit(&parsed, true)?;
+        let price_limit =
+            crate::market::orders::parse::order_price_limit_with_selection(&parsed, true)?;
         let sell_plan = if parsed.side == OrderSide::Sell {
             Some(self.plan_sell_for(
                 TradePlatform::Market,
@@ -182,7 +209,9 @@ impl crate::world::World {
             price_limit,
             parsed.qty,
             taker_promo_sell,
+            parsed.quote_id.as_deref(),
         );
+        crate::market::orders::preview::validate_selection_after_sim(&parsed, &sim)?;
         if parsed.kind == RequestOrderKind::Market && sim.fills.is_empty() {
             return Err(if sim.skipped_own {
                 WorldError::SelfMatch
@@ -247,7 +276,8 @@ impl crate::world::World {
             filled_notional_cents: 0,
             escrow: taker_escrow,
         };
-        let trades = self.run_taker_matching(&mut taker, price_limit, now_ms)?;
+        let trades =
+            self.run_taker_matching(&mut taker, price_limit, parsed.quote_id.as_deref(), now_ms)?;
         let (order, iceberg) = self.finalize_taker(taker, now_ms)?;
         if matches!(
             order.status,
@@ -297,6 +327,7 @@ impl crate::world::World {
         &mut self,
         taker: &mut TakerState,
         price_limit: Option<i64>,
+        selected_quote_id: Option<&str>,
         now_ms: i64,
     ) -> Result<Vec<TradeView>, WorldError> {
         let opposite_side = taker.side.opposite();
@@ -305,9 +336,17 @@ impl crate::world::World {
         // fills later change desk inventory skew/generation.
         let mut derived_levels = if self.liquidity_executable_enabled() {
             let book = self.liquidity_book(&taker.sku)?;
-            match opposite_side {
+            let levels = match opposite_side {
                 OrderSide::Buy => book.bids,
                 OrderSide::Sell => book.asks,
+            };
+            if let Some(quote_id) = selected_quote_id {
+                levels
+                    .into_iter()
+                    .filter(|level| level.quote_id == quote_id)
+                    .collect()
+            } else {
+                levels
             }
         } else {
             Vec::new()
@@ -317,13 +356,17 @@ impl crate::world::World {
         while taker.remaining_qty > 0 {
             let taker_promo_sell =
                 taker.side == OrderSide::Sell && self.escrow_touches_promo(&taker.escrow);
-            let real_maker_id = self.find_best_maker(
-                &taker.sku,
-                opposite_side,
-                &taker.owner_id,
-                price_limit,
-                taker_promo_sell,
-            );
+            let real_maker_id = if selected_quote_id.is_some() {
+                None
+            } else {
+                self.find_best_maker(
+                    &taker.sku,
+                    opposite_side,
+                    &taker.owner_id,
+                    price_limit,
+                    taker_promo_sell,
+                )
+            };
             let real_price = real_maker_id
                 .as_deref()
                 .and_then(|id| self.market.orders.get(id))

@@ -756,7 +756,7 @@ server-side.
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
 | 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
@@ -2311,7 +2311,7 @@ In addition to the shared auth/session/persistence codes:
 | 404 | `ladder_not_found` | Unknown ladder or ladder owned by another profile |
 | 409 | `order_not_open` | Cancelling an already filled/cancelled order (or skipped preview) |
 | 409 | `order_limit` | Owner reached `risk_caps.max_pending_orders` (ladder checks all children) |
-| 409 | `market_quote_stale` | Selected account-backed liquidity quote/level id is expired, unknown or revision-mismatched; adds `quote_id`, `reason` (`expired`, `revision_mismatch`, `unknown_quote`, `side_mismatch`, `liquidity_disabled`) |
+| 409 | `market_quote_stale` | Selected account-backed liquidity quote/level id or selection guard is expired, unknown, revision/generation-mismatched or outside the requested price/slippage cap; adds `quote_id`, `reason` (`expired`, `revision_mismatch`, `unknown_quote`, `side_mismatch`, `liquidity_disabled`, `generation_mismatch`, `price_limit_exceeded`, `slippage_exceeded`) |
 | 400 | `invalid_price` | Missing/non-positive/overflowing price or missing market confirm price |
 | 400 | `invalid_qty` | Zero/negative/excess quantity, malformed instance selection |
 | 400 | `invalid_side`, `invalid_order_kind`, `invalid_distribution` | Unknown vocabulary keyword |
@@ -2326,6 +2326,42 @@ In addition to the shared auth/session/persistence codes:
 | 400 | `invalid_venue` | Unknown `venue` filter on tape/trades |
 | 409 | `item_not_tradable` | Non-tradable SKU on Market preview/order/ladder/basket/auto-buy or another trading mutation (keys, all collectibles and souvenir-only stickers); adds `sku` |
 | 413/415 | `payload_too_large`/`unsupported_media_type` | Shared body/content-type rules |
+
+### Executable account-owned Market depth and selection (T36)
+
+All Market card/list/detail summaries add real executable depth fields:
+`bulk_purchasable` (`stackable || floatless`), `best_bid_cents`,
+`best_bid_qty`, `best_bid_source`, `best_ask_cents`, `best_ask_qty`,
+`best_ask_source`, `bid_depth_units`, `ask_depth_units`, `bid_level_count`,
+`ask_level_count` and `offer_count` (bounded executable offers in the capped
+top depth; `null` sources when a side is empty). `GET /api/market/items/{sku}`
+and `GET /api/market/items/{sku}/book` include `executable_book`:
+
+| Field | Meaning |
+| --- | --- |
+| `sku`, `executable`, `source` | SKU id; executable flag; primary source tag (`liquidity_desk`, `order_book` or `none`; derived desk quotes merge with real resting orders) |
+| `generation`, `revision` | Deterministic liquidity quote generation and world revision |
+| `mid_cents`, `spread_bps` | Derived mid/spread from best executable levels |
+| `bids[]`, `asks[]` | Up to 20 price levels per side (`level`, `price_cents`, `qty`, `cumulative_qty`, `order_count`, `offers[]`) |
+| `offers[]` | Up to 8 offers per level / 64 per book: `quote_id` (derived) or `order_id` (real), `owner_actor_id`, `owner_label` (public display label), `source`, `price_cents`, `qty`, `executable`, `generation`, `revision`, `issued_tick`, `expires_tick`, `ttl_ticks`, `expires_at_ms`, `level` |
+
+`indicative_book` is omitted whenever simulation-backed account liquidity is
+enabled; the non-executable display-only fallback remains only in degraded
+config and is always `executable:false`.
+
+`POST /api/market/orders/preview` and `POST /api/market/orders` keep the
+legacy request shape and add optional `quote_id`, `expected_generation`,
+`max_slippage_bps`, `max_price_cents` (buy cap) and `min_price_cents` (sell
+floor). Supplying `quote_id` binds execution to that concrete derived quote
+(price-time/self-trade/promo guards still apply; IOC remainder cancels).
+Previews walk account-owned depth with weighted-average/slippage/partial fills
+and add `weighted_average_price_cents`, `partial_fill`, `unfilled_qty`,
+`selected_quote_id`, `quote_generation`, `book_source`, and per-level
+`level`, `cumulative_qty`, `owner_labels`, `quote_ids` and `sources`. Fills add
+public `buyer_label`/`seller_label` (tape entries already expose the same
+labels). Stale/expired/generation-mismatched or price/slippage-capped
+selections return `409 market_quote_stale` with `quote_id` and `reason`.
+`?depth=N` clamps to `1..=20` and payload caps above keep responses bounded.
 
 ### Non-tradable items (keys, collectibles and souvenir-only stickers)
 
@@ -3757,7 +3793,14 @@ The default `sort=name` path (without price/discount/promo filters) filters
 and sorts static SKU fields first and only quotes the requested page; dynamic
 sort/filter modes use compact per-SKU pricing keys and still build full
 summaries only for the page. Summary cards include `floatless` (floatless unique
-SKU) and `bulk_purchasable` (`stackable || floatless`). Card enrichment:
+SKU) and `bulk_purchasable` (`stackable || floatless`). Exact executable offer
+summary fields (T36): `offer_count` (distinct ask offers: available unique
+offers or stackable ask-level tranches; `0` sold out), `ask_min_cents` /
+`ask_max_cents` (lowest/highest executable ask price in cents including
+promo/pressure/instance premiums, `null` sold out) and `offer_depth_units`
+(total executable ask quantity; stackable promo depth is capped by remaining
+promo allocation, unique depth counts unlocked/unescrowed house offer
+instances). Card enrichment:
 `preview_float_micro`, `preview_wear`, `preview_edition` and `preview_stickers[]`
 come from a deterministic available house retail instance (lowest instance id
 not locked/escrowed) with SKU wear/edition fallback;
@@ -3799,9 +3842,24 @@ sibling `variants` (hidden collectibles and souvenir-only stickers excluded; key
 `edition`, `pattern_seed`, `pattern_label`, `pattern_tier`, `stickers`,
 `sticker_previews` (resolved legal sticker names/images), `sticker_slots` (5 on
 eligible weapon skins, 0 on knives/gloves/agents), `sticker_slots_free`,
-`provenance`, `sale_cents`, `buyback_cents`, `promo_id`; floatless instances
+`provenance`, `sale_cents`, `buyback_cents`, `promo_id`, plus additive T36
+offer metadata `offer_id` (deterministic u32, supports virtual slots above
+255), `slot_id`, `level`, `price_cents`, `available_qty`, `owner_actor_id`
+(`vault_retail`), `owner_label` (`VAULT730 Store`), `source`
+(`vault_house_retail`), `executable`, `generation`, `revision`, `issued_tick`,
+`expires_tick`, `ttl_ticks`, `expires_at_ms`; floatless instances
 carry `floatless: true` and `float_micro: null` with suppressed
-percentile/tier/badges), full `quote` (`VaultSkuQuote` fields: caps,
+percentile/tier/badges), bounded T36 offer book `offers[]` (concrete unique
+offers or stack-level offers, max 512, `offers_truncated`), `ask_levels[]`
+and `bid_levels[]` (best-first `level`, `price_cents`, `qty`,
+`cumulative_qty`, `offer_id`, `owner_actor_id`, `owner_label`, `source`,
+`executable`, `generation`, `revision`, `issued_tick`, `expires_tick`,
+`ttl_ticks`, `expires_at_ms`, `promo_id`; retail levels use
+`vault_house_retail`, buyback bid depth uses `vault_house_buyback` with
+level offer ids in reserved ranges `0x80000000|level` / `0xc0000000|level`),
+`offer_generation`, `offer_revision`, `offer_issued_tick`,
+`offer_expires_tick` (`5` tick deterministic TTL), `offer_expires_at_ms`,
+`offer_ttl_ticks`, `offer_source`, `buyback_depth_units`, full `quote` (`VaultSkuQuote` fields: caps,
 target, stock health, days of supply, demand, intake/category states, promo,
 `promo_available_units`, `tier_multiplier_bps`, `reserve_multiplier_bps`, margins, `sale_cents`,
 `buyback_cents`, `normal_buyback_cents`, `buyback_suspended`), `quota` (viewer
@@ -3864,8 +3922,26 @@ effective promo units for other offers), and `promo_qty_limit` carries the raw
 `qty_limit` for `X of Y` display. Raw `promo.remaining_qty` counters remain
 progress/lifecycle data, not the authoritative purchasable quantity.
 
+Additive T36 selection fields on `items[]` (`offer_id` for an instance line,
+`offer_ids` for a bulk unique/stack line, `expected_generation`,
+`max_price_cents`) and on the request (`offer_generation`,
+`max_slippage_bps`) select cheapest asks by default or exact chosen offers;
+stack-level ids must belong to current `ask_levels` and quantity cannot exceed
+selected level capacity. Preview lines add `selected_offer_ids`,
+`offer_generation`, `offer_expires_tick`, `offer_expires_at_ms`,
+`offer_ttl_ticks`, `weighted_average_price_cents`, `slippage_bps` and
+`offer_source`; the top level adds `offer_generation`, `offer_revision`,
+`offer_expires_tick`, `offer_expires_at_ms`, `offer_ttl_ticks`,
+`offer_source` and `max_slippage_bps`. Purchase locks, promo/intake/stock
+guards, idempotency and atomic settlement remain unchanged. Execute result
+adds `purchased_offer_ids`, `counterparty_actor_id` and `counterparty_source`
+alongside existing public counterparty labels and signed balance deltas.
+
 **Errors:** `401 unauthorized`, session/validation errors, `404 sku_not_found`
-/variant shape errors (`invalid_qty`).
+/variant shape errors (`invalid_qty`), `409 vault_offer_stale` (extras
+`offer_id`, `reason`: `generation_mismatch`, `unknown_offer`,
+`insufficient_level_qty`, `price_above_limit`, `slippage_exceeded`,
+`expired`).
 
 ### `POST /api/vault/checkout`
 
@@ -3957,9 +4033,21 @@ public provenance trades for eligible instances and returns `sold_instances`,
 `balance_after_cents`, `reserve_after_cents`, `ledger_entry_id`, `quota`,
 `message`.
 
+Additive T36 buyback line selection fields: `offer_id` (exact bid level),
+`expected_generation` and `min_price_cents` floor. Preview lines add
+`selected_offer_id`, `offer_generation`, `offer_expires_tick`,
+`offer_expires_at_ms`, `offer_ttl_ticks`, `offer_source`; preview adds
+`offer_generation`, `offer_revision`, `offer_expires_tick`,
+`offer_expires_at_ms`, `offer_ttl_ticks`, `offer_source`, `bid_depth_units`;
+result adds `sold_offer_ids`, `counterparty_actor_id` and
+`counterparty_source`. Stale/unknown/generation-mismatched or below-floor
+selections return `409 vault_offer_stale` (`offer_id`, `reason` including
+`generation_mismatch`, `unknown_offer`, `insufficient_level_qty`,
+`price_below_limit`, `expired`).
+
 **Errors:** `400 item_locked`, `400 insufficient_items`,
 `404 instance_not_found`, `409 item_not_tradable` (keys, collectibles and
-souvenir-only stickers), `409 vault_intake_full` (extra `sku`),
+souvenir-only stickers), `409 vault_offer_stale`, `409 vault_intake_full` (extra `sku`),
 `409 vault_quota_exceeded` (extras `scope` = `units|value|sku_units`,
 `remaining`), `409 vault_reserve_low`, `409 vault_buyback_suspended` (extra
 `sku`, e.g. keys have no buyback quote), `401 unauthorized`, validation errors.
@@ -4595,7 +4683,8 @@ rejected; the daily cap resets per game day.
 `scope`, `remaining`), `vault_reserve_low` (409), `vault_buyback_suspended`
 (409, extra `sku`), `vault_out_of_stock` (409, extras `sku`, `requested`,
 `available`), `vault_checkout_conflict` (409, extras `changed_lines`,
-`new_total_cents`), `missing_keys` (400, extras `container_sku`, `key_sku`,
+`new_total_cents`), `vault_offer_stale` (409, extras `offer_id`, `reason`),
+`missing_keys` (400, extras `container_sku`, `key_sku`,
 `required`, `available`), `container_not_openable` (404), `invalid_trade_up`
 (400), `invalid_sticker_craft` (400), `provenance_ineligible` (400, extra
 `sku`), `contact_locked` (403, extra `contact`), `trust_too_low` (403, extras

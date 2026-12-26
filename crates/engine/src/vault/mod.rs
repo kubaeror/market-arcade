@@ -9,6 +9,7 @@ pub mod floats;
 pub mod house;
 pub mod intake;
 pub mod meta;
+pub mod offers;
 pub mod pricing;
 pub mod promos;
 pub mod seed;
@@ -39,6 +40,14 @@ pub use floats::{
 };
 pub use intake::{BuybackAvailability, CategoryCapStatus, IntakeTransition, QuotaSummary};
 pub use meta::ClearanceCandidate;
+pub use offers::{
+    MAX_VAULT_ASK_LEVELS, MAX_VAULT_BID_LEVELS, MAX_VAULT_OFFERS, VAULT_ASK_LEVEL_ID_BASE,
+    VAULT_BID_LEVEL_ID_BASE, VAULT_BUYBACK_SOURCE, VAULT_OFFER_SOURCE, VAULT_OFFER_TTL_TICKS,
+    VaultBuybackLineSelection, VaultBuybackSelection, VaultCheckoutLineSelection,
+    VaultCheckoutSelection, VaultOfferBook, VaultOfferLevel, VaultOfferSummary,
+    vault_ask_level_offer_id, vault_bid_level_offer_id, vault_offer_for_instance,
+    vault_offer_id_for_instance, vault_offer_schedule,
+};
 pub use pricing::{
     UniquePremiums, VAULT_HOUSE_BACKING_SOURCE, VaultDifficulty, VaultHouseBacking,
     VaultInstanceQuote, VaultListKey, VaultSkuQuote, buyback_guard_cap, difficulty_for,

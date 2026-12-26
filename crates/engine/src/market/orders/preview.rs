@@ -8,27 +8,72 @@ use crate::market::book_index::BookQueryStats;
 use crate::market::matching::{SimMatch, simulate_match_for_world_with_stats};
 use crate::market::orders::order_price_limit;
 use crate::market::orders::parse::ParsedOrder;
-use crate::market::requests::{OrderRequest, RequestOrderKind};
+use crate::market::requests::{MarketOrderSelection, OrderRequest, RequestOrderKind};
 use crate::market::state::OrderSide;
 use crate::market::views::{OrderPreview, OrderPreviewLevel};
 use crate::valuation::mul_div_sat;
 
-fn preview_levels(sim: &SimMatch, side: OrderSide) -> Vec<OrderPreviewLevel> {
-    let mut levels: BTreeMap<i64, u64> = BTreeMap::new();
+struct LevelAccum {
+    qty: u64,
+    owner_labels: Vec<String>,
+    quote_ids: Vec<String>,
+    sources: Vec<String>,
+}
+
+fn preview_levels(
+    world: &crate::world::World,
+    sim: &SimMatch,
+    side: OrderSide,
+) -> Vec<OrderPreviewLevel> {
+    let mut levels: BTreeMap<i64, LevelAccum> = BTreeMap::new();
     for fill in &sim.fills {
-        let entry = levels.entry(fill.price_cents).or_insert(0);
-        *entry = entry.saturating_add(fill.qty);
+        let derived = crate::market::is_liquidity_quote_id(&fill.maker_order_id);
+        let entry = levels
+            .entry(fill.price_cents)
+            .or_insert_with(|| LevelAccum {
+                qty: 0,
+                owner_labels: Vec::new(),
+                quote_ids: Vec::new(),
+                sources: Vec::new(),
+            });
+        entry.qty = entry.qty.saturating_add(fill.qty);
+        let owner_label = crate::economy::public_actor_label(world, &fill.maker_owner_id);
+        if !entry.owner_labels.contains(&owner_label) {
+            entry.owner_labels.push(owner_label);
+        }
+        let source = if derived {
+            crate::market::LIQUIDITY_DESK_SOURCE.to_string()
+        } else {
+            "order_book".to_string()
+        };
+        if !entry.sources.contains(&source) {
+            entry.sources.push(source);
+        }
+        if derived && !entry.quote_ids.contains(&fill.maker_order_id) {
+            entry.quote_ids.push(fill.maker_order_id.clone());
+        }
     }
     let mut levels: Vec<OrderPreviewLevel> = levels
         .into_iter()
-        .map(|(price_cents, qty)| OrderPreviewLevel {
+        .map(|(price_cents, acc)| OrderPreviewLevel {
+            level: 0,
             price_cents,
-            qty,
-            gross_cents: price_cents.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX)),
+            qty: acc.qty,
+            cumulative_qty: 0,
+            gross_cents: price_cents.saturating_mul(i64::try_from(acc.qty).unwrap_or(i64::MAX)),
+            owner_labels: acc.owner_labels,
+            quote_ids: acc.quote_ids,
+            sources: acc.sources,
         })
         .collect();
     if side == OrderSide::Sell {
         levels.reverse();
+    }
+    let mut cumulative = 0u64;
+    for (index, level) in levels.iter_mut().enumerate() {
+        cumulative = cumulative.saturating_add(level.qty);
+        level.level = u8::try_from(index + 1).unwrap_or(u8::MAX);
+        level.cumulative_qty = cumulative;
     }
     levels
 }
@@ -42,6 +87,32 @@ fn preview_slippage_bps(side: OrderSide, sim: &SimMatch, average: Option<i64>) -
         .max(0),
         _ => 0,
     }
+}
+
+/// Validates post-simulation selection guards (slippage cap).
+pub(crate) fn validate_selection_after_sim(
+    parsed: &ParsedOrder,
+    sim: &SimMatch,
+) -> Result<(), WorldError> {
+    let Some(max_slippage) = parsed.max_slippage_bps else {
+        return Ok(());
+    };
+    if sim.filled_qty == 0 {
+        return Ok(());
+    }
+    let average = Some(mul_div_sat(
+        sim.gross_cents,
+        1,
+        i64::try_from(sim.filled_qty).unwrap_or(1),
+    ));
+    let slippage = preview_slippage_bps(parsed.side, sim, average);
+    if slippage > max_slippage {
+        return Err(WorldError::MarketQuoteStale {
+            quote_id: parsed.quote_id.clone().unwrap_or_default(),
+            reason: "slippage_exceeded".to_string(),
+        });
+    }
+    Ok(())
 }
 
 fn preview_fee_and_net(
@@ -80,7 +151,8 @@ impl crate::world::World {
         owner_id: &str,
         parsed: &ParsedOrder,
     ) -> Result<(OrderPreview, BookQueryStats), WorldError> {
-        let price_limit = order_price_limit(parsed, false)?;
+        let price_limit =
+            crate::market::orders::parse::order_price_limit_with_selection(parsed, false)?;
         let sell_plan = if parsed.side == OrderSide::Sell {
             Some(self.plan_sell_for(
                 TradePlatform::Market,
@@ -106,10 +178,13 @@ impl crate::world::World {
             price_limit,
             parsed.qty,
             taker_promo_sell,
+            parsed.quote_id.as_deref(),
         );
+        validate_selection_after_sim(parsed, &sim)?;
         Ok((self.preview_from_sim(owner_id, parsed, &sim), stats))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn preview_from_sim(
         &self,
         owner_id: &str,
@@ -198,8 +273,25 @@ impl crate::world::World {
             lock_ms,
             unlock_at_ms,
             available_cash_cents: self.owner_available_cash(owner_id),
-            levels: preview_levels(sim, parsed.side),
+            levels: preview_levels(self, sim, parsed.side),
             self_match_skipped: sim.skipped_own,
+            weighted_average_price_cents: average_fill_price_cents,
+            partial_fill: parsed.kind == RequestOrderKind::Market
+                && sim.filled_qty > 0
+                && sim.filled_qty < parsed.qty,
+            unfilled_qty: parsed.qty.saturating_sub(sim.filled_qty),
+            selected_quote_id: parsed.quote_id.clone(),
+            quote_generation: if self.liquidity_executable_enabled() {
+                self.liquidity_book(&parsed.sku)
+                    .map_or(0, |book| book.generation)
+            } else {
+                0
+            },
+            book_source: if self.liquidity_executable_enabled() || parsed.quote_id.is_some() {
+                crate::market::LIQUIDITY_DESK_SOURCE.to_string()
+            } else {
+                "order_book".to_string()
+            },
         }
     }
 
@@ -216,6 +308,22 @@ impl crate::world::World {
         request: &OrderRequest,
     ) -> Result<OrderPreview, WorldError> {
         let parsed = self.parse_order_request(request)?;
+        self.build_order_preview(owner_id, &parsed)
+    }
+
+    /// Previews an order with additive T36 selection/guard fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same validation/stale-selection errors as preview plus
+    /// generation/slippage/price-cap conflicts.
+    pub fn preview_order_with_selection(
+        &self,
+        owner_id: &str,
+        request: &OrderRequest,
+        selection: &MarketOrderSelection,
+    ) -> Result<OrderPreview, WorldError> {
+        let parsed = self.parse_order_request_with_selection(request, selection)?;
         self.build_order_preview(owner_id, &parsed)
     }
 

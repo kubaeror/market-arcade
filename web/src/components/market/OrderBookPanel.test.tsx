@@ -60,6 +60,85 @@ describe('OrderBookPanel backed Market Maker badges', () => {
     mockUseMarketBook.mockReset()
   })
 
+  it('replaces the display-only indicative panel with interactive executable depth when present', () => {
+    mockQuery(
+      book({
+        indicative_book: undefined,
+        executable_book: {
+          sku: 'sticker-34_stack',
+          executable: true,
+          source: 'liquidity_desk',
+          generation: 4,
+          revision: 9,
+          mid_cents: 25,
+          spread_bps: 800,
+          bids: [
+            {
+              level: 1,
+              price_cents: 24,
+              qty: 7,
+              cumulative_qty: 7,
+              order_count: 1,
+              offers: [
+                {
+                  quote_id: 'dq_bid',
+                  order_id: null,
+                  owner_actor_id: 'bot_tide',
+                  owner_label: 'Tide Desk',
+                  source: 'liquidity_desk',
+                  price_cents: 24,
+                  qty: 7,
+                  executable: true,
+                  generation: 4,
+                  revision: 9,
+                  issued_tick: 10,
+                  expires_tick: 15,
+                  ttl_ticks: 5,
+                  expires_at_ms: 1_766_210_300_000,
+                  level: 1,
+                },
+              ],
+            },
+          ],
+          asks: [
+            {
+              level: 1,
+              price_cents: 26,
+              qty: 7,
+              cumulative_qty: 7,
+              order_count: 1,
+              offers: [
+                {
+                  quote_id: 'dq_ask',
+                  order_id: null,
+                  owner_actor_id: 'bot_meridian',
+                  owner_label: 'Meridian Desk',
+                  source: 'liquidity_desk',
+                  price_cents: 26,
+                  qty: 7,
+                  executable: true,
+                  generation: 4,
+                  revision: 9,
+                  issued_tick: 10,
+                  expires_tick: 15,
+                  ttl_ticks: 5,
+                  expires_at_ms: 1_766_210_300_000,
+                  level: 1,
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    )
+    render(<OrderBookPanel sku="sticker-34_stack" />)
+    expect(screen.getByTestId('market-depth-panel')).toBeInTheDocument()
+    expect(screen.getByText('Tide Desk')).toBeInTheDocument()
+    expect(screen.getByText('Meridian Desk')).toBeInTheDocument()
+    expect(screen.queryByTestId('indicative-book-panel')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Display only — not executable/)).not.toBeInTheDocument()
+  })
+
   it('marks MM levels, shows the MM quotes badge and clarifies backed orders in the indicative panel', () => {
     mockQuery(book())
     render(<OrderBookPanel sku="sticker-34_stack" />)

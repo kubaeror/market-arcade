@@ -73,6 +73,30 @@ pub struct CheckoutLineView {
     pub line_total_cents: i64,
     /// Reason code when invalid.
     pub reason: Option<String>,
+    /// Deterministic offer/level ids selected for this line.
+    #[serde(default)]
+    pub selected_offer_ids: Vec<u32>,
+    /// Offer generation used by the preview.
+    #[serde(default)]
+    pub offer_generation: u64,
+    /// Tick when the offer generation expires.
+    #[serde(default)]
+    pub offer_expires_tick: u64,
+    /// Game timestamp of offer expiry in milliseconds.
+    #[serde(default)]
+    pub offer_expires_at_ms: i64,
+    /// Offer lifetime in ticks.
+    #[serde(default)]
+    pub offer_ttl_ticks: u64,
+    /// Weighted average execution unit price in cents.
+    #[serde(default)]
+    pub weighted_average_price_cents: i64,
+    /// Slippage versus the best ask in bps.
+    #[serde(default)]
+    pub slippage_bps: i64,
+    /// Offer source tag (`vault_house_retail`).
+    #[serde(default)]
+    pub offer_source: String,
 }
 
 /// Checkout preview response.
@@ -101,6 +125,27 @@ pub struct CheckoutPreview {
     pub item_count: u64,
     /// Whether `accept_changed` is required before execution.
     pub requires_confirmation: bool,
+    /// Offer generation used by the preview.
+    #[serde(default)]
+    pub offer_generation: u64,
+    /// World revision when the offer book was read.
+    #[serde(default)]
+    pub offer_revision: u64,
+    /// Tick when the offer generation expires.
+    #[serde(default)]
+    pub offer_expires_tick: u64,
+    /// Game timestamp of offer expiry in milliseconds.
+    #[serde(default)]
+    pub offer_expires_at_ms: i64,
+    /// Offer lifetime in ticks.
+    #[serde(default)]
+    pub offer_ttl_ticks: u64,
+    /// Offer source tag (`vault_house_retail`).
+    #[serde(default)]
+    pub offer_source: String,
+    /// Optional maximum weighted-average slippage cap in bps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_slippage_bps: Option<i64>,
 }
 
 /// One purchased stack line result.
@@ -150,4 +195,13 @@ pub struct CheckoutResult {
     /// received).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counterparty_balance_delta_cents: Option<i64>,
+    /// Concrete u32 offer ids purchased (unique instances or stack levels).
+    #[serde(default)]
+    pub purchased_offer_ids: Vec<u32>,
+    /// Counterparty account actor id (`vault_treasury` / house book).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_actor_id: Option<String>,
+    /// Counterparty source tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_source: Option<String>,
 }

@@ -7,7 +7,10 @@ use crate::error::WorldError;
 use crate::ledger::LedgerKind;
 use crate::market::OrderSide;
 use crate::mib::MibSignal;
-use crate::vault::state::HOUSE_RETAIL_ACTOR;
+use crate::vault::offers::{
+    VAULT_OFFER_SOURCE, VaultCheckoutSelection, vault_offer_id_for_instance,
+};
+use crate::vault::state::{HOUSE_RETAIL_ACTOR, HOUSE_TREASURY_ACTOR};
 use crate::vault::virtual_stock::parse_virtual_instance_id;
 use domain::enums::{LockKind, TradePlatform, Venue, Wallet};
 use domain::format_usd_cents;
@@ -38,8 +41,30 @@ impl crate::world::World {
         request: &CheckoutRequest,
         now_ms: i64,
     ) -> Result<CheckoutResult, WorldError> {
+        self.execute_checkout_with_selection(
+            profile_id,
+            request,
+            &VaultCheckoutSelection::default(),
+            now_ms,
+        )
+    }
+
+    /// Executes checkout with additive T36 offer selection/guards.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same validation/conflict errors as [`World::execute_checkout`]
+    /// plus `vault_offer_stale` selection conflicts.
+    #[allow(clippy::too_many_lines)]
+    pub fn execute_checkout_with_selection(
+        &mut self,
+        profile_id: &str,
+        request: &CheckoutRequest,
+        selection: &VaultCheckoutSelection,
+        now_ms: i64,
+    ) -> Result<CheckoutResult, WorldError> {
         self.ensure_actor_can_act(profile_id)?;
-        let preview = self.preview_checkout(profile_id, request)?;
+        let preview = self.preview_checkout_with_selection(profile_id, request, selection)?;
         if !preview.changed_lines.is_empty() && !request.accept_changed {
             return Err(WorldError::VaultCheckoutConflict {
                 changed_lines: preview.changed_lines,
@@ -94,6 +119,7 @@ impl crate::world::World {
             std::collections::BTreeSet::new();
         let mut stack_plans = std::collections::BTreeMap::new();
         let mut bulk_plans = std::collections::BTreeMap::new();
+        let mut purchased_offer_ids: Vec<u32> = Vec::new();
         for line in &preview.lines {
             if line.kind == "stack" {
                 let plan = if self.vault_virtual_stock_enabled() {
@@ -117,7 +143,7 @@ impl crate::world::World {
                 };
                 stack_plans.insert(line.index, plan);
             } else if line.kind == "bulk" {
-                let offers: Vec<_> = self
+                let mut offers: Vec<_> = self
                     .vault_available_offer_instances_at(&line.sku, self.world_time_ms)
                     .into_iter()
                     .filter(|offer| {
@@ -125,6 +151,34 @@ impl crate::world::World {
                             && !used_offer_ids.contains(&offer.id)
                     })
                     .collect();
+                if line.selected_offer_ids.is_empty() {
+                    // Default selection is cheapest-ask first.
+                    offers.sort_by(|a, b| {
+                        let price_a =
+                            crate::vault::pricing::instance_quote(self, a, Some(profile_id))
+                                .map_or(i64::MAX, |quote| quote.sale_cents);
+                        let price_b =
+                            crate::vault::pricing::instance_quote(self, b, Some(profile_id))
+                                .map_or(i64::MAX, |quote| quote.sale_cents);
+                        price_a.cmp(&price_b).then_with(|| a.id.cmp(&b.id))
+                    });
+                } else {
+                    let mut selected = Vec::new();
+                    for offer_id in &line.selected_offer_ids {
+                        let Some(instance) = offers
+                            .iter()
+                            .find(|offer| vault_offer_id_for_instance(&offer.id) == *offer_id)
+                            .cloned()
+                        else {
+                            return Err(WorldError::VaultOfferStale {
+                                offer_id: *offer_id,
+                                reason: "unknown_offer".to_string(),
+                            });
+                        };
+                        selected.push(instance);
+                    }
+                    offers = selected;
+                }
                 let available = u64::try_from(offers.len()).unwrap_or(u64::MAX);
                 if available < line.qty {
                     return Err(WorldError::VaultOutOfStock {
@@ -383,6 +437,7 @@ impl crate::world::World {
                     line.promo_id.clone(),
                 );
                 progress_lines.push((sku.clone(), line_total, line.promo_id.is_some()));
+                purchased_offer_ids.extend(line.selected_offer_ids.iter().copied());
                 purchased_instances.push(purchased_id);
             } else if line.kind == "bulk" {
                 let plan =
@@ -398,6 +453,7 @@ impl crate::world::World {
                 let mut first_purchased_id: Option<String> = None;
                 for offer in plan.offers {
                     let instance_id = offer.id.clone();
+                    purchased_offer_ids.push(vault_offer_id_for_instance(&instance_id));
                     let baseline_slot = self
                         .inventory
                         .instances
@@ -517,6 +573,7 @@ impl crate::world::World {
                     line.promo_id.clone(),
                 );
                 progress_lines.push((sku.clone(), line_total, line.promo_id.is_some()));
+                purchased_offer_ids.extend(line.selected_offer_ids.iter().copied());
             } else {
                 let plan = stack_plans.remove(&line.index).ok_or_else(|| {
                     WorldError::InsufficientItems {
@@ -622,6 +679,7 @@ impl crate::world::World {
                     line.promo_id.clone(),
                 );
                 progress_lines.push((sku.clone(), line_total, line.promo_id.is_some()));
+                purchased_offer_ids.extend(line.selected_offer_ids.iter().copied());
                 purchased_stacks.push(CheckoutStackResult {
                     stack_id,
                     sku,
@@ -727,6 +785,9 @@ impl crate::world::World {
             counterparty_label: Some(counterparty_label),
             profile_balance_delta_cents: Some(preview.total_cents.saturating_neg()),
             counterparty_balance_delta_cents: Some(preview.total_cents),
+            purchased_offer_ids,
+            counterparty_actor_id: Some(HOUSE_TREASURY_ACTOR.to_string()),
+            counterparty_source: Some(VAULT_OFFER_SOURCE.to_string()),
         })
     }
 }

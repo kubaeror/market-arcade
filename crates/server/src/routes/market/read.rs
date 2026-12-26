@@ -8,7 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
-use engine::market::{CandleInterval, MarketQuote};
+use engine::market::{CandleInterval, MARKET_DEPTH_MAX_LEVELS, MarketQuote};
 use engine::tape::TapeFilter;
 use engine::valuation::TopOfBookSnapshot;
 
@@ -123,6 +123,9 @@ pub async fn item_detail(
         .items;
     let consensus = world.analyst_consensus_for_sku(&sku.id, world.world_time_ms);
     let indicative_book = world.indicative_book(&sku.id).map_err(ApiError::from)?;
+    let executable_book = world
+        .market_depth_book(&sku.id, viewer.as_deref(), MARKET_DEPTH_MAX_LEVELS)
+        .map_err(ApiError::from)?;
     Ok(with_cache_headers(
         Json(MarketItemDetail {
             item,
@@ -132,6 +135,7 @@ pub async fn item_detail(
             stats: quote,
             consensus,
             indicative_book,
+            executable_book,
             revision: world.revision,
             world_time_ms: world.world_time_ms,
         })
@@ -160,16 +164,25 @@ pub async fn item_book(
     if !world.is_sku_tradable(&sku_id) {
         return Err(sku_not_found(&sku_id));
     }
-    let depth =
-        usize::try_from(query_u64(&query, "depth")?.unwrap_or(20).clamp(1, 100)).unwrap_or(20);
+    let max_depth = u64::try_from(MARKET_DEPTH_MAX_LEVELS).unwrap_or(20);
+    let depth = usize::try_from(
+        query_u64(&query, "depth")?
+            .unwrap_or(max_depth)
+            .clamp(1, max_depth),
+    )
+    .unwrap_or(usize::try_from(max_depth).unwrap_or(20));
     let viewer = optional_viewer(&state, &headers, &world);
     let book = world
         .order_book(&sku_id, viewer.as_deref(), depth)
         .map_err(ApiError::from)?;
     let indicative_book = world.indicative_book(&sku_id).map_err(ApiError::from)?;
+    let executable_book = world
+        .market_depth_book(&sku_id, viewer.as_deref(), depth)
+        .map_err(ApiError::from)?;
     Ok(Json(OrderBookResponse {
         book,
         indicative_book,
+        executable_book,
         revision: world.revision,
         world_time_ms: world.world_time_ms,
     }))

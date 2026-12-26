@@ -13,8 +13,8 @@ use engine::items::stickers::sticker_previews_for_legal_instance;
 use engine::tape::TapeFilter;
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
 use engine::vault::{
-    IntakeState, VaultListKey, sku_bulk_purchasable, sku_is_floatless_unique, sku_quote,
-    vault_list_key,
+    IntakeState, MAX_VAULT_OFFERS, VaultListKey, sku_bulk_purchasable, sku_is_floatless_unique,
+    sku_quote, vault_list_key, vault_offer_id_for_instance,
 };
 use engine::world::World;
 
@@ -111,6 +111,9 @@ fn summary_for(
         .quote_with_book(&sku.id, viewer, books)
         .map_err(ApiError::from)?;
     let vault_quote = sku_quote(world, &sku.id, viewer).map_err(ApiError::from)?;
+    let offer_book = world
+        .vault_offer_book(&sku.id, viewer)
+        .map_err(ApiError::from)?;
     let base = index.base(sku.base_id.as_str());
     let category_name = index
         .category(sku.category.as_str())
@@ -196,6 +199,10 @@ fn summary_for(
             .unwrap_or_default(),
         delivery_lock_ms: world.purchase_lock_ms(),
         tradable: world.is_sku_tradable(&sku.id),
+        offer_count: offer_book.offer_count,
+        ask_min_cents: offer_book.ask_min_cents,
+        ask_max_cents: offer_book.ask_max_cents,
+        offer_depth_units: offer_book.offer_depth_units,
     })
 }
 
@@ -477,6 +484,9 @@ pub async fn item_detail(
     state.record_read_model_build();
     let available_instances = world.vault_available_offer_instances(&sku.id);
     let preview_instance = available_instances.first();
+    let offer_book = world
+        .vault_offer_book(&sku.id, viewer.as_deref())
+        .map_err(ApiError::from)?;
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
     let item = summary_for(
         index,
@@ -513,9 +523,35 @@ pub async fn item_detail(
     variants.sort_by(|a, b| a.sku.cmp(&b.sku));
     let mut instances = Vec::new();
     let meta = world.catalog.sku(&sku.id);
-    for instance in &available_instances {
+    let mut offer_by_instance: BTreeMap<&str, &engine::vault::VaultOfferSummary> = BTreeMap::new();
+    for offer in &offer_book.offers {
+        if let Some(instance_id) = offer.instance_id.as_deref() {
+            offer_by_instance.insert(instance_id, offer);
+        }
+    }
+    for instance in available_instances.iter().take(MAX_VAULT_OFFERS) {
         let iq = engine::vault::instance_quote(&world, instance, viewer.as_deref())
             .map_err(ApiError::from)?;
+        let offer = offer_by_instance.get(instance.id.as_str()).copied();
+        let offer_id = offer.map_or_else(
+            || vault_offer_id_for_instance(&instance.id),
+            |offer| offer.offer_id,
+        );
+        let slot_id = offer.map_or(offer_id, |offer| offer.slot_id);
+        let level = offer.map_or(1, |offer| offer.level);
+        let available_qty = offer.map_or(1, |offer| offer.available_qty);
+        let owner_actor_id = offer.map_or_else(
+            || engine::vault::HOUSE_RETAIL_ACTOR.to_string(),
+            |offer| offer.owner_actor_id.clone(),
+        );
+        let owner_label = offer.map_or_else(
+            || engine::economy::public_actor_label(&world, engine::vault::HOUSE_RETAIL_ACTOR),
+            |offer| offer.owner_label.clone(),
+        );
+        let source = offer.map_or_else(
+            || engine::vault::VAULT_OFFER_SOURCE.to_string(),
+            |offer| offer.source.clone(),
+        );
         let raw_float = Some(instance.float_micro);
         let float_view =
             FloatViewFields::for_sku(raw_float, meta, sku.min_float_micro, sku.max_float_micro);
@@ -560,6 +596,21 @@ pub async fn item_detail(
             sale_cents: iq.sale_cents,
             buyback_cents: iq.buyback_cents,
             promo_id: iq.promo_id,
+            offer_id,
+            slot_id,
+            level,
+            price_cents: iq.sale_cents,
+            available_qty,
+            owner_actor_id,
+            owner_label,
+            source,
+            executable: true,
+            generation: offer_book.generation,
+            revision: offer_book.revision,
+            issued_tick: offer_book.issued_tick,
+            expires_tick: offer_book.expires_tick,
+            ttl_ticks: offer_book.ttl_ticks,
+            expires_at_ms: offer_book.expires_at_ms,
         });
     }
     instances.sort_by(|a, b| a.id.cmp(&b.id));
@@ -587,6 +638,18 @@ pub async fn item_detail(
             quota: viewer_quota,
             history,
             recent_trades,
+            offers: offer_book.offers,
+            offers_truncated: offer_book.offers_truncated,
+            ask_levels: offer_book.ask_levels,
+            bid_levels: offer_book.bid_levels,
+            offer_generation: offer_book.generation,
+            offer_revision: offer_book.revision,
+            offer_issued_tick: offer_book.issued_tick,
+            offer_expires_tick: offer_book.expires_tick,
+            offer_expires_at_ms: offer_book.expires_at_ms,
+            offer_ttl_ticks: offer_book.ttl_ticks,
+            offer_source: offer_book.source,
+            buyback_depth_units: offer_book.buyback_depth_units,
             revision: world.revision,
             world_time_ms: world.world_time_ms,
         })

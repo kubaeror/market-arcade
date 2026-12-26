@@ -50,7 +50,8 @@ pub use pricebook::{
 };
 pub use query_views::*;
 pub use requests::{
-    BasketLegRequest, BasketRequest, LadderRequest, OrderRequest, RequestOrderKind,
+    BasketLegRequest, BasketRequest, LadderRequest, MarketOrderSelection, OrderRequest,
+    RequestOrderKind,
 };
 pub use state::{
     Candle, Iceberg, IcebergStatus, Ladder, LadderDistribution, MAX_INDEX_UNIVERSE,

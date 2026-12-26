@@ -2,6 +2,21 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Additive Market order selection/guard fields (T36). Kept separate from the
+/// legacy [`OrderRequest`] shape so existing clients/struct literals remain
+/// source-compatible; the server DTO flattens these onto the JSON request.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MarketOrderSelection {
+    /// Optional expected liquidity book/quote generation guard.
+    pub expected_generation: Option<u64>,
+    /// Optional maximum slippage versus best opposite price in bps.
+    pub max_slippage_bps: Option<i64>,
+    /// Optional maximum fill price cap in cents (buy orders).
+    pub max_price_cents: Option<i64>,
+    /// Optional minimum fill price floor in cents (sell orders).
+    pub min_price_cents: Option<i64>,
+}
+
 /// Request body for order preview / placement.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderRequest {

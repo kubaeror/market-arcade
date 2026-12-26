@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '../../api/client'
 import type { CheckoutPreviewResponse } from '../../api/types'
 import { ToastProvider } from '../ui/ToastProvider'
 import { VaultBuyNowModal, type BuyNowTarget } from './VaultBuyNowModal'
@@ -414,6 +415,59 @@ describe('VaultBuyNowModal multi-line offers', () => {
       items: expectedItems,
       expected_total_cents: 610,
       accept_changed: true,
+    })
+  })
+
+  it('forwards selected offer ids/generation and refreshes after a stale-offer 409', async () => {
+    const offerLinesWithIds = offerLines.map((line, index) => ({
+      ...line,
+      offerId: 299 + index,
+      expectedGeneration: 12,
+    }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    previewMock.mockResolvedValue(multiPreview())
+    checkoutMock.mockRejectedValueOnce(
+      new ApiError(409, 'vault_offer_stale', 'vault offer is stale: generation_mismatch', {
+        offer_id: 299,
+        reason: 'generation_mismatch',
+      }),
+    )
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter>
+            <VaultBuyNowModal
+              open
+              target={{
+                sku: 'skin-x_fn_normal',
+                qty: 3,
+                unitPriceCents: 200,
+                name: 'AK-47 | Test Skin',
+                variantLine: 'FN',
+                lines: offerLinesWithIds,
+              }}
+              onClose={() => undefined}
+            />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('3 offers selected')).toBeInTheDocument()
+    expect(previewMock).toHaveBeenCalledWith({
+      items: [
+        { instance_id: 'inst_a', qty: 1, expected_unit_price_cents: 150, offer_id: 299, expected_generation: 12 },
+        { instance_id: 'inst_b', qty: 1, expected_unit_price_cents: 200, offer_id: 300, expected_generation: 12 },
+        { instance_id: 'inst_c', qty: 1, expected_unit_price_cents: 250, offer_id: 301, expected_generation: 12 },
+      ],
+      expected_total_cents: 600,
+      accept_changed: false,
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm purchase · $6.00' }))
+    expect(await screen.findByTestId('vault-offer-stale')).toHaveTextContent(
+      /Offer expired or changed/,
+    )
+    await waitFor(() => {
+      expect(previewMock).toHaveBeenCalledTimes(2)
     })
   })
 

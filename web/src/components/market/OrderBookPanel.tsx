@@ -10,6 +10,7 @@ import { Panel } from '../ui/Card'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { IndicativeBookPanel } from './IndicativeBookPanel'
+import { MarketDepthPanel, type DepthSelection } from './MarketDepthPanel'
 
 function DepthRow({
   level,
@@ -65,7 +66,13 @@ function DepthRow({
   )
 }
 
-export function OrderBookPanel({ sku }: { sku: string }) {
+export function OrderBookPanel({
+  sku,
+  onSelectOffer,
+}: {
+  sku: string
+  onSelectOffer?: (selection: DepthSelection) => void
+}) {
   const query = useMarketBook(sku)
   const book = query.data
   const bids = (book?.bids ?? []).slice(0, 12)
@@ -78,6 +85,12 @@ export function OrderBookPanel({ sku }: { sku: string }) {
   const hasMarketMakerQuotes = [...bids, ...asks].some(
     (level) => (level.market_maker_qty ?? 0) > 0,
   )
+  const executableBook = book?.executable_book ?? null
+  const hasExecutableDepth =
+    executableBook != null &&
+    (executableBook.executable ||
+      executableBook.bids.length > 0 ||
+      executableBook.asks.length > 0)
 
   return (
     <Panel
@@ -114,12 +127,14 @@ export function OrderBookPanel({ sku }: { sku: string }) {
         <ErrorState error={query.error} onRetry={() => void query.refetch()} compact />
       ) : !book ? null : (
         <div className="space-y-3">
-          {book.indicative_book && (
+          {hasExecutableDepth && executableBook ? (
+            <MarketDepthPanel book={executableBook} onSelectOffer={onSelectOffer} />
+          ) : book.indicative_book ? (
             <IndicativeBookPanel
               book={book.indicative_book}
               hasBackedQuotes={hasMarketMakerQuotes}
             />
-          )}
+          ) : null}
           <div className="grid grid-cols-3 gap-2 rounded-lg border border-line bg-bg/50 px-3 py-2 text-center text-[11px]">
             <div>
               <p className="text-[10px] tracking-wide text-text3 uppercase">Mid</p>
@@ -143,13 +158,13 @@ export function OrderBookPanel({ sku }: { sku: string }) {
             </div>
           </div>
 
-          {bids.length === 0 && asks.length === 0 ? (
+          {!hasExecutableDepth && bids.length === 0 && asks.length === 0 ? (
             <EmptyState
               className="py-8"
               title="Book is empty"
               description="No resting bids or asks. Place a limit order to open the spread — reference and FVM still quote from catalog seeds."
             />
-          ) : (
+          ) : !hasExecutableDepth ? (
             <div className="grid gap-3 md:grid-cols-2">
               <div>
                 <div className="mb-1 flex items-center justify-between px-2 text-[10px] tracking-wide text-text3 uppercase">
@@ -192,7 +207,7 @@ export function OrderBookPanel({ sku }: { sku: string }) {
                 </div>
               </div>
             </div>
-          )}
+          ) : null}
 
           {book.own_orders.length > 0 && (
             <div className="rounded-lg border border-lavender/25 bg-lavender/[0.04] p-2.5">

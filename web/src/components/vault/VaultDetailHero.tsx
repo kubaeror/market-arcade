@@ -306,6 +306,15 @@ export function VaultDetailHero({
               ) : (
                 <p className="mt-0.5 text-sm font-semibold text-loss">Not buying</p>
               )}
+              {(detail.buyback_depth_units ?? 0) > 0 && (
+                <p
+                  className="num mt-0.5 text-micro text-text3"
+                  data-testid="vault-buyback-depth"
+                >
+                  {formatQty(detail.buyback_depth_units ?? 0)} units ·{' '}
+                  {detail.bid_levels?.length ?? 0} bid levels
+                </p>
+              )}
             </div>
             <div className="rounded-lg border border-line bg-raised/50 px-3 py-2">
               <p className="text-micro tracking-wide text-text3 uppercase">FVM</p>

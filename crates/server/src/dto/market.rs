@@ -1,15 +1,50 @@
 //! Market, tape, candle and advanced-order response DTOs.
 
 use engine::items::stickers::StickerPreview;
+use engine::market::requests::OrderRequest;
 use engine::market::{
     BasketExecuteResult, BasketPreview, CancelLadderOutcome, CancelOrderOutcome, Candle,
-    IcebergView, IndicativeBook, LadderPreview, LadderView, MarketQuote, OrderBookView,
-    OrderPreview, OrderView, PlaceLadderOutcome, PlaceOrderOutcome,
+    IcebergView, IndicativeBook, LadderPreview, LadderView, MarketDepthBook, MarketOrderSelection,
+    MarketQuote, OrderBookView, OrderPreview, OrderView, PlaceLadderOutcome, PlaceOrderOutcome,
 };
 use engine::tape::TapeEntry;
 use engine::tape::TapePage;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// Additive T36 Market order request body: legacy [`OrderRequest`] fields
+/// plus optional selection/generation/slippage/price-cap guards.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarketOrderRequestDto {
+    /// Legacy order request fields flattened at the JSON top level.
+    #[serde(flatten)]
+    pub order: OrderRequest,
+    /// Optional expected liquidity book/quote generation guard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_generation: Option<u64>,
+    /// Optional maximum slippage versus best opposite price in bps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_slippage_bps: Option<i64>,
+    /// Optional maximum fill price cap in cents (buy orders).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_price_cents: Option<i64>,
+    /// Optional minimum fill price floor in cents (sell orders).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_price_cents: Option<i64>,
+}
+
+impl MarketOrderRequestDto {
+    /// Builds the additive engine selection guard struct.
+    #[must_use]
+    pub fn selection(&self) -> MarketOrderSelection {
+        MarketOrderSelection {
+            expected_generation: self.expected_generation,
+            max_slippage_bps: self.max_slippage_bps,
+            max_price_cents: self.max_price_cents,
+            min_price_cents: self.min_price_cents,
+        }
+    }
+}
 
 /// One SKU summary card returned by `GET /api/market/items`.
 #[derive(Debug, Clone, Serialize)]
@@ -130,6 +165,23 @@ pub struct MarketItemSummary {
     pub delivery_lock_ms: i64,
     /// Whether the current price carries the Vault promo-purchase guard.
     pub promo_purchase: bool,
+    /// Whether SKU + quantity order lines are accepted (stackable or floatless
+    /// unique), mirroring the Vault `bulk_purchasable` predicate.
+    pub bulk_purchasable: bool,
+    /// Source tag of the best executable bid offer (when present).
+    pub best_bid_source: Option<String>,
+    /// Source tag of the best executable ask offer (when present).
+    pub best_ask_source: Option<String>,
+    /// Total executable bid depth units in the capped top depth.
+    pub bid_depth_units: u64,
+    /// Total executable ask depth units in the capped top depth.
+    pub ask_depth_units: u64,
+    /// Number of executable bid price levels in the capped top depth.
+    pub bid_level_count: u64,
+    /// Number of executable ask price levels in the capped top depth.
+    pub ask_level_count: u64,
+    /// Number of executable offers visible in the capped top depth.
+    pub offer_count: u64,
 }
 
 /// Response for `GET /api/market/items`.
@@ -197,9 +249,12 @@ pub struct MarketItemDetail {
     /// Analyst 7-day consensus snapshot (Task 9), if available.
     pub consensus: Option<engine::world_events::ConsensusSnapshot>,
     /// Display-only deterministic indicative Market Maker depth (omitted when
-    /// `market_maker.enabled` is false).
+    /// `market_maker.enabled` is false or simulation-backed account liquidity
+    /// is enabled).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicative_book: Option<IndicativeBook>,
+    /// Bounded executable account-owned depth book with owner labels/sources.
+    pub executable_book: MarketDepthBook,
     /// World revision.
     pub revision: u64,
     /// World game time.
@@ -213,9 +268,12 @@ pub struct OrderBookResponse {
     #[serde(flatten)]
     pub book: OrderBookView,
     /// Display-only deterministic indicative Market Maker depth (omitted when
-    /// `market_maker.enabled` is false).
+    /// `market_maker.enabled` is false or simulation-backed account liquidity
+    /// is enabled).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicative_book: Option<IndicativeBook>,
+    /// Bounded executable account-owned depth book with owner labels/sources.
+    pub executable_book: MarketDepthBook,
     /// World revision.
     pub revision: u64,
     /// World game time.

@@ -255,6 +255,15 @@ pub enum WorldError {
         /// Maximum pending orders.
         max: u64,
     },
+    /// A selected Vault offer/level id is expired, unknown, generation-stale
+    /// or outside the requested price/slippage cap.
+    #[error("vault offer `{offer_id}` is stale: {reason}")]
+    VaultOfferStale {
+        /// Requested u32 offer/level id (0 for request-level guard).
+        offer_id: u32,
+        /// Deterministic stale reason tag.
+        reason: String,
+    },
     /// VAULT730 intake is FULL or otherwise not buying this SKU.
     #[error("VAULT730 is not buying this item right now")]
     VaultIntakeFull {
@@ -758,6 +767,7 @@ impl WorldError {
             Self::OrderNotOpen => "order_not_open",
             Self::LadderNotFound => "ladder_not_found",
             Self::OrderLimit { .. } => "order_limit",
+            Self::VaultOfferStale { .. } => "vault_offer_stale",
             Self::VaultIntakeFull { .. } => "vault_intake_full",
             Self::VaultQuotaExceeded { .. } => "vault_quota_exceeded",
             Self::VaultReserveLow => "vault_reserve_low",
