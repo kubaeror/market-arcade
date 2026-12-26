@@ -24,7 +24,10 @@ pub mod bots;
 pub mod catchup;
 pub mod offline;
 pub mod regime;
+pub mod speed;
 pub mod watchlist;
+
+pub use speed::{SPEED_BPS, SpeedSemantics, diffusion_multiplier_bps, volatility_multiplier_bps};
 
 use crate::progression::time::{day_index, week_index};
 use crate::world::World;

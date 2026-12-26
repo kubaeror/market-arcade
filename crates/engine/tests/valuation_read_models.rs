@@ -7,7 +7,8 @@ use common::market_world;
 use domain::enums::Difficulty;
 use engine::market::{Order, OrderEscrow, OrderKind, OrderSide, OrderStatus};
 use engine::valuation::{
-    TopOfBookSnapshot, fvm_and_public_book_for_viewer, fvm_and_public_book_for_viewer_with_book,
+    TopOfBookSnapshot, fvm_and_public_book_for_viewer_derived,
+    fvm_and_public_book_for_viewer_with_book_derived,
 };
 use engine::vault::{sku_quote, vault_list_key};
 use engine::world::World;
@@ -83,13 +84,20 @@ fn insert_order(
 fn assert_quote_parity(world: &World, skus: &[String], viewer: Option<&str>) {
     let books = TopOfBookSnapshot::new(&world.market, viewer);
     for sku in skus {
-        let scan =
-            fvm_and_public_book_for_viewer(&world.market, sku, viewer, &world.rules.valuation)
-                .expect("scan quote");
-        let indexed = fvm_and_public_book_for_viewer_with_book(
+        let derived = world.derived_market_state(sku).expect("derived state");
+        let scan = fvm_and_public_book_for_viewer_derived(
             &world.market,
             sku,
             viewer,
+            &derived,
+            &world.rules.valuation,
+        )
+        .expect("scan quote");
+        let indexed = fvm_and_public_book_for_viewer_with_book_derived(
+            &world.market,
+            sku,
+            viewer,
+            &derived,
             &world.rules.valuation,
             &books,
         )
@@ -121,6 +129,9 @@ fn assert_quote_parity(world: &World, skus: &[String], viewer: Option<&str>) {
         assert_eq!(lite.volume_24h_gross_cents, full.volume_24h_gross_cents);
         assert_eq!(lite.high_24h_cents, full.high_24h_cents);
         assert_eq!(lite.low_24h_cents, full.low_24h_cents);
+        assert_eq!(lite.volatility_bps, full.volatility_bps);
+        assert_eq!(lite.spread_hint_bps, full.spread_hint_bps);
+        assert_eq!(lite.mid_offset_bps, full.mid_offset_bps);
     }
 }
 
@@ -262,17 +273,20 @@ fn top_of_book_snapshot_and_quotes_match_direct_scans() {
     // instead of applying the wrong own-quote exclusion.
     let wrong_viewer_books = TopOfBookSnapshot::new(&world.market, Some("bot_a"));
     let sku = &skus[0];
-    let expected = fvm_and_public_book_for_viewer(
+    let derived = world.derived_market_state(sku).expect("derived state");
+    let expected = fvm_and_public_book_for_viewer_derived(
         &world.market,
         sku,
         Some("viewer_a"),
+        &derived,
         &world.rules.valuation,
     )
     .expect("scan");
-    let actual = fvm_and_public_book_for_viewer_with_book(
+    let actual = fvm_and_public_book_for_viewer_with_book_derived(
         &world.market,
         sku,
         Some("viewer_a"),
+        &derived,
         &world.rules.valuation,
         &wrong_viewer_books,
     )

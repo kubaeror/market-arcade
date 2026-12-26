@@ -13,6 +13,9 @@ use crate::market::state::{Candle, OrderSide};
 use crate::market::views::{IcebergView, LadderView, OrderView};
 use crate::valuation::{self, mul_div_sat};
 
+/// Bounded samples used for untouched derived 24h high/low statistics.
+const DERIVED_QUOTE_SAMPLES: u64 = 24;
+
 #[derive(Default)]
 struct QuoteStats {
     change_24h_bps: Option<i64>,
@@ -136,6 +139,9 @@ struct QuoteInputs<'a> {
     spread_bps: Option<i64>,
     last_price_cents: Option<i64>,
     stats: QuoteStats,
+    volatility_bps: i64,
+    spread_hint_bps: i64,
+    mid_offset_bps: i64,
 }
 
 impl crate::world::World {
@@ -151,10 +157,11 @@ impl crate::world::World {
         viewer: Option<&str>,
     ) -> Result<QuoteCore, WorldError> {
         let (fvm_cents, _, best_bid_cents, best_ask_cents) =
-            valuation::fvm_and_public_book_for_viewer(
+            valuation::fvm_and_public_book_for_viewer_derived(
                 &self.market,
                 sku,
                 viewer,
+                &self.derived_market_state(sku)?,
                 &self.rules.valuation,
             )?;
         Ok(QuoteCore {
@@ -166,16 +173,14 @@ impl crate::world::World {
 
     /// Market reference price for `sku` without building a full quote.
     ///
+    /// Untouched SKUs derive the same pure speed-aware reference read by
+    /// quotes/candles/Vault/index; touched states keep precedence.
+    ///
     /// # Errors
     ///
     /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
     pub fn market_reference_price(&self, sku: &str) -> Result<i64, WorldError> {
-        let seed = self.market.require_seed(sku)?;
-        Ok(self
-            .market
-            .skus
-            .get(sku)
-            .map_or(seed.seed_price_cents, |state| state.reference_price_cents))
+        Ok(self.derived_market_state(sku)?.reference_cents)
     }
 
     fn quote_inputs<'a>(
@@ -186,26 +191,23 @@ impl crate::world::World {
         include_sparkline: bool,
     ) -> Result<QuoteInputs<'a>, WorldError> {
         let seed = self.market.require_seed(sku)?;
-        let fallback;
-        let state = if let Some(state) = self.market.skus.get(sku) {
-            state
-        } else {
-            fallback = crate::market::SkuMarketState::seeded(seed.seed_price_cents);
-            &fallback
-        };
+        let derived = self.derived_market_state(sku)?;
+        let state = self.market.skus.get(sku);
         let (fvm_cents, confidence_bps, best_bid, best_ask) = if let Some(books) = books {
-            valuation::fvm_and_public_book_for_viewer_with_book(
+            valuation::fvm_and_public_book_for_viewer_with_book_derived(
                 &self.market,
                 sku,
                 viewer,
+                &derived,
                 &self.rules.valuation,
                 books,
             )?
         } else {
-            valuation::fvm_and_public_book_for_viewer(
+            valuation::fvm_and_public_book_for_viewer_derived(
                 &self.market,
                 sku,
                 viewer,
+                &derived,
                 &self.rules.valuation,
             )?
         };
@@ -213,20 +215,31 @@ impl crate::world::World {
         let tick_ms = self.rules.tick_ms.max(1);
         let current_tick = u64::try_from(self.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
         let ticks_per_day = u64::try_from((86_400_000i64 / tick_ms).max(1)).unwrap_or(288);
-        let quote_stats =
-            compute_quote_stats(state, current_tick, ticks_per_day, include_sparkline);
+        let quote_stats = if let Some(state) = state {
+            compute_quote_stats(state, current_tick, ticks_per_day, include_sparkline)
+        } else {
+            self.derived_quote_stats(sku, include_sparkline)?
+        };
+        let elapsed = self.world_time_ms.saturating_sub(self.created_at_ms).max(0);
+        let ticks_elapsed = elapsed.div_euclid(tick_ms);
+        let last_price_cents = state
+            .and_then(|state| state.last_price_cents)
+            .or_else(|| (ticks_elapsed > 0).then_some(derived.reference_cents));
         Ok(QuoteInputs {
             seed_price_cents: seed.seed_price_cents,
             liquidity_tier: seed.liquidity_tier.as_str(),
-            reference_price_cents: state.reference_price_cents,
+            reference_price_cents: derived.reference_cents,
             fvm_cents,
             confidence_bps,
             best_bid_cents: best_bid,
             best_ask_cents: best_ask,
             mid_cents,
             spread_bps,
-            last_price_cents: state.last_price_cents,
+            last_price_cents,
             stats: quote_stats,
+            volatility_bps: derived.volatility_bps,
+            spread_hint_bps: derived.spread_hint_bps,
+            mid_offset_bps: derived.mid_offset_bps,
         })
     }
 
@@ -259,6 +272,9 @@ impl crate::world::World {
             high_24h_cents: inputs.stats.high_24h_cents,
             low_24h_cents: inputs.stats.low_24h_cents,
             liquidity_tier: inputs.liquidity_tier.to_string(),
+            volatility_bps: inputs.volatility_bps,
+            spread_hint_bps: inputs.spread_hint_bps,
+            mid_offset_bps: inputs.mid_offset_bps,
         })
     }
 
@@ -296,6 +312,9 @@ impl crate::world::World {
             high_24h_cents: inputs.stats.high_24h_cents,
             low_24h_cents: inputs.stats.low_24h_cents,
             liquidity_tier: inputs.liquidity_tier.to_string(),
+            volatility_bps: inputs.volatility_bps,
+            spread_hint_bps: inputs.spread_hint_bps,
+            mid_offset_bps: inputs.mid_offset_bps,
         })
     }
 
@@ -327,6 +346,9 @@ impl crate::world::World {
             volume_24h_gross_cents: inputs.stats.volume_24h_gross_cents,
             high_24h_cents: inputs.stats.high_24h_cents,
             low_24h_cents: inputs.stats.low_24h_cents,
+            volatility_bps: inputs.volatility_bps,
+            spread_hint_bps: inputs.spread_hint_bps,
+            mid_offset_bps: inputs.mid_offset_bps,
         })
     }
 
@@ -343,20 +365,20 @@ impl crate::world::World {
         viewer: Option<&str>,
         depth: usize,
     ) -> Result<OrderBookView, WorldError> {
-        let seed = self.market.require_seed(sku)?;
+        let derived = self.derived_market_state(sku)?;
         let depth = depth.clamp(1, 100);
         let bids = aggregate_levels(&self.market, sku, OrderSide::Buy, viewer, Some(depth));
         let asks = aggregate_levels(&self.market, sku, OrderSide::Sell, viewer, Some(depth));
         let best_bid = bids.first().map(|level| level.price_cents);
         let best_ask = asks.first().map(|level| level.price_cents);
         let (mid_cents, spread_bps) = mid_and_spread(best_bid, best_ask);
-        let fallback;
-        let state = if let Some(state) = self.market.skus.get(sku) {
-            state
-        } else {
-            fallback = crate::market::SkuMarketState::seeded(seed.seed_price_cents);
-            &fallback
-        };
+        let state = self.market.skus.get(sku);
+        let tick_ms = self.rules.tick_ms.max(1);
+        let elapsed = self.world_time_ms.saturating_sub(self.created_at_ms).max(0);
+        let ticks_elapsed = elapsed.div_euclid(tick_ms);
+        let last_price_cents = state
+            .and_then(|state| state.last_price_cents)
+            .or_else(|| (ticks_elapsed > 0).then_some(derived.reference_cents));
         let mut own_orders = Vec::new();
         if let Some(viewer) = viewer {
             let mut owned: Vec<&crate::market::state::Order> = self
@@ -381,9 +403,15 @@ impl crate::world::World {
             best_ask_cents: best_ask,
             mid_cents,
             spread_bps,
-            last_price_cents: state.last_price_cents,
-            reference_price_cents: state.reference_price_cents,
-            fvm_cents: valuation::fvm_for_viewer(&self.market, sku, viewer, &self.rules.valuation)?,
+            last_price_cents,
+            reference_price_cents: derived.reference_cents,
+            fvm_cents: valuation::fvm_for_viewer_derived(
+                &self.market,
+                sku,
+                viewer,
+                &derived,
+                &self.rules.valuation,
+            )?,
             own_orders,
         })
     }
@@ -401,14 +429,10 @@ impl crate::world::World {
         limit: usize,
     ) -> Result<Vec<Candle>, WorldError> {
         let seed = self.market.require_seed(sku)?;
-        let fallback;
-        let state = if let Some(state) = self.market.skus.get(sku) {
-            state
-        } else {
-            fallback = crate::market::SkuMarketState::seeded(seed.seed_price_cents);
-            &fallback
-        };
         let limit = limit.clamp(1, 500);
+        let Some(state) = self.market.skus.get(sku) else {
+            return self.derived_candles(sku, seed.seed_price_cents, interval, limit);
+        };
         let tick_ms = self.rules.tick_ms.max(1);
         let aggregated = match interval {
             CandleInterval::FiveMinutes => state.candles.clone(),
@@ -420,6 +444,160 @@ impl crate::world::World {
         };
         let skip = aggregated.len().saturating_sub(limit);
         Ok(aggregated.into_iter().skip(skip).collect())
+    }
+
+    /// Synthesizes bounded historical OHLCV buckets for an untouched SKU from
+    /// the pure derived process (no state materialization, no order scan).
+    fn derived_candles(
+        &self,
+        sku: &str,
+        _seed_price_cents: i64,
+        interval: CandleInterval,
+        limit: usize,
+    ) -> Result<Vec<Candle>, WorldError> {
+        let tick_ms = self.rules.tick_ms.max(1);
+        let elapsed = self.world_time_ms.saturating_sub(self.created_at_ms).max(0);
+        let ticks_elapsed = u64::try_from(elapsed.div_euclid(tick_ms)).unwrap_or(0);
+        if ticks_elapsed == 0 {
+            return Ok(Vec::new());
+        }
+        let current_tick = self.current_tick();
+        let bucket_ticks = match interval {
+            CandleInterval::FiveMinutes => 1u64,
+            CandleInterval::OneHour => u64::try_from((3_600_000i64 / tick_ms).max(1)).unwrap_or(12),
+            CandleInterval::OneDay => {
+                u64::try_from((86_400_000i64 / tick_ms).max(1)).unwrap_or(288)
+            }
+        }
+        .max(1);
+        let available = (ticks_elapsed / bucket_ticks).max(1);
+        let count = usize::try_from(available.min(limit as u64).min(500)).unwrap_or(1);
+        let first_end = current_tick.saturating_sub(
+            u64::try_from(count.saturating_sub(1))
+                .unwrap_or(0)
+                .saturating_mul(bucket_ticks),
+        );
+        let price_at_ms = |at_ms: i64| -> Result<i64, WorldError> {
+            Ok(self
+                .derived_market_state_at_world_time(sku, at_ms)?
+                .reference_cents)
+        };
+        let mut out = Vec::with_capacity(count);
+        for index in 0..count {
+            let end_tick = first_end.saturating_add(
+                u64::try_from(index)
+                    .unwrap_or(0)
+                    .saturating_mul(bucket_ticks),
+            );
+            let start_tick = end_tick.saturating_sub(bucket_ticks);
+            let start_ms = i64::try_from(start_tick)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(tick_ms);
+            let end_ms = i64::try_from(end_tick)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(tick_ms);
+            let open = price_at_ms(start_ms)?;
+            let close = price_at_ms(end_ms)?;
+            let span = end_ms.saturating_sub(start_ms);
+            let quarter = price_at_ms(start_ms.saturating_add(span / 4))?;
+            let half = price_at_ms(start_ms.saturating_add(span / 2))?;
+            let three_quarter = price_at_ms(start_ms.saturating_add(span.saturating_mul(3) / 4))?;
+            let high = open.max(close).max(quarter).max(half).max(three_quarter);
+            let low = open.min(close).min(quarter).min(half).min(three_quarter);
+            out.push(Candle {
+                tick: end_tick,
+                start_ms: end_ms,
+                open_cents: open,
+                high_cents: high,
+                low_cents: low,
+                close_cents: close,
+                volume_qty: 0,
+                volume_gross_cents: 0,
+                trades: 0,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Bounded derived 24h/7d quote statistics for untouched SKUs.
+    fn derived_quote_stats(
+        &self,
+        sku: &str,
+        include_sparkline: bool,
+    ) -> Result<QuoteStats, WorldError> {
+        let tick_ms = self.rules.tick_ms.max(1);
+        let elapsed = self.world_time_ms.saturating_sub(self.created_at_ms).max(0);
+        let ticks_elapsed = u64::try_from(elapsed.div_euclid(tick_ms)).unwrap_or(0);
+        if ticks_elapsed == 0 {
+            return Ok(QuoteStats::default());
+        }
+        let current_tick = self.current_tick();
+        let ticks_per_day = u64::try_from((86_400_000i64 / tick_ms).max(1)).unwrap_or(288);
+        let price_at_tick = |tick: u64| -> Result<i64, WorldError> {
+            let at_ms = i64::try_from(tick)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(tick_ms);
+            Ok(self
+                .derived_market_state_at_world_time(sku, at_ms)?
+                .reference_cents)
+        };
+        let history_ticks = ticks_elapsed.min(ticks_per_day).max(1);
+        let mut high = 0i64;
+        let mut low = i64::MAX;
+        for sample in 0..=DERIVED_QUOTE_SAMPLES {
+            let offset = history_ticks.saturating_mul(sample) / DERIVED_QUOTE_SAMPLES;
+            let tick = current_tick
+                .saturating_sub(history_ticks)
+                .saturating_add(offset);
+            let price = price_at_tick(tick)?;
+            high = high.max(price);
+            low = low.min(price);
+        }
+        let current_price = self.derived_market_state(sku)?.reference_cents;
+        high = high.max(current_price);
+        low = low.min(current_price);
+        let baseline_tick = current_tick.saturating_sub(history_ticks);
+        let baseline = price_at_tick(baseline_tick)?.max(1);
+        let change_24h_bps = Some(mul_div_sat(
+            current_price.saturating_sub(baseline),
+            10_000,
+            baseline,
+        ));
+        let week_ticks = ticks_per_day.saturating_mul(7);
+        let history_7d = ticks_elapsed.min(week_ticks).max(1);
+        let baseline_7d = price_at_tick(current_tick.saturating_sub(history_7d))?.max(1);
+        let change_7d_bps = Some(mul_div_sat(
+            current_price.saturating_sub(baseline_7d),
+            10_000,
+            baseline_7d,
+        ));
+        let mut sparkline = Vec::new();
+        if include_sparkline {
+            let count = ticks_elapsed.clamp(1, 48);
+            for index in 0..count {
+                let tick = current_tick
+                    .saturating_sub(count.saturating_sub(1))
+                    .saturating_add(index);
+                sparkline.push(price_at_tick(tick)?);
+            }
+            if sparkline.last() != Some(&current_price) {
+                if sparkline.is_empty() {
+                    sparkline.push(current_price);
+                } else {
+                    let last = sparkline.len() - 1;
+                    sparkline[last] = current_price;
+                }
+            }
+        }
+        Ok(QuoteStats {
+            change_24h_bps,
+            change_7d_bps,
+            volume_24h_qty: 0,
+            volume_24h_gross_cents: 0,
+            high_24h_cents: Some(high),
+            low_24h_cents: Some(low),
+            sparkline,
+        })
     }
 
     /// Lists orders belonging to `owner_id` filtered by status.

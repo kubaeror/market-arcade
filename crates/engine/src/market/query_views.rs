@@ -92,6 +92,15 @@ pub struct MarketQuote {
     pub low_24h_cents: Option<i64>,
     /// Liquidity tier (`high`, `medium`, `low`).
     pub liquidity_tier: String,
+    /// Derived volatility estimate in bps (speed/clustering aware).
+    #[serde(default)]
+    pub volatility_bps: i64,
+    /// Advisory derived spread hint in bps.
+    #[serde(default)]
+    pub spread_hint_bps: i64,
+    /// Derived reference offset from the catalog anchor in bps.
+    #[serde(default)]
+    pub mid_offset_bps: i64,
 }
 
 /// Compact quote view without the recent-close sparkline. Used by list/mover
@@ -127,6 +136,12 @@ pub struct MarketQuoteLite {
     pub high_24h_cents: Option<i64>,
     /// 24h low in cents.
     pub low_24h_cents: Option<i64>,
+    /// Derived volatility estimate in bps (speed/clustering aware).
+    pub volatility_bps: i64,
+    /// Advisory derived spread hint in bps.
+    pub spread_hint_bps: i64,
+    /// Derived reference offset from the catalog anchor in bps.
+    pub mid_offset_bps: i64,
 }
 
 /// Candle aggregation interval.

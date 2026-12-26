@@ -162,6 +162,9 @@ impl World {
     #[must_use]
     #[allow(clippy::too_many_lines)]
     pub(crate) fn market_skus_by_liquidity_tier(&self) -> Vec<String> {
+        if !self.market.index_universe.is_empty() {
+            return self.market.index_universe.clone();
+        }
         let mut tagged: Vec<(u8, String)> = self
             .market
             .skus
@@ -179,32 +182,42 @@ impl World {
         tagged.into_iter().map(|(_, sku)| sku).collect()
     }
 
+    #[allow(clippy::too_many_lines)]
     pub fn market_index_summary(&self, now_ms: i64) -> IndexSummary {
-        let mut sku_ids = self.market_skus_by_liquidity_tier();
-        sku_ids.truncate(100);
+        let sku_ids = self.market_skus_by_liquidity_tier();
         let mut sum_seed = 0i128;
         let mut sum_fvm = 0i128;
         let mut above = 0u64;
         let mut counted = 0u64;
         let mut change_24h_weighted = 0i128;
         for sku in &sku_ids {
-            let Some(state) = self.market.skus.get(sku) else {
+            let Ok(derived) = self.derived_market_state(sku) else {
                 continue;
             };
-            let seed = state.seed_price_cents.max(1);
-            let fvm = state.fvm_cents.max(1);
+            if self.market.seed(sku).is_none() {
+                continue;
+            }
+            let seed = derived.anchor_cents.max(1);
+            let fvm = derived.fvm_cents.max(1);
             sum_seed += i128::from(seed);
             sum_fvm += i128::from(fvm);
             counted += 1;
             if fvm >= seed {
                 above += 1;
             }
-            let previous = state
-                .daily_candles
-                .iter()
-                .rev()
-                .find(|candle| candle.start_ms < now_ms.saturating_sub(DAY_MS))
-                .map_or(seed, |candle| candle.close_cents.max(1));
+            let previous = self
+                .market
+                .skus
+                .get(sku)
+                .and_then(|state| {
+                    state
+                        .daily_candles
+                        .iter()
+                        .rev()
+                        .find(|candle| candle.start_ms < now_ms.saturating_sub(DAY_MS))
+                        .map(|candle| candle.close_cents.max(1))
+                })
+                .unwrap_or(seed);
             let change_bps =
                 crate::valuation::mul_div_sat(fvm.saturating_sub(previous), 10_000, previous);
             change_24h_weighted += i128::from(change_bps) * i128::from(seed);
@@ -223,18 +236,28 @@ impl World {
             let mut sum = 0i128;
             let mut weight = 0i128;
             for sku in &sku_ids {
-                let Some(state) = self.market.skus.get(sku) else {
+                let Ok(derived) = self.derived_market_state(sku) else {
                     continue;
                 };
-                let seed = state.seed_price_cents.max(1);
-                let previous = state
-                    .daily_candles
-                    .iter()
-                    .rev()
-                    .find(|candle| candle.start_ms < now_ms.saturating_sub(7 * DAY_MS))
-                    .map_or(seed, |candle| candle.close_cents.max(1));
+                if self.market.seed(sku).is_none() {
+                    continue;
+                }
+                let seed = derived.anchor_cents.max(1);
+                let previous = self
+                    .market
+                    .skus
+                    .get(sku)
+                    .and_then(|state| {
+                        state
+                            .daily_candles
+                            .iter()
+                            .rev()
+                            .find(|candle| candle.start_ms < now_ms.saturating_sub(7 * DAY_MS))
+                            .map(|candle| candle.close_cents.max(1))
+                    })
+                    .unwrap_or(seed);
                 let change = crate::valuation::mul_div_sat(
-                    state.fvm_cents.saturating_sub(previous),
+                    derived.fvm_cents.max(1).saturating_sub(previous),
                     10_000,
                     previous,
                 );

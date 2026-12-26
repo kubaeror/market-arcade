@@ -989,6 +989,20 @@ directly, and never broadcast SSE price data; deterministic QuietLeak records
   daily drift/mean reversion, per-print tape impact bounded by notional/liquidity
   weight/cap and venue weights, robust FVM target blending reference/market
   top-of-book/Vault quote/attribute premium with per-tick movement bounds.
+- **All-SKU speed-aware dynamics (T40):** `valuation::dynamics::derived_market_state`
+  is a pure O(1) deterministic function of seed/SKU/catalog anchor/liquidity and
+  supply tiers, game time and integrated speed-time (`market.dynamics_speed_time_ms`).
+  It combines slow 6h drift, 1h tick noise, per-tick jitter, causal momentum,
+  volatility clustering, bounded pressure/event shocks (T42/T53 hooks) and
+  `simulation.volatility` collars/per-tick caps. Untouched SKUs never enter
+  `market.skus`; quotes, FVM, candles/stats, indicative depth, Vault pricing,
+  regime volatility and the bounded 256-SKU V730 index sample derive on demand.
+  Touched states (`market.skus`, hard-capped at 256, oldest non-quoted pruned)
+  keep reference/FVM precedence and revert toward the derived baseline each tick.
+  `SpeedSemantics::volatility_multiplier_bps` (bounded monotonic, 3.25x at x1000
+  default) and `diffusion_multiplier_bps` (`sqrt(ticks)`) are shared with T48;
+  speed changes are continuous because phase is speed-integrated and catch-up is
+  chunk invariant.
 - VAULT730 pricing derives retail sale and buyback quotes with a hard guard
   `buyback <= sale × (1 − min_buyback_margin)` including active promos
   (suspending buyback if rounding cannot satisfy it), dynamic intake caps/quota

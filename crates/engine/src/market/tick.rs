@@ -1,17 +1,88 @@
 //! Deterministic market tick hooks and external event hooks.
 
 use crate::error::WorldError;
+use crate::market::MAX_TOUCHED_SKU_STATES;
 use crate::mib::MibSignal;
+use crate::sim::SpeedSemantics;
 use crate::valuation::{self, PrintImpact};
 use domain::enums::Venue;
 
 impl crate::world::World {
+    /// Integrates the deterministic all-SKU speed-time clock once per tick
+    /// boundary (idempotent per tick, x1 offline/catch-up, active online speed).
+    fn advance_market_dynamics_clock(&mut self, tick_end_ms: i64) {
+        let tick_ms = self.rules.tick_ms.max(1);
+        let current_tick = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
+        let last = self.market.dynamics_last_tick;
+        let delta = if last == 0 {
+            if current_tick > 0 {
+                if self.market.dynamics_speed_time_ms == 0 {
+                    let elapsed_before = tick_end_ms
+                        .saturating_sub(tick_ms)
+                        .saturating_sub(self.created_at_ms)
+                        .max(0);
+                    self.market.dynamics_speed_time_ms = elapsed_before;
+                }
+                1
+            } else {
+                0
+            }
+        } else {
+            current_tick.saturating_sub(last)
+        };
+        if delta == 0 {
+            return;
+        }
+        let multiplier = SpeedSemantics::from_config(&self.rules.simulation.volatility)
+            .volatility_multiplier_bps(self.market_active_speed());
+        let per_tick = valuation::mul_div_sat(tick_ms, multiplier, 10_000).max(1);
+        let capped_delta = delta.min(10_000);
+        let advance = per_tick.saturating_mul(i64::try_from(capped_delta).unwrap_or(10_000));
+        self.market.dynamics_speed_time_ms = self
+            .market
+            .dynamics_speed_time_ms
+            .max(0)
+            .saturating_add(advance);
+        self.market.dynamics_last_tick = current_tick;
+    }
+
+    /// Keeps the persisted sparse touched state bounded by pruning the oldest
+    /// non-active entries after tick updates.
+    fn prune_touched_market_states(&mut self) {
+        if self.market.skus.len() <= MAX_TOUCHED_SKU_STATES {
+            return;
+        }
+        let keep: std::collections::BTreeSet<String> =
+            self.market.book_index.indexed_skus().cloned().collect();
+        let mut entries: Vec<(u8, u64, String)> = self
+            .market
+            .skus
+            .iter()
+            .map(|(sku, state)| {
+                let preferred = u8::from(keep.contains(sku));
+                (preferred, state.last_dynamics_tick, sku.clone())
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| a.2.cmp(&b.2))
+        });
+        let excess = self.market.skus.len() - MAX_TOUCHED_SKU_STATES;
+        for (_, _, sku) in entries.into_iter().take(excess) {
+            self.market.skus.remove(&sku);
+        }
+    }
+
     /// Runs the deterministic market tick for one crossed tick boundary.
     ///
     /// Collects pending MIB signals, applies `ExternalFlow` reference shocks
-    /// (when `sku` + `delta_bps` are set), runs daily anchor repricing and
-    /// per-tick reference mean reversion, then updates bounded FVM targets.
+    /// (when `sku` + `delta_bps` are set), integrates the speed-aware
+    /// all-SKU dynamics clock, updates bounded touched SKU dynamics/FVM
+    /// targets and prunes the sparse touched map.
+    #[allow(clippy::too_many_lines)]
     pub fn on_market_tick(&mut self, tick_end_ms: i64) {
+        self.advance_market_dynamics_clock(tick_end_ms);
         let signals = self.mib.collect();
         for signal in &signals {
             if let MibSignal::ExternalFlow {
@@ -78,20 +149,28 @@ impl crate::world::World {
         let day = u64::try_from(tick_end_ms.div_euclid(86_400_000)).unwrap_or(0);
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
-        let config = &self.rules.valuation;
-        let world_seed = self.seed;
+        let config = self.rules.valuation.clone();
+        let volatility_config = self.rules.simulation.volatility.clone();
+        let min_price = self.rules.valuation.reference.min_price_cents.max(1);
         let sku_keys: Vec<String> = self.market.skus.keys().cloned().collect();
         let best_books = valuation::top_of_book_by_sku(&self.market);
-        let seeds = &self.market.seeds;
-        let skus = &mut self.market.skus;
         for sku in sku_keys {
-            let Some(seed) = seeds.get(&sku) else {
+            let Some(seed) = self.market.seed(&sku).cloned() else {
+                continue;
+            };
+            let Ok(baseline) = self.derived_market_baseline(&sku) else {
                 continue;
             };
             let (best_bid, best_ask) = best_books.get(&sku).copied().unwrap_or((None, None));
-            if let Some(state) = skus.get_mut(&sku) {
-                valuation::reprice_daily(state, world_seed, &sku, day, config);
-                valuation::revert_reference_tick(state, config);
+            if let Some(state) = self.market.skus.get_mut(&sku) {
+                valuation::dynamics::update_touched_dynamics(
+                    state,
+                    &baseline,
+                    &volatility_config,
+                    min_price,
+                    tick_index,
+                );
+                state.last_reference_day = day;
                 if state.fvm_update_tick != tick_index {
                     state.fvm_update_tick = tick_index;
                     state.fvm_tick_start_cents = state.fvm_cents.max(1);
@@ -102,13 +181,14 @@ impl crate::world::World {
                     best_bid,
                     best_ask,
                     state.vault_quote_cents,
-                    config,
+                    &config,
                 );
-                let _ = valuation::update_fvm_target(state, target.target_cents, config);
+                let _ = valuation::update_fvm_target(state, target.target_cents, &config);
             }
         }
         self.on_market_maker_tick(tick_end_ms);
         self.on_auto_buy_tick(tick_end_ms);
+        self.prune_touched_market_states();
     }
 
     fn apply_shock_internal(&mut self, sku: &str, delta_bps: i64) -> Result<i64, WorldError> {
@@ -298,6 +378,7 @@ impl crate::world::World {
         let config = &self.rules.valuation;
         let tick_index = u64::try_from(world_time.div_euclid(ticks)).unwrap_or(0);
         let state = self.market.ensure_state(sku)?;
+        state.last_dynamics_tick = tick_index;
         state.last_price_cents = Some(unit_price_cents);
         state.last_trade_time_ms = Some(world_time);
         state.volume_qty = state.volume_qty.saturating_add(qty);

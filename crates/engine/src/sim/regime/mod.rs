@@ -167,21 +167,31 @@ impl World {
             0
         };
         let depth_bps = mul_div_sat(depth_score, 10_000, 20_000).clamp(0, 10_000);
+        // Derived all-SKU volatility sample (bounded 64 SKUs) keeps regime and
+        // agent risk/spread decisions coherent with T40 dynamics.
         let mut volatility = 0i64;
         let mut vol_count = 0i64;
-        for state in self.market.skus.values() {
-            if let (Some(first), Some(last)) =
-                (state.daily_candles.first(), state.daily_candles.last())
-                && first.close_cents > 0
-            {
-                let range = mul_div_sat(
-                    last.high_cents.saturating_sub(last.low_cents).max(0),
-                    10_000,
-                    first.close_cents.max(1),
-                );
-                volatility = volatility.saturating_add(range.clamp(0, 5_000));
+        for sku in self.market_skus_by_liquidity_tier().iter().take(64) {
+            if let Ok(derived) = self.derived_market_state(sku) {
+                volatility = volatility.saturating_add(derived.volatility_bps.clamp(0, 5_000));
+                vol_count += 1;
             }
-            vol_count += 1;
+        }
+        if vol_count == 0 {
+            for state in self.market.skus.values() {
+                if let (Some(first), Some(last)) =
+                    (state.daily_candles.first(), state.daily_candles.last())
+                    && first.close_cents > 0
+                {
+                    let range = mul_div_sat(
+                        last.high_cents.saturating_sub(last.low_cents).max(0),
+                        10_000,
+                        first.close_cents.max(1),
+                    );
+                    volatility = volatility.saturating_add(range.clamp(0, 5_000));
+                }
+                vol_count += 1;
+            }
         }
         if vol_count > 0 {
             volatility /= vol_count;

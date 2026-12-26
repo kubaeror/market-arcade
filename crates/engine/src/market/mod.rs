@@ -47,7 +47,8 @@ pub use requests::{
     BasketLegRequest, BasketRequest, LadderRequest, OrderRequest, RequestOrderKind,
 };
 pub use state::{
-    Candle, Iceberg, IcebergStatus, Ladder, LadderDistribution, MarketState, Order, OrderEscrow,
-    OrderKind, OrderSide, OrderStatus, RecentTrade, SeedInfo, SkuMarketState,
+    Candle, Iceberg, IcebergStatus, Ladder, LadderDistribution, MAX_INDEX_UNIVERSE,
+    MAX_TOUCHED_SKU_STATES, MarketState, Order, OrderEscrow, OrderKind, OrderSide, OrderStatus,
+    RecentTrade, SeedInfo, SkuMarketState,
 };
 pub use views::*;

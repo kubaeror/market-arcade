@@ -347,6 +347,10 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   `target_daily_range_low_liquidity_bps` `[500, 1500]` (5–15%),
   `target_daily_range_high_liquidity_bps` `[200, 600]` (2–6%),
   `speed_amplification_max_bps` 35000 (3.5x cap; validated 1.0x–4.0x).
+  Runtime `engine::valuation::dynamics::derived_market_state` consumes these
+  anchors for pure O(1) derived mid/vol/spread on all untouched SKUs; the
+  integrated speed-time phase keeps `set_speed` continuous and catch-up chunk
+  invariant (`engine::sim::SpeedSemantics`).
 - `agent_models` (T43): `enabled` true, `max_traits_per_agent` 6,
   `max_focus_skus_per_agent` 8, `attention_budget_per_tick` 16,
   `max_attention_candidates` 64, `memory_horizon_ticks` 2880,

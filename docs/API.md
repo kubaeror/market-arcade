@@ -3144,11 +3144,17 @@ print.
   `vault_buyback_size_reference_units` (high 8, medium 4, low 2) replaces
   `size_reference_units` and the venue weight is 10000 bps. Each tick pulls
   the reference toward a drifting anchor
-  by `tick_mean_reversion_bps`; once per game day the anchor mean-reverts toward
-  the catalog seed and receives a deterministic bounded drift from the world
-  seed/SKU/day. `World::apply_reference_shock(sku, delta_bps)` and
-  `ExternalFlow { sku, delta_bps }` MIB signals apply event shocks clamped to
-  `shock_max_bps`.
+  by `tick_mean_reversion_bps`; once per game day the anchor reverted toward
+  the catalog seed and received a deterministic bounded drift. T40 replaces the
+  materialized-only daily path with pure derived all-SKU dynamics driven by
+  `simulation.volatility` (slow/fast noise, momentum, clustering, collars,
+  per-tick caps, speed-amplified integrated phase); untouched SKUs derive
+  quotes/candles/stats/Vault prices/index entries without entering `market.skus`,
+  while touched SKUs keep reference/FVM precedence and evolve toward the derived
+  baseline. Quote responses add additive `volatility_bps`, `spread_hint_bps`
+  and `mid_offset_bps` fields. `World::apply_reference_shock(sku, delta_bps)`
+  and `ExternalFlow { sku, delta_bps }` MIB signals apply event shocks clamped
+  to `shock_max_bps`.
 - **FVM (Fair Value Mark):** robust blend of reference, top-of-book
   microprice/mid (liquidity-tier weighted, quote deviation clamped to
   `max_quote_deviation_bps`; one-sided quotes scaled by
@@ -3160,7 +3166,9 @@ print.
 - **Candles/stats:** each trade updates the current 5-minute tick candle,
   daily bucket, bounded recent trades, 24h/7d change, 24h volume/high/low and
   sparkline. Intraday history retains `market.tick_candle_history_ticks` (500)
-  candles per active SKU; daily history retains 32 days.
+  candles per active SKU; daily history retains 32 days. Untouched SKUs
+  synthesize bounded derived candles/sparkline/stats from the same pure price
+  process on read (zero volume/trades, no state materialization).
 - **Config additions:** `data/content/config.json` now carries
   `market.recent_trades_limit`, `market.tape_history_entries`,
   `market.iceberg_default_tip_bps`, `market.iceberg_min_tip_qty`, and the

@@ -467,6 +467,7 @@ impl crate::world::World {
             .max(1);
         let seed = self.market.require_seed(update.sku)?.clone();
         let state = self.market.ensure_state(update.sku)?;
+        state.last_dynamics_tick = tick_index;
         state.last_price_cents = Some(update.unit_price_cents);
         state.last_trade_time_ms = Some(world_time_ms);
         state.volume_qty = state.volume_qty.saturating_add(update.qty);

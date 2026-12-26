@@ -477,6 +477,10 @@ pub fn initialize_new_world_with_pricebook(
         tick_in_progress: false,
         market_maker_requoting: false,
     };
+    let tick_ms = world.rules.tick_ms.max(1);
+    world.market.dynamics_last_tick =
+        u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+    world.market.dynamics_speed_time_ms = 0;
     crate::vault::seed::seed_initial_vault(&mut world, catalog)?;
     crate::exchange::seed_secondary_venues(&mut world)?;
     crate::exchange::seed::ensure_partner_bot_assortment(&mut world)?;

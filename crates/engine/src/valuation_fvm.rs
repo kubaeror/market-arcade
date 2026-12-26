@@ -5,7 +5,7 @@ use domain::content::config::ValuationConfig;
 use crate::error::WorldError;
 use crate::market::order_state::OrderSide;
 use crate::market::state::{MarketState, SkuMarketState};
-use crate::valuation::{FvmTarget, mul_div_sat, scale_bps};
+use crate::valuation::{DerivedMarketState, FvmTarget, mul_div_sat, scale_bps};
 
 /// Clamps a quote price to the configured deviation band around `reference`.
 fn clamp_quote(quote: i64, reference: i64, deviation_bps: i64) -> i64 {
@@ -338,6 +338,118 @@ fn fvm_from_state(
         .filter(|start| *start > 0)
         .unwrap_or(current);
     bounded_fvm_move(current, premium, start, config).max(min_cents)
+}
+
+fn fvm_result_for_derived(
+    market: &MarketState,
+    sku: &str,
+    derived: &DerivedMarketState,
+    excl_bid: BookSide,
+    excl_ask: BookSide,
+    config: &ValuationConfig,
+) -> Result<(i64, i64), WorldError> {
+    let seed = market.require_seed(sku)?;
+    let state = market.skus.get(sku);
+    let min_cents = config.fvm.min_cents.max(1);
+    let reference_price_cents = derived.reference_cents.max(1);
+    let target = fvm_target(
+        reference_price_cents,
+        &seed.liquidity_tier,
+        excl_bid,
+        excl_ask,
+        state.and_then(|s| s.vault_quote_cents),
+        config,
+    );
+    let premium = apply_attribute_premium(
+        target.target_cents,
+        state.map_or(0, |s| s.attribute_premium_bps),
+        config,
+    );
+    let (current, start) = if let Some(state) = state {
+        let current = state.fvm_cents.max(min_cents);
+        let start = if state.fvm_tick_start_cents > 0 {
+            state.fvm_tick_start_cents.max(min_cents)
+        } else {
+            current
+        };
+        (current, start)
+    } else {
+        let current = derived.fvm_cents.max(min_cents);
+        (current, current)
+    };
+    let fvm = bounded_fvm_move(current, premium, start, config).max(min_cents);
+    Ok((fvm, target.confidence_bps))
+}
+
+/// Viewer-excluded FVM for a SKU using a precomputed derived state.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+pub fn fvm_for_viewer_derived(
+    market: &MarketState,
+    sku: &str,
+    exclude_owner: Option<&str>,
+    derived: &DerivedMarketState,
+    config: &ValuationConfig,
+) -> Result<i64, WorldError> {
+    let (_, _, excl_bid, excl_ask) = scan_top_of_book(market, sku, exclude_owner);
+    let (fvm, _) = fvm_result_for_derived(market, sku, derived, excl_bid, excl_ask, config)?;
+    Ok(fvm)
+}
+
+/// FVM and public top-of-book using a precomputed derived state.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+pub fn fvm_and_public_book_for_viewer_derived(
+    market: &MarketState,
+    sku: &str,
+    exclude_owner: Option<&str>,
+    derived: &DerivedMarketState,
+    config: &ValuationConfig,
+) -> Result<(i64, i64, Option<i64>, Option<i64>), WorldError> {
+    let (public_bid, public_ask, excl_bid, excl_ask) = scan_top_of_book(market, sku, exclude_owner);
+    let (fvm, confidence) =
+        fvm_result_for_derived(market, sku, derived, excl_bid, excl_ask, config)?;
+    Ok((
+        fvm,
+        confidence,
+        public_bid.map(|(price, _)| price),
+        public_ask.map(|(price, _)| price),
+    ))
+}
+
+/// FVM and public top-of-book using a precomputed derived state and
+/// [`TopOfBookSnapshot`].
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+pub fn fvm_and_public_book_for_viewer_with_book_derived(
+    market: &MarketState,
+    sku: &str,
+    exclude_owner: Option<&str>,
+    derived: &DerivedMarketState,
+    config: &ValuationConfig,
+    books: &TopOfBookSnapshot,
+) -> Result<(i64, i64, Option<i64>, Option<i64>), WorldError> {
+    let (public_bid, public_ask) = books.public_book(sku);
+    let (excl_bid, excl_ask) = if let Some(levels) = books.viewer_book(sku, exclude_owner) {
+        levels
+    } else {
+        let (_, _, excl_bid, excl_ask) = scan_top_of_book(market, sku, exclude_owner);
+        (excl_bid, excl_ask)
+    };
+    let (fvm, confidence) =
+        fvm_result_for_derived(market, sku, derived, excl_bid, excl_ask, config)?;
+    Ok((
+        fvm,
+        confidence,
+        public_bid.map(|(price, _)| price),
+        public_ask.map(|(price, _)| price),
+    ))
 }
 
 /// Public viewer-independent FVM query: recomputes the target excluding
