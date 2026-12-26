@@ -106,32 +106,6 @@ impl crate::world::World {
     ) -> Result<PlaceOrderOutcome, WorldError> {
         validate_owner_actor(self, owner_id)?;
         let parsed = self.parse_order_request(request)?;
-        if parsed.side == OrderSide::Sell
-            && self.profile(owner_id).is_none()
-            && !self.venue_accounts.accounts.contains_key(owner_id)
-        {
-            // Non-profile sellers must have an explicit venue account to
-            // receive settlement proceeds; register the account adopting any
-            // existing mirrored Market cash (never creating new funds) while
-            // the matching mirror stays synchronized.
-            let market_cents = self
-                .market
-                .actor_cash
-                .get(owner_id)
-                .copied()
-                .unwrap_or(0)
-                .max(0);
-            self.venue_accounts.accounts.insert(
-                owner_id.to_string(),
-                crate::venues::ActorVenueAccount {
-                    market_cents,
-                    vault_cents: 0,
-                },
-            );
-            self.market
-                .actor_cash
-                .insert(owner_id.to_string(), market_cents);
-        }
         let max_pending = self.rules.max_pending_orders.max(1);
         if self.open_order_count(owner_id) >= max_pending {
             return Err(WorldError::OrderLimit { max: max_pending });
@@ -171,6 +145,30 @@ impl crate::world::World {
             });
         }
         validate_required_cash(self, owner_id, &parsed, &sim)?;
+        if self.profile(owner_id).is_none() && !self.venue_accounts.accounts.contains_key(owner_id)
+        {
+            // Non-profile Market participants (buy or sell) must have an
+            // explicit venue account for settlement transfers; register the
+            // account only after validation adopting any existing mirrored
+            // Market cash (never creating new funds).
+            let market_cents = self
+                .market
+                .actor_cash
+                .get(owner_id)
+                .copied()
+                .unwrap_or(0)
+                .max(0);
+            self.venue_accounts.accounts.insert(
+                owner_id.to_string(),
+                crate::venues::ActorVenueAccount {
+                    market_cents,
+                    vault_cents: 0,
+                },
+            );
+            self.market
+                .actor_cash
+                .insert(owner_id.to_string(), market_cents);
+        }
         let order_id = self.allocate_order_id();
         let iceberg_id = if parsed.kind == RequestOrderKind::Iceberg {
             Some(self.allocate_iceberg_id())

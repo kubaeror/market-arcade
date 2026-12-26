@@ -206,16 +206,6 @@ impl crate::world::World {
             request.title.clone()
         };
         let positions = request.instances.len() + request.stacks.len();
-        if self.profile(owner_id).is_none() && !self.venue_accounts.accounts.contains_key(owner_id)
-        {
-            // Liquidation sellers may be firm actors without a prior trading
-            // account; register a zero-balance account so settlement proceeds
-            // realize into an existing wallet (never funded here).
-            self.venue_accounts.accounts.insert(
-                owner_id.to_string(),
-                crate::venues::ActorVenueAccount::default(),
-            );
-        }
         self.validate_auction_fields(
             &title,
             &request.description,
@@ -226,6 +216,17 @@ impl crate::world::World {
             positions,
         )?;
         self.validate_lot_item_inputs(owner_id, &request.instances, &request.stacks)?;
+        if self.profile(owner_id).is_none() && !self.venue_accounts.accounts.contains_key(owner_id)
+        {
+            // Liquidation sellers may be firm actors without a prior trading
+            // account; after validation register a zero-balance account so
+            // settlement proceeds realize into an existing wallet (never
+            // funded here). Failed creation leaves state unchanged.
+            self.venue_accounts.accounts.insert(
+                owner_id.to_string(),
+                crate::venues::ActorVenueAccount::default(),
+            );
+        }
         let serial = self.lots.next_lot_serial;
         self.lots.next_lot_serial = serial.saturating_add(1);
         let id = format!("lot_{serial:06}");

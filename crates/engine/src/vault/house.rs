@@ -19,11 +19,8 @@ impl crate::world::World {
             .max(1)
     }
 
-    /// Records a retail sale in the house books and treasury reserve.
-    ///
-    /// Cash itself is moved by settlement transfers (the canonical house cash
-    /// account is the Treasury reserve); this books revenue/cost/P&L stats
-    /// without duplicating cash.
+    /// Records a retail sale in the Retail Book/Treasury stats; cash itself is
+    /// moved by settlement transfers into the Treasury reserve.
     pub fn house_record_sale(&mut self, gross_cents: i64, cost_basis_cents: i64, units: u64) {
         let gross = gross_cents.max(0);
         let basis = cost_basis_cents.max(0);

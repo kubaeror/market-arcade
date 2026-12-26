@@ -22,10 +22,21 @@ pub fn public_actor_label(world: &crate::world::World, actor_id: &str) -> String
     if let Some(profile) = world.profile(actor_id) {
         return profile.name.clone();
     }
+    // House/platform actors (same public labels as web `actorLabels.ts`,
+    // plus the Backed Market Maker and seed liquidity desk aliases).
     match actor_id {
-        HOUSE_TRADE_DESK_ACTOR => return "VAULT730 Trade Desk".to_string(),
-        HOUSE_RETAIL_ACTOR => return "VAULT730 House Retail Book".to_string(),
-        HOUSE_TREASURY_ACTOR => return "VAULT730 House Treasury".to_string(),
+        HOUSE_TRADE_DESK_ACTOR | "trade_desk" => return "VAULT730 Trade Desk".to_string(),
+        HOUSE_RETAIL_ACTOR => return "VAULT730 Store".to_string(),
+        HOUSE_TREASURY_ACTOR => return "VAULT730 Treasury".to_string(),
+        "vault_buyback" => return "VAULT730 Buyback".to_string(),
+        "vault_liquidation_desk" | "liquidation" => {
+            return "VAULT730 Liquidation Desk".to_string();
+        }
+        "market_maker" | crate::market::MARKET_MAKER_ACTOR_ID => {
+            return "Backed Market Maker".to_string();
+        }
+        "bot:seed_maker" => return "VAULT730 Liquidity Desk".to_string(),
+        "seed" => return "VAULT730".to_string(),
         _ => {}
     }
     if let Some(raw) = actor_id.strip_prefix(CONTACT_PREFIX)
@@ -59,7 +70,25 @@ pub fn public_actor_label(world: &crate::world::World, actor_id: &str) -> String
             _ => {}
         }
     }
-    actor_id.to_string()
+    // Unknown/internal ids must still never surface raw in player-facing copy.
+    if actor_id.starts_with("bot_")
+        || actor_id.starts_with("bot:")
+        || actor_id.starts_with("firm_")
+        || actor_id.starts_with("entrant_")
+    {
+        "Firm desk".to_string()
+    } else if actor_id.starts_with(CONTACT_PREFIX) {
+        "Contact".to_string()
+    } else if actor_id.starts_with("quiet_") {
+        "Quiet counterparty".to_string()
+    } else if actor_id.starts_with("vault_")
+        || actor_id.starts_with("house_")
+        || actor_id == "trade_desk"
+    {
+        "VAULT730".to_string()
+    } else {
+        "Trader".to_string()
+    }
 }
 
 /// Builds side-specific ledger notes with counterparty public label and USD
