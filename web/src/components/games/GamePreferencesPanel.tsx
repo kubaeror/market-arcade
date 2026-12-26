@@ -139,7 +139,7 @@ export function GamePreferencesPanel({ className }: { className?: string }) {
     return (
       <section
         aria-label="Game preferences"
-        className={`rounded-panel border border-line bg-surface p-4 shadow-card ${className ?? ''}`}
+        className={`games-panel rounded-panel border border-line bg-surface p-4 shadow-card ${className ?? ''}`}
       >
         <h2 className="font-display text-sm font-semibold text-text">Game preferences</h2>
         <p className="mt-2 text-xs text-text3">Loading preferences…</p>
@@ -151,7 +151,7 @@ export function GamePreferencesPanel({ className }: { className?: string }) {
     return (
       <section
         aria-label="Game preferences"
-        className={`rounded-panel border border-line bg-surface p-4 shadow-card ${className ?? ''}`}
+        className={`games-panel rounded-panel border border-line bg-surface p-4 shadow-card ${className ?? ''}`}
       >
         <h2 className="font-display text-sm font-semibold text-text">Game preferences</h2>
         <div role="alert" className="mt-2 space-y-2 rounded-card border border-loss/30 bg-loss/8 p-3 text-xs text-loss">
@@ -211,7 +211,7 @@ export function GamePreferencesPanel({ className }: { className?: string }) {
     <section
       aria-label="Game preferences"
       data-testid="game-preferences-panel"
-      className={`min-w-0 space-y-4 rounded-panel border border-line bg-surface p-4 shadow-card ${className ?? ''}`}
+      className={`games-panel min-w-0 space-y-4 rounded-panel border border-line bg-surface p-4 shadow-card ${className ?? ''}`}
     >
       <div>
         <h2 className="font-display text-sm font-semibold text-text">Game preferences</h2>
@@ -334,6 +334,7 @@ export function GamePreferencesPanel({ className }: { className?: string }) {
         <Button
           variant="primary"
           size="sm"
+          className="games-cta-cool"
           loading={submitting || updatePreferences.isPending}
           onClick={() => void save()}
         >

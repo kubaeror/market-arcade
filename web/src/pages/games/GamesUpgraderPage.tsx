@@ -302,36 +302,31 @@ export function GamesUpgraderPage() {
   }
 
   return (
-    <PageShell width="wide">
+    <PageShell width="wide" className="games-theme">
       <nav aria-label="Breadcrumb" className="text-[11px] text-text3">
         <Link to="/games" className="inline-flex items-center gap-1 text-text2 hover:text-lavender">
           ← Games
         </Link>
       </nav>
 
-      <header className="rounded-panel border border-line bg-surface p-4 shadow-card lg:p-5">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div className="max-w-3xl">
-            <p className="micro-label text-lavender-dim">VAULT730 Arcade</p>
-            <h1 className="mt-1.5 font-display text-2xl font-extrabold tracking-tight text-white lg:text-[28px]">
-              Upgrader
-            </h1>
-            <p className="mt-1.5 text-xs leading-relaxed text-text2">
+      <header className="games-hero min-w-0 p-4 sm:p-5 lg:p-6">
+        <div className="relative flex flex-wrap items-end justify-between gap-4">
+          <div className="max-w-3xl min-w-0">
+            <p className="micro-label games-kicker">VAULT730 Arcade</p>
+            <h1 className="games-title mt-1.5 text-2xl sm:text-3xl">Upgrader</h1>
+            <p className="mt-2 text-xs leading-relaxed text-text2">
               Stake up to 20 inventory units for one target or a 1–5 step all-or-nothing ladder.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Link
-              to="/games/history"
-              className="inline-flex h-8 items-center gap-1.5 rounded-card border border-line bg-raised px-3 text-xs font-medium text-text2 hover:text-text"
-            >
+            <Link to="/games/history" className="games-pill-link">
               History
             </Link>
           </div>
         </div>
       </header>
 
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)]">
+      <div className="games-console-grid grid items-start gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)]">
         <div className="min-w-0 space-y-4">
           <UpgraderItemPicker
             value={selection}
@@ -382,15 +377,13 @@ export function GamesUpgraderPage() {
               data-testid="upgrader-result"
               data-won={result.won ? 'true' : 'false'}
               aria-label="Upgrade result"
-              className={`min-w-0 space-y-3 rounded-panel border p-4 shadow-card ${
-                result.won
-                  ? 'border-profit/30 bg-profit/5'
-                  : 'border-loss/30 bg-loss/5'
-              } ${animateResult ? 'animate-fade-in motion-reduce:animate-none' : ''}`}
+              className={`games-result-panel min-w-0 space-y-3 p-4 ${
+                animateResult ? 'animate-fade-in motion-reduce:animate-none' : ''
+              }`}
             >
               <header className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <h2 className="font-display text-base font-semibold text-text">
+                  <h2 className="games-result-heading text-base">
                     {result.won ? 'Upgrade won' : 'Upgrade lost'}
                   </h2>
                   <p className="mt-1 text-xs text-text2">{result.message}</p>
@@ -402,19 +395,19 @@ export function GamesUpgraderPage() {
               </header>
 
               <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3">
-                <div className="rounded-card border border-line bg-bg/40 p-2.5">
+                <div className="games-stat-grid-tile p-2.5">
                   <dt className="text-[10px] tracking-wide text-text3 uppercase">Stake</dt>
                   <dd className="num mt-0.5 font-semibold text-text">
                     {formatUsd(result.stake_value_cents)}
                   </dd>
                 </div>
-                <div className="rounded-card border border-line bg-bg/40 p-2.5">
+                <div className="games-stat-grid-tile p-2.5">
                   <dt className="text-[10px] tracking-wide text-text3 uppercase">Consumed basis</dt>
                   <dd className="num mt-0.5 font-semibold text-text">
                     {formatUsd(result.consumed_basis_cents)}
                   </dd>
                 </div>
-                <div className="rounded-card border border-line bg-bg/40 p-2.5">
+                <div className="games-stat-grid-tile p-2.5">
                   <dt className="text-[10px] tracking-wide text-text3 uppercase">
                     Delivered intrinsic
                   </dt>
@@ -427,7 +420,7 @@ export function GamesUpgraderPage() {
               </dl>
 
               {result.won && result.delivered ? (
-                <div className="space-y-2.5">
+                <div className="games-result-outcome space-y-2.5">
                   <GameOutcomeGrid
                     outcomes={[result.delivered]}
                     lookup={deliveredLookup}
@@ -448,7 +441,7 @@ export function GamesUpgraderPage() {
                   />
                 </div>
               ) : (
-                <p className="rounded-card border border-line/70 bg-bg/30 px-3 py-2 text-[11px] text-text3">
+                <p className="games-result-empty text-[11px]">
                   No item delivered — the stake was consumed by the failed plan.
                 </p>
               )}
@@ -457,6 +450,7 @@ export function GamesUpgraderPage() {
                 <Button
                   variant="secondary"
                   size="sm"
+                  className="games-secondary"
                   onClick={() => setReplayOpen(true)}
                 >
                   Replay
@@ -464,15 +458,13 @@ export function GamesUpgraderPage() {
                 <Button
                   variant="secondary"
                   size="sm"
+                  className="games-secondary"
                   disabled={submitting}
                   onClick={startNewUpgradeSameTarget}
                 >
                   New upgrade with same target
                 </Button>
-                <Link
-                  to="/games/history"
-                  className="inline-flex h-8 items-center rounded-card px-2 text-xs font-semibold text-lavender hover:underline"
-                >
+                <Link to="/games/history" className="games-pill-link">
                   View in game history
                 </Link>
               </div>

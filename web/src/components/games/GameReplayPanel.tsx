@@ -115,7 +115,7 @@ export function GameReplayPanel({
       data-testid="game-replay-panel"
       data-record-id={record.id}
       data-kind={record.kind}
-      className={`min-w-0 space-y-3 ${className ?? ''}`}
+      className={`games-replay-panel games-panel min-w-0 space-y-3 ${className ?? ''}`}
     >
       <header className="flex flex-wrap items-start justify-between gap-2 border-b border-line pb-2.5">
         <div className="min-w-0">
@@ -131,11 +131,11 @@ export function GameReplayPanel({
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button variant="secondary" size="xs" onClick={startReplay}>
+          <Button variant="secondary" size="xs" className="games-secondary" onClick={startReplay}>
             Replay
           </Button>
           {replaying && revealedCount < totalCompact && (
-            <Button variant="outline" size="xs" onClick={skipReveal}>
+            <Button variant="outline" size="xs" className="games-secondary" onClick={skipReveal}>
               Skip reveal
             </Button>
           )}
@@ -196,21 +196,21 @@ function CaseOpenReplay({
         </Badge>
       </div>
       <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-        <div className="rounded-card border border-line bg-bg/40 p-2">
+        <div className="games-stat-tile rounded-card border border-line bg-bg/40 p-2">
           <dt className="text-[10px] text-text3 uppercase">Total cost</dt>
           <dd className="num font-semibold text-text">{formatUsd(record.total_cost_cents)}</dd>
         </div>
-        <div className="rounded-card border border-line bg-bg/40 p-2">
+        <div className="games-stat-tile rounded-card border border-line bg-bg/40 p-2">
           <dt className="text-[10px] text-text3 uppercase">Estimated value</dt>
           <dd className="num font-semibold text-profit">
             {formatUsd(record.total_estimated_value_cents)}
           </dd>
         </div>
-        <div className="rounded-card border border-line bg-bg/40 p-2">
+        <div className="games-stat-tile rounded-card border border-line bg-bg/40 p-2">
           <dt className="text-[10px] text-text3 uppercase">Best outcome</dt>
           <dd className="num font-semibold text-text">{formatUsd(record.best_value_cents)}</dd>
         </div>
-        <div className="rounded-card border border-line bg-bg/40 p-2">
+        <div className="games-stat-tile rounded-card border border-line bg-bg/40 p-2">
           <dt className="text-[10px] text-text3 uppercase">Big pulls · price/open</dt>
           <dd className="num font-semibold text-text">
             {record.big_pull_count} · {formatUsd(record.price_per_open_cents)}
@@ -243,15 +243,15 @@ function UpgradeReplay({
         )}
       </div>
       <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-        <div className="rounded-card border border-line bg-bg/40 p-2">
+        <div className="games-stat-tile rounded-card border border-line bg-bg/40 p-2">
           <dt className="text-[10px] text-text3 uppercase">Stake value</dt>
           <dd className="num font-semibold text-text">{formatUsd(record.stake_value_cents)}</dd>
         </div>
-        <div className="rounded-card border border-line bg-bg/40 p-2">
+        <div className="games-stat-tile rounded-card border border-line bg-bg/40 p-2">
           <dt className="text-[10px] text-text3 uppercase">Consumed basis</dt>
           <dd className="num font-semibold text-text">{formatUsd(record.consumed_basis_cents)}</dd>
         </div>
-        <div className="rounded-card border border-line bg-bg/40 p-2">
+        <div className="games-stat-tile rounded-card border border-line bg-bg/40 p-2">
           <dt className="text-[10px] text-text3 uppercase">Delivered expected</dt>
           <dd className="num font-semibold text-text">
             {record.delivered_expected_value_cents != null
@@ -259,7 +259,7 @@ function UpgradeReplay({
               : '—'}
           </dd>
         </div>
-        <div className="rounded-card border border-line bg-bg/40 p-2">
+        <div className="games-stat-tile rounded-card border border-line bg-bg/40 p-2">
           <dt className="text-[10px] text-text3 uppercase">Delivered actual</dt>
           <dd className="num font-semibold text-profit">
             {record.delivered_actual_value_cents != null

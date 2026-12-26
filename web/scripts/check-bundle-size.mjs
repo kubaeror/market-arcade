@@ -9,27 +9,26 @@ import path from 'node:path'
 
 const DIST_DIR = path.resolve(fileURLToPath(new URL('../dist', import.meta.url)))
 
-// Budgets are bytes. Measured baseline on 2026-12-25 after final
-// minor-polish (PB backend promo/preview fixes + PW web/UI/tests/E2E polish)
-// on top of Phase E2 (platform-scoped lock UI/copy/helpers, per-platform
-// badges and tests), main PR #41 (VAULT730 Games Arcade), Phase D2a/D2b
-// (CS.MONEY Exchange/trader parity + VAULT730 Shop trade UI) and PR #40
-// (marketplace H+B+F + design-system guards):
-//   total JS: 2,375,024 raw / 729,974 gzip (203 files)
-//   total CSS: 156,302 raw / 21,370 gzip (1 file)
-//   entry JS (index-BWs14nVr.js): 466,422 raw / 143,559 gzip
-//   largest JS (entry): 466,422 raw / 143,559 gzip
-// Final minor-polish added ~7.4 kB raw / ~2.35 kB gzip over the E2 baseline
-// (2,367,623 / 727,624), within the existing total-JS budgets (2,410,000 /
-// 735,000), so budgets stayed unchanged with ~1.45% raw / ~0.68% gzip headroom.
+// Budgets are bytes. Measured baseline on 2026-12-25 after merging the
+// stacking/tradability/sticker economy follow-ups (PR #45) with the
+// KeyDrop-inspired scoped games visual layer (PR #46), on top of final
+// minor-polish (PB backend promo/preview fixes + PW web/UI/tests/E2E polish),
+// Phase E2, main PR #41 (VAULT730 Games Arcade), Phase D2a/D2b and PR #40:
+//   total JS (all chunks): 2,392,993 raw / 735,396 gzip
+//   total CSS: 196,297 raw / 27,640 gzip (1 file)
+//   entry JS (index-CVUZ_UGI.js): 471,796 raw / 145,174 gzip
+//   largest JS (entry): 471,796 raw / 145,174 gzip
+// The combined fix + visual waves pushed total JS gzip slightly over the old
+// 735,000 B budget; the gzip budget is raised to 740,000 B (~0.6% headroom,
+// matching the raw headroom of ~0.7%). CSS stays within 207,000 / 29,000 B.
 // Update budgets deliberately when a reviewed change grows the bundle (and
 // record the new numbers here and in docs/TESTING.md).
 const BUDGETS = {
-  totalJs: { raw: 2_410_000, gzip: 735_000 },
-  totalCss: { raw: 165_000, gzip: 22_500 },
+  totalJs: { raw: 2_410_000, gzip: 740_000 },
+  totalCss: { raw: 207_000, gzip: 29_000 },
   largestJs: { raw: 600_000, gzip: 175_000 },
   entryJs: { raw: 600_000, gzip: 175_000 },
-  entryCss: { raw: 165_000, gzip: 22_500 },
+  entryCss: { raw: 207_000, gzip: 29_000 },
 }
 
 function fail(message) {

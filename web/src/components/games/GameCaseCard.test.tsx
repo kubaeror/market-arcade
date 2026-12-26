@@ -33,6 +33,7 @@ describe('GameCaseCard', () => {
     expect(screen.queryByText(/discount/i)).not.toBeInTheDocument()
     expect(screen.getByTestId('game-case-card')).toHaveAttribute('data-case-id', card.id)
     expect(screen.getByTestId('game-case-card')).toHaveAttribute('data-layout', 'grid')
+    expect(screen.getByTestId('game-case-card')).toHaveClass('games-card', 'games-card-accent')
   })
 
   it('shows explicit seasonal and event lock reasons from server availability', () => {

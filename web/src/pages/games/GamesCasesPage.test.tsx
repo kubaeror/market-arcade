@@ -112,6 +112,16 @@ function mockGamesApi(options: {
       }
       return jsonResponse(envelope(options.preferences ?? makePreferences()))
     }
+    if (url.pathname === '/api/catalog/lookup') {
+      const skus = (url.searchParams.get('skus') ?? '').split(',').filter(Boolean)
+      return jsonResponse(
+        envelope({
+          items: skus.map((sku) => ({ sku, image: `hero-${sku}.png` })),
+          missing: [],
+          revision: 3,
+        }),
+      )
+    }
     return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -119,6 +129,38 @@ function mockGamesApi(options: {
 }
 
 describe('GamesCasesPage', () => {
+  it('applies the scoped games-theme visual layer while keeping case testids', async () => {
+    mockGamesApi({ cards: makeHundredCases().slice(0, 3) })
+    const { container } = renderCases()
+    await waitFor(() => expect(screen.getAllByTestId('game-case-card')).toHaveLength(3))
+    const root = container.firstElementChild
+    expect(root).toHaveClass('games-theme')
+    expect(screen.getByTestId('case-of-day')).toHaveClass('games-card', 'games-card-accent')
+    expect(screen.getAllByTestId('game-case-card')[0]).toHaveClass(
+      'games-card',
+      'games-card-accent',
+    )
+    expect(screen.getAllByTestId('game-case-card')[0]).toHaveAttribute('style')
+    expect(screen.getByTestId('game-case-filters')).toHaveClass('games-panel')
+    expect(screen.getByTestId('game-cases-grid')).toBeInTheDocument()
+  })
+
+  it('resolves Case of the Day catalog art from the card theme hero SKUs when available', async () => {
+    mockGamesApi({ cards: makeHundredCases().slice(0, 3) })
+    renderCases()
+    const spotlight = await screen.findByTestId('case-of-day')
+    await waitFor(() => {
+      expect(
+        spotlight.querySelector(
+          'img[src="/images/hero-skin-ak47-redline_ft_normal.png"]',
+        ),
+      ).toBeTruthy()
+    })
+    expect(spotlight.querySelector('img')?.getAttribute('class')).toContain(
+      'games-spotlight-image',
+    )
+  })
+
   it('renders all 100 case cards with badges, lock reasons and Case of the Day spotlight', async () => {
     const { overview } = mockGamesApi()
     expect(JSON.stringify(overview)).not.toMatch(/"favorite/)

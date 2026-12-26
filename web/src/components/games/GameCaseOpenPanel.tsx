@@ -46,10 +46,10 @@ export function GameCaseOpenPanel({
     <section
       aria-label="Open game case"
       data-testid="game-case-open-panel"
-      className="min-w-0 space-y-4 rounded-panel border border-line bg-surface p-4 shadow-card"
+      className="games-panel games-panel-glow min-w-0 space-y-4 rounded-panel border border-line bg-surface p-4 shadow-card"
     >
       <div>
-        <p className="text-[10px] font-semibold tracking-wide text-text3 uppercase">
+        <p className="games-open-eyebrow text-[10px] font-semibold tracking-wide text-text3 uppercase">
           Open quantity
         </p>
         <QuantityStepper
@@ -66,17 +66,20 @@ export function GameCaseOpenPanel({
       </div>
 
       <dl className="grid grid-cols-2 gap-2 text-xs">
-        <div className="rounded-card border border-line bg-bg/40 p-2.5">
+        <div className="games-open-tile rounded-card border border-line bg-bg/40 p-2.5">
           <dt className="text-[10px] tracking-wide text-text3 uppercase">Price per open</dt>
           <dd className="num mt-0.5 font-semibold text-text">{formatUsd(card.price_cents)}</dd>
         </div>
-        <div className="rounded-card border border-line bg-bg/40 p-2.5">
+        <div className="games-open-tile rounded-card border border-line bg-bg/40 p-2.5">
           <dt className="text-[10px] tracking-wide text-text3 uppercase">Total cost</dt>
-          <dd className="num mt-0.5 font-semibold text-lavender" data-testid="game-total-cost">
+          <dd
+            className="games-open-total num mt-0.5 font-semibold text-lavender"
+            data-testid="game-total-cost"
+          >
             {formatUsd(totalCostCents)}
           </dd>
         </div>
-        <div className="col-span-2 flex items-center justify-between gap-2 rounded-card border border-line bg-bg/40 p-2.5">
+        <div className="games-open-tile col-span-2 flex items-center justify-between gap-2 rounded-card border border-line bg-bg/40 p-2.5">
           <dt className="text-[10px] tracking-wide text-text3 uppercase">Vault balance</dt>
           <dd className="num text-xs font-semibold text-text">
             {vaultCents == null ? '—' : formatUsd(vaultCents)}
@@ -87,7 +90,7 @@ export function GameCaseOpenPanel({
       {unavailable && (
         <p
           role="status"
-          className="flex items-start gap-2 rounded-card border border-warn/30 bg-warn/8 px-3 py-2 text-xs text-warn"
+          className="games-open-alert-warn flex items-start gap-2 rounded-card border border-warn/30 bg-warn/8 px-3 py-2 text-xs text-warn"
         >
           <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           {lockLabel || 'This case is currently unavailable.'}
@@ -97,7 +100,7 @@ export function GameCaseOpenPanel({
       {insufficientFunds && !unavailable && (
         <p
           role="status"
-          className="flex items-start gap-2 rounded-card border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
+          className="games-open-alert-loss flex items-start gap-2 rounded-card border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss"
         >
           <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           Insufficient Vault balance — {formatUsd(totalCostCents - (vaultCents ?? 0))} short.
@@ -115,6 +118,8 @@ export function GameCaseOpenPanel({
 
       <Button
         variant="primary"
+        size="lg"
+        className="games-cta"
         fullWidth
         loading={submitting}
         disabled={disabled}

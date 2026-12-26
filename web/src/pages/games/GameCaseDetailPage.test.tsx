@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -175,6 +175,136 @@ function renderDetail(options: {
 }
 
 describe('GameCaseDetailPage', () => {
+  it('applies the scoped games-theme visual layer to the page root', async () => {
+    setReducedMotion(true)
+    const { view } = renderDetail()
+    await screen.findByTestId('game-odds-total')
+    expect(view.container.querySelector('.games-theme')).not.toBeNull()
+    expect(screen.getByTestId('game-case-detail-card')).toHaveClass(
+      'games-card',
+      'games-card-accent',
+      'games-panel-glow',
+    )
+    expect(screen.getByTestId('game-case-open-panel')).toHaveClass('games-panel')
+  })
+
+  it('renders a presentation-only opening reel of actual outcomes hidden from a11y and settles via CSS', async () => {
+    setReducedMotion(false)
+    const outcomes = [
+      makeOutcome(),
+      makeOutcome({
+        item_id: 'inst_2',
+        sku: 'skin-mystery_fn_normal',
+        estimated_value_cents: 9_999,
+        roll_bps: 9_900,
+        float_micro: null,
+        pattern_tier: null,
+        pattern_seed: null,
+      }),
+    ]
+    renderDetail({
+      openHandlers: [() => jsonResponse(envelope(makeOpenResult({ qty: 2, outcomes })))],
+    })
+    await screen.findByTestId('game-odds-total')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Open case/i }))
+
+    const reel = await screen.findByTestId('game-opening-reel')
+    expect(reel).toHaveAttribute('aria-hidden', 'true')
+    expect(reel).toHaveAttribute('data-animated', 'true')
+    expect(screen.getByTestId('game-opening-reel-track')).toHaveClass('games-reel-track-settle')
+    const initialCards = screen.getAllByTestId('game-opening-reel-card')
+    expect(initialCards).toHaveLength(1)
+    expect(initialCards[0]).toHaveAttribute('aria-hidden', 'true')
+    expect(initialCards[0]).toHaveAttribute('data-sku', outcomes[0].sku)
+    expect(initialCards[0]).toHaveClass('games-reel-card-settle')
+    expect(within(reel).queryByTestId('game-outcome')).not.toBeInTheDocument()
+    expect(screen.getAllByTestId('game-outcome')).toHaveLength(1)
+
+    await user.click(await screen.findByRole('button', { name: /Skip reveal/i }))
+    await waitFor(() => expect(screen.getAllByTestId('game-outcome')).toHaveLength(2))
+    expect(screen.getByTestId('game-opening-reel')).toHaveAttribute('data-animated', 'false')
+    expect(screen.getByTestId('game-opening-reel-track')).not.toHaveClass(
+      'games-reel-track-settle',
+    )
+    const finalCards = screen.getAllByTestId('game-opening-reel-card')
+    expect(finalCards.map((node) => node.getAttribute('data-sku'))).toEqual(
+      outcomes.map((outcome) => outcome.sku),
+    )
+    for (const card of finalCards) {
+      expect(card).toHaveAttribute('aria-hidden', 'true')
+      expect(card).not.toHaveClass('games-reel-card-settle')
+    }
+  })
+
+  it('renders the opening reel final state immediately without animation under reduced motion alone', async () => {
+    setReducedMotion(true)
+    const outcomes = [
+      makeOutcome(),
+      makeOutcome({
+        item_id: 'inst_2',
+        sku: 'skin-mystery_fn_normal',
+        estimated_value_cents: 9_999,
+        roll_bps: 9_900,
+      }),
+    ]
+    renderDetail({
+      preferences: { instant_resolve: false },
+      openHandlers: [() => jsonResponse(envelope(makeOpenResult({ qty: 2, outcomes })))],
+    })
+    await screen.findByTestId('game-odds-total')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Open case/i }))
+    await waitFor(() => expect(screen.getAllByTestId('game-outcome')).toHaveLength(2))
+
+    const reel = screen.getByTestId('game-opening-reel')
+    expect(reel).toHaveAttribute('data-animated', 'false')
+    expect(reel).toHaveAttribute('data-revealed-count', '2')
+    expect(screen.getByTestId('game-opening-reel-track')).not.toHaveClass(
+      'games-reel-track-settle',
+    )
+    const cards = screen.getAllByTestId('game-opening-reel-card')
+    expect(cards).toHaveLength(2)
+    for (const card of cards) {
+      expect(card).not.toHaveClass('games-reel-card-settle')
+    }
+    expect(screen.queryByRole('button', { name: /Skip reveal/i })).not.toBeInTheDocument()
+  })
+
+  it('renders the opening reel final state immediately without animation under instant_resolve alone', async () => {
+    setReducedMotion(false)
+    const outcomes = [
+      makeOutcome(),
+      makeOutcome({
+        item_id: 'inst_2',
+        sku: 'skin-mystery_fn_normal',
+        estimated_value_cents: 9_999,
+        roll_bps: 9_900,
+      }),
+    ]
+    renderDetail({
+      preferences: { instant_resolve: true },
+      openHandlers: [() => jsonResponse(envelope(makeOpenResult({ qty: 2, outcomes })))],
+    })
+    await screen.findByTestId('game-odds-total')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Open case/i }))
+    await waitFor(() => expect(screen.getAllByTestId('game-outcome')).toHaveLength(2))
+
+    const reel = screen.getByTestId('game-opening-reel')
+    expect(reel).toHaveAttribute('data-animated', 'false')
+    expect(reel).toHaveAttribute('data-revealed-count', '2')
+    expect(screen.getByTestId('game-opening-reel-track')).not.toHaveClass(
+      'games-reel-track-settle',
+    )
+    const cards = screen.getAllByTestId('game-opening-reel-card')
+    expect(cards).toHaveLength(2)
+    for (const card of cards) {
+      expect(card).not.toHaveClass('games-reel-card-settle')
+    }
+    expect(screen.queryByRole('button', { name: /Skip reveal/i })).not.toBeInTheDocument()
+  })
+
   it('renders drop table sum, reference/live EV labels, presets and funds gating', async () => {
     setReducedMotion(false)
     renderDetail()

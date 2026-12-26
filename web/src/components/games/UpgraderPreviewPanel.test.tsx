@@ -64,12 +64,64 @@ describe('UpgraderPreviewPanel', () => {
     expect(panel).toHaveTextContent(/1% floor/i)
     expect(panel).toHaveTextContent(/80% cap/i)
     expect(panel).toHaveTextContent(/intrinsic/i)
-    expect(within(panel).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '80')
+    const progress = within(panel).getByRole('progressbar')
+    expect(progress).toHaveAttribute('aria-valuenow', '80')
+    expect(within(panel).getByTestId('upgrader-chance-gauge')).toBe(progress)
+    expect(progress).toHaveClass('games-gauge')
+    expect(progress).toHaveAttribute('data-chance-bps', '8000')
+    expect(progress.style.getPropertyValue('--games-gauge-fill')).toBe('80%')
+    const dial = within(panel).getByTestId('upgrader-chance-dial')
+    expect(dial).toHaveAttribute('data-chance-bps', '8000')
+    expect(dial).toHaveAttribute('data-chance-percent', '80')
+    const arc = within(panel).getByTestId('upgrader-chance-arc')
+    expect(arc).toHaveClass('games-chance-fill')
+    expect(parseFloat(arc.style.strokeDasharray)).toBeCloseTo(2 * Math.PI * 42, 2)
+    expect(parseFloat(arc.style.strokeDashoffset)).toBeCloseTo(2 * Math.PI * 42 * 0.2, 2)
 
     const execute = screen.getByRole('button', { name: /Execute 2-step plan/i })
+    expect(execute).toHaveClass('games-cta')
     expect(execute).toBeEnabled()
     await user.click(execute)
     expect(onExecute).toHaveBeenCalledTimes(1)
+  })
+
+  it('derives the fractional chance dial from chance_bps without client odds math', () => {
+    render(
+      <UpgraderPreviewPanel
+        result={makeUpgradePreviewResult({
+          preview: makeUpgradePreview({
+            steps: [
+              makeUpgradeStepPreview({
+                raw_chance_bps: 4_750,
+                chance_bps: 4_750,
+                capped: false,
+                expected_prize_value_cents: 9_500,
+              }),
+            ],
+            cumulative_success_bps: 4_750,
+            cumulative_expected_prize_value_cents: 9_500,
+          }),
+        })}
+        structuralValid
+        onExecute={vi.fn()}
+      />,
+    )
+    const panel = screen.getByTestId('upgrader-preview-panel')
+    expect(within(panel).getByTestId('upgrader-preview-chance')).toHaveTextContent('47.50%')
+    expect(within(panel).getByTestId('upgrader-chance-dial')).toHaveAttribute(
+      'data-chance-percent',
+      '47.5',
+    )
+    const progress = within(panel).getByRole('progressbar')
+    expect(progress).toHaveAttribute('aria-valuenow', '47.5')
+    expect(progress.style.getPropertyValue('--games-gauge-fill')).toBe('47.5%')
+    const arc = within(panel).getByTestId('upgrader-chance-arc')
+    expect(parseFloat(arc.style.strokeDashoffset)).toBeCloseTo(
+      2 * Math.PI * 42 * (1 - 0.475),
+      2,
+    )
+    expect(within(panel).queryByTestId('upgrader-preview-capped')).not.toBeInTheDocument()
+    expect(within(panel).queryByTestId('upgrader-preview-floor')).not.toBeInTheDocument()
   })
 
   it('shows business validation errors and disables execution', () => {

@@ -221,6 +221,111 @@ async function selectTarget(
 }
 
 describe('GamesUpgraderPage', () => {
+  it('appliesScopedGamesThemeAndRendersChanceGaugeAndLostResultState', async () => {
+    const user = userEvent.setup()
+    const made = renderUpgrader({
+      executeHandlers: [
+        () =>
+          jsonResponse(
+            envelope(
+              makeUpgradeResult({
+                won: false,
+                delivered: null,
+                delivered_expected_value_cents: null,
+                delivered_actual_intrinsic_value_cents: null,
+                message: 'Upgrade lost: target roll missed',
+              }),
+            ),
+          ),
+      ],
+    })
+
+    expect(made.view.container.querySelector('.games-theme')).not.toBeNull()
+    expect(await screen.findByTestId('upgrader-item-picker')).toHaveClass(
+      'games-panel',
+      'games-item-picker',
+    )
+    expect(screen.getByTestId('upgrader-target-picker')).toHaveClass('games-panel')
+
+    await selectStake(user)
+    await selectTarget(user)
+    const panel = await screen.findByTestId('upgrader-preview-panel')
+    await waitFor(() =>
+      expect(within(panel).getByTestId('upgrader-chance-dial')).toHaveAttribute(
+        'data-chance-bps',
+        '4750',
+      ),
+    )
+    expect(panel).toHaveClass('games-panel', 'games-preview-console')
+    const dial = within(panel).getByTestId('upgrader-chance-dial')
+    expect(dial).toHaveAttribute('data-chance-percent', '47.5')
+    expect(within(panel).getByTestId('upgrader-preview-chance')).toHaveTextContent('47.50%')
+    const gauge = within(panel).getByTestId('upgrader-chance-gauge')
+    expect(gauge).toHaveClass('games-gauge')
+    expect(gauge).toHaveAttribute('role', 'progressbar')
+    expect(gauge).toHaveAttribute('aria-valuenow', '47.5')
+    expect(within(panel).getByTestId('upgrader-chance-arc')).toHaveClass('games-chance-fill')
+
+    const execute = await screen.findByRole('button', { name: /Execute upgrade/i })
+    await waitFor(() => expect(execute).toBeEnabled())
+    expect(execute).toHaveClass('games-cta')
+    await user.click(execute)
+
+    const result = await screen.findByTestId('upgrader-result')
+    expect(result).toHaveAttribute('data-won', 'false')
+    expect(result).toHaveClass('games-result-panel')
+    expect(result.closest('.games-theme')).not.toBeNull()
+    expect(within(result).getByText('Upgrade lost')).toBeInTheDocument()
+    expect(result.querySelector('.games-result-empty')).not.toBeNull()
+    expect(within(result).queryByTestId('game-outcome-grid')).not.toBeInTheDocument()
+    expect(within(result).getByRole('button', { name: 'Replay' })).toHaveClass(
+      'games-secondary',
+    )
+  })
+
+  it('stylesWonUpgraderResultAndSkipsEntranceAnimationUnderReducedMotion', async () => {
+    const user = userEvent.setup()
+    const originalMatchMedia = window.matchMedia
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: vi.fn((query: string) => ({
+        matches: query.includes('reduce'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    })
+    try {
+      const made = renderUpgrader()
+      expect(made.view.container.querySelector('.games-theme')).not.toBeNull()
+      await selectStake(user)
+      await selectTarget(user)
+      const execute = await screen.findByRole('button', { name: /Execute upgrade/i })
+      await waitFor(() => expect(execute).toBeEnabled())
+      await user.click(execute)
+      const result = await screen.findByTestId('upgrader-result')
+      expect(result).toHaveAttribute('data-won', 'true')
+      expect(result).toHaveClass('games-result-panel')
+      expect(result).not.toHaveClass('animate-fade-in')
+      expect(result.querySelector('.games-result-outcome')).not.toBeNull()
+      expect(within(result).getByTestId('game-outcome-grid')).toBeInTheDocument()
+      expect(within(result).getByTestId('game-result-actions')).toHaveClass(
+        'games-result-actions',
+      )
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        configurable: true,
+        value: originalMatchMedia,
+      })
+    }
+  })
+
   it('upgraderItemPickerDisablesLockedPromoAndCapsAt20', async () => {
     const user = userEvent.setup()
     const eligible = Array.from({ length: 21 }, (_, index) =>

@@ -276,6 +276,74 @@ async function addCase(
 }
 
 describe('GamesBattlesPage', () => {
+  it('appliesScopedGamesThemeAndBattleVisualPrimitivesInsideTheScope', async () => {
+    const user = userEvent.setup()
+    const made = renderBattles({ preferences: { instant_resolve: true } })
+
+    expect(made.view.container.querySelector('.games-theme')).not.toBeNull()
+    expect(screen.getByTestId('battle-case-picker').closest('.games-theme')).not.toBeNull()
+    expect(screen.getByTestId('battle-case-sequence-panel')).toHaveClass('games-panel')
+    expect(screen.getByTestId('battle-mode-selector')).toHaveClass('games-panel')
+    expect(screen.getByRole('button', { name: /^Highest/i })).toHaveClass(
+      'games-choice-card',
+      'games-mode-card',
+    )
+    expect(screen.getByRole('button', { name: /^1v1/i })).toHaveClass(
+      'games-choice-card',
+      'games-seat-card',
+    )
+
+    await addCase(user, 'gcase_0001')
+    const quotePanel = await screen.findByTestId('battle-quote-panel')
+    expect(quotePanel).toHaveClass('games-panel', 'games-panel-glow', 'games-ticket')
+    expect(screen.getByTestId('battle-sequence-item')).toHaveClass('games-lineup-item')
+    expect(within(quotePanel).getByTestId('battle-quote-case')).toHaveClass('games-quote-case')
+
+    const execute = await screen.findByRole('button', { name: 'Execute battle' })
+    await waitFor(() => expect(execute).toBeEnabled())
+    expect(execute).toHaveClass('games-cta')
+    await user.click(execute)
+
+    const result = await screen.findByTestId('battle-result')
+    expect(result).toHaveAttribute('data-won', 'true')
+    expect(result).toHaveClass('games-result-panel')
+    expect(result.closest('.games-theme')).not.toBeNull()
+    expect(within(result).getByTestId('battle-seat-reveal')).toHaveClass('games-arena-board')
+    expect(await screen.findByTestId('battle-winner-summary')).toHaveClass('games-winner-banner')
+    const outcomeGrid = within(result).getAllByTestId('game-outcome-grid')[0]
+    expect(outcomeGrid.querySelector('[data-testid="game-outcome"]')).toHaveClass('games-card')
+    expect(within(result).getByTestId('game-result-actions')).toHaveClass('games-result-actions')
+  })
+
+  it('appliesLostBattleResultStylingWithoutPlayerResultActions', async () => {
+    const user = userEvent.setup()
+    const made = renderBattles({
+      preferences: { instant_resolve: true },
+      executeHandlers: [
+        (body) =>
+          jsonResponse(
+            envelope(
+              resultForBody(body, {
+                winner_seat: 1,
+                player_outcome_value_cents: 0,
+                player_net_cents: -2_500,
+              }),
+            ),
+          ),
+      ],
+    })
+    await addCase(user, 'gcase_0001')
+    const execute = await screen.findByRole('button', { name: 'Execute battle' })
+    await waitFor(() => expect(execute).toBeEnabled())
+    await user.click(execute)
+    const result = await screen.findByTestId('battle-result')
+    expect(result).toHaveAttribute('data-won', 'false')
+    expect(result).toHaveClass('games-result-panel')
+    expect(within(result).getAllByText('Bot won').length).toBeGreaterThan(0)
+    expect(within(result).queryByTestId('game-result-actions')).not.toBeInTheDocument()
+    expect(made.executeCalls).toHaveLength(1)
+  })
+
   it('quoteShowsRosterAndExecuteSendsIdempotencyKeyRetrySameKey', async () => {
     const user = userEvent.setup()
     const made = renderBattles({
