@@ -360,7 +360,9 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   `max_signal_memory_entries` 64, `learning_rate_bps` 500,
   `max_model_weight_bps` 10000, `max_belief_deviation_bps` 2500,
   `signal_decay_ticks` 288.
-- `fundamentals` (T42/T44): `enabled` true, `demand_cycle_ticks` 288,
+- `fundamentals` (T42/T44): `enabled` true (when false T42 anchors are
+  market-only, sparse flows/pressure and agent fundamental overrides are
+  disabled), `demand_cycle_ticks` 288,
   `demand_amplitude_bps` 1500, `forecast_horizon_ticks` 576,
   `forecast_error_bps` 2000, `hedging_enabled` true, `max_hedge_ratio_bps`
   5000, `hedge_rebalance_interval_ticks` 12, `case_ev_weight_bps` 4000,

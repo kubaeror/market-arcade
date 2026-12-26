@@ -6,7 +6,10 @@ mod types;
 pub(crate) use plan::expected_trade_up_output_with_price;
 pub use types::{CollectionShare, PossibleOutput, TradeUpPreview, TradeUpRequest, TradeUpResult};
 
+use std::collections::BTreeMap;
+
 use crate::error::WorldError;
+use crate::inventory::{ItemInstance, SkuSupply, UniqueInstanceRecord};
 use crate::items::containers::reward_lock_until_ms;
 use crate::mib::MibSignal;
 use crate::valuation::mul_div_sat;
@@ -14,6 +17,36 @@ use crate::vault::pricing::pattern_for;
 use domain::enums::{LockKind, TradePlatform};
 use domain::rng::StreamRng;
 use plan::{PlannedOutput, plan_trade_up};
+
+fn restore_trade_up_ledger(
+    world: &mut crate::world::World,
+    old_skus: &BTreeMap<String, Option<SkuSupply>>,
+    old_unique_records: &BTreeMap<String, Option<UniqueInstanceRecord>>,
+) {
+    for (sku, old) in old_skus {
+        match old {
+            Some(entry) => {
+                world.supply_ledger.skus.insert(sku.clone(), entry.clone());
+            }
+            None => {
+                world.supply_ledger.skus.remove(sku);
+            }
+        }
+    }
+    for (id, old) in old_unique_records {
+        match old {
+            Some(record) => {
+                world
+                    .supply_ledger
+                    .unique_instances
+                    .insert(id.clone(), record.clone());
+            }
+            None => {
+                world.supply_ledger.unique_instances.remove(id);
+            }
+        }
+    }
+}
 
 impl crate::world::World {
     /// Previews a trade-up contract: validates constraints, computes exact
@@ -157,24 +190,47 @@ impl crate::world::World {
                 bucket,
             ));
         }
-        let mut next_ledger = self.supply_ledger.clone();
-        for (sku, _owner, instance_id, bucket) in &burned_inputs {
-            next_ledger
-                .record_burn(sku, 1, *bucket, Some(instance_id), "trade_up")
-                .map_err(WorldError::from)?;
+        // Targeted undo records: affected ledger entries/unique records,
+        // consumed input instances, serials and provenance-pending tail length.
+        let mut old_ledger_skus: BTreeMap<String, Option<SkuSupply>> = BTreeMap::new();
+        let mut old_unique_records: BTreeMap<String, Option<UniqueInstanceRecord>> =
+            BTreeMap::new();
+        for (sku, _owner, instance_id, _bucket) in &burned_inputs {
+            old_ledger_skus
+                .entry(sku.clone())
+                .or_insert_with(|| self.supply_ledger.skus.get(sku).cloned());
+            old_unique_records
+                .entry(instance_id.clone())
+                .or_insert_with(|| {
+                    self.supply_ledger
+                        .unique_instances
+                        .get(instance_id)
+                        .cloned()
+                });
         }
-        // Backup only the state mutated by input removal/output mint so a
-        // failing output mint rolls back ledger burns and consumed instances.
-        let inventory_backup = self.inventory.clone();
-        let ledger_backup = self.supply_ledger.clone();
-        let provenance_pending_backup = self.vault.provenance_pending.clone();
-        self.supply_ledger = next_ledger;
+        old_ledger_skus
+            .entry(output_sku.clone())
+            .or_insert_with(|| self.supply_ledger.skus.get(&output_sku).cloned());
+        for (sku, _owner, instance_id, bucket) in &burned_inputs {
+            if let Err(err) =
+                self.supply_ledger
+                    .record_burn(sku, 1, *bucket, Some(instance_id), "trade_up")
+            {
+                restore_trade_up_ledger(self, &old_ledger_skus, &old_unique_records);
+                return Err(WorldError::from(err));
+            }
+        }
+        let mut removed_instances: Vec<ItemInstance> = Vec::with_capacity(burned_inputs.len());
         for (_, _, instance_id, _) in &burned_inputs {
             if let Some(removed) = self.inventory.instances.remove(instance_id) {
                 self.inventory
                     .on_instance_removed(&removed.id, &removed.owner_id, &removed.sku);
+                removed_instances.push(removed);
             }
         }
+        let next_instance_serial = self.inventory.next_instance_serial;
+        let next_stack_serial = self.inventory.next_stack_serial;
+        let provenance_pending_len = self.vault.provenance_pending.len();
         let instance_id = match self.mint_instance_scoped(
             profile_id,
             &output_sku,
@@ -189,9 +245,21 @@ impl crate::world::World {
         ) {
             Ok(instance_id) => instance_id,
             Err(err) => {
-                self.inventory = inventory_backup;
-                self.supply_ledger = ledger_backup;
-                self.vault.provenance_pending = provenance_pending_backup;
+                for instance in removed_instances {
+                    let id = instance.id.clone();
+                    self.inventory.instances.insert(id, instance.clone());
+                    self.inventory.on_instance_inserted(
+                        &instance.id,
+                        &instance.owner_id,
+                        &instance.sku,
+                    );
+                }
+                restore_trade_up_ledger(self, &old_ledger_skus, &old_unique_records);
+                self.inventory.next_instance_serial = next_instance_serial;
+                self.inventory.next_stack_serial = next_stack_serial;
+                while self.vault.provenance_pending.len() > provenance_pending_len {
+                    self.vault.provenance_pending.pop_back();
+                }
                 return Err(err);
             }
         };

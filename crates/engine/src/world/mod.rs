@@ -176,6 +176,10 @@ pub struct World {
         skip_serializing_if = "crate::valuation::FundamentalFlowState::is_empty"
     )]
     pub fundamentals: crate::valuation::FundamentalFlowState,
+    /// Transient sparse membership cache of the current Armory rotation offers
+    /// (never serialized; rebuilt at init/hydration and rotation rollover).
+    #[serde(skip, default)]
+    pub(crate) armory_offer_cache: crate::progression::armory::ArmoryOfferMembership,
     /// Market Impact Bus buffers and collected signals.
     #[serde(default)]
     pub mib: MibState,

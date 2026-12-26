@@ -2,6 +2,8 @@
 //! 4-week rotation: themed categories, credit costs, per-profile redemption
 //! limits and a fixed offer count.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use domain::rng::StreamRng;
@@ -74,16 +76,56 @@ fn theme_for(rotation_index: u32) -> &'static Theme {
     &THEMES[index.min(THEMES.len() - 1)]
 }
 
-/// Deterministic Armory credit cost for `sku` using the same seed-price tiers
-/// and configured range as rotation offers. `None` for unknown/non-sellable
-/// SKUs.
+/// Sparse current-rotation offer membership cache used by fundamental
+/// valuation/agent paths to avoid rebuilding the offer catalog per SKU.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ArmoryOfferMembership {
+    /// Rotation index this membership map was built for.
+    pub rotation_index: u32,
+    /// World seed this membership map was built for.
+    pub seed: u64,
+    /// Offered SKU → credit cost for the cached rotation.
+    pub cost_credits_by_sku: BTreeMap<String, u64>,
+}
+
+impl ArmoryOfferMembership {
+    /// Whether this cache matches the world's current seed/rotation.
+    #[must_use]
+    pub fn matches(&self, world: &World) -> bool {
+        self.seed == world.seed
+            && self.rotation_index == super::current_rotation_index(world)
+            && !self.cost_credits_by_sku.is_empty()
+    }
+
+    /// Offered credit cost for `sku` when this cache matches the world.
+    #[must_use]
+    pub fn cost_for(&self, world: &World, sku: &str) -> Option<u64> {
+        if !self.matches(world) {
+            return None;
+        }
+        self.cost_credits_by_sku.get(sku).copied()
+    }
+}
+
+pub(super) fn build_current_armory_membership(world: &World) -> ArmoryOfferMembership {
+    let rotation_index = super::current_rotation_index(world);
+    let cost_credits_by_sku = armory_offers(world, rotation_index)
+        .into_iter()
+        .map(|offer| (offer.sku, offer.cost_credits))
+        .collect();
+    ArmoryOfferMembership {
+        rotation_index,
+        seed: world.seed,
+        cost_credits_by_sku,
+    }
+}
+
+/// Deterministic Armory credit cost for `sku` when it is actually offered in
+/// the current rotation. `None` for non-offered/unknown/non-sellable SKUs or
+/// when the rotation cache has not been populated for the current seed/time.
 #[must_use]
 pub fn armory_credit_cost_for_sku(world: &World, sku: &str) -> Option<u64> {
-    let meta = world.catalog.sku(sku)?;
-    if !world.is_sku_retail_sellable(sku) {
-        return None;
-    }
-    Some(credit_cost(world, meta.seed_price_cents))
+    world.armory_offer_cache.cost_for(world, sku)
 }
 
 pub(crate) fn credit_cost(world: &World, seed_price_cents: i64) -> u64 {

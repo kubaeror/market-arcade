@@ -653,7 +653,9 @@ impl SimulationAgentModelsConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SimulationFundamentalsConfig {
-    /// Enables fundamental/demand models.
+    /// Enables fundamental/demand models. When false, T42 fundamental anchors
+    /// are market-only (no EV/scarcity/agent overrides), sparse flow recording
+    /// and fundamental pressure are disabled.
     pub enabled: bool,
     /// Demand cycle length in game ticks.
     pub demand_cycle_ticks: u64,

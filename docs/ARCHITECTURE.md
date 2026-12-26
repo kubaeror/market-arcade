@@ -1026,15 +1026,24 @@ directly, and never broadcast SSE price data; deterministic QuietLeak records
   container/key drop EV (`container_ev_per_open_with_price`), trade-up output
   parity (`expected_trade_up_output_with_price`), sticker single-slot uplift
   (`sticker_single_slot_uplift_cents`), game intrinsic expected value
-  (`expected_intrinsic_sku_value_cents`), Armory pass/credit cost
+  (`expected_intrinsic_sku_value_cents`), Armory pass/credit cost only for SKUs
+  actually in the cached current rotation membership
   (`armory_credit_cost_for_sku`/`armory_credit_value_cents`) and ledger
   supply/floats into a bounded `[0.5x, 2x]` anchor; EV/odds helpers remain the
-  single source of truth. Container opens, trade-ups, sticker crafts, Armory
-  redemptions, game prizes and game upgrade stakes record sparse
-  `World.fundamentals` flow counters (omitted from snapshots while empty) that
-  drive `World::fundamental_pressure_bps` into T40's existing pressure hook and
-  agent decisions (unboxer/alchemist/collector/market targets). Sparse flow
-  state hydrates via serde defaults and stays O(active supply-chain SKUs).
+  single source of truth. Trade-up output pools and variant lookups use
+  precomputed `CatalogIndex` indexes (no per-anchor catalog scans/sorts).
+  Container opens, trade-ups, sticker crafts/scrapes, Armory redemptions, game
+  prizes and game upgrade stakes record sparse `World.fundamentals` flow
+  counters (omitted from snapshots while empty) that drive
+  `World::fundamental_pressure_bps` into T40's existing pressure hook and agent
+  decisions (unboxer/alchemist/collector/market targets); planned lazy house
+  baseline capacity counts as future supply (negative scarcity). Rollback uses
+  targeted undo records (touched stacks/instances, affected ledger entries and
+  unique ids, bounded queues/serials) rather than full-inventory clones.
+  `simulation.fundamentals.enabled = false` fully gates anchors to market-only
+  FVM, skips sparse flow recording/pressure and keeps agent fundamental helpers
+  neutral; sparse flow state hydrates via serde defaults and stays
+  O(active supply-chain SKUs).
 - **Account-backed liquidity desks (T35):** `market::liquidity` reuses the
   active T28 `market_maker` firm accounts as deterministic sharded desks
   (`simulation.liquidity.desk_shards` / `min_desks_per_sku`), covering every

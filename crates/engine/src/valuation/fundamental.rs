@@ -38,6 +38,14 @@
 //! relative to live supply, bounded by `supply_pressure_weight_bps`) and is
 //! zero when no supply-chain action has touched the SKU, so untouched worlds
 //! keep T40's pure dynamics unchanged.
+//!
+//! When `simulation.fundamentals.enabled = false`, the contract is fully
+//! gated off: [`FundamentalInputs`]/[`FundamentalAnchor`] are market-only
+//! (`market_weight_bps = 10 000`, anchor/FVM = market FVM, all component and
+//! supply fields neutral), sparse flow recording is skipped, fundamental
+//! pressure is zero and agent fair-value/guard helpers return plain FVM, so
+//! disabled behavior matches the pre-T42 market-only baseline and snapshots
+//! stay free of sparse fundamental state.
 
 use std::collections::BTreeMap;
 
@@ -114,9 +122,10 @@ pub struct FundamentalInputs {
     pub armory_pass_cost_cents: i64,
     /// Implied cents per Armory credit from pass economics.
     pub armory_credit_value_cents: i64,
-    /// Armory redemption procurement cost in cents for this SKU, when offered.
+    /// Armory redemption procurement cost in cents for this SKU, only when it
+    /// is actually offered in the world's current Armory rotation.
     pub armory_redemption_cost_cents: Option<i64>,
-    /// Armory credit cost for this SKU, when offered.
+    /// Armory credit cost for this SKU, only when currently offered.
     pub armory_offer_cost_credits: Option<u64>,
     /// Ledger live units.
     pub supply_live_units: u64,
@@ -251,25 +260,45 @@ fn production_target_from_inputs(inputs: &FundamentalInputs) -> Option<i64> {
 }
 
 fn normalize_weights(inputs: &FundamentalInputs) -> (i64, i64, i64, i64) {
-    let mut case_w = inputs.case_weight_bps.clamp(0, 10_000);
-    let mut trade_w = inputs.trade_up_weight_bps.clamp(0, 10_000);
-    let mut scarcity_w = inputs.scarcity_weight_bps.clamp(0, 10_000);
-    let total = case_w.saturating_add(trade_w).saturating_add(scarcity_w);
+    let raw = [
+        inputs.case_weight_bps.clamp(0, 10_000),
+        inputs.trade_up_weight_bps.clamp(0, 10_000),
+        inputs.scarcity_weight_bps.clamp(0, 10_000),
+    ];
+    let mut weights = raw;
+    let total = raw[0].saturating_add(raw[1]).saturating_add(raw[2]);
     if total > 10_000 {
-        case_w = crate::valuation::mul_div_sat(case_w, 10_000, total);
-        trade_w = crate::valuation::mul_div_sat(trade_w, 10_000, total);
-        let remaining = 10_000i64
-            .saturating_sub(case_w)
-            .saturating_sub(trade_w)
-            .max(0);
-        scarcity_w = scarcity_w.min(remaining);
+        for (weight, raw_weight) in weights.iter_mut().zip(raw) {
+            *weight = crate::valuation::mul_div_sat(raw_weight, 10_000, total);
+        }
+        let used = weights[0]
+            .saturating_add(weights[1])
+            .saturating_add(weights[2]);
+        let mut remainder = 10_000i64.saturating_sub(used).max(0);
+        // Deterministic rounding remainder goes to the earliest non-zero
+        // component in (case, trade_up, scarcity) order.
+        while remainder > 0 {
+            let before = remainder;
+            for (index, weight) in weights.iter_mut().enumerate() {
+                if remainder == 0 {
+                    break;
+                }
+                if raw[index] > 0 {
+                    *weight += 1;
+                    remainder -= 1;
+                }
+            }
+            if remainder == before {
+                break;
+            }
+        }
     }
     let market_w = 10_000i64
-        .saturating_sub(case_w)
-        .saturating_sub(trade_w)
-        .saturating_sub(scarcity_w)
+        .saturating_sub(weights[0])
+        .saturating_sub(weights[1])
+        .saturating_sub(weights[2])
         .max(0);
-    (case_w, trade_w, scarcity_w, market_w)
+    (weights[0], weights[1], weights[2], market_w)
 }
 
 fn assert_weight_partition(inputs: &mut FundamentalInputs) {
@@ -325,11 +354,22 @@ fn anchor_from_final_inputs(inputs: &FundamentalInputs) -> FundamentalAnchor {
             .unwrap_or(i64::MAX)
             .max(1)
     };
+    let market_only = normalized.case_weight_bps == 0
+        && normalized.trade_up_weight_bps == 0
+        && normalized.scarcity_weight_bps == 0;
     let min_bound = (market_reference / 2).max(1);
     let max_bound = market_reference.saturating_mul(2).max(min_bound);
-    let anchor = blended.clamp(min_bound, max_bound);
-    let dev = crate::valuation::mul_div_sat(anchor.saturating_sub(market_fvm), 10_000, market_fvm)
-        .clamp(-10_000, 10_000);
+    let anchor = if market_only {
+        market_fvm
+    } else {
+        blended.clamp(min_bound, max_bound)
+    };
+    let dev = if market_only {
+        0
+    } else {
+        crate::valuation::mul_div_sat(anchor.saturating_sub(market_fvm), 10_000, market_fvm)
+            .clamp(-10_000, 10_000)
+    };
 
     let mut confidence = 2_000i64;
     if normalized.container_drop_ev_cents.is_some() {
@@ -371,8 +411,28 @@ fn anchor_from_final_inputs(inputs: &FundamentalInputs) -> FundamentalAnchor {
     }
 }
 
+fn market_only_inputs(world: &World, sku: &str) -> FundamentalInputs {
+    let market_reference = market_basis_price_cents(world, sku);
+    let market_fvm = world.sku_fvm_cents(sku).max(1);
+    FundamentalInputs {
+        sku: sku.to_string(),
+        market_reference_cents: market_reference,
+        market_fvm_cents: market_fvm,
+        market_weight_bps: 10_000,
+        fundamental_value_cents: market_fvm,
+        ..FundamentalInputs::default()
+    }
+}
+
 #[allow(clippy::too_many_lines)]
-fn build_fundamental_inputs(world: &World, sku: &str) -> FundamentalInputs {
+fn build_fundamental_state(world: &World, sku: &str) -> (FundamentalInputs, FundamentalAnchor) {
+    let cfg = &world.rules.simulation.fundamentals;
+    if !cfg.enabled {
+        let inputs = market_only_inputs(world, sku);
+        let mut anchor = anchor_from_final_inputs(&inputs);
+        anchor.inputs = inputs.clone();
+        return (inputs, anchor);
+    }
     let meta = world.catalog.sku(sku).cloned();
     let base = meta
         .as_ref()
@@ -498,8 +558,6 @@ fn build_fundamental_inputs(world: &World, sku: &str) -> FundamentalInputs {
         .cloned()
         .unwrap_or_default();
     let supply_pressure_bps = world.fundamental_pressure_bps(sku);
-
-    let cfg = &world.rules.simulation.fundamentals;
     let scarcity_cap = clamp_cfg_weight(cfg.scarcity_weight_bps);
     let rarity_tier = meta
         .as_ref()
@@ -509,12 +567,15 @@ fn build_fundamental_inputs(world: &World, sku: &str) -> FundamentalInputs {
     let rarity_bps = rarity_tier.saturating_mul(100).min(1_000);
     let wear = meta.as_ref().and_then(|meta| meta.wear.clone());
     let wear_bps = wear_scarcity_bps(wear.as_deref());
+    // Lazy baseline issuance is unmaterialized future house capacity (potential
+    // supply), so a deficit of live units vs the plan lowers scarcity rather
+    // than acting as artificial scarcity. Live supply above plan is positive.
     let baseline_bps = if supply.lazy_house_issued_units > 0 {
         let baseline = i64::try_from(supply.lazy_house_issued_units)
             .unwrap_or(i64::MAX)
             .max(1);
         let live = i64::try_from(live_units).unwrap_or(i64::MAX);
-        crate::valuation::mul_div_sat(baseline.saturating_sub(live), 10_000, baseline)
+        crate::valuation::mul_div_sat(live.saturating_sub(baseline), 10_000, baseline)
             .clamp(-scarcity_cap, scarcity_cap)
     } else {
         0
@@ -571,51 +632,34 @@ fn build_fundamental_inputs(world: &World, sku: &str) -> FundamentalInputs {
         fundamental_value_cents: 0,
     };
     let production_target = production_target_from_inputs(&inputs);
-    let raw_case = if inputs.container_drop_ev_cents.is_some() {
+    inputs.case_weight_bps = if inputs.container_drop_ev_cents.is_some() {
         clamp_cfg_weight(cfg.case_ev_weight_bps)
     } else {
         0
     };
-    let raw_trade = if production_target.is_some() {
+    inputs.trade_up_weight_bps = if production_target.is_some() {
         clamp_cfg_weight(cfg.trade_up_weight_bps)
     } else {
         0
     };
-    let raw_scarcity = if scarcity_cap > 0 {
+    inputs.scarcity_weight_bps = if scarcity_cap > 0 {
         clamp_cfg_weight(cfg.scarcity_weight_bps)
     } else {
         0
     };
-    let total = raw_case
-        .saturating_add(raw_trade)
-        .saturating_add(raw_scarcity);
-    if total > 10_000 {
-        let case_w = crate::valuation::mul_div_sat(raw_case, 10_000, total);
-        let trade_w = crate::valuation::mul_div_sat(raw_trade, 10_000, total);
-        let remaining = 10_000i64
-            .saturating_sub(case_w)
-            .saturating_sub(trade_w)
-            .max(0);
-        inputs.case_weight_bps = case_w;
-        inputs.trade_up_weight_bps = trade_w;
-        inputs.scarcity_weight_bps = raw_scarcity.min(remaining);
-    } else {
-        inputs.case_weight_bps = raw_case;
-        inputs.trade_up_weight_bps = raw_trade;
-        inputs.scarcity_weight_bps = raw_scarcity;
-    }
+    // Single weight-finalization path (proportional normalization + market
+    // remainder) and single anchor computation shared by inputs/anchor reads.
     assert_weight_partition(&mut inputs);
-    // Final anchor is computed from these fields; store it in the inputs read
-    // model for consumers that only need inputs.
-    let anchor = anchor_from_final_inputs(&inputs);
+    let mut anchor = anchor_from_final_inputs(&inputs);
     inputs.fundamental_value_cents = anchor.anchor_cents;
-    inputs
+    anchor.inputs = inputs.clone();
+    (inputs, anchor)
 }
 
 /// Builds the deterministic [`FundamentalInputs`] read model for `sku`.
 #[must_use]
 pub fn fundamental_inputs(world: &World, sku: &str) -> FundamentalInputs {
-    build_fundamental_inputs(world, sku)
+    build_fundamental_state(world, sku).0
 }
 
 /// Computes a fundamental anchor from explicit inputs without world access.
@@ -632,10 +676,7 @@ pub fn compute_fundamental_anchor_from_inputs(inputs: &FundamentalInputs) -> Fun
 /// and current market reference/FVM.
 #[must_use]
 pub fn compute_fundamental_anchor(world: &World, sku: &str) -> FundamentalAnchor {
-    let inputs = fundamental_inputs(world, sku);
-    let mut anchor = anchor_from_final_inputs(&inputs);
-    anchor.inputs = inputs;
-    anchor
+    build_fundamental_state(world, sku).1
 }
 
 impl World {
@@ -696,6 +737,9 @@ impl World {
         burned_units: u64,
         notional_cents: i64,
     ) {
+        if !self.rules.simulation.fundamentals.enabled {
+            return;
+        }
         if sku.trim().is_empty() || (minted_units == 0 && burned_units == 0 && notional_cents == 0)
         {
             return;

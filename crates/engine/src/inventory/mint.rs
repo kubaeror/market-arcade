@@ -8,6 +8,40 @@ use crate::items::provenance::InstanceProvenance;
 use super::sell::StackTake;
 use super::state::{ItemInstance, ItemStack, StackLot, normalized_lock_scope};
 
+/// Targeted undo record for one stack mint/merge (used by supply-chain action
+/// rollback without cloning all inventory).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum StackInsertUndo {
+    /// A new stack was inserted by id.
+    Inserted(String),
+    /// An existing stack was merged into; holds its exact previous value.
+    Merged(ItemStack),
+}
+
+impl StackInsertUndo {
+    /// Reverts this stack mutation on the world inventory.
+    pub(crate) fn apply_undo(self, world: &mut crate::world::World) {
+        match self {
+            Self::Inserted(id) => {
+                if let Some(removed) = world.inventory.stacks.remove(&id) {
+                    world
+                        .inventory
+                        .on_stack_removed(&removed.id, &removed.owner_id, &removed.sku);
+                }
+            }
+            Self::Merged(previous) => {
+                world
+                    .inventory
+                    .stacks
+                    .insert(previous.id.clone(), previous.clone());
+                world
+                    .inventory
+                    .on_stack_inserted(&previous.id, &previous.owner_id, &previous.sku);
+            }
+        }
+    }
+}
+
 /// Complete metadata for minting (or merging into) an inventory stack.
 ///
 /// This is the single metadata-bearing stack constructor input: merge-key
@@ -375,10 +409,21 @@ impl crate::world::World {
     /// # Errors
     ///
     /// Returns [`WorldError::InvalidQty`] for invalid owner/SKU/quantity/basis.
-    pub fn mint_stack_with_metadata(
+    pub fn mint_stack_with_metadata(&mut self, spec: StackMintSpec) -> Result<String, WorldError> {
+        let (id, _undo) = self.mint_stack_with_metadata_tracked(spec)?;
+        Ok(id)
+    }
+
+    /// Mints a stack while returning a targeted undo record for the stack map
+    /// mutation (new-stack id or previous merged-stack value).
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::mint_stack_with_metadata`].
+    pub(crate) fn mint_stack_with_metadata_tracked(
         &mut self,
         mut spec: StackMintSpec,
-    ) -> Result<String, WorldError> {
+    ) -> Result<(String, StackInsertUndo), WorldError> {
         Self::normalize_stack_spec(&mut spec)?;
         let ledger_source = if spec.source.trim().is_empty() {
             "mint_stack"
@@ -386,7 +431,7 @@ impl crate::world::World {
             spec.source.as_str()
         };
         self.record_supply_mint(&spec.sku, spec.qty, &spec.owner_id, None, ledger_source)?;
-        Ok(self.insert_stack(spec))
+        Ok(self.insert_stack_tracked(spec))
     }
 
     /// Constructs/merges a stack for already-counted units (moves, splits,
@@ -536,6 +581,10 @@ impl crate::world::World {
     }
 
     fn insert_stack(&mut self, spec: StackMintSpec) -> String {
+        self.insert_stack_tracked(spec).0
+    }
+
+    fn insert_stack_tracked(&mut self, spec: StackMintSpec) -> (String, StackInsertUndo) {
         let origin = if spec.origin_source.is_empty() {
             spec.source.clone()
         } else {
@@ -544,7 +593,7 @@ impl crate::world::World {
         let effective_scope =
             normalized_lock_scope(spec.unlock_at_ms, spec.lock_kind, spec.lock_scope);
         let acquired = spec.acquired_at_ms.unwrap_or(self.world_time_ms);
-        let existing_id = self
+        let existing = self
             .inventory
             .stacks
             .values()
@@ -561,8 +610,9 @@ impl crate::world::World {
                     && stack.promo_purchase == spec.promo_purchase
                     && stack.collateral_id == spec.collateral_id
             })
-            .map(|stack| stack.id.clone());
-        if let Some(id) = existing_id {
+            .cloned();
+        if let Some(previous) = existing {
+            let id = previous.id.clone();
             if let Some(stack) = self.inventory.stacks.get_mut(&id) {
                 stack.qty = stack.qty.saturating_add(spec.qty);
                 stack.cost_basis_total_cents = stack
@@ -570,7 +620,7 @@ impl crate::world::World {
                     .saturating_add(spec.cost_basis_total_cents);
                 stack.acquired_at_ms = stack.acquired_at_ms.min(acquired);
             }
-            return id;
+            return (id, StackInsertUndo::Merged(previous));
         }
         let id = loop {
             let serial = self.inventory.next_stack_serial;
@@ -601,7 +651,7 @@ impl crate::world::World {
         );
         self.inventory
             .on_stack_inserted(&id, &spec.owner_id, &spec.sku);
-        id
+        (id.clone(), StackInsertUndo::Inserted(id))
     }
 
     /// Sets pattern metadata on a minted instance, normalizing floatless

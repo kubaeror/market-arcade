@@ -341,10 +341,14 @@ impl World {
 
     /// Fundamental blend of current FVM and the T42 fundamental anchor
     /// (`75% FVM + 25% anchor`), bounded to `[0.5x, 2x]` FVM so agent
-    /// valuations stay finite and never rely on FVM alone.
+    /// valuations stay finite and never rely on FVM alone. Returns plain FVM
+    /// when `simulation.fundamentals.enabled` is false.
     #[must_use]
     pub(crate) fn bot_fundamental_fair_cents(&self, sku: &str) -> i64 {
         let fvm = self.sku_fvm_cents(sku).max(1);
+        if !self.rules.simulation.fundamentals.enabled {
+            return fvm;
+        }
         let anchor = self.fundamental_anchor(sku).anchor_cents.max(1);
         let blended = mul_div_sat(fvm, 7_500, 10_000)
             .saturating_add(mul_div_sat(anchor, 2_500, 10_000))
@@ -353,10 +357,13 @@ impl World {
     }
 
     /// Extra edge guard in bps derived from absolute sparse supply-chain flow
-    /// pressure; zero on untouched SKUs so fresh-world agent behavior is
-    /// unchanged while tracked supply-chain actions tighten decisions.
+    /// pressure; zero on untouched/disabled SKUs so fresh-world agent behavior
+    /// is unchanged while tracked supply-chain actions tighten decisions.
     #[must_use]
     pub(crate) fn bot_fundamental_pressure_guard_bps(&self, sku: &str) -> i64 {
+        if !self.rules.simulation.fundamentals.enabled {
+            return 0;
+        }
         self.fundamental_pressure_bps(sku).abs().clamp(0, 300)
     }
 
@@ -1100,9 +1107,6 @@ impl World {
                     .is_some_and(|key| self.bot_finite_supply(key));
             let confidence_guard = self.bot_confidence_guard_bps(&sku).clamp(0, 400);
             let fundamental_guard = self.bot_fundamental_pressure_guard_bps(&sku);
-            if self.fundamental_anchor(&sku).anchor_cents <= 0 {
-                continue;
-            }
             let frenzy = self.boom_opening_frenzy_for(&sku) || frenzy_any;
             let threshold_bps: i64 = if frenzy { 9_800_i64 } else { 10_400_i64 }
                 .saturating_add(confidence_guard / 2)
@@ -2036,6 +2040,29 @@ mod tests {
             "scarcity pressure must not lower bot targets"
         );
         assert!(world.bot_fundamental_pressure_guard_bps(&sku) > 0);
+
+        // Disabled fundamentals are fully neutral: fair value is plain FVM,
+        // guards are zero and flow recording is skipped.
+        let mut disabled = load_world();
+        disabled.rules.simulation.fundamentals.enabled = false;
+        let disabled_sku = unique_sku(&disabled);
+        let fvm = disabled.sku_fvm_cents(&disabled_sku).max(1);
+        assert_eq!(disabled.bot_fundamental_fair_cents(&disabled_sku), fvm);
+        let target_before = disabled.bot_target_price_cents(&firm, &disabled_sku, 10_500);
+        disabled.record_fundamental_flow(&disabled_sku, 0, 2, 0);
+        assert!(disabled.fundamental_flow(&disabled_sku).is_none());
+        assert_eq!(disabled.fundamental_pressure_bps(&disabled_sku), 0);
+        assert_eq!(
+            disabled.bot_fundamental_pressure_guard_bps(&disabled_sku),
+            0
+        );
+        assert_eq!(
+            disabled.bot_target_price_cents(&firm, &disabled_sku, 10_500),
+            target_before
+        );
+        let anchor = disabled.fundamental_anchor(&disabled_sku);
+        assert_eq!(anchor.anchor_cents, anchor.market_fvm_cents);
+        assert_eq!(anchor.inputs.market_weight_bps, 10_000);
     }
 
     #[test]

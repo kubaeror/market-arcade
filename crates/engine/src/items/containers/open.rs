@@ -14,7 +14,7 @@ use super::{
     reward_lock_until_ms, stack_qty,
 };
 use crate::error::WorldError;
-use crate::inventory::ItemInstance;
+use crate::inventory::{ItemInstance, ItemStack, SkuSupply, StackInsertUndo};
 use crate::mib::MibSignal;
 use crate::vault::floats::{
     draw_unique_float_attributes, float_rarity_for_bounds, resolve_float_bounds,
@@ -189,36 +189,27 @@ impl crate::world::World {
         let big_pull_threshold = self.rules.crafting.containers.big_pull_threshold_cents;
         let base_name_owned = self.catalog.base(&container.id).map(|b| b.name.clone());
         let _ = base_name_owned;
-        // Validate every input burn on one ledger clone before mutating any
-        // inventory stack so a failing key burn cannot consume containers.
-        let bucket = self.supply_owner_bucket(profile_id);
-        let mut precheck_ledger = self.supply_ledger.clone();
-        precheck_ledger
-            .record_burn(&container.sku, opened_qty, bucket, None, "container_open")
-            .map_err(WorldError::from)?;
-        if container.requires_key
-            && let Some(key_sku) = container.key_sku.as_deref()
-        {
-            precheck_ledger
-                .record_burn(key_sku, opened_qty, bucket, None, "container_open")
-                .map_err(WorldError::from)?;
-        }
-        // Atomic mutation block: if any inventory/ledger mint fails after
-        // consumption, restore the exact pre-open inventory, ledger, MIB buffer
-        // and provenance queue so no partial open survives.
-        let inventory_backup = self.inventory.clone();
-        let ledger_backup = self.supply_ledger.clone();
-        let mib_backup = self.mib.clone();
-        let fundamentals_backup = self.fundamentals.clone();
-        let provenance_pending_backup = self.vault.provenance_pending.clone();
+        // Targeted undo log: only touched stacks/instances, affected ledger
+        // entries/unique ids, bounded queue sums and counters are recorded.
+        let mut undo = ContainerOpenUndo::new(self);
         let open_result = (|| -> Result<ContainerOpenResult, WorldError> {
             // Consume the containers/keys first, then roll and mint outcomes in
             // deterministic order (rolls happen after stock consumption).
-            let container_basis =
+            undo.save_ledger_sku(self, &container.sku);
+            let consumed_container =
                 consume_stack_units(self, profile_id, &container.sku, opened_qty)?;
+            let container_basis = consumed_container.basis_cents;
+            undo.record_consumed(consumed_container);
             let key_basis = if container.requires_key {
                 match container.key_sku.as_deref() {
-                    Some(key_sku) => consume_stack_units(self, profile_id, key_sku, opened_qty)?,
+                    Some(key_sku) => {
+                        undo.save_ledger_sku(self, key_sku);
+                        let consumed_key =
+                            consume_stack_units(self, profile_id, key_sku, opened_qty)?;
+                        let basis = consumed_key.basis_cents;
+                        undo.record_consumed(consumed_key);
+                        basis
+                    }
                     None => 0,
                 }
             } else {
@@ -326,8 +317,9 @@ impl crate::world::World {
                         auto_file_lockers.insert(output_sku.clone(), resolved.clone());
                         resolved
                     };
-                    let stack_id =
-                        self.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+                    undo.save_ledger_sku(self, &output_sku);
+                    let (stack_id, stack_undo) =
+                        self.mint_stack_with_metadata_tracked(crate::inventory::StackMintSpec {
                             owner_id: profile_id.to_string(),
                             sku: output_sku.clone(),
                             qty: 1,
@@ -340,6 +332,7 @@ impl crate::world::World {
                             locker_id,
                             ..crate::inventory::StackMintSpec::default()
                         })?;
+                    undo.stack_undos.push(stack_undo);
                     outcome.stack_id = Some(stack_id.clone());
                     outcome.estimated_value_cents = self.sku_fvm_cents(&output_sku).max(1);
                     let big_pull = outcome.estimated_value_cents >= big_pull_threshold;
@@ -427,6 +420,7 @@ impl crate::world::World {
                         &resolved_sku,
                         pattern_seed,
                     );
+                    undo.save_ledger_sku(self, &resolved_sku);
                     let instance_id = self.mint_instance_scoped(
                         profile_id,
                         &resolved_sku,
@@ -439,6 +433,7 @@ impl crate::world::World {
                         Some(LockKind::Container),
                         TradePlatform::NonMarket.acquisition_lock_scope(),
                     )?;
+                    undo.record_new_instance(instance_id.clone());
                     self.apply_instance_attributes(
                         &instance_id,
                         pattern_seed,
@@ -629,13 +624,90 @@ impl crate::world::World {
         match open_result {
             Ok(result) => Ok(result),
             Err(err) => {
-                self.inventory = inventory_backup;
-                self.supply_ledger = ledger_backup;
-                self.mib = mib_backup;
-                self.fundamentals = fundamentals_backup;
-                self.vault.provenance_pending = provenance_pending_backup;
+                undo.rollback(self);
                 Err(err)
             }
         }
+    }
+}
+
+/// Targeted undo log for container opening (bounded by touched stacks,
+/// minted outcomes and affected ledger SKUs; never clones full inventory).
+struct ContainerOpenUndo {
+    consumed_stacks: Vec<ItemStack>,
+    stack_undos: Vec<StackInsertUndo>,
+    new_instances: Vec<String>,
+    old_ledger_skus: BTreeMap<String, Option<SkuSupply>>,
+    provenance_pending_backup: std::collections::VecDeque<String>,
+    mib_pending_len: usize,
+    mib_total_emitted: u64,
+    next_instance_serial: u64,
+    next_stack_serial: u64,
+}
+
+impl ContainerOpenUndo {
+    fn new(world: &crate::world::World) -> Self {
+        Self {
+            consumed_stacks: Vec::new(),
+            stack_undos: Vec::new(),
+            new_instances: Vec::new(),
+            old_ledger_skus: BTreeMap::new(),
+            provenance_pending_backup: world.vault.provenance_pending.clone(),
+            mib_pending_len: world.mib.pending.len(),
+            mib_total_emitted: world.mib.total_emitted,
+            next_instance_serial: world.inventory.next_instance_serial,
+            next_stack_serial: world.inventory.next_stack_serial,
+        }
+    }
+
+    fn save_ledger_sku(&mut self, world: &crate::world::World, sku: &str) {
+        if !self.old_ledger_skus.contains_key(sku) {
+            self.old_ledger_skus
+                .insert(sku.to_string(), world.supply_ledger.skus.get(sku).cloned());
+        }
+    }
+
+    fn record_consumed(&mut self, consumed: super::ConsumedStackUnits) {
+        self.consumed_stacks.extend(consumed.originals);
+    }
+
+    fn record_new_instance(&mut self, id: String) {
+        self.new_instances.push(id);
+    }
+
+    fn rollback(self, world: &mut crate::world::World) {
+        for instance_id in self.new_instances.into_iter().rev() {
+            if let Some(removed) = world.inventory.instances.remove(&instance_id) {
+                world
+                    .inventory
+                    .on_instance_removed(&removed.id, &removed.owner_id, &removed.sku);
+            }
+            world.supply_ledger.unique_instances.remove(&instance_id);
+        }
+        for stack_undo in self.stack_undos.into_iter().rev() {
+            stack_undo.apply_undo(world);
+        }
+        for stack in self.consumed_stacks {
+            let id = stack.id.clone();
+            world.inventory.stacks.insert(id, stack.clone());
+            world
+                .inventory
+                .on_stack_inserted(&stack.id, &stack.owner_id, &stack.sku);
+        }
+        for (sku, old_entry) in self.old_ledger_skus {
+            match old_entry {
+                Some(entry) => {
+                    world.supply_ledger.skus.insert(sku, entry);
+                }
+                None => {
+                    world.supply_ledger.skus.remove(&sku);
+                }
+            }
+        }
+        world.inventory.next_instance_serial = self.next_instance_serial;
+        world.inventory.next_stack_serial = self.next_stack_serial;
+        world.vault.provenance_pending = self.provenance_pending_backup;
+        world.mib.pending.truncate(self.mib_pending_len);
+        world.mib.total_emitted = self.mib_total_emitted;
     }
 }

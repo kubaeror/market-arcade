@@ -5,9 +5,14 @@
 mod common;
 
 use domain::enums::{Difficulty, Wallet};
+use engine::catalog_index::{catalog_fallback_scan_count, reset_catalog_fallback_scan_count};
 use engine::games::{
     RolledPrizeAttrs, expected_intrinsic_sku_value_cents, mint_exact_sku_prize_prepared,
     world_usable_reference_price_cents,
+};
+use engine::inventory::{
+    LazyHouseIssuance, full_inventory_rollback_clone_count,
+    reset_full_inventory_rollback_clone_count,
 };
 use engine::items::stickers::{sticker_single_slot_uplift_cents, sticker_uplift_cents};
 use engine::items::{
@@ -15,8 +20,8 @@ use engine::items::{
     TradeUpRequest,
 };
 use engine::progression::armory::{
-    armory_offers, buy_armory_pass, current_rotation_index, earn_profile_xp, grant_armory_credits,
-    pass_xp_target, redeem_armory_offer,
+    armory_credit_cost_for_sku, armory_offers, buy_armory_pass, current_rotation_index,
+    earn_profile_xp, grant_armory_credits, pass_xp_target, redeem_armory_offer,
 };
 use engine::valuation::{
     FundamentalAnchor, FundamentalInputs, compute_fundamental_anchor, fundamental_inputs,
@@ -198,6 +203,27 @@ fn fundamental_anchor_is_finite_positive_bounded_and_reuses_ev_helpers() {
                 .unwrap_or(0)
                 .saturating_mul(armory_anchor.inputs.armory_credit_value_cents)
         )
+    );
+    assert_eq!(
+        armory_credit_cost_for_sku(&world, &offer.sku),
+        Some(offer.cost_credits)
+    );
+    // A retail-sellable SKU not in the current rotation must not synthesize
+    // an Armory production component/cost.
+    let non_offer_sku = [KEY_SKU, STICKER, CASE_SKU, SKIN, CONSUMER_VERTIGO]
+        .into_iter()
+        .find(|sku| !offers.iter().any(|offer| offer.sku == *sku))
+        .expect("known non-offer sku");
+    assert!(armory_credit_cost_for_sku(&world, non_offer_sku).is_none());
+    let non_offer_anchor = compute_fundamental_anchor(&world, non_offer_sku);
+    assert_anchor_bounds(&non_offer_anchor);
+    assert!(non_offer_anchor.armory_redemption_cost_cents.is_none());
+    assert!(non_offer_anchor.inputs.armory_offer_cost_credits.is_none());
+    assert!(
+        non_offer_anchor.inputs.trade_up_weight_bps == 0
+            || non_offer_anchor.inputs.trade_up_output_ev_cents.is_some()
+            || non_offer_anchor.inputs.sticker_uplift_cents > 0,
+        "trade-up weight must come only from real trade-up/sticker production"
     );
 
     // Pure computation is deterministic and never mutates the world.
@@ -469,7 +495,7 @@ fn trade_up_5_and_10_wire_burns_mints_and_legal_outputs() {
     assert!(matches!(output_meta.category.as_str(), "knives" | "gloves"));
     assert!(!output_meta.stackable);
 
-    // No illegal knife/glove/agent inputs or outputs are accepted.
+    // Unknown instance id rejected.
     assert!(
         world
             .preview_trade_up(
@@ -480,6 +506,37 @@ fn trade_up_5_and_10_wire_burns_mints_and_legal_outputs() {
             )
             .is_err()
     );
+    // Actual knife and glove instances are rejected as trade-up inputs (the
+    // agent category is stackable/non-skin and therefore rejected as well).
+    let knife_id = mint_unique(&mut world, &profile, KNIFE, 100_000);
+    let knife_err = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: vec![knife_id],
+            },
+        )
+        .expect_err("knife input must be rejected");
+    assert_eq!(knife_err.code(), "invalid_trade_up");
+    let glove_sku = world
+        .catalog
+        .skus
+        .iter()
+        .find(|(_, meta)| {
+            meta.category == "gloves" && !meta.stackable && meta.min_float_micro.is_some()
+        })
+        .map(|(sku, _)| sku.clone())
+        .expect("glove sku");
+    let glove_id = mint_unique(&mut world, &profile, &glove_sku, 100_000);
+    let glove_err = world
+        .preview_trade_up(
+            &profile,
+            &TradeUpRequest {
+                instance_ids: vec![glove_id],
+            },
+        )
+        .expect_err("glove input must be rejected");
+    assert_eq!(glove_err.code(), "invalid_trade_up");
 }
 
 #[test]
@@ -525,26 +582,62 @@ fn sticker_craft_scrape_and_armory_preserve_ledger_and_value_legality() {
             <= engine::valuation::mul_div_sat(base_ref, 20_000, 10_000)
                 + engine::valuation::mul_div_sat(result.sticker_cost_basis_cents, 10_000, 10_000)
     );
+    // Fill the remaining three slots and verify five-slot saturation.
+    let fill = StickerCraftRequest {
+        stickers: vec![StickerLineRequest {
+            sku: STICKER.to_string(),
+            qty: 3,
+        }],
+    };
+    let filled = world
+        .apply_sticker_craft(&profile, &skin_id, &fill, T0 + 1)
+        .expect("fill five slots");
+    assert_eq!(filled.slots_used, 5);
+    let sixth_err = world
+        .preview_sticker_craft(
+            &profile,
+            &skin_id,
+            &StickerCraftRequest {
+                stickers: vec![StickerLineRequest {
+                    sku: STICKER.to_string(),
+                    qty: 1,
+                }],
+            },
+        )
+        .expect_err("sixth sticker slot must be rejected");
+    assert_eq!(sixth_err.code(), "invalid_sticker_craft");
+    let value_before_scrape =
+        engine::vault::instance_value_cents(&world, world.instance(&skin_id).expect("full skin"));
     let burned_after_craft = world.supply_float_view(STICKER).burned_units;
+    let skin_flow_before_scrape = world.fundamental_flow(SKIN).cloned().unwrap_or_default();
     let scrape = world
         .scrape_sticker(
             &profile,
             &skin_id,
             &StickerScrapeRequest { slot: 0 },
-            T0 + 1,
+            T0 + 2,
         )
         .expect("scrape");
-    assert_eq!(scrape.slots_used, 1);
+    assert_eq!(scrape.slots_used, 4);
     assert_eq!(
         world.supply_float_view(STICKER).burned_units,
         burned_after_craft
+    );
+    let skin_flow_after_scrape = world.fundamental_flow(SKIN).expect("scrape flow");
+    assert_eq!(
+        skin_flow_after_scrape.demand_events,
+        skin_flow_before_scrape.demand_events + 1
+    );
+    assert!(
+        skin_flow_after_scrape.notional_cents > skin_flow_before_scrape.notional_cents,
+        "scrape must record a non-ledger demand/notional event"
     );
     world
         .validate_supply_ledger()
         .expect("ledger valid after scrape");
     let instance_after_scrape = world.instance(&skin_id).expect("skin after scrape");
     assert!(
-        engine::vault::instance_value_cents(&world, instance_after_scrape) <= value_after_craft
+        engine::vault::instance_value_cents(&world, instance_after_scrape) <= value_before_scrape
     );
     // Knives have zero sticker slots and remain ineligible.
     let knife_id = mint_unique(&mut world, &profile, KNIFE, 100_000);
@@ -622,6 +715,7 @@ fn sticker_craft_scrape_and_armory_preserve_ledger_and_value_legality() {
 
 #[test]
 fn supply_chain_failures_are_atomic_across_ledger_and_inventory() {
+    reset_full_inventory_rollback_clone_count();
     // Container open: key burn fails after container validation -> neither the
     // container stack nor the ledger may change.
     let (mut world, profile) = setup("ContainerAtomic");
@@ -820,6 +914,11 @@ fn supply_chain_failures_are_atomic_across_ledger_and_inventory() {
     assert_eq!(world.supply_ledger, ledger_before);
     assert_eq!(world.inventory, inventory_before);
     assert_eq!(world.fundamentals, flows_before);
+    assert_eq!(
+        full_inventory_rollback_clone_count(),
+        0,
+        "supply-chain rollback paths must use targeted undo records, not full inventory clones"
+    );
 }
 
 #[test]
@@ -941,6 +1040,9 @@ fn game_prizes_mint_ledger_and_fundamental_flows_without_arbitrage() {
         world_usable_reference_price_cents(&world, SKIN),
         Some(reference)
     );
+    let balances_before = world.profile(&profile).expect("profile").balances;
+    let ledger_before = world.ledger.len();
+    let fees_before = world.vault.house.treasury.fees_cents;
     let before = world.supply_float_view(SKIN);
     let outcome = mint_exact_sku_prize_prepared(
         &mut world,
@@ -963,25 +1065,166 @@ fn game_prizes_mint_ledger_and_fundamental_flows_without_arbitrage() {
         .expect("ledger valid after prize mint");
     let after = world.supply_float_view(SKIN);
     assert_eq!(after.minted_units, before.minted_units + 1);
-    assert_eq!(
-        world
-            .fundamental_flow(SKIN)
-            .expect("prize flow")
-            .minted_units,
-        1
-    );
+    let flow = world.fundamental_flow(SKIN).expect("prize flow");
+    assert_eq!(flow.minted_units, 1);
+    assert_eq!(flow.burned_units, 0);
+    assert_eq!(flow.notional_cents, outcome.estimated_value_cents);
     assert!(world.fundamental_pressure_bps(SKIN) < 0);
     assert!(outcome.estimated_value_cents > 0);
-    let _ = (
-        reference,
+    let expected_intrinsic =
         expected_intrinsic_sku_value_cents(&world.catalog, &world.rules.crafting, SKIN, reference)
-            .expect("intrinsic"),
-    );
+            .expect("intrinsic");
+    assert!(expected_intrinsic > 0);
     let anchor = world.fundamental_anchor(SKIN);
     assert_anchor_bounds(&anchor);
-    // No arbitrage: minting a prize cannot increase player cash or create a
-    // free-money signal in the supply chain flow notional.
+    // No arbitrage: minting a prize mints an item only; wallets, fees, money
+    // ledger and flow notional do not create free cash or double-count value.
+    assert_eq!(
+        world.profile(&profile).expect("profile").balances,
+        balances_before
+    );
+    assert_eq!(world.ledger.len(), ledger_before);
+    assert_eq!(world.vault.house.treasury.fees_cents, fees_before);
     assert_eq!(anchor.inputs.flow_minted_units, 1);
+    assert_eq!(anchor.inputs.flow_burned_units, 0);
+}
+
+#[test]
+fn fundamentals_disabled_config_is_market_only_and_records_no_sparse_state() {
+    let (mut world, profile) = setup("DisabledFundamentals");
+    world.rules.simulation.fundamentals.enabled = false;
+    let anchor = compute_fundamental_anchor(&world, CONSUMER_VERTIGO);
+    assert_eq!(anchor.anchor_cents, anchor.market_fvm_cents);
+    assert_eq!(anchor.fundamental_value_cents, anchor.market_fvm_cents);
+    assert_eq!(anchor.dev_from_market_bps, 0);
+    assert_eq!(anchor.inputs.market_weight_bps, 10_000);
+    assert_eq!(anchor.inputs.case_weight_bps, 0);
+    assert_eq!(anchor.inputs.trade_up_weight_bps, 0);
+    assert_eq!(anchor.inputs.scarcity_weight_bps, 0);
+    assert!(anchor.container_drop_ev_cents.is_none());
+    assert!(anchor.trade_up_output_ev_cents.is_none());
+    assert_eq!(anchor.sticker_uplift_cents, 0);
+    assert!(anchor.armory_redemption_cost_cents.is_none());
+    assert_eq!(anchor.inputs.supply_live_units, 0);
+    assert_eq!(anchor.inputs.supply_pressure_bps, 0);
+    assert_eq!(anchor.inputs.flow_minted_units, 0);
+    assert_eq!(anchor.inputs.flow_burned_units, 0);
+    assert_eq!(fundamental_inputs(&world, CONSUMER_VERTIGO), anchor.inputs);
+    assert!(world.fundamentals.is_empty());
+    assert!(
+        world
+            .to_snapshot_value()
+            .expect("snapshot")
+            .get("fundamentals")
+            .is_none()
+    );
+
+    world
+        .mint_stack(&profile, CASE_SKU, 1, 100, "test", None, None)
+        .expect("case");
+    world
+        .mint_stack(&profile, KEY_SKU, 1, 100, "test", None, None)
+        .expect("key");
+    let opened = world
+        .open_containers(
+            &profile,
+            &ContainerOpenRequest {
+                sku: CASE_SKU.to_string(),
+                qty: Some(1),
+                all_possible: None,
+            },
+            T0,
+        )
+        .expect("open while disabled");
+    let outcome_sku = opened.results[0].sku.clone();
+    world
+        .validate_supply_ledger()
+        .expect("ledger valid while disabled");
+    assert!(world.fundamentals.is_empty());
+    assert!(world.fundamental_flow(CASE_SKU).is_none());
+    assert!(world.fundamental_flow(KEY_SKU).is_none());
+    assert!(world.fundamental_flow(&outcome_sku).is_none());
+    assert_eq!(world.fundamental_pressure_bps(CASE_SKU), 0);
+    assert_eq!(world.fundamental_pressure_bps(&outcome_sku), 0);
+    let after = compute_fundamental_anchor(&world, CASE_SKU);
+    assert_eq!(after.anchor_cents, after.market_fvm_cents);
+    assert_eq!(after.inputs.market_weight_bps, 10_000);
+    assert!(
+        world
+            .to_snapshot_value()
+            .expect("snapshot")
+            .get("fundamentals")
+            .is_none(),
+        "disabled fundamentals must leave snapshot state clean"
+    );
+}
+
+#[test]
+fn fundamental_anchor_uses_indexed_trade_up_lookup_without_catalog_scans() {
+    reset_catalog_fallback_scan_count();
+    let (world, _profile) = setup("IndexedFundamentals");
+    let skins: Vec<String> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| {
+            !meta.stackable
+                && meta.min_float_micro.is_some()
+                && !matches!(meta.category.as_str(), "knives" | "gloves" | "agents")
+        })
+        .take(64)
+        .map(|(sku, _)| sku.clone())
+        .collect();
+    assert!(
+        skins.len() >= 8,
+        "expected a representative unique skin sample"
+    );
+    let mut saw_trade_up = false;
+    for sku in &skins {
+        let anchor = compute_fundamental_anchor(&world, sku);
+        assert_anchor_bounds(&anchor);
+        saw_trade_up |= anchor.trade_up_output_ev_cents.is_some();
+    }
+    assert!(saw_trade_up, "sample must exercise trade-up anchor parity");
+    assert_eq!(
+        catalog_fallback_scan_count(),
+        0,
+        "fundamental anchors must use precomputed catalog indexes, not full scans"
+    );
+}
+
+#[test]
+fn lazy_baseline_capacity_counts_as_future_supply_not_scarcity() {
+    let (world, _profile) = setup("LazyBaselineSign");
+    let base_anchor = world.fundamental_anchor(SKIN);
+    let live = world
+        .supply_ledger
+        .sku_supply(SKIN)
+        .map_or(0, engine::inventory::SkuSupply::live_units);
+    let mut planned = world.clone();
+    let baseline = live.saturating_add(1_000).max(1);
+    let entry = planned
+        .supply_ledger
+        .skus
+        .entry(SKIN.to_string())
+        .or_default();
+    entry.lazy_house_issued_units = baseline;
+    entry.lazy_issuance = Some(LazyHouseIssuance {
+        seed: world.seed,
+        version: engine::inventory::SUPPLY_LEDGER_VERSION,
+        baseline_units: baseline,
+    });
+    planned
+        .validate_supply_ledger()
+        .expect("lazy baseline plan ledger valid");
+    let plan_anchor = planned.fundamental_anchor(SKIN);
+    assert_eq!(plan_anchor.inputs.supply_lazy_baseline_units, baseline);
+    assert_eq!(plan_anchor.inputs.supply_pressure_bps, 0);
+    assert!(
+        plan_anchor.inputs.supply_scarcity_bps <= base_anchor.inputs.supply_scarcity_bps,
+        "unmaterialized future house capacity must not increase scarcity"
+    );
+    assert!(plan_anchor.anchor_cents <= base_anchor.anchor_cents);
 }
 
 #[test]

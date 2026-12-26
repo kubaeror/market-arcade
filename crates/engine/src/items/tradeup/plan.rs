@@ -98,25 +98,17 @@ pub(crate) fn resolve_variant_with_price(
     if let Some(sku) = world.catalog.variant_sku(&base.id, wear, edition) {
         return (sku.to_string(), price_of(sku).max(1));
     }
-    let mut fallback: Vec<(&String, &crate::catalog_index::SkuMeta)> = world
-        .catalog
-        .skus
-        .iter()
-        .filter(|(_, meta)| meta.base_id == base.id && meta.edition.as_deref() == Some(edition))
-        .collect();
-    fallback.sort_by(|a, b| a.0.cmp(b.0));
-    if let Some((sku, _)) = fallback.first() {
-        return ((*sku).clone(), price_of(sku).max(1));
+    let base_skus = world.catalog.skus_for_base(&base.id);
+    if let Some(sku) = base_skus.iter().find(|sku_id| {
+        world
+            .catalog
+            .sku(sku_id)
+            .is_some_and(|meta| meta.edition.as_deref() == Some(edition))
+    }) {
+        return (sku.clone(), price_of(sku).max(1));
     }
-    let mut any: Vec<(&String, &crate::catalog_index::SkuMeta)> = world
-        .catalog
-        .skus
-        .iter()
-        .filter(|(_, meta)| meta.base_id == base.id)
-        .collect();
-    any.sort_by(|a, b| a.0.cmp(b.0));
-    if let Some((sku, _)) = any.first() {
-        return ((*sku).clone(), price_of(sku).max(1));
+    if let Some(sku) = base_skus.first() {
+        return (sku.clone(), price_of(sku).max(1));
     }
     (format!("{}_unknown", base.id), 1)
 }
@@ -220,6 +212,22 @@ pub(crate) fn eligible_output_bases(
     is_covert: bool,
     stat_trak: bool,
 ) -> Vec<BaseMeta> {
+    let indexed = !world.catalog.trade_up_output_bases.is_empty();
+    if indexed {
+        let tier = if is_covert {
+            0
+        } else {
+            world.catalog.rarity_tier(output_rarity).unwrap_or(i64::MIN)
+        };
+        let ids = world
+            .catalog
+            .trade_up_output_base_ids(is_covert, collection, tier, stat_trak);
+        return ids
+            .iter()
+            .filter_map(|id| world.catalog.base(id).cloned())
+            .collect();
+    }
+    crate::catalog_index::record_catalog_fallback_scan();
     let mut bases: Vec<BaseMeta> = Vec::new();
     if is_covert {
         let blade_collections_missing = world

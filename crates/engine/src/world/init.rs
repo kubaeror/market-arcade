@@ -449,6 +449,7 @@ pub fn initialize_new_world_with_pricebook(
         inventory: InventoryState::default(),
         supply_ledger: SupplyLedger::default(),
         fundamentals: crate::valuation::FundamentalFlowState::default(),
+        armory_offer_cache: crate::progression::armory::ArmoryOfferMembership::default(),
         mib: MibState::default(),
         active_trade_lock_multiplier_bps: None,
         exchange: ExchangeState::default(),
@@ -490,6 +491,7 @@ pub fn initialize_new_world_with_pricebook(
     world.ensure_quiet_indications();
     world.hydrate_progression(content);
     world.hydrate_world_content(content);
+    world.refresh_armory_offer_cache();
     let pricebook_outcome = match pricebook {
         Some((book, sha256)) => Some(world.apply_pricebook_at_boot(book, sha256)?),
         None => None,

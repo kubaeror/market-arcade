@@ -157,6 +157,11 @@ impl crate::world::World {
                 );
             }
         }
+        // Record a non-ledger demand/notional flow for the scrape: the applied
+        // sticker was already burned at craft time (no double burn), while the
+        // sparse fundamental read model still observes destroyed uplift value.
+        let removed_value = self.sku_fvm_cents(&removed.sticker_sku).max(1);
+        self.record_fundamental_flow(&sku, 0, 0, removed_value);
         self.revision = self.revision.saturating_add(1);
         Ok(StickerScrapeResult {
             instance_id: instance_id.to_string(),

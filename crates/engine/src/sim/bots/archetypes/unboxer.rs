@@ -66,21 +66,26 @@ impl World {
                     instance_ids: input,
                 };
                 if let Ok(preview) = self.preview_trade_up(&firm.actor_id, &request) {
-                    let fundamental_ev = preview
-                        .possible_outputs
-                        .iter()
-                        .map(|output| {
-                            mul_div_sat(
-                                self.fundamental_anchor(&output.sku).anchor_cents.max(1),
-                                output.probability_bps.clamp(0, 10_000),
-                                10_000,
-                            )
-                        })
-                        .fold(0i64, i64::saturating_add);
+                    let fundamental_ok = if self.rules.simulation.fundamentals.enabled {
+                        let fundamental_ev = preview
+                            .possible_outputs
+                            .iter()
+                            .map(|output| {
+                                mul_div_sat(
+                                    self.fundamental_anchor(&output.sku).anchor_cents.max(1),
+                                    output.probability_bps.clamp(0, 10_000),
+                                    10_000,
+                                )
+                            })
+                            .fold(0i64, i64::saturating_add);
+                        fundamental_ev.saturating_mul(10_000)
+                            >= preview.input_cost_basis_cents.saturating_mul(9_000)
+                    } else {
+                        true
+                    };
                     if preview.ev_cents.saturating_mul(10_000)
                         >= preview.input_cost_basis_cents.saturating_mul(9_500)
-                        && fundamental_ev.saturating_mul(10_000)
-                            >= preview.input_cost_basis_cents.saturating_mul(9_000)
+                        && fundamental_ok
                         && self
                             .execute_trade_up(&firm.actor_id, &request, now_ms)
                             .is_ok()
@@ -157,31 +162,41 @@ impl World {
         let Some(instance_id) = target else {
             return;
         };
-        let sticker_anchor = self.fundamental_anchor(&sticker_sku);
-        let target_sku = self
-            .inventory
-            .instances
-            .get(&instance_id)
-            .map_or_else(String::new, |instance| instance.sku.clone());
-        let target_guard = self.bot_fundamental_pressure_guard_bps(&target_sku);
         let request = StickerCraftRequest {
             stickers: vec![StickerLineRequest {
-                sku: sticker_sku,
+                sku: sticker_sku.clone(),
                 qty: 1,
             }],
         };
-        if let Ok(preview) = self.preview_sticker_craft(&firm.actor_id, &instance_id, &request)
-            && preview.sticker_uplift_cents > 0
-            && sticker_anchor.sticker_uplift_cents > 0
-            && preview.sticker_uplift_cents <= sticker_anchor.sticker_uplift_cents.saturating_mul(2)
-            && preview.new_value_cents
-                >= preview.current_value_cents.saturating_add(mul_div_sat(
-                    preview.sticker_cost_basis_cents,
+        if let Ok(preview) = self.preview_sticker_craft(&firm.actor_id, &instance_id, &request) {
+            let (fundamental_ok, margin_bps) = if self.rules.simulation.fundamentals.enabled {
+                let sticker_anchor = self.fundamental_anchor(&sticker_sku);
+                let target_sku = self
+                    .inventory
+                    .instances
+                    .get(&instance_id)
+                    .map_or_else(String::new, |instance| instance.sku.clone());
+                let target_guard = self.bot_fundamental_pressure_guard_bps(&target_sku);
+                (
+                    sticker_anchor.sticker_uplift_cents > 0
+                        && preview.sticker_uplift_cents
+                            <= sticker_anchor.sticker_uplift_cents.saturating_mul(2),
                     5_000 + target_guard,
-                    10_000,
-                ))
-        {
-            let _ = self.apply_sticker_craft(&firm.actor_id, &instance_id, &request, now_ms);
+                )
+            } else {
+                (true, 5_000)
+            };
+            if preview.sticker_uplift_cents > 0
+                && fundamental_ok
+                && preview.new_value_cents
+                    >= preview.current_value_cents.saturating_add(mul_div_sat(
+                        preview.sticker_cost_basis_cents,
+                        margin_bps,
+                        10_000,
+                    ))
+            {
+                let _ = self.apply_sticker_craft(&firm.actor_id, &instance_id, &request, now_ms);
+            }
         }
     }
 }
@@ -339,5 +354,40 @@ mod tests {
         assert!(world.bot_fundamental_pressure_guard_bps(STICKER) > 0);
         assert_eq!(pressure, world.fundamental_pressure_bps(STICKER));
         assert!(first.fundamental_pressure_bps(STICKER) > 0);
+
+        // Disabled fundamentals skip flow state and keep bot decisions neutral.
+        let mut disabled = load_world();
+        disabled.rules.simulation.fundamentals.enabled = false;
+        let disabled_owner = disabled
+            .create_profile("Bot Disabled", Difficulty::Standard, None, T0)
+            .expect("profile")
+            .id;
+        let disabled_firm = BotFirm {
+            id: "test_unboxer_disabled".to_string(),
+            actor_id: disabled_owner.clone(),
+            status: "active".to_string(),
+            ..BotFirm::default()
+        };
+        disabled
+            .mint_stack(&disabled_owner, STICKER, 5, 10, "test", None, None)
+            .expect("sticker stack");
+        let disabled_skin = mint_unique(&mut disabled, &disabled_owner, SKIN);
+        let fvm = disabled.sku_fvm_cents(STICKER).max(1);
+        assert_eq!(disabled.bot_fundamental_fair_cents(STICKER), fvm);
+        disabled.record_fundamental_flow(STICKER, 0, 2, 0);
+        assert!(disabled.fundamental_flow(STICKER).is_none());
+        assert_eq!(disabled.bot_fundamental_pressure_guard_bps(STICKER), 0);
+        disabled.bot_sticker_craft(&disabled_firm, T0);
+        assert!(disabled.fundamentals.is_empty());
+        assert_eq!(
+            disabled
+                .inventory
+                .instances
+                .get(&disabled_skin)
+                .expect("skin")
+                .stickers
+                .len(),
+            1
+        );
     }
 }

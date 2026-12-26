@@ -64,6 +64,7 @@ impl World {
                 }
             }
         }
+        self.refresh_armory_offer_cache();
         let _ = now_ms;
         true
     }
