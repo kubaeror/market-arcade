@@ -48,7 +48,10 @@ pub mod world_events;
 
 pub use codes::{Code, CodeRedeemOutcome, NewCode};
 pub use error::{EngineErrorInfo, WorldError};
-pub use inventory::{InventoryState, ItemInstance, ItemStack, StackLot, StackMintSpec};
+pub use inventory::{
+    InventoryState, ItemInstance, ItemStack, StackLot, StackMintSpec, SupplyLedger,
+    SupplyOwnerBucket,
+};
 pub use ledger::{LedgerEntry, LedgerKind};
 pub use profile::{Avatar, Balances, Profile, compute_net_worth_basic};
 pub use world::{

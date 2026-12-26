@@ -21,7 +21,7 @@ use crate::catalog_index::CatalogIndex;
 use crate::contacts::build_contact_definitions;
 use crate::error::WorldError;
 use crate::exchange::{ExchangeState, OtcState};
-use crate::inventory::InventoryState;
+use crate::inventory::{InventoryState, SupplyLedger};
 use crate::lots::LotsState;
 use crate::market::MarketState;
 use crate::mib::MibState;
@@ -439,6 +439,7 @@ pub fn initialize_new_world_with_pricebook(
         vault: VaultState::default(),
         tape: TapeState::default(),
         inventory: InventoryState::default(),
+        supply_ledger: SupplyLedger::default(),
         mib: MibState::default(),
         active_trade_lock_multiplier_bps: None,
         exchange: ExchangeState::default(),
@@ -481,6 +482,7 @@ pub fn initialize_new_world_with_pricebook(
         None => None,
     };
     world.hydrate_market_maker()?;
+    world.reconcile_supply_ledger_from_world()?;
     world.validate_invariants()?;
     Ok((world, pricebook_outcome))
 }

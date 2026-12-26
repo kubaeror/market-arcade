@@ -263,19 +263,22 @@ pub(crate) fn derived_intake_state_with_supply_tier(
 
 /// Deterministic stable id for virtual unique offer `slot` of `sku`.
 #[must_use]
-pub fn virtual_instance_id(sku: &str, slot: u8) -> String {
+pub fn virtual_instance_id(sku: &str, slot: u32) -> String {
     format!("{VIRTUAL_INSTANCE_PREFIX}{slot}_{sku}")
 }
 
 /// Parses a virtual unique offer id back into `(sku, slot)`.
 #[must_use]
-pub fn parse_virtual_instance_id(id: &str) -> Option<(&str, u8)> {
+pub fn parse_virtual_instance_id(id: &str) -> Option<(&str, u32)> {
     let rest = id.strip_prefix(VIRTUAL_INSTANCE_PREFIX)?;
     let (slot_raw, sku) = rest.split_once('_')?;
-    if sku.is_empty() {
+    if sku.is_empty() || slot_raw.is_empty() {
         return None;
     }
-    let slot = slot_raw.parse::<u8>().ok()?;
+    if !slot_raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let slot = slot_raw.parse::<u32>().ok()?;
     Some((sku, slot))
 }
 
@@ -283,7 +286,7 @@ pub fn parse_virtual_instance_id(id: &str) -> Option<(&str, u8)> {
 fn construct_offer(
     world: &World,
     sku: &str,
-    slot: u8,
+    slot: u32,
     float_micro: i64,
     pattern_seed: u32,
     wear: Option<String>,
@@ -342,13 +345,13 @@ pub fn virtual_offer_pool(world: &World, sku: &str) -> Vec<ItemInstance> {
         range_pick(unique_range.0, unique_range.1, &mut rng).max(1)
     };
     let cost = meta.seed_price_cents.max(1);
-    let take = usize::try_from(count.min(255)).unwrap_or(255);
+    let take = usize::try_from(count.min(u64::from(u32::MAX))).unwrap_or(usize::MAX);
     let mut offers = Vec::with_capacity(take);
     if sku_is_floatless_unique(meta) {
         // Floatless uniques have no float/pattern attributes: build count
         // identical offers directly instead of the colliding dedupe loop.
         for index in 0..take {
-            let slot = u8::try_from(index).unwrap_or(0);
+            let slot = u32::try_from(index).unwrap_or(u32::MAX);
             let mut offer = construct_offer(
                 world,
                 sku,
@@ -376,7 +379,7 @@ pub fn virtual_offer_pool(world: &World, sku: &str) -> Vec<ItemInstance> {
             |float, seed| seen_attrs.contains(&(float, seed)),
         );
         seen_attrs.insert((float_micro, pattern_seed));
-        let slot = u8::try_from(index).unwrap_or(0);
+        let slot = u32::try_from(index).unwrap_or(u32::MAX);
         offers.push(construct_offer(
             world,
             sku,
@@ -714,15 +717,14 @@ impl World {
     /// Sold virtual unique slot indices recorded for a SKU (sparse, only for
     /// touched SKUs in virtual mode).
     #[must_use]
-    pub fn vault_virtual_sold_slots(&self, sku: &str) -> BTreeSet<u8> {
-        self.vault
-            .skus
-            .get(sku)
-            .map(|state| state.virtual_sold_slots.iter().copied().collect())
-            .unwrap_or_default()
+    pub fn vault_virtual_sold_slots(&self, sku: &str) -> BTreeSet<u32> {
+        match self.vault.skus.get(sku) {
+            Some(state) => state.virtual_sold_slots.iter().copied().collect(),
+            None => BTreeSet::new(),
+        }
     }
 
-    fn vault_offer_instance(&self, sku: &str, slot: u8) -> Option<ItemInstance> {
+    fn vault_offer_instance(&self, sku: &str, slot: u32) -> Option<ItemInstance> {
         if self.vault_virtual_sold_slots(sku).contains(&slot) {
             return None;
         }
@@ -808,7 +810,7 @@ impl World {
     }
 
     /// Marks one virtual unique slot sold and decrements tracked stock.
-    pub(crate) fn vault_sell_virtual_slot(&mut self, sku: &str, slot: u8) {
+    pub(crate) fn vault_sell_virtual_slot(&mut self, sku: &str, slot: u32) {
         let state = self.vault_ensure_sku_state(sku);
         if !state.virtual_sold_slots.contains(&slot) {
             state.virtual_sold_slots.push(slot);

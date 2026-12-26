@@ -23,7 +23,7 @@ use super::types::{
 struct ReceiveInstancePlan {
     instance_id: String,
     sku: String,
-    virtual_slot: Option<u8>,
+    virtual_slot: Option<u32>,
     offer: Option<ItemInstance>,
     house_basis_cents: i64,
     unit_price_cents: i64,

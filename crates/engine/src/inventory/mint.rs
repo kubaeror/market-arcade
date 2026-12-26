@@ -138,14 +138,26 @@ impl crate::world::World {
             float_micro.clamp(0, 1_000_000)
         };
         let pattern_seed = floatless.then_some(0);
-        let id = loop {
-            let serial = self.inventory.next_instance_serial;
-            self.inventory.next_instance_serial = serial.saturating_add(1);
-            let candidate = format!("inst_{serial:08}");
-            if !self.inventory.instances.contains_key(&candidate) {
-                break candidate;
+        let (next_serial, id) = {
+            let mut serial = self.inventory.next_instance_serial;
+            loop {
+                let candidate = format!("inst_{serial:08}");
+                let next = serial.saturating_add(1);
+                if !self.inventory.instances.contains_key(&candidate)
+                    && !self.supply_ledger.contains_unique_instance(&candidate)
+                {
+                    break (next, candidate);
+                }
+                serial = next;
             }
         };
+        let ledger_source = if source.trim().is_empty() {
+            "mint_instance"
+        } else {
+            source
+        };
+        self.record_supply_mint(sku, 1, owner_id, Some(&id), ledger_source)?;
+        self.inventory.next_instance_serial = next_serial;
         self.inventory.instances.insert(
             id.clone(),
             ItemInstance {
@@ -359,6 +371,12 @@ impl crate::world::World {
             spec.origin_source.clone_from(&spec.source);
         }
         spec.lock_scope = normalized_lock_scope(spec.unlock_at_ms, spec.lock_kind, spec.lock_scope);
+        let ledger_source = if spec.source.trim().is_empty() {
+            "mint_stack"
+        } else {
+            spec.source.as_str()
+        };
+        self.record_supply_mint(&spec.sku, spec.qty, &spec.owner_id, None, ledger_source)?;
         Ok(self.insert_stack(spec))
     }
 

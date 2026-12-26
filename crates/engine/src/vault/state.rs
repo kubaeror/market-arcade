@@ -106,7 +106,7 @@ pub struct SkuVaultState {
     /// Sold virtual unique offer slots (sparse; only touched SKUs in
     /// large-catalog virtual mode).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub virtual_sold_slots: Vec<u8>,
+    pub virtual_sold_slots: Vec<u32>,
     /// Cumulative virtual stackable units sold in virtual mode (sparse;
     /// preserved across `PriceBook` tier rotations so shrunken/regrown tiers
     /// never reissue sold stock). `None` on old snapshots is derived once

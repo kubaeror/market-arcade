@@ -98,6 +98,15 @@ impl World {
         // seeding so compatible restored lots merge deterministically.
         self.consolidate_stacks();
         self.hydrate_seeded_venues(catalog, backfill_trade_desk)?;
+        // Legacy/default snapshots without a persisted ledger rebuild baseline
+        // counts from current storage. A persisted non-empty ledger is
+        // preserved verbatim here (its internal invariants were validated on
+        // decode); mismatches from unwired flows remain reportable through
+        // `validate_supply_ledger` and repairable through explicit
+        // `reconcile_supply_ledger_from_world` until T41b wires every flow.
+        if self.supply_ledger.is_empty() {
+            self.reconcile_supply_ledger_from_world()?;
+        }
         self.rebuild_agent_indexes();
         Ok(())
     }

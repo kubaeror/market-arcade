@@ -16,7 +16,7 @@ use crate::contacts::ContactDefinition;
 use crate::error::WorldError;
 use crate::exchange::{ExchangeState, OtcState};
 use crate::games::{GamesCatalog, GamesState};
-use crate::inventory::InventoryState;
+use crate::inventory::{InventoryState, SupplyLedger};
 use crate::ledger::LedgerEntry;
 use crate::lots::LotsState;
 use crate::market::MarketState;
@@ -146,6 +146,10 @@ pub struct World {
     /// Inventory primitives (instances, stacks, ownership, locks).
     #[serde(default)]
     pub inventory: InventoryState,
+    /// Conserved world-wide item supply ledger (sparse per-SKU counters and
+    /// global unique-instance registry).
+    #[serde(default, skip_serializing_if = "SupplyLedger::is_empty")]
+    pub supply_ledger: SupplyLedger,
     /// Market Impact Bus buffers and collected signals.
     #[serde(default)]
     pub mib: MibState,

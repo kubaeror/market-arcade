@@ -1869,7 +1869,7 @@ fn pricebook_tier_rotation_reconciles_stack_overrides_and_unique_sold_slots() {
                 .stock_units,
             9
         );
-        let slots: BTreeSet<u8> = offers
+        let slots: BTreeSet<u32> = offers
             .iter()
             .map(|offer| {
                 parse_virtual_instance_id(&offer.id)
@@ -1877,7 +1877,7 @@ fn pricebook_tier_rotation_reconciles_stack_overrides_and_unique_sold_slots() {
                     .1
             })
             .collect();
-        assert_eq!(slots, (1..=9).collect::<BTreeSet<u8>>());
+        assert_eq!(slots, (1..=9).collect::<BTreeSet<u32>>());
         assert_eq!(
             world
                 .profile(&profile)
@@ -3170,7 +3170,7 @@ fn virtual_offer_pool_attributes_are_unique_bounded_and_deterministic() {
         engine::vault::virtual_offer_pool(world, &fixture.vanilla_sku),
         "floatless virtual pool is deterministic"
     );
-    let vanilla_slots: BTreeSet<u8> = vanilla_offers
+    let vanilla_slots: BTreeSet<u32> = vanilla_offers
         .iter()
         .map(|offer| parse_virtual_instance_id(&offer.id).expect("slot").1)
         .collect();

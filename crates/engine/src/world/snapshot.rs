@@ -538,6 +538,9 @@ impl World {
         self.validate_profiles_and_session()?;
         self.validate_lock_scopes()?;
         self.validate_auto_buy_invariants()?;
+        self.supply_ledger
+            .validate()
+            .map_err(|err| WorldError::Snapshot(format!("supply ledger invalid: {err}")))?;
         self.games.validate_invariants()?;
         self.validate_market_maker_invariants()
     }
