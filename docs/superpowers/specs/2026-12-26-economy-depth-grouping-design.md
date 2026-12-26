@@ -105,6 +105,28 @@ confirmation, backup (if requested), API restart, reset endpoint with seed 730
 and post-deploy checks (excluded SKUs 404 from Vault/Market, `crates/importer`
 validators, smoke).
 
+### 4.3 Sticker eligibility: no stickers on knives or gloves
+
+- Real CS2 rule: only weapon skins (pistols/rifles/SMGs/heavy and default
+  weapons) can take stickers; **knives**, **gloves** and agents have no sticker
+  slots. Current engine only checks `!meta.stackable` (unique instance), seed
+  generators apply stickers to arbitrary unique variants and Vault/inventory UI
+  displays `4 free sticker slots` for every unique instance.
+- Fix in engine: shared `sticker_slots_for_sku`/eligibility helper keyed on
+  catalog base category (`knives`, `gloves`, `agents` have 0 slots; weapon
+  skins have configured max slots). Enforce in sticker preview/apply
+  validation, seed sticker application (Trade Desk partner/desk/other seeded
+  uniques), valuation uplift/EV assumptions, and any auto-seed path; allow
+  scraping an already-applied legacy sticker only as cleanup if needed.
+- Fix in web/API: `InstanceDetailDrawer`/`StickerCraftModal` disable Apply with
+  a clear reason for knives/gloves; `VaultInstanceList` and inventory/trade
+  cards do not advertise free sticker slots on ineligible items; hide/omit
+  sticker slot summaries.
+- Legacy snapshots: fresh-world reset clears seeded illegal stickers; hydration
+  tolerates legacy shapes (no panic); tests cover rejection for knife/glove
+  SKUs, allowed gun skin apply/scrape, seed outputs contain no stickers on
+  knives/gloves and valuation ignores illegal slots.
+
 ## 5. Real item names everywhere
 
 - Found leak class: responses/rows that carry only `sku`/`instance_id` are fed
@@ -394,7 +416,8 @@ Core pieces:
 ## 9. Phasing / deliverables (high level; detailed plan after approval)
 
 1. **Data correction + naming + money formatting:** importer exclusions (10
-   capsules, 6 music kits), regenerate catalog/validators/goldens/docs; DTO
+   capsules, 6 music kits), regenerate catalog/validators/goldens/docs; sticker
+   eligibility fix (no stickers/slots on knives & gloves + seed cleanup); DTO
    names + shared web name resolver; fix all audited raw-name surfaces; audit
    and fix cents→dollars displays/inputs/server copy with round-trip tests.
 2. **Grouping & trade/Vault buy-all:** shared group helpers; Inventory bundle
@@ -453,6 +476,8 @@ built/tested.
   shared `formatUsd`-family helpers and all editable dollar fields round-trip
   via `parseUsdToCents`/`centsToInput`; audit/fix any raw-cent displays and
   server error copy.
+- Sticker slots exist only on eligible weapon skins, never knives/gloves/
+  agents; engine, seeders, valuation and UI share one eligibility rule.
 - Simulation approach: lazy venue-backed offer synthesis with sparse per-SKU
   state, not materialized all-SKU orders or full agent sim; executable offers
   for every tradable SKU on both Market and Vault; bounded snapshot/tick.
