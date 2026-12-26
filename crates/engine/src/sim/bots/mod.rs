@@ -7,10 +7,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::world::World;
 
+mod accounts;
 mod actions;
 mod archetypes;
 mod init;
 mod venues;
+
+pub use accounts::{AgentAccount, AgentStatus};
 
 /// Maximum bot regime/index history points.
 pub const MAX_REGIME_HISTORY: usize = 600;

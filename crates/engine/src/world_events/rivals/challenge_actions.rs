@@ -130,15 +130,13 @@ impl World {
         rival_id: &str,
     ) -> String {
         let category = self
-            .leagues
-            .content
-            .firm(rival_id)
-            .and_then(|firm| firm.home_categories.first())
+            .firm_home_categories(rival_id)
+            .first()
             .cloned()
             .unwrap_or_else(|| "skins".to_string());
         let mut ctx = BTreeMap::new();
         ctx.insert("category".to_string(), category);
-        ctx.insert("rival".to_string(), rival_id.to_string());
+        ctx.insert("rival".to_string(), self.firm_display_name(rival_id));
         Self::render_placeholders(template_desc, &ctx)
     }
 

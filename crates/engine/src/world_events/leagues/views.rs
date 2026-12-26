@@ -190,7 +190,10 @@ impl World {
                     .bots
                     .get(&firm.id)
                     .filter(|bot| bot.is_active())
-                    .map(|bot| (bot.actor_id.clone(), bot.external_inflow_cents));
+                    .and_then(|bot| {
+                        self.firm_actor_id(&firm.id)
+                            .map(|actor_id| (actor_id, bot.external_inflow_cents))
+                    });
                 let (net_worth, external_inflow_cents, financials) = if let Some((actor_id, ext)) =
                     live_bot.as_ref()
                 {

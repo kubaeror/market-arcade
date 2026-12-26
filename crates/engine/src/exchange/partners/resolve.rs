@@ -72,13 +72,18 @@ pub fn resolve_partner(
                 unlocked: true,
             });
         }
-        // Named simulation bot firms share the same actor ids/accounts as
-        // Exchange partner hooks (R12).
+    }
+    if let Some(firm_id) = world.firm_id_for_actor_alias(trimmed) {
         let firm = world
             .bots
             .bots
-            .values()
-            .find(|firm| firm.actor_id == trimmed)
+            .get(&firm_id)
+            .ok_or_else(|| WorldError::PartnerNotFound(partner_id.to_string()))?;
+        if !firm.agent_status().is_active() {
+            return Err(WorldError::PartnerNotFound(partner_id.to_string()));
+        }
+        let actor_id = world
+            .firm_actor_id(&firm_id)
             .ok_or_else(|| WorldError::PartnerNotFound(partner_id.to_string()))?;
         let model = match firm.archetype.as_str() {
             "collector_fund" => PartnerModel::Collector,
@@ -88,14 +93,14 @@ pub fn resolve_partner(
             "market_maker" => PartnerModel::TradeDesk,
             _ => PartnerModel::Generic,
         };
-        if viewer.is_some_and(|viewer| viewer == trimmed) {
+        if viewer.is_some_and(|viewer| viewer == actor_id) {
             return Err(WorldError::InvalidOffer(
                 "cannot trade with your own actor".to_string(),
             ));
         }
         return Ok(PartnerRef {
-            id: trimmed.to_string(),
-            actor_id: trimmed.to_string(),
+            id: actor_id.clone(),
+            actor_id,
             kind: "bot".to_string(),
             model,
             contact: None,
@@ -144,11 +149,8 @@ pub fn partner_name(world: &crate::world::World, partner: &PartnerRef) -> String
             .map_or_else(|| profile_id.clone(), |profile| profile.name.clone());
     }
     if partner.kind == "bot"
-        && let Some(firm) = world
-            .bots
-            .bots
-            .values()
-            .find(|firm| firm.actor_id == partner.actor_id)
+        && let Some(firm_id) = world.firm_id_for_actor_alias(&partner.actor_id)
+        && let Some(firm) = world.bots.bots.get(&firm_id)
     {
         return firm.name.clone();
     }

@@ -45,11 +45,8 @@ pub fn public_actor_label(world: &crate::world::World, actor_id: &str) -> String
     {
         return format!("{} — {}", definition.name, definition.nickname);
     }
-    if let Some(firm) = world
-        .bots
-        .bots
-        .values()
-        .find(|firm| firm.actor_id == actor_id)
+    if let Some(firm_id) = world.firm_id_for_actor_alias(actor_id)
+        && let Some(firm) = world.bots.bots.get(&firm_id)
     {
         return firm.name.clone();
     }

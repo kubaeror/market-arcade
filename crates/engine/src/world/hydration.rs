@@ -98,6 +98,7 @@ impl World {
         // seeding so compatible restored lots merge deterministically.
         self.consolidate_stacks();
         self.hydrate_seeded_venues(catalog, backfill_trade_desk)?;
+        self.rebuild_agent_indexes();
         Ok(())
     }
 

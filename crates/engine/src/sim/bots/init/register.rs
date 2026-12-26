@@ -11,17 +11,25 @@ impl World {
         serial: u64,
         now_ms: i64,
     ) -> String {
-        let seeded_partner = self.bot_seeded_partner_actor(&seed.archetype);
-        let shared_seeded_actor = seeded_partner.is_some();
-        let actor_id = if let Some(actor) = seeded_partner {
-            actor
-        } else if seed.archetype == "analyst" {
-            format!("bot_analyst_{}", seed.id)
+        let seed_id = seed.id.trim();
+        if seed_id.is_empty() {
+            return String::new();
+        }
+        let actor_id = if seed.archetype == "analyst" {
+            format!("bot_analyst_{seed_id}")
         } else {
-            format!("bot_{}", seed.id)
+            format!("bot_{seed_id}")
         };
-        let mut total_capital =
-            self.bot_capital_for_tier(seed.capital_tier.max(1), difficulty, serial);
+        if crate::venues::is_legacy_venue_seed_actor(&actor_id)
+            || self
+                .bots
+                .bots
+                .values()
+                .any(|bot| bot.actor_id.trim() == actor_id)
+        {
+            return String::new();
+        }
+        let total_capital = self.bot_capital_for_tier(seed.capital_tier.max(1), difficulty, serial);
         let goods_pct = match seed.archetype.as_str() {
             "market_maker" => 3_000,
             "flipper" | "casual_cohort" => 2_000,
@@ -32,40 +40,10 @@ impl World {
             _ => 0,
         };
         let goods_budget = mul_div_sat(total_capital, goods_pct, 10_000).max(0);
-        let mut focus = self.bot_focus_skus(&actor_id, &seed.home_categories, &seed.archetype);
-        let goods_basis = if shared_seeded_actor {
-            // Reuse the Task 7 seeded venue actor's inventory and account
-            // (R12). Merge its SKUs into focus and count inventory basis
-            // against finite capital without re-seeding duplicate stock.
-            let mut existing_skus: Vec<String> = self
-                .inventory
-                .instances
-                .values()
-                .filter(|instance| instance.owner_id == actor_id)
-                .map(|instance| instance.sku.clone())
-                .chain(
-                    self.inventory
-                        .stacks
-                        .values()
-                        .filter(|stack| stack.owner_id == actor_id && stack.qty > 0)
-                        .map(|stack| stack.sku.clone()),
-                )
-                .collect();
-            existing_skus.sort();
-            existing_skus.dedup();
-            for sku in existing_skus {
-                if !focus.contains(&sku) && focus.len() < 12 {
-                    focus.push(sku);
-                }
-            }
-            let basis = self.bot_existing_inventory_basis(&actor_id);
-            total_capital = total_capital.max(basis.saturating_add(10_000));
-            basis
-        } else {
-            let (market_basis, vault_basis) =
-                self.bot_seed_inventory(&actor_id, &seed.archetype, &focus, goods_budget);
-            market_basis.saturating_add(vault_basis)
-        };
+        let focus = self.bot_focus_skus(&actor_id, &seed.home_categories, &seed.archetype);
+        let (market_basis, vault_basis) =
+            self.bot_seed_inventory(&actor_id, &seed.archetype, &focus, goods_budget);
+        let goods_basis = market_basis.saturating_add(vault_basis);
         let cash = total_capital.saturating_sub(goods_basis).max(0);
         let (market_pct, _vault_pct) = match seed.archetype.as_str() {
             "market_maker" | "flipper" | "whale" => (7_000, 3_000),
@@ -85,7 +63,7 @@ impl World {
         let target_vault = vault_cash.max(0);
         let current_market = self.venue_balance(&actor_id, domain::enums::Wallet::Market);
         let current_vault = self.venue_balance(&actor_id, domain::enums::Wallet::Vault);
-        let fresh_account = current_market == 0 && current_vault == 0 && !shared_seeded_actor;
+        let fresh_account = current_market == 0 && current_vault == 0;
         let now = now_ms;
         if fresh_account {
             let market_funding = target_market.saturating_add(goods_basis.max(0));
@@ -186,6 +164,15 @@ impl World {
         self.market
             .actor_cash
             .insert(actor_id.clone(), market_balance);
+        if self
+            .bots
+            .bots
+            .values()
+            .any(|existing| existing.actor_id.trim() == actor_id)
+        {
+            // Keep the wallet/account unique: never bind two firms to one actor.
+            return String::new();
+        }
         let week = crate::progression::time::week_index(now_ms);
         let weekly_budget = mul_div_sat(total_capital.max(1), 3_000, 10_000).max(1_000);
         let bias_bps = hash_range(

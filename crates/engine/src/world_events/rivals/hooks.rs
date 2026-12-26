@@ -283,11 +283,7 @@ impl World {
             }
             for assignment in assignments {
                 let ledger = self.compute_rivalry_ledger(profile_id, &assignment.firm_id);
-                let rival_name = self
-                    .leagues
-                    .content
-                    .firm(&assignment.firm_id)
-                    .map_or_else(|| assignment.firm_id.clone(), |firm| firm.name.clone());
+                let rival_name = self.firm_display_name(&assignment.firm_id);
                 rows.push(super::super::state::GazetteRivalRow {
                     profile_id: profile_id.clone(),
                     rival_id: assignment.firm_id.clone(),

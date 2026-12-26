@@ -140,36 +140,4 @@ impl World {
         }
         (market_basis, vault_basis)
     }
-
-    pub(super) fn bot_existing_inventory_basis(&self, actor_id: &str) -> i64 {
-        let mut total = 0i64;
-        for instance in self.inventory.instances.values() {
-            if instance.owner_id == actor_id {
-                total = total.saturating_add(instance.cost_basis_cents.max(0));
-            }
-        }
-        for stack in self.inventory.stacks.values() {
-            if stack.owner_id == actor_id && stack.qty > 0 {
-                total = total.saturating_add(stack.cost_basis_total_cents.max(0));
-            }
-        }
-        total
-    }
-
-    pub(super) fn bot_seeded_partner_actor(&self, archetype: &str) -> Option<String> {
-        let candidate = match archetype {
-            "collector_fund" => "bot_collector",
-            "flipper" => "bot_flipper",
-            "whale" => "bot_whale",
-            "sniper" => "bot_sniper",
-            _ => return None,
-        };
-        if self.venue_accounts.accounts.contains_key(candidate)
-            && !self.bots.bots.values().any(|bot| bot.actor_id == candidate)
-        {
-            Some(candidate.to_string())
-        } else {
-            None
-        }
-    }
 }

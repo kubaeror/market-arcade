@@ -30,16 +30,6 @@ pub(super) fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// Actor id aliases a bot firm may use in public state and tape.
-#[must_use]
-pub fn rival_actor_aliases(firm_id: &str) -> [String; 3] {
-    [
-        firm_id.to_string(),
-        format!("bot_{firm_id}"),
-        format!("firm_{firm_id}"),
-    ]
-}
-
 impl World {
     pub(super) fn profile_rival_path(&self, profile_id: &str) -> String {
         if let Some(progression) = self.player_progression(profile_id) {
@@ -277,11 +267,7 @@ impl World {
             let overflow = self.leagues.rival_messages.len() - MAX_RIVAL_MESSAGES;
             self.leagues.rival_messages.drain(0..overflow);
         }
-        let rival_name = self
-            .leagues
-            .content
-            .firm(rival_id)
-            .map_or_else(|| rival_id.to_string(), |firm| firm.name.clone());
+        let rival_name = self.firm_display_name(rival_id);
         let world_time_ms = self.world_time_ms;
         if let Some(profile) = self.profile_mut(profile_id) {
             profile.push_notification(
@@ -374,7 +360,7 @@ impl World {
             }
             return "deep";
         }
-        let aliases = rival_actor_aliases(firm_id);
+        let aliases = self.firm_actor_aliases(firm_id);
         let mut cash = 0i64;
         let mut found = false;
         for alias in &aliases {

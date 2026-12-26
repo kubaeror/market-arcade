@@ -18,8 +18,18 @@ pub const TRADE_DESK_PARTNER_ID: &str = "trade_desk";
 pub const CONTACT_PREFIX: &str = "contact_";
 /// Partner id prefix for bot partners.
 pub const BOT_PREFIX: &str = "bot_";
+/// Generic legacy venue seed actors. They remain standalone venue
+/// participants and are never aliases/accounts of named simulation firms.
+pub const LEGACY_VENUE_BOT_ACTORS: [&str; 4] =
+    ["bot_collector", "bot_flipper", "bot_whale", "bot_sniper"];
 /// Partner id prefix for other local profiles.
 pub const PROFILE_PREFIX: &str = "profile_";
+
+/// Whether `actor_id` is one of the generic legacy venue seed bots.
+#[must_use]
+pub fn is_legacy_venue_seed_actor(actor_id: &str) -> bool {
+    LEGACY_VENUE_BOT_ACTORS.contains(&actor_id)
+}
 
 /// Deterministic actor id for a contact (inventory owner, partner, desk).
 #[must_use]

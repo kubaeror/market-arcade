@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 
 use super::super::content::FirmProfile;
-use super::rival_actor_aliases;
 use super::types::{
     ChallengeProgressView, PublicTapeStats, RivalMessageView, RivalProfileView, RivalView,
     RivalryLedgerEntry,
@@ -42,7 +41,7 @@ impl World {
     pub(super) fn rival_public_tape_stats(&self, firm_id: &str) -> PublicTapeStats {
         let mut combined = PublicTapeStats::default();
         let mut sku_set = BTreeSet::new();
-        for alias in rival_actor_aliases(firm_id) {
+        for alias in self.firm_actor_aliases(firm_id) {
             let stats = self.public_tape_stats(&alias);
             combined.prints = combined.prints.saturating_add(stats.prints);
             combined.volume_cents = combined.volume_cents.saturating_add(stats.volume_cents);
@@ -141,7 +140,7 @@ impl World {
             (volume, sale_total.saturating_sub(buy))
         };
         let (profile_shared_volume, profile_shared_pnl) = shared_flow(&[profile_id.to_string()]);
-        let rival_aliases = rival_actor_aliases(firm_id);
+        let rival_aliases = self.firm_actor_aliases(firm_id);
         let (rival_shared_volume, rival_shared_pnl) = shared_flow(&rival_aliases);
         let profile_auctions = self.public_auction_wins(&[profile_id.to_string()]);
         let rival_auctions = self.public_auction_wins(&rival_aliases);
@@ -211,7 +210,7 @@ impl World {
     pub fn rival_profile_view(&self, firm_id: &str, now_ms: i64) -> Option<RivalProfileView> {
         let firm = self.leagues.content.firm(firm_id)?.clone();
         let stats = self.rival_public_tape_stats(firm_id);
-        let aliases = rival_actor_aliases(firm_id);
+        let aliases = self.firm_actor_aliases(firm_id);
         let mut recent_public_prints: Vec<crate::tape::TapeEntry> = self
             .tape
             .entries
@@ -260,12 +259,9 @@ impl World {
             rival_id: firm.id.clone(),
             ..RivalryLedgerEntry::default()
         };
-        let actor_id = self
-            .bots
-            .bots
-            .get(&firm.id)
-            .map_or_else(|| format!("bot_{}", firm.id), |bot| bot.actor_id.clone());
-        let financials = self.agent_financials(&actor_id);
+        let financials = self
+            .firm_actor_id(&firm.id)
+            .and_then(|actor_id| self.agent_financials(&actor_id));
         RivalView {
             firm_id: firm.id.clone(),
             name: firm.name.clone(),

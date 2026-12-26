@@ -21,6 +21,8 @@ fn validate_owner_actor(world: &crate::world::World, owner_id: &str) -> Result<(
         if profile.retired {
             return Err(WorldError::ProfileRetired);
         }
+    } else if world.firm_actor_is_inactive(owner_id) {
+        return Err(WorldError::ProfileRetired);
     } else if owner_id.trim().is_empty() {
         return Err(WorldError::InvalidQty(
             "owner id must not be empty".to_string(),

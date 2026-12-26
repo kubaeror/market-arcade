@@ -43,14 +43,29 @@ pub fn list_partners(world: &crate::world::World, viewer: Option<&str>) -> Vec<P
     for contact in ContactId::ALL {
         ids.push(contact_actor(contact));
     }
-    for bot in ["bot_collector", "bot_flipper", "bot_whale", "bot_sniper"] {
+    for bot in crate::venues::LEGACY_VENUE_BOT_ACTORS {
         ids.push(bot.to_string());
+    }
+    // Active named firms are first-class partners on their own canonical
+    // actor accounts; former/bankrupt firms are archived and not tradable.
+    for bot in world.bots.bots.values() {
+        if !bot.agent_status().is_active() {
+            continue;
+        }
+        if viewer.is_some_and(|viewer| viewer == bot.actor_id) {
+            continue;
+        }
+        if let Some(actor_id) = world.firm_actor_id(&bot.id) {
+            ids.push(actor_id);
+        }
     }
     for profile in &world.profiles {
         if !profile.retired && viewer.is_none_or(|viewer| viewer != profile.id) {
             ids.push(format!("{PROFILE_PREFIX}{}", profile.id));
         }
     }
+    let mut seen = std::collections::BTreeSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
     ids.into_iter()
         .filter_map(|id| resolve_partner(world, &id, viewer).ok())
         .filter(|partner| partner.unlocked || partner.contact.is_some())
