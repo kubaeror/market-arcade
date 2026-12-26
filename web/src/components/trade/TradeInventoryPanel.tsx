@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronUp, Eraser, ListChecks, PackageOpen, Search } from 'lucide-react'
+import { ChevronDown, ChevronUp, PackageOpen, Search } from 'lucide-react'
 
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
@@ -8,6 +8,7 @@ import { formatFloatMicro, formatUsd } from '../../lib/format'
 import {
   clearSelection,
   mergeStackLockMetadata,
+  selectionUnitCount,
   setSelectionStackQty,
   toggleSelectionInstance,
   type ItemSelection,
@@ -26,7 +27,12 @@ import {
   isLockedForNonMarket,
 } from '../../lib/locks'
 import { cardFromInventoryItem, type TradeCardData } from '../../lib/trade'
-import { Button } from '../ui/Button'
+import {
+  selectAllEligibleInventory,
+  selectAllScopeLabel,
+  selectionValueCents,
+} from '../../lib/pickerSelection'
+import { InventoryPickerToolbar } from '../inventory/InventoryPickerToolbar'
 import { QuantityStepper } from '../ui/QuantityControls'
 import { SearchInput } from '../ui/SearchInput'
 import { Select } from '../ui/Select'
@@ -189,30 +195,20 @@ export function TradeInventoryPanel({
     return sorted
   }, [groups, sort])
 
-  const selectedUnits =
-    selection.instances.length + selection.stacks.reduce((sum, line) => sum + line.qty, 0)
+  const selectedUnits = selectionUnitCount(selection)
+  const selectedValueCents = useMemo(
+    () => selectionValueCents(selection, normalizedItems),
+    [selection, normalizedItems],
+  )
+  const selectAllSelection = useMemo(
+    () => selectAllEligibleInventory(filteredItems, { mode: 'give', nowMs: worldTimeMs }),
+    [filteredItems, worldTimeMs],
+  )
+  const selectableUnits = selectionUnitCount(selectAllSelection)
+  const hasActiveFilter = search.trim() !== '' || statusFilter !== 'all'
 
   const selectAllVisible = () => {
-    const instances = [...selection.instances]
-    const stackQty = new Map(selection.stacks.map((line) => [line.sku, line.qty]))
-    for (const item of filteredItems) {
-      if (!isInventoryCardAvailable(item, worldTimeMs)) {
-        continue
-      }
-      if (item.kind === 'instance') {
-        const id = item.instance_id ?? item.id
-        if (!instances.includes(id)) {
-          instances.push(id)
-        }
-      } else {
-        const maxQty = Math.max(1, availableStackQty.get(item.sku) ?? item.qty)
-        stackQty.set(item.sku, maxQty)
-      }
-    }
-    const stacks = [...stackQty.entries()]
-      .filter(([, qty]) => qty > 0)
-      .map(([sku, qty]) => ({ sku, qty }))
-    onChange({ instances, stacks })
+    onChange(selectAllSelection)
   }
 
   const toggleExpanded = (sku: string) => {
@@ -249,27 +245,16 @@ export function TradeInventoryPanel({
         </h2>
         <span className="num text-micro text-text3">{selectedUnits} selected</span>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Button
-          variant="secondary"
-          size="xs"
-          onClick={selectAllVisible}
-          disabled={filteredItems.length === 0}
-          leftIcon={<ListChecks className="size-3" aria-hidden />}
-        >
-          Select all visible
-        </Button>
-        {selectedUnits > 0 && (
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => onChange(clearSelection())}
-            leftIcon={<Eraser className="size-3" aria-hidden />}
-          >
-            Clear
-          </Button>
-        )}
-      </div>
+      <InventoryPickerToolbar
+        onSelectAll={selectAllVisible}
+        onClear={() => onChange(clearSelection())}
+        selectLabel={selectAllScopeLabel(hasActiveFilter)}
+        selectDisabled={selectableUnits === 0}
+        clearDisabled={selectedUnits === 0}
+        selectedCount={selectedUnits}
+        totalCount={selectableUnits}
+        selectedValueCents={selectedValueCents}
+      />
       {hiddenNonTradable > 0 && (
         <p
           role="note"

@@ -13,6 +13,7 @@ import {
   NOT_TRADABLE_LABEL,
   isItemTradable,
 } from '../../lib/tradability'
+import { InventoryPickerToolbar } from '../inventory/InventoryPickerToolbar'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
 import { QuantityStepper } from '../ui/QuantityControls'
@@ -24,7 +25,6 @@ export function SellCandidateList({
   worldTimeMs = 0,
   visibleCandidates,
   selection,
-  selectedCount,
   submitting,
   search,
   setSearch,
@@ -32,13 +32,15 @@ export function SellCandidateList({
   onStackQty,
   onClear,
   onSelectAll,
+  selectLabel,
+  selectAllDisabled,
+  clearDisabled,
   intakeBySku,
 }: {
   candidates: SellCandidate[]
   visibleCandidates: SellCandidate[]
   worldTimeMs?: number
   selection: Record<string, number>
-  selectedCount: number
   submitting: boolean
   search: string
   setSearch: (value: string) => void
@@ -46,35 +48,36 @@ export function SellCandidateList({
   onStackQty: (candidate: SellCandidate, qty: number) => void
   onClear: () => void
   onSelectAll: () => void
+  selectLabel: string
+  selectAllDisabled: boolean
+  clearDisabled: boolean
   intakeBySku: Map<string, { intake_state: string; category_state: string }>
 }) {
   const toggleCandidate = onToggle
   const setStackQty = onStackQty
+  const selectedUnits = candidates.reduce((sum, candidate) => {
+    const qty = Math.max(0, selection[candidate.key] ?? 0)
+    return sum + qty
+  }, 0)
+  const selectedValueCents = candidates.reduce((sum, candidate) => {
+    const qty = Math.max(0, selection[candidate.key] ?? 0)
+    return sum + qty * candidate.unitValueCents
+  }, 0)
   return (
     <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-micro text-text3">
-              <span className="micro-label">Owned items</span>
-              <span className="num">{selectedCount} selected</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onClear()}
-                disabled={selectedCount === 0 || submitting}
-                className="text-micro font-medium text-text3 hover:text-text disabled:opacity-40"
-              >
-                Clear
-              </button>
-              <button
-                type="button"
-                onClick={onSelectAll}
-                disabled={submitting}
-                className="text-micro font-semibold text-lavender hover:underline disabled:opacity-40"
-              >
-                Select all available
-              </button>
-            </div>
+            <span className="micro-label text-text3">Owned items</span>
+            <InventoryPickerToolbar
+              className="flex-1 justify-end"
+              onSelectAll={onSelectAll}
+              onClear={onClear}
+              selectLabel={selectLabel}
+              selectDisabled={selectAllDisabled || submitting}
+              clearDisabled={clearDisabled}
+              selectedCount={selectedUnits}
+              selectedValueCents={selectedValueCents}
+              disabled={submitting}
+            />
           </div>
 
           {candidates.length === 0 ? (

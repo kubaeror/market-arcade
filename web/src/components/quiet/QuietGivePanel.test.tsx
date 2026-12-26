@@ -70,5 +70,8 @@ describe('QuietGivePanel excluded-count note', () => {
     )
     expect(screen.getByRole('note')).toHaveTextContent(/2 non-tradable items hidden/i)
     expect(screen.getByText('Sticker | Banana')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Reset deal' })).toBeInTheDocument()
   })
 })

@@ -12,8 +12,10 @@ import {
 } from '../../lib/locks'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { shortRef } from '../../lib/actorLabels'
+import { selectAllEligibleInventory } from '../../lib/pickerSelection'
+import { isItemTradable } from '../../lib/tradability'
+import { InventoryPickerToolbar } from '../inventory/InventoryPickerToolbar'
 import { Badge } from '../ui/Badge'
-import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
 import { Skeleton } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
@@ -48,6 +50,9 @@ interface StakeEntry {
 }
 
 function itemUnavailableReason(item: InventoryItem, worldTimeMs: number): string | null {
+  if (!isItemTradable(item)) {
+    return 'Not tradable'
+  }
   if (item.promo_purchase) {
     return 'Promo purchase cannot be staked'
   }
@@ -168,6 +173,37 @@ export function UpgraderItemPicker({
   const totalUnits = totalStakeUnits(value)
   const selectedCount = value.instance_ids.length + value.stacks.length
   const anyEligible = entries.some((entry) => entry.unavailableReason === null)
+  const selectAllTarget = useMemo(() => {
+    const eligibleItems = items.filter(
+      (item) => itemUnavailableReason(item, worldTimeMs) === null,
+    )
+    const next = selectAllEligibleInventory(eligibleItems, {
+      mode: 'give',
+      maxUnits: MAX_STAKE_UNITS,
+      nowMs: worldTimeMs,
+    })
+    return {
+      instance_ids: next.instances,
+      stacks: next.stacks.map((line) => ({ sku: line.sku, qty: line.qty })),
+    } satisfies UpgraderStakeSelection
+  }, [items, worldTimeMs])
+  const selectableUnits =
+    selectAllTarget.instance_ids.length +
+    selectAllTarget.stacks.reduce((sum, line) => sum + line.qty, 0)
+  const selectedValueCents = useMemo(() => {
+    let total = 0
+    for (const instanceId of value.instance_ids) {
+      const entry = entries.find(
+        (candidate) => candidate.kind === 'instance' && candidate.itemId === instanceId,
+      )
+      total += entry?.unitValueCents ?? 0
+    }
+    for (const line of value.stacks) {
+      const entry = entryByKey.get(`stack:${line.sku}`)
+      total += (entry?.unitValueCents ?? 0) * line.qty
+    }
+    return total
+  }, [entryByKey, entries, value])
 
   const toggleInstance = (instanceId: string, nextSelected: boolean) => {
     if (nextSelected) {
@@ -275,6 +311,18 @@ export function UpgraderItemPicker({
         </span>
       </header>
 
+      <InventoryPickerToolbar
+        onSelectAll={() => onChange(selectAllTarget)}
+        onClear={() => onChange({ instance_ids: [], stacks: [] })}
+        selectLabel="Select all"
+        selectDisabled={disabled || selectableUnits === 0 || totalUnits >= MAX_STAKE_UNITS}
+        clearDisabled={disabled || totalUnits === 0}
+        selectedCount={totalUnits}
+        totalCount={selectableUnits}
+        selectedValueCents={selectedValueCents}
+        disabled={disabled}
+      />
+
       <div
         data-testid="upgrader-selected-stake"
         className="games-stake-tray space-y-2 p-3"
@@ -288,15 +336,6 @@ export function UpgraderItemPicker({
               </span>
             )}
           </p>
-          <Button
-            variant="ghost"
-            size="xs"
-            className="games-secondary"
-            disabled={disabled || selectedCount === 0}
-            onClick={() => onChange({ instance_ids: [], stacks: [] })}
-          >
-            Clear selection
-          </Button>
         </div>
         {selectedCount === 0 ? (
           <p className="text-xs text-text3">No stake selected.</p>

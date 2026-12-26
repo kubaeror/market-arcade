@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
-  CheckSquare,
   Flame,
   FolderInput,
   Lock,
@@ -19,7 +18,9 @@ import { normalizeLockScope } from '../../lib/locks'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { selectAllScopeLabel } from '../../lib/pickerSelection'
 import { ContainerOutcomeCard } from './ContainerOutcomeCard'
+import { InventoryPickerToolbar } from '../inventory/InventoryPickerToolbar'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { Tooltip } from '../ui/Tooltip'
@@ -202,7 +203,12 @@ export function ContainerResultsModal({
     setSelected(new Set(filtered.map(({ index }) => index)))
   }
 
+  const hasFilter = hitsOnly || minValueDollars.trim() !== ''
   const selectedCount = selectedOutcomes.length
+  const selectedValueCents = selectedOutcomes.reduce(
+    (sum, outcome) => sum + outcome.estimated_value_cents,
+    0,
+  )
   const scope = normalizeLockScope(lockScope) ?? 'market'
   const marketLocked = outcomesLocked && scope !== 'non_market'
   const nonMarketLocked = outcomesLocked && scope !== 'market'
@@ -346,17 +352,17 @@ export function ContainerResultsModal({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 rounded-card border border-line bg-bg/45 px-2.5 py-2">
-          <span className="mr-auto text-[11px] text-text3">
-            <span className="num font-semibold text-lavender">{selectedCount}</span> selected
-          </span>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={selectAllFiltered}
-            leftIcon={<CheckSquare className="size-3.5" />}
-          >
-            Select filtered ({filtered.length})
-          </Button>
+          <InventoryPickerToolbar
+            className="mr-auto flex-1"
+            onSelectAll={selectAllFiltered}
+            onClear={() => setSelected(new Set())}
+            selectLabel={selectAllScopeLabel(hasFilter)}
+            selectDisabled={filtered.length === 0}
+            clearDisabled={selectedCount === 0}
+            selectedCount={selectedCount}
+            totalCount={filtered.length}
+            selectedValueCents={selectedValueCents}
+          />
           <ResultAction
             label="Sell selected to VAULT730"
             icon={<Tag className="size-3.5" />}

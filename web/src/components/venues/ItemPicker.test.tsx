@@ -1,6 +1,9 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
+
+import type { ItemSelection } from '../../lib/items'
 
 import type { InventoryItem } from '../../api/types'
 import { ItemPicker } from './ItemPicker'
@@ -154,6 +157,123 @@ describe('ItemPicker', () => {
     expect(screen.getByText(/No items match/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reset search' }))
     expect(screen.getByTestId('item-row')).toBeInTheDocument()
+  })
+})
+
+describe('ItemPicker Select all and Clear', () => {
+  function Harness({
+    items,
+    maxPositions,
+    maxUnits,
+  }: {
+    items: InventoryItem[]
+    maxPositions?: number
+    maxUnits?: number
+  }) {
+    const [selection, setSelection] = useState<ItemSelection>({ instances: [], stacks: [] })
+    return (
+      <>
+        <ItemPicker
+          items={items}
+          selection={selection}
+          onChange={setSelection}
+          maxPositions={maxPositions}
+          maxUnits={maxUnits}
+        />
+        <output data-testid="selection">{JSON.stringify(selection)}</output>
+      </>
+    )
+  }
+
+  it('selects all eligible whole groups, reports count/value, scopes the label to search and clears', async () => {
+    const user = userEvent.setup()
+    const secondInstance = item({
+      id: 'inst_2',
+      instance_id: 'inst_2',
+      name: 'AK-47 | Redline Blue',
+      value_cents: 1_600,
+      unit_value_cents: 1_600,
+      float_micro: 120_000,
+    })
+    const key = item({
+      kind: 'stack',
+      id: 'stk_key',
+      instance_id: null,
+      stack_id: 'stk_key',
+      sku: 'key-cs20_stack',
+      name: 'CS20 Case Key',
+      qty: 3,
+      tradable: false,
+      value_cents: 300,
+      unit_value_cents: 100,
+    })
+    render(<Harness items={[instance, secondInstance, stack, key]} />)
+
+    expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(JSON.parse(screen.getByTestId('selection').textContent ?? '{}')).toEqual({
+      instances: ['inst_1', 'inst_2'],
+      stacks: [{ sku: 'sticker-34_stack', qty: 5 }],
+    })
+    const toolbar = screen.getByTestId('inventory-picker-toolbar')
+    expect(toolbar).toHaveTextContent('7 selected')
+    expect(toolbar).toHaveTextContent('$32.65')
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeEnabled()
+
+    await user.type(screen.getByPlaceholderText('Search your inventory…'), 'Banana')
+    expect(screen.getByRole('button', { name: 'Select all visible' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Select all visible' }))
+    expect(JSON.parse(screen.getByTestId('selection').textContent ?? '{}')).toEqual({
+      instances: [],
+      stacks: [{ sku: 'sticker-34_stack', qty: 5 }],
+    })
+    expect(screen.getByTestId('inventory-picker-toolbar')).toHaveTextContent('5 selected')
+
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(JSON.parse(screen.getByTestId('selection').textContent ?? '{}')).toEqual({
+      instances: [],
+      stacks: [],
+    })
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
+  })
+
+  it('respects position and unit caps and disables Select all when nothing is selectable', async () => {
+    const user = userEvent.setup()
+    const { unmount } = render(<Harness items={[instance, stack]} maxPositions={1} />)
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(JSON.parse(screen.getByTestId('selection').textContent ?? '{}')).toEqual({
+      instances: ['inst_1'],
+      stacks: [],
+    })
+    unmount()
+
+    const { unmount: unmountSecond } = render(<Harness items={[instance, stack]} maxUnits={3} />)
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(JSON.parse(screen.getByTestId('selection').textContent ?? '{}')).toEqual({
+      instances: ['inst_1'],
+      stacks: [{ sku: 'sticker-34_stack', qty: 2 }],
+    })
+    unmountSecond()
+
+    const key = item({
+      kind: 'stack',
+      id: 'stk_key_only',
+      instance_id: null,
+      stack_id: 'stk_key_only',
+      sku: 'key-cs20_stack',
+      name: 'CS20 Case Key',
+      qty: 3,
+      tradable: false,
+    })
+    render(
+      <ItemPicker
+        items={[key]}
+        selection={{ instances: [], stacks: [] }}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(screen.queryByRole('button', { name: 'Select all' })).not.toBeInTheDocument()
   })
 })
 

@@ -8,13 +8,22 @@ import { floatDisplayText } from '../../lib/floatView'
 import { formatQty, formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import {
+  clearSelection,
   filterInventoryItems,
+  selectionUnitCount,
   setSelectionStackQty,
   toggleSelectionInstance,
   type ItemSelection,
 } from '../../lib/items'
+import type { GroupSelectionMode } from '../../lib/grouping'
+import {
+  selectAllEligibleInventory,
+  selectAllScopeLabel,
+  selectionValueCents,
+} from '../../lib/pickerSelection'
 import { NON_TRADABLE_REASON, filterTradableItems } from '../../lib/tradability'
 import { lockAriaLabel, lockShortLabel } from '../../lib/locks'
+import { InventoryPickerToolbar } from '../inventory/InventoryPickerToolbar'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemRow } from '../ui/ItemRow'
 import { SearchInput } from '../ui/SearchInput'
@@ -30,6 +39,10 @@ export interface ItemPickerProps {
   disabledReason?: string
   excludedNonTradableCount?: number
   worldTimeMs?: number
+  /** Optional selection caps enforced by Select all (positions/units). */
+  maxPositions?: number
+  maxUnits?: number
+  selectionMode?: GroupSelectionMode
 }
 
 /**
@@ -47,6 +60,9 @@ export function ItemPicker({
   disabledReason,
   excludedNonTradableCount = 0,
   worldTimeMs = 0,
+  maxPositions,
+  maxUnits,
+  selectionMode = 'give',
 }: ItemPickerProps) {
   const [query, setQuery] = useState('')
   const tradableItems = useMemo(() => filterTradableItems(items), [items])
@@ -58,6 +74,20 @@ export function ItemPicker({
     () => filterInventoryItems(tradableItems, query),
     [tradableItems, query],
   )
+  const hasFilter = query.trim().length > 0
+  const selectable = useMemo(
+    () => selectAllEligibleInventory(filtered, { mode: selectionMode, nowMs: worldTimeMs }),
+    [filtered, selectionMode, worldTimeMs],
+  )
+  const selectableUnits = selectionUnitCount(selectable)
+  const selectedUnits = selectionUnitCount(selection)
+  const selectedValueCents = useMemo(
+    () => selectionValueCents(selection, tradableItems),
+    [selection, tradableItems],
+  )
+  const capBlocksAll =
+    (maxPositions != null && maxPositions <= 0) || (maxUnits != null && maxUnits <= 0)
+  const selectAllDisabled = capBlocksAll || selectableUnits === 0
 
   if (tradableItems.length === 0) {
     return (
@@ -90,6 +120,25 @@ export function ItemPicker({
         onChange={setQuery}
         placeholder="Search your inventory…"
         inputSize="sm"
+      />
+      <InventoryPickerToolbar
+        onSelectAll={() =>
+          onChange(
+            selectAllEligibleInventory(filtered, {
+              mode: selectionMode,
+              maxPositions,
+              maxUnits,
+              nowMs: worldTimeMs,
+            }),
+          )
+        }
+        onClear={() => onChange(clearSelection())}
+        selectLabel={selectAllScopeLabel(hasFilter)}
+        selectDisabled={selectAllDisabled}
+        clearDisabled={selectedUnits === 0}
+        selectedCount={selectedUnits}
+        totalCount={selectableUnits}
+        selectedValueCents={selectedValueCents}
       />
       <div className={cn('space-y-1.5 overflow-y-auto pr-1', heightClass)}>
         {filtered.length === 0 ? (

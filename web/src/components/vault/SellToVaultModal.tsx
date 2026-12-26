@@ -248,9 +248,26 @@ export function SellToVaultModal({
     }))
   }
 
+  const visibleCandidates = useMemo(() => {
+    const term = search.trim().toLowerCase()
+    if (!term) {
+      return candidates
+    }
+    return candidates.filter(
+      (candidate) =>
+        candidate.name.toLowerCase().includes(term) ||
+        candidate.sku.toLowerCase().includes(term) ||
+        candidate.variantLine.toLowerCase().includes(term),
+    )
+  }, [candidates, search])
+  const selectTarget = search.trim() ? visibleCandidates : candidates
+  const selectableTargetCount = selectTarget.filter(
+    (candidate) => isAvailableForNonMarket(candidate, now) && isItemTradable(candidate),
+  ).length
+
   const selectAllAvailable = () => {
     const next: Record<string, number> = {}
-    for (const candidate of candidates) {
+    for (const candidate of selectTarget) {
       if (isAvailableForNonMarket(candidate, now) && isItemTradable(candidate)) {
         next[candidate.key] = candidate.kind === 'stack' ? candidate.available : 1
       }
@@ -328,19 +345,6 @@ export function SellToVaultModal({
     }
   }, [blocked, preview, queryClient, requestItems, selectedLines, submitting, toast])
 
-  const visibleCandidates = useMemo(() => {
-    const term = search.trim().toLowerCase()
-    if (!term) {
-      return candidates
-    }
-    return candidates.filter(
-      (candidate) =>
-        candidate.name.toLowerCase().includes(term) ||
-        candidate.sku.toLowerCase().includes(term) ||
-        candidate.variantLine.toLowerCase().includes(term),
-    )
-  }, [candidates, search])
-
   const canConfirm = Boolean(
     preview && !blocked && !previewLoading && selectedLines.length > 0 && !submitting,
   )
@@ -402,7 +406,6 @@ export function SellToVaultModal({
             candidates={candidates}
             visibleCandidates={visibleCandidates}
             selection={selection}
-            selectedCount={selectedLines.length}
             submitting={submitting}
             search={search}
             setSearch={setSearch}
@@ -410,6 +413,9 @@ export function SellToVaultModal({
             onStackQty={setStackQty}
             onClear={() => setSelection({})}
             onSelectAll={selectAllAvailable}
+            selectLabel={search.trim() ? 'Select all visible' : 'Select all'}
+            selectAllDisabled={selectableTargetCount === 0}
+            clearDisabled={selectedLines.length === 0 || submitting}
             intakeBySku={intakeBySku}
           />
           <SellPreviewSection

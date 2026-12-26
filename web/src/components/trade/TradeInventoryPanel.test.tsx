@@ -215,17 +215,26 @@ describe('TradeInventoryPanel stack quantities', () => {
       name: 'Sticker | Apple',
       qty: 2,
     })
-    render(
-      <MemoryRouter>
-        <TradeInventoryPanel
-          items={[stackA, stackB]}
-          selection={{ instances: [], stacks: [] }}
-          onChange={onChange}
-          worldTimeMs={1_000_000}
-        />
-      </MemoryRouter>,
-    )
-    await user.click(screen.getByRole('button', { name: 'Select all visible' }))
+    function ControlledStacks() {
+      const [selection, setSelection] = useState<ItemSelection>({ instances: [], stacks: [] })
+      return (
+        <MemoryRouter>
+          <TradeInventoryPanel
+            items={[stackA, stackB]}
+            selection={selection}
+            onChange={(next) => {
+              setSelection(next)
+              onChange(next)
+            }}
+            worldTimeMs={1_000_000}
+          />
+        </MemoryRouter>
+      )
+    }
+    render(<ControlledStacks />)
+    expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
     expect(onChange).toHaveBeenLastCalledWith({
       instances: [],
       stacks: [
@@ -233,6 +242,11 @@ describe('TradeInventoryPanel stack quantities', () => {
         { sku: 'sticker-35_stack', qty: 2 },
       ],
     })
+    expect(screen.getByTestId('inventory-picker-toolbar')).toHaveTextContent('7 selected')
+    expect(screen.getByTestId('inventory-picker-toolbar')).toHaveTextContent('$84.00')
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(onChange).toHaveBeenLastCalledWith({ instances: [], stacks: [] })
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
   })
 })
 
@@ -446,11 +460,46 @@ describe('TradeInventoryPanel grouped unique instances', () => {
     const user = userEvent.setup()
     const selections: ItemSelection[] = []
     render(<Harness items={uniques} onSelection={(selection) => selections.push(selection)} />)
-    await user.click(screen.getByRole('button', { name: 'Select all visible' }))
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
     expect(selections[selections.length - 1]?.instances).toHaveLength(40)
     expect(screen.getByTestId('trade-selected-qty')).toHaveTextContent('Selected 40 of 40')
+    expect(screen.getByTestId('inventory-picker-toolbar')).toHaveTextContent('40 selected')
 
     await user.click(screen.getByRole('button', { name: 'Clear' }))
     expect(selections[selections.length - 1]).toEqual({ instances: [], stacks: [] })
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
+  })
+
+  it('uses Select all visible when search or status filter is active and excludes blocked items', async () => {
+    const user = userEvent.setup()
+    const selections: ItemSelection[] = []
+    const locked = item({
+      id: 'inst_locked',
+      instance_id: 'inst_locked',
+      sku: 'skin-ak-redline_ft_normal',
+      locked: true,
+      lock_scope: 'non_market',
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: now + 3_600_000,
+      status: 'locked',
+    })
+    render(
+      <Harness
+        items={[...uniques.slice(0, 2), locked]}
+        onSelection={(selection) => selections.push(selection)}
+      />,
+    )
+    await user.type(screen.getByLabelText('Search your inventory'), 'Redline')
+    const selectVisible = screen.getByRole('button', { name: 'Select all visible' })
+    expect(selectVisible).toBeEnabled()
+    await user.click(selectVisible)
+    const last = selections[selections.length - 1]
+    expect(last?.instances.slice().sort()).toEqual(['inst_0', 'inst_1'])
+    expect(last?.instances).not.toContain('inst_locked')
+
+    await user.clear(screen.getByLabelText('Search your inventory'))
+    await user.selectOptions(screen.getByLabelText('Filter inventory status'), 'locked')
+    expect(screen.getByRole('button', { name: 'Select all visible' })).toBeDisabled()
   })
 })

@@ -222,6 +222,7 @@ export function ConsignAuctionModal({
               heightClass="max-h-[320px]"
               excludedNonTradableCount={hiddenNonTradableCount}
               worldTimeMs={worldTimeMs}
+              maxPositions={MAX_POSITIONS}
             />
             {touched && itemsError && <p className="text-body-lg text-loss">{itemsError}</p>}
           </div>

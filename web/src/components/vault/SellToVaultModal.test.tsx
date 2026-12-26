@@ -129,7 +129,9 @@ describe('SellToVaultModal tradability guards', () => {
     const stickerCheckbox = screen.getByRole('checkbox', { name: 'Select Sticker | Banana' })
     expect(stickerCheckbox).toBeEnabled()
 
-    await user.click(screen.getByRole('button', { name: 'Select all available' }))
+    expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
     await waitFor(() => {
       const previewCall = fetchMock.mock.calls.find(([url]) =>
         String(url).startsWith('/api/vault/buyback/preview'),
@@ -140,6 +142,13 @@ describe('SellToVaultModal tradability guards', () => {
       expect(body.items).toEqual([{ sku: 'sticker-34_stack', qty: 2 }])
     })
     expect(keyCheckbox).not.toBeChecked()
+    expect(screen.getByTestId('inventory-picker-toolbar')).toHaveTextContent('2 selected')
+    expect(screen.getByTestId('inventory-picker-toolbar')).toHaveTextContent('$2.00')
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(keyCheckbox).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
+    expect(screen.getByTestId('inventory-picker-toolbar')).toHaveTextContent('0 selected')
   })
 })
 
@@ -262,10 +271,116 @@ describe('SellToVaultModal platform lock matrix', () => {
     expect(legacyCheckbox).toBeDisabled()
     expect(screen.getByText('Locked · 42 min')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Select all available' }))
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
     expect(marketCheckbox).toBeChecked()
     expect(vaultCheckbox).not.toBeChecked()
     expect(legacyCheckbox).not.toBeChecked()
+  })
+})
+
+describe('SellToVaultModal picker scope', () => {
+  it('uses Select all visible with search and disables Select all when only blocked items exist', async () => {
+    const user = userEvent.setup()
+    const now = 1_766_210_000_000
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/vault/intake')) {
+        return jsonResponse({
+          categories: [],
+          items: [],
+          total: 0,
+          page: 1,
+          per_page: 100,
+          total_pages: 1,
+          user_quota: null,
+          quota_reset_at_ms: null,
+          window_ms: 86_400_000,
+          revision: 3,
+          world_time_ms: now,
+        })
+      }
+      if (url.startsWith('/api/watchlist')) {
+        return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: now })
+      }
+      if (url.startsWith('/api/vault/items/')) {
+        return jsonResponse({ quote: { tier_multiplier_bps: 10_000, reserve_multiplier_bps: 10_000 } })
+      }
+      if (url.startsWith('/api/vault/buyback/preview')) {
+        return jsonResponse({
+          revision: 3,
+          world_time_ms: now,
+          lines: [],
+          total_cents: 200,
+          item_count: 2,
+          quota: {
+            used_units: 0,
+            used_value_cents: 0,
+            used_sku_units: {},
+            limit_units: 100,
+            limit_value_cents: 100_000,
+            per_sku_limit_units: 10,
+            mina_bonus_bps: 0,
+            window_ms: 86_400_000,
+            reset_at_ms: null,
+          },
+          reserve_cents: 1_000,
+          reserve_after_cents: 1_000,
+          balance_cents: 50_000,
+          quota_reset_at_ms: null,
+        })
+      }
+      return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: now })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const makeStack = (index: number): SellCandidate => ({
+      ...stickerCandidate,
+      key: `stack:stk_${index}`,
+      id: `stk_${index}`,
+      sku: `sticker-${index}_stack`,
+      name: index === 1 ? 'Sticker | Banana Alpha' : `Sticker | Apple ${index}`,
+      available: 2,
+      unitValueCents: 100,
+    })
+    const candidates = Array.from({ length: 6 }, (_, index) => makeStack(index + 1))
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter>
+            <SellToVaultModal open onClose={vi.fn()} candidates={candidates} worldTimeMs={now} />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled()
+    await user.type(screen.getByPlaceholderText('Search owned items…'), 'Alpha')
+    expect(screen.getByRole('button', { name: 'Select all visible' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Select all visible' }))
+    await waitFor(() => {
+      const previewCall = fetchMock.mock.calls.find(([url]) =>
+        String(url).startsWith('/api/vault/buyback/preview'),
+      )
+      const init = previewCall?.[1] as RequestInit | undefined
+      const body = JSON.parse(String(init?.body)) as { items: Array<{ sku?: string; qty?: number }> }
+      expect(body.items).toEqual([{ sku: 'sticker-1_stack', qty: 2 }])
+    })
+    expect(screen.getByTestId('inventory-picker-toolbar')).toHaveTextContent('2 selected')
+    expect(screen.getByTestId('inventory-picker-toolbar')).toHaveTextContent('$2.00')
+    unmount()
+
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter>
+            <SellToVaultModal open onClose={vi.fn()} candidates={[keyCandidate]} worldTimeMs={now} />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByRole('button', { name: 'Select all' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
   })
 })
 

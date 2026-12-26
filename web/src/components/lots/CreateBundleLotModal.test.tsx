@@ -94,6 +94,8 @@ describe('CreateBundleLotModal non-tradable inventory', () => {
     const { unmount } = renderModal()
     expect(screen.getByRole('note')).toHaveTextContent(/1 non-tradable item hidden/i)
     expect(screen.getByText('Sticker | Banana')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
     unmount()
 
     hoisted.items = [key]

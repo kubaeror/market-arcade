@@ -68,7 +68,7 @@ export function QuietGivePanel({
       action={
         !lockedForIndication ? (
           <Button variant="ghost" size="xs" onClick={onClear}>
-            Clear
+            Reset deal
           </Button>
         ) : null
       }
