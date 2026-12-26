@@ -7,19 +7,24 @@ import { errorMessage, isApiError } from '../../api/client'
 import {
   gamesApi,
   type GameOutcomeRef,
+  type GamePreferencesPatch,
+  type GameResultItemRef,
   type GameResultSellRequest,
   type GameResultSellResultResponse,
+  type GameResultSkippedGroup,
+  type GameResultSoldGroup,
 } from '../../api/games'
 import { vaultApi } from '../../api/endpoints'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
-import { useSellGameResults } from '../../hooks/gamesQueries'
-import { centsToInput, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
+import { useSellGameResults, useUpdateGamePreferences } from '../../hooks/gamesQueries'
+import { centsToInput, formatFloatMicro, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
 import {
   pendingRequestAfterError,
   resolveGameRequest,
   shouldRetryWithSameKey,
   type PendingGameRequest,
 } from '../../lib/gameRequests'
+import { groupGameOutcomes } from '../../lib/gameOutcomeGroups'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import { listingEntriesFromGameOutcomes } from '../../lib/outcomes'
 import { buildBuybackItems } from '../../lib/sell'
@@ -49,7 +54,8 @@ export interface GameResultActionsProps {
 
 type DialogState =
   | { kind: 'single' }
-  | { kind: 'batch'; mode: 'all' | 'below' }
+  | { kind: 'batch'; mode: 'all' | 'below'; scopeSku?: string }
+  | { kind: 'auto' }
 
 function outcomeName(
   outcome: GameOutcomeRef,
@@ -64,6 +70,28 @@ function outcomeName(
 
 function canonicalOutcomeKey(outcome: Pick<GameOutcomeRef, 'kind' | 'item_id'>): string {
   return `${outcome.kind}:${outcome.item_id}`
+}
+
+/** Dedupes exact server refs: repeated canonical stack ids carry summed qty;
+ * unique instances remain individual qty-1 refs. */
+function outcomeRefsFor(outcomes: GameOutcomeRef[]): GameResultItemRef[] {
+  const refs = new Map<string, GameResultItemRef>()
+  for (const outcome of outcomes) {
+    const key = canonicalOutcomeKey(outcome)
+    const existing = refs.get(key)
+    if (existing) {
+      if (outcome.kind === 'stack') {
+        existing.qty = (existing.qty ?? 1) + 1
+      }
+      continue
+    }
+    refs.set(key, {
+      kind: outcome.kind,
+      item_id: outcome.item_id,
+      qty: 1,
+    })
+  }
+  return [...refs.values()]
 }
 
 function commonBlockReasons(outcome: GameOutcomeRef): string[] {
@@ -98,9 +126,24 @@ function marketBlockReasons(outcome: GameOutcomeRef, nowMs?: number | null): str
   return reasons
 }
 
-/** Result-screen action bar for case/upgrader/battle outcomes: Keep, single
- * Sell to VAULT via existing buyback, atomic batch Sell all below $X, and the
- * existing Market listing flow. Never silently auto-sells. */
+interface PreviewLineGroup {
+  sku: string
+  name: string
+  itemIds: string[]
+  qty: number
+  selectedQty: number
+  skippedQty: number
+  quoteCents: number
+  intrinsicCents: number | null
+  skipReasons: string[]
+  errors: string[]
+}
+
+/** Result-screen action bar for case/upgrader/battle outcomes: grouped summary
+ * before actions, Keep, per-group Sell all ×N, batch Sell all / Sell all below
+ * $X, explicit opt-in Auto-sell groups below $X preference confirmation, and
+ * the shared Market listing flow. Sell actions are always explicit; server
+ * auto-sell runs only when the saved opt-in threshold preference is set. */
 export function GameResultActions({
   outcomes,
   thresholdDefault = null,
@@ -111,7 +154,9 @@ export function GameResultActions({
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const sellResults = useSellGameResults()
+  const updatePreferences = useUpdateGamePreferences()
   const thresholdId = useId()
+  const autoThresholdId = useId()
 
   const [kept, setKept] = useState(false)
   const [dialog, setDialog] = useState<DialogState | null>(null)
@@ -127,10 +172,20 @@ export function GameResultActions({
   const [batchSubmitting, setBatchSubmitting] = useState(false)
   const [batchExecuteError, setBatchExecuteError] = useState<unknown>(null)
   const [batchResult, setBatchResult] = useState<GameResultSellResultResponse | null>(null)
+  const [autoPending, setAutoPending] = useState<PendingGameRequest<GamePreferencesPatch> | null>(
+    null,
+  )
+  const [autoSubmitting, setAutoSubmitting] = useState(false)
+  const [autoExecuteError, setAutoExecuteError] = useState<unknown>(null)
+  const [autoSaved, setAutoSaved] = useState(false)
   const [reloadNonce, setReloadNonce] = useState(0)
   const [marketListOpen, setMarketListOpen] = useState(false)
 
   const singleOutcome = outcomes.length === 1 ? outcomes[0] : null
+  const groups = useMemo(
+    () => groupGameOutcomes(outcomes, { nameForSku }),
+    [nameForSku, outcomes],
+  )
   const marketListEntries = useMemo(
     () =>
       listingEntriesFromGameOutcomes(outcomes, {
@@ -250,7 +305,10 @@ export function GameResultActions({
   )
 
   const thresholdCents = useMemo(() => {
-    if (dialog?.kind !== 'batch' || dialog.mode !== 'below') {
+    const thresholdMode =
+      dialog?.kind === 'auto' ||
+      (dialog?.kind === 'batch' && dialog.mode === 'below')
+    if (!thresholdMode) {
       return undefined
     }
     const raw = thresholdInput.trim()
@@ -264,33 +322,34 @@ export function GameResultActions({
     return parsed
   }, [dialog, thresholdInput])
 
+  const scopedOutcomes = useMemo(() => {
+    if (dialog?.kind === 'batch' && dialog.scopeSku) {
+      return outcomes.filter((outcome) => outcome.sku === dialog.scopeSku)
+    }
+    return outcomes
+  }, [dialog, outcomes])
+
   const batchBody = useMemo<GameResultSellRequest | null>(() => {
-    if (dialog?.kind !== 'batch') {
+    if (dialog?.kind !== 'batch' && dialog?.kind !== 'auto') {
       return null
     }
-    const refs: GameResultSellRequest['items'] = []
-    const seen = new Set<string>()
-    for (const outcome of outcomes) {
-      const key = canonicalOutcomeKey(outcome)
-      if (seen.has(key)) {
-        continue
-      }
-      seen.add(key)
-      const qty = outcome.kind === 'stack' ? (outcomeCounts.get(key) ?? 1) : 1
-      refs.push({ kind: outcome.kind, item_id: outcome.item_id, qty })
-    }
-    if (dialog.mode === 'below') {
+    const refs = outcomeRefsFor(scopedOutcomes)
+    const thresholdMode =
+      dialog.kind === 'auto' || (dialog.kind === 'batch' && dialog.mode === 'below')
+    if (thresholdMode) {
       if (thresholdCents == null || Number.isNaN(thresholdCents) || thresholdCents < 1) {
         return null
       }
       return { items: refs, threshold_cents: thresholdCents }
     }
     return { items: refs }
-  }, [dialog, outcomes, thresholdCents, outcomeCounts])
+  }, [dialog, scopedOutcomes, thresholdCents])
 
   const batchBodyKey = batchBody ? JSON.stringify(batchBody) : ''
   const batchPreviewKey =
-    dialog?.kind === 'batch' && batchBody && !batchResult
+    (dialog?.kind === 'batch' || dialog?.kind === 'auto') &&
+    batchBody &&
+    !(dialog.kind === 'batch' && batchResult)
       ? `${batchBodyKey}:${reloadNonce}`
       : null
   const batchPreview = useKeyedAsync(
@@ -299,8 +358,8 @@ export function GameResultActions({
   )
 
   const thresholdInvalid =
-    dialog?.kind === 'batch' &&
-    dialog.mode === 'below' &&
+    (dialog?.kind === 'auto' ||
+      (dialog?.kind === 'batch' && dialog.mode === 'below')) &&
     thresholdInput.trim() !== '' &&
     (thresholdCents == null || Number.isNaN(thresholdCents))
 
@@ -314,15 +373,33 @@ export function GameResultActions({
     setReloadNonce(0)
   }
 
-  const openBatch = (mode: 'all' | 'below') => {
-    if (sellDisabled) {
+  const openBatch = (mode: 'all' | 'below', scopeSku?: string) => {
+    if (sellDisabled && !scopeSku) {
       return
     }
-    setDialog({ kind: 'batch', mode })
+    if (scopeSku) {
+      const scoped = outcomes.filter((outcome) => outcome.sku === scopeSku)
+      if (
+        scoped.length === 0 ||
+        scoped.some((outcome) => sellBlockReasons(outcome, worldTimeMs).length > 0)
+      ) {
+        return
+      }
+    }
+    setDialog({ kind: 'batch', mode, scopeSku })
     setThresholdInput(mode === 'below' && thresholdDefault != null ? centsToInput(thresholdDefault) : '')
     setBatchPending(null)
     setBatchExecuteError(null)
     setBatchResult(null)
+    setReloadNonce(0)
+  }
+
+  const openAuto = () => {
+    setDialog({ kind: 'auto' })
+    setThresholdInput(thresholdDefault != null ? centsToInput(thresholdDefault) : '')
+    setAutoPending(null)
+    setAutoExecuteError(null)
+    setAutoSaved(false)
     setReloadNonce(0)
   }
 
@@ -333,6 +410,9 @@ export function GameResultActions({
     setBatchPending(null)
     setBatchExecuteError(null)
     setBatchResult(null)
+    setAutoPending(null)
+    setAutoExecuteError(null)
+    setAutoSaved(false)
     setThresholdInput('')
   }
 
@@ -381,6 +461,36 @@ export function GameResultActions({
     }
   }
 
+  const executeAutoSave = async () => {
+    if (
+      autoSubmitting ||
+      autoSaved ||
+      thresholdCents == null ||
+      Number.isNaN(thresholdCents) ||
+      thresholdCents < 1
+    ) {
+      return
+    }
+    const body: GamePreferencesPatch = { auto_sell_threshold_cents: thresholdCents }
+    const request = resolveGameRequest(autoPending, body)
+    setAutoPending(request)
+    setAutoExecuteError(null)
+    setAutoSubmitting(true)
+    try {
+      await updatePreferences.mutateAsync({
+        body: request.body,
+        idempotencyKey: request.key,
+      })
+      setAutoPending(null)
+      setAutoSaved(true)
+    } catch (error) {
+      setAutoExecuteError(error)
+      setAutoPending(pendingRequestAfterError(request, error))
+    } finally {
+      setAutoSubmitting(false)
+    }
+  }
+
   const listOnMarket = () => {
     if (marketDisabled || outcomes.length === 0) {
       return
@@ -414,6 +524,118 @@ export function GameResultActions({
   const batchNeedsRetry =
     batchExecuteError != null && shouldRetryWithSameKey(batchExecuteError)
 
+  const previewGroups: PreviewLineGroup[] = []
+  if (batchPreviewData) {
+    const bySku = new Map<string, PreviewLineGroup>()
+    for (const line of batchPreviewData.lines) {
+      const key = line.sku || line.item_id
+      let group = bySku.get(key)
+      if (!group) {
+        group = {
+          sku: key,
+          name: lineName({
+            kind: line.kind,
+            item_id: line.item_id,
+            sku: line.sku,
+            display_name: line.display_name,
+          }),
+          itemIds: [],
+          qty: 0,
+          selectedQty: 0,
+          skippedQty: 0,
+          quoteCents: 0,
+          intrinsicCents: null,
+          skipReasons: [],
+          errors: [],
+        }
+        bySku.set(key, group)
+        previewGroups.push(group)
+      }
+      group.itemIds.push(line.item_id)
+      group.qty += line.qty
+      if (line.current_intrinsic_value_cents != null) {
+        group.intrinsicCents = line.current_intrinsic_value_cents
+      }
+      if (line.selected) {
+        group.selectedQty += line.qty
+        group.quoteCents += line.buyback_total_cents ?? 0
+      } else {
+        group.skippedQty += line.qty
+      }
+      if (line.skip_reason && !group.skipReasons.includes(line.skip_reason)) {
+        group.skipReasons.push(line.skip_reason)
+      }
+      if (line.error) {
+        group.errors.push(
+          `${lineName({
+            kind: line.kind,
+            item_id: line.item_id,
+            sku: line.sku,
+            display_name: line.display_name,
+          })} · ${line.error.code} — ${line.error.message}`,
+        )
+      }
+    }
+  }
+
+  const fallbackName = (sku: string, displayName?: string | null): string => {
+    if (displayName) {
+      return itemDisplayName({ display_name: displayName, sku })
+    }
+    const matching = outcomes.find((outcome) => outcome.sku === sku)
+    if (matching) {
+      return outcomeName(matching, nameForSku)
+    }
+    return itemDisplayName({ name: nameForSku?.(sku), sku })
+  }
+
+  let soldGroups: GameResultSoldGroup[] = []
+  let skippedGroups: GameResultSkippedGroup[] = []
+  if (batchResult) {
+    if (batchResult.sold_groups && batchResult.sold_groups.length > 0) {
+      soldGroups = batchResult.sold_groups
+    } else {
+      const bySku = new Map<string, GameResultSoldGroup>()
+      for (const line of batchResult.sold) {
+        const existing = bySku.get(line.sku)
+        if (existing) {
+          existing.qty += line.qty
+          existing.proceeds_cents += line.proceeds_cents
+        } else {
+          bySku.set(line.sku, {
+            sku: line.sku,
+            display_name: fallbackName(line.sku),
+            qty: line.qty,
+            proceeds_cents: line.proceeds_cents,
+          })
+        }
+      }
+      soldGroups = [...bySku.values()]
+    }
+    if (batchResult.skipped_groups && batchResult.skipped_groups.length > 0) {
+      skippedGroups = batchResult.skipped_groups
+    } else {
+      const byKey = new Map<string, GameResultSkippedGroup>()
+      for (const line of batchResult.skipped) {
+        const reason = line.skip_reason ?? 'skipped'
+        const key = `${line.sku}:${reason}`
+        const existing = byKey.get(key)
+        if (existing) {
+          existing.qty += line.qty
+        } else {
+          byKey.set(key, {
+            sku: line.sku,
+            display_name:
+              line.display_name ?? fallbackName(line.sku),
+            qty: line.qty,
+            reason,
+          })
+        }
+      }
+      skippedGroups = [...byKey.values()]
+    }
+  }
+
   const failedItemLabel = (() => {
     if (!isApiError(batchExecuteError)) {
       return null
@@ -436,18 +658,72 @@ export function GameResultActions({
     </div>
   )
 
+  const scopedGroup =
+    dialog?.kind === 'batch' && dialog.scopeSku
+      ? groups.find((group) => group.sku === dialog.scopeSku)
+      : null
+  const batchDialogTitle =
+    dialog?.kind === 'batch' && dialog.mode === 'below'
+      ? 'Sell all below $X'
+      : scopedGroup
+        ? `Sell all ${scopedGroup.displayName} ×${scopedGroup.qty}`
+        : 'Sell all'
+
   return (
     <section
       aria-label="Game result actions"
       data-testid="game-result-actions"
       className="games-panel games-result-actions min-w-0 space-y-2.5"
     >
+      {outcomes.length > 1 && (
+        <ul data-testid="game-result-groups" className="space-y-1.5">
+          {groups.map((group) => {
+            const groupBlocked = group.outcomes.some(
+              (outcome) => sellBlockReasons(outcome, worldTimeMs).length > 0,
+            )
+            const floatText = group.floatRangeMicro
+              ? ` · float ${formatFloatMicro(group.floatRangeMicro.minMicro)}–${formatFloatMicro(group.floatRangeMicro.maxMicro)}`
+              : ''
+            return (
+              <li
+                key={group.sku}
+                data-testid="game-result-group"
+                data-sku={group.sku}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line/70 bg-bg/35 px-2.5 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-semibold text-text">
+                    {group.displayName} ×{group.qty}
+                  </p>
+                  <p className="num mt-0.5 truncate text-[10px] text-text3">
+                    {group.hasUnique ? 'Unique' : 'Stack'}
+                    {floatText} · est. {formatUsd(group.totalEstimatedValueCents)}
+                  </p>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  className="games-secondary shrink-0"
+                  disabled={groupBlocked}
+                  onClick={() => openBatch('all', group.sku)}
+                >
+                  Sell all ×{group.qty}
+                </Button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="secondary"
           size="sm"
           className="games-secondary"
-          onClick={() => { setKept(true); onDone?.() }}
+          onClick={() => {
+            setKept(true)
+            onDone?.()
+          }}
         >
           Keep
         </Button>
@@ -465,7 +741,7 @@ export function GameResultActions({
           }}
           leftIcon={<Wallet className="size-3.5" aria-hidden />}
         >
-          Sell to VAULT
+          {singleOutcome ? 'Sell to VAULT' : 'Sell all'}
         </Button>
         <Button
           variant="secondary"
@@ -486,6 +762,14 @@ export function GameResultActions({
           leftIcon={<Tag className="size-3.5" aria-hidden />}
         >
           Sell all below $X
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          className="games-secondary"
+          onClick={openAuto}
+        >
+          Auto-sell groups below $X
         </Button>
         <Badge tone="outline" data-tone="outline" className="games-chip">
           {outcomes.length} outcome{outcomes.length === 1 ? '' : 's'}
@@ -589,7 +873,7 @@ export function GameResultActions({
       <Modal
         open={dialog?.kind === 'batch'}
         onClose={closeDialog}
-        title={dialog?.kind === 'batch' && dialog.mode === 'below' ? 'Sell all below $X' : 'Sell to VAULT'}
+        title={batchDialogTitle}
         description="Atomic all-or-nothing batch through VAULT buyback. Strict threshold selects outcomes with current intrinsic value strictly below the threshold; preview revalidates every item before confirmation."
         size="lg"
         footer={
@@ -659,6 +943,43 @@ export function GameResultActions({
               <p className="num text-[11px] text-text3">
                 Vault balance after {formatUsd(batchResult.wallet_vault_after_cents)}
               </p>
+              {soldGroups.length > 0 && (
+                <ul className="space-y-1">
+                  {soldGroups.map((group) => (
+                    <li
+                      key={`sold:${group.sku}`}
+                      data-testid="game-result-sold-group"
+                      data-sku={group.sku}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-profit/25 bg-profit/8 px-2.5 py-1.5"
+                    >
+                      <span className="min-w-0 truncate font-semibold text-text">
+                        {fallbackName(group.sku, group.display_name)} ×{group.qty}
+                      </span>
+                      <span className="num shrink-0 font-semibold text-profit">
+                        +{formatUsd(group.proceeds_cents)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {skippedGroups.length > 0 && (
+                <ul className="space-y-1">
+                  {skippedGroups.map((group) => (
+                    <li
+                      key={`skipped:${group.sku}:${group.reason}`}
+                      data-testid="game-result-skipped-group"
+                      data-sku={group.sku}
+                      data-reason={group.reason}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-warn/25 bg-warn/8 px-2.5 py-1.5"
+                    >
+                      <span className="min-w-0 truncate text-text2">
+                        {fallbackName(group.sku, group.display_name)} ×{group.qty}
+                      </span>
+                      <span className="num shrink-0 text-[10px] text-warn">{group.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           ) : (
             <>
@@ -684,48 +1005,53 @@ export function GameResultActions({
                     </span>
                   </div>
                   <ul className="max-h-64 space-y-1.5 overflow-y-auto">
-                    {batchPreviewData.lines.map((line) => (
+                    {previewGroups.map((group) => (
                       <li
-                        key={`${line.kind}:${line.item_id}`}
+                        key={group.sku}
                         data-testid="game-sell-line"
-                        data-item-id={line.item_id}
+                        data-item-id={group.itemIds[0]}
+                        data-sku={group.sku}
+                        data-qty={group.qty}
                         className="rounded-card border border-line/70 bg-bg/30 px-2.5 py-2"
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="truncate font-semibold text-text">
-                              {lineName(line)}
+                              {group.name} ×{group.qty}
                             </p>
                             <p className="num truncate text-[10px] text-text3">
-                              qty ×{line.qty}
+                              qty ×{group.qty}
                             </p>
                           </div>
                           <div className="shrink-0 text-right">
-                            {line.selected ? (
+                            {group.selectedQty > 0 && group.skippedQty === 0 ? (
                               <Badge tone="profit">Selected</Badge>
+                            ) : group.selectedQty > 0 ? (
+                              <Badge tone="info">Partial</Badge>
                             ) : (
                               <Badge tone="outline">Skipped</Badge>
                             )}
-                            {line.current_intrinsic_value_cents != null && (
+                            {group.intrinsicCents != null && (
                               <p className="num mt-1 text-[10px] text-text3">
-                                intrinsic {formatUsd(line.current_intrinsic_value_cents)}
+                                intrinsic {formatUsd(group.intrinsicCents)}
                               </p>
                             )}
-                            {line.buyback_total_cents != null && (
+                            {group.quoteCents > 0 && (
                               <p className="num text-[11px] font-semibold text-text">
-                                Quote {formatUsd(line.buyback_total_cents)}
+                                Quote {formatUsd(group.quoteCents)}
                               </p>
                             )}
                           </div>
                         </div>
-                        {line.skip_reason && (
+                        {group.skipReasons.length > 0 && (
                           <p className="mt-1 text-[10px] text-text3">
-                            Skip reason: <span className="num">{line.skip_reason}</span>
+                            Skip reason:{' '}
+                            <span className="num">{group.skipReasons.join(', ')}</span>
                           </p>
                         )}
-                        {line.error && (
+                        {group.errors.length > 0 && (
                           <p className="mt-1 text-[10px] text-loss">
-                            {lineName(line)} · {line.error.code} — {line.error.message}
+                            {group.errors.join(' · ')}
                           </p>
                         )}
                       </li>
@@ -739,6 +1065,135 @@ export function GameResultActions({
                 </div>
               ) : null}
               {executeErrorAlert}
+            </>
+          )}
+        </div>
+      </Modal>
+
+      <Modal
+        open={dialog?.kind === 'auto'}
+        onClose={closeDialog}
+        title="Auto-sell groups below $X"
+        description="Explicit opt-in: save a threshold so eligible groups strictly below it are sold to VAULT automatically after future results. Protected, promo, locked or non-tradable groups are skipped; leave empty in preferences to turn off."
+        size="lg"
+        footer={
+          autoSaved ? (
+            <Button variant="primary" onClick={finish}>
+              Done
+            </Button>
+          ) : (
+            <>
+              <Button variant="ghost" onClick={closeDialog} disabled={autoSubmitting}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                loading={autoSubmitting}
+                disabled={
+                  thresholdCents == null ||
+                  Number.isNaN(thresholdCents) ||
+                  thresholdCents < 1 ||
+                  autoSubmitting
+                }
+                onClick={() => void executeAutoSave()}
+              >
+                {autoExecuteError != null && shouldRetryWithSameKey(autoExecuteError)
+                  ? 'Retry save'
+                  : 'Save auto-sell'}
+              </Button>
+            </>
+          )
+        }
+      >
+        <div className="space-y-3 text-xs">
+          {autoSaved ? (
+            <p className="font-semibold text-profit" data-testid="game-auto-sell-saved">
+              Auto-sell preference saved for future results.
+            </p>
+          ) : (
+            <>
+              <div className="space-y-1">
+                <label htmlFor={autoThresholdId} className="text-[11px] font-semibold text-text2">
+                  Threshold ($)
+                </label>
+                <input
+                  id={autoThresholdId}
+                  type="text"
+                  inputMode="decimal"
+                  value={thresholdInput}
+                  onChange={(event) => {
+                    setThresholdInput(event.target.value)
+                    setAutoPending(null)
+                    setAutoExecuteError(null)
+                  }}
+                  placeholder="e.g. 5.00"
+                  className="h-9 w-full rounded-control border border-line bg-bg/70 px-3 text-sm text-text outline-none focus:border-purple/60"
+                />
+                <p className="text-[10px] text-text3">
+                  Opt-in: this saved preference triggers server-authoritative atomic auto-sell for
+                  eligible groups below the threshold after future results; default off.
+                </p>
+                {thresholdInvalid && (
+                  <p role="alert" className="text-[11px] text-warn">
+                    Enter a valid dollar threshold.
+                  </p>
+                )}
+              </div>
+              {thresholdCents === null && (
+                <p className="text-[11px] text-text3">
+                  Enter a threshold in dollars to preview eligible groups.
+                </p>
+              )}
+              {batchError != null ? (
+                <InlineError
+                  error={batchError}
+                  onRetry={() => setReloadNonce((value) => value + 1)}
+                />
+              ) : thresholdCents != null && !Number.isNaN(thresholdCents) ? (
+                batchPreview.loading && !batchPreviewData ? (
+                  <p className="text-text3">Loading grouped preview…</p>
+                ) : batchPreviewData ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-bg/40 px-3 py-2">
+                      <span className="text-text3">
+                        {batchPreviewData.selected_count} eligible of{' '}
+                        {pluralize(batchPreviewData.lines.length, 'item')}
+                      </span>
+                      <span className="num font-bold text-text">
+                        Estimated proceeds {formatUsd(batchPreviewData.total_proceeds_cents)}
+                      </span>
+                    </div>
+                    <ul className="space-y-1.5">
+                      {previewGroups.map((group) => (
+                        <li
+                          key={`auto:${group.sku}`}
+                          data-testid="game-sell-line"
+                          data-item-id={group.itemIds[0]}
+                          data-sku={group.sku}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line/70 bg-bg/30 px-2.5 py-1.5"
+                        >
+                          <span className="min-w-0 truncate font-semibold text-text">
+                            {group.name} ×{group.qty}
+                          </span>
+                          <span className="num shrink-0 text-[11px] text-text2">
+                            {group.selectedQty > 0
+                              ? `est. +${formatUsd(group.quoteCents)}`
+                              : group.skipReasons.join(', ') || 'skipped'}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null
+              ) : null}
+              {autoExecuteError != null && (
+                <div
+                  role="alert"
+                  className="rounded-card border border-loss/30 bg-loss/8 px-3 py-2 text-loss"
+                >
+                  {errorMessage(autoExecuteError)}
+                </div>
+              )}
             </>
           )}
         </div>

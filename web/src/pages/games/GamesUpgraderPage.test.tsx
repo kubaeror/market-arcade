@@ -908,6 +908,45 @@ describe('GamesUpgraderPage', () => {
     expect(await screen.findByTestId('upgrader-result')).toBeInTheDocument()
   })
 
+  it('shows the server opt-in auto-sell summary for a won upgrader result', async () => {
+    const user = userEvent.setup()
+    renderUpgrader({
+      preferences: { auto_sell_threshold_cents: 50_000, instant_resolve: true },
+      executeHandlers: [
+        () =>
+          jsonResponse(
+            envelope(
+              makeUpgradeResult({
+                auto_sell: {
+                  threshold_cents: 50_000,
+                  sold_groups: [
+                    {
+                      sku: 'skin-awp-dragon-lore_fn_normal',
+                      display_name: 'AWP | Dragon Lore',
+                      qty: 1,
+                      proceeds_cents: 15_000,
+                    },
+                  ],
+                  skipped_groups: [],
+                  total_proceeds_cents: 15_000,
+                  wallet_vault_after_cents: 115_000,
+                },
+              }),
+            ),
+          ),
+      ],
+    })
+    await selectStake(user)
+    await selectTarget(user)
+    const executeButton = await screen.findByRole('button', { name: /Execute upgrade/i })
+    await waitFor(() => expect(executeButton).toBeEnabled())
+    await user.click(executeButton)
+    const summary = await screen.findByTestId('game-auto-sell-summary')
+    expect(summary).toHaveTextContent('AWP | Dragon Lore ×1')
+    expect(summary).toHaveTextContent('$150.00')
+    expect(summary).toHaveTextContent(/Vault balance after \$1,150\.00/)
+  })
+
   it('shows empty state when only locked or promo inventory exists and handles missing session preferences', async () => {
     const locked = makeInventoryItem({
       id: 'inst_locked',

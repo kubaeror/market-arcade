@@ -4723,15 +4723,20 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
 - `GET /api/games/preferences` — session cookie. Returns
   `RevisionEnvelope<GamesPreferences>` (`favorite_case_ids`,
   `favorite_target_skus`, `instant_resolve`, `default_battle_mode`,
-  `auto_sell_threshold_cents`). Available without the artifact; never mutates
-  world state.
+  `auto_sell_threshold_cents`). `auto_sell_threshold_cents` is an explicit
+  opt-in preference, default `null` (off): only when set does result creation
+  auto-sell eligible outcome groups strictly below that threshold (same
+  protected-item guards; grouped `auto_sell` summary; immediate Vault credit).
+  Available without the artifact; never mutates world state.
 - `PATCH /api/games/preferences` — session cookie + required
   `X-Idempotency-Key` (scope `games.preferences.patch`; canonical request hash
   from the decoded patch). Accepts bounded `GamePreferencesPatch`:
   `favorite_case_ids` and `favorite_target_skus` (each at most `50` unique
   non-empty strings `<= 64` characters), `instant_resolve` (bool),
   `default_battle_mode` (`highest`|`underdog`) and `auto_sell_threshold_cents`
-  (`1..=MAX_PRICE_CENTS` or `null`). Each field is optional: an absent field
+  (`1..=MAX_PRICE_CENTS` or `null`, opt-in default off; setting it enables
+  server-authoritative grouped auto-sell after result creation, clearing it
+  turns auto-sell off). Each field is optional: an absent field
   leaves the stored value unchanged, while explicit `null` for
   `auto_sell_threshold_cents` clears the threshold (hash/patch canonical JSON
   preserves the distinction). Unknown fields return `422 invalid_request`;
@@ -4757,9 +4762,17 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   `RevisionEnvelope<OpenGameCasesResult>` (`record_id`, `serial`, `case_id`,
   `qty`, `price_per_open_cents`, `total_cost_cents`, `outcomes`,
   `total_estimated_value_cents`, `best_value_cents`, `big_pull_count`,
-  `message`) where each outcome is `{kind, item_id, sku, display_name?,
-  estimated_value_cents, roll_bps, float_micro?, pattern_tier?,
-  pattern_seed?}` (`display_name?` is the additive catalog display name). The compact `qty=100` body is at most `32,768` bytes
+  `message`, optional `auto_sell?`) where each outcome is `{kind, item_id,
+  sku, display_name?, estimated_value_cents, roll_bps, float_micro?,
+  pattern_tier?, pattern_seed?}` (`display_name?` is the additive catalog
+  display name). When the saved opt-in `auto_sell_threshold_cents` preference
+  is set, eligible outcome groups strictly below it are sold atomically after
+  creation and `auto_sell` reports `{threshold_cents, sold_groups:
+  [{sku, display_name?, qty, proceeds_cents}], skipped_groups:
+  [{sku, display_name?, qty, reason}], total_proceeds_cents,
+  wallet_vault_after_cents}`; protected/promo/locked/non-tradable groups are
+  skipped with reasons and proceeds credit Vault immediately; the field is
+  absent when the preference is off. The compact `qty=100` body is at most `32,768` bytes
   (`GAME_WIRE_MAX_BYTES`). Errors: `400 insufficient_funds` (extras
   `required_cents`/`available_cents`), `400 invalid_game_request`,
   `404 game_case_not_found`, `409 game_case_unavailable_season`, `409
@@ -4889,8 +4902,11 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   `input_summaries`, `stake_value_cents`, `expected_basis_cents`,
   `consumed_basis_cents`, `steps`, `terminal_step`, `delivered`,
   `delivered_expected_value_cents`,
-  `delivered_actual_intrinsic_value_cents`, `message`) and broadcasts
-  `games_upgrader_execute`. Validation errors return `400` structured codes
+  `delivered_actual_intrinsic_value_cents`, `message`, optional `auto_sell?`)
+  and broadcasts `games_upgrader_execute`. The optional `auto_sell` grouped
+  summary follows the same saved opt-in `auto_sell_threshold_cents` rules as
+  case opening and is present only when the preference is set and a prize was
+  delivered. Validation errors return `400` structured codes
   (`upgrade_target_invalid`, `upgrade_target_too_cheap`,
   `upgrade_chance_too_low`, `upgrade_too_many_items`,
   `upgrade_item_unavailable`, `invalid_upgrade_plan`,
@@ -4964,8 +4980,11 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   (`record_id`, `serial`, `mode`, `case_ids`, `case_cards`, `entry_fee_cents`,
   `seats` with compact outcomes, `winner_seat`, `tie_break`,
   `player_net_cents`, `player_outcome_value_cents`,
-  `total_outcome_value_cents`, `message`) and broadcasts
-  `games_battle_execute`. Structured errors include `400 invalid_game_request`,
+  `total_outcome_value_cents`, `message`, optional `auto_sell?`) and broadcasts
+  `games_battle_execute`. On a player win with the saved opt-in
+  `auto_sell_threshold_cents` set, the player's won outcome groups strictly
+  below the threshold are auto-sold with the same grouped summary/protected
+  guards as case opening. Structured errors include `400 invalid_game_request`,
   `404 game_case_not_found`, `409 game_case_unavailable_season`,
   `409 game_case_unavailable_event`, `409 insufficient_battle_bots` (extras
   `requested`, `available`), `400 insufficient_funds` (extras
@@ -5019,12 +5038,16 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   then delegate selected items to the existing VAULT buyback with exact
   internal `stack_id` lot identity + requested qty and existing half-up basis
   handling — no bypass of buyback step-downs, margins or suspension, and no
-  silent server auto-sell outside this user-triggered confirmed batch.
+  silent server auto-sell outside this user-triggered confirmed batch or the
+  explicit saved opt-in `auto_sell_threshold_cents` preference triggered after
+  result creation.
   Success returns `RevisionEnvelope<GameResultSellResult>` (`sold` lines with
   `qty` = sold stack units / `1` for instances, per-unit
   `current_intrinsic_value_cents`, `proceeds_cents`/`ledger_entry_id`,
-  `skipped` lines, `total_proceeds_cents`, `wallet_vault_after_cents`) where
-  `sold` proceeds sum exactly to actual Vault wallet credits; follow-up sales
+  `skipped` lines, `total_proceeds_cents`, `wallet_vault_after_cents`, plus
+  grouped summaries `sold_groups` [{sku, display_name?, qty, proceeds_cents}]
+  and `skipped_groups` [{sku, display_name?, qty, reason}]) where `sold`
+  proceeds sum exactly to actual Vault wallet credits; follow-up sales
   do not pollute game history. Any per-item validation or buyback failure
   (including `item_not_tradable` for non-tradable items and
   `insufficient_items` for stack qty overrun) returns `400

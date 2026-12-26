@@ -305,6 +305,9 @@ pub struct UpgradeResult {
     pub delivered_actual_intrinsic_value_cents: Option<i64>,
     /// Bounded summary message.
     pub message: String,
+    /// Opt-in saved-preference auto-sell summary, absent when off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_sell: Option<crate::games::GameAutoSellResult>,
 }
 
 fn cumulative_metrics(steps: &[ResolvedUpgradeStep]) -> Result<(i64, i64), WorldError> {
@@ -1014,6 +1017,8 @@ impl World {
             }];
             emit_game_alerts(&mut trial, profile_id, &alerts, now_ms);
         }
+        let auto_sell =
+            trial.auto_sell_game_results(profile_id, delivered_wire.as_slice(), now_ms)?;
         trial.revision = trial.revision.saturating_add(1);
         *self = trial;
 
@@ -1031,6 +1036,7 @@ impl World {
             delivered_expected_value_cents: delivered_expected,
             delivered_actual_intrinsic_value_cents: delivered_actual,
             message,
+            auto_sell,
         })
     }
 }

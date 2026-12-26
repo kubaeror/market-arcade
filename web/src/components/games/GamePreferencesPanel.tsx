@@ -117,6 +117,7 @@ export function GamePreferencesPanel({ className }: { className?: string }) {
   const targetIdsId = useId()
   const modeId = useId()
   const thresholdId = useId()
+  const thresholdHintId = useId()
 
   const [draft, setDraft] = useState<PreferencesDraft | null>(null)
   const [pending, setPending] = useState<PendingGameRequest<GamePreferencesPatch> | null>(null)
@@ -300,11 +301,20 @@ export function GamePreferencesPanel({ className }: { className?: string }) {
             id={thresholdId}
             type="text"
             inputMode="decimal"
+            aria-describedby={thresholdHintId}
             value={draft.thresholdInput}
             onChange={(event) => setDraft({ ...draft, thresholdInput: event.target.value })}
             placeholder="Leave empty to clear"
             className="h-8 w-full rounded-control border border-line bg-bg/70 px-2.5 text-xs text-text outline-none focus:border-purple/60"
           />
+          <p
+            id={thresholdHintId}
+            data-testid="auto-sell-opt-in-copy"
+            className="text-[10px] leading-snug text-text3"
+          >
+            Opt-in: when set, eligible groups under this threshold are sold to VAULT
+            automatically after future results. Leave empty to turn off (default off).
+          </p>
         </div>
       </div>
 

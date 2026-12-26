@@ -41,8 +41,9 @@ pub use read_models::{
     GameFeedPage, GameHistoryPage, GameStatsView, ProfileGameStatsView, SeasonProgressView,
 };
 pub use results::{
-    GameResultItemError, GameResultItemKind, GameResultItemRef, GameResultSellLine,
-    GameResultSellPreview, GameResultSellRequest, GameResultSellResult, GameResultSoldLine,
+    GameAutoSellResult, GameResultItemError, GameResultItemKind, GameResultItemRef,
+    GameResultSellLine, GameResultSellPreview, GameResultSellRequest, GameResultSellResult,
+    GameResultSkippedGroup, GameResultSoldGroup, GameResultSoldLine,
 };
 pub use state::{
     BattleOutcomeRecord, BattleSeatRecord, BattleTieBreakRecord, BotGameStats, CompactOutcome,

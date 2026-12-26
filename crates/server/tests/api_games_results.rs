@@ -1192,6 +1192,226 @@ async fn result_batch_stack_qty_aggregates_refs_and_sells_exact_units() {
     }
 }
 
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn open_case_opt_in_auto_sell_is_server_authoritative_grouped_and_idempotent() {
+    let (app, state, profile_id, cookie) = funded_app(206).await;
+    let drop_skus: Vec<String> = {
+        let mut world = state.world.lock().await;
+        let skus: Vec<String> = world
+            .games_catalog
+            .case("gcase_0001")
+            .expect("gcase_0001 exists")
+            .drop_table
+            .iter()
+            .map(|entry| entry.sku.clone())
+            .collect();
+        for sku in &skus {
+            set_reference(&mut world, sku, 100);
+        }
+        reset_buyback_locked(&mut world, &skus);
+        world.vault.house.treasury.reserve_cents =
+            world.vault.house.treasury.reserve_cents.max(100_000_000);
+        skus
+    };
+    assert!(!drop_skus.is_empty());
+    let pref_headers = [
+        ("Cookie", cookie.as_str()),
+        ("X-Idempotency-Key", "auto-sell-pref-set"),
+    ];
+    let pref = send_json(
+        &app,
+        Method::PATCH,
+        "/api/games/preferences",
+        &pref_headers,
+        Some(json!({ "auto_sell_threshold_cents": 500 })),
+    )
+    .await;
+    assert_eq!(pref.status, StatusCode::OK, "{:?}", pref.json);
+    assert_eq!(pref.json["auto_sell_threshold_cents"], json!(500));
+
+    let balance_before = wallet_balance(&state, &profile_id).await;
+    let (serial_before, history_before, ledger_before) = {
+        let world = state.world.lock().await;
+        (
+            world.games.next_serial,
+            world
+                .games
+                .profile(&profile_id)
+                .map_or(0, |profile| profile.history.len()),
+            world.ledger.len(),
+        )
+    };
+    let open_headers = [
+        ("Cookie", cookie.as_str()),
+        ("X-Idempotency-Key", "auto-sell-open-1"),
+    ];
+    let body = json!({ "qty": 4 });
+    let first = send_json(
+        &app,
+        Method::POST,
+        "/api/games/cases/gcase_0001/open",
+        &open_headers,
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.json);
+    let auto_sell = &first.json["auto_sell"];
+    assert_eq!(auto_sell["threshold_cents"], json!(500));
+    assert_eq!(auto_sell["skipped_groups"], json!([]));
+    let sold_groups = auto_sell["sold_groups"]
+        .as_array()
+        .expect("sold_groups array");
+    assert!(!sold_groups.is_empty());
+    assert_eq!(
+        sold_groups
+            .iter()
+            .map(|group| group["qty"].as_u64().unwrap_or(0))
+            .sum::<u64>(),
+        4,
+        "all four outcomes sold in grouped summaries"
+    );
+    for group in sold_groups {
+        assert!(group["sku"].is_string());
+        assert!(group["display_name"].is_string());
+        assert!(group["qty"].as_u64().unwrap_or(0) >= 1);
+        assert!(group["proceeds_cents"].as_i64().unwrap_or(0) > 0);
+    }
+    let total_proceeds = auto_sell["total_proceeds_cents"]
+        .as_i64()
+        .expect("total proceeds");
+    assert_eq!(
+        total_proceeds,
+        sold_groups
+            .iter()
+            .map(|group| group["proceeds_cents"].as_i64().unwrap_or(0))
+            .sum::<i64>()
+    );
+    let total_cost = first.json["total_cost_cents"].as_i64().expect("cost");
+    let wallet_after = auto_sell["wallet_vault_after_cents"]
+        .as_i64()
+        .expect("wallet after");
+    assert_eq!(wallet_after, balance_before - total_cost + total_proceeds);
+    assert_eq!(wallet_balance(&state, &profile_id).await, wallet_after);
+    {
+        let world = state.world.lock().await;
+        assert_eq!(world.games.next_serial, serial_before + 1);
+        assert_eq!(
+            world
+                .games
+                .profile(&profile_id)
+                .map_or(0, |profile| profile.history.len()),
+            history_before + 1
+        );
+        let buyback_entries = world.ledger[ledger_before..]
+            .iter()
+            .filter(|entry| entry.kind == engine::ledger::LedgerKind::VaultBuyback)
+            .count();
+        assert!(buyback_entries >= 1);
+        for outcome in first.json["outcomes"].as_array().expect("outcomes") {
+            let id = outcome["item_id"].as_str().expect("item id");
+            if outcome["kind"] == json!("stack") {
+                assert!(
+                    world
+                        .inventory
+                        .stacks
+                        .get(id)
+                        .is_none_or(|stack| stack.owner_id != profile_id),
+                    "auto-sold stack outcome must leave the profile: {id}"
+                );
+            } else {
+                assert!(
+                    world
+                        .inventory
+                        .instances
+                        .get(id)
+                        .is_none_or(|instance| instance.owner_id != profile_id),
+                    "auto-sold instance outcome must leave the profile: {id}"
+                );
+            }
+        }
+    }
+
+    // Replaying the same open idempotency key returns the identical body and
+    // never double-sells or double-credits.
+    let replay = send_json(
+        &app,
+        Method::POST,
+        "/api/games/cases/gcase_0001/open",
+        &open_headers,
+        Some(body),
+    )
+    .await;
+    assert_eq!(replay.status, StatusCode::OK, "{:?}", replay.json);
+    assert_eq!(replay.json, first.json);
+    assert_eq!(wallet_balance(&state, &profile_id).await, wallet_after);
+    {
+        let world = state.world.lock().await;
+        assert_eq!(world.games.next_serial, serial_before + 1);
+    }
+
+    // Clearing the saved threshold disables auto-sell (default off): a fresh
+    // result keeps every delivered outcome.
+    let clear = send_json(
+        &app,
+        Method::PATCH,
+        "/api/games/preferences",
+        &[
+            ("Cookie", cookie.as_str()),
+            ("X-Idempotency-Key", "auto-sell-pref-clear"),
+        ],
+        Some(json!({ "auto_sell_threshold_cents": null })),
+    )
+    .await;
+    assert_eq!(clear.status, StatusCode::OK, "{:?}", clear.json);
+    assert_eq!(clear.json["auto_sell_threshold_cents"], Value::Null);
+    let balance_before_second = wallet_balance(&state, &profile_id).await;
+    let second = send_json(
+        &app,
+        Method::POST,
+        "/api/games/cases/gcase_0001/open",
+        &[
+            ("Cookie", cookie.as_str()),
+            ("X-Idempotency-Key", "auto-sell-open-off"),
+        ],
+        Some(json!({ "qty": 2 })),
+    )
+    .await;
+    assert_eq!(second.status, StatusCode::OK, "{:?}", second.json);
+    assert!(second.json.get("auto_sell").is_none() || second.json["auto_sell"].is_null());
+    assert_eq!(
+        wallet_balance(&state, &profile_id).await,
+        balance_before_second - second.json["total_cost_cents"].as_i64().expect("cost")
+    );
+    {
+        let world = state.world.lock().await;
+        for outcome in second.json["outcomes"].as_array().expect("outcomes") {
+            let id = outcome["item_id"].as_str().expect("item id");
+            if outcome["kind"] == json!("stack") {
+                assert_eq!(
+                    world
+                        .inventory
+                        .stacks
+                        .get(id)
+                        .expect("retained stack")
+                        .owner_id,
+                    profile_id
+                );
+            } else {
+                assert_eq!(
+                    world
+                        .inventory
+                        .instances
+                        .get(id)
+                        .expect("retained instance")
+                        .owner_id,
+                    profile_id
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn result_batch_docs_route_parity() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");

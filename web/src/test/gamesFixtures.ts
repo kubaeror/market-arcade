@@ -335,6 +335,7 @@ export function makeOpenResult(
     best_value_cents: 2_000,
     big_pull_count: 0,
     message: 'Opened 1 x Case for $25.00',
+    auto_sell: null,
     ...overrides,
   }
 }
@@ -869,6 +870,22 @@ export function makeSellResult(
     ],
     total_proceeds_cents: 1_500,
     wallet_vault_after_cents: 101_500,
+    sold_groups: [
+      {
+        sku: 'skin-ak47-redline_ft_normal',
+        display_name: 'AK-47 | Redline (Field-Tested)',
+        qty: 1,
+        proceeds_cents: 1_500,
+      },
+    ],
+    skipped_groups: [
+      {
+        sku: 'skin-target',
+        display_name: 'AK-47 | Target',
+        qty: 1,
+        reason: 'threshold_not_met',
+      },
+    ],
     ...overrides,
   }
 }

@@ -912,6 +912,30 @@ async fn full_catalog_games_smoke_cases_upgrader_battles_results_progression_and
         preferences_fetch.json["auto_sell_threshold_cents"],
         json!(500)
     );
+    // Clear the opt-in auto-sell threshold before the bulk-open smoke so it
+    // observes all delivered outcomes in inventory (auto-sell itself is
+    // covered by dedicated server result-action tests).
+    let preferences_clear = send_json(
+        &app,
+        Method::PATCH,
+        "/api/games/preferences",
+        &[
+            ("Cookie", cookie.as_str()),
+            ("X-Idempotency-Key", "smoke-preferences-clear"),
+        ],
+        Some(json!({ "auto_sell_threshold_cents": null })),
+    )
+    .await;
+    assert_eq!(
+        preferences_clear.status,
+        StatusCode::OK,
+        "{:?}",
+        preferences_clear.json
+    );
+    assert_eq!(
+        preferences_clear.json["auto_sell_threshold_cents"],
+        Value::Null
+    );
 
     // 3. Bulk 100 compact wire/history + atomic debit.
     let stake_sku = "sticker-34_stack";

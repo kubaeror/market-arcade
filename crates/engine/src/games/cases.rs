@@ -327,6 +327,7 @@ impl World {
             })
             .collect();
         emit_game_alerts(&mut trial, profile_id, &alerts, now_ms);
+        let auto_sell = trial.auto_sell_game_results(profile_id, &outcomes, now_ms)?;
         trial.revision = trial.revision.saturating_add(1);
         *self = trial;
 
@@ -346,6 +347,7 @@ impl World {
                 case.name,
                 format_usd_cents(total_cost_cents)
             ),
+            auto_sell,
         })
     }
 }
@@ -384,6 +386,9 @@ pub struct OpenGameCasesResult {
     pub big_pull_count: u32,
     /// Bounded summary message.
     pub message: String,
+    /// Opt-in saved-preference auto-sell summary, absent when off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_sell: Option<crate::games::GameAutoSellResult>,
 }
 
 /// Selects the first drop-table entry whose cumulative probability strictly

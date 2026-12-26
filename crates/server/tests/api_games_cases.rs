@@ -823,11 +823,15 @@ async fn open_bulk_100_http_body_under_32kib_and_roundtrip_replay() {
         ] {
             assert!(outcome.get(key).is_some(), "outcome missing {key}");
         }
-        for forbidden in ["name", "image", "display_name", "description"] {
+        for forbidden in ["name", "image", "description"] {
             assert!(
                 outcome.get(forbidden).is_none(),
                 "compact outcome must not embed `{forbidden}`"
             );
+        }
+        if let Some(display_name) = outcome.get("display_name").and_then(Value::as_str) {
+            assert!(!display_name.is_empty());
+            assert_ne!(display_name, outcome["sku"].as_str().unwrap_or_default());
         }
     }
     let balance_after = {

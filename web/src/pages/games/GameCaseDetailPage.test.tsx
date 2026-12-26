@@ -474,7 +474,7 @@ describe('GameCaseDetailPage', () => {
       ...Array.from({ length: 4 }, (_, index) =>
         makeOutcome({
           item_id: `inst_${index + 1}`,
-          sku: index % 2 === 0 ? 'skin-ak47-redline_ft_normal' : `skin-mystery-${index}_fn_normal`,
+          sku: index === 0 ? 'skin-ak47-redline_ft_normal' : `skin-mystery-${index}_fn_normal`,
           roll_bps: 100 + index,
         }),
       ),
@@ -563,5 +563,77 @@ describe('GameCaseDetailPage', () => {
       return path === '/api/games/result-actions/sell-to-vault'
     })
     expect(executeCalls).toHaveLength(0)
+  })
+
+  it('shows grouped outcomes and the server opt-in auto-sell summary after open', async () => {
+    setReducedMotion(true)
+    const outcomes = [
+      makeOutcome({
+        item_id: 'inst_g1',
+        sku: 'skin-ak47-redline_ft_normal',
+        display_name: 'AK-47 | Redline (Field-Tested)',
+        estimated_value_cents: 2_000,
+      }),
+      makeOutcome({
+        item_id: 'inst_g2',
+        sku: 'skin-ak47-redline_ft_normal',
+        display_name: 'AK-47 | Redline (Field-Tested)',
+        estimated_value_cents: 2_000,
+      }),
+      makeOutcome({
+        item_id: 'inst_g3',
+        sku: 'skin-mystery_fn_normal',
+        display_name: 'Mystery (Factory New)',
+        estimated_value_cents: 9_000,
+      }),
+    ]
+    renderDetail({
+      preferences: { auto_sell_threshold_cents: 5_000, instant_resolve: true },
+      openHandlers: [
+        () =>
+          jsonResponse(
+            envelope(
+              makeOpenResult({
+                qty: 3,
+                outcomes,
+                auto_sell: {
+                  threshold_cents: 5_000,
+                  sold_groups: [
+                    {
+                      sku: 'skin-ak47-redline_ft_normal',
+                      display_name: 'AK-47 | Redline (Field-Tested)',
+                      qty: 2,
+                      proceeds_cents: 3_000,
+                    },
+                  ],
+                  skipped_groups: [
+                    {
+                      sku: 'skin-mystery_fn_normal',
+                      display_name: 'Mystery (Factory New)',
+                      qty: 1,
+                      reason: 'threshold_not_met',
+                    },
+                  ],
+                  total_proceeds_cents: 3_000,
+                  wallet_vault_after_cents: 103_000,
+                },
+              }),
+            ),
+          ),
+      ],
+    })
+    await screen.findByTestId('game-odds-total')
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Open case/i }))
+    const summary = await screen.findByTestId('game-auto-sell-summary')
+    expect(summary).toHaveTextContent(/Auto-sell/i)
+    expect(summary).toHaveTextContent(/opt-in/i)
+    expect(summary).toHaveTextContent('AK-47 | Redline (Field-Tested) ×2')
+    expect(summary).toHaveTextContent('$30.00')
+    expect(summary).toHaveTextContent('Mystery (Factory New) ×1')
+    expect(summary).toHaveTextContent('threshold_not_met')
+    expect(summary).toHaveTextContent('$1,030.00')
+    expect(screen.getAllByTestId('game-outcome-group')).toHaveLength(1)
+    expect(screen.getAllByTestId('game-outcome')).toHaveLength(1)
   })
 })

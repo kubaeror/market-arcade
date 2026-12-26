@@ -32,6 +32,7 @@ import { GameCaseOpenPanel } from '../../components/games/GameCaseOpenPanel'
 import { GameEvCalculator } from '../../components/games/GameEvCalculator'
 import { GameOpeningReel } from '../../components/games/GameOpeningReel'
 import { GameOutcomeGrid } from '../../components/games/GameOutcomeGrid'
+import { GameAutoSellSummary } from '../../components/games/GameAutoSellSummary'
 import { GamePreferencesPanel } from '../../components/games/GamePreferencesPanel'
 import { GameResultActions } from '../../components/games/GameResultActions'
 import { Badge } from '../../components/ui/Badge'
@@ -438,6 +439,10 @@ export function GameCaseDetailPage() {
                 data-testid="game-result-actions-slot"
                 className="space-y-2.5"
               >
+                <GameAutoSellSummary
+                  autoSell={result.auto_sell}
+                  nameForSku={(sku) => outcomeLookup.get(sku)?.name}
+                />
                 <GameResultActions
                   key={result.record_id}
                   outcomes={result.outcomes.map((outcome) => ({
@@ -446,6 +451,10 @@ export function GameCaseDetailPage() {
                     sku: outcome.sku,
                     display_name: outcome.display_name,
                     estimated_value_cents: outcome.estimated_value_cents,
+                    roll_bps: outcome.roll_bps,
+                    float_micro: outcome.float_micro,
+                    pattern_tier: outcome.pattern_tier,
+                    pattern_seed: outcome.pattern_seed,
                   }))}
                   thresholdDefault={preferencesQuery.data?.auto_sell_threshold_cents ?? null}
                   worldTimeMs={result.world_time_ms}

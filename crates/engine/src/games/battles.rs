@@ -187,6 +187,9 @@ pub struct BattleResult {
     pub total_outcome_value_cents: i64,
     /// Bounded human-readable result summary.
     pub message: String,
+    /// Opt-in saved-preference auto-sell summary for player-won outcomes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_sell: Option<crate::games::GameAutoSellResult>,
 }
 
 fn issue_from_error(err: &WorldError, field: Option<&str>) -> GameValidationIssue {
@@ -1151,7 +1154,17 @@ impl World {
             emit_game_alerts(&mut trial, profile_id, &alerts, now_ms);
         }
 
-        // 10. Bump revision and commit the trial atomically.
+        // 10. Opt-in auto-sell of the player's won outcomes, then bump
+        // revision and commit the trial atomically.
+        let player_outcomes: Vec<crate::games::GameOutcomeWire> = if winner_is_player {
+            seats_result
+                .iter()
+                .flat_map(|seat| seat.outcomes.iter().map(|entry| entry.outcome.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let auto_sell = trial.auto_sell_game_results(profile_id, &player_outcomes, now_ms)?;
         trial.revision = trial.revision.saturating_add(1);
         *self = trial;
 
@@ -1169,6 +1182,7 @@ impl World {
             player_outcome_value_cents,
             total_outcome_value_cents,
             message,
+            auto_sell,
         })
     }
 }

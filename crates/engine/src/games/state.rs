@@ -1080,7 +1080,10 @@ pub struct GamesPreferences {
     pub instant_resolve: bool,
     /// Default Case Battle mode.
     pub default_battle_mode: BattleMode,
-    /// Optional default batch sell-below threshold in cents.
+    /// Optional opt-in auto-sell threshold in cents (default off/`None`). When
+    /// set, eligible newly created game outcome groups strictly below this
+    /// threshold are sold server-side after result creation; explicit null
+    /// clears it.
     pub auto_sell_threshold_cents: Option<i64>,
 }
 
