@@ -273,7 +273,11 @@ fn curator_certification_fees_tiers_caps_gating_and_daily_limit() {
         balance_before - fee
     );
     assert_eq!(world.vault.house.treasury.fees_cents, fees_before + fee);
-    assert_eq!(world.vault_reserve_cents(), reserve_before);
+    assert_eq!(
+        world.vault_reserve_cents(),
+        reserve_before + fee,
+        "certification fee must be credited to the House Treasury reserve (conservation)"
+    );
     assert!(world.ledger.iter().any(|entry| {
         entry.profile_id == profile
             && entry.kind == engine::ledger::LedgerKind::Fee

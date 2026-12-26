@@ -383,15 +383,18 @@ fn wanted_actor_ads_bot_fulfill_hook_and_provenance_criteria() {
     let _ = alice;
     let (stack_sku, _, unique_sku) = first_skus(&world);
     let poster = "bot_contact_poster";
-    world.credit_venue_wallet(
+    engine::economy::open_venue_account(&mut world, poster).expect("open poster");
+    engine::economy::fund_external_contribution(
+        &mut world,
         poster,
         domain::enums::Wallet::Vault,
         5_000,
-        engine::ledger::LedgerKind::ExternalFlow,
+        engine::economy::ExternalFundingKind::VenueSeed,
         None,
-        "test funding",
+        "explicit wanted poster fixture funding",
         T0,
-    );
+    )
+    .expect("fund poster");
     let ad = world
         .create_actor_wanted_ad(
             poster,
@@ -415,15 +418,7 @@ fn wanted_actor_ads_bot_fulfill_hook_and_provenance_criteria() {
         4_800
     );
     let seller = "bot_wanted_seller";
-    world.credit_venue_wallet(
-        seller,
-        domain::enums::Wallet::Vault,
-        0,
-        engine::ledger::LedgerKind::ExternalFlow,
-        None,
-        "test funding",
-        T0,
-    );
+    engine::economy::open_venue_account(&mut world, seller).expect("open seller");
     world
         .mint_stack(seller, &stack_sku, 3, 30, "test", None, None)
         .expect("mint");

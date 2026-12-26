@@ -24,10 +24,18 @@ impl World {
             let market = account.market_cents.max(0);
             self.market.actor_cash.insert(actor_id.to_string(), market);
         } else if let Some(market) = self.market.actor_cash.get(actor_id).copied() {
-            self.ensure_venue_account(actor_id);
-            if let Some(account) = self.venue_accounts.accounts.get_mut(actor_id) {
-                account.market_cents = market.max(0);
-            }
+            // Adopt a legacy mirror-only actor into an explicit zero-origin
+            // venue account without creating new money.
+            self.venue_accounts.accounts.insert(
+                actor_id.to_string(),
+                crate::venues::ActorVenueAccount {
+                    market_cents: market.max(0),
+                    vault_cents: 0,
+                },
+            );
+            self.market
+                .actor_cash
+                .insert(actor_id.to_string(), market.max(0));
         }
     }
 
@@ -41,86 +49,13 @@ impl World {
         self.market.actor_cash.insert(actor_id.to_string(), market);
     }
 
-    pub(crate) fn bot_inventory_value_cents(&self, actor_id: &str) -> i64 {
-        let mut total = 0i64;
-        let owned_instances: Vec<&crate::inventory::ItemInstance> =
-            if let Some(ids) = self.indexed_owned_instance_ids(actor_id) {
-                ids.filter_map(|id| self.inventory.instances.get(id))
-                    .collect()
-            } else {
-                self.inventory
-                    .instances
-                    .values()
-                    .filter(|instance| instance.owner_id == actor_id)
-                    .collect()
-            };
-        for instance in owned_instances {
-            total = total.saturating_add(
-                crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1),
-            );
-        }
-        let owned_stacks: Vec<&crate::inventory::ItemStack> =
-            if let Some(ids) = self.indexed_owned_stack_ids(actor_id) {
-                ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
-            } else {
-                self.inventory
-                    .stacks
-                    .values()
-                    .filter(|stack| stack.owner_id == actor_id)
-                    .collect()
-            };
-        for stack in owned_stacks {
-            if stack.qty > 0 {
-                let unit = crate::vault::pricing::stack_unit_value_cents(self, &stack.sku).max(1);
-                total = total.saturating_add(
-                    unit.saturating_mul(i64::try_from(stack.qty).unwrap_or(i64::MAX)),
-                );
-            }
-        }
-        total
-    }
-
-    pub(crate) fn bot_order_escrow_cents(&self, actor_id: &str) -> i64 {
-        self.market
-            .orders
-            .values()
-            .filter(|order| {
-                order.owner_id == actor_id
-                    && order.status.is_open()
-                    && order.kind == crate::market::OrderKind::Limit
-                    && order.side == OrderSide::Buy
-            })
-            .map(|order| {
-                order.escrow.cash_cents.max(
-                    order
-                        .price_cents
-                        .unwrap_or(0)
-                        .saturating_mul(i64::try_from(order.remaining_qty).unwrap_or(i64::MAX)),
-                )
-            })
-            .fold(0i64, i64::saturating_add)
-    }
-
-    /// Accurate bot net worth using venue balances, open buy escrow, FVM of
-    /// owned inventory, prediction marks and outstanding credit debt.
+    /// Accurate live bot net worth from the shared [`crate::economy::AgentFinancials`]
+    /// projection (venue balances, open buy escrow, inventory FVM, prediction
+    /// marks and outstanding credit debt).
     #[must_use]
     pub fn bot_net_worth_cents(&self, actor_id: &str) -> i64 {
-        let (market, vault) = self.bot_balances_cents(actor_id);
-        let debt = self
-            .credit
-            .accounts
-            .get(actor_id)
-            .and_then(|account| account.loan.as_ref())
-            .map_or(0, |loan| {
-                loan.debt_cents()
-                    .saturating_add(Self::credit_pending_interest(loan, self.world_time_ms))
-            });
-        market
-            .saturating_add(vault)
-            .saturating_add(self.bot_order_escrow_cents(actor_id))
-            .saturating_add(self.bot_inventory_value_cents(actor_id))
-            .saturating_add(self.prediction_position_value_cents(actor_id))
-            .saturating_sub(debt)
+        self.agent_financials(actor_id)
+            .map_or(0, |financials| financials.net_worth_cents)
     }
 
     pub(crate) fn bot_note_action(&mut self, firm_id: &str, tick_end_ms: i64) {

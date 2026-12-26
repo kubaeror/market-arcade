@@ -7,6 +7,15 @@ impl World {
     /// rollovers.
     pub(crate) fn bot_roll_week(&mut self, firm_id: &str, now_ms: i64) {
         let week = crate::progression::time::week_index(now_ms);
+        let actor_id = self
+            .bots
+            .bots
+            .get(firm_id)
+            .filter(|bot| bot.week_index != week)
+            .map(|bot| bot.actor_id.clone());
+        if let Some(actor_id) = actor_id {
+            let _ = self.refresh_agent_accounting(&actor_id);
+        }
         let start_values = self
             .bots
             .bots
@@ -32,6 +41,15 @@ impl World {
     pub(crate) fn bot_charge_budget(&mut self, firm_id: &str, amount_cents: i64) -> bool {
         if amount_cents <= 0 {
             return self.bots.bots.get(firm_id).is_some_and(BotFirm::is_active);
+        }
+        let actor_id = self
+            .bots
+            .bots
+            .get(firm_id)
+            .filter(|bot| bot.is_active())
+            .map(|bot| bot.actor_id.clone());
+        if let Some(actor_id) = actor_id {
+            let _ = self.refresh_agent_accounting(&actor_id);
         }
         let Some(bot) = self.bots.bots.get_mut(firm_id) else {
             return false;

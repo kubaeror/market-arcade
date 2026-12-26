@@ -632,6 +632,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/operator/codes` | Bearer operator | `list_codes` |
 | `POST` | `/api/operator/codes` | Bearer operator | `create_code` |
 | `POST` | `/api/operator/codes/{code}/revoke` | Bearer operator | `revoke_code` |
+| `GET` | `/api/operator/economy/summary` | Bearer operator | `routes::economy::summary` |
 | `POST` | `/api/operator/lots/{id}/cancel` | Bearer operator | `crate::routes::lots::operator_cancel_lot` |
 | `GET` | `/api/operator/profiles` | Bearer operator | `list_profiles` |
 | `POST` | `/api/operator/profiles/purge` | Bearer operator | `purge_retired_profiles` |
@@ -2010,6 +2011,51 @@ intact (no clear-then-save window).
 "server_time_ms": 1766210000000 }`
 
 **Errors:** `400 confirmation_required`; `500 internal_error`.
+
+### `GET /api/operator/economy/summary`
+
+Read-only operator money-supply and macro-ledger summary. Requires
+`Authorization: Bearer <OPERATOR_KEY>`. Reports the total cash in profile,
+agent/venue and house wallets (including escrow), wallet splits, tracked
+external-sector net inflow/issuance/remittance, house fees, minted capital
+categories, conservation residual (`total_cents - external_net_inflow_cents`,
+zero for a conserved fresh world), wallet/active-agent counts and macro-account
+mirrors. No secrets, profile names or PII are included.
+
+**200 OK** (fields flattened at top level)
+
+```json
+{
+  "revision": 5,
+  "world_time_ms": 1766210000000,
+  "server_time_ms": 1766210000000,
+  "conservation_ok": true,
+  "macro_accounts": { "external_sector": -131820000, "vault_treasury": 20000000 },
+  "total_cents": 131820000,
+  "by_wallet": { "market_cents": 74300000, "vault_cents": 57520000 },
+  "profiles_cents": 0,
+  "agents_cents": 104820000,
+  "house_cents": 27000000,
+  "escrow_cents": 0,
+  "external_net_inflow_cents": 131820000,
+  "external_issuance_cents": 131820000,
+  "external_remittance_cents": 0,
+  "external_sector_balance_cents": -131820000,
+  "house_fees_cents": 0,
+  "minted_entrant_capital_cents": 0,
+  "minted_entrant_inventory_basis_cents": 0,
+  "minted_player_capital_cents": 0,
+  "minted_venue_seed_capital_cents": 104820000,
+  "minted_house_capital_cents": 27000000,
+  "minted_promo_budget_cents": 0,
+  "conservation_residual_cents": 0,
+  "wallet_count": 38,
+  "active_agent_count": 0
+}
+```
+
+**Errors:** `401 unauthorized`, `403 forbidden`, `429 rate_limited` (operator
+auth failures), `500 internal_error`.
 
 ### `GET /api/operator/world`
 

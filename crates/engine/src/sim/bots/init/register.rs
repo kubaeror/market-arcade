@@ -78,19 +78,111 @@ impl World {
             .saturating_sub(0)
             .max(0);
         let vault_cash = cash.saturating_sub(market_cash).max(0);
-        let account = self
-            .venue_accounts
-            .accounts
-            .entry(actor_id.clone())
-            .or_default();
-        if shared_seeded_actor {
-            account.market_cents = market_cash;
-            account.vault_cents = vault_cash;
-        } else {
-            account.market_cents = account.market_cents.max(market_cash);
-            account.vault_cents = account.vault_cents.max(vault_cash);
+        if crate::economy::open_venue_account(self, &actor_id).is_err() {
+            return String::new();
         }
-        let market_balance = account.market_cents;
+        let target_market = market_cash.max(0);
+        let target_vault = vault_cash.max(0);
+        let current_market = self.venue_balance(&actor_id, domain::enums::Wallet::Market);
+        let current_vault = self.venue_balance(&actor_id, domain::enums::Wallet::Vault);
+        let fresh_account = current_market == 0 && current_vault == 0 && !shared_seeded_actor;
+        let now = now_ms;
+        if fresh_account {
+            let market_funding = target_market.saturating_add(goods_basis.max(0));
+            if market_funding > 0
+                && crate::economy::fund_external_contribution(
+                    self,
+                    &actor_id,
+                    domain::enums::Wallet::Market,
+                    market_funding,
+                    crate::economy::ExternalFundingKind::EntrantCapital,
+                    Some(format!("bot_entrant:{actor_id}")),
+                    "Autonomous agent initial capital",
+                    now,
+                )
+                .is_err()
+            {
+                return String::new();
+            }
+            if target_vault > 0
+                && crate::economy::fund_external_contribution(
+                    self,
+                    &actor_id,
+                    domain::enums::Wallet::Vault,
+                    target_vault,
+                    crate::economy::ExternalFundingKind::EntrantCapital,
+                    Some(format!("bot_entrant:{actor_id}")),
+                    "Autonomous agent initial Vault capital",
+                    now,
+                )
+                .is_err()
+            {
+                return String::new();
+            }
+            if goods_basis > 0
+                && crate::economy::remit_to_external(
+                    self,
+                    &actor_id,
+                    domain::enums::Wallet::Market,
+                    goods_basis.max(0),
+                    "Seeded agent inventory purchase",
+                    now,
+                )
+                .is_err()
+            {
+                return String::new();
+            }
+            self.economy.minted_entrant_inventory_basis_cents = self
+                .economy
+                .minted_entrant_inventory_basis_cents
+                .saturating_add(goods_basis.max(0));
+        } else {
+            // Existing/shared legacy account: reconcile the target cash by
+            // tracked external funding/remittance rather than overwriting.
+            let reconcile = |world: &mut crate::world::World,
+                             wallet: domain::enums::Wallet,
+                             target: i64,
+                             current: i64|
+             -> bool {
+                match target.cmp(&current) {
+                    std::cmp::Ordering::Greater => crate::economy::fund_external_contribution(
+                        world,
+                        &actor_id,
+                        wallet,
+                        target - current,
+                        crate::economy::ExternalFundingKind::EntrantCapital,
+                        Some(format!("bot_entrant:{actor_id}")),
+                        "Autonomous agent capital reconciliation",
+                        now,
+                    )
+                    .is_ok(),
+                    std::cmp::Ordering::Less => crate::economy::remit_to_external(
+                        world,
+                        &actor_id,
+                        wallet,
+                        current - target,
+                        "Autonomous agent capital reconciliation",
+                        now,
+                    )
+                    .is_ok(),
+                    std::cmp::Ordering::Equal => true,
+                }
+            };
+            if !reconcile(
+                self,
+                domain::enums::Wallet::Market,
+                target_market,
+                current_market,
+            ) || !reconcile(
+                self,
+                domain::enums::Wallet::Vault,
+                target_vault,
+                current_vault,
+            ) {
+                return String::new();
+            }
+        }
+        let market_balance = self.venue_balance(&actor_id, domain::enums::Wallet::Market);
         self.market
             .actor_cash
             .insert(actor_id.clone(), market_balance);
@@ -143,9 +235,12 @@ impl World {
             last_net_worth_cents: total_capital,
             last_unrealized_pnl_cents: 0,
             last_report_week: 0,
+            computed_weekly_budget_cents: weekly_budget,
+            high_water_net_worth_cents: total_capital,
         };
         let key = bot.id.clone();
         self.bots.bots.insert(key, bot);
+        let _ = self.refresh_agent_accounting(&actor_id);
         actor_id
     }
 

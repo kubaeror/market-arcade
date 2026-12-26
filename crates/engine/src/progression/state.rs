@@ -431,7 +431,7 @@ impl crate::world::World {
         if self.profile(actor_id).is_some() {
             Ok(&mut self.ensure_progression_mut(actor_id)?.armory)
         } else {
-            self.ensure_venue_account(actor_id);
+            self.ensure_venue_account(actor_id)?;
             Ok(self
                 .progression
                 .actor_armory

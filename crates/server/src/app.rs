@@ -19,10 +19,12 @@ pub const MAX_JSON_BODY_BYTES: usize = 64 * 1024;
 /// Builds the full router for the API: `/api/*` REST + SSE, operator routes
 /// protected by constant-time bearer auth, and safe static `/images/{file}`.
 pub fn build_router(state: AppState) -> Router {
-    let operator = routes::operator::router().route_layer(middleware::from_fn_with_state(
-        state.clone(),
-        require_operator,
-    ));
+    let operator = routes::operator::router()
+        .merge(routes::economy::operator_router())
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_operator,
+        ));
     let client_errors = Router::new()
         .route(
             "/client-errors",

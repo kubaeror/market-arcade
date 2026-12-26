@@ -36,6 +36,7 @@ async fn history(
     let inventory_cost_basis_cents = world.profile_inventory_cost_basis(&profile.id);
     let live_inventory_fvm_cents = world.live_inventory_fvm_cents(&profile.id);
     let unrealized_pnl_cents = live_inventory_fvm_cents.saturating_sub(inventory_cost_basis_cents);
+    let financials = world.profile_financials(&profile.id).unwrap_or_default();
     Ok(Json(PortfolioHistoryResponse {
         profile_id: profile.id.clone(),
         count: items.len(),
@@ -45,6 +46,7 @@ async fn history(
         inventory_cost_basis_cents,
         inventory_value_cents: live_inventory_fvm_cents,
         unrealized_pnl_cents,
+        financials,
         revision: world.revision,
         world_time_ms: world.world_time_ms,
     }))

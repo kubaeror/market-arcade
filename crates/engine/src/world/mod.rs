@@ -171,6 +171,13 @@ pub struct World {
     /// Finite non-profile actor accounts for secondary venues.
     #[serde(default)]
     pub venue_accounts: VenueAccountsState,
+    /// Explicit macro ledger: external-sector funding, minted capital and
+    /// conservation counters (omitted when default for legacy snapshots).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::economy::EconomyState::is_default"
+    )]
+    pub economy: crate::economy::EconomyState,
     /// Progression placeholder.
     #[serde(default)]
     pub progression: ProgressionState,

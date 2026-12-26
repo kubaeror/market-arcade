@@ -48,7 +48,21 @@ impl crate::world::World {
         candidates.retain(|(_, sku)| self.is_sku_tradable(sku));
         candidates.sort();
         let actor = "bot:seed_maker";
-        self.adjust_actor_cash(actor, 1_000_000_000);
+        crate::economy::open_venue_account(self, actor)?;
+        let seed_cash = 1_000_000_000i64;
+        let current_cash = self.venue_balance(actor, domain::enums::Wallet::Market);
+        if current_cash < seed_cash {
+            crate::economy::fund_external_contribution(
+                self,
+                actor,
+                domain::enums::Wallet::Market,
+                seed_cash - current_cash,
+                crate::economy::ExternalFundingKind::VenueSeed,
+                Some("deterministic_liquidity_seed".to_string()),
+                "Deterministic liquidity seed funding",
+                now_ms,
+            )?;
+        }
         let mut seeded = 0usize;
         for (_, sku) in candidates.into_iter().take(sku_count) {
             if !self.is_sku_tradable(&sku) {

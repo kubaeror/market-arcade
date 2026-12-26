@@ -227,6 +227,18 @@ impl crate::world::World {
         if touched_market_maker {
             self.market_maker_after_trade(now_ms);
         }
+        let mut affected = vec![owner_id.to_string()];
+        for trade in &trades {
+            if !affected.contains(&trade.buyer_id) {
+                affected.push(trade.buyer_id.clone());
+            }
+            if !affected.contains(&trade.seller_id) {
+                affected.push(trade.seller_id.clone());
+            }
+        }
+        for actor in affected {
+            self.refresh_agent_accounting_if_bot(&actor);
+        }
         Ok(PlaceOrderOutcome {
             order: crate::market::book::order_view(&order),
             iceberg,

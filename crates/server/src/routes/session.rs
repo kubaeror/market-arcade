@@ -43,7 +43,7 @@ pub async fn select_session(
                 Ok((start, report)) => {
                     let profile = world
                         .profile(&request.profile_id)
-                        .map(profile_summary)
+                        .map(|profile| profile_summary(world, profile))
                         .ok_or(WorldError::ProfileNotFound)?;
                     Ok((start, report, profile))
                 }

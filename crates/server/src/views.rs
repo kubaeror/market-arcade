@@ -22,9 +22,9 @@ pub fn avatar_dto(profile: &Profile) -> AvatarDto {
     }
 }
 
-/// Builds a picker profile summary.
+/// Builds a picker profile summary with live net worth.
 #[must_use]
-pub fn profile_summary(profile: &Profile) -> ProfileSummary {
+pub fn profile_summary(world: &World, profile: &Profile) -> ProfileSummary {
     ProfileSummary {
         id: profile.id.clone(),
         name: profile.name.clone(),
@@ -32,7 +32,9 @@ pub fn profile_summary(profile: &Profile) -> ProfileSummary {
         difficulty: profile.difficulty,
         created_at_ms: profile.created_at_ms,
         last_played_at_ms: profile.last_played_at_ms,
-        net_worth_cents: profile.net_worth_cents(),
+        net_worth_cents: world
+            .live_profile_net_worth_cents(&profile.id)
+            .unwrap_or_else(|| profile.net_worth_cents()),
     }
 }
 
@@ -225,7 +227,9 @@ pub fn operator_profile_view(world: &World, profile: &Profile) -> OperatorProfil
             market_cents: profile.escrow.market_cents,
             vault_cents: profile.escrow.vault_cents,
         },
-        net_worth_cents: profile.net_worth_cents(),
+        net_worth_cents: world
+            .live_profile_net_worth_cents(&profile.id)
+            .unwrap_or_else(|| profile.net_worth_cents()),
         is_playing,
     }
 }

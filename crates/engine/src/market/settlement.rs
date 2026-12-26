@@ -254,6 +254,8 @@ impl crate::world::World {
         self.emit_fill_signals(&entry, params, fee_cents, trade_id);
         self.notify_fill_profiles(params, &entry, fee_cents, params.now_ms);
         self.record_fill_progress(params, &entry, fee_cents, sold_basis_cents, &sold_sources);
+        self.refresh_agent_accounting_if_bot(params.buyer_id);
+        self.refresh_agent_accounting_if_bot(params.seller_id);
         Ok(TradeView {
             tape_id: entry.id,
             trade_id,

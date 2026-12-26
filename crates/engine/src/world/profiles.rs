@@ -53,12 +53,6 @@ impl World {
         let id = self.allocate_profile_id();
         let starting_market = Money::from_cents(anchors.starting_market_cents);
         let starting_vault = Money::from_cents(anchors.starting_vault_cents);
-        let external_total =
-            starting_market
-                .checked_add(starting_vault)
-                .ok_or(WorldError::InvalidAmount(
-                    "starting balance overflow".to_string(),
-                ))?;
         let lockers = self.default_lockers();
         let contacts = initial_trust_state(&self.contacts, anchors.trust_multiplier_micro);
         let mut profile = Profile {
@@ -70,10 +64,7 @@ impl World {
             last_played_at_ms: None,
             retired: false,
             retired_at_ms: None,
-            balances: Balances {
-                market_cents: starting_market.cents(),
-                vault_cents: starting_vault.cents(),
-            },
+            balances: Balances::default(),
             escrow: Balances::default(),
             inventory_fvm_cents: 0,
             debt_cents: 0,
@@ -84,7 +75,8 @@ impl World {
             login_streak_days: 0,
             best_login_streak_days: 0,
             last_login_day: None,
-            external_inflow_cents: external_total.cents(),
+            external_inflow_cents: 0,
+            fees_cents: 0,
             settings: BTreeMap::new(),
             flags: BTreeSet::default(),
             journal: Vec::new(),
@@ -105,30 +97,34 @@ impl World {
             net_worth_history: Vec::new(),
         };
         let world_time_ms = self.world_time_ms;
-        profile.record_net_worth_point(world_time_ms, 0, 0, 0);
-        profile.push_journal(now_ms, world_time_ms, "profile_created", "Profile created");
         let profile_id = profile.id.clone();
+        profile.push_journal(now_ms, world_time_ms, "profile_created", "Profile created");
         self.profiles.push(profile);
-        self.push_ledger(
+        crate::economy::fund_external_contribution_with_ledger(
+            self,
             &profile_id,
             Wallet::Market,
             starting_market.cents(),
-            starting_market.cents(),
+            crate::economy::ExternalFundingKind::PlayerCapital,
             LedgerKind::StartingBalance,
             None,
             "Starting Market Balance",
             now_ms,
-        );
-        self.push_ledger(
+        )?;
+        crate::economy::fund_external_contribution_with_ledger(
+            self,
             &profile_id,
             Wallet::Vault,
             starting_vault.cents(),
-            starting_vault.cents(),
+            crate::economy::ExternalFundingKind::PlayerCapital,
             LedgerKind::StartingBalance,
             None,
             "Starting Vault Balance",
             now_ms,
-        );
+        )?;
+        if let Some(profile) = self.profile_mut(&profile_id) {
+            profile.record_net_worth_point(world_time_ms, 0, 0, 0);
+        }
         self.progression.players.insert(
             profile_id.clone(),
             crate::progression::state::PlayerProgression::default(),

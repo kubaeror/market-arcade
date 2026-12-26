@@ -379,6 +379,7 @@ impl World {
     /// releases all collateral back to the profile and books any remaining
     /// debt as bounded House bad debt. Never sends notifications or triggers
     /// liquidations.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn close_credit_for_retirement(&mut self, profile_id: &str, now_ms: i64) {
         let Some(account_before) = self.credit.accounts.get(profile_id).cloned() else {
             if let Some(profile) = self.profile_mut(profile_id) {
@@ -419,7 +420,14 @@ impl World {
                     .saturating_sub(loan.principal_cents.max(0))
                     .max(0);
                 if interest_paid > 0 {
-                    self.house_record_fee(interest_paid);
+                    let _ = crate::economy::house_collect_fee(
+                        self,
+                        interest_paid,
+                        Some(loan.id.clone()),
+                        "Credit interest",
+                        now_ms,
+                    );
+                    self.record_fee_paid(profile_id, interest_paid);
                     self.credit.total_interest_collected_cents = self
                         .credit
                         .total_interest_collected_cents

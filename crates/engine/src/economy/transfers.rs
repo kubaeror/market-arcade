@@ -282,5 +282,6 @@ pub fn post_fee_to_house(
         now_ms,
     )?;
     world.house_record_fee(amount_cents);
+    world.record_fee_paid(from, amount_cents);
     Ok(())
 }

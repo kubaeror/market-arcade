@@ -216,17 +216,14 @@ impl World {
             let Some(firm) = self.bots.bots.get(&firm_id).cloned() else {
                 continue;
             };
-            let net_worth = self.bot_net_worth_cents(&firm.actor_id);
-            let unrealized = self
-                .bot_inventory_value_cents(&firm.actor_id)
-                .saturating_add(self.prediction_position_value_cents(&firm.actor_id))
-                .saturating_sub(self.offline_profile_inventory_cost_basis(&firm.actor_id));
+            let fin = self.refresh_agent_accounting(&firm.actor_id);
+            let net_worth = fin.map_or_else(
+                || self.bot_net_worth_cents(&firm.actor_id),
+                |financials| financials.net_worth_cents,
+            );
+            let unrealized = fin.map_or(0, |financials| financials.unrealized_pnl_cents);
+            let realized = fin.map_or(0, |financials| financials.realized_pnl_cents);
             let week = crate::progression::time::week_index(tick_end_ms);
-            if let Some(bot) = self.bots.bots.get_mut(&firm_id) {
-                bot.last_net_worth_cents = net_worth;
-                bot.last_unrealized_pnl_cents = unrealized;
-                bot.realized_pnl_cents = net_worth.saturating_sub(bot.external_inflow_cents);
-            }
             let external = self
                 .bots
                 .bots
@@ -243,14 +240,6 @@ impl World {
             } else {
                 0
             };
-            self.update_league_bot_snapshot(
-                &firm.id,
-                net_worth,
-                external,
-                liquidation_value,
-                drawdown_bps,
-                tick_end_ms,
-            );
             let start_worth = self
                 .bots
                 .bots
@@ -293,7 +282,7 @@ impl World {
                         body: String::new(),
                         net_worth_change_cents: net_worth
                             .saturating_sub(firm.initial_capital_cents),
-                        realized_pnl_cents: firm.realized_pnl_cents,
+                        realized_pnl_cents: realized,
                         unrealized_pnl_cents: unrealized,
                         top_positions,
                         largest_trades: Vec::new(),

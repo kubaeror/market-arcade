@@ -13,6 +13,7 @@ pub mod codes;
 pub mod collections;
 pub mod contacts;
 pub mod credit;
+pub mod economy;
 pub mod exchange;
 pub mod games;
 pub mod hall_of_fame;

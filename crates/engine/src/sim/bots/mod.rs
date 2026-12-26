@@ -130,6 +130,13 @@ pub struct BotFirm {
     pub last_unrealized_pnl_cents: i64,
     #[serde(default)]
     pub last_report_week: u64,
+    /// Last auto-derived weekly risk budget (used to distinguish explicit
+    /// manual overrides from normal live updates).
+    #[serde(default)]
+    pub computed_weekly_budget_cents: i64,
+    /// High-water net worth used for drawdown throttling of risk budgets.
+    #[serde(default)]
+    pub high_water_net_worth_cents: i64,
 }
 
 impl BotFirm {

@@ -1219,10 +1219,18 @@ fn armory_redemption_lowers_theme_fvm_and_meta_for_profile_and_bot() {
     let (mut bot_control, _) = load_world_with_profile();
     let bot = "bot_armory_theme_test";
     for world in [&mut bot_world, &mut bot_control] {
-        world.ensure_venue_account(bot);
-        if let Some(account) = world.venue_accounts.accounts.get_mut(bot) {
-            account.vault_cents = 5_000;
-        }
+        engine::economy::open_venue_account(world, bot).expect("open bot");
+        engine::economy::fund_external_contribution(
+            world,
+            bot,
+            Wallet::Vault,
+            5_000,
+            engine::economy::ExternalFundingKind::VenueSeed,
+            None,
+            "explicit bot armory fixture funding",
+            T0,
+        )
+        .expect("explicit bot funding");
         armory::buy_armory_pass(world, bot, T0).expect("bot pass");
         armory::earn_profile_xp(world, bot, "quest", 5_000, T0);
     }

@@ -274,6 +274,9 @@ pub struct Profile {
     /// Cumulative external inflows (starting balances, codes, cash rewards).
     #[serde(default)]
     pub external_inflow_cents: i64,
+    /// Cumulative fees paid by the profile (tracked for live accounting).
+    #[serde(default)]
+    pub fees_cents: i64,
     /// Free-form UI/notification settings.
     #[serde(default)]
     pub settings: BTreeMap<String, Value>,

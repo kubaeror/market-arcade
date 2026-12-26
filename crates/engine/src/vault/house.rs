@@ -91,8 +91,18 @@ impl crate::world::World {
         if shortfall <= 0 {
             return 0;
         }
+        crate::economy::fund_external_contribution(
+            self,
+            crate::vault::state::HOUSE_TREASURY_ACTOR,
+            domain::Wallet::Vault,
+            shortfall,
+            crate::economy::ExternalFundingKind::HouseRecap,
+            Some("house_recap".to_string()),
+            "House Treasury external recapitalization",
+            now_ms,
+        )
+        .ok();
         let treasury = &mut self.vault.house.treasury;
-        treasury.reserve_cents = treasury.reserve_cents.saturating_add(shortfall);
         treasury.external_inflows_cents = treasury.external_inflows_cents.saturating_add(shortfall);
         treasury.last_recap_at_ms = now_ms;
         self.emit_mib(MibSignal::ExternalFlow {

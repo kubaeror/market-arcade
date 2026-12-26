@@ -369,17 +369,19 @@ impl World {
         let config = self.rules.market_maker.clone();
         let actor = MARKET_MAKER_ACTOR_ID.to_string();
         let active = self.select_market_maker_active_skus();
-        // The venue wallet is funded exactly once with configured capital.
-        self.venue_accounts.accounts.insert(
-            actor.clone(),
-            ActorVenueAccount {
-                market_cents: config.capital_cents.max(0),
-                vault_cents: 0,
-            },
-        );
-        self.market
-            .actor_cash
-            .insert(actor.clone(), config.capital_cents.max(0));
+        // The venue wallet is funded explicitly through the tracked external
+        // macro ledger exactly once with configured capital.
+        crate::economy::open_venue_account(self, &actor)?;
+        crate::economy::fund_external_contribution(
+            self,
+            &actor,
+            domain::enums::Wallet::Market,
+            config.capital_cents.max(0),
+            crate::economy::ExternalFundingKind::VenueSeed,
+            Some("backed_market_maker_capital".to_string()),
+            "Backed Market Maker initial capital",
+            self.world_time_ms,
+        )?;
         self.market_maker = MarketMakerVenueState {
             seeded: true,
             actor_id: actor.clone(),

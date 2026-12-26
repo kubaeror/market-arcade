@@ -34,7 +34,8 @@ pub fn seed_secondary_venues(world: &mut crate::world::World) -> Result<(), Worl
     let mut actors: Vec<(String, usize, usize, u64, bool)> = Vec::new();
     for contact in ContactId::ALL {
         let actor = contact_actor(contact);
-        world.ensure_venue_account(&actor);
+        let now_ms = world.world_time_ms;
+        crate::economy::ensure_funded_venue_seed_account(world, &actor, now_ms)?;
         let (stack_count, unique_count, stack_qty, deep) = if is_desk_contact(contact) {
             SECONDARY_DESK_PROFILE
         } else {
@@ -44,7 +45,8 @@ pub fn seed_secondary_venues(world: &mut crate::world::World) -> Result<(), Worl
     }
     for bot in VENUE_BOTS {
         let actor = bot_actor(bot.trim_start_matches("bot_"));
-        world.ensure_venue_account(&actor);
+        let now_ms = world.world_time_ms;
+        crate::economy::ensure_funded_venue_seed_account(world, &actor, now_ms)?;
         let (stack_count, unique_count, stack_qty, deep) = SECONDARY_BOT_PROFILE;
         actors.push((actor, stack_count, unique_count, stack_qty, deep));
     }

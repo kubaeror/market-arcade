@@ -447,6 +447,7 @@ pub fn initialize_new_world_with_pricebook(
         quiet: QuietState::default(),
         lots: LotsState::default(),
         venue_accounts: VenueAccountsState::default(),
+        economy: crate::economy::EconomyState::default(),
         progression: ProgressionState::default(),
         world_events: WorldEventsState::default(),
         leagues: LeaguesState::default(),

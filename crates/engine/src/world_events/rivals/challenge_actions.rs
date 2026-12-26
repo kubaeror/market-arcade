@@ -371,26 +371,17 @@ impl World {
                         Some("market") => Wallet::Market,
                         _ => Wallet::Vault,
                     };
-                    let balance_after = {
-                        let Some(profile) = self.profile_mut(profile_id) else {
-                            continue;
-                        };
-                        let slot = profile.balances.get_mut(wallet);
-                        *slot = slot.saturating_add(amount);
-                        profile.external_inflow_cents =
-                            profile.external_inflow_cents.saturating_add(amount);
-                        *slot
-                    };
-                    self.push_ledger(
+                    crate::economy::fund_external_contribution_with_ledger(
+                        self,
                         profile_id,
                         wallet,
                         amount,
-                        balance_after,
+                        crate::economy::ExternalFundingKind::Other,
                         LedgerKind::ExternalFlow,
                         Some(challenge.id.clone()),
                         "Rivalry challenge sponsor reward",
                         now_ms,
-                    );
+                    )?;
                     self.emit_mib(crate::mib::MibSignal::ExternalFlow {
                         profile_id: Some(profile_id.to_string()),
                         sku: None,

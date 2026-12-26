@@ -50,6 +50,21 @@ pub struct RivalView {
     pub capital_condition: String,
     pub public_volume_cents: i64,
     pub public_prints: u64,
+    /// Live net worth in cents when a concrete agent account exists.
+    #[serde(default)]
+    pub net_worth_cents: i64,
+    /// Live realized `PnL` in cents.
+    #[serde(default)]
+    pub realized_pnl_cents: i64,
+    /// Live unrealized `PnL` in cents.
+    #[serde(default)]
+    pub unrealized_pnl_cents: i64,
+    /// Cumulative fees paid in cents.
+    #[serde(default)]
+    pub fees_cents: i64,
+    /// Effective current weekly risk budget in cents.
+    #[serde(default)]
+    pub weekly_budget_cents: i64,
     pub assigned_at_ms: i64,
     pub path: String,
     pub ledger: RivalryLedgerEntry,

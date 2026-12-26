@@ -36,7 +36,7 @@ pub fn buy_armory_pass(
             return Err(WorldError::ProfileRetired);
         }
     } else {
-        let _ = world.ensure_venue_account(actor_id);
+        world.ensure_venue_account(actor_id)?;
     }
     let max_active = world.rules.armory.max_active_passes;
     let active = world
@@ -64,11 +64,14 @@ pub fn buy_armory_pass(
         "Armory Pass purchase",
         now_ms,
     )?;
-    world.house_record_fee(price);
-    {
-        let treasury = &mut world.vault.house.treasury;
-        treasury.reserve_cents = treasury.reserve_cents.saturating_add(price);
-    }
+    crate::economy::house_collect_fee(
+        world,
+        price,
+        Some("armory_pass".to_string()),
+        "Armory Pass purchase",
+        now_ms,
+    )?;
+    world.record_fee_paid(actor_id, price);
     let pass = {
         let state = world.ensure_armory_state_mut(actor_id)?;
         let serial = state.next_pass_serial;

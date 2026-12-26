@@ -550,7 +550,8 @@ fn market_auto_buy_and_seed_reject_non_tradables_and_skip_bots_for_promo_sells()
         promo.end_at_ms + overhang + 1,
     ];
     // Non-profile automated buyer account with a resting bid above cap.
-    world.ensure_venue_account("bot:test_buyer");
+    engine::economy::ensure_funded_venue_seed_account(&mut world, "bot:test_buyer", T0)
+        .expect("explicit buyer funding");
     for phase in phases {
         world.world_time_ms = phase;
         let bot_bid = OrderRequest {
@@ -1062,7 +1063,8 @@ fn a1_partner_channels_guard_promo_cost_basis_active_expired_and_post_overhang()
         .next()
         .expect("counterparty")
         .clone();
-    world.ensure_venue_account("bot_wanted_test");
+    engine::economy::ensure_funded_venue_seed_account(&mut world, "bot_wanted_test", T0)
+        .expect("explicit wanted bot funding");
     // Promo-purchased unique instance for instance-side coverage.
     let promo_instance = mint_promo_instance(&mut world, &alice, UNIQUE, 100_000);
     let instance_cap = guard_cap(&world, 100_000);
@@ -1245,7 +1247,8 @@ fn a1_partner_channels_guard_promo_cost_basis_active_expired_and_post_overhang()
 fn a1_lot_house_guard_caps_automated_bids_and_buy_now() {
     let (mut world, alice) = setup("Alice");
     let bot = "bot_lot_buyer".to_string();
-    world.ensure_venue_account(&bot);
+    engine::economy::ensure_funded_venue_seed_account(&mut world, &bot, T0)
+        .expect("explicit lot bot funding");
     fund_profile(&mut world, &alice, 50_000_000, 5_000_000);
     unlock(&mut world, &alice, ContactId::IrisChen, 3);
     let (promo, sale, _total) = buy_promo_stack(&mut world, &alice, STICKER, 6, 2);
@@ -1962,7 +1965,8 @@ fn mixed_promo_and_normal_stack_lots_are_guarded_per_lot_not_whole_qty() {
     );
 
     // Wanted automated ad
-    world.ensure_venue_account("bot_wanted_mixed");
+    engine::economy::ensure_funded_venue_seed_account(&mut world, "bot_wanted_mixed", T0)
+        .expect("explicit wanted bot funding");
     let ad = world
         .create_actor_wanted_ad(
             "bot_wanted_mixed",
@@ -2878,7 +2882,8 @@ fn promo_credit_collateral_valuation_uses_guarded_market_value() {
 fn legacy_lots_without_promo_metadata_stay_guarded_for_automated_buyers() {
     let (mut world, alice) = setup("Alice");
     let bot = "bot_legacy_lot_buyer".to_string();
-    world.ensure_venue_account(&bot);
+    engine::economy::ensure_funded_venue_seed_account(&mut world, &bot, T0)
+        .expect("explicit lot bot funding");
     fund_profile(&mut world, &alice, 50_000_000, 5_000_000);
     unlock(&mut world, &alice, ContactId::IrisChen, 3);
     // Instance legacy lot: inventory instance still carries promo flag/basis.

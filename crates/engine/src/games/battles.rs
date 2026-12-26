@@ -820,7 +820,17 @@ impl World {
                 now_ms,
             )?;
         }
-        trial.house_record_fee(total_fee);
+        crate::economy::house_collect_fee(
+            &mut trial,
+            total_fee,
+            Some(record_id.clone()),
+            "game battle entry fee",
+            now_ms,
+        )?;
+        trial.record_fee_paid(profile_id, fee);
+        for bot in &selected_bots {
+            trial.record_fee_paid(&bot.actor_id, fee);
+        }
 
         // 5. Roll every seat/case in documented deterministic order from one
         // shared stream and plan outcomes without minting yet.

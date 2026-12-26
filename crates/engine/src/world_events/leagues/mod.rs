@@ -59,8 +59,12 @@ impl World {
     /// calling `league_settle_week_with_values`.
     #[must_use]
     pub fn league_profile_net_worth_cents(&self, profile_id: &str) -> i64 {
-        self.profile(profile_id)
-            .map_or(0, super::super::profile::Profile::net_worth_cents)
+        self.live_profile_net_worth_cents(profile_id)
+            .or_else(|| {
+                self.profile(profile_id)
+                    .map(super::super::profile::Profile::net_worth_cents)
+            })
+            .unwrap_or(0)
     }
 
     /// World helper for cumulative external inflows (Task 10 loan
@@ -75,6 +79,7 @@ impl World {
     /// inventory FVM − debt, floored at zero).
     #[must_use]
     pub fn league_liquidation_value_proxy_cents(&self, profile_id: &str) -> i64 {
+        let inventory = self.live_inventory_fvm_cents(profile_id);
         self.profile(profile_id).map_or(0, |profile| {
             profile
                 .balances
@@ -82,7 +87,7 @@ impl World {
                 .saturating_add(profile.balances.vault_cents)
                 .saturating_add(profile.escrow.market_cents)
                 .saturating_add(profile.escrow.vault_cents)
-                .saturating_add(profile.inventory_fvm_cents)
+                .saturating_add(inventory)
                 .saturating_sub(profile.debt_cents)
                 .max(0)
         })

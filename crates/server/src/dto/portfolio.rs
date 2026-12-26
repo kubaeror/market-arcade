@@ -21,6 +21,8 @@ pub struct PortfolioHistoryResponse {
     pub inventory_value_cents: i64,
     /// Current unrealized inventory P&L in cents.
     pub unrealized_pnl_cents: i64,
+    /// Live per-profile financial projection.
+    pub financials: engine::economy::AgentFinancials,
     /// World revision.
     pub revision: u64,
     /// World game time.

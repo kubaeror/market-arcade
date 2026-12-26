@@ -119,7 +119,14 @@ impl crate::world::World {
                     "OTC commission",
                     now_ms,
                 )?;
-                self.house_record_fee(fee);
+                crate::economy::house_collect_fee(
+                    self,
+                    fee,
+                    Some(trade_id.clone()),
+                    "OTC commission",
+                    now_ms,
+                )?;
+                self.record_fee_paid(profile_id, fee);
             }
             self.credit_venue_wallet(
                 &desk_actor,
@@ -369,7 +376,14 @@ impl crate::world::World {
                     "OTC commission",
                     now_ms,
                 )?;
-                self.house_record_fee(fee);
+                crate::economy::house_collect_fee(
+                    self,
+                    fee,
+                    Some(trade_id.clone()),
+                    "OTC commission",
+                    now_ms,
+                )?;
+                self.record_fee_paid(profile_id, fee);
             }
             realized_pnl_cents = gross.saturating_sub(fee).saturating_sub(basis_given);
             let entry = self.print_secondary_fill(

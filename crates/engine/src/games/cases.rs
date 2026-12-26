@@ -181,7 +181,14 @@ impl World {
             "game case open",
             now_ms,
         )?;
-        trial.house_record_fee(total_cost_cents);
+        crate::economy::house_collect_fee(
+            &mut trial,
+            total_cost_cents,
+            Some(record_id.clone()),
+            "game case open",
+            now_ms,
+        )?;
+        trial.record_fee_paid(profile_id, total_cost_cents);
 
         let big_pull_threshold = Some(trial.rules.crafting.containers.big_pull_threshold_cents);
         let provenance_note = format!("{profile_id} opened {}", case.id);

@@ -296,7 +296,15 @@ impl World {
             .saturating_sub(principal_paid)
             .max(0);
         if interest_paid > 0 {
-            self.house_record_fee(interest_paid);
+            crate::economy::house_collect_fee(
+                self,
+                interest_paid,
+                Some(loan.id.clone()),
+                "Credit interest",
+                now_ms,
+            )
+            .ok();
+            self.record_fee_paid(actor_id, interest_paid);
             self.credit.total_interest_collected_cents = self
                 .credit
                 .total_interest_collected_cents

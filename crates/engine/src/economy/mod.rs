@@ -1,9 +1,20 @@
 //! Shared economy helpers: atomic account-to-account cash transfers,
-//! conservation-friendly house fee routing and public actor labels.
+//! conservation-friendly house fee routing, explicit external-sector funding,
+//! money-supply metrics and live per-agent accounting.
 
-mod transfers;
+pub mod accounts;
+pub mod metrics;
+pub mod transfers;
+pub mod treasury;
 
+pub use accounts::{AgentFinancials, agent_risk_budget, refresh_agent_accounting};
+pub use metrics::{MoneyByWallet, MoneySupplySnapshot, money_supply};
 pub use transfers::{
     credit_existing_account, post_fee_to_house, post_transfer, post_transfer_cross,
     public_actor_label, transfer_notes,
+};
+pub use treasury::{
+    EXTERNAL_SECTOR_ACTOR, EconomyState, ExternalFundingKind, ensure_funded_venue_seed_account,
+    fund_external_contribution, fund_external_contribution_with_ledger, house_collect_fee,
+    open_venue_account, remit_to_external,
 };

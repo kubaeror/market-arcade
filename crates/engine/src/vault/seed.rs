@@ -48,14 +48,42 @@ pub fn seed_initial_vault(
         let treasury = &mut world.vault.house.treasury;
         treasury.target_cents = target;
         treasury.min_operating_cents = min_operating;
-        treasury.reserve_cents = target.max(0);
+        treasury.reserve_cents = 0;
+        treasury.external_inflows_cents = 0;
     }
-    if world.vault.house.trade_desk.cash_cents == 0 {
-        world.vault.house.trade_desk.cash_cents = target / 10;
-    }
-    if world.vault.house.retail.cash_cents == 0 {
-        world.vault.house.retail.cash_cents = target / 10;
-    }
+    world.vault.house.trade_desk.cash_cents = 0;
+    world.vault.house.retail.cash_cents = 0;
+    let now_ms = world.world_time_ms;
+    crate::economy::fund_external_contribution(
+        world,
+        crate::vault::state::HOUSE_TREASURY_ACTOR,
+        domain::enums::Wallet::Vault,
+        target,
+        crate::economy::ExternalFundingKind::HouseSeed,
+        Some("vault_house_seed:treasury".to_string()),
+        "House Treasury initial capital",
+        now_ms,
+    )?;
+    crate::economy::fund_external_contribution(
+        world,
+        crate::vault::state::HOUSE_RETAIL_ACTOR,
+        domain::enums::Wallet::Vault,
+        target / 10,
+        crate::economy::ExternalFundingKind::HouseSeed,
+        Some("vault_house_seed:retail".to_string()),
+        "Retail Book initial working capital",
+        now_ms,
+    )?;
+    crate::economy::fund_external_contribution(
+        world,
+        crate::vault::state::HOUSE_TRADE_DESK_ACTOR,
+        domain::enums::Wallet::Vault,
+        target / 10,
+        crate::economy::ExternalFundingKind::HouseSeed,
+        Some("vault_house_seed:trade_desk".to_string()),
+        "Trade Desk initial working capital",
+        now_ms,
+    )?;
     if world.vault_virtual_stock_enabled() {
         // Large/full catalog mode: derive deterministic supply lazily on
         // demand instead of materializing per-SKU concrete house stock and

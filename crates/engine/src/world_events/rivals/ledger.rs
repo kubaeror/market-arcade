@@ -260,6 +260,12 @@ impl World {
             rival_id: firm.id.clone(),
             ..RivalryLedgerEntry::default()
         };
+        let actor_id = self
+            .bots
+            .bots
+            .get(&firm.id)
+            .map_or_else(|| format!("bot_{}", firm.id), |bot| bot.actor_id.clone());
+        let financials = self.agent_financials(&actor_id);
         RivalView {
             firm_id: firm.id.clone(),
             name: firm.name.clone(),
@@ -276,6 +282,11 @@ impl World {
             capital_condition: self.rival_capital_condition(&firm.id).to_string(),
             public_volume_cents: stats.volume_cents,
             public_prints: stats.prints,
+            net_worth_cents: financials.map_or(0, |f| f.net_worth_cents),
+            realized_pnl_cents: financials.map_or(0, |f| f.realized_pnl_cents),
+            unrealized_pnl_cents: financials.map_or(0, |f| f.unrealized_pnl_cents),
+            fees_cents: financials.map_or(0, |f| f.fees_cents),
+            weekly_budget_cents: financials.map_or(0, |f| f.weekly_budget_cents),
             assigned_at_ms: 0,
             path: String::new(),
             ledger,

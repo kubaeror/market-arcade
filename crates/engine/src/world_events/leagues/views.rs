@@ -152,6 +152,10 @@ impl World {
                     });
                     (change, score)
                 });
+                let live_financials = self.agent_financials(&profile.id).unwrap_or_default();
+                let live_net_worth = self
+                    .live_profile_net_worth_cents(&profile.id)
+                    .unwrap_or_else(|| profile.net_worth_cents());
                 profiles_count += 1;
                 items.push(LeaderboardItem {
                     rank: 0,
@@ -164,10 +168,13 @@ impl World {
                     difficulty: Some(profile.difficulty.as_str().to_string()),
                     division_id: membership.map(|m| m.division_id.clone()),
                     titles: profile.titles.clone(),
-                    net_worth_cents: profile.net_worth_cents(),
+                    net_worth_cents: live_net_worth,
                     change_7d_cents: change_7d,
                     week_score_cents: week_score,
                     external_inflow_cents: profile.external_inflow_cents,
+                    realized_pnl_cents: live_financials.realized_pnl_cents,
+                    unrealized_pnl_cents: live_financials.unrealized_pnl_cents,
+                    fees_cents: live_financials.fees_cents,
                 });
             }
         }
@@ -178,18 +185,48 @@ impl World {
                 if self.leagues.bankrupt_firms.contains(&firm.id) {
                     continue;
                 }
-                let net_worth =
-                    if let Some(snapshot) = self.leagues.league.bot_snapshots.get(&firm.id) {
-                        snapshot.net_worth_cents
+                let live_bot = self
+                    .bots
+                    .bots
+                    .get(&firm.id)
+                    .filter(|bot| bot.is_active())
+                    .map(|bot| (bot.actor_id.clone(), bot.external_inflow_cents));
+                let (net_worth, external_inflow_cents, financials) = if let Some((actor_id, ext)) =
+                    live_bot.as_ref()
+                {
+                    if let Some(fin) = self.agent_financials(actor_id) {
+                        (fin.net_worth_cents, *ext, Some(fin))
                     } else {
-                        let multiplier = self.bot_difficulty_multiplier_micro(firm);
-                        crate::valuation::mul_div_sat(
-                            self.bot_synthetic_net_worth(firm).max(1),
-                            multiplier,
-                            1_000_000,
-                        )
-                        .max(1)
-                    };
+                        let net_worth = if let Some(snapshot) =
+                            self.leagues.league.bot_snapshots.get(&firm.id)
+                        {
+                            snapshot.net_worth_cents
+                        } else {
+                            let multiplier = self.bot_difficulty_multiplier_micro(firm);
+                            crate::valuation::mul_div_sat(
+                                self.bot_synthetic_net_worth(firm).max(1),
+                                multiplier,
+                                1_000_000,
+                            )
+                            .max(1)
+                        };
+                        (net_worth, *ext, None)
+                    }
+                } else {
+                    let net_worth =
+                        if let Some(snapshot) = self.leagues.league.bot_snapshots.get(&firm.id) {
+                            snapshot.net_worth_cents
+                        } else {
+                            let multiplier = self.bot_difficulty_multiplier_micro(firm);
+                            crate::valuation::mul_div_sat(
+                                self.bot_synthetic_net_worth(firm).max(1),
+                                multiplier,
+                                1_000_000,
+                            )
+                            .max(1)
+                        };
+                    (net_worth, 0, None)
+                };
                 let division_id =
                     self.sorted_divisions()
                         .into_iter()
@@ -236,7 +273,10 @@ impl World {
                     net_worth_cents: net_worth,
                     change_7d_cents: None,
                     week_score_cents: week_score,
-                    external_inflow_cents: 0,
+                    external_inflow_cents,
+                    realized_pnl_cents: financials.map_or(0, |f| f.realized_pnl_cents),
+                    unrealized_pnl_cents: financials.map_or(0, |f| f.unrealized_pnl_cents),
+                    fees_cents: financials.map_or(0, |f| f.fees_cents),
                 });
             }
         }

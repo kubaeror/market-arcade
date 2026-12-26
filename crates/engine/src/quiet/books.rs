@@ -132,7 +132,10 @@ impl crate::world::World {
             let id = format!("qc_{serial}");
             let label = labels[index].to_string();
             let actor_id = format!("quiet_{id}");
-            self.ensure_venue_account(&actor_id);
+            let now_ms = self.world_time_ms;
+            if crate::economy::ensure_funded_venue_seed_account(self, &actor_id, now_ms).is_err() {
+                continue;
+            }
             let capital_cents = self.venue_balance(&actor_id, domain::enums::Wallet::Vault);
             let mut rng = StreamRng::derive(self.seed, "quiet_books", fnv1a(id.as_bytes()));
             if !stackables.is_empty() {

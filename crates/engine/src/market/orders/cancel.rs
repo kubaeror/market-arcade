@@ -96,6 +96,7 @@ impl crate::world::World {
         if bump_revision {
             self.revision = self.revision.saturating_add(1);
         }
+        self.refresh_agent_accounting_if_bot(&order.owner_id);
         Ok(CancelOrderOutcome {
             order: order_view(&cancelled),
             cancelled: true,

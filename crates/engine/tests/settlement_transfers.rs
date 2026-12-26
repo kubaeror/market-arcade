@@ -11,7 +11,7 @@ mod common;
 use domain::enums::{ContactId, Difficulty, Venue, Wallet};
 use engine::WorldError;
 use engine::credit::HOUSE_LIQUIDATION_ACTOR;
-use engine::economy::{post_transfer, public_actor_label};
+use engine::economy::{open_venue_account, post_transfer, public_actor_label};
 use engine::exchange::{
     ExchangeOfferRequest, OfferStatus, PartnerItemSide, PartnerModel, StackLine, partner_inventory,
     partner_line_value_cents, resolve_partner,
@@ -1807,7 +1807,7 @@ fn public_labels_alias_house_market_maker_liquidation_seeded_and_unknown_actors(
 fn market_maker_fill_labels_and_ledger_copy_use_public_alias() {
     let (mut world, bob) = setup("Bob");
     fund(&mut world, &bob, 0, 100_000);
-    world.ensure_venue_account(MARKET_MAKER_ACTOR_ID);
+    open_venue_account(&mut world, MARKET_MAKER_ACTOR_ID).expect("explicit zero mm account");
     world
         .mint_stack(MARKET_MAKER_ACTOR_ID, STICKER, 2, 200, "mm", None, None)
         .expect("mm inventory");
@@ -2220,12 +2220,18 @@ fn non_profile_wanted_participants_credit_existing_accounts_without_mint() {
 
     // Non-profile poster expiry via direct expiry check (entry path).
     let poster = "bot:wanted_adopt_poster";
-    world.ensure_venue_account(poster);
-    {
-        let account = world.venue_accounts.accounts.get_mut(poster).unwrap();
-        account.vault_cents = 1_000;
-        account.market_cents = 0;
-    }
+    open_venue_account(&mut world, poster).expect("open poster account");
+    engine::economy::fund_external_contribution(
+        &mut world,
+        poster,
+        Wallet::Vault,
+        1_000,
+        engine::economy::ExternalFundingKind::VenueSeed,
+        None,
+        "explicit poster fixture funding",
+        T0,
+    )
+    .expect("fund poster");
     let expiring = world
         .create_actor_wanted_ad(
             poster,

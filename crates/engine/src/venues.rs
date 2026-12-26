@@ -217,37 +217,23 @@ impl crate::world::World {
             .unwrap_or(1)
     }
 
-    /// Ensures a non-profile actor has a seeded finite account.
-    pub fn ensure_venue_account(&mut self, actor_id: &str) -> ActorVenueAccount {
-        if let Some(account) = self.venue_accounts.accounts.get(actor_id) {
-            return *account;
-        }
-        let (default_market, vault_cents) = if actor_id.starts_with("quiet_") {
-            (0, 750_000)
-        } else if actor_id.starts_with(CONTACT_PREFIX) {
-            (5_000_000, 3_000_000)
-        } else if actor_id.starts_with(BOT_PREFIX) {
-            (1_000_000, 1_000_000)
-        } else {
-            (500_000, 500_000)
-        };
-        let market_cents = self
-            .market
-            .actor_cash
-            .get(actor_id)
-            .copied()
-            .unwrap_or(default_market);
-        let account = ActorVenueAccount {
-            market_cents,
-            vault_cents,
-        };
+    /// Returns an existing finite non-profile actor account. Never
+    /// auto-provisions or funds unknown actors: callers must explicitly open a
+    /// zero account and fund it through the tracked external ledger.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::ProfileNotFound`] when `actor_id` has no explicit
+    /// venue account.
+    pub fn ensure_venue_account(
+        &mut self,
+        actor_id: &str,
+    ) -> Result<ActorVenueAccount, WorldError> {
         self.venue_accounts
             .accounts
-            .insert(actor_id.to_string(), account);
-        self.market
-            .actor_cash
-            .insert(actor_id.to_string(), market_cents);
-        account
+            .get(actor_id)
+            .copied()
+            .ok_or(WorldError::ProfileNotFound)
     }
 
     /// Whether `actor_id` already owns `wallet` (profiles, built-in house
@@ -353,11 +339,9 @@ impl crate::world::World {
                 return Ok(next);
             }
         }
-        let account = self
-            .venue_accounts
-            .accounts
-            .entry(actor_id.to_string())
-            .or_default();
+        let Some(account) = self.venue_accounts.accounts.get_mut(actor_id) else {
+            return Err(WorldError::ProfileNotFound);
+        };
         let slot = match wallet {
             Wallet::Market => &mut account.market_cents,
             Wallet::Vault => &mut account.vault_cents,
@@ -395,8 +379,9 @@ impl crate::world::World {
         if amount_cents <= 0 {
             return Ok(self.venue_balance(actor_id, wallet));
         }
+        let is_profile = self.profile(actor_id).is_some();
         let after = self.mutate_venue_balance(actor_id, wallet, -amount_cents)?;
-        if self.profile(actor_id).is_some() {
+        if is_profile {
             self.push_ledger(
                 actor_id,
                 wallet,
@@ -407,6 +392,8 @@ impl crate::world::World {
                 note,
                 now_ms,
             );
+        } else {
+            self.refresh_agent_accounting_if_bot(actor_id);
         }
         Ok(after)
     }
@@ -426,10 +413,11 @@ impl crate::world::World {
         if amount_cents <= 0 {
             return self.venue_balance(actor_id, wallet);
         }
+        let is_profile = self.profile(actor_id).is_some();
         let Ok(after) = self.mutate_venue_balance(actor_id, wallet, amount_cents) else {
             return self.venue_balance(actor_id, wallet);
         };
-        if self.profile(actor_id).is_some() {
+        if is_profile {
             self.push_ledger(
                 actor_id,
                 wallet,
@@ -440,6 +428,8 @@ impl crate::world::World {
                 note,
                 now_ms,
             );
+        } else {
+            self.refresh_agent_accounting_if_bot(actor_id);
         }
         after
     }

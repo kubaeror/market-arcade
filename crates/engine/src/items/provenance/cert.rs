@@ -307,11 +307,14 @@ impl crate::world::World {
             );
         }
         {
-            let treasury = &mut self.vault.house.treasury;
-            treasury.fees_cents = treasury.fees_cents.saturating_add(preview.fee_cents);
-            treasury.realized_pnl_cents = treasury
-                .realized_pnl_cents
-                .saturating_add(preview.fee_cents);
+            crate::economy::house_collect_fee(
+                self,
+                preview.fee_cents,
+                Some(cert_id.clone()),
+                "Curator Certification fee",
+                now_ms,
+            )?;
+            self.record_fee_paid(profile_id, preview.fee_cents);
         }
         let premium_hook = self.refresh_sku_attribute_premium(&sku)?;
         self.emit_mib(MibSignal::AttentionSignal {
@@ -446,7 +449,14 @@ impl crate::world::World {
             "Curator Certification fee",
             now_ms,
         )?;
-        self.house_record_fee(fee_cents);
+        crate::economy::house_collect_fee(
+            self,
+            fee_cents,
+            Some(cert_id.clone()),
+            "Curator Certification fee",
+            now_ms,
+        )?;
+        self.record_fee_paid(actor_id, fee_cents);
         let owner_handle = actor_handle(self, actor_id);
         let sku = instance.sku.clone();
         {

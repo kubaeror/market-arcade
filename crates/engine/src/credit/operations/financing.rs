@@ -105,7 +105,14 @@ impl World {
                 "Credit origination fee",
                 now_ms,
             )?;
-            self.house_record_fee(fee);
+            crate::economy::house_collect_fee(
+                self,
+                fee,
+                Some(loan_id.clone()),
+                "Credit origination fee",
+                now_ms,
+            )?;
+            self.record_fee_paid(actor_id, fee);
         }
         self.credit.house_credit_outstanding_cents = self
             .credit
@@ -249,7 +256,14 @@ impl World {
             .saturating_sub(principal_paid)
             .max(0);
         if interest_paid > 0 {
-            trial.house_record_fee(interest_paid);
+            crate::economy::house_collect_fee(
+                &mut trial,
+                interest_paid,
+                Some(loan.id.clone()),
+                "Credit interest",
+                now_ms,
+            )?;
+            trial.record_fee_paid(actor_id, interest_paid);
             trial.credit.total_interest_collected_cents = trial
                 .credit
                 .total_interest_collected_cents
