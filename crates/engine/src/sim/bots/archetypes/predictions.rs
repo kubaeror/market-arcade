@@ -100,7 +100,7 @@ impl World {
     }
 
     pub(crate) fn bot_analyst(&mut self, firm: &BotFirm, now_ms: i64) {
-        let market_ids: Vec<String> = self.predictions.markets.keys().cloned().collect();
+        let market_ids: Vec<String> = self.predictions.markets.keys().take(64).cloned().collect();
         let _ = self.bot_prediction_trade_with_threshold(firm, &market_ids, now_ms, false, 150, 2);
     }
 
@@ -115,7 +115,12 @@ impl World {
             return BotActionOutcome::Skipped;
         }
         let market_ids = if opp.prediction_market_ids.is_empty() {
-            self.predictions.markets.keys().cloned().collect::<Vec<_>>()
+            self.predictions
+                .markets
+                .keys()
+                .take(64)
+                .cloned()
+                .collect::<Vec<_>>()
         } else {
             opp.prediction_market_ids.clone()
         };
@@ -178,7 +183,6 @@ impl World {
                     .execute_prediction_trade(&firm.actor_id, &request, now_ms)
                     .is_ok()
                 {
-                    self.bot_note_action(&firm.id, now_ms);
                     trades += 1;
                     traded_any = true;
                 }
@@ -196,7 +200,6 @@ impl World {
                     .execute_prediction_trade(&firm.actor_id, &request, now_ms)
                     .is_ok()
                 {
-                    self.bot_note_action(&firm.id, now_ms);
                     trades += 1;
                     traded_any = true;
                 }
@@ -242,7 +245,6 @@ impl World {
                         }
                         match self.execute_prediction_trade(&firm.actor_id, &request, now_ms) {
                             Ok(_) => {
-                                self.bot_note_action(&firm.id, now_ms);
                                 trades += 1;
                                 did_trade = true;
                                 traded_any = true;

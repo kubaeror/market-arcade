@@ -1160,7 +1160,6 @@ impl World {
                     crate::progression::armory::XP_CONTAINER_OPEN * result.opened_qty,
                     now_ms,
                 );
-                self.bot_note_action(&firm.id, now_ms);
                 return true;
             }
         }

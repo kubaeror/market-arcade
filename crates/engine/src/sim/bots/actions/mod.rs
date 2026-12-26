@@ -124,9 +124,6 @@ impl World {
             }
             self.bot_book_cache_note_placed(&outcome.order.id);
             self.bot_book_cache_note_trades(&outcome.trades);
-            if !outcome.trades.is_empty() {
-                self.bot_note_action(firm_id, now_ms);
-            }
             true
         } else {
             if is_buy {
@@ -206,7 +203,6 @@ impl World {
                 self.bot_refund_budget(firm_id, required.saturating_sub(gross).max(0));
             }
             if filled_qty > 0 {
-                self.bot_note_action(firm_id, now_ms);
                 let _ = crate::progression::armory::earn_armory_xp(
                     self,
                     &firm.actor_id,
@@ -392,14 +388,8 @@ impl World {
         if self.preview_buyback(&firm.actor_id, &request).is_err() {
             return false;
         }
-        match self.execute_buyback(&firm.actor_id, &request, now_ms) {
-            Ok(result) => {
-                self.bot_note_action(firm_id, now_ms);
-                let _ = result;
-                true
-            }
-            Err(_) => false,
-        }
+        self.execute_buyback(&firm.actor_id, &request, now_ms)
+            .is_ok()
     }
 
     pub(crate) fn bot_inventory_delta_after_trade(
@@ -408,8 +398,7 @@ impl World {
         actor_id: &str,
         now_ms: i64,
     ) -> bool {
-        let _ = actor_id;
-        self.bot_note_action(firm_id, now_ms);
+        let _ = (firm_id, actor_id);
         let _ = crate::progression::armory::earn_armory_xp(
             self,
             actor_id,

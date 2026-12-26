@@ -196,6 +196,17 @@ impl crate::world::World {
                         .instances
                         .get(id)
                         .map(|instance| instance.owner_id.clone());
+                    if let Some(old_owner) = old_owner.as_deref()
+                        && old_owner != profile_id
+                    {
+                        self.record_supply_transfer(
+                            &request.sku,
+                            1,
+                            old_owner,
+                            profile_id,
+                            Some(id),
+                        )?;
+                    }
                     {
                         let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                             WorldError::InstanceNotFound {
@@ -327,6 +338,17 @@ impl crate::world::World {
                         .instances
                         .get(id)
                         .map(|instance| instance.owner_id.clone());
+                    if let Some(old_owner) = old_owner.as_deref()
+                        && old_owner != desk_actor
+                    {
+                        self.record_supply_transfer(
+                            &request.sku,
+                            1,
+                            old_owner,
+                            &desk_actor,
+                            Some(id),
+                        )?;
+                    }
                     {
                         let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                             WorldError::InstanceNotFound {

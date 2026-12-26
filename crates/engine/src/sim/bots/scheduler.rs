@@ -21,7 +21,7 @@
 //! honored directly and exported so T48 can add deadline/catch-up handling on
 //! top without changing the scheduler contract.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +35,16 @@ use crate::world::World;
 const OPPORTUNITY_LIMIT: usize = 64;
 /// Maximum bounded book-index SKUs inspected while building gap queues.
 const BOOK_GAP_SKU_LIMIT: usize = 48;
+/// Maximum map entries inspected per opportunity source each tick.
+const OPPORTUNITY_MAP_SCAN_LIMIT: usize = 256;
+/// Maximum Quiet counterparties inspected per tick.
+const QUIET_COUNTERPARTY_LIMIT: usize = 8;
+/// Maximum SKU groups inspected per Quiet counterparty per tick.
+const QUIET_SKU_SCAN_LIMIT: usize = 4;
+/// Maximum inventory ids inspected per Quiet SKU group per tick.
+const QUIET_ITEM_SCAN_LIMIT: usize = 4;
+/// Maximum Quiet counterparty-item candidates retained per tick.
+const QUIET_OPPORTUNITY_LIMIT: usize = 32;
 /// Maximum distinct successful actors retained per venue in metrics.
 const MAX_SUCCESS_ACTORS_PER_VENUE: usize = 64;
 
@@ -263,9 +273,19 @@ pub struct BotSchedulerTickStats {
     pub venue_actions: BTreeMap<String, u32>,
     /// Bounded book-index SKUs inspected while building opportunity queues.
     pub order_book_skus_visited: u32,
-    /// Fairness window budget copied from `SimulationSchedulerConfig` (T48).
+    /// Bounded opportunity-map entries scanned while rebuilding queues.
+    pub opportunity_entries_scanned: u32,
+    /// Bounded Quiet inventory index entries inspected while rebuilding queues.
+    pub quiet_inventory_items_visited: u32,
+    /// Fairness window budget enforced by overdue-first selection.
     pub fairness_window_ticks: u64,
-    /// Per-agent action cap copied from `SimulationSchedulerConfig`.
+    /// Active agents overdue at the start of the tick.
+    pub fairness_overdue_agents: u32,
+    /// Action slots assigned to overdue agents this tick.
+    pub fairness_overdue_served: u32,
+    /// Active agents still missing a turn inside the fairness window.
+    pub fairness_window_violations: u32,
+    /// Per-agent action cap enforced from `SimulationSchedulerConfig`.
     pub max_actions_per_agent_per_tick: u32,
     /// Deadline hook budget copied from `SimulationSchedulerConfig` (T48).
     pub tick_deadline_ms: u64,
@@ -278,10 +298,6 @@ pub struct BotSchedulerRuntime {
     pub last_tick: Option<u64>,
     /// Last tick stats.
     pub stats: BotSchedulerTickStats,
-    /// Last tick during which each agent received a fair turn.
-    pub last_turn_tick: BTreeMap<String, u64>,
-    /// Selected agents in the last tick.
-    pub last_selected: BTreeSet<String>,
 }
 
 /// Compact persisted scheduler state stored in `BotsState`.
@@ -290,17 +306,22 @@ pub struct BotSchedulerState {
     /// Persistent fair per-archetype turn cursors.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub cursors: BTreeMap<String, u64>,
+    /// Persistent last selected tick per agent for window enforcement.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub last_turns: BTreeMap<String, u64>,
     /// Bounded cumulative activity metrics.
     #[serde(default, skip_serializing_if = "BotActivityMetrics::is_empty")]
     pub metrics: BotActivityMetrics,
-    /// Transient per-tick stats/turn tracking (never serialized).
+    /// Transient per-tick stats (never serialized).
     #[serde(skip, default)]
     pub runtime: BotSchedulerRuntime,
 }
 
 impl PartialEq for BotSchedulerState {
     fn eq(&self, other: &Self) -> bool {
-        self.cursors == other.cursors && self.metrics == other.metrics
+        self.cursors == other.cursors
+            && self.last_turns == other.last_turns
+            && self.metrics == other.metrics
     }
 }
 
@@ -309,8 +330,18 @@ impl Eq for BotSchedulerState {}
 impl BotSchedulerState {
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.cursors.is_empty() && self.metrics.is_empty()
+        self.cursors.is_empty() && self.last_turns.is_empty() && self.metrics.is_empty()
     }
+}
+
+/// Bounded Quiet counterparty item candidate built once per tick from the
+/// owner/SKU inventory index instead of scanning global inventories per action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BotQuietOpportunity {
+    pub(crate) counterparty_id: String,
+    pub(crate) receive_instance: Option<String>,
+    pub(crate) receive_stack: Option<(String, u64)>,
+    pub(crate) fvm_cents: i64,
 }
 
 /// Bounded per-tick opportunity queues built once and shared by all actions.
@@ -320,11 +351,20 @@ pub(crate) struct BotOpportunityQueues {
     pub(crate) gap_skus: Vec<String>,
     pub(crate) exchange_offer_ids: Vec<String>,
     pub(crate) quiet_indication_ids: Vec<String>,
+    pub(crate) quiet_counterparty_items: Vec<BotQuietOpportunity>,
     pub(crate) quiet_open_deal_ids: Vec<String>,
     pub(crate) wanted_open_ads: Vec<WantedAd>,
     pub(crate) live_lot_ids: Vec<String>,
     pub(crate) prediction_market_ids: Vec<String>,
     pub(crate) peer_actors: Vec<String>,
+}
+
+/// Bounded opportunity-scan visit counters for tick stats/tests.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct BotOpportunityScanStats {
+    pub(crate) book_skus_visited: u32,
+    pub(crate) entries_scanned: u32,
+    pub(crate) quiet_inventory_items_visited: u32,
 }
 
 impl World {
@@ -343,12 +383,7 @@ impl World {
     /// Last tick index when `firm_id` received a fair scheduler turn.
     #[must_use]
     pub fn bot_scheduler_last_turn_tick(&self, firm_id: &str) -> Option<u64> {
-        self.bots
-            .scheduler
-            .runtime
-            .last_turn_tick
-            .get(firm_id)
-            .copied()
+        self.bots.scheduler.last_turns.get(firm_id).copied()
     }
 
     /// Persistent per-archetype fair turn cursors (T48 extension hook).
@@ -363,18 +398,18 @@ impl World {
         &self,
         buckets: &BTreeMap<String, Vec<(String, String)>>,
         _tick_index: u64,
-    ) -> (BotOpportunityQueues, u32) {
+    ) -> (BotOpportunityQueues, BotOpportunityScanStats) {
         let mut queues = BotOpportunityQueues::default();
         let now = self.world_time_ms;
         queues.hot_skus = self.bot_hot_skus(24);
+        let mut scan = BotOpportunityScanStats::default();
         // Spread/volume gap queue from the indexed T34 book (bounded prefix).
         let mut gaps: Vec<(i64, String)> = Vec::new();
-        let mut visited = 0_u32;
         for sku in self.market.book_index.indexed_skus() {
-            if usize::try_from(visited).unwrap_or(usize::MAX) >= BOOK_GAP_SKU_LIMIT {
+            if usize::try_from(scan.book_skus_visited).unwrap_or(usize::MAX) >= BOOK_GAP_SKU_LIMIT {
                 break;
             }
-            visited = visited.saturating_add(1);
+            scan.book_skus_visited = scan.book_skus_visited.saturating_add(1);
             if sku.is_empty() || !self.is_sku_tradable(sku) {
                 continue;
             }
@@ -400,7 +435,110 @@ impl World {
         gaps.truncate(8);
         queues.gap_skus = gaps.into_iter().map(|(_, sku)| sku).collect();
 
-        for offer in self.exchange.offers.values().rev() {
+        // Bounded Quiet counterparty item candidates from the owner/SKU index.
+        if let Some(index) = self.inventory.owner_index.as_ref() {
+            let mut quiet_candidates: Vec<(i64, String, String, BotQuietOpportunity)> = Vec::new();
+            for counterparty in self
+                .quiet
+                .counterparties
+                .values()
+                .take(QUIET_COUNTERPARTY_LIMIT)
+            {
+                let owner = &counterparty.actor_id;
+                if let Some(by_sku) = index.stacks.get(owner) {
+                    for (sku, ids) in by_sku.iter().take(QUIET_SKU_SCAN_LIMIT) {
+                        if !self.is_sku_tradable(sku) {
+                            continue;
+                        }
+                        for id in ids.iter().take(QUIET_ITEM_SCAN_LIMIT) {
+                            scan.quiet_inventory_items_visited =
+                                scan.quiet_inventory_items_visited.saturating_add(1);
+                            let Some(stack) = self.inventory.stacks.get(id) else {
+                                continue;
+                            };
+                            if stack.owner_id != *owner
+                                || stack.qty == 0
+                                || stack.is_locked_for(now, domain::enums::TradePlatform::NonMarket)
+                                || stack.is_collateral()
+                            {
+                                continue;
+                            }
+                            let fvm = self.venue_unit_fvm_cents(sku, None);
+                            if fvm <= 0 {
+                                continue;
+                            }
+                            quiet_candidates.push((
+                                fvm,
+                                counterparty.id.clone(),
+                                format!("stack:{sku}:{id}"),
+                                BotQuietOpportunity {
+                                    counterparty_id: counterparty.id.clone(),
+                                    receive_instance: None,
+                                    receive_stack: Some((sku.clone(), 1)),
+                                    fvm_cents: fvm,
+                                },
+                            ));
+                        }
+                    }
+                }
+                if let Some(by_sku) = index.instances.get(owner) {
+                    for (sku, ids) in by_sku.iter().take(QUIET_SKU_SCAN_LIMIT) {
+                        if !self.is_sku_tradable(sku) {
+                            continue;
+                        }
+                        for id in ids.iter().take(QUIET_ITEM_SCAN_LIMIT) {
+                            scan.quiet_inventory_items_visited =
+                                scan.quiet_inventory_items_visited.saturating_add(1);
+                            let Some(instance) = self.inventory.instances.get(id) else {
+                                continue;
+                            };
+                            if instance.owner_id != *owner
+                                || instance.is_escrowed()
+                                || instance.is_collateral()
+                                || instance
+                                    .is_locked_for(now, domain::enums::TradePlatform::NonMarket)
+                            {
+                                continue;
+                            }
+                            let fvm = self.venue_unit_fvm_cents(sku, Some(id));
+                            if fvm <= 0 {
+                                continue;
+                            }
+                            quiet_candidates.push((
+                                fvm,
+                                counterparty.id.clone(),
+                                format!("instance:{sku}:{id}"),
+                                BotQuietOpportunity {
+                                    counterparty_id: counterparty.id.clone(),
+                                    receive_instance: Some(id.clone()),
+                                    receive_stack: None,
+                                    fvm_cents: fvm,
+                                },
+                            ));
+                        }
+                    }
+                }
+            }
+            quiet_candidates.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| a.2.cmp(&b.2))
+            });
+            quiet_candidates.truncate(QUIET_OPPORTUNITY_LIMIT);
+            queues.quiet_counterparty_items = quiet_candidates
+                .into_iter()
+                .map(|(_, _, _, item)| item)
+                .collect();
+        }
+
+        for offer in self
+            .exchange
+            .offers
+            .values()
+            .rev()
+            .take(OPPORTUNITY_MAP_SCAN_LIMIT)
+        {
+            scan.entries_scanned = scan.entries_scanned.saturating_add(1);
             if queues.exchange_offer_ids.len() >= OPPORTUNITY_LIMIT {
                 break;
             }
@@ -408,7 +546,14 @@ impl World {
                 queues.exchange_offer_ids.push(offer.id.clone());
             }
         }
-        for indication in self.quiet.indications.values().rev() {
+        for indication in self
+            .quiet
+            .indications
+            .values()
+            .rev()
+            .take(OPPORTUNITY_MAP_SCAN_LIMIT)
+        {
+            scan.entries_scanned = scan.entries_scanned.saturating_add(1);
             if queues.quiet_indication_ids.len() >= OPPORTUNITY_LIMIT / 2 {
                 break;
             }
@@ -416,7 +561,14 @@ impl World {
                 queues.quiet_indication_ids.push(indication.id.clone());
             }
         }
-        for deal in self.quiet.deals.values().rev() {
+        for deal in self
+            .quiet
+            .deals
+            .values()
+            .rev()
+            .take(OPPORTUNITY_MAP_SCAN_LIMIT)
+        {
+            scan.entries_scanned = scan.entries_scanned.saturating_add(1);
             if queues.quiet_open_deal_ids.len() >= OPPORTUNITY_LIMIT / 2 {
                 break;
             }
@@ -424,7 +576,14 @@ impl World {
                 queues.quiet_open_deal_ids.push(deal.id.clone());
             }
         }
-        for ad in self.wanted.ads.values().rev() {
+        for ad in self
+            .wanted
+            .ads
+            .values()
+            .rev()
+            .take(OPPORTUNITY_MAP_SCAN_LIMIT)
+        {
+            scan.entries_scanned = scan.entries_scanned.saturating_add(1);
             if queues.wanted_open_ads.len() >= OPPORTUNITY_LIMIT {
                 break;
             }
@@ -432,7 +591,14 @@ impl World {
                 queues.wanted_open_ads.push(ad.clone());
             }
         }
-        for lot in self.lots.lots.values().rev() {
+        for lot in self
+            .lots
+            .lots
+            .values()
+            .rev()
+            .take(OPPORTUNITY_MAP_SCAN_LIMIT)
+        {
+            scan.entries_scanned = scan.entries_scanned.saturating_add(1);
             if queues.live_lot_ids.len() >= OPPORTUNITY_LIMIT {
                 break;
             }
@@ -440,7 +606,13 @@ impl World {
                 queues.live_lot_ids.push(lot.id.clone());
             }
         }
-        for market in self.predictions.markets.values() {
+        for market in self
+            .predictions
+            .markets
+            .values()
+            .take(OPPORTUNITY_MAP_SCAN_LIMIT)
+        {
+            scan.entries_scanned = scan.entries_scanned.saturating_add(1);
             if queues.prediction_market_ids.len() >= OPPORTUNITY_LIMIT / 2 {
                 break;
             }
@@ -453,9 +625,18 @@ impl World {
         // Deterministic cross-archetype peer sample for Exchange counterparties.
         let archetypes: Vec<&String> = buckets.keys().collect();
         let mut offset = 0usize;
-        while queues.peer_actors.len() < OPPORTUNITY_LIMIT && !archetypes.is_empty() {
+        let mut peer_steps = 0usize;
+        while queues.peer_actors.len() < OPPORTUNITY_LIMIT
+            && !archetypes.is_empty()
+            && peer_steps < OPPORTUNITY_MAP_SCAN_LIMIT
+        {
             let mut added = false;
             for archetype in &archetypes {
+                if peer_steps >= OPPORTUNITY_MAP_SCAN_LIMIT {
+                    break;
+                }
+                peer_steps = peer_steps.saturating_add(1);
+                scan.entries_scanned = scan.entries_scanned.saturating_add(1);
                 let Some(ids) = buckets.get(*archetype) else {
                     continue;
                 };
@@ -472,7 +653,7 @@ impl World {
                 break;
             }
         }
-        (queues, visited)
+        (queues, scan)
     }
 
     fn primary_venue_for(archetype: &str) -> BotVenue {
@@ -654,7 +835,7 @@ impl World {
         now_ms: i64,
         buckets: &BTreeMap<String, Vec<(String, String)>>,
         opp: &BotOpportunityQueues,
-        visited_skus: u32,
+        scan: BotOpportunityScanStats,
     ) {
         let config = self.rules.simulation.scheduler.clone();
         let max_total = usize::try_from(config.agent_actions_per_tick).unwrap_or(usize::MAX);
@@ -662,76 +843,171 @@ impl World {
             usize::try_from(config.max_actions_per_archetype_per_tick).unwrap_or(usize::MAX);
         let max_venue =
             usize::try_from(config.max_actions_per_venue_per_tick).unwrap_or(usize::MAX);
-        let max_per_agent = config.max_actions_per_agent_per_tick.max(1);
-        // T30 uses one fair action slot per selected agent per tick (well
-        // inside max_actions_per_agent_per_tick); multiple sequential actions
-        // per agent are intentionally left to T48/deadline-aware batching.
+        let max_per_agent = usize::try_from(config.max_actions_per_agent_per_tick)
+            .unwrap_or(1)
+            .max(1);
+        let fairness_window = config.fairness_window_ticks.max(1);
 
         let mut cursors = self.bots.scheduler.cursors.clone();
+        let mut last_turns = self.bots.scheduler.last_turns.clone();
         let mut arch_dispatched: BTreeMap<String, usize> = BTreeMap::new();
-        let mut arch_picks: BTreeMap<String, usize> = BTreeMap::new();
         let mut venue_dispatched: BTreeMap<BotVenue, usize> = BTreeMap::new();
+        let mut selected_counts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut used_venues: BTreeMap<String, BTreeSet<BotVenue>> = BTreeMap::new();
+        let mut extra_exhausted: BTreeSet<String> = BTreeSet::new();
+        let mut arch_exhausted: BTreeSet<String> = BTreeSet::new();
+        let mut rival_checked: BTreeSet<String> = BTreeSet::new();
         let mut stats = BotSchedulerTickStats {
-            order_book_skus_visited: visited_skus,
+            order_book_skus_visited: scan.book_skus_visited,
+            opportunity_entries_scanned: scan.entries_scanned,
+            quiet_inventory_items_visited: scan.quiet_inventory_items_visited,
             fairness_window_ticks: config.fairness_window_ticks,
             max_actions_per_agent_per_tick: config.max_actions_per_agent_per_tick,
             tick_deadline_ms: config.tick_deadline_ms,
             ..BotSchedulerTickStats::default()
         };
-        let mut selected = BTreeSet::new();
-        let mut turns: Vec<(String, String, u64)> = Vec::new(); // firm_id, archetype, tick
         let archetypes: Vec<String> = buckets.keys().cloned().collect();
         let arch_count = archetypes.len();
+        let active_count: usize = buckets.values().map(Vec::len).sum();
+        let start_arch =
+            usize::try_from(tick_index % u64::try_from(arch_count.max(1)).unwrap_or(1))
+                .unwrap_or(0)
+                % arch_count.max(1);
+        let mut overdue_order: Vec<(u64, usize, usize, String, String)> = Vec::new();
+        for (arch_pos, archetype) in archetypes.iter().enumerate() {
+            let Some(ids) = buckets.get(archetype) else {
+                continue;
+            };
+            if ids.is_empty() {
+                continue;
+            }
+            let arch_rank = (arch_pos + arch_count - start_arch) % arch_count;
+            let cursor_idx = cursors.get(archetype).copied().map_or(0, |cursor| {
+                usize::try_from(cursor.wrapping_rem(ids.len() as u64)).unwrap_or(0)
+            });
+            for (idx, (firm_id, _)) in ids.iter().enumerate() {
+                let last = last_turns.get(firm_id).copied();
+                if last.is_none_or(|tick| tick_index.saturating_sub(tick) >= fairness_window) {
+                    let within_rank = (idx + ids.len() - cursor_idx) % ids.len();
+                    let order = if last.is_none() {
+                        (arch_rank, within_rank)
+                    } else {
+                        (0, 0)
+                    };
+                    overdue_order.push((
+                        last.unwrap_or(0),
+                        order.0,
+                        order.1,
+                        firm_id.clone(),
+                        archetype.clone(),
+                    ));
+                }
+            }
+        }
+        overdue_order.sort();
+        let mut overdue: VecDeque<(u64, String, String)> = overdue_order
+            .into_iter()
+            .map(|(_, _, _, firm_id, archetype)| (0, firm_id, archetype))
+            .collect();
+        stats.fairness_overdue_agents = u32::try_from(overdue.len()).unwrap_or(u32::MAX);
         if arch_count > 0 && max_total > 0 {
-            let start_idx =
-                usize::try_from(tick_index % u64::try_from(arch_count).unwrap_or(1)).unwrap_or(0);
             let warmed_up = self
                 .bots
                 .initialized_tick
                 .is_none_or(|start| tick_index >= start.saturating_add(8));
-            let mut slot = 0usize;
+            let max_stale_checks = active_count
+                .saturating_mul(2)
+                .saturating_add(arch_count.saturating_mul(2))
+                .saturating_add(16)
+                .max(1);
+            let mut slot =
+                usize::try_from(tick_index % u64::try_from(arch_count).unwrap_or(1)).unwrap_or(0);
             let mut total = 0usize;
             let mut stale_checks = 0usize;
-            while total < max_total && stale_checks < arch_count.saturating_mul(2).max(1) {
-                let arch_idx = (start_idx + slot) % arch_count;
-                slot = (slot + 1) % arch_count;
-                let archetype = archetypes[arch_idx].clone();
-                let Some(ids) = buckets.get(&archetype) else {
-                    continue;
+            while total < max_total && stale_checks < max_stale_checks {
+                let mut chosen_turn: Option<(String, String, bool)> = None;
+                while let Some((_, firm_id, archetype)) = overdue.front() {
+                    let count = selected_counts.get(firm_id).copied().unwrap_or(0);
+                    let arch_done =
+                        arch_dispatched.get(archetype).copied().unwrap_or(0) >= max_arch;
+                    if count >= max_per_agent || arch_done || extra_exhausted.contains(firm_id) {
+                        overdue.pop_front();
+                        continue;
+                    }
+                    let (_, firm_id, archetype) = overdue.pop_front().unwrap_or_default();
+                    chosen_turn = Some((firm_id, archetype, true));
+                    break;
+                }
+                if chosen_turn.is_none() {
+                    for _ in 0..arch_count {
+                        let arch_idx = slot % arch_count;
+                        slot = (slot + 1) % arch_count;
+                        let archetype = &archetypes[arch_idx];
+                        if arch_exhausted.contains(archetype)
+                            || arch_dispatched.get(archetype).copied().unwrap_or(0) >= max_arch
+                        {
+                            continue;
+                        }
+                        let Some(ids) = buckets.get(archetype) else {
+                            continue;
+                        };
+                        if ids.is_empty() {
+                            arch_exhausted.insert(archetype.clone());
+                            continue;
+                        }
+                        let cursor = cursors.entry(archetype.clone()).or_insert(0);
+                        let start =
+                            usize::try_from(cursor.wrapping_rem(ids.len() as u64)).unwrap_or(0);
+                        let mut found = None;
+                        for step in 0..ids.len() {
+                            let idx = (start + step) % ids.len();
+                            let firm_id = &ids[idx].0;
+                            let count = selected_counts.get(firm_id).copied().unwrap_or(0);
+                            if count < max_per_agent && !extra_exhausted.contains(firm_id) {
+                                *cursor = u64::try_from((idx + 1) % ids.len()).unwrap_or(0);
+                                found = Some((firm_id.clone(), archetype.clone()));
+                                break;
+                            }
+                        }
+                        if let Some((firm_id, arch)) = found {
+                            chosen_turn = Some((firm_id, arch, false));
+                            break;
+                        }
+                        arch_exhausted.insert(archetype.clone());
+                    }
+                }
+                let Some((firm_id, archetype, via_overdue)) = chosen_turn else {
+                    break;
                 };
-                if ids.is_empty() {
-                    stale_checks = stale_checks.saturating_add(1);
-                    continue;
-                }
-                let picks = arch_picks.entry(archetype.clone()).or_insert(0);
-                let dispatched_arch = arch_dispatched.entry(archetype.clone()).or_insert(0);
-                if *picks >= ids.len() || *dispatched_arch >= max_arch {
-                    stale_checks = stale_checks.saturating_add(1);
-                    continue;
-                }
-                stale_checks = 0;
-                let cursor = cursors.entry(archetype.clone()).or_insert(0);
-                let agent_idx = usize::try_from(cursor.wrapping_rem(ids.len() as u64)).unwrap_or(0);
-                let (firm_id, _) = ids[agent_idx].clone();
-                *cursor = cursor.wrapping_add(1);
-                *picks = picks.saturating_add(1);
-                *dispatched_arch = dispatched_arch.saturating_add(1);
-                if stats.agent_actions.get(&firm_id).copied().unwrap_or(0) >= max_per_agent {
-                    continue;
-                }
                 let Some(firm) = self.bots.bots.get(&firm_id).cloned() else {
+                    stale_checks = stale_checks.saturating_add(1);
                     continue;
                 };
                 if !firm.is_active() || self.firm_actor_is_inactive(&firm.actor_id) {
+                    stale_checks = stale_checks.saturating_add(1);
                     continue;
                 }
+                if via_overdue
+                    && let Some(ids) = buckets.get(&archetype)
+                    && let Some(pos) = ids.iter().position(|(id, _)| id == &firm_id)
+                {
+                    cursors.insert(
+                        archetype.clone(),
+                        u64::try_from((pos + 1) % ids.len()).unwrap_or(0),
+                    );
+                }
+                let prior_turns = selected_counts.get(&firm_id).copied().unwrap_or(0);
                 self.bot_roll_week(&firm_id, now_ms);
                 self.bot_maybe_repay_credit(&firm, now_ms);
 
                 let primary_venue = Self::primary_venue_for(&firm.archetype);
                 let primary_due = self.primary_cadence_due(&firm_id, &firm.archetype, tick_index);
+                let primary_used = used_venues
+                    .get(&firm_id)
+                    .is_some_and(|venues| venues.contains(&primary_venue));
                 let mut chosen_venue: Option<BotVenue> = None;
                 if primary_due
+                    && !primary_used
                     && venue_dispatched.get(&primary_venue).copied().unwrap_or(0) < max_venue
                 {
                     chosen_venue = Some(primary_venue);
@@ -749,6 +1025,12 @@ impl World {
                             % candidates.len();
                         for step in 0..candidates.len() {
                             let venue = candidates[(start + step) % candidates.len()];
+                            if used_venues
+                                .get(&firm_id)
+                                .is_some_and(|venues| venues.contains(&venue))
+                            {
+                                continue;
+                            }
                             if venue_dispatched.get(&venue).copied().unwrap_or(0) >= max_venue {
                                 continue;
                             }
@@ -759,9 +1041,21 @@ impl World {
                         }
                     }
                 }
+                if prior_turns >= 1 && chosen_venue.is_none() {
+                    // Extra per-agent slots are only consumed when another
+                    // due venue is actually available; otherwise mark the
+                    // agent exhausted for the remainder of this tick.
+                    extra_exhausted.insert(firm_id.clone());
+                    stale_checks = stale_checks.saturating_add(1);
+                    continue;
+                }
 
                 let outcome = if let Some(venue) = chosen_venue {
                     *venue_dispatched.entry(venue).or_insert(0) += 1;
+                    used_venues
+                        .entry(firm_id.clone())
+                        .or_default()
+                        .insert(venue);
                     stats
                         .venue_actions
                         .entry(venue.as_str().to_string())
@@ -799,28 +1093,46 @@ impl World {
                         bot.memory.last_regime = regime;
                     }
                 }
-                // Rival capital-war responses are bounded per selected agent
-                // and cheap when the firm has no active rival assignment.
-                self.bot_compete_rivals(&firm_id, now_ms);
+                // Rival capital-war responses are bounded to once per selected
+                // agent per tick and cheap without an active rival assignment.
+                if rival_checked.insert(firm_id.clone()) {
+                    self.bot_compete_rivals(&firm_id, now_ms);
+                }
+                if via_overdue {
+                    stats.fairness_overdue_served = stats.fairness_overdue_served.saturating_add(1);
+                }
+                *arch_dispatched.entry(firm.archetype.clone()).or_insert(0) += 1;
+                *selected_counts.entry(firm_id.clone()).or_insert(0) += 1;
+                last_turns.insert(firm_id.clone(), tick_index);
                 *stats.agent_actions.entry(firm_id.clone()).or_insert(0) += 1;
                 *stats
                     .archetype_actions
                     .entry(firm.archetype.clone())
                     .or_insert(0) += 1;
                 stats.total_actions = stats.total_actions.saturating_add(1);
-                selected.insert(firm_id.clone());
-                turns.push((firm_id, firm.archetype, tick_index));
                 total = total.saturating_add(1);
             }
         }
+        let mut violations = 0u32;
+        for archetype in &archetypes {
+            let Some(ids) = buckets.get(archetype) else {
+                continue;
+            };
+            for (firm_id, _) in ids {
+                let within_window = last_turns
+                    .get(firm_id)
+                    .is_some_and(|last| tick_index.saturating_sub(*last) <= fairness_window);
+                if !within_window {
+                    violations = violations.saturating_add(1);
+                }
+            }
+        }
+        stats.fairness_window_violations = violations;
         self.bots.scheduler.cursors = cursors;
+        self.bots.scheduler.last_turns = last_turns;
         let runtime = &mut self.bots.scheduler.runtime;
         runtime.last_tick = Some(tick_index);
         runtime.stats = stats;
-        runtime.last_selected = selected;
-        for (firm_id, _arch, tick) in turns {
-            runtime.last_turn_tick.insert(firm_id, tick);
-        }
     }
 }
 
@@ -838,6 +1150,7 @@ impl World {
             .focus_skus
             .iter()
             .chain(opp.hot_skus.iter())
+            .chain(opp.gap_skus.iter())
             .filter(|sku| {
                 self.catalog.sku(sku).is_some_and(|meta| {
                     meta.stackable && !matches!(meta.category.as_str(), "cases_capsules" | "keys")

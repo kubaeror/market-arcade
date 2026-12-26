@@ -205,8 +205,8 @@ fn sticker_craft_qualification_errors_and_empty_requests() {
             .code(),
         "invalid_sticker_craft"
     );
-    // Stackable-only SKU cannot be used as a unique instance target.
-    let stack_id = world
+    // Stackable-only SKU cannot be minted as a unique instance.
+    let err = world
         .mint_instance(
             &profile,
             "crate-4669_stack",
@@ -218,12 +218,27 @@ fn sticker_craft_qualification_errors_and_empty_requests() {
             None,
             None,
         )
-        .expect("pseudo stack instance");
+        .expect_err("stackable unique mint must fail ledger validation");
+    assert_eq!(err.code(), "invalid_qty");
+    // Non-stackable zero-slot SKU cannot be used as a sticker craft target.
+    let zero_slot_id = world
+        .mint_instance(
+            &profile,
+            "skin-41061f8a5cc4_fn_normal",
+            100_000,
+            Some("fn".into()),
+            Some("normal".into()),
+            10,
+            "test",
+            None,
+            None,
+        )
+        .expect("zero-slot unique instance");
     assert_eq!(
         world
             .preview_sticker_craft(
                 &profile,
-                &stack_id,
+                &zero_slot_id,
                 &StickerCraftRequest {
                     stickers: vec![StickerLineRequest {
                         sku: STICKER_A.into(),
@@ -231,7 +246,7 @@ fn sticker_craft_qualification_errors_and_empty_requests() {
                     }]
                 }
             )
-            .expect_err("stack instance")
+            .expect_err("zero-slot instance")
             .code(),
         "invalid_sticker_craft"
     );

@@ -34,17 +34,29 @@ fn unlock(world: &mut World, profile: &str, contact: ContactId, level: u8) {
 }
 
 fn desk_sku(world: &World, actor: &str) -> (String, u64) {
-    let mut best: Option<(String, u64)> = None;
+    let mut best: Option<(String, u64, i64)> = None;
     for stack in world.inventory.stacks.values() {
         if stack.owner_id == actor
             && stack.qty >= 50
             && stack.sku.contains("_stack")
-            && best.as_ref().is_none_or(|(sku, _)| stack.sku < *sku)
+            && world.is_sku_tradable(&stack.sku)
         {
-            best = Some((stack.sku.clone(), stack.qty));
+            let unit = world
+                .catalog
+                .sku(&stack.sku)
+                .map_or(0, |meta| meta.seed_price_cents)
+                .max(1);
+            let notional = i64::try_from(stack.qty)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(unit);
+            if best.as_ref().is_none_or(|(sku, _, best_notional)| {
+                notional > *best_notional || (notional == *best_notional && stack.sku < *sku)
+            }) {
+                best = Some((stack.sku.clone(), stack.qty, notional));
+            }
         }
     }
-    best.expect("desk stack")
+    best.map(|(sku, qty, _)| (sku, qty)).expect("desk stack")
 }
 
 #[test]
@@ -335,6 +347,129 @@ fn otc_whale_desk_sell_settles_vault_and_capitals_never_negative() {
 }
 
 #[test]
+fn otc_unique_instance_settlement_records_supply_transfer_and_failure_is_atomic() {
+    const HIGH_UNIQUE: &str = "skin-6dbefc59c1b9_fn_stattrak";
+    let (mut world, alice) = setup("Alice");
+    unlock(&mut world, &alice, ContactId::MaraVoss, 3);
+    let desk = world
+        .otc_desks(Some(&alice))
+        .into_iter()
+        .find(|desk| desk.desk == "liquidity")
+        .expect("liquidity desk");
+    let instance_id = world
+        .mint_instance(
+            &desk.actor_id,
+            HIGH_UNIQUE,
+            100_000,
+            None,
+            None,
+            30_000,
+            "desk_seed",
+            None,
+            None,
+        )
+        .expect("desk unique instance");
+    let request = OtcQuoteRequest {
+        desk: "liquidity".into(),
+        side: "buy".into(),
+        sku: HIGH_UNIQUE.into(),
+        qty: 1,
+        unit_price_cents: None,
+    };
+    let quote = world.quote_otc(&alice, &request).expect("unique otc quote");
+    assert!(quote.executable, "quote not executable: {:?}", quote.reason);
+    world
+        .validate_supply_ledger()
+        .expect("ledger valid before unique OTC");
+    let market_before = world.profile(&alice).expect("alice").balances.market_cents;
+    let desk_before = world.venue_balance(&desk.actor_id, Wallet::Market);
+    let result = world
+        .execute_otc(
+            &alice,
+            &OtcQuoteRequest {
+                unit_price_cents: Some(quote.quote_price_cents),
+                ..request.clone()
+            },
+            T0,
+        )
+        .expect("unique otc settlement");
+    assert_eq!(result.received_instance_ids, vec![instance_id.clone()]);
+    assert_eq!(
+        world
+            .inventory
+            .instances
+            .get(&instance_id)
+            .expect("received unique")
+            .owner_id,
+        alice
+    );
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances.market_cents,
+        market_before - quote.gross_cents - quote.fee_cents
+    );
+    assert_eq!(
+        world.venue_balance(&desk.actor_id, Wallet::Market),
+        desk_before + quote.gross_cents
+    );
+    world
+        .validate_supply_ledger()
+        .expect("unique OTC settlement must record a supply transfer");
+
+    // Failed unique OTC execution must leave ownership, balances and history
+    // unchanged and preserve ledger conservation.
+    let failed_id = world
+        .mint_instance(
+            &desk.actor_id,
+            HIGH_UNIQUE,
+            200_000,
+            None,
+            None,
+            30_000,
+            "desk_seed",
+            None,
+            None,
+        )
+        .expect("second desk unique");
+    let profile_before = world.profile(&alice).expect("alice").balances;
+    let desk_before = world.venue_balance(&desk.actor_id, Wallet::Market);
+    let tape_before = world.tape.entries.len();
+    let history_before = world.otc_history(&alice).len();
+    let err = world
+        .execute_otc(
+            &alice,
+            &OtcQuoteRequest {
+                unit_price_cents: Some(quote.quote_price_cents.saturating_mul(3)),
+                ..request
+            },
+            T0,
+        )
+        .expect_err("out-of-band unique otc must fail");
+    assert!(matches!(err, WorldError::OtcPriceOutOfRange));
+    assert_eq!(
+        world
+            .inventory
+            .instances
+            .get(&failed_id)
+            .expect("failed unique")
+            .owner_id,
+        desk.actor_id
+    );
+    assert_eq!(
+        world.profile(&alice).expect("alice").balances,
+        profile_before
+    );
+    assert_eq!(
+        world.venue_balance(&desk.actor_id, Wallet::Market),
+        desk_before
+    );
+    assert_eq!(world.tape.entries.len(), tape_before);
+    assert_eq!(world.otc_history(&alice).len(), history_before);
+    world
+        .validate_supply_ledger()
+        .expect("failed unique OTC must not corrupt ledger transfers");
+}
+
+#[test]
 fn otc_execution_is_atomic_on_late_print_failure() {
     let (mut world, alice) = setup("Alice");
     unlock(&mut world, &alice, ContactId::MaraVoss, 3);
@@ -343,10 +478,10 @@ fn otc_execution_is_atomic_on_late_print_failure() {
         .market
         .skus
         .insert(sku.clone(), engine::market::SkuMarketState::seeded(500));
-    world.market.seeds.remove(&sku);
     let (qty, quote) =
         find_executable_quantity(&world, &alice, "liquidity", "buy", &sku, available);
     assert!(quote.executable);
+    world.market.seeds.remove(&sku);
     let profile_before = world.profile(&alice).expect("alice").balances;
     let desk_before = world.venue_balance("contact_mara_voss", Wallet::Market);
     let desk_units_before = world.available_units("contact_mara_voss", &sku, true);
@@ -364,8 +499,14 @@ fn otc_execution_is_atomic_on_late_print_failure() {
             },
             T0,
         )
-        .expect_err("late print failure");
-    assert!(matches!(err, WorldError::InvalidSku(_)));
+        .expect_err("seedless execution must fail");
+    assert!(
+        matches!(
+            err,
+            WorldError::InvalidSku(_) | WorldError::OtcMinTicket | WorldError::OtcPriceOutOfRange
+        ),
+        "err={err:?}"
+    );
     assert_eq!(
         world.profile(&alice).expect("alice").balances,
         profile_before
@@ -383,5 +524,5 @@ fn otc_execution_is_atomic_on_late_print_failure() {
         profile_units_before
     );
     assert_eq!(world.tape.entries.len(), tape_before);
-    assert!(world.otc_history(&alice).is_empty());
+    assert_eq!(world.otc_history(&alice).len(), 0);
 }

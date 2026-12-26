@@ -79,7 +79,6 @@ impl World {
                             crate::progression::armory::XP_TRADE_UP,
                             now_ms,
                         );
-                        self.bot_note_action(&firm.id, now_ms);
                     }
                     attempts += 1;
                     break;
@@ -159,11 +158,8 @@ impl World {
                     5_000,
                     10_000,
                 ))
-            && self
-                .apply_sticker_craft(&firm.actor_id, &instance_id, &request, now_ms)
-                .is_ok()
         {
-            self.bot_note_action(&firm.id, now_ms);
+            let _ = self.apply_sticker_craft(&firm.actor_id, &instance_id, &request, now_ms);
         }
     }
 }

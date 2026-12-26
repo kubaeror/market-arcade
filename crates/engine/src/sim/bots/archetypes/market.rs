@@ -75,7 +75,6 @@ impl World {
             .create_actor_wanted_ad(&firm.actor_id, &request, now_ms)
             .is_ok()
         {
-            self.bot_note_action(firm_id, now_ms);
             true
         } else {
             self.bot_refund_budget(firm_id, total);

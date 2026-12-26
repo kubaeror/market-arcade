@@ -179,6 +179,7 @@ impl World {
             .focus_skus
             .iter()
             .chain(opp.hot_skus.iter())
+            .chain(opp.gap_skus.iter())
             .filter(|sku| {
                 self.is_sku_tradable(sku)
                     && self.catalog.sku(sku).is_some_and(|meta| meta.stackable)
@@ -230,9 +231,17 @@ impl World {
             .collect();
         ids.sort();
         if let Some(ad_id) = ids.into_iter().take(2).next() {
+            let refund = self
+                .wanted
+                .ads
+                .get(&ad_id)
+                .map_or(0, |ad| ad.escrow_remaining_cents.max(0));
             return Some(
                 match self.cancel_actor_wanted_ad(&firm.actor_id, &ad_id, now_ms) {
-                    Ok(_) => BotActionOutcome::Success,
+                    Ok(_) => {
+                        self.bot_refund_budget(&firm.id, refund);
+                        BotActionOutcome::Success
+                    }
                     Err(_) => BotActionOutcome::Failed,
                 },
             );
@@ -291,5 +300,140 @@ impl World {
             return outcome;
         }
         BotActionOutcome::Skipped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use domain::catalog::parse_catalog;
+    use domain::content::{CONTENT_FILES, parse_content};
+
+    use super::*;
+    use crate::world::initialize_new_world;
+
+    const T0: i64 = 1_700_006_400_000;
+
+    fn load_enabled_world() -> World {
+        let data_dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
+        let catalog_text =
+            std::fs::read_to_string(data_dir.join("catalog.json")).expect("read catalog");
+        let catalog = parse_catalog(&catalog_text).expect("catalog parses");
+        let documents = CONTENT_FILES
+            .into_iter()
+            .map(|stem| {
+                let path = data_dir.join("content").join(format!("{stem}.json"));
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+                (stem.to_string(), text)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut content = parse_content(&documents).expect("content parses");
+        let mut config = content.config.clone();
+        config.simulation.population.enabled = true;
+        config.simulation.population.include_founders = false;
+        config.simulation.population.bands = [
+            "market_maker",
+            "flipper",
+            "sniper",
+            "collector_fund",
+            "whale",
+            "casual_cohort",
+            "unboxer_alchemist",
+            "analyst",
+        ]
+        .into_iter()
+        .map(|archetype| (archetype.to_string(), 2_u32))
+        .collect();
+        config.simulation.population.stress_multiplier_bps = 10_000;
+        config.simulation.population.max_active = 64;
+        config.simulation.population.max_archived = 64;
+        content.config = config.clone();
+        initialize_new_world(&catalog, &content, &config, 730, T0).expect("world")
+    }
+
+    #[test]
+    fn wanted_cancel_refunds_weekly_budget_and_vault_escrow() {
+        let mut world = load_enabled_world();
+        let firm_id = world
+            .bots
+            .bots
+            .values()
+            .find(|bot| bot.is_active())
+            .map(|bot| bot.id.clone())
+            .expect("active bot");
+        if let Some(bot) = world.bots.bots.get_mut(&firm_id) {
+            bot.weekly_spent_cents = 0;
+            bot.weekly_budget_cents = 1_000_000_000;
+        }
+        let firm = world.bots.bots.get(&firm_id).expect("firm").clone();
+        let sku = world
+            .catalog
+            .skus
+            .iter()
+            .filter(|(sku, meta)| meta.stackable && world.is_sku_tradable(sku))
+            .min_by_key(|(_, meta)| meta.seed_price_cents)
+            .map(|(sku, _)| sku.clone())
+            .expect("stackable sku");
+        let price = mul_div_sat(world.sku_fvm_cents(&sku).max(1), 10_200, 10_000).max(1);
+        let vault_before = world.venue_balance(&firm.actor_id, Wallet::Vault);
+        let criteria = WantedCriteria {
+            sku: Some(sku),
+            ..WantedCriteria::default()
+        };
+        assert!(world.bot_create_wanted_criteria(
+            &firm.id,
+            &criteria,
+            1,
+            price,
+            "Agent wanted",
+            T0,
+        ));
+        let ad = world
+            .wanted
+            .ads
+            .values()
+            .find(|ad| ad.poster_id == firm.actor_id && ad.status == WantedStatus::Open)
+            .cloned()
+            .expect("created wanted ad");
+        assert_eq!(ad.escrow_remaining_cents, price);
+        assert_eq!(
+            world
+                .bots
+                .bots
+                .get(&firm_id)
+                .expect("firm")
+                .weekly_spent_cents,
+            price
+        );
+        let cancel_now = T0 + world.rules.tick_ms.max(1).saturating_mul(12);
+        let opp = BotOpportunityQueues {
+            wanted_open_ads: vec![ad.clone()],
+            ..BotOpportunityQueues::default()
+        };
+        assert_eq!(
+            world.bot_wanted_cancel(&firm, &opp, cancel_now),
+            Some(BotActionOutcome::Success)
+        );
+        let stored = world.wanted.ads.get(&ad.id).expect("stored ad");
+        assert_eq!(stored.status, WantedStatus::Cancelled);
+        assert_eq!(stored.escrow_remaining_cents, 0);
+        assert_eq!(
+            world
+                .bots
+                .bots
+                .get(&firm_id)
+                .expect("firm")
+                .weekly_spent_cents,
+            0,
+            "cancel must refund the weekly budget charge"
+        );
+        assert_eq!(
+            world.venue_balance(&firm.actor_id, Wallet::Vault),
+            vault_before,
+            "cancel must return the Vault escrow to the original balance"
+        );
     }
 }

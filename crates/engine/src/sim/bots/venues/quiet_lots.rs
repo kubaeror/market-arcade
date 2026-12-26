@@ -22,16 +22,27 @@ impl World {
         }
     }
 
-    fn bot_quiet_take_indication(&mut self, firm: &BotFirm, round: u64, now_ms: i64) -> bool {
-        let Ok(indications) = self.quiet_indications(&firm.actor_id) else {
-            return false;
-        };
-        if indications.is_empty() {
+    fn bot_quiet_take_indication(
+        &mut self,
+        firm: &BotFirm,
+        opp: &BotOpportunityQueues,
+        round: u64,
+        now_ms: i64,
+    ) -> bool {
+        let ids = &opp.quiet_indication_ids;
+        if ids.is_empty() {
             return false;
         }
-        let start = usize::try_from(round).unwrap_or(0) % indications.len();
-        for offset in 0..indications.len().min(6) {
-            let indication = indications[(start + offset) % indications.len()].clone();
+        let start = usize::try_from(round).unwrap_or(0) % ids.len();
+        for offset in 0..ids.len().min(6) {
+            let Some(indication) = self
+                .quiet
+                .indications
+                .get(&ids[(start + offset) % ids.len()])
+                .cloned()
+            else {
+                continue;
+            };
             if indication.qty_remaining == 0 || indication.expires_at_ms <= self.world_time_ms {
                 continue;
             }
@@ -114,108 +125,73 @@ impl World {
     fn bot_quiet_build_request(
         &mut self,
         firm: &BotFirm,
+        opp: &BotOpportunityQueues,
         counter: bool,
     ) -> Option<QuietDealRequest> {
-        struct QuietCandidate {
-            counterparty_id: String,
-            receive_instance: Option<String>,
-            receive_stack: Option<(String, u64)>,
-            fvm_cents: i64,
-        }
         let (give_sku, _) = self.bot_unlocked_stack(&firm.actor_id, None)?;
         let give_qty = 1u64;
-        let views = self.quiet_counterparty_inventories(&firm.actor_id).ok()?;
-        let mut candidate: Option<QuietCandidate> = None;
-        for view in &views {
-            for item in &view.items {
-                if item.qty == 0 || item.fvm_cents <= 0 {
-                    continue;
-                }
-                if item.kind == "stack" {
-                    if candidate
-                        .as_ref()
-                        .is_none_or(|current| item.fvm_cents < current.fvm_cents)
-                    {
-                        candidate = Some(QuietCandidate {
-                            counterparty_id: view.id.clone(),
-                            receive_instance: None,
-                            receive_stack: Some((item.sku.clone(), 1u64)),
-                            fvm_cents: item.fvm_cents,
-                        });
-                    }
-                } else if candidate.is_none()
-                    && let Some(instance_id) = item.instance_id.clone()
-                {
-                    candidate = Some(QuietCandidate {
-                        counterparty_id: view.id.clone(),
-                        receive_instance: Some(instance_id),
-                        receive_stack: None,
-                        fvm_cents: item.fvm_cents,
-                    });
-                }
+        for candidate in opp.quiet_counterparty_items.iter().take(8) {
+            if candidate.fvm_cents <= 0 {
+                continue;
             }
-        }
-        let QuietCandidate {
-            counterparty_id,
-            receive_instance,
-            receive_stack,
-            ..
-        } = candidate?;
-        let mut topup = 0i64;
-        for _ in 0..6 {
-            let request = QuietDealRequest {
-                counterparty_id: Some(counterparty_id.clone()),
-                give_stacks: vec![StackLine {
-                    sku: give_sku.clone(),
-                    qty: give_qty,
-                }],
-                receive_instances: receive_instance.iter().cloned().collect(),
-                receive_stacks: receive_stack.as_ref().map_or_default(|(sku, qty)| {
-                    vec![StackLine {
-                        sku: sku.clone(),
-                        qty: *qty,
-                    }]
-                }),
-                profile_topup_cents: topup,
-                ..Default::default()
-            };
-            let Ok(preview) = self.preview_quiet_deal(&firm.actor_id, &request) else {
-                return None;
-            };
-            if matches!(
-                preview.decision,
-                QuietDecision::Accept | QuietDecision::Counter
-            ) && (counter || preview.decision == QuietDecision::Accept)
-            {
-                let mut selected = request;
-                if counter && preview.decision == QuietDecision::Accept {
-                    // Leave a real countered deal to exercise the counter/accept path.
-                    let lower = selected
-                        .profile_topup_cents
-                        .saturating_sub(preview.receive_value_cents / 6)
-                        .max(0);
-                    if lower != selected.profile_topup_cents {
-                        selected.profile_topup_cents = lower;
-                        return Some(selected);
-                    }
-                }
-                return Some(selected);
-            }
-            if let Some(counter_topup) = preview.counter_profile_topup_cents
-                && counter_topup > topup
-            {
-                topup = counter_topup;
-            } else {
-                let desired = preview
-                    .receive_value_cents
-                    .saturating_add(preview.receive_value_cents / 5)
-                    .saturating_sub(preview.give_value_cents)
-                    .max(1);
-                let next = topup.saturating_add(desired.saturating_sub(topup).max(1));
-                if next <= topup {
+            let mut topup = 0i64;
+            for _ in 0..6 {
+                let request = QuietDealRequest {
+                    counterparty_id: Some(candidate.counterparty_id.clone()),
+                    give_stacks: vec![StackLine {
+                        sku: give_sku.clone(),
+                        qty: give_qty,
+                    }],
+                    receive_instances: candidate.receive_instance.iter().cloned().collect(),
+                    receive_stacks: candidate.receive_stack.as_ref().map_or_default(
+                        |(sku, qty)| {
+                            vec![StackLine {
+                                sku: sku.clone(),
+                                qty: *qty,
+                            }]
+                        },
+                    ),
+                    profile_topup_cents: topup,
+                    ..Default::default()
+                };
+                let Ok(preview) = self.preview_quiet_deal(&firm.actor_id, &request) else {
                     break;
+                };
+                if matches!(
+                    preview.decision,
+                    QuietDecision::Accept | QuietDecision::Counter
+                ) && (counter || preview.decision == QuietDecision::Accept)
+                {
+                    let mut selected = request;
+                    if counter && preview.decision == QuietDecision::Accept {
+                        // Leave a real countered deal to exercise the counter/accept path.
+                        let lower = selected
+                            .profile_topup_cents
+                            .saturating_sub(preview.receive_value_cents / 6)
+                            .max(0);
+                        if lower != selected.profile_topup_cents {
+                            selected.profile_topup_cents = lower;
+                            return Some(selected);
+                        }
+                    }
+                    return Some(selected);
                 }
-                topup = next;
+                if let Some(counter_topup) = preview.counter_profile_topup_cents
+                    && counter_topup > topup
+                {
+                    topup = counter_topup;
+                } else {
+                    let desired = preview
+                        .receive_value_cents
+                        .saturating_add(preview.receive_value_cents / 5)
+                        .saturating_sub(preview.give_value_cents)
+                        .max(1);
+                    let next = topup.saturating_add(desired.saturating_sub(topup).max(1));
+                    if next <= topup {
+                        break;
+                    }
+                    topup = next;
+                }
             }
         }
         None
@@ -352,7 +328,7 @@ impl World {
             .wrapping_add(fnv1a_local(firm.id.as_bytes()))
             .wrapping_add(1))
         .is_multiple_of(3);
-        let Some(request) = self.bot_quiet_build_request(firm, counter_mode) else {
+        let Some(request) = self.bot_quiet_build_request(firm, opp, counter_mode) else {
             return BotActionOutcome::Skipped;
         };
         let Ok(preview) = self.preview_quiet_deal(&firm.actor_id, &request) else {
@@ -415,6 +391,7 @@ impl World {
         if matches!(phase, 0 | 1 | 4)
             && self.bot_quiet_take_indication(
                 firm,
+                opp,
                 tick_index.wrapping_add(fnv1a_local(firm.id.as_bytes())),
                 now_ms,
             )
@@ -584,7 +561,6 @@ impl World {
         let phase = tick_index
             .wrapping_add(fnv1a_local(firm.id.as_bytes()))
             .wrapping_rem(5);
-        let mut saw_candidate = false;
         let result = match phase {
             0 => self.bot_bundle_create_activity(firm, now_ms),
             1 => {
@@ -593,12 +569,12 @@ impl World {
                     let Some(lot) = self.lots.lots.get(lot_id).cloned() else {
                         continue;
                     };
-                    if lot.kind == LotKind::BundleBuyNow && lot.status == LotStatus::Live {
-                        saw_candidate = true;
-                        if self.bot_lot_buy_now(firm, &lot, 11_000, now_ms) {
-                            acted = true;
-                            break;
-                        }
+                    if lot.kind == LotKind::BundleBuyNow
+                        && lot.status == LotStatus::Live
+                        && self.bot_lot_buy_now(firm, &lot, 11_000, now_ms)
+                    {
+                        acted = true;
+                        break;
                     }
                 }
                 acted
@@ -610,12 +586,12 @@ impl World {
                     let Some(lot) = self.lots.lots.get(lot_id).cloned() else {
                         continue;
                     };
-                    if lot.kind == LotKind::CollectorAuction && lot.is_live() {
-                        saw_candidate = true;
-                        if self.bot_lot_bid_or_buy(firm, &lot, 9_500, 11_000, now_ms) {
-                            acted = true;
-                            break;
-                        }
+                    if lot.kind == LotKind::CollectorAuction
+                        && lot.is_live()
+                        && self.bot_lot_bid_or_buy(firm, &lot, 9_500, 11_000, now_ms)
+                    {
+                        acted = true;
+                        break;
                     }
                 }
                 acted
@@ -626,12 +602,12 @@ impl World {
                     let Some(lot) = self.lots.lots.get(lot_id).cloned() else {
                         continue;
                     };
-                    if lot.kind == LotKind::Liquidation && lot.is_live() {
-                        saw_candidate = true;
-                        if self.bot_lot_bid_or_buy(firm, &lot, 8_500, 9_000, now_ms) {
-                            acted = true;
-                            break;
-                        }
+                    if lot.kind == LotKind::Liquidation
+                        && lot.is_live()
+                        && self.bot_lot_bid_or_buy(firm, &lot, 8_500, 9_000, now_ms)
+                    {
+                        acted = true;
+                        break;
                     }
                 }
                 acted
@@ -639,10 +615,8 @@ impl World {
         };
         if result {
             BotActionOutcome::Success
-        } else if saw_candidate || matches!(phase, 0..=3) {
-            BotActionOutcome::Skipped
         } else {
-            BotActionOutcome::Failed
+            BotActionOutcome::Skipped
         }
     }
 
