@@ -112,7 +112,6 @@ export function InventoryPage() {
     openCancelOrders,
   } = useInventoryActions()
 
-  const filterSignature = searchParams.toString()
   const {
     selectMode,
     selectedIds,
@@ -120,9 +119,10 @@ export function InventoryPage() {
     selectedEntries,
     toggleEntry,
     toggleTile,
+    setGroupSelection,
     selectAllFiltered,
     handleSelectMode,
-  } = useInventorySelection(filterSignature, items, filteredEntries)
+  } = useInventorySelection(items, filteredEntries)
 
   const summary = useMemo(
     () => buildInventorySummary(data, filteredEntries, filters.chips.length),
@@ -248,6 +248,7 @@ export function InventoryPage() {
                   onToggleTile={toggleTile}
                   onOpenEntry={setDetailEntry}
                   worldTimeMs={worldTimeMs}
+                  onSelectSubset={setGroupSelection}
                 />
               ) : (
                 <InventoryGroupedSections
@@ -259,6 +260,7 @@ export function InventoryPage() {
                   onToggleTile={toggleTile}
                   onOpenEntry={setDetailEntry}
                   worldTimeMs={worldTimeMs}
+                  onSelectSubset={setGroupSelection}
                 />
               )}
             </div>

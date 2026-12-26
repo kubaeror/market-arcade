@@ -5,7 +5,7 @@
  */
 
 import type { InventoryItem, MoveInventoryRequest } from '../api/types'
-import { groupBySku, type ItemGroup } from './grouping'
+import { groupBySku, selectGroupSubset, type ItemGroup } from './grouping'
 import {
   isAvailableForNonMarket,
   isListedOrEscrowed,
@@ -355,6 +355,41 @@ export function buildInventoryTiles(entries: InventoryItem[], flatten: boolean):
   }
   positioned.sort((a, b) => a.index - b.index)
   return positioned.map((entry) => entry.tile)
+}
+
+export interface InventorySelectionStack {
+  stackId: string
+  sku: string
+  qty: number
+}
+
+export interface InventorySelectionPayload {
+  instanceIds: string[]
+  stacks: InventorySelectionStack[]
+  stackLines: Array<{ sku: string; qty: number }>
+}
+
+/**
+ * Builds exact instance ids and stack lines for a selected inventory subset,
+ * excluding blocked/non-tradable entries via the shared grouping selection
+ * rules. Server previews/checkouts stay authoritative.
+ */
+export function buildInventorySelectionPayload(
+  entries: InventoryItem[],
+  options: { nowMs?: number } = {},
+): InventorySelectionPayload {
+  const instanceIds: string[] = []
+  const stacks: InventorySelectionStack[] = []
+  const stackLines: Array<{ sku: string; qty: number }> = []
+  for (const group of groupBySku(entries, options)) {
+    const selection = selectGroupSubset(group, group.qty, 'sell', options)
+    instanceIds.push(...selection.instanceIds)
+    for (const stack of selection.stacks) {
+      stacks.push({ stackId: stack.stackId, sku: stack.sku, qty: stack.qty })
+    }
+    stackLines.push(...selection.stackLines)
+  }
+  return { instanceIds, stacks, stackLines }
 }
 
 export interface MoveSource {
