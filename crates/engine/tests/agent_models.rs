@@ -832,6 +832,177 @@ fn multi_byte_skus_and_worst_case_state_stay_within_budget() {
 }
 
 #[test]
+fn snapshot_hydration_truncates_overlong_multi_byte_skus_safely() {
+    let world = legacy_world();
+    let firm_id = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active())
+        .map(|bot| bot.id.clone())
+        .expect("bot");
+    let current_tick = u64::try_from(world.world_time_ms / world.rules.tick_ms.max(1)).unwrap_or(0);
+    let overlong_skus = vec![
+        format!("a{}😀", "a".repeat(MAX_SIGNAL_SKU_LEN - 2)),
+        format!("b{}😀", "皮".repeat(40)),
+        format!("c{}", "😀".repeat(40)),
+        format!("d{}é{}", "皮".repeat(30), "😀".repeat(10)),
+        format!("e{}{}", "a".repeat(55), "😀".repeat(10)),
+        format!("f{}", "é".repeat(50)),
+    ];
+    let raw_state = AgentModelState {
+        learned_bias_bps: 999_999,
+        learned_value_weight_delta_bps: -999_999,
+        learning_steps: u32::MAX,
+        signal_memory: overlong_skus
+            .iter()
+            .enumerate()
+            .map(|(index, sku)| AgentSignalMemory {
+                sku: sku.clone(),
+                delta_bps: 99_999,
+                observed_tick: current_tick,
+                kind: if index % 2 == 0 {
+                    AgentSignalKind::News
+                } else {
+                    AgentSignalKind::Private
+                },
+            })
+            .collect(),
+        last_decision_tick: Some(u64::MAX),
+    };
+    assert!(
+        overlong_skus
+            .iter()
+            .all(|sku| sku.len() > MAX_SIGNAL_SKU_LEN && !sku.is_ascii())
+    );
+    let mut value = world.to_snapshot_value().expect("snapshot");
+    if let Some(bot) = value
+        .get_mut("bots")
+        .and_then(|bots| bots.get_mut("bots"))
+        .and_then(serde_json::Value::as_object_mut)
+        .and_then(|bots| bots.get_mut(&firm_id))
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        bot.insert(
+            "model_state".to_string(),
+            serde_json::to_value(raw_state).expect("state json"),
+        );
+    }
+    let hydrated = World::from_snapshot_value(value.clone()).expect("hydrate multi-byte state");
+    let hydrated_again = World::from_snapshot_value(value).expect("hydrate multi-byte again");
+    let state = hydrated.agent_model_state(&firm_id).expect("state");
+    assert_eq!(
+        state,
+        hydrated_again.agent_model_state(&firm_id).expect("state"),
+        "multi-byte hydration must be deterministic"
+    );
+    assert_eq!(state.signal_memory.len(), overlong_skus.len());
+    assert_eq!(
+        state.signal_memory[0].sku,
+        "a".repeat(MAX_SIGNAL_SKU_LEN - 1)
+    );
+    for entry in &state.signal_memory {
+        assert!(entry.sku.len() <= MAX_SIGNAL_SKU_LEN);
+        assert!(entry.sku.is_char_boundary(entry.sku.len()));
+        assert!(std::str::from_utf8(entry.sku.as_bytes()).is_ok());
+        assert!(entry.delta_bps.abs() <= 2_000);
+    }
+    assert!(state.serialized_bytes() <= MAX_AGENT_MODEL_STATE_BYTES);
+    assert!(state.learning_steps <= MAX_PERSISTED_LEARNING_STEPS);
+    assert_eq!(state.last_decision_tick, Some(current_tick));
+    let config = hydrated.rules.simulation.agent_models.clone();
+    let max_dev = cfg_i64(config.max_belief_deviation_bps);
+    assert!(state.learned_bias_bps.abs() <= max_dev);
+    assert!(state.learned_value_weight_delta_bps.abs() <= 1_000);
+    assert_eq!(
+        hydrated.agent_model_state_bytes(&firm_id),
+        Some(state.serialized_bytes())
+    );
+}
+
+#[test]
+fn write_path_byte_budget_prunes_deterministically() {
+    let run_sequence = || {
+        let mut world = legacy_world();
+        let firm_id = world
+            .bots
+            .bots
+            .values()
+            .find(|bot| bot.is_active())
+            .map(|bot| bot.id.clone())
+            .expect("bot");
+        let tick = u64::try_from(world.world_time_ms / world.rules.tick_ms.max(1)).unwrap_or(0);
+        let skus: Vec<String> = (0..MAX_PERSISTED_SIGNAL_ENTRIES)
+            .map(|index| {
+                let mut sku = "\"".repeat(MAX_SIGNAL_SKU_LEN - 1);
+                sku.push(char::from(b'0' + u8::try_from(index).unwrap_or(0)));
+                sku
+            })
+            .collect();
+        assert!(skus.iter().all(|sku| sku.len() == MAX_SIGNAL_SKU_LEN));
+        for (index, sku) in skus.iter().enumerate() {
+            assert!(world.record_agent_signal(
+                &firm_id,
+                sku,
+                500 + i64::try_from(index).unwrap_or(0),
+                AgentSignalKind::News,
+                tick
+            ));
+            let bytes = world.agent_model_state_bytes(&firm_id).expect("bytes");
+            assert!(
+                bytes <= MAX_AGENT_MODEL_STATE_BYTES,
+                "write {index} bytes {bytes} exceed budget"
+            );
+        }
+        let state = world.agent_model_state(&firm_id).expect("state").clone();
+        let config = world.rules.simulation.agent_models.clone();
+        let mut idempotent = state.clone();
+        idempotent.enforce_caps(&config, tick);
+        assert_eq!(
+            idempotent, state,
+            "write-path budget enforcement is idempotent"
+        );
+        (state, world)
+    };
+    let (first_state, first_world) = run_sequence();
+    let (second_state, second_world) = run_sequence();
+    assert_eq!(
+        first_state, second_state,
+        "write-path pruning must be deterministic"
+    );
+    assert_eq!(
+        first_world.to_snapshot_value().expect("snapshot"),
+        second_world.to_snapshot_value().expect("snapshot")
+    );
+    assert!(first_state.serialized_bytes() <= MAX_AGENT_MODEL_STATE_BYTES);
+    assert!(
+        first_state.signal_memory.len() < MAX_PERSISTED_SIGNAL_ENTRIES,
+        "worst-case writes must trigger oldest-entry pruning"
+    );
+    assert!(first_state.signal_memory.iter().all(|entry| {
+        entry.sku.len() <= MAX_SIGNAL_SKU_LEN
+            && entry.sku.is_char_boundary(entry.sku.len())
+            && entry.delta_bps.abs() <= 2_000
+    }));
+    let newest_sku = format!("{}5", "\"".repeat(MAX_SIGNAL_SKU_LEN - 1));
+    assert!(
+        first_state
+            .signal_memory
+            .iter()
+            .any(|entry| entry.sku == newest_sku),
+        "newest worst-case write must be retained"
+    );
+    let oldest_sku = format!("{}0", "\"".repeat(MAX_SIGNAL_SKU_LEN - 1));
+    assert!(
+        !first_state
+            .signal_memory
+            .iter()
+            .any(|entry| entry.sku == oldest_sku),
+        "oldest worst-case entries must be pruned first"
+    );
+}
+
+#[test]
 fn disabled_agent_models_keep_legacy_behavior_and_empty_state() {
     let (mut value_world, value_id, value_actor, sku) =
         isolated_market_maker_world(false, ["value_hunter", "patient_entry", "risk_averse"]);

@@ -381,7 +381,7 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   tick on hydration), and a compact signal queue (hard caps: 6 signal entries,
   64-byte UTF-8-safe SKU truncation, and a deterministically enforced 1,024
   serialized-byte budget per agent, plus config caps), omitted when empty and
-  clamped/pruned on snapshot hydration. When `agent_models.enabled=false`
+  clamped/pruned deterministically on writes and snapshot hydration. When `agent_models.enabled=false`
   legacy one-size behavior applies: model quotes/inputs, profile/attention
   candidate caps, signal/learning recursion and persisted model state are
   disabled, and hydration clears any persisted model state. Read hooks
