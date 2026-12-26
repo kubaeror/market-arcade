@@ -73,6 +73,17 @@ impl crate::world::World {
                         .instances
                         .get(&id)
                         .map(|instance| instance.owner_id.clone());
+                    if let Some(old_owner) = old_owner.as_deref()
+                        && old_owner != params.buyer_id
+                    {
+                        self.record_supply_transfer(
+                            params.sku,
+                            1,
+                            old_owner,
+                            params.buyer_id,
+                            Some(&id),
+                        )?;
+                    }
                     let instance = self.inventory.instances.get_mut(&id).ok_or_else(|| {
                         WorldError::InsufficientItems {
                             sku: params.sku.to_string(),
@@ -111,17 +122,28 @@ impl crate::world::World {
                     .map(|lot| lot.origin_source.as_str())
                     .filter(|origin| !origin.is_empty())
                     .unwrap_or("market");
-                self.mint_stack_with_origin_scoped(
-                    params.buyer_id,
+                // Escrowed stack units were already minted and remain live
+                // while in the order escrow; a fill transfers their ownership
+                // bucket instead of minting new supply.
+                self.record_supply_transfer(
                     params.sku,
                     params.qty,
-                    params.gross_cents,
-                    "market",
-                    origin,
-                    Some(unlock_at_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::Market.acquisition_lock_scope(),
+                    params.seller_id,
+                    params.buyer_id,
+                    None,
                 )?;
+                self.construct_stack_with_metadata(crate::inventory::StackMintSpec {
+                    owner_id: params.buyer_id.to_string(),
+                    sku: params.sku.to_string(),
+                    qty: params.qty,
+                    cost_basis_total_cents: params.gross_cents,
+                    source: "market".to_string(),
+                    origin_source: origin.to_string(),
+                    unlock_at_ms: Some(unlock_at_ms),
+                    lock_kind: Some(LockKind::Purchase),
+                    lock_scope: TradePlatform::Market.acquisition_lock_scope(),
+                    ..crate::inventory::StackMintSpec::default()
+                })?;
             }
         }
         Ok(())

@@ -139,11 +139,23 @@ async fn list_partners(
     let search = query
         .get("query")
         .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty() && value.len() <= 100);
+        .filter(|value| !value.is_empty());
+    if search.as_deref().is_some_and(|value| value.len() > 100) {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "query must be at most 100 characters",
+        ));
+    }
     let cursor = query
         .get("cursor")
         .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty() && value.len() <= 160);
+        .filter(|value| !value.is_empty());
+    if cursor.as_deref().is_some_and(|value| value.len() > 160) {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "cursor must be at most 160 characters",
+        ));
+    }
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
     let page = engine::exchange::list_partners_page(

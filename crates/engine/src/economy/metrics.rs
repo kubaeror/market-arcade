@@ -154,6 +154,23 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
         }
     }
 
+    // Non-profile Quiet Desk escrow cash is debited from the finite venue
+    // account while the deal is open; count it as held escrow so money supply
+    // remains conserved before release/settlement.
+    for deal in world.quiet.deals.values() {
+        if world.profile(&deal.profile_id).is_some() {
+            continue;
+        }
+        if let Some(escrow) = &deal.escrow {
+            let cash = escrow.locked_cash_cents.max(0);
+            if cash > 0 {
+                vault_cents = vault_cents.saturating_add(cash);
+                agents_cents = agents_cents.saturating_add(cash);
+                escrow_cents = escrow_cents.saturating_add(cash);
+            }
+        }
+    }
+
     let mut prediction_pools_cents = 0i64;
     for market in world.predictions.markets.values() {
         let pool = market.pool_cash_cents.max(0);

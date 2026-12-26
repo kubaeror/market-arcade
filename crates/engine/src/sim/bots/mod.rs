@@ -16,7 +16,7 @@ mod init;
 mod lifecycle;
 mod venues;
 
-pub use accounts::{AgentAccount, AgentStatus, FormerAgent, PendingReplenish};
+pub use accounts::{AgentAccount, AgentStatus, FormerAgent, FrozenAgentMarker, PendingReplenish};
 pub use directory::{
     AgentDirectoryPage, AgentDirectoryQuery, AgentPublicPrintView, AgentPublicProfileView,
     AgentPublicStats,
@@ -335,6 +335,10 @@ pub struct BotsState {
     /// `simulation.population.max_archived`; omitted while empty for legacy).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub former_agents: BTreeMap<String, FormerAgent>,
+    /// Durable compact frozen markers for archived/pruned retired/bankrupt
+    /// identities (bounded deterministically; omitted while empty).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub frozen_agents: BTreeMap<String, FrozenAgentMarker>,
     /// Deterministic serial used by lifecycle births/splits (0 when unused).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub next_agent_serial: u64,
@@ -419,7 +423,7 @@ impl World {
     /// Bot actor id helper.
     #[must_use]
     pub fn bot_actor_id(firm_id: &str) -> String {
-        format!("bot_{firm_id}")
+        accounts::canonical_actor_id(firm_id, false)
     }
 }
 

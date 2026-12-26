@@ -9,7 +9,7 @@ use super::types::{
     PartnerInventoryItem, PartnerItemSide, PartnerPage,
 };
 use super::valuation::partner_line_value_cents;
-use crate::venues::{PROFILE_PREFIX, TRADE_DESK_PARTNER_ID, contact_actor};
+use crate::venues::{PROFILE_PREFIX, TRADE_DESK_PARTNER_ID, contact_actor, legacy_venue_bot_label};
 
 /// Builds partner info and optional contact unlock state for a viewer.
 #[must_use]
@@ -64,13 +64,7 @@ fn partner_candidates(world: &crate::world::World, viewer: Option<&str>) -> Vec<
         candidates.push((id, haystack));
     }
     for bot in crate::venues::LEGACY_VENUE_BOT_ACTORS {
-        let label = match bot {
-            "bot_collector" => "Collector Fund Bot",
-            "bot_flipper" => "Flipper Bot",
-            "bot_whale" => "Whale Bot",
-            "bot_sniper" => "Sniper Bot",
-            _ => bot,
-        };
+        let label = legacy_venue_bot_label(bot).unwrap_or(bot);
         candidates.push((bot.to_string(), format!("{bot} {label}")));
     }
     // Active named/generated firms are first-class partners on their own

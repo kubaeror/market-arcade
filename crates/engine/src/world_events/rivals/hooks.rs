@@ -63,9 +63,10 @@ impl World {
         );
     }
 
-    /// Handles a bankrupt rival: records the obituary, frees the rival slot
-    /// (next `ensure_rivals_for_profile` call replaces it) and emits a
-    /// Liquidation Wire captured event.
+    /// Handles a bankrupt rival: records the obituary, marks it bankrupt and
+    /// emits a Liquidation Wire captured event. Assigned profile slots are
+    /// retained so lifecycle archival detects the inactive rival and replaces
+    /// it immediately via `ensure_rivals_for_profile`.
     pub fn record_firm_bankruptcy(&mut self, firm_id: &str, lots_pending: u64, now_ms: i64) {
         if self.leagues.bankrupt_firms.contains(firm_id) {
             return;
@@ -74,9 +75,9 @@ impl World {
             return;
         };
         self.leagues.bankrupt_firms.insert(firm_id.to_string());
-        for assignments in self.leagues.rival_assignments.values_mut() {
-            assignments.retain(|assignment| assignment.firm_id != firm_id);
-        }
+        // Keep stored assignments intact: lifecycle archive detects the
+        // inactive/bankrupt firm and replaces it immediately via
+        // `ensure_rivals_for_profile`; old refs remain resolvable in history.
         let obituary = ObituaryRecord {
             id: {
                 let serial = self.world_events.next_obituary_serial;

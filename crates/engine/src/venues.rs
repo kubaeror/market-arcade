@@ -31,6 +31,18 @@ pub fn is_legacy_venue_seed_actor(actor_id: &str) -> bool {
     LEGACY_VENUE_BOT_ACTORS.contains(&actor_id)
 }
 
+/// Public display label for one generic legacy venue seed bot actor.
+#[must_use]
+pub fn legacy_venue_bot_label(actor_id: &str) -> Option<&'static str> {
+    match actor_id {
+        "bot_collector" => Some("Collector Fund Bot"),
+        "bot_flipper" => Some("Flipper Bot"),
+        "bot_whale" => Some("Whale Bot"),
+        "bot_sniper" => Some("Sniper Bot"),
+        _ => None,
+    }
+}
+
 /// Deterministic actor id for a contact (inventory owner, partner, desk).
 #[must_use]
 pub fn contact_actor(id: ContactId) -> String {

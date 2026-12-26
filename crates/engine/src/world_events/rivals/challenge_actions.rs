@@ -30,7 +30,7 @@ impl World {
         if self.profile(profile_id).is_none() {
             return Err(WorldError::ProfileNotFound);
         }
-        if self.firm_profile(rival_id).is_none() {
+        if !self.firm_is_active(rival_id) {
             return Err(WorldError::RivalNotFound(rival_id.to_string()));
         }
         let template = self

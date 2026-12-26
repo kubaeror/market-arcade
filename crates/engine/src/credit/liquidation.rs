@@ -95,6 +95,13 @@ impl World {
         }
         let old_owner = instance.owner_id.clone();
         let lock_until_ms = self.purchase_unlock_at_ms();
+        let _ = self.record_supply_transfer(
+            &instance.sku,
+            1,
+            &old_owner,
+            HOUSE_LIQUIDATION_ACTOR,
+            Some(instance_id),
+        );
         if let Some(stored) = self.inventory.instances.get_mut(instance_id) {
             stored.preserve_origin_before_transfer();
             stored.owner_id = HOUSE_LIQUIDATION_ACTOR.to_string();
@@ -182,17 +189,20 @@ impl World {
                 .max(0);
         }
         let lock_until_ms = self.purchase_unlock_at_ms();
-        let _ = self.mint_stack_with_origin_scoped(
-            HOUSE_LIQUIDATION_ACTOR,
-            &stack.sku,
-            take,
-            basis_take,
-            "liquidation",
-            &origin,
-            Some(lock_until_ms),
-            Some(LockKind::Purchase),
-            TradePlatform::NonMarket.acquisition_lock_scope(),
-        );
+        let _ =
+            self.record_supply_transfer(&stack.sku, take, actor_id, HOUSE_LIQUIDATION_ACTOR, None);
+        let _ = self.construct_stack_with_metadata(crate::inventory::StackMintSpec {
+            owner_id: HOUSE_LIQUIDATION_ACTOR.to_string(),
+            sku: stack.sku.clone(),
+            qty: take,
+            cost_basis_total_cents: basis_take,
+            source: "liquidation".to_string(),
+            origin_source: origin,
+            unlock_at_ms: Some(lock_until_ms),
+            lock_kind: Some(LockKind::Purchase),
+            lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+            ..crate::inventory::StackMintSpec::default()
+        });
         self.liquidation_print(actor_id, &stack.sku, take, price, None, now_ms);
         price.saturating_mul(i64::try_from(take).unwrap_or(i64::MAX))
     }

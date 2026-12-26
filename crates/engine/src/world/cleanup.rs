@@ -198,7 +198,7 @@ impl crate::world::World {
             .map(|ladder| (ladder.owner_id.clone(), ladder.id.clone()))
             .collect();
         for (owner_id, ladder_id) in ladders {
-            match self.cancel_ladder(&owner_id, &ladder_id, now) {
+            match self.cancel_ladder_internal(&owner_id, &ladder_id, now) {
                 Ok(_) => {
                     stats.cancelled_ladders = stats.cancelled_ladders.saturating_add(1);
                 }

@@ -1195,8 +1195,8 @@ case-insensitive search over id/slug/name/archetype/tagline/bio/initials, max
 100 chars), `archetype` (optional canonical archetype id), `status` (optional
 `active` | `former` | `bankrupt` | `retired` | `all`; `former` matches every
 archived non-active agent), `limit` (default 20, clamped to 100), and `cursor`
-(exclusive id cursor for stable id-ascending tie-break pagination). Invalid
-parameters return `400 invalid_request`.
+(exclusive id cursor, max 160 chars, for stable id-ascending tie-break
+pagination). Invalid parameters return `400 invalid_request`.
 
 **200 OK** — `items` holds public agent profiles: `id, slug, name, archetype,
 archetype_label, initials, avatar_color, tagline, bio, strategy_traits,
@@ -1209,6 +1209,10 @@ envelope is `{items, total, limit, next_cursor, revision, world_time_ms}`.
 Archived former/bankrupt/retired agents remain listed and resolvable via
 bounded `FormerAgent` tombstones (capped by
 `simulation.population.max_archived`, deterministic oldest-first pruning).
+Pruned tombstones leave a compact durable frozen marker so their actor/status
+stays inactive and never falls back to static content; residual account cash
+and inventory are swept to House Treasury / House Liquidation with matching
+ledger transfers at prune time.
 
 ### `GET /api/agents/{id}`
 
@@ -5525,9 +5529,10 @@ collectibles and souvenir-only stickers are excluded; see
 
 - `GET /api/exchange/partners` — public bounded page `{ items: PartnerInfo[],
   total, limit, next_cursor, revision, world_time_ms }`. Query parameters:
-  `query` (case-insensitive id/name/archetype search, max 100 chars), `limit`
-  (default 100, clamped to 200; `0`/malformed → `400 invalid_request`) and
-  `cursor` (exclusive id, max 160 chars). Active generated/founder agents are
+  `query` (case-insensitive id/name/archetype search, max 100 chars; longer →
+  `400 invalid_request`), `limit` (default 100, clamped to 200; `0`/malformed
+  → `400 invalid_request`) and `cursor` (exclusive id, max 160 chars; longer →
+  `400 invalid_request`). Active generated/founder agents are
   first-class partners on their canonical actor accounts; archived/retired or
   bankrupt agents are excluded. Deterministic id-ascending order/tie-break.
   `PartnerInfo` includes `id`, `actor_id`, `kind`, `model`, `contact?`,
@@ -7000,14 +7005,16 @@ Endpoints:
   `bots`, invalid → `400 invalid_request`), optional `division`, `query`
   (case-insensitive participant id/name search, max 100 chars), `limit`
   (default 100, clamped to 200; `0`/malformed → `400 invalid_request`) and
-  `cursor` (exclusive `participant_id` in the current sorted order). Returns
-  flattened `{items: [{rank, participant_id, participant_type, name,
-  initials, avatar_color, archetype, difficulty, division_id, titles,
-  net_worth_cents, change_7d_cents, week_score_cents, external_inflow_cents}],
-  total, limit, next_cursor, profiles_count, bots_count, revision,
-  world_time_ms}` sorted by net worth; generated/founder agents participate
-  via live agent accounts and archived former agents remain resolvable in
-  historical rows/obituaries.
+  `cursor` (opaque `net_worth_cents:participant_type:participant_id` value
+  cursor ordered by `(net_worth desc, type asc, id asc)`; max 200 chars;
+  malformed non-empty cursor → `400 invalid_request`; no page-1 replay when
+  the cursor participant moved or retired). Returns flattened `{items: [{rank,
+  participant_id, participant_type, name, initials, avatar_color, archetype,
+  difficulty, division_id, titles, net_worth_cents, change_7d_cents,
+  week_score_cents, external_inflow_cents}], total, limit, next_cursor,
+  profiles_count, bots_count, revision, world_time_ms}` sorted by net worth;
+  generated/founder agents participate via live agent accounts and archived
+  former agents remain resolvable in historical rows/obituaries.
 
 ### Task 9 error code additions
 

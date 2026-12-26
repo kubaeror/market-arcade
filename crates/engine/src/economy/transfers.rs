@@ -59,14 +59,10 @@ pub fn public_actor_label(world: &crate::world::World, actor_id: &str) -> String
     {
         return counterparty.label.clone();
     }
-    if actor_id.starts_with(BOT_PREFIX) {
-        match actor_id.strip_prefix(BOT_PREFIX).unwrap_or_default() {
-            "collector" => return "Collector Fund Bot".to_string(),
-            "flipper" => return "Flipper Bot".to_string(),
-            "whale" => return "Whale Bot".to_string(),
-            "sniper" => return "Sniper Bot".to_string(),
-            _ => {}
-        }
+    if actor_id.starts_with(BOT_PREFIX)
+        && let Some(label) = crate::venues::legacy_venue_bot_label(actor_id)
+    {
+        return label.to_string();
     }
     // Unknown/internal ids must still never surface raw in player-facing copy.
     if actor_id.starts_with("bot_")

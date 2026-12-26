@@ -7,8 +7,7 @@
 use domain::enums::ContactId;
 
 /// Legacy exchange bots seeded for secondary venues and partner books.
-pub(super) const VENUE_BOTS: [&str; 4] =
-    ["bot_collector", "bot_flipper", "bot_whale", "bot_sniper"];
+pub(super) const VENUE_BOTS: [&str; 4] = crate::venues::LEGACY_VENUE_BOT_ACTORS;
 
 /// Contacts with a Liquidity Desk profile (`Mara Voss`, `Viktor Orlov`).
 pub(super) const fn is_desk_contact(contact: ContactId) -> bool {

@@ -149,6 +149,7 @@ pub fn redeem_armory_offer(
             "actor id must not be empty".to_string(),
         )));
     }
+    world.ensure_actor_can_act(actor_id)?;
     let is_profile = world.profile(actor_id).is_some();
     if is_profile {
         let profile = world.profile(actor_id).ok_or(WorldError::ProfileNotFound)?;

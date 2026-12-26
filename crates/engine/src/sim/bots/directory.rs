@@ -4,10 +4,11 @@
 //! tenure and bounded public-tape stats. Never exposes private balances,
 //! orders, watchlists, scenarios or raw internal actor ids.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::accounts::{canonical_actor_id, firm_prefix_alias};
 use super::{AgentStatus, BotFirm, FormerAgent};
 use crate::world::World;
 
@@ -157,6 +158,36 @@ struct ResolvedAgent<'a> {
     former: Option<&'a FormerAgent>,
 }
 
+struct AgentDirectorySeed {
+    id: String,
+    slug: String,
+    name: String,
+    archetype: String,
+    tagline: String,
+    bio: String,
+    initials: String,
+    status: AgentStatus,
+}
+
+struct RawRecentPrint {
+    tape_id: u64,
+    world_time_ms: i64,
+    sku: String,
+    qty: u64,
+    unit_price_cents: i64,
+    gross_cents: i64,
+    venue: String,
+    role: String,
+    counterparty_actor: String,
+}
+
+#[derive(Default)]
+struct TapeAggregate {
+    stats: AgentPublicStats,
+    skus: BTreeSet<String>,
+    recent: Vec<RawRecentPrint>,
+}
+
 impl World {
     fn resolve_agent<'a>(&'a self, firm_id: &str) -> Option<ResolvedAgent<'a>> {
         let firm_id = firm_id.trim();
@@ -165,16 +196,26 @@ impl World {
         }
         let bot = self.bots.bots.get(firm_id);
         let former = self.bots.former_agents.get(firm_id);
-        if bot.is_none()
-            && former.is_none()
-            && (self.bots.initialized
+        let frozen = self.bots.frozen_agents.get(firm_id);
+        let has_content = self.leagues.content.firm(firm_id).is_some()
+            || self
+                .leagues
+                .content
+                .analysts
+                .iter()
+                .any(|analyst| analyst.id == firm_id);
+        if bot.is_none() && former.is_none() {
+            if self.bots.initialized
                 || !self.bots.bots.is_empty()
-                || !self.bots.former_agents.is_empty())
-        {
-            return None;
-        }
-        if bot.is_none() && former.is_none() && self.leagues.content.firm(firm_id).is_none() {
-            return None;
+                || !self.bots.former_agents.is_empty()
+                || !self.bots.frozen_agents.is_empty()
+            {
+                if frozen.is_none() || !has_content {
+                    return None;
+                }
+            } else if !has_content {
+                return None;
+            }
         }
         Some(ResolvedAgent { bot, former })
     }
@@ -210,13 +251,196 @@ impl World {
                 former.capital_tier.max(1),
             );
         }
-        let is_analyst = self
+        let is_content_analyst = self
             .leagues
             .content
             .analysts
             .iter()
             .any(|analyst| analyst.id == firm_id);
-        (AgentStatus::Active, is_analyst, None, 0, 1)
+        if let Some(frozen) = self.bots.frozen_agents.get(firm_id) {
+            let capital_tier = self
+                .leagues
+                .content
+                .firm(firm_id)
+                .map_or(1, |firm| firm.capital_tier.max(1));
+            return (
+                frozen.status,
+                frozen.is_analyst || is_content_analyst,
+                Some(frozen.archived_at_ms),
+                0,
+                capital_tier,
+            );
+        }
+        (AgentStatus::Active, is_content_analyst, None, 0, 1)
+    }
+
+    fn content_alias_map(&self) -> BTreeMap<String, String> {
+        let mut aliases = BTreeMap::new();
+        for firm in &self.leagues.content.firms {
+            aliases
+                .entry(firm.id.clone())
+                .or_insert_with(|| firm.id.clone());
+            aliases
+                .entry(canonical_actor_id(&firm.id, false))
+                .or_insert_with(|| firm.id.clone());
+            aliases
+                .entry(firm_prefix_alias(&firm.id))
+                .or_insert_with(|| firm.id.clone());
+        }
+        for analyst in &self.leagues.content.analysts {
+            let actor = canonical_actor_id(&analyst.id, true);
+            aliases.entry(actor).or_insert_with(|| analyst.id.clone());
+            aliases
+                .entry(analyst.id.clone())
+                .or_insert_with(|| analyst.id.clone());
+        }
+        aliases
+    }
+
+    fn resolve_tape_actor_firm(
+        &self,
+        actor_id: &str,
+        content_aliases: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        self.firm_id_for_actor_alias(actor_id)
+            .or_else(|| content_aliases.get(actor_id).cloned())
+    }
+
+    fn record_tape_aggregate(
+        aggregate: &mut TapeAggregate,
+        entry: &crate::tape::TapeEntry,
+        role: &str,
+        counterparty_actor: &str,
+    ) {
+        aggregate.stats.prints = aggregate.stats.prints.saturating_add(1);
+        aggregate.stats.volume_cents = aggregate
+            .stats
+            .volume_cents
+            .saturating_add(entry.gross_cents);
+        if role == "buyer" {
+            aggregate.stats.buy_cents = aggregate.stats.buy_cents.saturating_add(entry.gross_cents);
+        }
+        if role == "seller" {
+            aggregate.stats.sell_cents =
+                aggregate.stats.sell_cents.saturating_add(entry.gross_cents);
+        }
+        aggregate.skus.insert(entry.sku.clone());
+        aggregate.stats.last_print_ms = Some(
+            aggregate
+                .stats
+                .last_print_ms
+                .map_or(entry.world_time_ms, |old| old.max(entry.world_time_ms)),
+        );
+        if aggregate.recent.len() < MAX_RECENT_PRINTS {
+            aggregate.recent.push(RawRecentPrint {
+                tape_id: entry.id,
+                world_time_ms: entry.world_time_ms,
+                sku: entry.sku.clone(),
+                qty: entry.qty,
+                unit_price_cents: entry.unit_price_cents,
+                gross_cents: entry.gross_cents,
+                venue: entry.venue.as_str().to_string(),
+                role: role.to_string(),
+                counterparty_actor: counterparty_actor.to_string(),
+            });
+        }
+    }
+
+    /// Single-pass tape aggregate keyed by resolved firm id; bounded recent
+    /// print storage per firm and one alias lookup per side.
+    fn collect_agent_tape_map(&self) -> BTreeMap<String, TapeAggregate> {
+        let content_aliases = self.content_alias_map();
+        let mut map: BTreeMap<String, TapeAggregate> = BTreeMap::new();
+        for entry in self.tape.entries.iter().rev() {
+            let buyer_firm = self.resolve_tape_actor_firm(&entry.buyer_id, &content_aliases);
+            let seller_firm = self.resolve_tape_actor_firm(&entry.seller_id, &content_aliases);
+            if let (Some(buyer), Some(seller)) = (&buyer_firm, &seller_firm)
+                && buyer == seller
+            {
+                let aggregate = map.entry(buyer.clone()).or_default();
+                aggregate.stats.prints = aggregate.stats.prints.saturating_add(1);
+                aggregate.stats.volume_cents = aggregate
+                    .stats
+                    .volume_cents
+                    .saturating_add(entry.gross_cents);
+                aggregate.stats.buy_cents =
+                    aggregate.stats.buy_cents.saturating_add(entry.gross_cents);
+                aggregate.stats.sell_cents =
+                    aggregate.stats.sell_cents.saturating_add(entry.gross_cents);
+                aggregate.skus.insert(entry.sku.clone());
+                aggregate.stats.last_print_ms = Some(
+                    aggregate
+                        .stats
+                        .last_print_ms
+                        .map_or(entry.world_time_ms, |old| old.max(entry.world_time_ms)),
+                );
+                if aggregate.recent.len() < MAX_RECENT_PRINTS {
+                    aggregate.recent.push(RawRecentPrint {
+                        tape_id: entry.id,
+                        world_time_ms: entry.world_time_ms,
+                        sku: entry.sku.clone(),
+                        qty: entry.qty,
+                        unit_price_cents: entry.unit_price_cents,
+                        gross_cents: entry.gross_cents,
+                        venue: entry.venue.as_str().to_string(),
+                        role: "buyer".to_string(),
+                        counterparty_actor: entry.seller_id.clone(),
+                    });
+                }
+                continue;
+            }
+            if let Some(firm_id) = buyer_firm {
+                let aggregate = map.entry(firm_id).or_default();
+                Self::record_tape_aggregate(aggregate, entry, "buyer", &entry.seller_id);
+            }
+            if let Some(firm_id) = seller_firm {
+                let aggregate = map.entry(firm_id).or_default();
+                Self::record_tape_aggregate(aggregate, entry, "seller", &entry.buyer_id);
+            }
+        }
+        map
+    }
+
+    fn tape_aggregate_to_view(
+        &self,
+        aggregate: Option<&TapeAggregate>,
+    ) -> (AgentPublicStats, Vec<AgentPublicPrintView>) {
+        let Some(aggregate) = aggregate else {
+            return (AgentPublicStats::default(), Vec::new());
+        };
+        let mut stats = aggregate.stats.clone();
+        stats.skus = aggregate
+            .skus
+            .iter()
+            .take(MAX_PUBLIC_SKUS)
+            .cloned()
+            .collect();
+        let mut recent: Vec<AgentPublicPrintView> = aggregate
+            .recent
+            .iter()
+            .map(|raw| AgentPublicPrintView {
+                tape_id: raw.tape_id,
+                world_time_ms: raw.world_time_ms,
+                sku: raw.sku.clone(),
+                item_name: self.item_display_name(&raw.sku),
+                qty: raw.qty,
+                unit_price_cents: raw.unit_price_cents,
+                gross_cents: raw.gross_cents,
+                venue: raw.venue.clone(),
+                role: raw.role.clone(),
+                counterparty_name: crate::economy::public_actor_label(
+                    self,
+                    &raw.counterparty_actor,
+                ),
+            })
+            .collect();
+        recent.sort_by(|a, b| {
+            b.world_time_ms
+                .cmp(&a.world_time_ms)
+                .then_with(|| b.tape_id.cmp(&a.tape_id))
+        });
+        recent.truncate(MAX_RECENT_PRINTS);
+        (stats, recent)
     }
 
     fn agent_public_tape(
@@ -286,21 +510,17 @@ impl World {
         self.agent_public_profile(firm_id, now_ms)
     }
 
-    /// Public agent profile view for an active or archived firm. Returns
-    /// `None` for unknown ids/actors.
-    #[must_use]
-    pub fn agent_public_profile(
+    fn build_agent_public_profile(
         &self,
         firm_id: &str,
         now_ms: i64,
+        public_stats: AgentPublicStats,
+        recent_prints: Vec<AgentPublicPrintView>,
     ) -> Option<AgentPublicProfileView> {
-        let firm_id = firm_id.trim();
         let resolved = self.resolve_agent(firm_id)?;
         let profile = self.firm_profile(firm_id)?;
         let (status, is_analyst, became_former_at_ms, joined_at_ms, capital_tier) =
             self.agent_status_for_view(firm_id);
-        let aliases = self.firm_actor_aliases(firm_id);
-        let (public_stats, recent_prints) = self.agent_public_tape(&aliases);
         let (slug, strategy_traits, tagline, bio, risk_profile, initials, avatar_color) =
             if let Some(bot) = resolved.bot {
                 (
@@ -377,9 +597,63 @@ impl World {
         })
     }
 
-    /// Stable-cursor generated-agent directory page. Filters are applied
-    /// before cursor/limit; ids are unique and sorted ascending.
+    /// Public agent profile view for an active or archived firm. Returns
+    /// `None` for unknown ids/actors.
     #[must_use]
+    pub fn agent_public_profile(
+        &self,
+        firm_id: &str,
+        now_ms: i64,
+    ) -> Option<AgentPublicProfileView> {
+        let firm_id = firm_id.trim();
+        self.resolve_agent(firm_id)?;
+        let aliases = self.firm_actor_aliases(firm_id);
+        let (public_stats, recent_prints) = self.agent_public_tape(&aliases);
+        self.build_agent_public_profile(firm_id, now_ms, public_stats, recent_prints)
+    }
+
+    fn directory_seed(&self, firm_id: &str) -> Option<AgentDirectorySeed> {
+        let resolved = self.resolve_agent(firm_id)?;
+        let profile = self.firm_profile(firm_id)?;
+        let (status, _, _, _, _) = self.agent_status_for_view(firm_id);
+        let (slug, name) = if let Some(bot) = resolved.bot {
+            (
+                if bot.slug.is_empty() {
+                    bot.id.to_ascii_lowercase()
+                } else {
+                    bot.slug.clone()
+                },
+                bot.name.clone(),
+            )
+        } else if let Some(former) = resolved.former {
+            (
+                if former.slug.is_empty() {
+                    former.id.to_ascii_lowercase()
+                } else {
+                    former.slug.clone()
+                },
+                former.name.clone(),
+            )
+        } else {
+            (firm_id.to_ascii_lowercase(), profile.name.clone())
+        };
+        Some(AgentDirectorySeed {
+            id: profile.id,
+            slug,
+            name,
+            archetype: profile.archetype,
+            tagline: profile.tagline,
+            bio: profile.bio,
+            initials: profile.initials,
+            status,
+        })
+    }
+
+    /// Stable-cursor generated-agent directory page. Lightweight metadata
+    /// filtering/cursors run over all ids; tape aggregates are computed once
+    /// in a single pass and full profile views are built only for the page.
+    #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn agent_directory(&self, query: &AgentDirectoryQuery) -> AgentDirectoryPage {
         let limit = query.limit.clamp(1, 500);
         let needle = query
@@ -415,59 +689,81 @@ impl World {
                     .map(|firm| firm.id.clone()),
             );
         }
-        let mut filtered = Vec::new();
+        let mut filtered: Vec<AgentDirectorySeed> = Vec::new();
         for firm_id in ids {
-            let Some(view) = self.agent_public_profile(&firm_id, self.world_time_ms) else {
+            let Some(seed) = self.directory_seed(&firm_id) else {
                 continue;
             };
             if let Some(archetype) = &archetype
-                && view.archetype.to_ascii_lowercase() != *archetype
+                && seed.archetype.to_ascii_lowercase() != *archetype
             {
                 continue;
             }
             if let Some(status) = &status_filter {
                 let matches = match status.as_str() {
                     "all" => true,
-                    "active" => view.status == "active",
-                    "former" => view.is_former,
-                    other => view.status == other,
+                    "active" => seed.status.as_str() == "active",
+                    "former" => !seed.status.is_active(),
+                    other => seed.status.as_str() == other,
                 };
                 if !matches {
                     continue;
                 }
             }
             if let Some(needle) = &needle {
-                let haystack = [
-                    view.id.as_str(),
-                    view.slug.as_str(),
-                    view.name.as_str(),
-                    view.archetype.as_str(),
-                    view.tagline.as_str(),
-                    view.bio.as_str(),
-                    view.initials.as_str(),
+                let matches = [
+                    seed.id.as_str(),
+                    seed.slug.as_str(),
+                    seed.name.as_str(),
+                    seed.archetype.as_str(),
+                    seed.tagline.as_str(),
+                    seed.bio.as_str(),
+                    seed.initials.as_str(),
                 ]
-                .join(" ")
-                .to_ascii_lowercase();
-                if !haystack.contains(needle) {
+                .iter()
+                .any(|value| value.to_ascii_lowercase().contains(needle));
+                if !matches {
                     continue;
                 }
             }
-            filtered.push(view);
+            filtered.push(seed);
         }
         filtered.sort_by(|a, b| a.id.cmp(&b.id));
         let total = filtered.len();
-        let start_items: Vec<AgentPublicProfileView> = filtered
+        let page_seeds: Vec<AgentDirectorySeed> = filtered
             .into_iter()
-            .filter(|item| cursor.is_none_or(|cursor| item.id.as_str() > cursor))
+            .filter(|seed| cursor.is_none_or(|cursor| seed.id.as_str() > cursor))
+            .take(limit + 1)
             .collect();
-        let has_more = start_items.len() > limit;
-        let mut items: Vec<AgentPublicProfileView> = start_items.into_iter().take(limit).collect();
+        let has_more = page_seeds.len() > limit;
+        let page_ids: Vec<String> = page_seeds
+            .into_iter()
+            .take(limit)
+            .map(|seed| seed.id)
+            .collect();
         let next_cursor = if has_more {
-            items.last().map(|item| item.id.clone())
+            page_ids.last().cloned()
         } else {
             None
         };
-        items.shrink_to_fit();
+        let tape_map = if page_ids.is_empty() {
+            BTreeMap::new()
+        } else {
+            self.collect_agent_tape_map()
+        };
+        let items: Vec<AgentPublicProfileView> = page_ids
+            .into_iter()
+            .filter_map(|firm_id| {
+                let (public_stats, recent_prints) =
+                    self.tape_aggregate_to_view(tape_map.get(&firm_id));
+                self.build_agent_public_profile(
+                    &firm_id,
+                    self.world_time_ms,
+                    public_stats,
+                    recent_prints,
+                )
+            })
+            .collect();
         AgentDirectoryPage {
             items,
             total,

@@ -43,6 +43,7 @@ impl crate::world::World {
         order_id: &str,
         now_ms: i64,
     ) -> Result<CancelOrderOutcome, WorldError> {
+        self.ensure_actor_can_act(owner_id)?;
         self.cancel_order_internal(owner_id, order_id, now_ms, true)
     }
 
@@ -217,7 +218,7 @@ impl crate::world::World {
                         self.cancel_iceberg_group(owner_id, &iceberg_id, Some(&order_id), now_ms);
                 }
             } else {
-                let _ = self.cancel_order(owner_id, &order_id, now_ms);
+                let _ = self.cancel_order_internal(owner_id, &order_id, now_ms, true);
             }
         }
         let ladder_ids: Vec<String> = self
@@ -228,7 +229,7 @@ impl crate::world::World {
             .map(|ladder| ladder.id.clone())
             .collect();
         for ladder_id in ladder_ids {
-            let _ = self.cancel_ladder(owner_id, &ladder_id, now_ms);
+            let _ = self.cancel_ladder_internal(owner_id, &ladder_id, now_ms);
         }
     }
 }

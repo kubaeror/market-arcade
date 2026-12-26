@@ -221,6 +221,7 @@ impl crate::world::World {
         reason: Option<&str>,
         now_ms: i64,
     ) -> Result<QuietDeal, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         self.require_quiet_access(profile_id)?;
         let mut deal = self.find_own_deal(profile_id, deal_id)?;
         if !deal.status.is_open() {
@@ -279,6 +280,7 @@ impl crate::world::World {
         request: &QuietDealRequest,
         now_ms: i64,
     ) -> Result<QuietDeal, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         self.require_quiet_access(profile_id)?;
         let old = self.find_own_deal(profile_id, deal_id)?;
         if !old.status.is_open() {

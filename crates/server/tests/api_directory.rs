@@ -6,7 +6,7 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use common::{TestResponse, create_profile, send_json, test_app};
-use domain::enums::Venue;
+use domain::enums::{Difficulty, Venue};
 use engine::tape::TapePrintInput;
 
 async fn get(app: &axum::Router, uri: &str) -> TestResponse {
@@ -332,6 +332,14 @@ async fn actors_and_exchange_partners_are_bounded_searched_and_include_generated
     let capped = get(&app, "/api/exchange/partners?limit=9999").await;
     assert_eq!(capped.status, StatusCode::OK);
     assert_eq!(capped.json["limit"].as_u64(), Some(200));
+    let long_query = format!("/api/exchange/partners?query={}", "x".repeat(101));
+    let bad_query = get(&app, &long_query).await;
+    assert_eq!(bad_query.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad_query.json["error"]["code"], "invalid_request");
+    let long_cursor = format!("/api/exchange/partners?cursor={}", "x".repeat(161));
+    let bad_cursor = get(&app, &long_cursor).await;
+    assert_eq!(bad_cursor.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad_cursor.json["error"]["code"], "invalid_request");
 
     // Existing partner detail endpoint remains intact and inventory is bounded.
     let detail = get(&app, "/api/exchange/partners/trade_desk").await;
@@ -345,4 +353,90 @@ fn agent_directory_query_defaults_are_bounded_for_t31_consumers() {
     assert_eq!(query.limit, 20);
     assert!(query.query.is_none());
     assert!(query.cursor.is_none());
+}
+
+#[tokio::test]
+async fn leaderboard_value_cursor_is_stable_when_cursor_item_moves_or_retires() {
+    let (app, state) = test_app(303).await;
+    let profile_ids = {
+        let mut world = state.world.lock().await;
+        let now = world.world_time_ms;
+        let mut ids = Vec::new();
+        for (index, name) in ["Leader A", "Leader B", "Leader C", "Leader D", "Leader E"]
+            .into_iter()
+            .enumerate()
+        {
+            let id = world
+                .create_profile(name, Difficulty::Standard, None, now)
+                .expect("profile")
+                .id;
+            if let Some(profile) = world.profile_mut(&id) {
+                profile.balances.market_cents =
+                    100_000 + i64::try_from(index).unwrap_or(0) * 10_000;
+            }
+            ids.push(id);
+        }
+        ids
+    };
+    let first = get(&app, "/api/leaderboard?type=profiles&limit=2").await;
+    assert_eq!(first.status, StatusCode::OK);
+    let first_items = first.json["items"].as_array().expect("first page");
+    assert_eq!(first_items.len(), 2);
+    let first_ids: Vec<String> = first_items
+        .iter()
+        .map(|item| item["participant_id"].as_str().unwrap().to_string())
+        .collect();
+    let cursor = first.json["next_cursor"]
+        .as_str()
+        .expect("value cursor")
+        .to_string();
+    assert!(cursor.contains(':'), "cursor is value tuple");
+
+    // Remove/retire the cursor participant and move another between requests.
+    {
+        let mut world = state.world.lock().await;
+        if let Some(profile) = world.profile_mut(&first_ids[1]) {
+            profile.retired = true;
+        }
+        if let Some(profile) = world.profile_mut(&profile_ids[4]) {
+            profile.balances.market_cents = 999_999;
+        }
+    }
+    let second = get(
+        &app,
+        &format!("/api/leaderboard?type=profiles&limit=10&cursor={cursor}"),
+    )
+    .await;
+    assert_eq!(second.status, StatusCode::OK);
+    let second_items = second.json["items"].as_array().expect("second page");
+    assert!(
+        second_items.iter().all(|item| {
+            let id = item["participant_id"].as_str().unwrap();
+            !first_ids.iter().any(|first| first == id)
+        }),
+        "value cursor must not replay page 1 or include retired cursor item"
+    );
+    assert!(
+        !second_items.is_empty(),
+        "remaining lower-ranked profiles returned after cursor tuple"
+    );
+    let second_ids: Vec<&str> = second_items
+        .iter()
+        .map(|item| item["participant_id"].as_str().unwrap())
+        .collect();
+    assert!(
+        second_ids.windows(2).all(|pair| pair[0] != pair[1]),
+        "no duplicates"
+    );
+
+    for uri in [
+        "/api/leaderboard?cursor=bogus",
+        "/api/leaderboard?cursor=123:profile",
+        "/api/leaderboard?cursor=123:badtype:p_0001",
+        &format!("/api/leaderboard?cursor={}", "x".repeat(201)),
+    ] {
+        let bad = get(&app, uri).await;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{uri}");
+        assert_eq!(bad.json["error"]["code"], "invalid_request", "{uri}");
+    }
 }

@@ -64,7 +64,6 @@ impl crate::world::World {
         })
     }
 
-    #[allow(clippy::too_many_lines)]
     /// Executes a trade-up contract atomically: consumes inputs, rolls a
     /// deterministic output, mints a locked instance with summed cost basis,
     /// records provenance and reindexes auto-file/targeting state.
@@ -80,6 +79,7 @@ impl crate::world::World {
         request: &TradeUpRequest,
         now_ms: i64,
     ) -> Result<TradeUpResult, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         if let Some(profile) = self.profile(profile_id)
             && profile.retired
         {

@@ -39,6 +39,7 @@ const KEY_BASE: &str = "key-1385";
 const STICKER: &str = "sticker-34_stack";
 const UNIQUE: &str = "skin-24736fc09703_fn_normal";
 const HIDDEN_SKU: &str = "collectible-medal-test_stack";
+const NON_TRADABLE_UNIQUE_SKU: &str = "collectible-coin-test";
 const SOUVENIR_BASE: &str = "sticker-souvenir-test";
 const SOUVENIR_SKU: &str = "sticker-souvenir-test_stack";
 
@@ -66,6 +67,39 @@ fn fund_profile(world: &mut World, profile: &str, vault: i64, market: i64) {
     let profile = world.profile_mut(profile).expect("profile");
     profile.balances.vault_cents = vault;
     profile.balances.market_cents = market;
+}
+
+/// World containing a non-stackable, non-tradable collectible SKU for unique
+/// instance rejection tests without violating the supply ledger invariant
+/// (unique instances must target non-stackable SKUs).
+fn non_tradable_unique_world() -> (World, String) {
+    let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let mut catalog: Catalog = catalog;
+    let mut base = catalog
+        .base_item("collectible-874")
+        .expect("collectible base")
+        .clone();
+    base.id = "collectible-coin-test".to_string();
+    base.name = "Test Coin".to_string();
+    base.kind = Some("coin".to_string());
+    base.stackable = false;
+    let mut sku = catalog
+        .sku("collectible-874_stack")
+        .expect("collectible sku")
+        .clone();
+    sku.id = NON_TRADABLE_UNIQUE_SKU.to_string();
+    sku.base_id = "collectible-coin-test".to_string();
+    sku.display_name = "Test Coin".to_string();
+    sku.stackable = false;
+    catalog.base_items.push(base);
+    catalog.skus.push(sku);
+    let mut world =
+        initialize_new_world(&catalog, &content, &content.config, 730, T0).expect("world");
+    let alice = world
+        .create_profile("Alice", Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    (world, alice)
 }
 
 fn hidden_collectible_world() -> World {
@@ -313,8 +347,19 @@ fn vault_retail_allows_keys_at_normal_price_and_rejects_hidden_collectibles() {
         world.preview_buyback(&alice, &buyback),
         Err(WorldError::ItemNotTradable { .. })
     ));
-    let key_instance = world
-        .mint_instance(&alice, KEY, 100_000, None, None, 100, "test", None, None)
+    let (mut unique_world, unique_alice) = non_tradable_unique_world();
+    let key_instance = unique_world
+        .mint_instance(
+            &unique_alice,
+            NON_TRADABLE_UNIQUE_SKU,
+            100_000,
+            None,
+            None,
+            100,
+            "test",
+            None,
+            None,
+        )
         .expect("instance");
     let buyback_instance = BuybackRequest {
         items: vec![BuybackLineRequest {
@@ -325,7 +370,7 @@ fn vault_retail_allows_keys_at_normal_price_and_rejects_hidden_collectibles() {
         }],
     };
     assert!(matches!(
-        world.preview_buyback(&alice, &buyback_instance),
+        unique_world.preview_buyback(&unique_alice, &buyback_instance),
         Err(WorldError::ItemNotTradable { .. })
     ));
 
@@ -611,7 +656,7 @@ fn market_auto_buy_and_seed_reject_non_tradables_and_skip_bots_for_promo_sells()
 
 #[test]
 fn venues_reject_non_tradables_and_fix_partner_inventory_blank_rows() {
-    let (mut world, alice) = setup("Alice");
+    let (mut world, alice) = non_tradable_unique_world();
     let bob = world
         .create_profile("Bob", Difficulty::Casual, None, T0)
         .expect("profile")
@@ -666,7 +711,7 @@ fn venues_reject_non_tradables_and_fix_partner_inventory_blank_rows() {
     let partner_key_instance = world
         .mint_instance(
             &partner.actor_id,
-            KEY,
+            NON_TRADABLE_UNIQUE_SKU,
             100_000,
             None,
             None,
@@ -722,7 +767,17 @@ fn venues_reject_non_tradables_and_fix_partner_inventory_blank_rows() {
         Err(WorldError::ItemNotTradable { .. })
     ));
     let key_instance = world
-        .mint_instance(&alice, KEY, 100_000, None, None, 100, "test", None, None)
+        .mint_instance(
+            &alice,
+            NON_TRADABLE_UNIQUE_SKU,
+            100_000,
+            None,
+            None,
+            100,
+            "test",
+            None,
+            None,
+        )
         .expect("instance");
     let quiet_instance = QuietDealRequest {
         counterparty_id: Some(cp.id.clone()),
@@ -854,7 +909,17 @@ fn venues_reject_non_tradables_and_fix_partner_inventory_blank_rows() {
         .ads
         .insert(legacy_instance_ad.id.clone(), legacy_instance_ad.clone());
     let bob_key_instance = world
-        .mint_instance(&bob, KEY, 100_000, None, None, 100, "test", None, None)
+        .mint_instance(
+            &bob,
+            NON_TRADABLE_UNIQUE_SKU,
+            100_000,
+            None,
+            None,
+            100,
+            "test",
+            None,
+            None,
+        )
         .expect("instance");
     assert!(matches!(
         world.fulfill_wanted_ad(
@@ -945,7 +1010,7 @@ fn venues_reject_non_tradables_and_fix_partner_inventory_blank_rows() {
     let credit_key_instance = world
         .mint_instance(
             &credit_actor,
-            KEY,
+            NON_TRADABLE_UNIQUE_SKU,
             100_000,
             None,
             None,

@@ -143,6 +143,28 @@ pub struct FormerAgent {
     pub last_action_tick: Option<u64>,
 }
 
+/// Durable compact frozen marker retained after an archived public tombstone
+/// is pruned, ensuring a retired/bankrupt identity can never become active
+/// again (and is never reactivated by static content fallback).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrozenAgentMarker {
+    /// Firm id.
+    pub id: String,
+    /// Canonical actor id.
+    pub actor_id: String,
+    /// Public display name retained for labels after tombstone pruning.
+    #[serde(default)]
+    pub name: String,
+    /// Immutable frozen status.
+    pub status: AgentStatus,
+    /// Whether analyst aliases apply.
+    #[serde(default)]
+    pub is_analyst: bool,
+    /// Archive timestamp used for deterministic bounded pruning.
+    #[serde(default)]
+    pub archived_at_ms: i64,
+}
+
 /// Deferred replenishment slot created when an agent retires/bankrupts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingReplenish {
@@ -170,6 +192,11 @@ pub(crate) fn canonical_actor_id(firm_id: &str, is_analyst: bool) -> String {
     } else {
         format!("bot_{firm_id}")
     }
+}
+
+/// Legacy `firm_<firm_id>` alias used by older tape/ledger/event payloads.
+pub(crate) fn firm_prefix_alias(firm_id: &str) -> String {
+    format!("firm_{firm_id}")
 }
 
 pub(super) fn firm_profile_from_bot(bot: &BotFirm) -> FirmProfile {
@@ -263,6 +290,13 @@ impl World {
                 status: former.status,
             });
         }
+        if let Some(frozen) = self.bots.frozen_agents.get(firm_id) {
+            return Some(AgentAccount {
+                id: frozen.id.clone(),
+                actor_id: frozen.actor_id.clone(),
+                status: frozen.status,
+            });
+        }
         None
     }
 
@@ -275,6 +309,7 @@ impl World {
             .bots
             .keys()
             .chain(self.bots.former_agents.keys())
+            .chain(self.bots.frozen_agents.keys())
             .cloned()
             .collect();
         ids.sort();
@@ -335,6 +370,11 @@ impl World {
             .get(firm_id)
             .is_some_and(|former| former.is_analyst || former.archetype == "analyst")
             || self
+                .bots
+                .frozen_agents
+                .get(firm_id)
+                .is_some_and(|frozen| frozen.is_analyst)
+            || self
                 .leagues
                 .content
                 .analysts
@@ -348,7 +388,7 @@ impl World {
             aliases.push(canonical_actor_id(firm_id, true));
         }
         aliases.push(canonical_actor_id(firm_id, false));
-        aliases.push(format!("firm_{firm_id}"));
+        aliases.push(firm_prefix_alias(firm_id));
         aliases.push(firm_id.to_string());
         aliases
     }
@@ -364,6 +404,18 @@ impl World {
             .iter()
             .find(|(id, bot)| id.as_str() != firm_id && bot.actor_id.trim() == alias)
             .is_some()
+            || self
+                .bots
+                .former_agents
+                .iter()
+                .find(|(id, former)| id.as_str() != firm_id && former.actor_id.trim() == alias)
+                .is_some()
+            || self
+                .bots
+                .frozen_agents
+                .iter()
+                .find(|(id, frozen)| id.as_str() != firm_id && frozen.actor_id.trim() == alias)
+                .is_some()
             || self.bots.bots.contains_key(alias) && alias != firm_id
     }
 
@@ -392,6 +444,8 @@ impl World {
             push(bot.actor_id.clone());
         } else if let Some(former) = self.bots.former_agents.get(firm_id) {
             push(former.actor_id.clone());
+        } else if let Some(frozen) = self.bots.frozen_agents.get(firm_id) {
+            push(frozen.actor_id.clone());
         }
         for alias in self.firm_legacy_aliases(firm_id) {
             push(alias);
@@ -421,6 +475,11 @@ impl World {
             }
         } else if let Some(former) = self.bots.former_agents.get(firm_id) {
             let actor = former.actor_id.trim();
+            if !actor.is_empty() && aliases.iter().any(|alias| alias == actor) {
+                return Some(actor.to_string());
+            }
+        } else if let Some(frozen) = self.bots.frozen_agents.get(firm_id) {
+            let actor = frozen.actor_id.trim();
             if !actor.is_empty() && aliases.iter().any(|alias| alias == actor) {
                 return Some(actor.to_string());
             }
@@ -485,6 +544,22 @@ impl World {
         if let Some(firm_id) = self.agent_alias_index.get(actor_id) {
             return Some(firm_id.clone());
         }
+        // Fast negative path for non-firm actors (profiles, contacts, house
+        // desks, quiet counterparties, external sector) so public label/tape
+        // aggregation never scans the full registry for them.
+        if actor_id.starts_with("p_")
+            || actor_id.starts_with("contact_")
+            || actor_id.starts_with("vault_")
+            || actor_id.starts_with("house_")
+            || actor_id.starts_with("quiet_")
+            || actor_id.starts_with("bot:")
+            || matches!(
+                actor_id,
+                "trade_desk" | "external_sector" | "seed" | "market_maker" | "liquidation"
+            )
+        {
+            return None;
+        }
         // Fallback for direct registry mutation in tests/legacy tools.
         if let Some((firm_id, _)) = self
             .bots
@@ -506,14 +581,22 @@ impl World {
             .bots
             .keys()
             .chain(self.bots.former_agents.keys())
+            .chain(self.bots.frozen_agents.keys())
             .find(|firm_id| {
                 actor_id == firm_id.as_str()
-                    || actor_id == format!("bot_{firm_id}")
-                    || actor_id == format!("firm_{firm_id}")
+                    || actor_id == canonical_actor_id(firm_id, false)
+                    || actor_id == firm_prefix_alias(firm_id)
                     || (self.firm_is_analyst(firm_id)
-                        && actor_id == format!("bot_analyst_{firm_id}"))
+                        && actor_id == canonical_actor_id(firm_id, true))
             })
             .cloned()
+    }
+
+    /// Durable frozen marker for a retired/bankrupt archive (independent of
+    /// the prunable public tombstone).
+    #[must_use]
+    pub fn frozen_agent(&self, firm_id: &str) -> Option<&FrozenAgentMarker> {
+        self.bots.frozen_agents.get(firm_id.trim())
     }
 
     /// Whether an actor belongs to a firm/archive account that is no longer
@@ -525,6 +608,9 @@ impl World {
             return false;
         }
         if let Some(firm_id) = self.firm_id_for_actor_alias(actor_id) {
+            if let Some(frozen) = self.bots.frozen_agents.get(&firm_id) {
+                return !frozen.status.is_active();
+            }
             if let Some(former) = self.bots.former_agents.get(&firm_id) {
                 return !former.status.is_active();
             }
@@ -534,7 +620,7 @@ impl World {
             }
             return false;
         }
-        // Direct actor matches (including inactive bots not yet indexed).
+        // Direct actor matches (including inactive/unindexed/pruned markers).
         self.bots
             .bots
             .values()
@@ -544,6 +630,11 @@ impl World {
                 .former_agents
                 .values()
                 .any(|former| former.actor_id.trim() == actor_id && !former.status.is_active())
+            || self
+                .bots
+                .frozen_agents
+                .values()
+                .any(|frozen| frozen.actor_id.trim() == actor_id && !frozen.status.is_active())
     }
 
     /// Central venue/scheduler inactive-actor guard. Profiles must not be
@@ -570,6 +661,9 @@ impl World {
     #[must_use]
     pub fn firm_status(&self, firm_id: &str) -> Option<AgentStatus> {
         let firm_id = firm_id.trim();
+        if let Some(frozen) = self.bots.frozen_agents.get(firm_id) {
+            return Some(frozen.status);
+        }
         if let Some(bot) = self.bots.bots.get(firm_id) {
             if self.leagues.bankrupt_firms.contains(firm_id) {
                 return Some(AgentStatus::Bankrupt);
@@ -605,6 +699,29 @@ impl World {
         }
         if let Some(former) = self.bots.former_agents.get(firm_id) {
             return Some(firm_profile_from_former(former));
+        }
+        if self.bots.frozen_agents.contains_key(firm_id) {
+            if let Some(content) = self.leagues.content.firm(firm_id) {
+                return Some(content.clone());
+            }
+            let frozen = self.bots.frozen_agents.get(firm_id)?;
+            return Some(FirmProfile {
+                id: frozen.id.clone(),
+                name: if frozen.name.trim().is_empty() {
+                    frozen.id.clone()
+                } else {
+                    frozen.name.clone()
+                },
+                archetype: String::new(),
+                initials: String::new(),
+                avatar_color: String::new(),
+                tagline: String::new(),
+                bio: String::new(),
+                home_categories: Vec::new(),
+                risk_profile: String::new(),
+                capital_tier: 1,
+                voice_tone: String::new(),
+            });
         }
         self.leagues.content.firm(firm_id).cloned()
     }
@@ -736,14 +853,17 @@ impl World {
             .entry(firm_id.to_string())
             .or_insert_with(|| firm_id.to_string());
         if is_analyst {
-            let alias = format!("bot_analyst_{firm_id}");
+            let alias = canonical_actor_id(firm_id, true);
             if !crate::venues::is_legacy_venue_seed_actor(&alias) {
                 self.agent_alias_index
                     .entry(alias)
                     .or_insert_with(|| firm_id.to_string());
             }
         }
-        for alias in [format!("bot_{firm_id}"), format!("firm_{firm_id}")] {
+        for alias in [
+            canonical_actor_id(firm_id, false),
+            firm_prefix_alias(firm_id),
+        ] {
             if !crate::venues::is_legacy_venue_seed_actor(&alias) {
                 self.agent_alias_index
                     .entry(alias)
@@ -783,6 +903,20 @@ impl World {
                     .or_insert_with(|| (*firm_id).clone());
             }
         }
+        let mut frozen: Vec<(&String, &FrozenAgentMarker)> =
+            self.bots.frozen_agents.iter().collect();
+        frozen.sort_by(|a, b| a.0.cmp(b.0));
+        for (firm_id, marker) in &frozen {
+            let actor = marker.actor_id.trim();
+            if !actor.is_empty() && !crate::venues::is_legacy_venue_seed_actor(actor) {
+                actor_index
+                    .entry(actor.to_string())
+                    .or_insert_with(|| (*firm_id).clone());
+                alias_index
+                    .entry(actor.to_string())
+                    .or_insert_with(|| (*firm_id).clone());
+            }
+        }
         for (firm_id, _) in &entries {
             alias_index
                 .entry((*firm_id).clone())
@@ -796,6 +930,18 @@ impl World {
             }
         }
         for (firm_id, _) in &formers {
+            alias_index
+                .entry((*firm_id).clone())
+                .or_insert_with(|| (*firm_id).clone());
+            for alias in self.firm_legacy_aliases(firm_id) {
+                if !crate::venues::is_legacy_venue_seed_actor(&alias) {
+                    alias_index
+                        .entry(alias)
+                        .or_insert_with(|| (*firm_id).clone());
+                }
+            }
+        }
+        for (firm_id, _) in &frozen {
             alias_index
                 .entry((*firm_id).clone())
                 .or_insert_with(|| (*firm_id).clone());

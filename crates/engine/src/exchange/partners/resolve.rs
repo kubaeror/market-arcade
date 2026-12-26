@@ -155,11 +155,6 @@ pub fn partner_name(world: &crate::world::World, partner: &PartnerRef) -> String
     {
         return firm.name;
     }
-    match partner.id.as_str() {
-        "bot_collector" => "Collector Fund Bot".to_string(),
-        "bot_flipper" => "Flipper Bot".to_string(),
-        "bot_whale" => "Whale Bot".to_string(),
-        "bot_sniper" => "Sniper Bot".to_string(),
-        other => other.to_string(),
-    }
+    crate::venues::legacy_venue_bot_label(&partner.id)
+        .map_or_else(|| partner.id.clone(), str::to_string)
 }

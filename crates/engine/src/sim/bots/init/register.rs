@@ -32,6 +32,7 @@ impl World {
         // (T27 deferred minor + T29 lifecycle safety).
         if self.bots.bots.contains_key(seed_id)
             || self.bots.former_agents.contains_key(seed_id)
+            || self.bots.frozen_agents.contains_key(seed_id)
             || crate::venues::is_legacy_venue_seed_actor(&actor_id)
             || self
                 .bots
@@ -43,11 +44,20 @@ impl World {
                 .former_agents
                 .values()
                 .any(|former| former.actor_id.trim() == actor_id)
+            || self
+                .bots
+                .frozen_agents
+                .values()
+                .any(|frozen| frozen.actor_id.trim() == actor_id)
             || self.venue_accounts.accounts.contains_key(&actor_id)
             || self.market.actor_cash.contains_key(&actor_id)
             || self
                 .agent_alias_index
                 .get(seed_id)
+                .is_some_and(|owner| owner != seed_id)
+            || self
+                .agent_alias_index
+                .get(&actor_id)
                 .is_some_and(|owner| owner != seed_id)
         {
             return String::new();

@@ -16,7 +16,8 @@ use domain::content::agent::AGENT_ARCHETYPES;
 
 use super::init::SeedFirm;
 use super::{
-    AgentStatus, BotFirm, BotMemory, FormerAgent, PendingReplenish, generate_agent_identity,
+    AgentStatus, BotFirm, BotMemory, FormerAgent, FrozenAgentMarker, PendingReplenish,
+    generate_agent_identity,
 };
 use crate::ledger::LedgerKind;
 use crate::valuation::mul_div_sat;
@@ -66,6 +67,9 @@ impl World {
             } else {
                 former.slug.to_ascii_lowercase()
             });
+        }
+        for frozen in self.bots.frozen_agents.values() {
+            ids.insert(frozen.id.clone());
         }
         for firm in &self.leagues.content.firms {
             ids.insert(firm.id.clone());
@@ -124,6 +128,7 @@ impl World {
             );
             if !used_ids.contains(&identity.id)
                 && !self.bots.former_agents.contains_key(&identity.id)
+                && !self.bots.frozen_agents.contains_key(&identity.id)
             {
                 return Some((serial, identity));
             }
@@ -192,14 +197,73 @@ impl World {
         Some(seed.id)
     }
 
+    /// Birth using an already-built focus pool (batch replenishment reuse).
+    fn birth_agent_with_pool(
+        &mut self,
+        archetype: &str,
+        now_ms: i64,
+        focus_pool: &super::init::BotFocusPool,
+    ) -> Option<String> {
+        let archetype = archetype.trim();
+        if !AGENT_ARCHETYPES.contains(&archetype) {
+            return None;
+        }
+        let max_active = usize::try_from(self.rules.simulation.population.max_active).unwrap_or(0);
+        if max_active > 0 && self.active_agent_count() >= max_active {
+            return None;
+        }
+        let start_serial = self
+            .bots
+            .next_agent_serial
+            .max(self.bots.next_entrant_serial)
+            .saturating_add(1);
+        let (serial, identity) = self.lifecycle_generate_identity(archetype, start_serial)?;
+        let capital_tier = self.generated_capital_tier(archetype, serial);
+        let seed = SeedFirm {
+            id: identity.id.clone(),
+            name: identity.name.clone(),
+            archetype: archetype.to_string(),
+            initials: identity.initials.clone(),
+            color: identity.color.clone(),
+            slug: identity.slug.clone(),
+            tagline: identity.tagline.clone(),
+            bio: identity.bio.clone(),
+            strategy_traits: identity.strategy_traits.clone(),
+            home_categories: identity.home_categories.clone(),
+            risk_profile: identity.risk_profile.clone(),
+            capital_tier,
+        };
+        let difficulty = self.lifecycle_difficulty();
+        let actor =
+            self.bot_register_with_pool(&seed, &difficulty, serial, now_ms, Some(focus_pool));
+        if actor.is_empty() {
+            return None;
+        }
+        self.bots.next_agent_serial = serial;
+        self.revision = self.revision.saturating_add(1);
+        Some(seed.id)
+    }
+
     fn archive_former_bot(&mut self, firm_id: &str, status: AgentStatus, now_ms: i64) -> bool {
         let Some(bot) = self.bots.bots.remove(firm_id) else {
             return false;
         };
+        let is_analyst = bot.is_analyst || bot.archetype == "analyst";
+        self.bots.frozen_agents.insert(
+            bot.id.clone(),
+            FrozenAgentMarker {
+                id: bot.id.clone(),
+                actor_id: bot.actor_id.clone(),
+                name: bot.name.clone(),
+                status,
+                is_analyst,
+                archived_at_ms: now_ms,
+            },
+        );
         let mut former = FormerAgent::from_bot(&bot, status, now_ms);
         former.archived_at_ms = now_ms;
         self.bots.former_agents.insert(former.id.clone(), former);
-        self.prune_former_archive();
+        self.prune_former_archive(now_ms);
         let tick_index = self.lifecycle_tick_index(now_ms);
         let delay = self.rules.simulation.population.replenish_delay_ticks;
         self.bots.pending_replenishes.push(PendingReplenish {
@@ -237,7 +301,28 @@ impl World {
         true
     }
 
-    fn prune_former_archive(&mut self) {
+    fn is_content_founder_firm(&self, firm_id: &str) -> bool {
+        self.leagues
+            .content
+            .firms
+            .iter()
+            .any(|firm| firm.id == firm_id)
+            || self
+                .leagues
+                .content
+                .analysts
+                .iter()
+                .any(|analyst| analyst.id == firm_id)
+    }
+
+    /// Bounds the public tombstone archive and the durable frozen marker set.
+    /// Pruned public tombstones have their residual account cash swept to the
+    /// House Treasury via ledger transfer and inventory transferred (with
+    /// supply-owner ledger transfer) to the House Liquidation Desk so no
+    /// retired actor state remains unbounded; frozen markers remain for guard
+    /// and status resolution (founders are retained; generated markers prune
+    /// deterministically oldest-first at `max_archived * 4 + 64`).
+    fn prune_former_archive(&mut self, now_ms: i64) {
         let max_archived =
             usize::try_from(self.rules.simulation.population.max_archived).unwrap_or(usize::MAX);
         while self.bots.former_agents.len() > max_archived {
@@ -253,11 +338,125 @@ impl World {
                 .map(|(id, _)| id.clone());
             match victim {
                 Some(id) => {
-                    self.bots.former_agents.remove(&id);
+                    if let Some(former) = self.bots.former_agents.remove(&id) {
+                        self.sweep_pruned_agent_state(&former.id, &former.actor_id, now_ms);
+                    }
+                    self.leagues.bankrupt_firms.remove(&id);
+                    self.leagues.rival_capital.remove(&id);
                 }
                 None => break,
             }
         }
+        let frozen_limit = max_archived.saturating_mul(4).saturating_add(64);
+        while self.bots.frozen_agents.len() > frozen_limit {
+            let victim = self
+                .bots
+                .frozen_agents
+                .iter()
+                .filter(|(id, _)| !self.is_content_founder_firm(id))
+                .min_by(|a, b| {
+                    a.1.archived_at_ms
+                        .cmp(&b.1.archived_at_ms)
+                        .then_with(|| a.0.cmp(b.0))
+                })
+                .map(|(id, _)| id.clone());
+            let Some(id) = victim else {
+                break;
+            };
+            self.bots.frozen_agents.remove(&id);
+            self.leagues.bankrupt_firms.remove(&id);
+        }
+    }
+
+    /// Conserved cleanup of pruned archived-agent account/inventory state.
+    fn sweep_pruned_agent_state(&mut self, firm_id: &str, actor_id: &str, now_ms: i64) {
+        let sweep_cash = |world: &mut World, wallet: Wallet, balance: i64| {
+            if balance <= 0 {
+                return;
+            }
+            // Route both wallet residuals into the House Treasury Vault book
+            // (always a valid house wallet) with explicit ledger legs.
+            let _ = crate::economy::post_transfer_cross(
+                world,
+                actor_id,
+                wallet,
+                crate::vault::state::HOUSE_TREASURY_ACTOR,
+                Wallet::Vault,
+                balance,
+                LedgerKind::Other,
+                Some(format!("pruned_agent:{firm_id}")),
+                "Pruned archived agent residual cash sweep to House Treasury",
+                now_ms,
+            );
+        };
+        let market = self.venue_balance(actor_id, Wallet::Market).max(0);
+        let vault = self.venue_balance(actor_id, Wallet::Vault).max(0);
+        sweep_cash(self, Wallet::Market, market);
+        sweep_cash(self, Wallet::Vault, vault);
+        let market_left = self.venue_balance(actor_id, Wallet::Market);
+        let vault_left = self.venue_balance(actor_id, Wallet::Vault);
+        if market_left == 0 && vault_left == 0 {
+            self.venue_accounts.accounts.remove(actor_id);
+            self.market.actor_cash.remove(actor_id);
+        }
+        // Move remaining inventory to the House Liquidation Desk with matching
+        // supply-owner ledger transfers (no mint/burn).
+        let instance_ids: Vec<String> = self
+            .owned_instances(actor_id)
+            .into_iter()
+            .map(|instance| instance.id.clone())
+            .collect();
+        let house_actor = crate::credit::HOUSE_LIQUIDATION_ACTOR;
+        for instance_id in instance_ids {
+            let Some(instance) = self.inventory.instances.get(&instance_id).cloned() else {
+                continue;
+            };
+            if instance.owner_id != actor_id {
+                continue;
+            }
+            let _ = self.record_supply_transfer(
+                &instance.sku,
+                1,
+                actor_id,
+                house_actor,
+                Some(&instance_id),
+            );
+            if let Some(stored) = self.inventory.instances.get_mut(&instance_id) {
+                stored.owner_id = house_actor.to_string();
+                stored.escrow_order_id = None;
+                stored.collateral_id = None;
+                stored.locker_id = None;
+            }
+            self.inventory
+                .on_instance_owner_changed(&instance_id, actor_id);
+        }
+        let stacks: Vec<(String, String, u64)> = self
+            .owned_stacks(actor_id)
+            .into_iter()
+            .map(|stack| (stack.id.clone(), stack.sku.clone(), stack.qty))
+            .collect();
+        for (stack_id, sku, qty) in stacks {
+            if qty == 0 {
+                continue;
+            }
+            let _ = self.record_supply_transfer(&sku, qty, actor_id, house_actor, None);
+            if let Some(stored) = self.inventory.stacks.get_mut(&stack_id) {
+                stored.owner_id = house_actor.to_string();
+                stored.collateral_id = None;
+                stored.locker_id = None;
+            }
+            self.inventory.on_stack_removed(&stack_id, actor_id, &sku);
+            self.inventory
+                .on_stack_inserted(&stack_id, house_actor, &sku);
+        }
+        if self.credit.accounts.get(actor_id).is_some_and(|account| {
+            account.loan.is_none()
+                && account.collateral_instances.is_empty()
+                && account.collateral_stacks.is_empty()
+        }) {
+            self.credit.accounts.remove(actor_id);
+        }
+        self.quiet.exposures.remove(actor_id);
     }
 
     #[allow(clippy::too_many_lines)]
@@ -484,7 +683,7 @@ impl World {
     /// Replenishes due deferred slots and restores archetype bands up to the
     /// configured `max_active`, bounded by `max_births_per_tick`. Returns the
     /// number of births admitted.
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines, clippy::missing_panics_doc)]
     pub fn replenish_population(&mut self, now_ms: i64) -> usize {
         let config = self.rules.simulation.population.clone();
         let max_active = usize::try_from(config.max_active).unwrap_or(usize::MAX);
@@ -523,6 +722,7 @@ impl World {
             .collect();
         let mut births = 0usize;
         let mut active_by_archetype = self.lifecycle_active_by_archetype();
+        let mut focus_pool: Option<super::init::BotFocusPool> = None;
         let target_for = |archetype: &str| {
             targets
                 .get(archetype)
@@ -543,7 +743,17 @@ impl World {
             if active >= target_for(&entry.archetype) {
                 continue;
             }
-            if self.birth_agent(&entry.archetype, now_ms).is_some() {
+            if focus_pool.is_none() {
+                focus_pool = Some(self.bot_focus_pool());
+            }
+            if self
+                .birth_agent_with_pool(
+                    &entry.archetype,
+                    now_ms,
+                    focus_pool.as_ref().expect("focus pool initialized"),
+                )
+                .is_some()
+            {
                 births += 1;
                 *active_by_archetype.entry(entry.archetype).or_insert(0) += 1;
             }
@@ -565,7 +775,17 @@ impl World {
                 if births >= max_births || self.active_agent_count() >= max_active {
                     break;
                 }
-                if self.birth_agent(archetype, now_ms).is_some() {
+                if focus_pool.is_none() {
+                    focus_pool = Some(self.bot_focus_pool());
+                }
+                if self
+                    .birth_agent_with_pool(
+                        archetype,
+                        now_ms,
+                        focus_pool.as_ref().expect("focus pool initialized"),
+                    )
+                    .is_some()
+                {
                     births += 1;
                     *active_by_archetype
                         .entry(archetype.to_string())
@@ -581,8 +801,36 @@ impl World {
     /// Creates a spin-off child of an active parent: new deterministic
     /// identity/actor/account plus a conserved transfer of a bounded share of
     /// parent cash and unlocked inventory with an ownership link.
-    #[allow(clippy::too_many_lines)]
     pub fn split_off_agent(&mut self, parent_firm_id: &str, now_ms: i64) -> Option<String> {
+        self.split_off_agent_impl(parent_firm_id, now_ms, false)
+    }
+
+    fn split_off_agent_impl(
+        &mut self,
+        parent_firm_id: &str,
+        now_ms: i64,
+        force_fault: bool,
+    ) -> Option<String> {
+        let mut trial = self.clone();
+        let result = trial.split_off_agent_inner(parent_firm_id, now_ms, force_fault);
+        if result.is_some() {
+            *self = trial;
+        }
+        result
+    }
+
+    #[cfg(test)]
+    fn split_off_agent_with_fault(&mut self, parent_firm_id: &str, now_ms: i64) -> Option<String> {
+        self.split_off_agent_impl(parent_firm_id, now_ms, true)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn split_off_agent_inner(
+        &mut self,
+        parent_firm_id: &str,
+        now_ms: i64,
+        force_fault: bool,
+    ) -> Option<String> {
         let parent_id = parent_firm_id.trim();
         let parent = self.bots.bots.get(parent_id)?.clone();
         if !parent.is_active() {
@@ -605,6 +853,7 @@ impl World {
         let child_actor = super::accounts::canonical_actor_id(&identity.id, archetype == "analyst");
         if self.bots.bots.contains_key(&identity.id)
             || self.bots.former_agents.contains_key(&identity.id)
+            || self.bots.frozen_agents.contains_key(&identity.id)
             || self.venue_accounts.accounts.contains_key(&child_actor)
             || self.market.actor_cash.contains_key(&child_actor)
             || crate::venues::is_legacy_venue_seed_actor(&child_actor)
@@ -649,6 +898,9 @@ impl World {
             )
             .is_err()
         {
+            return None;
+        }
+        if force_fault {
             return None;
         }
         if vault_transfer > 0
@@ -860,5 +1112,87 @@ impl World {
                 let _ = self.retire_agent(&firm_id, tick_end_ms);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use domain::catalog::parse_catalog;
+    use domain::content::{CONTENT_FILES, parse_content};
+
+    use super::*;
+    use crate::world::initialize_new_world;
+
+    const T0: i64 = 1_700_006_400_000;
+
+    fn enabled_world() -> World {
+        let data_dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
+        let catalog_text =
+            std::fs::read_to_string(data_dir.join("catalog.json")).expect("read curated catalog");
+        let catalog = parse_catalog(&catalog_text).expect("catalog parses");
+        let documents = CONTENT_FILES
+            .into_iter()
+            .map(|stem| {
+                let path = data_dir.join("content").join(format!("{stem}.json"));
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+                (stem.to_string(), text)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut content = parse_content(&documents).expect("content parses");
+        content.config.simulation.population.enabled = true;
+        content.config.simulation.population.include_founders = false;
+        content.config.simulation.population.bands = AGENT_ARCHETYPES
+            .iter()
+            .map(|archetype| ((*archetype).to_string(), 1_u32))
+            .collect();
+        content.config.simulation.population.stress_multiplier_bps = 10_000;
+        content.config.simulation.population.max_active = 60;
+        initialize_new_world(&catalog, &content, &content.config, 730, T0).expect("world")
+    }
+
+    #[test]
+    fn split_off_failure_is_atomic_and_leaves_no_orphan_account() {
+        let mut world = enabled_world();
+        let parent = world
+            .bots
+            .bots
+            .values()
+            .find(|bot| {
+                bot.is_active()
+                    && bot.id.starts_with("firm_")
+                    && world.bot_balances_cents(&bot.actor_id).0 > 0
+                    && world.bot_balances_cents(&bot.actor_id).1 > 0
+            })
+            .expect("funded generated parent")
+            .clone();
+        let before_bots = world.bots.bots.clone();
+        let before_accounts = world.venue_accounts.accounts.clone();
+        let before_actor_cash = world.market.actor_cash.clone();
+        let before_inventory = world.inventory.clone();
+        let before_ledger = world.ledger.clone();
+        let before_serial = world.bots.next_agent_serial;
+        let before_revision = world.revision;
+        let result = world.split_off_agent_with_fault(&parent.id, T0 + 1_000);
+        assert!(result.is_none(), "forced failure returns None");
+        assert_eq!(world.bots.bots, before_bots);
+        assert_eq!(world.venue_accounts.accounts, before_accounts);
+        assert_eq!(world.market.actor_cash, before_actor_cash);
+        assert_eq!(world.inventory, before_inventory);
+        assert_eq!(world.ledger, before_ledger);
+        assert_eq!(world.bots.next_agent_serial, before_serial);
+        assert_eq!(world.revision, before_revision);
+        assert!(
+            !world
+                .venue_accounts
+                .accounts
+                .keys()
+                .any(|actor| actor != &parent.actor_id
+                    && actor.starts_with("bot_firm_")
+                    && !before_accounts.contains_key(actor))
+        );
     }
 }

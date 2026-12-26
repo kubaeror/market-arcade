@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
+use engine::world_events::leagues::LeaderboardItem;
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::dto::vault::RevisionEnvelope;
@@ -87,10 +89,69 @@ async fn leave_league(
     })))
 }
 
+const LEADERBOARD_MAX_CURSOR_LEN: usize = 200;
+
+#[derive(Debug, Serialize)]
+struct LeaderboardPageResponse {
+    items: Vec<LeaderboardItem>,
+    total: usize,
+    profiles_count: usize,
+    bots_count: usize,
+    limit: usize,
+    next_cursor: Option<String>,
+    revision: u64,
+    world_time_ms: i64,
+}
+
+fn encode_leaderboard_cursor(item: &LeaderboardItem) -> String {
+    format!(
+        "{}:{}:{}",
+        item.net_worth_cents, item.participant_type, item.participant_id
+    )
+}
+
+fn parse_leaderboard_cursor(raw: &str) -> Result<(i64, String, String), ApiError> {
+    if raw.len() > LEADERBOARD_MAX_CURSOR_LEN {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "cursor must be at most 200 characters",
+        ));
+    }
+    let mut parts = raw.splitn(3, ':');
+    let net = parts
+        .next()
+        .and_then(|value| value.parse::<i64>().ok())
+        .ok_or_else(|| ApiError::bad_request("invalid_request", "invalid cursor"))?;
+    let participant_type = parts
+        .next()
+        .filter(|value| matches!(*value, "profile" | "bot"))
+        .ok_or_else(|| ApiError::bad_request("invalid_request", "invalid cursor"))?
+        .to_string();
+    let participant_id = parts
+        .next()
+        .filter(|value| !value.is_empty() && value.len() <= 120 && !value.contains(':'))
+        .ok_or_else(|| ApiError::bad_request("invalid_request", "invalid cursor"))?
+        .to_string();
+    Ok((net, participant_type, participant_id))
+}
+
+fn item_after_cursor(item: &LeaderboardItem, cursor: &(i64, String, String)) -> bool {
+    match item.net_worth_cents.cmp(&cursor.0) {
+        // Net worth is sorted descending: lower net worth comes after cursor.
+        std::cmp::Ordering::Less => true,
+        std::cmp::Ordering::Greater => false,
+        std::cmp::Ordering::Equal => match item.participant_type.cmp(&cursor.1) {
+            std::cmp::Ordering::Greater => true,
+            std::cmp::Ordering::Less => false,
+            std::cmp::Ordering::Equal => item.participant_id > cursor.2,
+        },
+    }
+}
+
 async fn leaderboard(
     State(state): State<AppState>,
     Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<LeaderboardPageResponse>, ApiError> {
     let filter = query
         .get("type")
         .map(|value| value.trim().to_ascii_lowercase())
@@ -108,6 +169,12 @@ async fn leaderboard(
         .get("division")
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
+    if division.as_deref().is_some_and(|value| value.len() > 100) {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "division must be at most 100 characters",
+        ));
+    }
     let limit = match crate::routes::market::query_u64(&query, "limit")? {
         Some(0) => {
             return Err(ApiError::bad_request(
@@ -131,58 +198,38 @@ async fn leaderboard(
     let cursor = query
         .get("cursor")
         .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
+        .filter(|value| !value.is_empty())
+        .map(|value| parse_leaderboard_cursor(&value))
+        .transpose()?;
     let world = state.world.lock().await;
-    let response = world.leaderboard(participant_type, division.as_deref());
-    let mut value = serde_json::to_value(&response).unwrap_or(serde_json::Value::Null);
-    let mut items: Vec<serde_json::Value> = value
-        .get("items")
-        .and_then(serde_json::Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    items.retain(|item| {
-        search.as_deref().is_none_or(|needle| {
-            item.get("participant_id")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|id| id.to_ascii_lowercase().contains(needle))
-                || item
-                    .get("name")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|name| name.to_ascii_lowercase().contains(needle))
-        })
-    });
-    let total = items.len();
-    if let Some(cursor) = cursor.as_deref() {
-        let position = items.iter().position(|item| {
-            item.get("participant_id")
-                .and_then(serde_json::Value::as_str)
-                == Some(cursor)
+    let mut response = world.leaderboard(participant_type, division.as_deref());
+    if let Some(needle) = search.as_deref() {
+        response.items.retain(|item| {
+            item.participant_id.to_ascii_lowercase().contains(needle)
+                || item.name.to_ascii_lowercase().contains(needle)
         });
-        if let Some(position) = position {
-            items = items.into_iter().skip(position + 1).collect();
-        }
     }
-    let has_more = items.len() > limit;
-    items.truncate(limit);
+    let total = response.items.len();
+    if let Some(cursor) = cursor.as_ref() {
+        response
+            .items
+            .retain(|item| item_after_cursor(item, cursor));
+    }
+    let has_more = response.items.len() > limit;
+    response.items.truncate(limit);
     let next_cursor = if has_more {
-        items
-            .last()
-            .and_then(|item| item.get("participant_id"))
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_string)
+        response.items.last().map(encode_leaderboard_cursor)
     } else {
         None
     };
-    if let Some(object) = value.as_object_mut() {
-        object.insert("items".to_string(), serde_json::Value::Array(items));
-        object.insert("total".to_string(), serde_json::json!(total));
-        object.insert("limit".to_string(), serde_json::json!(limit));
-        object.insert("next_cursor".to_string(), serde_json::json!(next_cursor));
-        object.insert("revision".to_string(), serde_json::json!(world.revision));
-        object.insert(
-            "world_time_ms".to_string(),
-            serde_json::json!(world.world_time_ms),
-        );
-    }
-    Ok(Json(value))
+    Ok(Json(LeaderboardPageResponse {
+        items: response.items,
+        total,
+        profiles_count: response.profiles_count,
+        bots_count: response.bots_count,
+        limit,
+        next_cursor,
+        revision: world.revision,
+        world_time_ms: world.world_time_ms,
+    }))
 }
