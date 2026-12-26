@@ -1,6 +1,6 @@
 //! Task T43 heterogeneous agent models, attention, learning and read hooks.
 
-#![allow(clippy::too_many_lines)]
+#![allow(clippy::too_many_lines, clippy::assert_is_empty)]
 
 mod common;
 
@@ -14,7 +14,8 @@ use engine::market::{OrderSide, OrderStatus};
 use engine::mib::MibSignal;
 use engine::sim::bots::{
     AgentBehaviorProfile, AgentModelInputs, AgentModelState, AgentOrderSide, AgentSignalKind,
-    MAX_AGENT_MODEL_STATE_BYTES, MAX_PERSISTED_SIGNAL_ENTRIES, agent_model_private_noise_bps,
+    AgentSignalMemory, MAX_AGENT_MODEL_STATE_BYTES, MAX_PERSISTED_LEARNING_STEPS,
+    MAX_PERSISTED_SIGNAL_ENTRIES, MAX_SIGNAL_SKU_LEN, agent_model_private_noise_bps,
     compute_agent_order_intention, compute_agent_reservation_quote,
 };
 use engine::world::World;
@@ -49,8 +50,9 @@ fn enabled_world(seed: u64) -> World {
     engine::world::initialize_new_world(&catalog, &content, &config, seed, T0).expect("world")
 }
 
-fn legacy_world() -> World {
-    let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+fn world_with_agent_models_enabled(enabled: bool) -> World {
+    let (catalog, mut content) = common::load_catalog_and_content(&common::curated_data_dir());
+    content.config.simulation.agent_models.enabled = enabled;
     let config = content.config.clone();
     let mut world =
         engine::world::initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
@@ -59,6 +61,113 @@ fn legacy_world() -> World {
         .expect("profile");
     world.ensure_bots_initialized(T0);
     world
+}
+
+fn legacy_world() -> World {
+    world_with_agent_models_enabled(true)
+}
+
+fn isolated_market_maker_world(
+    enabled: bool,
+    traits: [&str; 3],
+) -> (World, String, String, String) {
+    let mut world = world_with_agent_models_enabled(enabled);
+    let mm_id = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active() && bot.archetype == "market_maker")
+        .map(|bot| bot.id.clone())
+        .expect("market maker");
+    world.bots.bots.retain(|id, _| id == &mm_id);
+    let sku = world
+        .catalog
+        .skus
+        .iter()
+        .find(|(sku, meta)| {
+            meta.stackable
+                && world.is_sku_tradable(sku)
+                && !world.market.orders.values().any(|order| order.sku == **sku)
+        })
+        .map(|(sku, _)| sku.clone())
+        .expect("sku without seeded orders");
+    let actor_id;
+    {
+        let bot = world.bots.bots.get_mut(&mm_id).expect("market maker");
+        actor_id = bot.actor_id.clone();
+        bot.focus_skus = vec![sku.clone()];
+        bot.strategy_traits = traits
+            .iter()
+            .map(|trait_id| (*trait_id).to_string())
+            .collect();
+        bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_budget_overridden = true;
+        bot.weekly_spent_cents = 0;
+    }
+    let now = world.world_time_ms;
+    world.vault.promos.clear();
+    world.vault.promo_campaigns.clear();
+    world.vault.promo_overhangs.clear();
+    world.world_events.content.promo_campaigns.clear();
+    world.world_events.events.clear();
+    world.world_events.active_booms.clear();
+    world.world_events.boom_history.clear();
+    // Saturate the clearance promo slots on an unrelated SKU so vault tick
+    // cannot randomly cap this SKU's model bids during the comparison.
+    world.rules.promos.max_concurrent = 1;
+    world.rules.promos.max_clearance_concurrent = 1;
+    if let Some(other) = world
+        .catalog
+        .skus
+        .iter()
+        .find(|(other, meta)| {
+            other.as_str() != sku.as_str()
+                && meta.stackable
+                && world.is_sku_tradable(other.as_str())
+        })
+        .map(|(other, _)| other.clone())
+    {
+        let _ = world.create_vault_promo(
+            &other,
+            "clearance",
+            1_000,
+            10,
+            now,
+            now.saturating_add(86_400_000),
+        );
+    }
+    let _ = world.credit_venue_wallet(
+        &actor_id,
+        Wallet::Market,
+        100_000_000,
+        LedgerKind::ExternalFlow,
+        None,
+        "agent model test funding",
+        now,
+    );
+    world.bots.initialized_tick = Some(u64::MAX);
+    (world, mm_id, actor_id, sku)
+}
+
+fn worst_case_model_state(observed_tick: u64) -> AgentModelState {
+    AgentModelState {
+        learned_bias_bps: i64::MAX,
+        learned_value_weight_delta_bps: i64::MIN,
+        learning_steps: u32::MAX,
+        signal_memory: (0..MAX_PERSISTED_SIGNAL_ENTRIES)
+            .map(|index| {
+                let mut sku = "\u{0001}".repeat(MAX_SIGNAL_SKU_LEN - 1);
+                sku.push(char::from(b'0' + u8::try_from(index).unwrap_or(0)));
+                AgentSignalMemory {
+                    sku,
+                    delta_bps: i32::MAX,
+                    observed_tick,
+                    kind: AgentSignalKind::Private,
+                }
+            })
+            .collect(),
+        last_decision_tick: Some(u64::MAX),
+    }
 }
 
 fn base_inputs() -> AgentModelInputs {
@@ -527,88 +636,31 @@ fn learning_changes_future_behavior_deterministically_within_bounds() {
     assert!(loser_state.learned_bias_bps.abs() <= loser_max);
     assert_eq!(loser_state.learned_bias_bps, -loser_max);
     assert!(loser_state.learning_steps >= 400);
+
+    // Empty SKU is the explicit aggregate-only outcome path: it updates
+    // learned beliefs but never writes per-SKU signal memory.
+    let mut aggregate = legacy_world();
+    let aggregate_id = aggregate
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active())
+        .map(|bot| bot.id.clone())
+        .expect("bot");
+    let aggregate_tick =
+        u64::try_from(aggregate.world_time_ms / aggregate.rules.tick_ms.max(1)).unwrap_or(0);
+    assert!(aggregate.record_agent_realized_outcome(&aggregate_id, "", 1_000, aggregate_tick));
+    let aggregate_state = aggregate
+        .agent_model_state(&aggregate_id)
+        .expect("aggregate state");
+    assert_eq!(aggregate_state.learning_steps, 1);
+    assert!(aggregate_state.learned_bias_bps > 0);
+    assert!(aggregate_state.signal_memory.is_empty());
 }
 
 #[test]
 fn same_archetype_market_makers_place_different_orders_under_identical_state() {
-    let make_world = |traits: [&str; 3]| {
-        let mut world = legacy_world();
-        let mm_id = world
-            .bots
-            .bots
-            .values()
-            .find(|bot| bot.is_active() && bot.archetype == "market_maker")
-            .map(|bot| bot.id.clone())
-            .expect("market maker");
-        world.bots.bots.retain(|id, _| id == &mm_id);
-        let sku = world
-            .catalog
-            .skus
-            .iter()
-            .find(|(sku, meta)| {
-                meta.stackable
-                    && world.is_sku_tradable(sku)
-                    && !world.market.orders.values().any(|order| order.sku == **sku)
-            })
-            .map(|(sku, _)| sku.clone())
-            .expect("sku without seeded orders");
-        let actor_id;
-        {
-            let bot = world.bots.bots.get_mut(&mm_id).expect("market maker");
-            actor_id = bot.actor_id.clone();
-            bot.focus_skus = vec![sku.clone()];
-            bot.strategy_traits = traits
-                .iter()
-                .map(|trait_id| (*trait_id).to_string())
-                .collect();
-            bot.weekly_budget_cents = 500_000_000;
-            bot.weekly_budget_overridden = true;
-            bot.weekly_spent_cents = 0;
-        }
-        let now = world.world_time_ms;
-        world.vault.promos.clear();
-        world.vault.promo_campaigns.clear();
-        world.vault.promo_overhangs.clear();
-        world.world_events.content.promo_campaigns.clear();
-        world.world_events.events.clear();
-        world.world_events.active_booms.clear();
-        world.world_events.boom_history.clear();
-        // Saturate the clearance promo slots on an unrelated SKU so vault tick
-        // cannot randomly cap this SKU's model bids during the comparison.
-        world.rules.promos.max_concurrent = 1;
-        world.rules.promos.max_clearance_concurrent = 1;
-        if let Some(other) = world
-            .catalog
-            .skus
-            .iter()
-            .find(|(other, meta)| {
-                other.as_str() != sku.as_str()
-                    && meta.stackable
-                    && world.is_sku_tradable(other.as_str())
-            })
-            .map(|(other, _)| other.clone())
-        {
-            let _ = world.create_vault_promo(
-                &other,
-                "clearance",
-                1_000,
-                10,
-                now,
-                now.saturating_add(86_400_000),
-            );
-        }
-        let _ = world.credit_venue_wallet(
-            &actor_id,
-            Wallet::Market,
-            100_000_000,
-            LedgerKind::ExternalFlow,
-            None,
-            "agent model test funding",
-            now,
-        );
-        world.bots.initialized_tick = Some(u64::MAX);
-        (world, mm_id, actor_id, sku)
-    };
+    let make_world = |traits: [&str; 3]| isolated_market_maker_world(true, traits);
     let (mut value_world, value_id, value_actor, sku) =
         make_world(["value_hunter", "patient_entry", "risk_averse"]);
     let (mut momentum_world, momentum_id, momentum_actor, _) =
@@ -693,6 +745,223 @@ fn same_archetype_market_makers_place_different_orders_under_identical_state() {
             .is_some()
     );
     let _ = value_world.agent_order_intention(&value_id, &sku, AgentOrderSide::Buy, 4);
+}
+
+#[test]
+fn multi_byte_skus_and_worst_case_state_stay_within_budget() {
+    let mut world = legacy_world();
+    let firm_id = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active())
+        .map(|bot| bot.id.clone())
+        .expect("bot");
+    let tick = u64::try_from(world.world_time_ms / world.rules.tick_ms.max(1)).unwrap_or(0);
+    let boundary_sku = format!("{}😀", "a".repeat(MAX_SIGNAL_SKU_LEN - 1));
+    let cjk_sku = "皮肤".repeat(40);
+    let emoji_sku = "😀".repeat(40);
+    let mixed_sku = format!("{}é{}", "皮".repeat(30), "😀".repeat(10));
+    for (sku, kind) in [
+        (boundary_sku.as_str(), AgentSignalKind::News),
+        (cjk_sku.as_str(), AgentSignalKind::Analyst),
+        (emoji_sku.as_str(), AgentSignalKind::Private),
+        (mixed_sku.as_str(), AgentSignalKind::Flow),
+    ] {
+        assert!(world.record_agent_signal(&firm_id, sku, 500, kind, tick));
+    }
+    let state = world.agent_model_state(&firm_id).expect("state");
+    assert!(
+        state
+            .signal_memory
+            .iter()
+            .any(|entry| { entry.sku == "a".repeat(MAX_SIGNAL_SKU_LEN - 1) })
+    );
+    for entry in &state.signal_memory {
+        assert!(entry.sku.len() <= MAX_SIGNAL_SKU_LEN);
+        assert!(entry.sku.is_char_boundary(entry.sku.len()));
+        assert!(std::str::from_utf8(entry.sku.as_bytes()).is_ok());
+    }
+    assert!(world.agent_model_state_bytes(&firm_id).expect("bytes") <= MAX_AGENT_MODEL_STATE_BYTES);
+
+    let config = world.rules.simulation.agent_models.clone();
+    let max_dev = cfg_i64(config.max_belief_deviation_bps);
+    let huge_tick = u64::MAX / 2;
+    let mut worst = worst_case_model_state(huge_tick);
+    worst.enforce_caps(&config, huge_tick);
+    assert!(worst.serialized_bytes() <= MAX_AGENT_MODEL_STATE_BYTES);
+    assert!(worst.signal_memory.len() < MAX_PERSISTED_SIGNAL_ENTRIES);
+    assert!(worst.learning_steps <= MAX_PERSISTED_LEARNING_STEPS);
+    assert_eq!(worst.last_decision_tick, Some(huge_tick));
+    assert!(worst.learned_bias_bps.abs() <= max_dev);
+    assert!(worst.learned_value_weight_delta_bps.abs() <= 1_000);
+    let mut idempotent = worst.clone();
+    idempotent.enforce_caps(&config, huge_tick);
+    assert_eq!(idempotent, worst, "hydration clamping must be idempotent");
+
+    let mut value = world.to_snapshot_value().expect("snapshot");
+    let current_tick = u64::try_from(world.world_time_ms / world.rules.tick_ms.max(1)).unwrap_or(0);
+    let raw_state = serde_json::to_value(worst_case_model_state(current_tick)).expect("state json");
+    if let Some(bot) = value
+        .get_mut("bots")
+        .and_then(|bots| bots.get_mut("bots"))
+        .and_then(serde_json::Value::as_object_mut)
+        .and_then(|bots| bots.get_mut(&firm_id))
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        bot.insert("model_state".to_string(), raw_state);
+    }
+    let hydrated = World::from_snapshot_value(value.clone()).expect("hydrate worst case");
+    let hydrated_again = World::from_snapshot_value(value).expect("hydrate worst case again");
+    let hydrated_state = hydrated
+        .agent_model_state(&firm_id)
+        .expect("hydrated state");
+    assert_eq!(
+        hydrated_state,
+        hydrated_again.agent_model_state(&firm_id).expect("state")
+    );
+    assert!(hydrated_state.serialized_bytes() <= MAX_AGENT_MODEL_STATE_BYTES);
+    assert!(hydrated_state.signal_memory.len() < MAX_PERSISTED_SIGNAL_ENTRIES);
+    assert!(hydrated_state.learning_steps <= MAX_PERSISTED_LEARNING_STEPS);
+    assert_eq!(hydrated_state.last_decision_tick, Some(current_tick));
+    assert!(hydrated_state.learned_bias_bps.abs() <= max_dev);
+    assert_eq!(
+        hydrated.agent_model_state_bytes(&firm_id),
+        Some(hydrated_state.serialized_bytes())
+    );
+}
+
+#[test]
+fn disabled_agent_models_keep_legacy_behavior_and_empty_state() {
+    let (mut value_world, value_id, value_actor, sku) =
+        isolated_market_maker_world(false, ["value_hunter", "patient_entry", "risk_averse"]);
+    let (mut momentum_world, momentum_id, momentum_actor, _) =
+        isolated_market_maker_world(false, ["momentum_reader", "fast_reaction", "risk_seeking"]);
+    assert!(
+        value_world
+            .agent_reservation_price(&value_id, &sku)
+            .is_none(),
+        "disabled model read hooks must not expose model quotes"
+    );
+    assert!(
+        value_world.agent_forecast_inputs(&value_id, &sku).is_none(),
+        "disabled model forecast hook must be absent"
+    );
+    value_world.advance_ticks(8);
+    momentum_world.advance_ticks(8);
+    let open_orders = |world: &World, actor_id: &str| {
+        let mut orders: Vec<(String, i64, u64)> = world
+            .market
+            .orders
+            .values()
+            .filter(|order| {
+                order.owner_id == actor_id
+                    && order.sku == sku
+                    && order.status.is_open()
+                    && order.status != OrderStatus::Cancelled
+            })
+            .map(|order| {
+                (
+                    format!("{:?}", order.side),
+                    order.price_cents.unwrap_or(0),
+                    order.qty,
+                )
+            })
+            .collect();
+        orders.sort();
+        orders
+    };
+    let value_orders = open_orders(&value_world, &value_actor);
+    let momentum_orders = open_orders(&momentum_world, &momentum_actor);
+    assert!(!value_orders.is_empty(), "disabled MM must still quote");
+    assert_eq!(
+        value_orders, momentum_orders,
+        "disabled mode must ignore trait profiles/attention"
+    );
+    for bot in value_world.bots.bots.values() {
+        assert!(
+            bot.model_state.is_empty(),
+            "disabled mode must not persist model state for {}",
+            bot.id
+        );
+    }
+    let tick =
+        u64::try_from(value_world.world_time_ms / value_world.rules.tick_ms.max(1)).unwrap_or(0);
+    assert!(!value_world.record_agent_signal(&value_id, &sku, 250, AgentSignalKind::News, tick));
+    assert!(!value_world.record_agent_realized_outcome(&value_id, &sku, 500, tick));
+    assert!(
+        value_world
+            .agent_model_state(&value_id)
+            .expect("state")
+            .is_empty()
+    );
+    let mut disabled_snapshot = value_world.to_snapshot_value().expect("snapshot");
+    if let Some(bot) = disabled_snapshot
+        .get_mut("bots")
+        .and_then(|bots| bots.get_mut("bots"))
+        .and_then(serde_json::Value::as_object_mut)
+        .and_then(|bots| bots.get_mut(&value_id))
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        bot.insert(
+            "model_state".to_string(),
+            serde_json::to_value(worst_case_model_state(tick)).expect("state"),
+        );
+    }
+    let hydrated =
+        World::from_snapshot_value(disabled_snapshot).expect("disabled snapshot hydrates");
+    assert!(
+        hydrated
+            .agent_model_state(&value_id)
+            .expect("state")
+            .is_empty(),
+        "disabled hydration must drop persisted model state"
+    );
+    let (mut enabled_world, enabled_id, _, enabled_sku) =
+        isolated_market_maker_world(true, ["value_hunter", "patient_entry", "risk_averse"]);
+    assert!(
+        enabled_world
+            .agent_reservation_price(&enabled_id, &enabled_sku)
+            .is_some()
+    );
+    enabled_world.advance_ticks(8);
+    assert!(
+        enabled_world
+            .bots
+            .bots
+            .values()
+            .any(|bot| !bot.model_state.is_empty())
+    );
+    let _ = momentum_id;
+}
+
+#[test]
+fn zero_belief_deviation_caps_profiles_and_state() {
+    let config = SimulationAgentModelsConfig {
+        max_belief_deviation_bps: 0,
+        ..SimulationAgentModelsConfig::default()
+    };
+    let profile = AgentBehaviorProfile::derive(
+        "flipper",
+        &["news_sensitive".to_string(), "risk_seeking".to_string()],
+        "aggressive",
+        "firm_zero_bias",
+        &config,
+    );
+    assert_eq!(profile.private_signal_bias, 0);
+    let mut state = AgentModelState {
+        learned_bias_bps: 12_345,
+        ..AgentModelState::default()
+    };
+    state.enforce_caps(&config, 10);
+    assert_eq!(state.learned_bias_bps, 0);
+    state.learned_bias_bps = 999;
+    let mut inputs = base_inputs();
+    inputs.public_signal_bps = 1_600;
+    inputs.private_noise_bps = 400;
+    let quote = compute_agent_reservation_quote(&profile, &state, &inputs, &config);
+    assert_eq!(quote.signal_bps, 0);
+    assert!(quote.bid_cents > 0 && quote.ask_cents > quote.bid_cents);
 }
 
 #[test]

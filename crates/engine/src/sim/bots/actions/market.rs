@@ -15,8 +15,11 @@ impl World {
         let regime = self.sim_regime_label();
         let spread_mult = regime_spread_multiplier_bps(&regime);
         let risk_mult = regime_risk_multiplier_bps(&regime);
-        let profile = self.bot_behavior_profile(firm);
-        let attention = usize::from(profile.attention_limit).clamp(1, 4);
+        let attention = if self.rules.simulation.agent_models.enabled {
+            usize::from(self.bot_behavior_profile(firm).attention_limit).clamp(1, 4)
+        } else {
+            4
+        };
         let mut skus: Vec<String> = firm.focus_skus.iter().take(attention).cloned().collect();
         if skus.is_empty() {
             skus = hot.iter().take(attention).cloned().collect();
@@ -175,8 +178,11 @@ impl World {
     pub(crate) fn bot_flipper(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
         let regime = self.sim_regime_label();
         let risk_mult = regime_risk_multiplier_bps(&regime);
-        let profile = self.bot_behavior_profile(firm);
-        let attention = usize::from(profile.attention_limit).clamp(1, 3);
+        let attention = if self.rules.simulation.agent_models.enabled {
+            usize::from(self.bot_behavior_profile(firm).attention_limit).clamp(1, 3)
+        } else {
+            3
+        };
         let cash = self.venue_balance(&firm.actor_id, Wallet::Market);
         let mut candidates: Vec<String> = firm
             .focus_skus
@@ -333,8 +339,11 @@ impl World {
     pub(crate) fn bot_sniper(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
         let regime = self.sim_regime_label();
         let risk_mult = regime_risk_multiplier_bps(&regime);
-        let profile = self.bot_behavior_profile(firm);
-        let attention = usize::from(profile.attention_limit);
+        let attention = if self.rules.simulation.agent_models.enabled {
+            usize::from(self.bot_behavior_profile(firm).attention_limit)
+        } else {
+            usize::MAX
+        };
         let tick = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
         let mut candidates: Vec<String> = firm
             .focus_skus

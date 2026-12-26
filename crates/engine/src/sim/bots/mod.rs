@@ -30,10 +30,10 @@ pub use models::{
     AgentModelStyle, AgentOrderIntention, AgentOrderSide, AgentPublicSignalBoard,
     AgentReservationQuote, AgentSignalKind, AgentSignalMemory, MAX_AGENT_MODEL_STATE_BYTES,
     MAX_ATTENTION_LIMIT, MAX_HORIZON_TICKS, MAX_INVENTORY_SKEW_BPS, MAX_LEARNED_WEIGHT_DELTA_BPS,
-    MAX_LEARNING_RATE_BPS, MAX_PERSISTED_SIGNAL_ENTRIES, MAX_PRIVATE_SIGNAL_BIAS_BPS,
-    MAX_SIGNAL_BOARD_ENTRIES, MAX_SIGNAL_SKU_LEN, MAX_STORED_SIGNAL_DELTA_BPS, MIN_HORIZON_TICKS,
-    SIGNAL_BOARD_SCAN_LIMIT, agent_model_private_noise_bps, compute_agent_order_intention,
-    compute_agent_reservation_quote,
+    MAX_LEARNING_RATE_BPS, MAX_PERSISTED_LEARNING_STEPS, MAX_PERSISTED_SIGNAL_ENTRIES,
+    MAX_PRIVATE_SIGNAL_BIAS_BPS, MAX_SIGNAL_BOARD_ENTRIES, MAX_SIGNAL_SKU_LEN,
+    MAX_STORED_SIGNAL_DELTA_BPS, MIN_HORIZON_TICKS, SIGNAL_BOARD_SCAN_LIMIT,
+    agent_model_private_noise_bps, compute_agent_order_intention, compute_agent_reservation_quote,
 };
 pub use scheduler::{
     BotActivityCounters, BotActivityMetrics, BotSchedulerState, BotSchedulerTickStats, BotVenue,

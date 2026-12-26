@@ -2,7 +2,6 @@
 
 use domain::content::config::SimulationAgentModelsConfig;
 
-use super::intention::AgentModelInputs;
 use super::profile::AgentBehaviorProfile;
 use super::state::AgentModelState;
 
@@ -51,15 +50,4 @@ pub fn attention_weight_bps(
     let budget = i64::from(config.attention_budget_per_tick).max(1);
     let scaled = crate::valuation::mul_div_sat(i64::from(profile.attention_limit), 10_000, budget);
     scaled.clamp(1_000, 15_000)
-}
-
-/// Convenience wrapper returning the value-gap/momentum input snapshot used
-/// by T44 forecast hooks.
-#[must_use]
-pub fn forecast_inputs_summary(inputs: &AgentModelInputs) -> (i64, i64, i64) {
-    (
-        inputs.fvm_cents,
-        inputs.fundamental_anchor_cents,
-        inputs.momentum_bps,
-    )
 }

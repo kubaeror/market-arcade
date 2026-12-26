@@ -636,8 +636,12 @@ impl World {
         include_book: bool,
         limit: usize,
     ) -> Vec<String> {
-        let attention = usize::from(self.bot_behavior_profile(firm).attention_limit).max(1);
-        let limit = limit.max(1).min(attention);
+        let limit = if self.rules.simulation.agent_models.enabled {
+            let attention = usize::from(self.bot_behavior_profile(firm).attention_limit).max(1);
+            limit.max(1).min(attention)
+        } else {
+            limit.max(1)
+        };
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         let allowed = |sku: &str| {
@@ -1032,7 +1036,11 @@ impl World {
         hot: &[String],
         tick: u64,
     ) -> Vec<String> {
-        let attention = usize::from(self.bot_behavior_profile(firm).attention_limit).clamp(1, 4);
+        let attention = if self.rules.simulation.agent_models.enabled {
+            usize::from(self.bot_behavior_profile(firm).attention_limit).clamp(1, 4)
+        } else {
+            4
+        };
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         let push = |sku: &str, out: &mut Vec<String>, seen: &mut BTreeSet<String>| {
@@ -1120,8 +1128,12 @@ impl World {
                     .is_some_and(|key| self.bot_finite_supply(key));
             let confidence_guard = self.bot_confidence_guard_bps(&sku).clamp(0, 400);
             let fundamental_guard = self.bot_fundamental_pressure_guard_bps(&sku);
-            let profile = self.bot_behavior_profile(firm);
-            let risk_guard = ((profile.risk_aversion_bps - 5_000) / 50).clamp(-100, 100);
+            let risk_guard = if self.rules.simulation.agent_models.enabled {
+                let profile = self.bot_behavior_profile(firm);
+                ((profile.risk_aversion_bps - 5_000) / 50).clamp(-100, 100)
+            } else {
+                0
+            };
             let frenzy = self.boom_opening_frenzy_for(&sku) || frenzy_any;
             let threshold_bps: i64 = if frenzy { 9_800_i64 } else { 10_400_i64 }
                 .saturating_add(confidence_guard / 2)
@@ -1267,11 +1279,14 @@ impl World {
             // Model signals may only tighten the shared safety guards, never
             // loosen them past the conservative fee/tier/confidence bounds.
             let model_edge = model_quote.map_or(0, |model| (model.signal_bps / 40).clamp(0, 150));
-            let risk_edge = self
-                .bot_behavior_profile(firm)
-                .risk_aversion_bps
-                .saturating_sub(5_000)
-                / 100;
+            let risk_edge = if self.rules.simulation.agent_models.enabled {
+                self.bot_behavior_profile(firm)
+                    .risk_aversion_bps
+                    .saturating_sub(5_000)
+                    / 100
+            } else {
+                0
+            };
             let edge_bps = (600
                 + guard
                 + tier_guard
@@ -1806,8 +1821,12 @@ impl World {
                 )
             })
             .collect();
-        let profile = self.bot_behavior_profile(firm);
-        let max_ads = COLLECTOR_MAX_OPEN_WANTED.min(usize::from(profile.attention_limit).max(1));
+        let max_ads = if self.rules.simulation.agent_models.enabled {
+            let profile = self.bot_behavior_profile(firm);
+            COLLECTOR_MAX_OPEN_WANTED.min(usize::from(profile.attention_limit).max(1))
+        } else {
+            COLLECTOR_MAX_OPEN_WANTED
+        };
         if open_ads.len() >= max_ads {
             return false;
         }

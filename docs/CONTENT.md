@@ -367,13 +367,20 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   quotes/order intentions across market-maker, flipper, sniper,
   collector/unboxer, whale, casual and analyst paths. Per-agent persisted
   `AgentModelState` stores only bounded learned belief/value deltas, learning
-  counters, last decision tick and a compact signal queue (hard caps: 6 signal
-  entries and 1,024 serialized bytes per agent, plus config caps), omitted
-  when empty and clamped on snapshot hydration. Read hooks
+  counters (capped at 1,000,000), last decision tick (clamped to the current
+  tick on hydration), and a compact signal queue (hard caps: 6 signal entries,
+  64-byte UTF-8-safe SKU truncation, and a deterministically enforced 1,024
+  serialized-byte budget per agent, plus config caps), omitted when empty and
+  clamped/pruned on snapshot hydration. When `agent_models.enabled=false`
+  legacy one-size behavior applies: model quotes/inputs, profile/attention
+  candidate caps, signal/learning recursion and persisted model state are
+  disabled, and hydration clears any persisted model state. Read hooks
   (`agent_behavior_profile`, `agent_reservation_price`, `agent_forecast_inputs`,
   `agent_model_read_view`/`agent_model_metrics`/`agent_model_state_bytes`) are
-  exposed for T44/T50/T53/T58; `record_agent_signal` and
-  `record_agent_realized_outcome` reject future ticks and enforce caps.
+  exposed for T44/T50/T53/T58 (`agent_reservation_price`/`agent_forecast_inputs`
+  return `None` while disabled); `record_agent_signal` and
+  `record_agent_realized_outcome` reject future ticks/disabled mode and enforce
+  caps; empty-SKU outcomes are aggregate-belief-only observations.
 - `fundamentals` (T42/T44): `enabled` true (when false T42 anchors are
   market-only, sparse flows/pressure and agent fundamental overrides are
   disabled), `demand_cycle_ticks` 288,

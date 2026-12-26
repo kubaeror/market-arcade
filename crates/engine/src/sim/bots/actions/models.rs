@@ -10,8 +10,9 @@ use crate::world::World;
 use super::super::models::{
     AgentBehaviorProfile, AgentModelInputs, AgentModelMetrics, AgentModelReadView, AgentModelState,
     AgentOrderIntention, AgentOrderSide, AgentPublicSignalBoard, AgentReservationQuote,
-    AgentSignalKind, MAX_LEARNED_WEIGHT_DELTA_BPS, SIGNAL_BOARD_SCAN_LIMIT,
-    agent_model_private_noise_bps, compute_agent_order_intention, compute_agent_reservation_quote,
+    AgentSignalKind, MAX_LEARNED_WEIGHT_DELTA_BPS, MAX_PERSISTED_LEARNING_STEPS,
+    SIGNAL_BOARD_SCAN_LIMIT, agent_model_private_noise_bps, casual, collector,
+    compute_agent_order_intention, compute_agent_reservation_quote, market_maker,
 };
 use super::super::{BotFirm, fnv1a_local};
 
@@ -105,6 +106,9 @@ impl World {
         now_ms: i64,
         extra_signal_bps: i64,
     ) -> i64 {
+        if !self.rules.simulation.agent_models.enabled {
+            return 0;
+        }
         let config = &self.rules.simulation.agent_models;
         let max_dev = i64::try_from(config.max_belief_deviation_bps)
             .unwrap_or(2_500)
@@ -142,6 +146,9 @@ impl World {
         now_ms: i64,
         extra_signal_bps: i64,
     ) -> Option<AgentModelInputs> {
+        if !self.rules.simulation.agent_models.enabled {
+            return None;
+        }
         let derived = self.derived_market_state(sku).ok()?;
         let fvm = self.sku_fvm_cents(sku).max(1);
         let fundamentals_enabled = self.rules.simulation.fundamentals.enabled;
@@ -201,12 +208,15 @@ impl World {
         )?;
         let profile = self.bot_behavior_profile(firm);
         let state = self.bot_model_state(firm);
-        Some(compute_agent_reservation_quote(
-            &profile,
-            &state,
-            &inputs,
-            &self.rules.simulation.agent_models,
-        ))
+        let config = &self.rules.simulation.agent_models;
+        Some(match firm.archetype.as_str() {
+            "market_maker" => market_maker::quote(&profile, &state, &inputs, config),
+            "collector_fund" | "whale" | "unboxer_alchemist" => {
+                collector::quote(&profile, &state, &inputs, config)
+            }
+            "casual_cohort" => casual::quote(&profile, &state, &inputs, config),
+            _ => compute_agent_reservation_quote(&profile, &state, &inputs, config),
+        })
     }
 
     fn public_target_units(&self, sku: &str) -> u64 {
@@ -220,6 +230,9 @@ impl World {
     /// Read helper: deterministic model inputs for T44 forecast hooks.
     #[must_use]
     pub fn agent_forecast_inputs(&self, firm_id: &str, sku: &str) -> Option<AgentModelInputs> {
+        if !self.rules.simulation.agent_models.enabled {
+            return None;
+        }
         let firm = self.bots.bots.get(firm_id.trim())?;
         let owned = self.bot_owned_units_indexed(&firm.actor_id, sku);
         self.bot_model_inputs_for(
@@ -278,11 +291,15 @@ impl World {
         let Some(firm) = self.bots.bots.get(firm_id.trim()) else {
             return Vec::new();
         };
-        let profile = self.bot_behavior_profile(firm);
         let config = &self.rules.simulation.agent_models;
-        let limit = usize::from(profile.attention_limit)
-            .min(usize::from(config.max_focus_skus_per_agent))
-            .max(1);
+        let limit = if config.enabled {
+            let profile = self.bot_behavior_profile(firm);
+            usize::from(profile.attention_limit)
+                .min(usize::from(config.max_focus_skus_per_agent))
+                .max(1)
+        } else {
+            usize::from(config.max_focus_skus_per_agent).max(1)
+        };
         firm.focus_skus.iter().take(limit).cloned().collect()
     }
 
@@ -403,6 +420,10 @@ impl World {
 
     /// T44/T56 hook: records one realized outcome and updates bounded learned
     /// parameters slowly. Rejects future ticks and disabled configs.
+    ///
+    /// An empty `sku` is an explicit aggregate-only observation (used by
+    /// maintenance `realized_pnl` deltas); it updates shared learned beliefs
+    /// only and intentionally never writes per-SKU signal memory.
     pub fn record_agent_realized_outcome(
         &mut self,
         firm_id: &str,
@@ -417,6 +438,7 @@ impl World {
         if tick > current_tick {
             return false;
         }
+        let aggregate_only = sku.trim().is_empty();
         let config = self.model_config();
         let Some(bot_snapshot) = self.bots.bots.get(firm_id.trim()).cloned() else {
             return false;
@@ -451,15 +473,33 @@ impl World {
             .learned_value_weight_delta_bps
             .saturating_add(weight_step)
             .clamp(-MAX_LEARNED_WEIGHT_DELTA_BPS, MAX_LEARNED_WEIGHT_DELTA_BPS);
-        state.learning_steps = state.learning_steps.saturating_add(1);
+        state.learning_steps = state
+            .learning_steps
+            .saturating_add(1)
+            .min(MAX_PERSISTED_LEARNING_STEPS);
+        if aggregate_only
+            || state
+                .signal_memory
+                .iter()
+                .any(|entry| entry.sku.trim().is_empty())
+        {
+            state
+                .signal_memory
+                .retain(|entry| !entry.sku.trim().is_empty());
+        }
         state.clamp_bounds(&config);
-        let _ = sku;
         true
     }
 
     /// Hydrates and clamps model state on legacy/loaded snapshots.
     pub(crate) fn hydrate_agent_models(&mut self) {
         let config = self.model_config();
+        if !config.enabled {
+            for bot in self.bots.bots.values_mut() {
+                bot.model_state = AgentModelState::default();
+            }
+            return;
+        }
         let current_tick = self.model_tick(self.world_time_ms);
         for bot in self.bots.bots.values_mut() {
             bot.model_state.enforce_caps(&config, current_tick);
@@ -469,6 +509,10 @@ impl World {
     /// Builds the transient per-tick public signal board from collected MIB
     /// signals only (never pending) and stores it on `BotsState`.
     pub(crate) fn refresh_agent_signal_board(&mut self) {
+        if !self.rules.simulation.agent_models.enabled {
+            self.bots.signal_board = None;
+            return;
+        }
         let cap = usize::from(self.rules.simulation.agent_models.max_attention_candidates)
             .clamp(1, super::super::models::MAX_SIGNAL_BOARD_ENTRIES);
         let signals: Vec<_> = self
@@ -489,6 +533,9 @@ impl World {
 
     /// Records the decision tick when a scheduled agent action succeeds.
     pub(crate) fn bot_model_note_decision(&mut self, firm_id: &str, tick: u64) {
+        if !self.rules.simulation.agent_models.enabled {
+            return;
+        }
         if let Some(bot) = self.bots.bots.get_mut(firm_id) {
             bot.model_state.last_decision_tick = Some(tick);
         }

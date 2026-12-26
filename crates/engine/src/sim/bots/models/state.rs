@@ -18,8 +18,10 @@ pub const MAX_PERSISTED_SIGNAL_ENTRIES: usize = 6;
 pub const MAX_AGENT_MODEL_STATE_BYTES: usize = 1_024;
 /// Hard cap on a single stored signal delta in bps.
 pub const MAX_STORED_SIGNAL_DELTA_BPS: i64 = 2_000;
-/// Hard cap on stored SKU identifiers kept in signal memory.
+/// Hard cap on stored SKU identifiers kept in signal memory (UTF-8 bytes).
 pub const MAX_SIGNAL_SKU_LEN: usize = 64;
+/// Hard cap on persisted learning step counters.
+pub const MAX_PERSISTED_LEARNING_STEPS: u32 = 1_000_000;
 
 /// Source/kind of one delivered agent signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -98,12 +100,17 @@ impl AgentModelState {
         self.learned_value_weight_delta_bps = self
             .learned_value_weight_delta_bps
             .clamp(-MAX_LEARNED_WEIGHT_DELTA_BPS, MAX_LEARNED_WEIGHT_DELTA_BPS);
+        self.learning_steps = self.learning_steps.min(MAX_PERSISTED_LEARNING_STEPS);
+        if let Some(last_tick) = self.last_decision_tick.as_mut() {
+            *last_tick = (*last_tick).min(current_tick);
+        }
         let decay_ticks = u64::from(config.signal_decay_ticks)
             .min(u64::from(config.memory_horizon_ticks))
             .max(1);
         self.signal_memory.retain(|entry| {
             entry.observed_tick <= current_tick
                 && current_tick.saturating_sub(entry.observed_tick) <= decay_ticks
+                && !entry.sku.trim().is_empty()
         });
         for entry in &mut self.signal_memory {
             truncate_sku(&mut entry.sku);
@@ -117,6 +124,21 @@ impl AgentModelState {
         if self.signal_memory.len() > cap {
             let overflow = self.signal_memory.len() - cap;
             self.signal_memory.drain(0..overflow);
+        }
+        self.enforce_byte_budget();
+    }
+
+    /// Deterministically prunes oldest signal entries until the serialized
+    /// persisted-state byte budget is satisfied.
+    fn enforce_byte_budget(&mut self) {
+        while !self.signal_memory.is_empty()
+            && self.serialized_bytes() > MAX_AGENT_MODEL_STATE_BYTES
+        {
+            self.signal_memory.remove(0);
+        }
+        if self.serialized_bytes() > MAX_AGENT_MODEL_STATE_BYTES {
+            self.signal_memory.clear();
+            self.last_decision_tick = None;
         }
     }
 
@@ -165,6 +187,7 @@ impl AgentModelState {
             let overflow = self.signal_memory.len() - cap;
             self.signal_memory.drain(0..overflow);
         }
+        self.enforce_byte_budget();
     }
 
     /// Decayed sum of remembered signals for `sku` at `tick`.
@@ -211,13 +234,20 @@ impl AgentModelState {
         self.learned_value_weight_delta_bps = self
             .learned_value_weight_delta_bps
             .clamp(-MAX_LEARNED_WEIGHT_DELTA_BPS, MAX_LEARNED_WEIGHT_DELTA_BPS);
+        self.learning_steps = self.learning_steps.min(MAX_PERSISTED_LEARNING_STEPS);
+        self.enforce_byte_budget();
     }
 }
 
 fn truncate_sku(sku: &mut String) {
-    if sku.len() > MAX_SIGNAL_SKU_LEN {
-        sku.truncate(MAX_SIGNAL_SKU_LEN);
+    if sku.len() <= MAX_SIGNAL_SKU_LEN {
+        return;
     }
+    let mut end = MAX_SIGNAL_SKU_LEN;
+    while end > 0 && !sku.is_char_boundary(end) {
+        end -= 1;
+    }
+    sku.truncate(end);
 }
 
 /// Read-only public projection of one agent's model state for T50/T53/T58.

@@ -115,7 +115,11 @@ impl World {
         let _ = self.bot_collector_trim_duplicates(firm, now_ms);
         // Collectors occasionally take rare items from the market at FVM or
         // their bounded model reservation price.
-        let attention = usize::from(self.bot_behavior_profile(firm).attention_limit);
+        let attention = if self.rules.simulation.agent_models.enabled {
+            usize::from(self.bot_behavior_profile(firm).attention_limit)
+        } else {
+            3
+        };
         let mut candidates = Vec::new();
         if let Some(sku) = firm.focus_skus.iter().find(|sku| {
             self.is_sku_tradable(sku) && self.catalog.sku(sku).is_some_and(|meta| !meta.stackable)
@@ -152,8 +156,11 @@ impl World {
     pub(crate) fn bot_whale(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
         let regime = self.sim_regime_label();
         let tick = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
-        let profile = self.bot_behavior_profile(firm);
-        let attention = usize::from(profile.attention_limit).max(1);
+        let attention = if self.rules.simulation.agent_models.enabled {
+            usize::from(self.bot_behavior_profile(firm).attention_limit).max(1)
+        } else {
+            firm.focus_skus.len().max(1)
+        };
         let mut target = firm.focus_skus.iter().take(attention).next().cloned();
         if target.is_none() {
             target = hot.first().cloned();
@@ -427,6 +434,7 @@ impl World {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn bot_casual(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
         self.bot_care_package(&firm.id, now_ms);
         let fresh = self.bots.bots.get(&firm.id).cloned().unwrap_or_default();
@@ -452,8 +460,11 @@ impl World {
             })
             .map(|stack| (stack.sku.clone(), stack.qty))
             .collect();
-        let profile = self.bot_behavior_profile(firm);
-        let attention = usize::from(profile.attention_limit).max(1);
+        let attention = if self.rules.simulation.agent_models.enabled {
+            usize::from(self.bot_behavior_profile(firm).attention_limit).max(1)
+        } else {
+            usize::MAX
+        };
         let mut listed = 0usize;
         for (sku, qty) in owned_stacks.into_iter().take(attention.min(4)) {
             if listed >= 2 {

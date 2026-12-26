@@ -194,8 +194,12 @@ impl World {
             return false;
         }
         let tick = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
-        let attention = usize::from(self.bot_behavior_profile(firm).attention_limit).max(1);
-        let max_markets = market_ids.len().min(attention.max(max_trades));
+        let max_markets = if self.rules.simulation.agent_models.enabled {
+            let attention = usize::from(self.bot_behavior_profile(firm).attention_limit).max(1);
+            market_ids.len().min(attention.max(max_trades))
+        } else {
+            market_ids.len()
+        };
         let mut trades = 0usize;
         let mut traded_any = false;
         for market_id in market_ids.iter().take(max_markets) {

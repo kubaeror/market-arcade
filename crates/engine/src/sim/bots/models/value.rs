@@ -21,12 +21,3 @@ pub fn value_fair_cents(profile: &AgentBehaviorProfile, inputs: &AgentModelInput
     ))
     .max(1)
 }
-
-/// Value reversion signal in bps: positive when the fundamental anchor sits
-/// above FVM, negative when it sits below (bounded to ±2 000 bps).
-#[must_use]
-pub fn value_gap_bps(inputs: &AgentModelInputs) -> i64 {
-    let fvm = inputs.fvm_cents.max(1);
-    let anchor = inputs.fundamental_anchor_cents.max(1);
-    crate::valuation::mul_div_sat(anchor.saturating_sub(fvm), 10_000, fvm).clamp(-2_000, 2_000)
-}
