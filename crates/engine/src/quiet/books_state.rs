@@ -164,6 +164,9 @@ pub struct QuietCounterpartyItemView {
     /// Float in micro-units for unique instances.
     #[serde(default)]
     pub float_micro: Option<i64>,
+    /// Whether the SKU is a floatless unique variant (suppress false floats).
+    #[serde(default)]
+    pub floatless: bool,
     /// Wear code for unique instances.
     #[serde(default)]
     pub wear: Option<String>,

@@ -163,8 +163,8 @@ pub enum WorldError {
     /// Progression claim targets a season other than the current one.
     #[error("stale season claim: the current season has changed")]
     StaleSeasonClaim,
-    /// The SKU is known but is not tradable anywhere (keys and collectible
-    /// medals/trophies).
+    /// The SKU is known but is not tradable anywhere (keys, collectibles and
+    /// souvenir-only stickers).
     #[error("item `{sku}` is not tradable")]
     ItemNotTradable {
         /// Rejected SKU id.

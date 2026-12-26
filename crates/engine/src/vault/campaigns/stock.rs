@@ -5,8 +5,8 @@ use domain::rng::StreamRng;
 
 use crate::util::fnv1a;
 use crate::vault::floats::draw_unique_float_attributes;
-use crate::vault::pricing::pattern_for;
 use crate::vault::state::HOUSE_RETAIL_ACTOR;
+use crate::vault::unique::sku_is_floatless_unique;
 use crate::world::World;
 
 impl World {
@@ -93,15 +93,26 @@ impl World {
                         .map(|seed| (instance.float_micro, seed))
                 })
                 .collect();
+            let floatless = sku_is_floatless_unique(&meta);
             while deficit > 0 {
-                let (float_micro, pattern_seed) = draw_unique_float_attributes(
-                    &mut rng,
-                    meta.min_float_micro,
-                    meta.max_float_micro,
-                    meta.wear.as_deref(),
-                    |float, seed| seen_attrs.contains(&(float, seed)),
+                let (float_micro, pattern_seed) = if floatless {
+                    (0, 0)
+                } else {
+                    let attrs = draw_unique_float_attributes(
+                        &mut rng,
+                        meta.min_float_micro,
+                        meta.max_float_micro,
+                        meta.wear.as_deref(),
+                        |float, seed| seen_attrs.contains(&(float, seed)),
+                    );
+                    seen_attrs.insert(attrs);
+                    attrs
+                };
+                let (float_micro, pattern_seed) = crate::vault::unique::normalize_unique_attributes(
+                    &meta,
+                    float_micro,
+                    pattern_seed,
                 );
-                seen_attrs.insert((float_micro, pattern_seed));
                 let Ok(id) = self.mint_instance(
                     HOUSE_RETAIL_ACTOR,
                     sku,
@@ -115,12 +126,13 @@ impl World {
                 ) else {
                     break;
                 };
-                let (tier, label) = pattern_for(self, sku, pattern_seed);
-                if let Some(instance) = self.inventory.instances.get_mut(&id) {
-                    instance.pattern_seed = Some(pattern_seed);
-                    instance.pattern_tier = tier;
-                    instance.pattern_label = label;
-                }
+                let (tier, label) = crate::vault::unique::unique_pattern_attributes(
+                    &self.catalog,
+                    &meta,
+                    sku,
+                    pattern_seed,
+                );
+                self.apply_instance_attributes(&id, pattern_seed, tier, label);
                 self.vault_adjust_stock(sku, 1);
                 added = added.saturating_add(1);
                 deficit -= 1;

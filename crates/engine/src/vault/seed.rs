@@ -7,8 +7,12 @@ use domain::rng::StreamRng;
 use crate::error::WorldError;
 use crate::util::fnv1a;
 use crate::vault::floats::draw_unique_float_attributes;
-use crate::vault::pricing::pattern_for;
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState, SkuVaultState};
+use crate::vault::supply::STICKER_CATEGORY;
+use crate::vault::unique::sku_is_floatless_unique;
+use crate::vault::virtual_stock::{
+    target_units_micro_for_sku, virtual_base_stock_with_tier_for_category,
+};
 
 fn range_pick(low: u64, high: u64, rng: &mut StreamRng) -> u64 {
     let lo = low.min(high);
@@ -89,15 +93,27 @@ pub fn seed_initial_vault(
         let Some(meta) = world.catalog.sku(sku).cloned() else {
             continue;
         };
-        // Keys stay sellable at normal price; the five hidden collectible
-        // kinds are never stocked or listed in Vault retail.
+        // Keys stay sellable at normal price; collectibles and souvenir-only
+        // stickers are never stocked or listed in Vault retail.
         if !world.is_sku_retail_sellable(sku) {
             continue;
         }
         let mut rng = StreamRng::derive(world.seed, "vault_seed", fnv1a(sku.as_bytes()));
         let mut stock = 0u64;
         if meta.stackable {
-            let qty = range_pick(stack_range.0, stack_range.1, &mut rng).max(1);
+            let qty = if meta.category == STICKER_CATEGORY {
+                virtual_base_stock_with_tier_for_category(
+                    world.seed,
+                    &world.rules.vault,
+                    sku,
+                    true,
+                    &meta.category,
+                    None,
+                )
+                .max(1)
+            } else {
+                range_pick(stack_range.0, stack_range.1, &mut rng).max(1)
+            };
             let seed_price = meta.seed_price_cents.max(1);
             let basis = i64::try_from(qty).unwrap_or(1).saturating_mul(seed_price);
             world.mint_stack(
@@ -112,16 +128,22 @@ pub fn seed_initial_vault(
             stock = qty;
         } else {
             let count = range_pick(unique_range.0, unique_range.1, &mut rng).max(1);
+            let floatless = sku_is_floatless_unique(&meta);
             let mut seen_attrs = std::collections::BTreeSet::new();
             for _ in 0..count {
-                let (float_micro, pattern_seed) = draw_unique_float_attributes(
-                    &mut rng,
-                    meta.min_float_micro,
-                    meta.max_float_micro,
-                    meta.wear.as_deref(),
-                    |float, seed| seen_attrs.contains(&(float, seed)),
-                );
-                seen_attrs.insert((float_micro, pattern_seed));
+                let (float_micro, pattern_seed) = if floatless {
+                    (0, 0)
+                } else {
+                    let attrs = draw_unique_float_attributes(
+                        &mut rng,
+                        meta.min_float_micro,
+                        meta.max_float_micro,
+                        meta.wear.as_deref(),
+                        |float, seed| seen_attrs.contains(&(float, seed)),
+                    );
+                    seen_attrs.insert(attrs);
+                    attrs
+                };
                 let cost = meta.seed_price_cents.max(1);
                 let id = world.mint_instance(
                     HOUSE_RETAIL_ACTOR,
@@ -134,27 +156,25 @@ pub fn seed_initial_vault(
                     None,
                     None,
                 )?;
-                let (tier, label) = pattern_for(world, sku, pattern_seed);
-                if let Some(instance) = world.inventory.instances.get_mut(&id) {
-                    instance.pattern_seed = Some(pattern_seed);
-                    instance.pattern_tier = tier;
-                    instance.pattern_label = label;
-                }
+                let (tier, label) = crate::vault::unique::unique_pattern_attributes(
+                    &world.catalog,
+                    &meta,
+                    sku,
+                    pattern_seed,
+                );
+                world.apply_instance_attributes(&id, pattern_seed, tier, label);
                 stock = stock.saturating_add(1);
             }
         }
-        let base_units = world
-            .rules
-            .vault
-            .intake
-            .base_target_units
-            .get(&meta.liquidity_tier)
-            .copied()
-            .unwrap_or(6)
-            .max(1);
-        let target_micro = i64::try_from(base_units)
-            .unwrap_or(6)
-            .saturating_mul(1_000_000);
+        let target_micro = target_units_micro_for_sku(
+            &world.rules.vault,
+            world.seed,
+            sku,
+            meta.stackable,
+            &meta.category,
+            &meta.liquidity_tier,
+            None,
+        );
         let mut state = SkuVaultState {
             target_units_micro: target_micro,
             demand_bps: 10_000,

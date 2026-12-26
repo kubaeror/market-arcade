@@ -11,7 +11,7 @@ import { useVaultIntake, useVaultItemDetail, useVaultItems } from '../../hooks/v
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
-import { formatFloatMicro } from '../../lib/format'
+import { floatDisplayText } from '../../lib/floatView'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { buybackBlockedReason, isBuybackBlocked, promotionProgress } from '../../lib/vault'
 import { sellCandidateFromInventory } from '../../lib/sell'
@@ -33,14 +33,24 @@ import { VaultInstanceList } from '../../components/vault/VaultInstanceList'
 import { VaultPriceHistoryChart } from '../../components/vault/VaultPriceHistoryChart'
 import { VaultRecentTradesPanel } from '../../components/vault/VaultRecentTradesPanel'
 import { SellToVaultModal } from '../../components/vault/SellToVaultModal'
-import { maxOrderableQty, variantLineFor } from '../../components/vault/vaultCardHelpers'
+import {
+  isBulkPurchasable,
+  isBulkUnique,
+  maxOrderableQty,
+  vaultCartLineKind,
+  vaultVariantLine,
+} from '../../components/vault/vaultCardHelpers'
 import { VaultCard } from '../../components/vault/VaultCard'
 
 function instanceVariantLine(instance: VaultInstanceSummary): string {
+  const floatText = floatDisplayText({
+    floatless: instance.floatless,
+    float_micro: instance.float_micro,
+  })
   return [
     wearLabel(instance.wear),
     editionLabel(instance.edition),
-    `float ${formatFloatMicro(instance.float_micro)}`,
+    floatText ? `float ${floatText}` : null,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -153,7 +163,7 @@ export function VaultDetailPage() {
 
   const displayName = itemDisplayName({ name: detail.name, base_name: detail.base_name, sku: detail.sku })
   const watched = (watchlist.data?.items ?? []).includes(detail.sku)
-  const variantLine = variantLineFor(detail)
+  const variantLine = vaultVariantLine(detail)
   const discount = detail.discount_vs_reference_bps
   const orderable = maxOrderableQty(detail)
   const effectiveQty = Math.min(Math.max(1, qty), Math.max(1, orderable))
@@ -197,6 +207,7 @@ export function VaultDetailPage() {
     }
     cart.addStack({
       sku: detail.sku,
+      kind: vaultCartLineKind(detail),
       name: displayName,
       image: detail.image,
       rarityColor: detail.rarity_color,
@@ -224,6 +235,7 @@ export function VaultDetailPage() {
       image: detail.image,
       rarityColor: detail.rarity_color,
       variantLine,
+      bulk: isBulkUnique(detail),
     })
   }
 
@@ -238,8 +250,12 @@ export function VaultDetailPage() {
       unitPriceCents: instance.sale_cents,
       promoId: isItemTradable(detail) ? instance.promo_id : null,
     })
+    const floatText = floatDisplayText({
+      floatless: instance.floatless,
+      float_micro: instance.float_micro,
+    })
     toast.success(
-      `${displayName} (${formatFloatMicro(instance.float_micro)}) added to your VAULT730 cart.`,
+      `${displayName}${floatText ? ` (${floatText})` : ''} added to your VAULT730 cart.`,
       'Added to cart',
     )
   }
@@ -328,7 +344,7 @@ export function VaultDetailPage() {
 
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="min-w-0 space-y-4">
-          {!detail.stackable && (
+          {!isBulkPurchasable(detail) && (
             <Panel
               title="Available unique instances"
               subtitle="Each instance is a separate retail item with its own float, pattern, stickers and price"
@@ -388,18 +404,19 @@ export function VaultDetailPage() {
         watchPending={toggleWatch.isPending ? toggleWatch.variables?.sku : undefined}
         onToggleWatch={onToggleWatch}
         worldTimeMs={worldTimeMs}
-        onQuickBuy={(item) => {
+        onQuickBuy={(item, qty = 1) => {
           if (maxOrderableQty(item) <= 0) {
             return
           }
           setBuyTarget({
             sku: item.sku,
-            qty: 1,
+            qty: Math.min(Math.max(1, qty), maxOrderableQty(item)),
             unitPriceCents: item.sale_cents,
             name: item.name,
             image: item.image,
             rarityColor: item.rarity_color,
-            variantLine: variantLineFor(item),
+            variantLine: vaultVariantLine(item),
+            bulk: isBulkUnique(item),
           })
         }}
       />
@@ -443,7 +460,7 @@ function SimilarVaultItems({
   watchPending?: string
   onToggleWatch: (sku: string, next: boolean) => void
   worldTimeMs: number
-  onQuickBuy: (item: import('../../api/types').VaultItemSummary) => void
+  onQuickBuy: (item: import('../../api/types').VaultItemSummary, qty?: number) => void
 }) {
   const query = useVaultItems({
     category,

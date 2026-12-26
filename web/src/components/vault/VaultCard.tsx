@@ -1,9 +1,12 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Plus, ShoppingCart, Timer } from 'lucide-react'
 
 import type { VaultItemSummary } from '../../api/types'
 import { useVaultCart } from '../../context/vaultCart'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
+import { floatView } from '../../lib/floatView'
 import { formatQty, formatUsd, humanizeKey } from '../../lib/format'
 import {
   effectivePromoAvailableUnits,
@@ -29,7 +32,14 @@ import { useToast } from '../ui/ToastContext'
 import { CardActionBar, CardBadgeSet } from '../skins/CardParts'
 import { SkinCard } from '../skins/SkinCard'
 import { WatchlistButton } from '../market/WatchlistButton'
-import { maxOrderableQty, variantLineFor } from './vaultCardHelpers'
+import {
+  isBulkPurchasable,
+  isBulkUnique,
+  maxOrderableQty,
+  vaultCartLineKind,
+  vaultVariantLine,
+} from './vaultCardHelpers'
+import { VaultQtySlider } from './VaultQtySlider'
 
 export interface VaultCardProps {
   item: VaultItemSummary
@@ -37,7 +47,7 @@ export interface VaultCardProps {
   watchPending?: boolean
   onToggleWatch: (sku: string, next: boolean) => void
   worldTimeMs: number
-  onQuickBuy: (item: VaultItemSummary) => void
+  onQuickBuy: (item: VaultItemSummary, qty?: number) => void
 }
 
 export function VaultCard({
@@ -60,35 +70,56 @@ export function VaultCard({
   const promoAvailable = effectivePromoUnits != null && effectivePromoUnits > 0
   const orderable = maxOrderableQty(item)
   const soldOut = orderable <= 0
+  const bulkPurchasable = isBulkPurchasable(item)
+  const bulkUnique = isBulkUnique(item)
+  const [selectedQty, setSelectedQty] = useState(1)
+  useResetOnChange(orderable, () => {
+    setSelectedQty((previous) =>
+      Math.min(Math.max(1, previous), Math.max(1, orderable)),
+    )
+  })
+  const qty = Math.min(Math.max(1, selectedQty), Math.max(1, orderable))
+  const showQtyControl = bulkPurchasable && orderable > 1
   const intake = intakeMeta(item.intake_state)
   const discount = item.discount_vs_reference_bps
   const data = cardFromVaultItem(item)
+  const floats = floatView({
+    floatless: item.floatless,
+    float_micro: item.preview_float_micro,
+    float_percentile_bps: item.preview_float_percentile_bps,
+    float_tier: item.preview_float_tier,
+    float_badges: item.preview_float_badges,
+  })
   const variant = item.stackable
     ? 'Stackable'
-    : tradeVariantLine({
-        kind: data.kind,
-        edition: data.edition,
-        wear: data.wear,
-        float_micro: data.float_micro,
-        qty: data.qty,
-      })
+    : bulkUnique
+      ? vaultVariantLine(item)
+      : tradeVariantLine({
+          kind: data.kind,
+          edition: data.edition,
+          wear: data.wear,
+          float_micro: floats.float_micro,
+          qty: data.qty,
+        })
 
   const addToCart = () => {
-    if (soldOut || !item.stackable) {
+    if (soldOut || !bulkPurchasable) {
       return
     }
     cart.addStack({
       sku: item.sku,
+      kind: vaultCartLineKind(item),
       name: displayName,
       image: item.image,
       rarityColor: item.rarity_color,
-      variantLine: variantLineFor(item),
+      variantLine: variant,
       unitPriceCents: item.sale_cents,
       stockLimit: orderable,
       promoId: promo?.id ?? null,
+      qty,
     })
     toast.success(
-      `${displayName} added to your VAULT730 cart · ${formatUsd(item.sale_cents)} each.`,
+      `${displayName} ×${formatQty(qty)} added to your VAULT730 cart · ${formatUsd(item.sale_cents)} each.`,
       'Added to cart',
     )
   }
@@ -176,21 +207,21 @@ export function VaultCard({
         </>
       }
       footer={
-        item.stackable ? (
+        bulkPurchasable ? (
           <CardActionBar>
             <Button
               variant="primary"
               size="sm"
               fullWidth
               disabled={soldOut}
-              onClick={() => onQuickBuy(item)}
+              onClick={() => onQuickBuy(item, qty)}
               className="h-8 min-w-0 flex-1 px-2.5 text-micro"
             >
-              {soldOut ? 'Sold out' : `Buy now · ${formatUsd(item.sale_cents)}`}
+              {soldOut ? 'Sold out' : `Buy now · ${formatUsd(item.sale_cents * qty)}`}
             </Button>
-            <Tooltip content="Add 1 to VAULT730 cart">
+            <Tooltip content={`Add ${formatQty(qty)} to VAULT730 cart`}>
               <IconButton
-                label={`Add ${displayName} to VAULT730 cart`}
+                label={`Add ${displayName} ×${formatQty(qty)} to VAULT730 cart`}
                 tone="default"
                 disabled={soldOut}
                 size="sm"
@@ -222,6 +253,15 @@ export function VaultCard({
         )
       }
     >
+      {showQtyControl && (
+        <VaultQtySlider
+          value={qty}
+          max={orderable}
+          onChange={setSelectedQty}
+          label={displayName}
+          disabled={soldOut}
+        />
+      )}
       {promo && (
         <div className="mt-2 rounded-control border border-purple/30 bg-purple/[0.08] px-2 py-1.5">
           <div className="flex items-center justify-between gap-2 text-micro">

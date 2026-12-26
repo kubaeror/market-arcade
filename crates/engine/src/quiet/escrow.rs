@@ -113,6 +113,10 @@ impl crate::world::World {
                     unlock_at_ms: lot.unlock_at_ms,
                     lock_kind: lot.lock_kind,
                     lock_scope: lot.lock_scope,
+                    source: lot.source,
+                    locker_id: lot.locker_id,
+                    collateral_id: lot.collateral_id,
+                    acquired_at_ms: lot.acquired_at_ms,
                 });
             }
         }
@@ -167,11 +171,15 @@ impl crate::world::World {
                     sku: lot.sku.clone(),
                     qty: lot.qty,
                     cost_basis_cents: lot.cost_basis_cents,
+                    source: lot.source.clone(),
                     origin_source: lot.origin_source.clone(),
                     promo_purchase: lot.promo_purchase,
                     unlock_at_ms: lot.unlock_at_ms,
                     lock_kind: lot.lock_kind,
                     lock_scope: lot.lock_scope,
+                    locker_id: lot.locker_id.clone(),
+                    collateral_id: lot.collateral_id.clone(),
+                    acquired_at_ms: lot.acquired_at_ms,
                 })
                 .collect();
             self.return_stack_lots(&deal.profile_id, &lots, "quiet");

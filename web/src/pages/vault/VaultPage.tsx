@@ -40,7 +40,11 @@ import { DealRow } from '../../components/storefront/DealRow'
 import { VaultBuyNowModal, type BuyNowTarget } from '../../components/vault/VaultBuyNowModal'
 import { VaultCampaignBanner } from '../../components/vault/VaultCampaignBanner'
 import { VaultCard } from '../../components/vault/VaultCard'
-import { maxOrderableQty, variantLineFor } from '../../components/vault/vaultCardHelpers'
+import {
+  isBulkUnique,
+  maxOrderableQty,
+  variantLineFor,
+} from '../../components/vault/vaultCardHelpers'
 import { VaultListRow } from '../../components/vault/VaultListRow'
 import { VaultFiltersPanel } from '../../components/vault/VaultFiltersPanel'
 import { FlashDealsStrip } from '../../components/vault/FlashDealsStrip'
@@ -154,18 +158,20 @@ export function VaultPage() {
   }
 
   const openCart = () => window.dispatchEvent(new CustomEvent('vault:open-cart'))
-  const openQuickBuy = (item: VaultItemSummary) => {
-    if (maxOrderableQty(item) <= 0) {
+  const openQuickBuy = (item: VaultItemSummary, qty = 1) => {
+    const orderable = maxOrderableQty(item)
+    if (orderable <= 0) {
       return
     }
     setBuyTarget({
       sku: item.sku,
-      qty: 1,
+      qty: Math.min(Math.max(1, qty), orderable),
       unitPriceCents: item.sale_cents,
       name: itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku }),
       image: item.image,
       rarityColor: item.rarity_color,
       variantLine: variantLineFor(item),
+      bulk: isBulkUnique(item),
     })
   }
 

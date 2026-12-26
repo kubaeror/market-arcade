@@ -227,7 +227,7 @@ export function useTradeOffer(
       setReceive(toggleSelectionInstance(receive, item.instance_id ?? ''))
     } else {
       const selectedQty = receive.stacks.find((line) => line.sku === item.sku)?.qty ?? 0
-      setReceive(setSelectionStackQty(receive, item.sku, selectedQty > 0 ? 0 : 1, item.qty))
+      setReceive(setSelectionStackQty(receive, item.sku, selectedQty > 0 ? 0 : item.qty, item.qty))
     }
   }
 

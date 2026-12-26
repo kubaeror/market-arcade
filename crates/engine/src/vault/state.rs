@@ -97,6 +97,9 @@ pub struct SkuVaultState {
     /// Game time of the last promo created for this SKU.
     #[serde(default)]
     pub last_promo_at_ms: Option<i64>,
+    /// Decaying sell-pressure in bps added by Vault buybacks.
+    #[serde(default)]
+    pub buyback_pressure_bps: i64,
     /// Bounded price history (oldest first).
     #[serde(default)]
     pub price_history: Vec<VaultPricePoint>,
@@ -133,6 +136,7 @@ impl Default for SkuVaultState {
             last_buyback_cents: None,
             last_sale_cents: None,
             last_promo_at_ms: None,
+            buyback_pressure_bps: 0,
             price_history: Vec::new(),
             virtual_sold_slots: Vec::new(),
             virtual_sold_units: None,

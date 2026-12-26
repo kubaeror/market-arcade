@@ -2,7 +2,7 @@ import { RotateCcw, Store } from 'lucide-react'
 
 import type { ShopCatalogItem } from '../../api/types'
 import { cn } from '../../lib/cn'
-import type { ShopInstancePick } from '../../lib/shop'
+import { shopItemBulkPurchasable, type ShopInstancePick } from '../../lib/shop'
 import { Button } from '../ui/Button'
 import { Pagination } from '../ui/Pagination'
 import { SkeletonGrid } from '../ui/Skeleton'
@@ -81,7 +81,7 @@ export function ShopResults({
         <EmptyState
           icon={<Store className="size-5" />}
           title="No VAULT730 Shop items match these filters"
-          description="Try clearing a filter, widening the price range or switching off promo-only. Keys and collectible medals/trophies are never tradable."
+          description="Try clearing a filter, widening the price range or switching off promo-only. Keys, collectibles and souvenir-only stickers are never tradable."
           action={
             <Button
               variant="secondary"
@@ -100,7 +100,9 @@ export function ShopResults({
         >
           {items.map((item, index) => {
             const qty = stackQty(item.sku)
-            const selected = item.stackable ? qty > 0 : Boolean(selectedInstance(item.sku))
+            const selected = shopItemBulkPurchasable(item)
+              ? qty > 0
+              : Boolean(selectedInstance(item.sku))
             return (
               <ShopItemCard
                 key={item.sku}

@@ -4,7 +4,8 @@ import { PackageOpen, Search } from 'lucide-react'
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { wearText } from '../../lib/enumLabels'
-import { formatFloatMicro, formatQty, formatUsd } from '../../lib/format'
+import { floatDisplayText } from '../../lib/floatView'
+import { formatQty, formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import {
   filterInventoryItems,
@@ -80,8 +81,8 @@ export function ItemPicker({
           role="note"
           className="rounded-control border border-line bg-bg/50 px-2.5 py-1.5 text-micro leading-relaxed text-text3"
         >
-          {hiddenNonTradable} non-tradable item{hiddenNonTradable === 1 ? '' : 's'} hidden — keys and
-          collectible medals/trophies cannot be traded.
+          {hiddenNonTradable} non-tradable item{hiddenNonTradable === 1 ? '' : 's'} hidden — keys,
+          collectibles and souvenir-only stickers cannot be traded.
         </p>
       )}
       <SearchInput
@@ -147,8 +148,16 @@ export function ItemPicker({
                             {wearText(item.wear)}
                           </Badge>
                         )}
-                        {item.float_micro != null && (
-                          <span className="num text-micro text-text3">{formatFloatMicro(item.float_micro)}</span>
+                        {floatDisplayText({
+                          floatless: item.floatless,
+                          float_micro: item.float_micro,
+                        }) && (
+                          <span className="num text-micro text-text3">
+                            {floatDisplayText({
+                              floatless: item.floatless,
+                              float_micro: item.float_micro,
+                            })}
+                          </span>
                         )}
                       </>
                     ) : (

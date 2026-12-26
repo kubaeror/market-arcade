@@ -152,12 +152,17 @@ impl World {
                     meta.min_float_micro,
                     meta.max_float_micro,
                     meta.wear.as_deref(),
-                    // Legacy vanilla/no-float boom supply used the fixed
-                    // 100 000 micro fallback; authored ranges get weighted
-                    // tail draws.
+                    // Legacy fallback for synthetic no-float SKUs missing
+                    // from the catalog; known floatless SKUs normalize to
+                    // (0, 0) below.
                     100_000,
                     100_000,
                     |float, seed| seen_attrs.contains(&(float, seed)),
+                );
+                let (float_micro, pattern_seed) = crate::vault::unique::normalize_unique_attributes(
+                    &meta,
+                    float_micro,
+                    pattern_seed,
                 );
                 seen_attrs.insert((float_micro, pattern_seed));
                 if let Ok(id) = self.mint_instance(
@@ -171,12 +176,13 @@ impl World {
                     None,
                     None,
                 ) {
-                    let (tier, label) = crate::vault::pricing::pattern_for(self, sku, pattern_seed);
-                    if let Some(instance) = self.inventory.instances.get_mut(&id) {
-                        instance.pattern_seed = Some(pattern_seed);
-                        instance.pattern_tier = tier;
-                        instance.pattern_label = label;
-                    }
+                    let (tier, label) = crate::vault::unique::unique_pattern_attributes(
+                        &self.catalog,
+                        &meta,
+                        sku,
+                        pattern_seed,
+                    );
+                    self.apply_instance_attributes(&id, pattern_seed, tier, label);
                     self.vault_adjust_stock(sku, 1);
                     injected = 1;
                 }

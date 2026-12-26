@@ -22,7 +22,7 @@ use engine::items::stickers::{
     StickerPreview, sticker_previews_for_instance, sticker_uplift_cents,
 };
 use engine::vault::HOUSE_TRADE_DESK_ACTOR;
-use engine::vault::unique::{apply_premium, float_premium_bps, pattern_premium_bps};
+use engine::vault::unique::{apply_premium, core_attribute_premium_bps, sku_is_floatless_unique};
 use engine::venues::contact_actor;
 use engine::world::World;
 
@@ -282,6 +282,7 @@ struct FloatSnapshot {
 struct CraftSnapshot {
     instance_id: String,
     sku: String,
+    floatless: bool,
     float_micro: i64,
     wear: Option<String>,
     edition: Option<String>,
@@ -318,6 +319,23 @@ struct CraftRank<'a> {
     display_value_cents: i64,
 }
 
+#[derive(Debug, Clone)]
+struct BestFloat {
+    float_micro: i64,
+    percentile_bps: i64,
+    rarity_tier: i64,
+    value_cents: i64,
+    instance_id: String,
+}
+
+fn compare_best_float(a: &BestFloat, b: &BestFloat) -> std::cmp::Ordering {
+    a.float_micro
+        .cmp(&b.float_micro)
+        .then_with(|| b.rarity_tier.cmp(&a.rarity_tier))
+        .then_with(|| b.value_cents.cmp(&a.value_cents))
+        .then_with(|| a.instance_id.cmp(&b.instance_id))
+}
+
 struct HallSnapshot {
     float_museum: Vec<FloatSnapshot>,
     top_crafts: Vec<CraftSnapshot>,
@@ -338,14 +356,7 @@ fn display_value_cents(
     base_reference_cents: i64,
     sticker_uplift_cents: i64,
 ) -> i64 {
-    let crafting = &world.rules.crafting;
-    let attr_cap = i64::try_from(crafting.unique_pricing.total_premium_cap_bps).unwrap_or(8_000);
-    let core_bps = float_premium_bps(instance.float_micro, crafting)
-        .saturating_add(pattern_premium_bps(
-            instance.pattern_tier.as_deref(),
-            crafting,
-        ))
-        .clamp(0, attr_cap);
+    let core_bps = core_attribute_premium_bps(world, instance);
     let sticker_bps =
         engine::valuation::mul_div_sat(sticker_uplift_cents.max(0), 10_000, base_reference_cents);
     apply_premium(base_reference_cents, core_bps.saturating_add(sticker_bps))
@@ -365,8 +376,12 @@ fn select_top<T>(
 }
 
 fn compare_float_rank(a: &FloatRank<'_>, b: &FloatRank<'_>) -> std::cmp::Ordering {
-    a.percentile_bps
-        .cmp(&b.percentile_bps)
+    // Global ranking: lowest raw float first, then rarity tier and display
+    // value descending, with a deterministic instance-id tie-break. The
+    // variant-range percentile is secondary display context only.
+    a.instance
+        .float_micro
+        .cmp(&b.instance.float_micro)
         .then_with(|| b.rarity_tier.cmp(&a.rarity_tier))
         .then_with(|| b.value_cents.cmp(&a.value_cents))
         .then_with(|| a.instance.id.cmp(&b.instance.id))
@@ -440,6 +455,11 @@ fn craft_entry(
     let base = index.base(meta.base_id.as_str());
     let category = index.category(meta.category.as_str());
     let rarity = index.rarity(meta.rarity.as_str());
+    let (pattern_label, pattern_tier) = if snapshot.floatless {
+        (None, None)
+    } else {
+        (snapshot.pattern_label, snapshot.pattern_tier)
+    };
     Some(HallCraftEntry {
         rank,
         instance_id: snapshot.instance_id,
@@ -455,9 +475,10 @@ fn craft_entry(
         wear: snapshot.wear.or_else(|| meta.wear.clone()),
         wear_name: meta.wear_name.clone(),
         edition: snapshot.edition.or_else(|| meta.edition.clone()),
-        float_micro: snapshot.float_micro,
-        pattern_label: snapshot.pattern_label,
-        pattern_tier: snapshot.pattern_tier,
+        floatless: snapshot.floatless,
+        float_micro: (!snapshot.floatless).then_some(snapshot.float_micro),
+        pattern_label,
+        pattern_tier,
         sticker_count: snapshot.sticker_count,
         sticker_slots_total: snapshot.sticker_slots_total,
         full_set_bonus: snapshot.full_set_bonus,
@@ -493,7 +514,7 @@ fn collect_snapshot(
     let mut public_stacks = 0usize;
     let mut public_owners: BTreeSet<String> = BTreeSet::new();
     let mut top_value_cents: Option<i64> = None;
-    let mut best_float: Option<(i64, i64, String)> = None;
+    let mut best_float: Option<BestFloat> = None;
 
     for instance in world.inventory.instances.values() {
         if let Some(accum) = collectors.get_mut(&instance.owner_id) {
@@ -522,24 +543,39 @@ fn collect_snapshot(
         };
         let value_cents = display_value_cents(world, instance, base_fvm, sticker_uplift);
         top_value_cents = Some(top_value_cents.map_or(value_cents, |top| top.max(value_cents)));
-        if meta.kind == "unique_skin_variant" {
-            let min_float = meta.min_float_micro.unwrap_or(0).clamp(0, 1_000_000);
-            let max_float = meta
-                .max_float_micro
-                .unwrap_or(1_000_000)
-                .clamp(min_float, 1_000_000);
+        let floatless = world
+            .catalog
+            .sku(&instance.sku)
+            .is_some_and(sku_is_floatless_unique);
+        // Only unique variants with explicit float bounds enter float ranking.
+        // Floatless uniques and absent-bound SKUs are excluded instead of
+        // defaulting missing bounds to 0..1M and inventing rarity metadata.
+        let float_bounds = (meta.kind == "unique_skin_variant" && !floatless)
+            .then(|| meta.min_float_micro.zip(meta.max_float_micro))
+            .flatten();
+        if let Some((raw_min, raw_max)) = float_bounds {
+            let min_float = raw_min.clamp(0, 1_000_000);
+            let max_float = raw_max.clamp(min_float, 1_000_000);
             let rarity = engine::vault::float_rarity(instance.float_micro, min_float, max_float);
             let percentile_bps = rarity.percentile_bps;
-            let better_float = best_float.as_ref().is_none_or(|current| {
-                (percentile_bps, instance.float_micro, instance.id.as_str())
-                    < (current.0, current.1, current.2.as_str())
-            });
-            if better_float {
-                best_float = Some((percentile_bps, instance.float_micro, instance.id.clone()));
-            }
             let rarity_tier = index
                 .rarity(meta.rarity.as_str())
                 .map_or(0, |rarity| rarity.tier);
+            // Raw float is primary; exact raw-float ties follow the same
+            // rarity/value/instance-id order as the board comparator. The
+            // selected instance's own percentile is retained unchanged.
+            let candidate_best = BestFloat {
+                float_micro: instance.float_micro,
+                percentile_bps,
+                rarity_tier,
+                value_cents,
+                instance_id: instance.id.clone(),
+            };
+            if best_float.as_ref().is_none_or(|current| {
+                compare_best_float(&candidate_best, current) == std::cmp::Ordering::Less
+            }) {
+                best_float = Some(candidate_best);
+            }
             float_ranks.push(FloatRank {
                 instance,
                 owner: actor,
@@ -630,14 +666,23 @@ fn collect_snapshot(
             let sticker_premium_bps = mul_div_half_up(rank.uplift_cents, 10_000, base_fvm)
                 .unwrap_or(0)
                 .max(0);
+            let floatless = world
+                .catalog
+                .sku(&rank.instance.sku)
+                .is_some_and(sku_is_floatless_unique);
             CraftSnapshot {
                 instance_id: rank.instance.id.clone(),
                 sku: rank.instance.sku.clone(),
+                floatless,
                 float_micro: rank.instance.float_micro,
                 wear: rank.instance.wear.clone(),
                 edition: rank.instance.edition.clone(),
-                pattern_label: rank.instance.pattern_label.clone(),
-                pattern_tier: rank.instance.pattern_tier.clone(),
+                pattern_label: (!floatless)
+                    .then(|| rank.instance.pattern_label.clone())
+                    .flatten(),
+                pattern_tier: (!floatless)
+                    .then(|| rank.instance.pattern_tier.clone())
+                    .flatten(),
                 sticker_count: rank.instance.stickers.len(),
                 sticker_slots_total: u8::try_from(cfg_slots).unwrap_or(4),
                 full_set_bonus,
@@ -737,8 +782,9 @@ fn collect_snapshot(
     });
     collector_entries.truncate(limit);
 
-    let (best_float_percentile_bps, best_float_micro) =
-        best_float.map_or((None, None), |(bps, micro, _)| (Some(bps), Some(micro)));
+    let (best_float_percentile_bps, best_float_micro) = best_float.map_or((None, None), |best| {
+        (Some(best.percentile_bps), Some(best.float_micro))
+    });
     HallSnapshot {
         float_museum,
         top_crafts,

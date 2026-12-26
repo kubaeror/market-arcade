@@ -13,6 +13,7 @@ use serde_json::Value;
 
 /// One SKU summary card returned by `GET /api/market/items`.
 #[derive(Debug, Clone, Serialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct MarketItemSummary {
     /// SKU id.
     pub sku: String,
@@ -46,6 +47,9 @@ pub struct MarketItemSummary {
     pub kind: String,
     /// Whether quantity-based.
     pub stackable: bool,
+    /// Whether the SKU is a floatless unique variant (suppresses false
+    /// `0.0000` floats/range badges/percentiles).
+    pub floatless: bool,
     /// Image filename under `/images/`.
     pub image: String,
     /// Liquidity tier (`high`, `medium`, `low`).

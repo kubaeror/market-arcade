@@ -484,7 +484,9 @@ fn fixture() -> SourceBundle {
     let capsule_a_contents: Vec<SourceCrateItem> = stickers
         .iter()
         .filter(|sticker| {
-            sticker.id.starts_with("sticker-ancient-") || sticker.id.starts_with("sticker-rare-")
+            sticker.id != "sticker-rare-0"
+                && (sticker.id.starts_with("sticker-ancient-")
+                    || sticker.id.starts_with("sticker-rare-"))
         })
         .map(|sticker| crate_item_from_sticker(&stickers, &sticker.id))
         .collect();
@@ -512,7 +514,7 @@ fn fixture() -> SourceBundle {
         "Test Autograph Capsule",
         Some("Autograph Capsule"),
         "rarity_common",
-        vec![crate_item_from_sticker(&stickers, "sticker-rare-0")],
+        vec![crate_item_from_sticker(&stickers, "sticker-rare-1")],
         Vec::new(),
     ));
 
@@ -970,7 +972,14 @@ fn full_catalog_includes_every_source_row_and_validates() {
         .find(|container| container.id == "crate-cap-a")
         .unwrap();
     assert!(!capsule_a.requires_key);
-    assert_eq!(capsule_a.drop_table.len(), 90);
+    assert_eq!(capsule_a.drop_table.len(), 89);
+    assert!(
+        capsule_a
+            .drop_table
+            .iter()
+            .all(|entry| entry.target_base_id != "sticker-rare-0"),
+        "souvenir-only stickers are excluded from capsule drop tables"
+    );
     assert!(
         capsule_a
             .drop_table
@@ -1084,6 +1093,16 @@ fn full_catalog_includes_every_source_row_and_validates() {
         .unwrap();
     assert_eq!(sticker.kind.as_deref(), Some("autograph"));
     assert_eq!(sticker.collection.as_deref(), Some("collection-test"));
+    assert!(
+        sticker.souvenir_only,
+        "no-crate tournament sticker is souvenir-only"
+    );
+    let no_crate_no_tournament = catalog
+        .base_items
+        .iter()
+        .find(|base| base.id == "sticker-rare-1")
+        .unwrap();
+    assert!(!no_crate_no_tournament.souvenir_only);
     let sticker_sku = catalog
         .skus
         .iter()
@@ -1094,6 +1113,7 @@ fn full_catalog_includes_every_source_row_and_validates() {
         "effect:holo",
         "tournament:katowice_2014",
         "team:natus_vincere",
+        "souvenir_only",
     ] {
         assert!(
             sticker_sku.tags.iter().any(|value| value == tag),

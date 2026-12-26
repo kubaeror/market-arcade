@@ -441,7 +441,10 @@ export interface HallCraftEntry {
   wear: string | null
   wear_name: string | null
   edition: string | null
-  float_micro: number
+  /** Whether the SKU is a floatless unique variant. */
+  floatless: boolean
+  /** Actual float in micro-units (`null` for floatless instances). */
+  float_micro: number | null
   pattern_label: string | null
   pattern_tier: string | null
   sticker_count: number
@@ -689,6 +692,7 @@ export interface PublicPrintView {
   venue: string
   side: string
   role: string
+  related_ids?: string[]
 }
 
 export interface PublicProfileResponse {
@@ -943,6 +947,8 @@ export interface MarketItemSummary {
   edition: string | null
   kind: string
   stackable: boolean
+  /** Floatless unique SKU (suppress false 0.0000 floats/badges/percentiles). */
+  floatless?: boolean
   image: string
   liquidity_tier: string
   tags: string[]
@@ -1558,6 +1564,8 @@ export interface InventoryItem {
   collection_name: string | null
   qty: number
   float_micro: number | null
+  /** Floatless unique SKU (suppress false 0.0000 floats/badges/percentiles). */
+  floatless?: boolean
   min_float_micro?: number | null
   max_float_micro?: number | null
   float_percentile_bps?: number | null
@@ -2174,6 +2182,10 @@ export interface VaultItemSummary {
   edition: string | null
   kind: string
   stackable: boolean
+  /** Floatless unique SKU (no authored float bounds; suppress false 0.0000 floats). */
+  floatless: boolean
+  /** Stackables and floatless uniques accept SKU + quantity checkout lines. */
+  bulk_purchasable: boolean
   image: string
   liquidity_tier: string
   tags: string[]
@@ -2233,7 +2245,10 @@ export interface VaultVariantSummary {
 
 export interface VaultInstanceSummary {
   id: string
-  float_micro: number
+  /** `null` for floatless unique instances (never render a false 0.0000 float). */
+  float_micro: number | null
+  /** Whether the SKU is a floatless unique variant. */
+  floatless?: boolean
   min_float_micro?: number | null
   max_float_micro?: number | null
   float_percentile_bps?: number | null
@@ -2372,7 +2387,8 @@ export interface CheckoutRequest {
 
 export interface CheckoutLineView {
   index: number
-  kind: string
+  /** `instance`, `stack`, or `bulk` (floatless unique SKU + qty). */
+  kind: 'instance' | 'stack' | 'bulk' | string
   instance_id: string | null
   sku: string
   qty: number
@@ -2957,6 +2973,8 @@ export interface TradeInventoryItem {
   pattern_label?: string | null
   pattern_seed?: number | null
   float_micro: number | null
+  /** Floatless unique SKU (suppress false 0.0000 floats). */
+  floatless?: boolean
   stickers: StickerPreview[]
   sticker_count: number
   fvm_cents: number
@@ -3279,6 +3297,10 @@ export interface ShopCatalogItem {
   edition?: string | null
   edition_name?: string | null
   stackable: boolean
+  /** Floatless unique SKU (no authored float bounds; suppress false 0.0000 floats). */
+  floatless: boolean
+  /** Stackables and floatless uniques accept SKU + quantity purchase lines. */
+  bulk_purchasable: boolean
   kind: string
   reference_price_cents: number
   fvm_cents: number
@@ -3350,7 +3372,8 @@ export interface ShopGiveLineView {
 
 export interface ShopReceiveLineView {
   index: number
-  kind: 'instance' | 'stack' | string
+  /** `instance`, `stack`, or `bulk` (floatless unique SKU + qty). */
+  kind: 'instance' | 'stack' | 'bulk' | string
   instance_id?: string | null
   sku: string
   qty: number
@@ -3407,7 +3430,8 @@ export interface ShopTradePreview {
 
 export interface ShopReceivedLineResult {
   index: number
-  kind: 'instance' | 'stack' | string
+  /** `instance`, `stack`, or `bulk` (floatless unique SKU + qty; ids in `purchased_instances`). */
+  kind: 'instance' | 'stack' | 'bulk' | string
   instance_id?: string | null
   stack_id?: string | null
   sku: string
@@ -3780,6 +3804,8 @@ export interface QuietCounterpartyItem {
   sku: string
   qty: number
   float_micro: number | null
+  /** Floatless unique SKU (suppress false 0.0000 floats). */
+  floatless?: boolean
   wear: string | null
   edition: string | null
   pattern_tier: string | null

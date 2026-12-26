@@ -2234,17 +2234,18 @@ In addition to the shared auth/session/persistence codes:
 | 400 | `invalid_sort` | Unknown `sort` on `/api/market/items` |
 | 400 | `invalid_interval` | Candles `interval` is not `5m`, `1h` or `1d` |
 | 400 | `invalid_venue` | Unknown `venue` filter on tape/trades |
-| 409 | `item_not_tradable` | Non-tradable SKU on Market preview/order/ladder/basket/auto-buy or another trading mutation (keys and the five collectible medal/trophy kinds); adds `sku` |
+| 409 | `item_not_tradable` | Non-tradable SKU on Market preview/order/ladder/basket/auto-buy or another trading mutation (keys, all collectibles and souvenir-only stickers); adds `sku` |
 | 413/415 | `payload_too_large`/`unsupported_media_type` | Shared body/content-type rules |
 
-### Non-tradable items (keys and collectible medals/trophies)
+### Non-tradable items (keys, collectibles and souvenir-only stickers)
 
 Catalog classification is single-sourced in `domain::catalog` (and mirrored in
-the engine catalog index): keys (`item_type == "key"` or `category == "keys"`)
-and the five collectible kinds `service_medal`, `premier_season_coin`,
-`tournament_finalist_trophy`, `old_pick_em_trophy` and `fantasy_trophy`
-(362 base items in the shipped catalog) are **non-tradable**. Normal skins,
-stickers, containers, pins and all other collectibles remain tradable. Policy:
+the engine catalog index): keys (`item_type == "key"` or `category == "keys"`),
+every collectible (`item_type == "collectible"` or `category == "collectibles"`,
+604 base items/SKUs regardless of `kind`) and souvenir-only stickers
+(`souvenir_only == true` / SKU tag `souvenir_only`, 924 base items/SKUs) are
+**non-tradable** (1,567 total with keys). Normal skins, stickers, containers and
+pins remain tradable. Policy:
 
 - Market (`/api/market/*`, `/api/catalog/lookup`, `/api/screener`,
   `/api/analyst/consensus`) excludes all non-tradables from lists, facets/
@@ -2255,13 +2256,16 @@ stickers, containers, pins and all other collectibles remain tradable. Policy:
   `/api/analyst/consensus?sku=<non-tradable>` returns `404 sku_not_found`.
   Market order/ladder/basket preview/placement, auto-buy rules and auto-buy
   fills reject non-tradables with `409 item_not_tradable` (`sku` extra).
-- VAULT730 excludes the five collectible kinds completely: they are hidden from
-  `/api/vault/items`, detail (`404 sku_not_found`), intake rows, promos,
-  campaigns and deals, cannot be acquired from Vault/Armory/quests/containers/
-  events/bot seeds, and buyback/checkout reject them. **Keys remain visible and
-  purchasable in Vault at normal price only** — no promotions, no buyback
-  (`buyback_available: false`, `buyback_cents: null`) and no trading. Vault
-  detail for a key returns `tradable: false`; ordinary items return `true`.
+- VAULT730 excludes collectibles and souvenir-only stickers completely: they
+  are hidden from `/api/vault/items`, detail (`404 sku_not_found`), intake rows,
+  promos, campaigns and deals, cannot be acquired from Vault/Armory/quests/
+  containers/events/bot seeds, and buyback/checkout reject them. **Keys remain
+  visible and purchasable in Vault at normal price only** — no promotions, no
+  buyback (`buyback_available: false`, `buyback_cents: null`) and no trading.
+  Vault detail for a key returns `tradable: false`; ordinary items return
+  `true`. Non-tradable collectibles may still be delivered as passive game
+  prize rewards (for example `collectible-5110_stack` in `data/games.json`);
+  they are never Upgrader stakes/targets or game favorites.
 - `/api/exchange/*` trade inventory/partner books/suggestions/budget and
   favorites exclude non-tradables (favorites hide legacy entries and reject new
   favorite toggles with `409 item_not_tradable`); OTC quotes/execution reject
@@ -2272,23 +2276,24 @@ stickers, containers, pins and all other collectibles remain tradable. Policy:
   Terminal history (Wanted fills/terminal ads and non-live Lot House lots)
   remains visible.
 - Inventory keeps legacy owned non-tradables and adds `tradable: bool` (false
-  for keys and the five kinds) on entries; Vault item cards/detail add
-  `tradable: bool`.
+  for keys, collectibles and souvenir-only stickers) on entries; Vault item
+  cards/detail add `tradable: bool`.
 - Hydration runs deterministic, idempotent, revision-neutral cleanup
   (`World::sanitize_non_tradable_state()`) after rebuilding the catalog index:
   open Market orders/icebergs/ladders on non-tradables are cancelled with the
   standard escrow refunds; auto-buy rules targeting them are removed; legacy
   Vault promos/overhangs/campaign featured SKUs are removed/pruned; open
   Exchange offers/Quiet deals/indications/Wanted ads/live lots are
-  cancelled/expired/returned with refunds. Profile-owned items are never
-  removed (legacy owned items remain owned until a reset), and clean snapshots
-  hydrate byte-identically. Legacy non-tradable credit collateral remains
-  fail-closed (liquidation blocked, remove/repay available) until reset.
+  cancelled/expired/returned with refunds; legacy game favorite target SKUs
+  that are non-tradable are dropped. Profile-owned items are never removed
+  (legacy owned items remain owned until a reset), and clean snapshots hydrate
+  byte-identically. Legacy non-tradable credit collateral remains fail-closed
+  (liquidation blocked, remove/repay available) until reset.
 
 ### `GET /api/market/facets`
 
 Public filter vocabulary derived from the loaded catalog for frontend filter
-panels. Non-tradable SKUs (keys + the five collectible medal/trophy kinds) are
+panels. Non-tradable SKUs (keys, collectibles and souvenir-only stickers) are
 excluded from every count and from `total_skus`. **200 OK** returns `{ "categories": [{ "id", "name", "slug", "order",
 "count" }], "rarities": [{ "id", "name", "color", "tier", "count" }],
 "collections": [{ "id", "name", "count" }], "wears": [{ "id", "name",
@@ -2329,9 +2334,9 @@ catalog/content versions. **Errors:** `400 invalid_request` for a non-integer
 ### `GET /api/market/items`
 
 Public paginated SKU catalog + live market summary. Only tradable SKUs are
-listed, filtered, sorted, counted and paginated (keys and the five collectible
-medal/trophy kinds are excluded from `items`, `total`, `total_pages` and every
-filter/search match). Query parameters:
+listed, filtered, sorted, counted and paginated (keys, collectibles and
+souvenir-only stickers are non-tradable and excluded from `items`, `total`,
+`total_pages` and every filter/search match). Query parameters:
 
 - `search` (case-insensitive substring of SKU/base/display name),
 - `category`, `rarity`, `collection` (base collection id), `wear`, `edition`,
@@ -2446,6 +2451,9 @@ within the SKU variant `[min_float_micro, max_float_micro]` range
 `preview_float_badges[]` carries the deterministic achievement badge ids
 (`min_float`, `top_0_01_pct`, `top_0_1_pct`, `top_1_pct`, `top_5_pct`,
 `top_10_pct`); all three are `null`/`[]` when no instance float is attached.
+`floatless` is `true` for floatless unique SKUs (non-stackable with no authored
+float bounds); their `preview_float_micro`/percentile/tier/badges are suppressed
+(`null`/`[]`) so clients never render a fake `0.0000` float.
 `delivery_lock_ms` is the effective purchase lock applied to fills
 (`purchase_lock_ms × trade-lock multiplier`; Market fills receive
 `lock_scope: non_market`, blocking Platform 2 while relisting on Market stays
@@ -3032,7 +3040,10 @@ print.
   `base_impact_bps × venue_weight_bps × min(notional / (reference × size_reference_units), max_size_ratio_bps)`
   of the distance, with a minimum `min_impact_cents` (so every print has a
   non-zero effect unless clamped at the minimum price) and a per-print cap
-  `max_print_impact_bps`. Each tick pulls the reference toward a drifting anchor
+  `max_print_impact_bps`. For `vault_buyback` prints the smaller
+  `vault_buyback_size_reference_units` (high 8, medium 4, low 2) replaces
+  `size_reference_units` and the venue weight is 10000 bps. Each tick pulls
+  the reference toward a drifting anchor
   by `tick_mean_reversion_bps`; once per game day the anchor mean-reverts toward
   the catalog seed and receives a deterministic bounded drift from the world
   seed/SKU/day. `World::apply_reference_shock(sku, delta_bps)` and
@@ -3071,8 +3082,8 @@ print.
 
 ### `GET /api/screener`
 
-Compact full-catalog Screener query over tradable SKUs only (keys and the five
-collectible medal/trophy kinds are excluded from rows, totals, saved-screen
+Compact full-catalog Screener query over tradable SKUs only (keys, collectibles
+and souvenir-only stickers are excluded from rows, totals, saved-screen
 matches and `market_count`/`consensus_count`). Optional session cookie applies
 own-quote-excluded FVM and viewer-scoped ETags like `/api/market/items`. The
 server builds one compact row per tradable catalog SKU (market quote, analyst consensus
@@ -3272,19 +3283,23 @@ Query `limit` is an integer `1..=25` (default `10`) bounding each board.
 [HallCraftEntry], "top_collectors": [HallCollectorEntry], "stats":
 HallStats, "viewer": HallViewer | null, "revision", "world_time_ms" }`.
 
-- **`float_museum`** — concrete public unique skin instances ranked by
-  normalized float percentile within the SKU variant's
-  `[min_float_micro, max_float_micro]` range (`float_percentile_bps` = half-up
-  `(float - min) / (max - min) × 10_000`, clamped `0..=10_000`; lower is
-  better), then rarity tier descending, display value descending and instance
-  id ascending. Each entry exposes instance/SKU/base names, image, category,
-  rarity metadata, collection, wear/edition, `float_micro`, range bounds,
-  `float_percentile_bps`, `float_tier` (best tier key: `min_float` at exact
-  variant minimum / percentile `0`, else `top_0_01_pct` ≤ 1 bp,
-  `top_0_1_pct` ≤ 10, `top_1_pct` ≤ 100, `top_5_pct` ≤ 500,
-  `top_10_pct` ≤ 1 000, otherwise `null`), pattern label/tier, bounded
-  applied sticker previews
-  (`slot`, `sticker_sku`, `name`, `image`, `value_cents`), `display_value_cents`
+- **`float_museum`** — concrete public unique skin instances ranked globally by
+  raw `float_micro` ascending (lowest float = rarest), then rarity tier
+  descending, display value descending and instance id ascending. The variant
+  range percentile (`float_percentile_bps` = half-up `(float - min) / (max -
+  min) × 10_000`, clamped `0..=10_000`) is secondary display context only and
+  never changes global board order. Only variant SKUs with both authored float
+  bounds contribute: floatless unique instances (no authored bounds entirely,
+  e.g. vanilla knives) and instances whose SKU is missing either bound are
+  excluded from float ranking, `best_float_*` stats and float display values
+  (no float/pattern premiums, no invented bounds). Each entry exposes
+  instance/SKU/base names, image, category, rarity metadata, collection,
+  wear/edition, `float_micro`, range bounds, `float_percentile_bps`,
+  `float_tier` (best tier key: `min_float` at exact variant minimum /
+  percentile `0`, else `top_0_01_pct` ≤ 1 bp, `top_0_1_pct` ≤ 10,
+  `top_1_pct` ≤ 100, `top_5_pct` ≤ 500, `top_10_pct` ≤ 1 000, otherwise
+  `null`), pattern label/tier, bounded applied sticker previews (`slot`,
+  `sticker_sku`, `name`, `image`, `value_cents`), `display_value_cents`
   (`instance_value_cents`), owner descriptor and deterministic `badges`:
   `min_float` at exact variant minimum plus the best threshold badge
   (`top_0_01_pct` ≤ 1 bp, `top_0_1_pct` ≤ 10 bps, `top_1_pct` ≤ 100,
@@ -3297,7 +3312,11 @@ HallStats, "viewer": HallViewer | null, "revision", "world_time_ms" }`.
   `sticker_count`, `sticker_slots_total`, `sticker_total_value_cents`,
   `sticker_uplift_cents`, `sticker_premium_bps` (uplift over SKU FVM),
   `four_sticker_combo` (≥ 4 applied stickers) and `full_set_bonus` (all
-  configured slots filled with the same sticker SKU).
+  configured slots filled with the same sticker SKU). Floatless entries carry
+  `floatless: true`, `float_micro: null`, `pattern_label: null` and
+  `pattern_tier: null`, and their display value includes sticker uplift without
+  any float/pattern premium (legacy stale float/pattern fields are suppressed
+  on read).
 - **`top_collectors`** — non-retired profiles with at least one owned SKU,
   ranked by `collector_score = distinct_skus + owned_instances + 10 ×
   completed_collections` descending, then owned instances, distinct SKUs,
@@ -3309,8 +3328,12 @@ HallStats, "viewer": HallViewer | null, "revision", "world_time_ms" }`.
 - **`stats`** — `{ "public_instances", "public_stacks", "public_owners",
   "public_profiles", "public_collectors", "sticker_instances",
   "best_float_percentile_bps", "best_float_micro", "top_value_cents" }` over
-  the allowlisted public concrete inventory. Nullable values are `null` when
-  no public instance qualifies.
+  the allowlisted public concrete inventory. `best_float_micro` /
+  `best_float_percentile_bps` select the first float-museum row using the same
+  raw-float/rarity-tier/value/instance-id comparator and retain that selected
+  instance's own variant-range percentile. Nullable values are `null` when no
+  public instance qualifies (including when only floatless/absent-bound
+  instances exist).
 - **`viewer`** — `null` for anonymous/invalid/retired sessions; otherwise `{
   "profile_id", "name", "avatar", "collector_score", "owned_instances",
   "distinct_skus", "stack_units", "completed_collections", "rank", "listed" }`.
@@ -3336,17 +3359,21 @@ and broadcast a revision event; public Vault reads are open and accept an
 optional session cookie to select the viewer's difficulty pricing/quota and to
 include viewer-scoped fields.
 
-**Non-tradable policy:** the five collectible kinds (`service_medal`,
-`premier_season_coin`, `tournament_finalist_trophy`, `old_pick_em_trophy`,
-`fantasy_trophy`) are hidden completely from Vault storefront/intake/promos/
-campaigns/deals and cannot be acquired or bought back; keys remain visible and
-purchasable from Vault retail at **normal price only**, with no promotions, no
-buyback (`buyback_available: false`, `buyback_cents: null`) and no trading.
-Vault promos/campaigns/deals exclude non-tradable SKUs (keys + five kinds) and
-campaign stock counts only promo-eligible SKUs. Vault item cards/detail expose
-`tradable: bool` (false for keys, true for ordinary items). Hydration removes
-legacy non-tradable promos/overhangs/campaign featured entries and cancels
-related legacy venue state; legacy owned items remain owned in inventory.
+**Non-tradable policy:** all collectibles (604 base items/SKUs) and souvenir-only
+stickers (924 base items/SKUs) are hidden completely from Vault storefront/
+intake/promos/campaigns/deals and cannot be acquired or bought back; keys
+remain visible and purchasable from Vault retail at **normal price only**, with
+no promotions, no buyback (`buyback_available: false`, `buyback_cents: null`)
+and no trading. Vault promos/campaigns/deals exclude non-tradable SKUs (keys,
+collectibles and souvenir-only stickers) and campaign stock counts only
+promo-eligible SKUs; hidden collectible/souvenir-only stock is excluded from
+category cap accounting. Vault item cards/detail expose `tradable: bool` (false
+for keys, collectibles and souvenir-only stickers; true for ordinary items).
+Hydration removes legacy non-tradable promos/overhangs/campaign featured
+entries and cancels related legacy venue state; legacy owned items remain owned
+in inventory. Non-tradable collectibles may still be delivered as passive game
+prize rewards (for example `collectible-5110_stack` in `data/games.json`) but
+are not Upgrader stakes/targets or game favorites.
 
 ### Shared VAULT730 pricing and state contracts
 
@@ -3364,9 +3391,14 @@ related legacy venue state; legacy owned items remain owned in inventory.
   additionally scale with the category reference-price level (including live
   `PriceBook` medians), and share caps scale with SKU growth under an 80% ceiling.
   Virtual baseline stock is deterministic from the seed/SKU ranges, or from the
-  applied `PriceBook` supply tier when mapped (tier 0 finite 1 unit through tier
-  5 deeper stock; tier 0 is never restocked by campaigns/events; unmapped SKUs
-  keep the seed-range fallback). Curated worlds keep eager stock unchanged.
+  applied `PriceBook` supply tier when mapped (unique tiers 1/2/3/4/6/10 units
+  and stackable tiers 1/4/8/16/36/80 units; sticker stackables use the deeper
+  category-aware `200/400/800/1600/3200/6400` tiers, and unmapped sticker
+  stackables use a deterministic `200..=800` fallback with fallback target
+  baseline + 1 so their initial intake state stays `Open`; tier 0 is never
+  restocked by campaigns/events. Other unmapped SKUs keep the seed-range
+  fallback and configured catalog-tier target). Curated worlds below the
+  6,000-SKU threshold keep eager stock unchanged.
   Generated unique floats (seeded stock, virtual offers, container opens,
   seeded venue/partner/quiet/market-maker books, campaigns/booms and
   rewards/trade-desk items) use the shared engine deterministic generator:
@@ -3375,27 +3407,47 @@ related legacy venue state; legacy owned items remain owned in inventory.
   0.05% top 0.001%, with uniform overlap yielding ~6.45% top 1%, ~1.55% top
   0.1%, ~0.34% top 0.01% and ~0.08% top 0.001% aggregate). Container openings
   draw over the target row's full variant range without a wear-band clamp and
-  derive wear/variant SKU from the float as before. Vanilla/no-float SKUs keep
-  their legacy untailed fallback (`uniform`/fixed per-path bounds).
-  Generated `(sku, float_micro,
-  pattern_seed)` pairs dedupe within pools/active offers via deterministic
-  rerolls and a bounded salt phase; trade-up outputs keep the normalized
-  average float mapping unchanged.
+  derive wear/variant SKU from the float as before. Known floatless unique SKUs
+  (non-stackable with no authored float bounds, e.g. vanilla knives) are
+  normalized consistently across every mint path (seeded retail/venue books,
+  container openings, game/progression rewards, campaigns/booms, market-maker
+  and dev liquidity seeders): `float_micro = 0`, `pattern_seed = Some(0)`, no
+  pattern tier/label, no derived wear (`wear: null`) and no float/pattern
+  premium; container outcomes omit wear/range bounds/percentile/tier/badges and
+  report `float_micro: null` and `pattern_label: null` (seed normalized to `0`)
+  for floatless drops.
+  Floatless/absent-bound bases are excluded from trade-up
+  output pools. Generated
+  `(sku, float_micro, pattern_seed)` pairs dedupe within pools/active offers
+  via deterministic rerolls and a bounded salt phase; trade-up outputs keep the
+  normalized average float mapping unchanged. Floatless/absent-bound trade-up
+  output bases (for example vanilla knives) are excluded from eligible output
+  pools.
 - **Difficulty pricing:** anonymous reads and unknown actors use Standard
   difficulty anchors; an authenticated viewer's profile difficulty selects
   `vault_base_markup_bps`, `vault_base_buyback_margin_bps`,
   `promo_stock_multiplier_micro` and intake capacity. Quotes are integer math
   with half-up rounding and $0.01 floors where configured.
-- **Sale:** `sale = reference × (1 + markup + supply/demand/volatility terms)`.
-  When an active promo targets the SKU, the promo base price is
-  `reference × (1 − discount_bps)` instead of markup/pressure. Unique skin
+- **Sale:** `sale = reference × (1 + markup + supply/demand/volatility terms − buyback_pressure)`
+  with `buyback_pressure` in bps and a 500 bps sale-bps floor. When an active
+  promo targets the SKU, the promo base price is
+  `reference × (1 − discount_bps)` instead of markup/pressure (promo prices are
+  unaffected by buyback pressure). Unique skin
   instances add shared float/pattern/sticker premiums (computed from the
   instance and current sticker reference values) plus the bounded provenance
   premium, capped by `crafting.unique_pricing.total_premium_cap_bps` and
   provenance `total_cap`.
-- **Buyback:** `normal = reference × (1 − base_margin − overstock)`, then
+- **Buyback:** `normal = reference × clamp(1 − base_margin − overstock − buyback_pressure, 0..1)`,
+  then
   multiplied by the `LIMITED` tiered multiplier and the house-reserve step-down
-  multiplier. The hard guard is always enforced with a floor:
+  multiplier. Each executed buyback line (stack or unique instance; Vault
+  buyback, Shop Trade give lines and game/sim delegations through
+  `execute_buyback`) adds `min(buyback_pressure_max_bps, buyback_pressure_per_unit_bps × qty)`
+  to the SKU's `buyback_pressure_bps` state, clamped to the cap (300 bps/unit,
+  3000 bps max by default), materializing untouched virtual SKU state.
+  Liquidation prints do not add buyback pressure. The meta tick decays positive
+  pressure by `max(pressure / 64, 1)` down to zero while preserving it across
+  unrelated intake/target recomputes. The hard guard is always enforced with a floor:
   `buyback ≤ floor(sale_effective × (1 − min_buyback_margin_bps / 10 000))`,
   including promo prices. If the guarded cap is below the minimum buyback
   cent, buyback is suspended for that SKU (`vault_buyback_suspended`).
@@ -3482,7 +3534,7 @@ related legacy venue state; legacy owned items remain owned in inventory.
   (`max_unit_price_cents` is capped at the promo-aware bid) when the user
   sells, Quiet counterparty Bid indications/general-deal valuations, and
   Exchange partner valuations of received items. Only promo-eligible
-  (tradable) SKUs participate: keys and the five collectible medal/trophy kinds
+  (tradable) SKUs participate: keys, collectibles and souvenir-only stickers
   are never promo targets, clearance/campaign/event candidates skip them, and
   legacy non-promo-eligible records are ignored by all promo reads/pricing and
   removed on hydration. While a promo is active the
@@ -3506,9 +3558,9 @@ related legacy venue state; legacy owned items remain owned in inventory.
 ### `GET /api/vault/items`
 
 Public storefront card list. No auth; optional session cookie selects viewer
-difficulty prices. The five hidden collectible kinds are excluded from the
-list, filters, totals and pagination; keys remain listed at normal price with
-no promo. Query parameters: `search`, `category`, `categories`
+difficulty prices. Non-tradable collectibles and souvenir-only stickers are
+excluded from the list, filters, totals and pagination; keys remain listed at
+normal price with no promo. Query parameters: `search`, `category`, `categories`
 (comma-separated category ids, e.g. `knives,gloves`; trimmed, deduplicated and
 validated against the catalog — empty, blank-token or unknown categories return
 `400 invalid_request`; combines with `category` as an intersection), `rarity`,
@@ -3589,16 +3641,19 @@ over-Steam/zero-discount rows); no other sort filters rows.
 The default `sort=name` path (without price/discount/promo filters) filters
 and sorts static SKU fields first and only quotes the requested page; dynamic
 sort/filter modes use compact per-SKU pricing keys and still build full
-summaries only for the page. Card enrichment: `preview_float_micro`,
-`preview_wear`, `preview_edition` and `preview_stickers[]` come from a
-deterministic available house retail instance (lowest instance id not
-locked/escrowed) with SKU wear/edition fallback; `preview_float_percentile_bps`,
-`preview_float_tier` and `preview_float_badges[]` project the shared engine
-float rarity metadata for that preview float against the SKU variant range
-(`null`/`[]` without a preview float); `delivery_lock_ms` is the
+summaries only for the page. Summary cards include `floatless` (floatless unique
+SKU) and `bulk_purchasable` (`stackable || floatless`). Card enrichment:
+`preview_float_micro`, `preview_wear`, `preview_edition` and `preview_stickers[]`
+come from a deterministic available house retail instance (lowest instance id
+not locked/escrowed) with SKU wear/edition fallback;
+`preview_float_percentile_bps`, `preview_float_tier` and
+`preview_float_badges[]` project the shared engine float rarity metadata for
+that preview float against the SKU variant range (`null`/`[]` without a preview
+float or for floatless unique SKUs, whose `preview_float_micro` is also
+`null`); `delivery_lock_ms` is the
 checkout purchase lock; `promo_purchase` is `true` when the current price comes
 from an active promo (so a purchase carries the R14 capped-buyback marker);
-`tradable` is `false` for keys and `true` for ordinary items (keys have
+`tradable` is `false` for keys and `true` for ordinary tradable items (keys have
 `promo: null`, `promo_available_units: null`, `promo_purchase: false`,
 `buyback_available: false` and `buyback_cents: null`).
 `promo_available_units` is the effective purchasable promo quantity at the
@@ -3621,13 +3676,15 @@ authenticated) before catalog filters/quoting work. Errors are never 304.
 ### `GET /api/vault/items/{sku}`
 
 Public SKU detail with summary fields flattened at top level, `description`,
-sibling `variants` (hidden five collectible kinds excluded; keys have
+sibling `variants` (hidden collectibles and souvenir-only stickers excluded; keys have
 `buyback_cents: null`; `sku`, `name`, `wear`, `edition`, `image`, `sale_cents`,
 `buyback_cents`, `stock_units`, `intake_state`), available house Retail Book
-`instances` (`id`, `float_micro`, `min_float_micro`, `max_float_micro`,
-`float_percentile_bps`, `float_tier`, `float_badges`, `wear`, `edition`,
-`pattern_seed`, `pattern_label`, `pattern_tier`, `stickers`, `provenance`,
-`sale_cents`, `buyback_cents`, `promo_id`), full `quote` (`VaultSkuQuote` fields: caps,
+`instances` (`id`, `float_micro`, `floatless`, `min_float_micro`,
+`max_float_micro`, `float_percentile_bps`, `float_tier`, `float_badges`, `wear`,
+`edition`, `pattern_seed`, `pattern_label`, `pattern_tier`, `stickers`,
+`provenance`, `sale_cents`, `buyback_cents`, `promo_id`; floatless instances
+carry `floatless: true` and `float_micro: null` with suppressed
+percentile/tier/badges), full `quote` (`VaultSkuQuote` fields: caps,
 target, stock health, days of supply, demand, intake/category states, promo,
 `promo_available_units`, `tier_multiplier_bps`, `reserve_multiplier_bps`, margins, `sale_cents`,
 `buyback_cents`, `normal_buyback_cents`, `buyback_suspended`), `quota` (viewer
@@ -3656,7 +3713,7 @@ Requires active session cookie. Previews a cart without mutation. Request body:
 ```
 
 Each line has exactly one of `instance_id` (unique skin, qty 1) or `sku`
-(stackable, qty defaults to 1). `expected_unit_price_cents` and
+(stackable or floatless unique SKU, qty defaults to 1). `expected_unit_price_cents` and
 `expected_total_cents` are optional client snapshots used selectively for
 change detection. Response fields (top level plus `revision`, `world_time_ms`):
 `lines` (`index`, `kind`, `instance_id`, `sku`, `qty`, `unit_price_cents`,
@@ -3669,8 +3726,19 @@ change detection. Response fields (top level plus `revision`, `world_time_ms`):
 `sufficient`, `shortfall_cents`, `item_count`, `requires_confirmation`.
 `available` is the per-line purchasable quantity at stored world time: for
 stack lines it is `min(purchasable retail stock, promo.remaining_qty)` (never
-stock from locked/escrowed/collateral concrete house stacks), and for unique
-instance lines it is `0`/`1` for that exact house offer. `promo_available_units`
+stock from locked/escrowed/collateral concrete house stacks), for floatless
+unique `sku + qty` lines (`kind: "bulk"`) it is the SKU quote unit price with no
+float/pattern premiums and `available = min(purchasable offer instances,
+promo.remaining_qty)`, and for authored-float unique instance lines it is
+`0`/`1` for that exact house offer. Bulk execution deterministically selects
+the first `qty` available offers (`vault_available_offer_instances_at` order),
+applies per-unit locks/basis, consumes promo qty, records one tape print per
+line with `qty`, and returns all new ids in `purchased_instances` (no
+`purchased_stacks` entry); `item_count`/total include bulk quantities for valid
+lines only. Preview `total_cents` and `item_count` count only `valid: true`
+lines; invalid lines (out-of-stock/promo-capped/unavailable instances, including
+invalid floatless cart instance lines) keep their quoted `line_total_cents` for
+display but never inflate payable totals or item counts. `promo_available_units`
 reports the SKU-level effective promo quantity (`null` when no active promo
 applies; `0` means sold out at the promo price; otherwise `min(purchasable
 retail stock, promo.remaining_qty)` for both stack and unique instance lines,
@@ -3762,7 +3830,8 @@ omitted). Items must be owned, unlocked and not escrowed. Preview returns
 `reset_at_ms`), `reserve_cents`, `reserve_after_cents`, `balance_cents`,
 `quota_reset_at_ms`. Execute atomically credits Vault Balance (one
 `VaultBuyback` ledger entry), transfers instances/stack quantities into the
-Retail Book, updates stock/quota/house reserve/prices, records public
+Retail Book, updates stock/quota/house reserve/prices and the SKU's decaying
+`buyback_pressure_bps`, records public
 `vault_buyback` tape prints and MIB `CapitalFlow`/`SupplyChange`, records
 public provenance trades for eligible instances and returns `sold_instances`,
 `sold_stacks` (`sku`, `qty`, `unit_price_cents`, `total_cents`), `total_cents`,
@@ -3770,8 +3839,8 @@ public provenance trades for eligible instances and returns `sold_instances`,
 `message`.
 
 **Errors:** `400 item_locked`, `400 insufficient_items`,
-`404 instance_not_found`, `409 item_not_tradable` (keys and the five hidden
-collectible medal/trophy kinds), `409 vault_intake_full` (extra `sku`),
+`404 instance_not_found`, `409 item_not_tradable` (keys, collectibles and
+souvenir-only stickers), `409 vault_intake_full` (extra `sku`),
 `409 vault_quota_exceeded` (extras `scope` = `units|value|sku_units`,
 `remaining`), `409 vault_reserve_low`, `409 vault_buyback_suspended` (extra
 `sku`, e.g. keys have no buyback quote), `401 unauthorized`, validation errors.
@@ -3779,7 +3848,7 @@ collectible medal/trophy kinds), `409 vault_intake_full` (extra `sku`),
 ### `GET /api/vault/intake`
 
 Public intake summary; optional session cookie adds viewer quota. Only tradable
-SKUs appear in `items`/`total` (keys and hidden collectible kinds are excluded);
+SKUs appear in `items`/`total` (keys, collectibles and souvenir-only stickers are excluded);
 category status rows remain derived from the Vault catalog. SKU rows are
 paginated (sorted by SKU id): query `page` (1-based, default 1), `per_page`
 (default 100, clamps to `1..=500`), optional `category` (category id filter),
@@ -3803,7 +3872,7 @@ invalid_request` for malformed pagination or an invalid `skus` list.
 
 Public promo views evaluated at effective projected idle time;
 `?include_history=true` returns bounded history (newest start first).
-Non-tradable SKUs (keys + five collectible kinds) never produce or appear in
+Non-tradable SKUs (keys, collectibles and souvenir-only stickers) never produce or appear in
 promo views; legacy records are ignored by reads and removed on hydration.
 **200 OK**: `items` (`PromoView` fields described above plus
 `campaign_id`/`campaign_kind`; `promo_available_units` is `null` for inactive
@@ -4009,6 +4078,7 @@ excluded when set).
     "collection": null,
     "collection_name": null,
     "qty": 3,
+    "floatless": false,
     "float_micro": null,
     "min_float_micro": null,
     "max_float_micro": null,
@@ -4076,7 +4146,9 @@ Stack entries calculate average unit cost, total/unit FVM value and P&L;
 unique instance entries include float/wear/pattern/stickers/provenance and
 certificate fields, plus variant range bounds and deterministic
 `float_percentile_bps`/`float_tier`/`float_badges` metadata computed by the
-shared engine float helper (stack entries carry `null`/`[]`). `stickers` keeps the raw `AppliedSticker[]` contract
+shared engine float helper (stack entries carry `null`/`[]`; floatless unique
+instances carry `floatless: true`, `float_micro: null` and suppressed
+percentile/tier/badges). `stickers` keeps the raw `AppliedSticker[]` contract
 (`slot`, `sticker_sku`, `applied_at_ms`, `cost_basis_cents`) and
 `sticker_previews` adds display previews
 `[{ "slot": 0, "sticker_sku": "sticker-34_stack", "name": "Sticker | Banana", "image": "sticker-34.webp" }]`
@@ -4084,8 +4156,8 @@ shared engine float helper (stack entries carry `null`/`[]`). `stickers` keeps t
 N+1 lookups. Container stacks include key SKU, owned matching keys, available
 opens and EV per open. Lockers are not restrictions: moving items never
 changes ownership, locks/escrow or valuation. Every entry (instance or stack)
-carries `tradable`: `false` for non-tradable legacy keys and the five
-collectible kinds and `true` for ordinary tradable items (SKU-level Vault
+carries `tradable`: `false` for non-tradable legacy keys, collectibles and
+souvenir-only stickers and `true` for ordinary tradable items (SKU-level Vault
 buyback eligibility follows the same classification; entry lock/escrow state
 is reported separately). Legacy owned non-tradables remain visible in
 inventory.
@@ -4225,8 +4297,9 @@ emits `SupplyChange`/`AttentionSignal` (`big_pull`), records `unboxed`
 provenance (BIG PULL flag) for eligible instances and returns `revision`,
 `world_time_ms`, `sku`, `opened_qty`, `consumed_containers`, `consumed_keys`,
 `key_sku`, `results` (`sku`, `base_id`, `rarity`, `group`,
-`is_rare_special`, `instance_id`, `stack_id`, `float_micro`,
-`min_float_micro`, `max_float_micro`, `float_percentile_bps`, `float_tier`,
+`is_rare_special`, `instance_id`, `stack_id`, `float_micro` (`null` for
+floatless unique outcomes), `min_float_micro`, `max_float_micro`,
+`float_percentile_bps`, `float_tier`,
 `float_badges`, `wear`, `edition`, `pattern_seed`, `pattern_label`,
 `stat_trak`, `estimated_value_cents`, `cost_basis_cents`, `big_pull`),
 `total_estimated_value_cents`, `best_value_cents`, `big_pulls`,
@@ -4248,7 +4321,9 @@ Contraband, unlocked and unescrowed; each input collection must have an
 eligible output. Curated catalog ruling: because the curated catalog gives
 knives/gloves `collection: null`, when all blade/glove bases have no
 collection metadata the Covert pool is shared across all input collections;
-StatTrak Covert contracts only allow knives. Preview response: `instance_ids`,
+StatTrak Covert contracts only allow knives. Output bases must have both
+authored float bounds, so floatless/absent-bound bases (e.g. vanilla knives)
+are excluded from the eligible output pool. Preview response: `instance_ids`,
 `input_skus`, `rarity`, `contract_kind` (`standard|covert`), `output_rarity`,
 `edition`, `stat_trak`, `required_inputs`, `input_cost_basis_cents`,
 `normalized_float_avg_micro`, `lock_ms`, `collections` (`collection`,
@@ -4693,8 +4768,10 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   `503 games_unavailable`. Response is `RevisionEnvelope<UpgraderTargetPage>`
   (`items`, `total`, `next_cursor`); each row has `sku`, `name`, `category`,
   `rarity`, `image`, `stackable`, `expected_value_cents`,
-  `advisory_chance_bps` and `favorite`. Non-tradable SKUs (keys and the five
-  collectible medal/trophy kinds) are excluded from search and favorites rows.
+  `advisory_chance_bps` and `favorite`. Non-tradable SKUs (keys, collectibles
+  and souvenir-only stickers) are excluded from search and favorites rows;
+  non-tradable collectibles remain valid passive game prize rewards (e.g.
+  `collectible-5110_stack`) but cannot be staked or targeted in Upgrader.
   Anonymous rows report `favorite: false`; an active session merges only that
   profile's favorite target SKUs. Presets are advisory suggestions only — the
   exact formula remains authoritative. POST responses are non-cached (no
@@ -4838,21 +4915,30 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   read-only (no idempotency key, no ETag/cache headers, no broadcast or
   mutation). Body is `GameResultSellRequest` (`#[serde(deny_unknown_fields)]`:
   `items` 1..=100 of `{kind: "instance"|"stack", item_id: 1..=64 non-empty
-  chars, qty?: 1}` — when present qty must be `1`, duplicate `(kind,item_id)`
-  refs rejected; optional `threshold_cents` 1..=`MAX_PRICE_CENTS`; unknown
-  fields return `422 invalid_request`; empty/oversized/invalid shape returns
-  `400 invalid_game_request`). Selection uses the strict comparator **strictly `< threshold_cents`**
-  (`current_intrinsic_value_cents < threshold_cents`) when a threshold is
-  provided (an absent threshold selects all valid items). HTTP 200
-  `RevisionEnvelope<GameResultSellPreview>` returns per-item `lines` (`kind`,
-  `item_id`, `sku`, `qty`, `current_intrinsic_value_cents`, `selected`,
+  chars, qty?}` — `qty` defaults to `1`; unique instance refs accept only
+  `1` (zero, `> 1` or duplicate instance refs are rejected with
+  `400 invalid_game_request`); stack refs accept any positive `u32` and
+  repeated refs to the same canonical stack id are aggregated into one line by
+  summing their quantities (checked `u32` overflow rejects the request; the
+  aggregated quantity must not exceed the stack lot's owned qty, otherwise the
+  line reports `insufficient_items`); optional `threshold_cents`
+  1..=`MAX_PRICE_CENTS`; unknown fields return `422 invalid_request`;
+  empty/oversized/invalid shape returns `400 invalid_game_request`). Selection
+  compares the per-unit intrinsic value with the strictly `< threshold_cents`
+  strict comparator (`current_intrinsic_value_cents < threshold_cents`)
+  when a threshold is provided (an absent threshold selects all valid items).
+  HTTP 200 `RevisionEnvelope<GameResultSellPreview>` returns per-item `lines`
+  (`kind`, `item_id`, `sku`, `qty` = requested stack units / `1` for
+  instances, per-unit `current_intrinsic_value_cents`, `selected`,
   `skip_reason` e.g. `threshold_not_met`, `buyback_unit_cents`,
-  `buyback_total_cents`, `error`), `selected_count`, `total_proceeds_cents`,
-  `wallet_vault_cents` and `can_execute`. Business-invalid/unpriced lines are
-  reported inside the 200 preview (`selected: false`, `error.code`,
-  `can_execute: false`), including `games_unavailable` for missing usable
-  prices (never 0) and `item_not_tradable` for non-tradable items; an absent
-  games artifact returns top-level `503 games_unavailable`.
+  `buyback_total_cents` = unit quote × `qty`, `error`), `selected_count`
+  (selected lines), `total_proceeds_cents`, `wallet_vault_cents` and
+  `can_execute`. Business-invalid/unpriced lines are reported inside the 200
+  preview (`selected: false`, `error.code`, `can_execute: false`), including
+  `games_unavailable` for missing usable prices (never 0),
+  `insufficient_items` for stack qty overrun and `item_not_tradable` for
+  non-tradable items; an absent games artifact returns top-level `503
+  games_unavailable`.
 - `POST /api/games/result-actions/sell-to-vault` — session cookie + required
   `X-Idempotency-Key` (scope `games.result_actions.sell_to_vault`; canonical
   hash covers ordered refs `kind`/`item_id`/qty presence/value plus optional
@@ -4860,16 +4946,19 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   every referenced game-origin item (source in `game_case`/`upgrader`/
   `game_battle`, ownership, unlocked, non-promo, non-collateral/non-escrow,
   tradable, usable PriceBook reference, buyback available/state, strict
-  threshold selection), then delegate selected items to the existing VAULT buyback
-  with exact internal `stack_id` lot identity and existing half-up basis
+  per-unit threshold selection, and exact stack `qty` within the owned lot),
+  then delegate selected items to the existing VAULT buyback with exact
+  internal `stack_id` lot identity + requested qty and existing half-up basis
   handling — no bypass of buyback step-downs, margins or suspension, and no
   silent server auto-sell outside this user-triggered confirmed batch.
   Success returns `RevisionEnvelope<GameResultSellResult>` (`sold` lines with
-  `proceeds_cents`/`ledger_entry_id`, `skipped` lines,
-  `total_proceeds_cents`, `wallet_vault_after_cents`) where `sold` proceeds
-  sum exactly to actual Vault wallet credits; follow-up sales do not pollute
-  game history. Any per-item validation or buyback failure (including
-  `item_not_tradable` for non-tradable items) returns `400
+  `qty` = sold stack units / `1` for instances, per-unit
+  `current_intrinsic_value_cents`, `proceeds_cents`/`ledger_entry_id`,
+  `skipped` lines, `total_proceeds_cents`, `wallet_vault_after_cents`) where
+  `sold` proceeds sum exactly to actual Vault wallet credits; follow-up sales
+  do not pollute game history. Any per-item validation or buyback failure
+  (including `item_not_tradable` for non-tradable items and
+  `insufficient_items` for stack qty overrun) returns `400
   game_result_action_failed` with the exact extras `item_id` and `item_code`
   (plus `message`):
 
@@ -4886,9 +4975,14 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
 
   and leaves the world byte-identical (no partial sale); any missing usable
   pricing reference returns `503 games_unavailable` (never 0). No selected
-  items, empty/oversized/invalid shape, invalid `qty`/item ids and duplicate
-  `(kind, item_id)` refs return `400 invalid_game_request`; unknown fields
-  return `422 invalid_request`. Unknown/foreign refs are surfaced as `400
+  items, empty/oversized/invalid shape, invalid `qty`/item ids (including
+  instance `qty != 1` or stack `qty == 0`) and duplicate instance refs return
+  `400 invalid_game_request`; repeated stack refs to the same canonical stack
+  id aggregate instead of failing: `(kind, item_id)` refs are deduplicated by
+  summing stack quantities (checked `u32` overflow rejects the request; an
+  aggregated quantity above the owned lot qty fails that line with
+  `insufficient_items` and leaves the world unchanged). Unknown fields return
+  `422 invalid_request`. Unknown/foreign refs are surfaced as `400
   game_result_action_failed` with `item_id` and `item_code` carrying the
   underlying code (`instance_not_found` for unknown/foreign instances,
   `insufficient_items` for unknown/foreign stacks, `invalid_game_request` for
@@ -5295,8 +5389,8 @@ guaranteed arbitrage profit; give-side premium pricing is unchanged. All
 partner/desk inventory and finite accounts — including `bot_sniper` — are
 seeded at world initialization and listed by the partners endpoint. The Trade
 Desk inventory is a rich deterministic 288-position assortment (232 tradable
-stackables + 56 unique variants = 284 available + 4 locked; non-tradable keys
-and the five collectible kinds are excluded; see
+stackables + 56 unique variants = 284 available + 4 locked; non-tradable keys,
+collectibles and souvenir-only stickers are excluded; see
 `/api/exchange/trade/items`).
 
 - `GET /api/exchange/partners` — public list `{ items: PartnerInfo[], total,
@@ -5314,7 +5408,7 @@ and the five collectible kinds are excluded; see
   `discount_vs_reference_bps` (unit basis), `unlock_at_ms?`, `lock_scope`,
   `locked_market`, `locked_non_market` and `lock_kind?`. Partner books,
   trade inventory, suggestions, budget selection and partner counts exclude
-  non-tradables (keys and five collectible kinds); corrupted/blank rows are
+  non-tradables (keys, collectibles and souvenir-only stickers); corrupted/blank rows are
   skipped. Unknown partner: `404 partner_not_found`.
 - `GET /api/exchange/trade/items` — public (optional session cookie for viewer
   partner unlock / viewer-aware reference quote). Query params: `partner`
@@ -5336,7 +5430,9 @@ and the five collectible kinds are excluded; see
   `name`, `base_name`, `image`, `category`, `category_name`, `rarity`,
   `rarity_name`, `rarity_color`, `collection?`, `collection_name?`, `wear?`,
   `wear_name?`, `edition?`, `pattern_tier?`, `pattern_label?`, `pattern_seed?`,
-  `float_micro?`, `stickers[{slot, sticker_sku, name, image, value_cents}]`,
+  `float_micro?` (with additive `floatless: bool`; floatless uniques expose
+  `float_micro: null` and null pattern metadata),
+  `stickers[{slot, sticker_sku, name, image, value_cents}]`,
   `sticker_count`, `fvm_cents`, `reference_price_cents`,
   `partner_value_cents` (unit `PartnerGives` price), `discount_vs_reference_bps`,
   `below_steam`, `unlock_at_ms?`, `locked`, `lock_scope` (`market`,
@@ -5355,9 +5451,9 @@ and the five collectible kinds are excluded; see
   first, then unlocked rows by value descending. Invalid sort/param returns `400 invalid_request`
   (`invalid_request` code); unknown partner `404 partner_not_found`. The
   deterministic Trade Desk seed/backfill stocks **288 positions** across all
-  tradable current catalog categories after excluding non-tradable keys and the
-  five collectible medal/trophy kinds: stackables (stickers, cases/capsules,
-  tradable collectibles, charms, agents, music kits, pins, patches, graffiti) +
+  tradable current catalog categories after excluding non-tradable keys,
+  collectibles and souvenir-only stickers: stackables (stickers, cases/capsules,
+  charms, agents, music kits, pins, patches, graffiti) +
   56 unique variants (52 unlocked + 4 locked showcase instances; some with 1–4 applied
   stickers and cost-basis-accounted seed stickers), i.e. **284 available + 4
   locked** (counts grow with new tradable stackable catalog SKUs). Legacy worlds are backfilled idempotently without
@@ -5507,8 +5603,8 @@ effective availability `min(purchasable retail stock, promo.remaining_qty)`
 at stored world time (stackable stock is enforceable unlocked/non-collateral
 house stock plus virtual remaining; unique offers exclude
 locked/escrowed/collateral slots) and existing Vault stock/promo/unique-slot
-helpers. Neither keys nor the five
-hidden collectible kinds are tradable: they are excluded from the shop catalog
+helpers. Neither keys, collectibles nor souvenir-only stickers (non-tradable)
+are tradable: they are excluded from the shop catalog
 and rejected on both give and receive sides with `409 item_not_tradable`
 (`sku` extra); keys remain purchasable only through normal Vault checkout.
 All shop mutations require the active session cookie; previews are strictly
@@ -5534,14 +5630,15 @@ or ETag/cache write).
   `ShopCatalogItem`: `sku`, `base_id`, `name`, `base_name`, `image`,
   `category`, `category_name`, `rarity`, `rarity_name`, `rarity_color`,
   `collection?`, `collection_name?`, `wear?`, `wear_name?`, `edition?`,
-  `edition_name?`, `stackable`, `kind`, `reference_price_cents`, `fvm_cents`,
+  `edition_name?`, `stackable`, `floatless`, `bulk_purchasable`, `kind`,
+  `reference_price_cents`, `fvm_cents`,
   `normal_sale_cents`, `sale_cents`, `discount_vs_reference_bps`,
   `promo_savings_cents` (per unit), `promo?` (`PromoView`), `promo_id?`,
   `promo_discount_bps?`, `promo_end_at_ms?`, `promo_ends_in_ms?`,
   `promo_remaining_qty?`, `promo_qty_limit?`, `promo_available_units?`,
   `stock_units`, `purchasable_stock_units`, `effective_available_units`,
   `in_stock`, `delivery_lock_ms`, `tradable` (always `true`). No internal
-  cost/basis/bot fields are exposed. Keys and the five hidden collectible kinds
+  cost/basis/bot fields are exposed. Keys, collectibles and souvenir-only stickers
   (and all non-tradables) are absent from `items`, `total`, search and facets.
 
 - `POST /api/exchange/shop/preview` — session cookie; read-only preview. Body
@@ -5553,8 +5650,14 @@ or ETag/cache write).
   expected_topup_cents? }`.
   Give stacks combine all lines for a SKU (duplicate SKU lines rejected);
   unique instance lines use `give_instances` (qty must be 1). Receive lines
-  need exactly one of `instance_id` (unique house offer; qty 1/default) or
-  `sku` (stackable; qty default 1, positive). Give items must be owned,
+  need exactly one of `instance_id` (authored-float unique house offer; qty
+  1/default) or `sku` (stackable or floatless unique SKU; qty default 1,
+  positive). Floatless unique SKU receive lines preview with `kind: "bulk"` and
+  `instance_id: null`, use the SKU quote (promo included, no premiums), and
+  execute deterministically selecting offers with promo consumption, one tape
+  print with `qty`, `kind: "bulk"`/`instance_id: null`/`stack_id: null` in
+  `receive_lines`, and all new instance ids in `ShopTradeResult.purchased_instances`
+  (no `purchased_stacks` entry). Give items must be owned,
   unlocked, non-collateral, non-escrowed and tradable; receive items must be
   currently available house retail offers/stock and tradable. Stack preview
   availability reflects enforceable house stock: concrete house stacks that
@@ -5694,7 +5797,7 @@ non-tradable SKUs are excluded from desk inventory, quotes and execution
 - `POST /api/otc/execute` — auth same body; atomic settlement. Errors:
   `403 contact_locked`/`trust_too_low`, `404 otc_desk_not_found`, `400
   otc_price_out_of_range`, `400 otc_min_ticket`, `409 otc_limit`,
-  `409 item_not_tradable` (`sku` extra for keys/five collectible kinds on
+  `409 item_not_tradable` (`sku` extra for keys/collectibles/souvenir-only stickers on
   quotes and execution), `insufficient_funds`/`insufficient_items`. Returns `OtcExecution` (`trade`
   record, `realized_pnl_cents` for sells = `gross − fee − cost basis`,
   balances after, received unique ids).
@@ -5796,7 +5899,8 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
   Quiet deal builder `{ items: QuietCounterpartyInventoryView[], total, revision,
   world_time_ms }`. Each row exposes opaque `id`, anonymous `label`, `archetype`,
   finite `capital_cents` and available `items` (`kind`, `instance_id?`, `sku`,
-  `qty`, `float_micro?`, `wear?`, `edition?`, `pattern_tier?`, `sticker_count`,
+  `qty`, `float_micro?`, additive `floatless: bool` with `float_micro: null` for
+  floatless uniques, `wear?`, `edition?`, `pattern_tier?`, `sticker_count`,
   `fvm_cents`). Own-profile only; `?profile_id=` for another profile returns
   `403 forbidden`.
 - `GET /api/quiet/exposure` — auth; `QuietExposureView` (`profile_id`,
@@ -5887,7 +5991,7 @@ with status `active|outbid|won|refunded`, watchers, listing fee, `source`,
 one lot; cancel/unsold returns instances/stack lots with preserved basis. All
 settlement uses Vault Balance. Bundle commission 3%, auction/liquidation
 seller commission 5%, auction listing fee $2 non-refundable. Non-tradable
-contents (keys + five collectible kinds) are rejected on creation/bids/buy-now
+contents (keys, collectibles and souvenir-only stickers) are rejected on creation/bids/buy-now
 with `409 item_not_tradable`; live legacy lots containing them are hidden from
 reads (`404 lot_not_found` on detail) and cancelled/refunded on hydration.
 

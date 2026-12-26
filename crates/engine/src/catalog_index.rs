@@ -72,6 +72,9 @@ pub struct SkuMeta {
     /// Catalog image filename (Batch P campaign views).
     #[serde(default)]
     pub image: String,
+    /// Whether this SKU is a souvenir-only sticker (never sold or traded).
+    #[serde(default)]
+    pub souvenir_only: bool,
 }
 
 /// Per-base-item metadata needed for trade-ups, grouping and auto-file.
@@ -128,6 +131,9 @@ pub struct BaseMeta {
     /// Available edition codes.
     #[serde(default)]
     pub editions_available: Vec<String>,
+    /// Whether this base item is a souvenir-only sticker (never sold or traded).
+    #[serde(default)]
+    pub souvenir_only: bool,
 }
 
 /// One compact container drop-table row.
@@ -343,6 +349,7 @@ impl CatalogIndex {
                         phase,
                         wear_available: base.wear_available.clone(),
                         editions_available: base.editions_available.clone(),
+                        souvenir_only: base.souvenir_only,
                     },
                 )
             })
@@ -433,9 +440,10 @@ impl CatalogIndex {
     }
 
     fn sku_meta(sku: &Sku, bases: &BTreeMap<String, BaseMeta>) -> SkuMeta {
-        let collection = bases
-            .get(&sku.base_id)
-            .and_then(|base| base.collection.clone());
+        let base = bases.get(&sku.base_id);
+        let collection = base.and_then(|base| base.collection.clone());
+        let souvenir_only = base.is_some_and(|base| base.souvenir_only)
+            || sku.tags.iter().any(|tag| tag == "souvenir_only");
         SkuMeta {
             base_id: sku.base_id.clone(),
             category: sku.category.clone(),
@@ -456,6 +464,7 @@ impl CatalogIndex {
             tags: sku.tags.clone(),
             display_name: sku.display_name.clone(),
             image: sku.image.clone(),
+            souvenir_only,
         }
     }
 
@@ -475,6 +484,24 @@ impl CatalogIndex {
                         meta.image.clone_from(&sku.image);
                     }
                 }
+            }
+        }
+        for base in &catalog.base_items {
+            if base.souvenir_only
+                && let Some(meta) = self.bases.get_mut(&base.id)
+            {
+                meta.souvenir_only = true;
+            }
+        }
+        for sku in &catalog.skus {
+            let base_souvenir = self
+                .bases
+                .get(&sku.base_id)
+                .is_some_and(|base| base.souvenir_only);
+            if (base_souvenir || sku.tags.iter().any(|tag| tag == "souvenir_only"))
+                && let Some(meta) = self.skus.get_mut(&sku.id)
+            {
+                meta.souvenir_only = true;
             }
         }
         if self.category_names.is_empty() {
@@ -604,6 +631,7 @@ impl CatalogIndex {
                 &base.item_type,
                 base.kind.as_deref(),
                 &base.category,
+                base.souvenir_only,
             )
         })
     }
@@ -619,24 +647,63 @@ impl CatalogIndex {
                 &base.item_type,
                 base.kind.as_deref(),
                 &base.category,
+                meta.souvenir_only || base.souvenir_only,
             ),
-            None => meta.category != "keys",
+            None => domain::catalog::is_tradable_classification(
+                "",
+                None,
+                &meta.category,
+                Self::meta_is_souvenir_only(meta),
+            ),
         }
     }
 
     /// Whether a SKU id is known and sellable from Vault retail (ordinary
-    /// tradable items plus keys; the five hidden collectible kinds are not).
+    /// tradable items plus keys; collectibles and souvenir-only stickers are
+    /// hidden).
     #[must_use]
     pub fn sku_is_retail_sellable(&self, sku: &str) -> bool {
-        let Some((_, base)) = self.sku_base_meta(sku) else {
+        let Some(meta) = self.skus.get(sku) else {
             return false;
         };
-        match base {
-            Some(base) => !base.kind.as_deref().is_some_and(|kind| {
-                domain::catalog::NON_TRADABLE_COLLECTIBLE_KINDS.contains(&kind)
-            }),
-            None => true,
+        self.sku_meta_is_retail_sellable(meta)
+    }
+
+    /// Whether a SKU metadata entry is sellable from Vault retail. Used by
+    /// catalog-wide cap accounting to share the exact classification rule.
+    #[must_use]
+    pub fn sku_meta_is_retail_sellable(&self, meta: &SkuMeta) -> bool {
+        match self.bases.get(&meta.base_id) {
+            Some(base) => domain::catalog::is_retail_sellable_classification(
+                &base.item_type,
+                base.kind.as_deref(),
+                &base.category,
+                meta.souvenir_only || base.souvenir_only,
+            ),
+            None => domain::catalog::is_retail_sellable_classification(
+                "",
+                None,
+                &meta.category,
+                Self::meta_is_souvenir_only(meta),
+            ),
         }
+    }
+
+    /// Whether a SKU id is a souvenir-only sticker (never eligible for game
+    /// pools, prizes, favorites or trading).
+    #[must_use]
+    pub fn sku_is_souvenir_only(&self, sku: &str) -> bool {
+        self.skus.get(sku).is_some_and(|meta| {
+            Self::meta_is_souvenir_only(meta)
+                || self
+                    .bases
+                    .get(&meta.base_id)
+                    .is_some_and(|base| base.souvenir_only)
+        })
+    }
+
+    fn meta_is_souvenir_only(meta: &SkuMeta) -> bool {
+        meta.souvenir_only || meta.tags.iter().any(|tag| tag == "souvenir_only")
     }
 
     /// Container metadata by container SKU.

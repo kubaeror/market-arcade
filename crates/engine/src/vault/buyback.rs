@@ -123,6 +123,26 @@ mod plan;
 use plan::plan_buyback;
 
 impl crate::world::World {
+    /// Adds decaying buyback sell-pressure for one executed Vault buyback line.
+    pub(crate) fn add_vault_buyback_pressure(&mut self, sku: &str, qty: u64) {
+        let pricing = &self.rules.vault.pricing;
+        let per_unit = i64::try_from(pricing.buyback_pressure_per_unit_bps).unwrap_or(300);
+        let max = i64::try_from(pricing.buyback_pressure_max_bps).unwrap_or(3_000);
+        if qty == 0 || per_unit <= 0 || max <= 0 {
+            return;
+        }
+        let added = i64::try_from(qty)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(per_unit)
+            .min(max);
+        let state = self.vault_ensure_sku_state(sku);
+        state.buyback_pressure_bps = state
+            .buyback_pressure_bps
+            .max(0)
+            .saturating_add(added)
+            .min(max);
+    }
+
     /// Previews a buyback with current quotes and typed availability checks.
     ///
     /// # Errors
@@ -286,6 +306,7 @@ impl crate::world::World {
                     0,
                     now_ms,
                 )?;
+                self.add_vault_buyback_pressure(&sku, 1);
                 self.emit_mib(MibSignal::SupplyChange {
                     sku: sku.clone(),
                     delta_qty: 1,
@@ -373,6 +394,7 @@ impl crate::world::World {
                     0,
                     now_ms,
                 )?;
+                self.add_vault_buyback_pressure(&sku, line.qty);
                 self.emit_mib(MibSignal::SupplyChange {
                     sku: sku.clone(),
                     delta_qty: i64::try_from(line.qty).unwrap_or(i64::MAX),

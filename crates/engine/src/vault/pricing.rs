@@ -182,7 +182,12 @@ fn sku_sale_bps(
         state.demand_bps.saturating_sub(10_000).abs(),
         10_000,
     );
-    let bps = 10_000 + difficulty.markup_bps + supply_term + demand_term + volatility;
+    let bps = 10_000i64
+        .saturating_add(difficulty.markup_bps)
+        .saturating_add(supply_term)
+        .saturating_add(demand_term)
+        .saturating_add(volatility)
+        .saturating_sub(state.buyback_pressure_bps.max(0));
     (bps.max(500), supply_term.saturating_add(demand_term))
 }
 
@@ -309,7 +314,12 @@ fn quote_sku_core(
     let stock_i = i64::try_from(stock).unwrap_or(i64::MAX);
     let overstock = (stock_i.saturating_sub(target)).max(0);
     let overstock_adjustment = mul_div_sat(margin_bps, overstock, target.saturating_mul(2));
-    let raw_ratio = (10_000 - margin_bps - overstock_adjustment).clamp(0, 10_000);
+    let buyback_pressure = state.buyback_pressure_bps.max(0);
+    let raw_ratio = 10_000i64
+        .saturating_sub(margin_bps)
+        .saturating_sub(overstock_adjustment)
+        .saturating_sub(buyback_pressure)
+        .clamp(0, 10_000);
     let normal_raw = round_bps(reference, raw_ratio).max(vault.pricing.min_buyback_cents.max(1));
     let raw_buyback = round_bps(normal_raw, tier_multiplier_bps);
     let stepped = round_bps(raw_buyback, reserve_multiplier);

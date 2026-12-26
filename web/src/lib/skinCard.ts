@@ -27,6 +27,8 @@ export interface SkinCardData {
   wear_name?: string | null
   edition: string | null
   float_micro: number | null
+  /** Floatless unique SKU: suppress float numbers, range labels and badges. */
+  floatless?: boolean
   float_percentile_bps?: number | null
   float_tier?: string | null
   float_badges?: string[]
@@ -82,6 +84,7 @@ export function cardFromMarketItem(item: MarketItemSummary): SkinCardData {
     wear_name: item.wear_name,
     edition: item.preview_edition ?? item.edition,
     float_micro: item.preview_float_micro ?? null,
+    floatless: item.floatless,
     float_percentile_bps: item.preview_float_percentile_bps ?? null,
     float_tier: item.preview_float_tier ?? null,
     float_badges: item.preview_float_badges ?? [],
@@ -125,6 +128,7 @@ export function cardFromVaultItem(item: VaultItemSummary): SkinCardData {
     wear_name: item.wear_name,
     edition: item.preview_edition ?? item.edition,
     float_micro: item.preview_float_micro ?? null,
+    floatless: item.floatless,
     float_percentile_bps: item.preview_float_percentile_bps ?? null,
     float_tier: item.preview_float_tier ?? null,
     float_badges: item.preview_float_badges ?? [],
@@ -178,6 +182,7 @@ export function cardFromInventoryEntry(
     wear_name: item.wear_name,
     edition: item.edition,
     float_micro: item.float_micro,
+    floatless: item.floatless,
     float_percentile_bps: item.float_percentile_bps ?? null,
     float_tier: item.float_tier ?? null,
     float_badges: item.float_badges ?? [],

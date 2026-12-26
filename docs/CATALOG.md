@@ -18,7 +18,7 @@ private, non-commercial fan project with no affiliation to Valve or CS.MONEY.
 | Data base URL | `https://raw.githubusercontent.com/ByMykel/CSGO-API/8e67bdd5dde05ed70ff3d00b2683685a5ace21a7/public/api/en/` |
 | Source files | `agents.json`, `collectibles.json`, `collections.json`, `crates.json`, `graffiti.json`, `keychains.json`, `keys.json`, `music_kits.json`, `patches.json`, `skins.json`, `skins_not_grouped.json`, `stickers.json` |
 | Source snapshot SHA-256 | `0077f91ccddd09d845b08ce98e76319521f4df305114ee339e22a4c53ad6d7b2` |
-| Committed `catalog.json` | 54256420 bytes |
+| Committed `catalog.json` | 54322821 bytes |
 | Committed `data/images/` | 17986 files, 244360172 bytes |
 
 Attribution: CS2 item names, rarities, categories and images are the property of Valve Corporation. Catalog data by ByMykel/CSGO-API (MIT license). Private, non-commercial fan project; not affiliated with Valve or CS.MONEY. All prices, odds and balances are simulated.
@@ -63,19 +63,24 @@ and `is_sku_promo_eligible`) marks the following catalog items **non-tradable**:
   shipped catalog. Keys stay purchasable from VAULT730 at **normal price only**
   (no promos, no buyback, no trading) and remain allowed as Armory rewards and
   container-opening consumables.
-- five collectible medal/trophy kinds: `service_medal` (75),
-  `premier_season_coin` (145), `tournament_finalist_trophy` (100),
-  `old_pick_em_trophy` (33), `fantasy_trophy` (9) — 362 base items. Hidden from
-  Vault retail and excluded from every acquisition/minting source
+- all collectibles (`item_type == "collectible"` or `category == "collectibles"`):
+  604 base items regardless of `kind` (coins, passes, stars,
+  souvenir tokens, medals, trophies and null-kind badges). Hidden from Vault
+  retail and excluded from every acquisition/minting source
   (Armory/quests/containers/events/bot seeds) and all trading venues.
+- all souvenir-only stickers (`souvenir_only == true`): 924 base items.
+  Hidden from Vault retail, promos, intake, buyback, game pools and all trading
+  venues.
 
-Pins, other coins/collectibles, passes, stars, skins, stickers, cases, capsules,
-charms, agents, music kits, patches and graffiti remain tradable. Server read
-models apply these shared helpers (never duplicated kind lists) so lists,
-facets, totals, search, suggestions, cached rows and ETags stay consistent;
-legacy owned non-tradables remain in inventory with `tradable: false` until a
-reset, and hydration cleanly cancels/refunds legacy trading state referencing
-them (see `docs/API.md`).
+1567 base items are non-tradable in total (39 keys +
+604 collectibles + 924 souvenir-only stickers).
+Pins (79 base items, separate `pin` type and `pins` category), skins,
+regular stickers, cases, capsules, charms, agents, music kits, patches and
+graffiti remain tradable. Server read models apply these shared helpers (never
+duplicated kind lists) so lists, facets, totals, search, suggestions, cached
+rows and ETags stay consistent; legacy owned non-tradables remain in inventory
+with `tradable: false` until a reset, and hydration cleanly cancels/refunds
+legacy trading state referencing them (see `docs/API.md`).
 
 ## JSON schema (`schema_version = 1`)
 
@@ -126,8 +131,11 @@ deduplicated membership ids; omitted when empty), `image` (filename inside `data
 `description` (plain text, nullable, ≤360 chars), `min_float_micro`/`max_float_micro`
 (skins only), `wear_available[]`, `editions_available[]`, `stackable`,
 `provenance_class` (`none`, `rare`, `premium`), `provenance_eligible`,
-optional `pattern` (source finish name) and optional `phase` (source Doppler/Gamma
-Doppler phase: `Ruby`, `Sapphire`, `Emerald`, `Black Pearl`, `Phase 1`–`Phase 4`).
+optional `pattern` (source finish name), optional `phase` (source Doppler/Gamma
+Doppler phase: `Ruby`, `Sapphire`, `Emerald`, `Black Pearl`, `Phase 1`–`Phase 4`) and optional
+`souvenir_only` (boolean, `true` for no-crate tournament stickers that only exist
+factory-applied on Souvenir package weapons; omitted when `false` and defaulted for older
+catalogs/snapshots).
 Optional metadata fields are omitted when absent and serde-defaulted for older snapshots.
 
 ### `skus[]`

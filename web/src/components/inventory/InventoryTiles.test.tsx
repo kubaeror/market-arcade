@@ -227,7 +227,7 @@ describe('InventoryTileGrid shared SkinCard', () => {
       />,
     )
     expect(screen.getAllByText('Not tradable')).toHaveLength(1)
-    expect(screen.getAllByTitle(/Keys and collectible medals\/trophies are not tradable/)).toHaveLength(1)
+    expect(screen.getAllByTitle(/Keys, collectibles and souvenir-only stickers are not tradable/)).toHaveLength(1)
     expect(screen.getByText('×5')).toBeInTheDocument()
     expect(screen.getByText(/\$10\.00/)).toBeInTheDocument()
     expect(screen.getByText(/-?\$0\.50/)).toBeInTheDocument()

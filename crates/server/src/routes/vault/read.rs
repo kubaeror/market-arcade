@@ -12,7 +12,10 @@ use engine::inventory::ItemInstance;
 use engine::items::stickers::sticker_previews_for_instance;
 use engine::tape::TapeFilter;
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
-use engine::vault::{IntakeState, VaultListKey, sku_quote, vault_list_key};
+use engine::vault::{
+    IntakeState, VaultListKey, sku_bulk_purchasable, sku_is_floatless_unique, sku_quote,
+    vault_list_key,
+};
 use engine::world::World;
 
 use crate::catalog_index::CatalogIndex;
@@ -124,12 +127,17 @@ fn summary_for(
         10_000,
         reference,
     );
-    let preview_float_micro = preview_instance.map(|instance| instance.float_micro);
-    let preview_float = FloatViewFields::optional(
-        preview_float_micro,
+    let meta = world.catalog.sku(&sku.id);
+    let floatless = meta.is_some_and(sku_is_floatless_unique);
+    let bulk_purchasable = meta.is_some_and(sku_bulk_purchasable);
+    let raw_preview_float = preview_instance.map(|instance| instance.float_micro);
+    let preview_float = FloatViewFields::for_sku(
+        raw_preview_float,
+        meta,
         sku.min_float_micro,
         sku.max_float_micro,
     );
+    let preview_float_micro = preview_float.display_float_micro(raw_preview_float);
     Ok(VaultItemSummary {
         sku: sku.id.clone(),
         base_id: sku.base_id.clone(),
@@ -147,6 +155,8 @@ fn summary_for(
         edition: sku.edition.clone(),
         kind: sku.kind.clone(),
         stackable: sku.stackable,
+        floatless,
+        bulk_purchasable,
         image: sku.image.clone(),
         liquidity_tier: sku.liquidity_tier.clone(),
         tags: sku.tags.clone(),
@@ -436,7 +446,7 @@ pub async fn list_items(
 /// # Errors
 ///
 /// Returns `404 sku_not_found` for unknown SKUs or hidden non-retail-sellable
-/// collectible kinds (keys remain visible at normal price).
+/// collectibles and souvenir-only stickers (keys remain visible at normal price).
 #[allow(clippy::too_many_lines)]
 pub async fn item_detail(
     State(state): State<AppState>,
@@ -502,17 +512,17 @@ pub async fn item_detail(
     }
     variants.sort_by(|a, b| a.sku.cmp(&b.sku));
     let mut instances = Vec::new();
+    let meta = world.catalog.sku(&sku.id);
     for instance in &available_instances {
         let iq = engine::vault::instance_quote(&world, instance, viewer.as_deref())
             .map_err(ApiError::from)?;
-        let float_view = FloatViewFields::optional(
-            Some(instance.float_micro),
-            sku.min_float_micro,
-            sku.max_float_micro,
-        );
+        let raw_float = Some(instance.float_micro);
+        let float_view =
+            FloatViewFields::for_sku(raw_float, meta, sku.min_float_micro, sku.max_float_micro);
         instances.push(VaultInstanceSummary {
             id: instance.id.clone(),
-            float_micro: instance.float_micro,
+            float_micro: float_view.display_float_micro(raw_float),
+            floatless: float_view.floatless,
             min_float_micro: sku.min_float_micro,
             max_float_micro: sku.max_float_micro,
             float_percentile_bps: float_view.percentile_bps,
@@ -520,9 +530,21 @@ pub async fn item_detail(
             float_badges: float_view.badges,
             wear: instance.wear.clone(),
             edition: instance.edition.clone(),
-            pattern_seed: instance.pattern_seed,
-            pattern_label: instance.pattern_label.clone(),
-            pattern_tier: instance.pattern_tier.clone(),
+            pattern_seed: if float_view.floatless {
+                None
+            } else {
+                instance.pattern_seed
+            },
+            pattern_label: if float_view.floatless {
+                None
+            } else {
+                instance.pattern_label.clone()
+            },
+            pattern_tier: if float_view.floatless {
+                None
+            } else {
+                instance.pattern_tier.clone()
+            },
             stickers: instance.stickers.clone(),
             provenance: instance.provenance.clone(),
             sale_cents: iq.sale_cents,

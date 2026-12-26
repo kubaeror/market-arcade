@@ -552,7 +552,7 @@ fn rng_statistical_frequency_and_no_pity_repeat() {
 }
 
 #[test]
-fn exact_sku_delivery_unique_uses_bounds_wear_clamp_and_stack_qty_one() {
+fn exact_sku_delivery_unique_uses_bounds_wear_clamp_and_canonical_stack_merge() {
     let (mut world, profile) = full_world_at(5 * DAY_MS);
 
     // Stack-only case: every prize is a qty-1 stack of the exact chosen SKU.
@@ -582,8 +582,11 @@ fn exact_sku_delivery_unique_uses_bounds_wear_clamp_and_stack_qty_one() {
             .expect("stack minted");
         assert_eq!(stack.owner_id, profile);
         assert_eq!(stack.sku, outcome.sku);
-        assert_eq!(stack.qty, 1);
-        assert_eq!(stack.cost_basis_total_cents, stack_case.price_cents);
+        assert!(stack.qty >= 1);
+        assert_eq!(
+            stack.cost_basis_total_cents,
+            i64::try_from(stack.qty).expect("qty") * stack_case.price_cents
+        );
         assert_eq!(stack.source, "game_case");
         assert!(!stack.promo_purchase);
         assert_eq!(stack.lock_kind, None);
@@ -673,10 +676,13 @@ fn exact_sku_delivery_unique_uses_bounds_wear_clamp_and_stack_qty_one() {
                 .get(&outcome.item_id)
                 .expect("stack minted");
             assert_eq!(stack.sku, outcome.sku);
-            assert_eq!(stack.qty, 1);
+            assert!(stack.qty >= 1);
             assert_eq!(stack.source, "game_case");
             assert!(!stack.promo_purchase);
-            assert_eq!(stack.cost_basis_total_cents, mixed_case.price_cents);
+            assert_eq!(
+                stack.cost_basis_total_cents,
+                i64::try_from(stack.qty).expect("qty") * mixed_case.price_cents
+            );
         } else {
             unique_seen += 1;
             assert_eq!(outcome.kind, OutcomeKind::Instance);

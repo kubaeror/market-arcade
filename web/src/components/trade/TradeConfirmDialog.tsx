@@ -2,6 +2,7 @@ import type { ExchangePreview } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { offerPartnerBalanceAfter, offerPreviewBlockers, exchangePreviewDecisionMeta } from '../../lib/exchange'
 import { formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { InlineError } from '../ui/States'
 import { DecisionBadge } from '../ui/StatusBadge'
@@ -85,6 +86,26 @@ export function TradeConfirmDialog({
             label="Partner Vault after"
             value={formatUsd(offerPartnerBalanceAfter(preview))}
           />
+          {preview.give_lines.length > 0 && (
+            <div className="space-y-0.5 text-micro text-text2" data-testid="trade-confirm-give-lines">
+              <p className="micro-label text-text3">You give</p>
+              {preview.give_lines.map((line, index) => (
+                <p key={`give:${index}:${line.instance_id ?? line.sku}`}>
+                  {itemDisplayName({ sku: line.sku })} ×{line.qty}
+                </p>
+              ))}
+            </div>
+          )}
+          {preview.receive_lines.length > 0 && (
+            <div className="space-y-0.5 text-micro text-text2" data-testid="trade-confirm-receive-lines">
+              <p className="micro-label text-text3">You receive</p>
+              {preview.receive_lines.map((line, index) => (
+                <p key={`receive:${index}:${line.instance_id ?? line.sku}`}>
+                  {itemDisplayName({ sku: line.sku })} ×{line.qty}
+                </p>
+              ))}
+            </div>
+          )}
           {message && (
             <p className="rounded-control border border-line bg-bg/50 px-3 py-2 text-body-lg leading-relaxed text-text2">
               Message: {message}

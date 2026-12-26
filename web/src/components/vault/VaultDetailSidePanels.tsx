@@ -70,7 +70,7 @@ export function VaultDetailSidePanels({
         subtitle={
           tradable
             ? 'Dynamic house capacity, buyback factors and your rolling 24h quota'
-            : 'Keys and collectible medals/trophies keep Vault retail purchase at normal price'
+            : 'Keys, collectibles and souvenir-only stickers are not tradable; keys keep Vault retail purchase at normal price'
         }
         tone="brand"
         icon={<Gauge className="size-4" />}

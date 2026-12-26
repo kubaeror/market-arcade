@@ -7,6 +7,7 @@ import { queryKeys } from '../../api/queryKeys'
 import type { StickerPreview } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { editionText, patternTierLabel, wearText } from '../../lib/enumLabels'
+import { floatView } from '../../lib/floatView'
 import { formatFloatMicro, formatPercentBps, formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
 import { certificateTierLabel } from '../../lib/vault'
 import { itemDisplayName } from '../../lib/skuDisplay'
@@ -24,7 +25,22 @@ const WEAR_SEGMENTS = [
   { code: 'BS', label: 'Battle-Scarred', from: 0.45, to: 1, color: '#f87171' },
 ] as const
 
-function FloatBar({ floatMicro, wear }: { floatMicro: number | null | undefined; wear: string | null }) {
+function FloatBar({
+  floatMicro,
+  floatless,
+  wear,
+}: {
+  floatMicro: number | null | undefined
+  floatless: boolean
+  wear: string | null
+}) {
+  if (floatless) {
+    return (
+      <p className="text-body-lg text-text3">
+        Floatless item — no individual float{wear ? ` · ${wearText(wear)}` : ''}.
+      </p>
+    )
+  }
   if (floatMicro == null) {
     return (
       <p className="text-body-lg text-text3">
@@ -203,6 +219,11 @@ export function TradeInspectModal({
   const reference = item.reference_price_cents ?? null
   const discount = item.discount_vs_reference_bps ?? 0
   const pedigree = pedigreeQuery.data
+  const floats = floatView({
+    floatless: item.floatless,
+    float_micro: item.float_micro,
+  })
+  const quantityKind = item.kind === 'stack' || item.kind === 'bulk'
 
   return (
     <Modal
@@ -267,7 +288,7 @@ export function TradeInspectModal({
                 {editionLabel}
               </span>
             )}
-            {item.kind === 'stack' && (
+            {quantityKind && (
               <span className="num inline-flex items-center gap-1 rounded-full border border-line bg-bg/50 px-2 py-1 text-text2">
                 <Layers className="size-3" aria-hidden /> ×{item.qty}
               </span>
@@ -282,7 +303,11 @@ export function TradeInspectModal({
             )}
           </div>
           <div className="rounded-panel border border-line bg-bg/35 p-3">
-            <FloatBar floatMicro={item.float_micro} wear={item.wear} />
+            <FloatBar
+              floatMicro={floats.float_micro}
+              floatless={floats.floatless}
+              wear={item.wear}
+            />
           </div>
         </div>
 
@@ -317,15 +342,18 @@ export function TradeInspectModal({
                 <p className="num mt-1 text-sm font-semibold text-text">{formatUsd(item.fvm_cents)}</p>
               </div>
             )}
-            {item.kind === 'stack' && (
+            {quantityKind && (
               <div className="rounded-card border border-line bg-bg/40 p-2.5">
-                <p className="text-micro tracking-wide text-text3 uppercase">Stack quantity</p>
+                <p className="text-micro tracking-wide text-text3 uppercase">
+                  {item.kind === 'bulk' ? 'Bulk quantity' : 'Stack quantity'}
+                </p>
                 <p className="num mt-1 text-sm font-semibold text-text">×{item.qty}</p>
               </div>
             )}
           </section>
 
-          {(item.pattern_tier || item.pattern_label || item.pattern_seed != null) && (
+          {!floats.floatless &&
+            (item.pattern_tier || item.pattern_label || item.pattern_seed != null) && (
             <section className="rounded-panel border border-line bg-bg/35 p-3">
               <h3 className="text-micro font-semibold tracking-wide text-text3 uppercase">
                 Pattern / phase

@@ -13,7 +13,8 @@ import type {
 
 export interface VaultCartLine {
   id: string
-  kind: 'instance' | 'stack'
+  /** `bulk` is the quantity line kind for floatless unique SKU + qty purchases. */
+  kind: 'instance' | 'stack' | 'bulk'
   sku: string
   instanceId: string | null
   qty: number
@@ -28,6 +29,8 @@ export interface VaultCartLine {
 
 export interface AddStackInput {
   sku: string
+  /** Quantity line kind; omit for regular stackable lines, `bulk` for floatless uniques. */
+  kind?: 'stack' | 'bulk'
   name: string
   image: string
   rarityColor: string
@@ -79,21 +82,26 @@ export function addStackLine(
   const limit = rawLimit != null ? Math.max(1, rawLimit) : null
   const addQty = clampCartQty(input.qty ?? 1, 1, limit ?? Number.MAX_SAFE_INTEGER)
   const existingIndex = lines.findIndex(
-    (line) => line.kind === 'stack' && line.sku === input.sku,
+    (line) => line.kind !== 'instance' && line.sku === input.sku,
   )
   if (existingIndex >= 0) {
     const existing = lines[existingIndex]
     const max = limit ?? existing.stockLimit ?? Number.MAX_SAFE_INTEGER
     const nextQty = clampCartQty(existing.qty + addQty, 1, max)
     const next = [...lines]
-    next[existingIndex] = { ...existing, qty: nextQty, stockLimit: limit ?? existing.stockLimit }
+    next[existingIndex] = {
+      ...existing,
+      kind: input.kind ?? existing.kind,
+      qty: nextQty,
+      stockLimit: limit ?? existing.stockLimit,
+    }
     return next
   }
   return [
     ...lines,
     {
       id: newLineId('vc'),
-      kind: 'stack',
+      kind: input.kind ?? 'stack',
       sku: input.sku,
       instanceId: null,
       qty: addQty,
@@ -160,6 +168,11 @@ export function removeCartLine(lines: VaultCartLine[], lineId: string): VaultCar
   return lines.filter((line) => line.id !== lineId)
 }
 
+/** True for quantity cart/preview line kinds (`stack` and floatless `bulk`). */
+export function isQuantityLineKind(kind: string): boolean {
+  return kind === 'stack' || kind === 'bulk'
+}
+
 export function cartTotalUnits(lines: VaultCartLine[]): number {
   return lines.reduce((sum, line) => sum + line.qty, 0)
 }
@@ -222,24 +235,28 @@ export function normalizeStoredCart(input: unknown): VaultCartLine[] {
       continue
     }
     const record = raw as Partial<VaultCartLine>
+    const kind =
+      record.kind === 'stack' || record.kind === 'bulk' || record.kind === 'instance'
+        ? record.kind
+        : null
     if (
-      (record.kind !== 'stack' && record.kind !== 'instance') ||
+      kind == null ||
       typeof record.sku !== 'string' ||
       typeof record.name !== 'string' ||
       typeof record.unitPriceCents !== 'number'
     ) {
       continue
     }
-    if (record.kind === 'instance' && typeof record.instanceId !== 'string') {
+    if (kind === 'instance' && typeof record.instanceId !== 'string') {
       continue
     }
     lines.push({
       id: typeof record.id === 'string' ? record.id : newLineId('vc'),
-      kind: record.kind,
+      kind,
       sku: record.sku,
-      instanceId: record.kind === 'instance' ? (record.instanceId ?? null) : null,
+      instanceId: kind === 'instance' ? (record.instanceId ?? null) : null,
       qty:
-        record.kind === 'instance'
+        kind === 'instance'
           ? 1
           : clampCartQty(record.qty ?? 1, 1, record.stockLimit ?? Number.MAX_SAFE_INTEGER),
       name: record.name,
@@ -316,7 +333,15 @@ export function cartLinePreviewKey(line: {
   return line.kind === 'instance' ? `instance:${line.instanceId ?? ''}` : `stack:${line.sku}`
 }
 
-export function previewLineKey(line: { instance_id: string | null; sku: string }): string {
+/**
+ * Quantity preview lines match cart quantity lines by SKU regardless of
+ * `stack` vs `bulk` kind or whether the row came from a legacy stored cart.
+ */
+export function previewLineKey(line: {
+  kind?: string
+  instance_id: string | null
+  sku: string
+}): string {
   return line.instance_id ? `instance:${line.instance_id}` : `stack:${line.sku}`
 }
 

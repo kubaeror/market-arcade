@@ -30,6 +30,9 @@ pub struct PublicPrintView {
     pub venue: String,
     pub side: String,
     pub role: String,
+    /// Related entity ids (promo, event, order, …), e.g. `promo_*` for promo prints.
+    #[serde(default)]
+    pub related_ids: Vec<String>,
 }
 
 /// Public profile summary and showcase.
@@ -127,6 +130,7 @@ impl World {
                 } else {
                     "seller".to_string()
                 },
+                related_ids: entry.related_ids.clone(),
             })
             .collect();
         prints.sort_by(|a, b| {

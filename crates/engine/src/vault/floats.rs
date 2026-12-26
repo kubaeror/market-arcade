@@ -28,8 +28,11 @@
 //!
 //! Vanilla / no-float SKUs (neither min nor max authored) keep the legacy
 //! uniform fallback over the resolved default range instead of receiving the
-//! tail. Pricing stays on the existing linear `float_premium_bps` formula.
-//! Trade-up outputs keep their separate normalized-average float mapping.
+//! tail. Known floatless unique catalog SKUs are then normalized consistently
+//! by every mint path via `unique::normalize_unique_attributes` to
+//! `float_micro = 0`, `pattern_seed = 0`, no pattern tier/label and no
+//! float/pattern premiums. Trade-up outputs keep their separate
+//! normalized-average float mapping.
 
 use domain::money::mul_div_half_up;
 use domain::rng::StreamRng;

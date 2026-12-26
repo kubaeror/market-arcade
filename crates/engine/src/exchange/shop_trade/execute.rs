@@ -46,9 +46,22 @@ struct ReceiveStackPlan {
     promo_savings_cents: i64,
 }
 
+struct ReceiveBulkPlan {
+    sku: String,
+    qty: u64,
+    offers: Vec<ItemInstance>,
+    house_basis_cents: i64,
+    unit_price_cents: i64,
+    line_total_cents: i64,
+    promo_id: Option<String>,
+    normal_unit_price_cents: i64,
+    promo_savings_cents: i64,
+}
+
 enum ReceiveExecPlan {
     Instance(Box<ReceiveInstancePlan>),
     Stack(ReceiveStackPlan),
+    Bulk(ReceiveBulkPlan),
 }
 
 fn print_unit_price(line_value_cents: i64, qty: u64) -> i64 {
@@ -71,6 +84,12 @@ fn build_receive_plans(
     lines: &[ShopReceiveLineView],
 ) -> Result<Vec<ReceiveExecPlan>, WorldError> {
     let mut plans = Vec::with_capacity(lines.len());
+    let reserved_instance_ids: BTreeSet<String> = lines
+        .iter()
+        .filter(|line| line.kind == "instance")
+        .filter_map(|line| line.instance_id.clone())
+        .collect();
+    let mut used_offer_ids: BTreeSet<String> = BTreeSet::new();
     for line in lines {
         if line.kind == "instance" {
             let instance_id = line
@@ -122,6 +141,43 @@ fn build_receive_plans(
                 normal_unit_price_cents: line.normal_unit_price_cents,
                 promo_savings_cents: line.promo_savings_cents,
             })));
+        } else if line.kind == "bulk" {
+            let offers: Vec<ItemInstance> = world
+                .vault_available_offer_instances_at(&line.sku, world.world_time_ms)
+                .into_iter()
+                .filter(|offer| {
+                    !reserved_instance_ids.contains(&offer.id)
+                        && !used_offer_ids.contains(&offer.id)
+                })
+                .collect();
+            let available = u64::try_from(offers.len()).unwrap_or(u64::MAX);
+            if available < line.qty {
+                return Err(WorldError::VaultOutOfStock {
+                    sku: line.sku.clone(),
+                    requested: line.qty,
+                    available,
+                });
+            }
+            let take = usize::try_from(line.qty).unwrap_or(usize::MAX);
+            let selected: Vec<ItemInstance> = offers.into_iter().take(take).collect();
+            for offer in &selected {
+                used_offer_ids.insert(offer.id.clone());
+            }
+            let house_basis_cents = selected
+                .iter()
+                .map(|offer| offer.cost_basis_cents.max(0))
+                .fold(0i64, i64::saturating_add);
+            plans.push(ReceiveExecPlan::Bulk(ReceiveBulkPlan {
+                sku: line.sku.clone(),
+                qty: line.qty,
+                offers: selected,
+                house_basis_cents,
+                unit_price_cents: line.unit_price_cents,
+                line_total_cents: line.line_total_cents,
+                promo_id: line.promo_id.clone(),
+                normal_unit_price_cents: line.normal_unit_price_cents,
+                promo_savings_cents: line.promo_savings_cents,
+            }));
         } else {
             let (takes, virtual_qty) = if world.vault_virtual_stock_enabled() {
                 world.vault_stack_supply_plan(&line.sku, line.qty)?
@@ -310,6 +366,7 @@ pub(super) fn execute_shop_trade_inner(
                     0,
                     now_ms,
                 )?;
+                world.add_vault_buyback_pressure(&give.sku, 1);
                 tape_entry_ids.push(entry.id);
                 world.emit_mib(MibSignal::SupplyChange {
                     sku: give.sku.clone(),
@@ -368,6 +425,7 @@ pub(super) fn execute_shop_trade_inner(
                     0,
                     now_ms,
                 )?;
+                world.add_vault_buyback_pressure(&give.sku, give.qty);
                 tape_entry_ids.push(entry.id);
                 world.emit_mib(MibSignal::SupplyChange {
                     sku: give.sku.clone(),
@@ -465,7 +523,7 @@ pub(super) fn execute_shop_trade_inner(
                 if let Some(promo_id) = &plan.promo_id {
                     world.consume_vault_promo(promo_id, 1);
                 }
-                let related = plan.promo_id.clone().map(|id| vec![id]).unwrap_or_default();
+                let related = plan.promo_id.clone().map_or_else(Vec::new, |id| vec![id]);
                 let entry = world.record_venue_print(
                     &plan.sku,
                     1,
@@ -513,32 +571,167 @@ pub(super) fn execute_shop_trade_inner(
                     promo_qty_limit: promo_limit,
                 }
             }
+            ReceiveExecPlan::Bulk(plan) => {
+                receive_house_basis_cents =
+                    receive_house_basis_cents.saturating_add(plan.house_basis_cents);
+                let promo_purchase = plan.promo_id.is_some();
+                let mut first_purchased_id: Option<String> = None;
+                for offer in &plan.offers {
+                    let purchased_id = if world.inventory.instances.contains_key(&offer.id) {
+                        let instance_id = offer.id.clone();
+                        let old_owner = {
+                            let instance =
+                                world.inventory.instances.get(&instance_id).ok_or_else(|| {
+                                    WorldError::InstanceNotFound {
+                                        instance_id: instance_id.clone(),
+                                    }
+                                })?;
+                            if instance.owner_id != HOUSE_RETAIL_ACTOR
+                                || instance.is_escrowed()
+                                || instance
+                                    .is_locked_for(world.world_time_ms, TradePlatform::NonMarket)
+                            {
+                                return Err(WorldError::VaultOutOfStock {
+                                    sku: plan.sku.clone(),
+                                    requested: plan.qty,
+                                    available: 0,
+                                });
+                            }
+                            instance.owner_id.clone()
+                        };
+                        {
+                            let instance =
+                                world.inventory.instances.get_mut(&instance_id).ok_or_else(
+                                    || WorldError::InstanceNotFound {
+                                        instance_id: instance_id.clone(),
+                                    },
+                                )?;
+                            instance.preserve_origin_before_transfer();
+                            instance.owner_id = profile_id.to_string();
+                            instance.escrow_order_id = None;
+                            instance.collateral_id = None;
+                            instance.acquired_at_ms = world.world_time_ms;
+                            instance.apply_trade_lock(
+                                Some(lock_until_ms),
+                                Some(LockKind::Purchase),
+                                TradePlatform::NonMarket.acquisition_lock_scope(),
+                            );
+                            instance.cost_basis_cents = plan.unit_price_cents;
+                            instance.source = "vault".to_string();
+                            instance.locker_id = None;
+                            instance.promo_purchase = promo_purchase;
+                        }
+                        world
+                            .inventory
+                            .on_instance_owner_changed(&instance_id, &old_owner);
+                        world.vault_adjust_stock(&plan.sku, -1);
+                        instance_id
+                    } else {
+                        let (_, slot) =
+                            crate::vault::virtual_stock::parse_virtual_instance_id(&offer.id)
+                                .ok_or_else(|| WorldError::InstanceNotFound {
+                                    instance_id: offer.id.clone(),
+                                })?;
+                        let new_id = world.mint_virtual_purchase_instance(
+                            profile_id,
+                            offer,
+                            plan.unit_price_cents,
+                            lock_until_ms,
+                            promo_purchase,
+                        )?;
+                        world.vault_sell_virtual_slot(&plan.sku, slot);
+                        new_id
+                    };
+                    let _ = world.record_public_trade_pedigree(
+                        &purchased_id,
+                        Venue::VaultRetail,
+                        plan.unit_price_cents,
+                        profile_id,
+                        HOUSE_RETAIL_ACTOR,
+                    );
+                    world.auto_file_instance(profile_id, &purchased_id);
+                    if first_purchased_id.is_none() {
+                        first_purchased_id = Some(purchased_id.clone());
+                    }
+                    purchased_instances.push(purchased_id);
+                }
+                if let Some(promo_id) = &plan.promo_id {
+                    world.consume_vault_promo(promo_id, plan.qty);
+                }
+                let related = plan.promo_id.clone().map_or_else(Vec::new, |id| vec![id]);
+                let entry = world.record_venue_print(
+                    &plan.sku,
+                    plan.qty,
+                    plan.unit_price_cents,
+                    plan.line_total_cents,
+                    Venue::VaultRetail,
+                    profile_id,
+                    HOUSE_RETAIL_ACTOR,
+                    OrderSide::Buy,
+                    related,
+                    0,
+                    now_ms,
+                )?;
+                tape_entry_ids.push(entry.id);
+                world.emit_mib(MibSignal::SupplyChange {
+                    sku: plan.sku.clone(),
+                    delta_qty: -i64::try_from(plan.qty).unwrap_or(i64::MAX),
+                    source: "vault_retail".to_string(),
+                    related_id: first_purchased_id,
+                });
+                world.record_vault_sale_sample(&plan.sku, plan.qty);
+                world.record_vault_price_history(
+                    &plan.sku,
+                    plan.unit_price_cents,
+                    None,
+                    plan.promo_id.clone(),
+                );
+                let (promo_remaining, promo_limit) =
+                    promo_after_state(world, plan.promo_id.as_deref());
+                ShopReceivedLineResult {
+                    index: line.index,
+                    kind: "bulk".to_string(),
+                    instance_id: None,
+                    stack_id: None,
+                    sku: plan.sku,
+                    qty: plan.qty,
+                    normal_unit_price_cents: plan.normal_unit_price_cents,
+                    unit_price_cents: plan.unit_price_cents,
+                    promo_savings_cents: plan.promo_savings_cents,
+                    line_total_cents: plan.line_total_cents,
+                    promo_id: plan.promo_id,
+                    promo_discount_bps: line.promo_discount_bps,
+                    promo_remaining_qty: promo_remaining,
+                    promo_qty_limit: promo_limit,
+                }
+            }
             ReceiveExecPlan::Stack(plan) => {
                 receive_house_basis_cents =
                     receive_house_basis_cents.saturating_add(plan.house_basis_cents);
                 let promo_purchase = plan.promo_id.is_some();
                 world.apply_stack_plan(HOUSE_RETAIL_ACTOR, &plan.sku, &plan.takes)?;
-                let stack_id = world.mint_stack_with_origin_scoped(
-                    profile_id,
-                    &plan.sku,
-                    plan.qty,
-                    plan.line_total_cents,
-                    "vault",
-                    &plan.origin,
-                    Some(lock_until_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
-                )?;
-                if promo_purchase && let Some(stack) = world.inventory.stacks.get_mut(&stack_id) {
-                    stack.promo_purchase = true;
-                }
-                world.auto_file_stack(profile_id, &stack_id);
+                let locker_id =
+                    world.resolve_auto_file_stack_locker(profile_id, &plan.sku, "vault");
+                let stack_id = world.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+                    owner_id: profile_id.to_string(),
+                    sku: plan.sku.clone(),
+                    qty: plan.qty,
+                    cost_basis_total_cents: plan.line_total_cents,
+                    source: "vault".to_string(),
+                    origin_source: plan.origin.clone(),
+                    unlock_at_ms: Some(lock_until_ms),
+                    lock_kind: Some(LockKind::Purchase),
+                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                    locker_id,
+                    promo_purchase,
+                    ..crate::inventory::StackMintSpec::default()
+                })?;
                 world.vault_record_virtual_stack_sale(&plan.sku, plan.virtual_qty);
                 world.vault_adjust_stock(&plan.sku, -i64::try_from(plan.qty).unwrap_or(i64::MAX));
                 if let Some(promo_id) = &plan.promo_id {
                     world.consume_vault_promo(promo_id, plan.qty);
                 }
-                let related = plan.promo_id.clone().map(|id| vec![id]).unwrap_or_default();
+                let related = plan.promo_id.clone().map_or_else(Vec::new, |id| vec![id]);
                 let entry = world.record_venue_print(
                     &plan.sku,
                     plan.qty,

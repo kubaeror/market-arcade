@@ -213,7 +213,8 @@ export function ShopConfirmDialog({
               <ul className="mt-1 space-y-1" data-testid="shop-confirm-receive-items">
                 {preview.receive_lines.map((line) => (
                   <li
-                    key={`${line.index}:${line.instance_id ?? line.sku}`}
+                    key={`${line.index}:${line.kind}:${line.instance_id ?? line.sku}`}
+                    data-kind={line.kind}
                     data-testid="shop-confirm-receive-line"
                     className={cn(
                       'rounded-control border px-3 py-2 text-xs',

@@ -21,6 +21,7 @@ use crate::inventory::ItemInstance;
 use crate::vault::floats::{FloatTailWeights, resolve_float_bounds};
 use crate::vault::unique::{
     apply_premium, float_premium_bps, pattern_from_phase, pattern_premium_bps,
+    sku_is_floatless_unique,
 };
 use crate::world::World;
 
@@ -128,6 +129,11 @@ fn total_cap_bps(crafting: &CraftingConfig) -> i64 {
 
 /// Rejects vanilla/no-float uniques (missing either authored bound).
 pub(crate) fn unique_authored_bounds(meta: &SkuMeta) -> Result<(i64, i64), WorldError> {
+    if sku_is_floatless_unique(meta) {
+        return Err(WorldError::InvalidGameRequest(
+            "vanilla/no-float unique SKU excluded".to_string(),
+        ));
+    }
     match (meta.min_float_micro, meta.max_float_micro) {
         (Some(min), Some(max)) => Ok((min, max)),
         _ => Err(WorldError::InvalidGameRequest(
@@ -385,6 +391,23 @@ pub fn intrinsic_instance_value_cents(
     apply_premium(reference_cents, premium)
 }
 
+/// Runtime intrinsic value for a unique instance with catalog metadata:
+/// floatless unique SKUs carry no float/pattern premium and value at the plain
+/// reference price.
+#[must_use]
+pub fn intrinsic_instance_value_cents_for_meta(
+    crafting: &CraftingConfig,
+    reference_cents: i64,
+    meta: &SkuMeta,
+    float_micro: i64,
+    pattern_tier: Option<&str>,
+) -> i64 {
+    if sku_is_floatless_unique(meta) {
+        return apply_premium(reference_cents, 0);
+    }
+    intrinsic_instance_value_cents(crafting, reference_cents, float_micro, pattern_tier)
+}
+
 /// Usable live-listing median price from an offline `PriceBook` for `meta`.
 ///
 /// Looks up the composite key `(market_hash_name, pricebook_version_for(phase))`
@@ -436,6 +459,13 @@ pub fn world_intrinsic_instance_value_cents(world: &World, instance: &ItemInstan
     let Some(reference) = world_usable_reference_price_cents(world, &instance.sku) else {
         return 0;
     };
+    if world
+        .catalog
+        .sku(&instance.sku)
+        .is_some_and(sku_is_floatless_unique)
+    {
+        return apply_premium(reference, 0);
+    }
     intrinsic_instance_value_cents(
         &world.rules.crafting,
         reference,
@@ -444,14 +474,23 @@ pub fn world_intrinsic_instance_value_cents(world: &World, instance: &ItemInstan
     )
 }
 
-/// Whether `sku` is an eligible game pool/target SKU: present in the catalog,
-/// in one of the 15 eligible categories, not a vanilla/no-float unique, and
-/// carrying a positive usable world reference price.
+/// Whether `sku` is an eligible Upgrader target / game favorite SKU: present
+/// in the catalog, tradable, in one of the 15 eligible categories, not a
+/// vanilla/no-float unique, and carrying a positive usable world reference
+/// price.
+///
+/// Non-tradable collectibles (and keys / souvenir-only stickers) are rejected
+/// here because Upgrader cannot stake or target them. They may still be valid
+/// passive game prize rewards (`games/prizes.rs` only rejects souvenir-only
+/// SKUs), for example `collectible-5110_stack` in `data/games.json`.
 #[must_use]
 pub fn is_games_eligible_sku(world: &World, sku: &str) -> bool {
     let Some(meta) = world.catalog.sku(sku) else {
         return false;
     };
+    if !world.is_sku_tradable(sku) || world.catalog.sku_is_souvenir_only(sku) {
+        return false;
+    }
     if !ELIGIBLE_GAME_CATEGORIES.contains(&meta.category.as_str()) {
         return false;
     }

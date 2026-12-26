@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::WorldError;
 use crate::games::value::{
-    intrinsic_instance_value_cents, unique_authored_bounds, world_usable_reference_price_cents,
+    intrinsic_instance_value_cents_for_meta, unique_authored_bounds,
+    world_usable_reference_price_cents,
 };
 use crate::mib::MibSignal;
 use crate::vault::floats::{draw_unique_float_attributes, resolve_float_bounds};
@@ -180,6 +181,11 @@ pub fn mint_exact_sku_prize_prepared(
     if world.catalog.base(&meta.base_id).is_none() {
         return Err(WorldError::InvalidSku(sku.to_string()));
     }
+    if world.catalog.sku_is_souvenir_only(sku) {
+        return Err(WorldError::InvalidGameRequest(format!(
+            "sku `{sku}` is a souvenir-only sticker and cannot be minted as a game prize"
+        )));
+    }
     if meta.stackable {
         if attrs.is_some() {
             return Err(WorldError::InvalidGameRequest(
@@ -188,10 +194,21 @@ pub fn mint_exact_sku_prize_prepared(
         }
         let reference =
             world_usable_reference_price_cents(world, sku).ok_or(WorldError::GamesUnavailable)?;
-        let stack_id = world.mint_stack(owner_id, sku, 1, cost_basis_cents, source, None, None)?;
-        if !bot_safe && world.profile(owner_id).is_some() {
-            let _ = world.auto_file_stack(owner_id, &stack_id);
-        }
+        let locker_id = if !bot_safe && world.profile(owner_id).is_some() {
+            world.resolve_auto_file_stack_locker(owner_id, sku, source)
+        } else {
+            None
+        };
+        let stack_id = world.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+            owner_id: owner_id.to_string(),
+            sku: sku.to_string(),
+            qty: 1,
+            cost_basis_total_cents: cost_basis_cents,
+            source: source.to_string(),
+            origin_source: source.to_string(),
+            locker_id,
+            ..crate::inventory::StackMintSpec::default()
+        })?;
         let big_pull = big_pull_threshold_cents.is_some_and(|threshold| reference >= threshold);
         world.emit_mib(MibSignal::SupplyChange {
             sku: sku.to_string(),
@@ -229,9 +246,10 @@ pub fn mint_exact_sku_prize_prepared(
     let float_micro = attrs.float_micro.clamp(lo, hi);
     let pattern_seed = attrs.pattern_seed;
     let (pattern_tier, pattern_label) = pattern_for_catalog(&world.catalog, sku, pattern_seed);
-    let value = intrinsic_instance_value_cents(
+    let value = intrinsic_instance_value_cents_for_meta(
         &world.rules.crafting,
         reference,
+        &meta,
         float_micro,
         pattern_tier.as_deref(),
     );
@@ -247,10 +265,8 @@ pub fn mint_exact_sku_prize_prepared(
         None,
         None,
     )?;
+    world.apply_instance_attributes(&item_id, pattern_seed, pattern_tier.clone(), pattern_label);
     if let Some(instance) = world.inventory.instances.get_mut(&item_id) {
-        instance.pattern_seed = Some(pattern_seed);
-        instance.pattern_tier.clone_from(&pattern_tier);
-        instance.pattern_label = pattern_label;
         instance.promo_purchase = false;
     } else {
         return Err(WorldError::InstanceNotFound {

@@ -8,6 +8,7 @@ import type { AppliedSticker, InventoryItem, StickerScrapeResultResponse } from 
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
+import { floatView } from '../../lib/floatView'
 import {
   formatFloatMicro,
   formatRateBps,
@@ -157,6 +158,13 @@ export function InstanceOverviewTab({
   const targetStickerName = scrapeTarget
     ? skuDisplayName(scrapeTarget.sticker.sticker_sku)
     : 'sticker'
+  const floats = floatView({
+    floatless: entry.floatless,
+    float_micro: entry.float_micro,
+    float_percentile_bps: entry.float_percentile_bps,
+    float_tier: entry.float_tier,
+    float_badges: entry.float_badges,
+  })
 
   return (
     <>
@@ -222,10 +230,10 @@ export function InstanceOverviewTab({
                 <div>
                   <dt className="text-[10px] tracking-wide text-text3 uppercase">Float</dt>
                   <dd className="num mt-0.5 text-text">
-                    {formatFloatMicro(entry.float_micro)}
+                    {floats.float_micro != null ? formatFloatMicro(floats.float_micro) : '—'}
                     <FloatBadges
-                      badges={entry.float_badges}
-                      tier={entry.float_tier}
+                      badges={floats.float_badges}
+                      tier={floats.float_tier}
                       testId="instance-float-badges"
                       className="mt-1"
                     />
@@ -242,8 +250,10 @@ export function InstanceOverviewTab({
                 <div>
                   <dt className="text-[10px] tracking-wide text-text3 uppercase">Pattern</dt>
                   <dd className="mt-0.5 text-text2">
-                    {entry.pattern_label ?? '—'}
-                    {entry.pattern_tier ? ` · ${humanizeKey(entry.pattern_tier)}` : ''}
+                    {floats.floatless ? '—' : entry.pattern_label ?? '—'}
+                    {!floats.floatless && entry.pattern_tier
+                      ? ` · ${humanizeKey(entry.pattern_tier)}`
+                      : ''}
                   </dd>
                 </div>
               </>

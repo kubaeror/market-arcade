@@ -12,10 +12,13 @@ mod owner_index;
 mod ownership;
 mod state;
 
+mod consolidation;
 pub mod lockers;
 pub mod queries;
 mod sell;
 pub mod watchlist;
+
+pub use mint::StackMintSpec;
 
 pub use lockers::{
     ApplyAutoFileResult, AutoFileConditions, AutoFileMove, AutoFileRule, AutoFileRuleInput,

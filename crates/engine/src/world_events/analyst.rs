@@ -399,9 +399,9 @@ impl World {
     }
 
     /// Consensus for every tradable catalog SKU at `now_ms` (bounded stored
-    /// state or pure computation for the requested day); non-tradable keys and
-    /// collectible medal/trophy kinds are excluded consistently with the
-    /// Market/Vault/Screener read models.
+    /// state or pure computation for the requested day); non-tradable keys,
+    /// all collectibles and souvenir-only stickers are excluded consistently
+    /// with the Market/Vault/Screener read models.
     #[must_use]
     pub fn analyst_consensus_list(&self, now_ms: i64) -> Vec<ConsensusSnapshot> {
         let day = day_index(now_ms);

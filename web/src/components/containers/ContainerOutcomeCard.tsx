@@ -4,6 +4,7 @@ import type { ContainerOutcome } from '../../api/types'
 import { rarityColor, rarityLabel } from '../../lib/catalogFacets'
 import { editionText, wearText } from '../../lib/enumLabels'
 import { cn } from '../../lib/cn'
+import { floatView } from '../../lib/floatView'
 import { formatFloatMicro, formatUsd, humanizeKey } from '../../lib/format'
 import { isHitOutcome } from '../../lib/containers'
 import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
@@ -38,6 +39,16 @@ export function ContainerOutcomeCard({
     base_id: outcome.base_id,
   })
   const color = rarityColor(outcome.rarity)
+  const floats = floatView({
+    floatless:
+      outcome.instance_id != null &&
+      outcome.min_float_micro == null &&
+      outcome.max_float_micro == null,
+    float_micro: outcome.float_micro,
+    float_percentile_bps: outcome.float_percentile_bps,
+    float_tier: outcome.float_tier,
+    float_badges: outcome.float_badges,
+  })
   const variant = [
     wearText(outcome.wear),
     outcome.edition && outcome.edition !== 'normal' ? editionText(outcome.edition) : null,
@@ -85,8 +96,8 @@ export function ContainerOutcomeCard({
             </p>
             <p className="mt-0.5 truncate text-micro text-text3">
               {variant || 'Stackable item'}
-              {outcome.float_micro != null ? ` · ${formatFloatMicro(outcome.float_micro)}` : ''}
-              {outcome.pattern_label ? ` · ${outcome.pattern_label}` : ''}
+              {floats.float_micro != null ? ` · ${formatFloatMicro(floats.float_micro)}` : ''}
+              {!floats.floatless && outcome.pattern_label ? ` · ${outcome.pattern_label}` : ''}
             </p>
           </div>
           <span className="num shrink-0 text-sm font-bold text-text">
@@ -115,8 +126,8 @@ export function ContainerOutcomeCard({
             {humanizeKey(outcome.group)}
           </Badge>
           <FloatBadges
-            badges={outcome.float_badges}
-            tier={outcome.float_tier}
+            badges={floats.float_badges}
+            tier={floats.float_tier}
             testId="container-float-badges"
           />
         </div>

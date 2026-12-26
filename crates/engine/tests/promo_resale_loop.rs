@@ -340,7 +340,9 @@ fn otc_negotiated_sell_band_preserves_cooling_headroom_within_cap() {
         .skus
         .entry(sku.to_string())
         .or_default()
-        .target_units_micro = 200_000_000;
+        .target_units_micro = i64::try_from(world.vault_stock_units(sku).saturating_add(200))
+        .expect("target fits i64")
+        .saturating_mul(1_000_000);
     let alice = world
         .create_profile("Alice", Difficulty::Standard, None, T0)
         .expect("profile")
@@ -516,7 +518,9 @@ fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
         .skus
         .entry(sku.to_string())
         .or_default()
-        .target_units_micro = 200_000_000;
+        .target_units_micro = i64::try_from(world.vault_stock_units(sku).saturating_add(200))
+        .expect("target fits i64")
+        .saturating_mul(1_000_000);
     let alice = world
         .create_profile("Alice", Difficulty::Standard, None, T0)
         .expect("profile")

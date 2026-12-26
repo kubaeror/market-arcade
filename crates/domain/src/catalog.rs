@@ -20,38 +20,66 @@ pub const EDITION_CODES: [&str; 3] = ["normal", "stattrak", "souvenir"];
 pub const FLOAT_MICRO_MAX: i64 = 1_000_000;
 /// Basis points denominator for probabilities and multipliers.
 pub const BPS_DENOMINATOR: i64 = 10_000;
-/// Collectible kinds that are never tradable (medals and trophies granted
-/// through ownership/rewards only).
-pub const NON_TRADABLE_COLLECTIBLE_KINDS: [&str; 5] = [
-    "service_medal",
-    "premier_season_coin",
-    "tournament_finalist_trophy",
-    "old_pick_em_trophy",
-    "fantasy_trophy",
-];
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
 
-/// Whether a base item with the given `(item_type, kind, category)`
+/// Whether a base item classification is a key (non-tradable, retail-sellable).
+#[must_use]
+pub fn is_key_classification(item_type: &str, category: &str) -> bool {
+    item_type == "key" || category == "keys"
+}
+
+/// Whether a base item classification is a collectible (non-tradable,
+/// non-retail-sellable regardless of `kind`). Pins are a separate type/category
+/// and stay tradable.
+#[must_use]
+pub fn is_collectible_classification(item_type: &str, category: &str) -> bool {
+    item_type == "collectible" || category == "collectibles"
+}
+
+/// Whether a base item with the given `(item_type, kind, category, souvenir_only)`
 /// classification is tradable.
 ///
-/// Keys and the five collectible medal/trophy kinds are never tradable; every
-/// other item (pins, other coins, passes, skins, stickers, containers, …)
-/// stays tradable.
+/// Keys, all collectibles, and souvenir-only stickers are never tradable; every
+/// other item (pins, skins, stickers, containers, charms, agents, music kits,
+/// patches, graffiti, …) stays tradable.
 #[must_use]
-pub fn is_tradable_classification(item_type: &str, kind: Option<&str>, category: &str) -> bool {
-    if item_type == "key" || category == "keys" {
-        return false;
-    }
-    if kind.is_some_and(|kind| NON_TRADABLE_COLLECTIBLE_KINDS.contains(&kind)) {
-        return false;
-    }
-    true
+pub fn is_tradable_classification(
+    item_type: &str,
+    _kind: Option<&str>,
+    category: &str,
+    souvenir_only: bool,
+) -> bool {
+    !(is_key_classification(item_type, category)
+        || is_collectible_classification(item_type, category)
+        || souvenir_only)
+}
+
+/// Whether a base item classification is sold by Vault retail. Keys remain
+/// retail-sellable at normal price; collectibles and souvenir-only stickers are
+/// hidden from retail, promos, intake and buyback.
+#[must_use]
+pub fn is_retail_sellable_classification(
+    item_type: &str,
+    _kind: Option<&str>,
+    category: &str,
+    souvenir_only: bool,
+) -> bool {
+    !(is_collectible_classification(item_type, category) || souvenir_only)
 }
 
 /// Whether `base` is tradable in any venue. See
 /// [`is_tradable_classification`] for the exact rule set.
 #[must_use]
 pub fn is_base_item_tradable(base: &BaseItem) -> bool {
-    is_tradable_classification(&base.item_type, base.kind.as_deref(), &base.category)
+    is_tradable_classification(
+        &base.item_type,
+        base.kind.as_deref(),
+        &base.category,
+        base.souvenir_only,
+    )
 }
 
 /// Global rarity sort tier; higher is rarer. Custom/unknown ids return `None`.
@@ -218,6 +246,11 @@ pub struct BaseItem {
     /// `Emerald`, `Black Pearl`, `Phase 1`–`Phase 4`), when present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<String>,
+    /// Whether this sticker only exists factory-applied on Souvenir package
+    /// weapons (never sold in capsules). Omitted when false and defaulted for
+    /// older catalogs/snapshots.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub souvenir_only: bool,
 }
 
 /// A tradeable SKU: one unique skin variant or one stackable base item.
@@ -696,44 +729,156 @@ impl Catalog {
 
 #[cfg(test)]
 mod tests {
-    use super::{NON_TRADABLE_COLLECTIBLE_KINDS, is_tradable_classification};
+    use serde_json::json;
+
+    use super::{
+        BaseItem, is_collectible_classification, is_retail_sellable_classification,
+        is_tradable_classification,
+    };
 
     #[test]
-    fn tradable_classification_boundaries_cover_keys_and_five_collectible_kinds() {
-        assert_eq!(NON_TRADABLE_COLLECTIBLE_KINDS.len(), 5);
-        for kind in NON_TRADABLE_COLLECTIBLE_KINDS {
+    fn base_item_souvenir_only_is_additive_serde_default() {
+        let legacy = json!({
+            "id": "sticker-test",
+            "name": "Sticker | Test",
+            "type": "sticker",
+            "weapon": null,
+            "kind": null,
+            "category": "stickers",
+            "rarity": "rarity_rare",
+            "collection": null,
+            "collections": [],
+            "image": "placeholder-item.svg",
+            "description": null,
+            "min_float_micro": null,
+            "max_float_micro": null,
+            "wear_available": [],
+            "editions_available": [],
+            "stackable": true,
+            "provenance_class": "none",
+            "provenance_eligible": false,
+            "pattern": null,
+            "phase": null
+        });
+        let base: BaseItem = serde_json::from_value(legacy).expect("legacy base decodes");
+        assert!(!base.souvenir_only);
+        let serialized = serde_json::to_value(&base).expect("base serializes");
+        assert!(
+            serialized.get("souvenir_only").is_none(),
+            "false souvenir_only must be omitted"
+        );
+
+        let mut flagged = serialized;
+        flagged["souvenir_only"] = json!(true);
+        let base: BaseItem = serde_json::from_value(flagged).expect("flagged base decodes");
+        assert!(base.souvenir_only);
+        assert_eq!(
+            serde_json::to_value(&base).expect("flagged base serializes")["souvenir_only"],
+            json!(true)
+        );
+    }
+
+    #[test]
+    fn tradable_classification_boundaries_cover_keys_collectibles_and_souvenir_only() {
+        // Every collectible classification is non-tradable regardless of kind,
+        // including coins, passes, tokens, medals, trophies and null-kind badges.
+        for kind in [
+            None,
+            Some("service_medal"),
+            Some("premier_season_coin"),
+            Some("tournament_finalist_trophy"),
+            Some("old_pick_em_trophy"),
+            Some("fantasy_trophy"),
+            Some("coin"),
+            Some("pick_em_coin"),
+            Some("map_contributor_coin"),
+            Some("operation_coin"),
+            Some("tournament_pass"),
+            Some("operation_pass"),
+            Some("stars_for_operation"),
+            Some("souvenir_token"),
+            Some("badge"),
+        ] {
+            assert!(is_collectible_classification("collectible", "collectibles"));
             assert!(!is_tradable_classification(
                 "collectible",
-                Some(kind),
-                "collectibles"
+                kind,
+                "collectibles",
+                false
             ));
-            assert!(!is_tradable_classification("skin", Some(kind), "rifles"));
+            // Category/type alone is enough even when the other field is odd.
+            assert!(!is_tradable_classification(
+                "skin",
+                kind,
+                "collectibles",
+                false
+            ));
+            assert!(!is_tradable_classification(
+                "collectible",
+                kind,
+                "other",
+                false
+            ));
+            assert!(!is_tradable_classification(
+                "collectible",
+                kind,
+                "collectibles",
+                true
+            ));
+            assert!(!is_retail_sellable_classification(
+                "collectible",
+                kind,
+                "collectibles",
+                false
+            ));
         }
-        assert!(!is_tradable_classification("key", None, "keys"));
-        assert!(!is_tradable_classification("key", Some("key"), "keys"));
-        assert!(!is_tradable_classification("sticker", None, "keys"));
-        // Pins and all other collectible kinds remain tradable.
-        assert!(is_tradable_classification(
-            "collectible",
-            Some("pin"),
-            "collectibles"
+        // Keys are non-tradable but remain retail-sellable at normal price.
+        assert!(!is_tradable_classification("key", None, "keys", false));
+        assert!(!is_tradable_classification(
+            "key",
+            Some("key"),
+            "keys",
+            false
         ));
-        assert!(is_tradable_classification(
-            "collectible",
-            Some("map_contributor_coin"),
-            "collectibles"
+        assert!(!is_tradable_classification("sticker", None, "keys", false));
+        assert!(is_retail_sellable_classification(
+            "key", None, "keys", false
         ));
-        assert!(is_tradable_classification("skin", None, "rifles"));
+        assert!(is_retail_sellable_classification(
+            "key",
+            Some("key"),
+            "keys",
+            false
+        ));
+        // Pins are a separate type/category and remain tradable and sellable.
+        assert!(!is_collectible_classification("pin", "pins"));
+        assert!(is_tradable_classification("pin", None, "pins", false));
+        assert!(is_retail_sellable_classification(
+            "pin", None, "pins", false
+        ));
+        // Souvenir-only stickers are completely hidden.
+        assert!(!is_tradable_classification(
+            "sticker", None, "stickers", true
+        ));
+        assert!(!is_retail_sellable_classification(
+            "sticker", None, "stickers", true
+        ));
+        // Ordinary tradables stay tradable and retail-sellable.
+        assert!(is_tradable_classification("skin", None, "rifles", false));
+        assert!(is_retail_sellable_classification(
+            "skin", None, "rifles", false
+        ));
         assert!(is_tradable_classification(
             "container",
             Some("case"),
-            "cases_capsules"
+            "cases_capsules",
+            false
         ));
-        assert!(is_tradable_classification("sticker", None, "stickers"));
         assert!(is_tradable_classification(
-            "collectible",
-            None,
-            "collectibles"
+            "sticker", None, "stickers", false
+        ));
+        assert!(is_retail_sellable_classification(
+            "sticker", None, "stickers", false
         ));
     }
 }

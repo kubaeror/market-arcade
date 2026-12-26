@@ -38,6 +38,7 @@ export interface ShopInstancePick {
   expectedUnitPriceCents: number | null
   sale_cents: number
   float_micro: number | null
+  floatless?: boolean
   wear: string | null
   pattern_label: string | null
   pattern_tier?: string | null
@@ -161,6 +162,7 @@ export function snapshotFromPreview(
 ): ShopExpectationSnapshot {
   const linePrices: Record<string, number> = {}
   for (const line of preview.receive_lines) {
+    // Bulk floatless lines behave like stack quantities and key by SKU.
     const key =
       line.kind === 'instance' && line.instance_id
         ? instanceLineKey(line.instance_id)
@@ -198,6 +200,20 @@ export function newShopIdempotencyKey(): string {
   return `shop-${uuid}`
 }
 
+/**
+ * Mirrors the server `bulk_purchasable` predicate for shop items: stackables
+ * and floatless uniques are bought with quantity steppers, not instance pickers.
+ */
+export function shopItemBulkPurchasable(item: {
+  stackable?: boolean
+  bulk_purchasable?: boolean
+}): boolean {
+  if (typeof item.bulk_purchasable === 'boolean') {
+    return item.bulk_purchasable
+  }
+  return item.stackable === true
+}
+
 /** CS.MONEY card adapter for a shop catalog SKU. */
 export function cardFromShopItem(item: ShopCatalogItem): SkinCardData {
   const name = itemDisplayName({
@@ -206,8 +222,9 @@ export function cardFromShopItem(item: ShopCatalogItem): SkinCardData {
     sku: item.sku,
   })
   const discount = item.discount_vs_reference_bps
+  const bulkPurchasable = shopItemBulkPurchasable(item)
   return {
-    kind: item.stackable ? 'stack' : 'instance',
+    kind: bulkPurchasable ? (item.stackable ? 'stack' : 'bulk') : 'instance',
     instance_id: null,
     sku: item.sku,
     qty: 1,
@@ -224,6 +241,7 @@ export function cardFromShopItem(item: ShopCatalogItem): SkinCardData {
     wear_name: item.wear_name ?? null,
     edition: item.edition ?? null,
     float_micro: null,
+    floatless: item.floatless === true,
     pattern_tier: null,
     pattern_label: null,
     pattern_seed: null,
@@ -512,6 +530,9 @@ export function addShopName(
 export function shopVariantLine(item: ShopCatalogItem): string {
   if (item.stackable) {
     return 'Stackable'
+  }
+  if (shopItemBulkPurchasable(item)) {
+    return 'Bulk'
   }
   return tradeVariantLine({
     kind: 'instance',

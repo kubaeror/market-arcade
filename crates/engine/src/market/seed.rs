@@ -80,17 +80,26 @@ impl crate::world::World {
                     let min_float = meta.as_ref().and_then(|meta| meta.min_float_micro);
                     let max_float = meta.as_ref().and_then(|meta| meta.max_float_micro);
                     let wear = meta.as_ref().and_then(|meta| meta.wear.clone());
-                    let (float_micro, pattern_seed) = draw_unique_float_attributes_with_fallback(
+                    let (drawn_float, drawn_seed) = draw_unique_float_attributes_with_fallback(
                         &mut rng,
                         min_float,
                         max_float,
                         wear.as_deref(),
-                        // Preserve the dev seed helper's legacy fixed 100 000
-                        // micro vanilla/no-float fallback.
+                        // Legacy fallback range for synthetic no-float SKUs
+                        // missing from the catalog; known floatless SKUs are
+                        // normalized to (0, 0) below.
                         100_000,
                         100_000,
                         |float, pattern| seen_attrs.contains(&(float, pattern)),
                     );
+                    let (float_micro, pattern_seed) = match meta.as_ref() {
+                        Some(meta) => crate::vault::unique::normalize_unique_attributes(
+                            meta,
+                            drawn_float,
+                            drawn_seed,
+                        ),
+                        None => (drawn_float, drawn_seed),
+                    };
                     seen_attrs.insert((float_micro, pattern_seed));
                     let id = self.mint_instance(
                         actor,
@@ -103,13 +112,16 @@ impl crate::world::World {
                         None,
                         None,
                     )?;
-                    let (tier, label) =
-                        crate::vault::pricing::pattern_for(self, &sku, pattern_seed);
-                    if let Some(instance) = self.inventory.instances.get_mut(&id) {
-                        instance.pattern_seed = Some(pattern_seed);
-                        instance.pattern_tier = tier;
-                        instance.pattern_label = label;
-                    }
+                    let (tier, label) = match meta.as_ref() {
+                        Some(meta) => crate::vault::unique::unique_pattern_attributes(
+                            &self.catalog,
+                            meta,
+                            &sku,
+                            pattern_seed,
+                        ),
+                        None => (None, None),
+                    };
+                    self.apply_instance_attributes(&id, pattern_seed, tier, label);
                 }
             }
             self.place_order(

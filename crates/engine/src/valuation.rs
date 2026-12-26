@@ -113,8 +113,12 @@ pub fn apply_tape_print(
     if venue_weight <= 0 || reference <= 0 {
         return reference;
     }
-    let units = weights
-        .size_reference_units
+    let reference_units = if impact.venue == Venue::VaultBuyback {
+        &weights.vault_buyback_size_reference_units
+    } else {
+        &weights.size_reference_units
+    };
+    let units = reference_units
         .get(liquidity_tier)
         .copied()
         .unwrap_or(80)

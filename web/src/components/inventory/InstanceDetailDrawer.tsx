@@ -16,8 +16,8 @@ import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { useCreditSummary } from '../../hooks/creditQueries'
 import { cn } from '../../lib/cn'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
+import { floatDisplayText, floatView } from '../../lib/floatView'
 import {
-  formatFloatMicro,
   formatRateBps,
   formatSignedUsd,
   formatUsd,
@@ -143,11 +143,22 @@ export function InstanceDetailDrawer({
 
   const locker = lockers.find((item) => item.id === entry.effective_locker_id)
   const displayName = itemDisplayName({ name: entry.name, base_name: entry.base_name, sku: entry.sku, base_id: entry.base_id })
+  const floats = floatView({
+    floatless: entry.floatless,
+    float_micro: entry.float_micro,
+    float_percentile_bps: entry.float_percentile_bps,
+    float_tier: entry.float_tier,
+    float_badges: entry.float_badges,
+  })
+  const floatText = floatDisplayText({
+    floatless: floats.floatless,
+    float_micro: floats.float_micro,
+  })
   const variantLine = isInstance
     ? [
         wearLabel(entry.wear),
         editionLabel(entry.edition),
-        entry.float_micro != null ? `float ${formatFloatMicro(entry.float_micro)}` : null,
+        floatText ? `float ${floatText}` : null,
       ]
         .filter(Boolean)
         .join(' · ')
@@ -189,8 +200,8 @@ export function InstanceDetailDrawer({
         <span className="inline-flex flex-wrap items-center gap-1.5">
           <span>{variantLine}</span>
           <FloatBadges
-            badges={entry.float_badges}
-            tier={entry.float_tier}
+            badges={floats.float_badges}
+            tier={floats.float_tier}
             testId="instance-drawer-float-badges"
           />
           {listed && <Badge tone="info" className="px-1.5 py-0 text-micro">Listed</Badge>}

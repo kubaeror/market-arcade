@@ -14,7 +14,7 @@ use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::content::config::FeeTier;
 use domain::enums::{Difficulty, Wallet};
-use engine::inventory::AppliedSticker;
+use engine::inventory::{AppliedSticker, StackMintSpec};
 use engine::ledger::LedgerKind;
 use engine::market::requests::OrderRequest;
 use engine::market::{Order, OrderEscrow, OrderKind, OrderSide, OrderStatus, SkuMarketState};
@@ -770,6 +770,23 @@ fn collector_and_whale_target_souvenirs_collections_crafts_and_boosters() {
     assert_bot_finance_invariants(&world);
 
     // Whale targeted demand: focus container -> booster market bid, then other targets.
+    // The collector warm-up above also advances whale ticks, so the whale may
+    // already sit at WHALE_MAX_OPEN_TARGET_ORDERS resting bids from its seeded
+    // focus/hot targets. Cancel those open orders first so this focus override
+    // exercises the targeted booster demand from a clean open-order budget.
+    let whale_open_orders: Vec<String> = world
+        .market
+        .orders
+        .values()
+        .filter(|order| order.owner_id == whale.actor_id && order.status.is_open())
+        .map(|order| order.id.clone())
+        .collect();
+    let cancel_now_ms = world.world_time_ms;
+    for order_id in whale_open_orders {
+        world
+            .cancel_order(&whale.actor_id, &order_id, cancel_now_ms)
+            .expect("cancel whale open order before focus override");
+    }
     let container_sku = world
         .catalog
         .containers_by_sku
@@ -1328,24 +1345,51 @@ fn container_opening_consumes_free_stacks_not_collateral() {
     let key_sku = container.key_sku.clone().expect("key sku");
     let container_sku = container.sku.clone();
     let col_container = world
-        .mint_stack(&opener, &container_sku, 1, 100, "test", None, None)
+        .mint_stack_with_metadata(StackMintSpec {
+            owner_id: opener.clone(),
+            sku: container_sku.clone(),
+            qty: 1,
+            cost_basis_total_cents: 100,
+            source: "test".to_string(),
+            collateral_id: Some("test_collateral".to_string()),
+            ..StackMintSpec::default()
+        })
         .expect("collateral container");
     let free_container = world
-        .mint_stack(&opener, &container_sku, 1, 100, "test", None, None)
+        .mint_stack_with_metadata(StackMintSpec {
+            owner_id: opener.clone(),
+            sku: container_sku.clone(),
+            qty: 1,
+            cost_basis_total_cents: 100,
+            source: "test".to_string(),
+            ..StackMintSpec::default()
+        })
         .expect("free container");
     let col_key = world
-        .mint_stack(&opener, &key_sku, 1, 100, "test", None, None)
+        .mint_stack_with_metadata(StackMintSpec {
+            owner_id: opener.clone(),
+            sku: key_sku.clone(),
+            qty: 1,
+            cost_basis_total_cents: 100,
+            source: "test".to_string(),
+            collateral_id: Some("test_collateral".to_string()),
+            ..StackMintSpec::default()
+        })
         .expect("collateral key");
     let free_key = world
-        .mint_stack(&opener, &key_sku, 1, 100, "test", None, None)
+        .mint_stack_with_metadata(StackMintSpec {
+            owner_id: opener.clone(),
+            sku: key_sku.clone(),
+            qty: 1,
+            cost_basis_total_cents: 100,
+            source: "test".to_string(),
+            ..StackMintSpec::default()
+        })
         .expect("free key");
-    for id in [&col_container, &col_key] {
-        if let Some(stack) = world.inventory.stacks.get_mut(id) {
-            stack.collateral_id = Some("test_collateral".to_string());
-        }
-    }
     assert!(col_container < free_container);
     assert!(col_key < free_key);
+    assert_ne!(col_container, free_container);
+    assert_ne!(col_key, free_key);
     let result = world
         .open_containers(
             &opener,

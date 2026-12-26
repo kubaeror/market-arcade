@@ -224,21 +224,21 @@ impl crate::world::World {
                 stack.qty = remaining_qty;
                 stack.cost_basis_total_cents = remaining_basis;
             }
-            let new_id = self.mint_stack_scoped(
-                profile_id,
-                &original.sku,
+            let new_id = self.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+                owner_id: profile_id.to_string(),
+                sku: original.sku.clone(),
                 qty,
-                taken_basis,
-                &original.source,
-                original.unlock_at_ms,
-                original.lock_kind,
-                original.lock_scope,
-            )?;
-            if let Some(stack) = self.inventory.stacks.get_mut(&new_id) {
-                stack.locker_id.clone_from(&target);
-                stack.acquired_at_ms = original.acquired_at_ms;
-                stack.promo_purchase = original.promo_purchase;
-            }
+                cost_basis_total_cents: taken_basis,
+                source: original.source.clone(),
+                origin_source: original.effective_origin_source().to_string(),
+                unlock_at_ms: original.unlock_at_ms,
+                lock_kind: original.lock_kind,
+                lock_scope: original.lock_scope,
+                locker_id: target.clone(),
+                promo_purchase: original.promo_purchase,
+                collateral_id: None,
+                acquired_at_ms: Some(original.acquired_at_ms),
+            })?;
             moved_stacks.push(original.id.clone());
             moved_stacks.push(new_id);
         }

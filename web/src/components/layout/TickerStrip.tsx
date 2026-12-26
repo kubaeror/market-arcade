@@ -1,13 +1,14 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowUpRight, Flame, Radio, Sparkles, Tag, TrendingUp, Zap } from 'lucide-react'
 
 import type { TapeEntry, WorldStatusResponse } from '../../api/types'
 import { useCalendar, useMarketTape, useTickerMovers } from '../../hooks/queries'
+import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { useVaultPromos } from '../../hooks/vaultQueries'
 import { cn } from '../../lib/cn'
 import { formatDiscountBps, formatIndexMicros, formatQty, formatUsd, humanizeKey } from '../../lib/format'
-import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { ChangeBadge } from '../ui/Usd'
 import { Countdown } from '../ui/Countdown'
 import { Badge } from '../ui/Badge'
@@ -34,6 +35,36 @@ const VENUE_LABEL: Record<string, string> = {
   liquidation: 'LIQUIDATION',
 }
 
+const TAPE_PAGE_SIZE = 2
+const TAPE_ROTATE_MS = 5_000
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(prefersReducedMotion)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return
+    }
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const update = () => setReduced(query.matches)
+    update()
+    if (typeof query.addEventListener === 'function') {
+      query.addEventListener('change', update)
+      return () => query.removeEventListener('change', update)
+    }
+    query.addListener?.(update)
+    return () => query.removeListener?.(update)
+  }, [])
+  return reduced
+}
+
 /** Slim ticker strip: index, regime, movers, campaign headline/booms, tape and events. */
 export function TickerStrip({
   status,
@@ -58,10 +89,7 @@ export function TickerStrip({
         .slice(0, 2),
     [moversQuery.data?.items],
   )
-  const prints = useMemo(
-    () => (tape.data?.items ?? []).slice(0, 2),
-    [tape.data?.items],
-  )
+  const tapeEntries = useMemo<TapeEntry[]>(() => tape.data?.items ?? [], [tape.data?.items])
   const activeEvents = useMemo(
     () => status.active_events ?? calendar.data?.active_events ?? [],
     [status.active_events, calendar.data?.active_events],
@@ -94,6 +122,43 @@ export function TickerStrip({
   const boom = (status.active_booms ?? [])[0]
   const boomKinds = status.active_boom_kinds ?? summary?.active_boom_kinds ?? []
   const promo = activePromo ?? null
+
+  const lookupSkus = [
+    ...new Set([
+      ...tapeEntries.map((entry) => entry.sku),
+      ...(promo?.sku ? [promo.sku] : []),
+    ]),
+  ]
+  const skuLookup = useSkuLookup(lookupSkus)
+
+  const reducedMotion = usePrefersReducedMotion()
+  const [tapePage, setTapePage] = useState(0)
+  const [tapeHovered, setTapeHovered] = useState(false)
+  const [tapeFocused, setTapeFocused] = useState(false)
+  const tapePaused = tapeHovered || tapeFocused
+  const tapePageCount = Math.max(1, Math.ceil(tapeEntries.length / TAPE_PAGE_SIZE))
+  const safeTapePage = tapePage >= tapePageCount ? 0 : tapePage
+
+  useEffect(() => {
+    if (tapeEntries.length <= TAPE_PAGE_SIZE || tapePageCount <= 1 || tapePaused) {
+      return
+    }
+    if (reducedMotion) {
+      return
+    }
+    const timer = window.setInterval(() => {
+      setTapePage((page) => (page + 1) % tapePageCount)
+    }, TAPE_ROTATE_MS)
+    return () => window.clearInterval(timer)
+  }, [tapeEntries.length, tapePageCount, tapePaused, reducedMotion])
+
+  const tapeStart = safeTapePage * TAPE_PAGE_SIZE
+  const visiblePrints = useMemo(() => {
+    if (tapeEntries.length <= TAPE_PAGE_SIZE || tapePageCount <= 1) {
+      return tapeEntries
+    }
+    return tapeEntries.slice(tapeStart, tapeStart + TAPE_PAGE_SIZE)
+  }, [tapeEntries, tapePageCount, tapeStart])
 
   return (
     <div className="relative overflow-x-clip border-b border-line bg-canvas/90">
@@ -198,15 +263,41 @@ export function TickerStrip({
 
         <span className="h-3.5 w-px shrink-0 bg-line" aria-hidden />
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div
+          className="flex shrink-0 items-center gap-2"
+          data-testid="ticker-tape-window"
+          onPointerEnter={() => setTapeHovered(true)}
+          onPointerLeave={() => setTapeHovered(false)}
+          onFocus={() => setTapeFocused(true)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setTapeFocused(false)
+            }
+          }}
+        >
           <Link
             to="/news?tab=tape"
-            className="inline-flex items-center gap-1 text-text3 transition-colors hover:text-lavender-dim"
+            className="inline-flex shrink-0 items-center gap-1 text-text3 transition-colors hover:text-lavender-dim"
           >
             <Radio className="size-3" aria-hidden /> Tape
           </Link>
-          {prints.length > 0 ? (
-            prints.map((entry) => <TapeChip key={entry.id} entry={entry} />)
+          {tapeEntries.length > 0 ? (
+            <div
+              key={safeTapePage}
+              className="flex shrink-0 items-center gap-2 motion-safe:animate-fade-in"
+              data-testid="ticker-tape-page"
+            >
+              {visiblePrints.map((entry, index) => (
+                <TapeChip
+                  key={`${entry.id}:${index}`}
+                  entry={entry}
+                  name={itemDisplayName({
+                    name: skuLookup.get(entry.sku)?.name,
+                    sku: entry.sku,
+                  })}
+                />
+              ))}
+            </div>
           ) : (
             <span className="text-text3">No public prints yet</span>
           )}
@@ -231,11 +322,13 @@ export function TickerStrip({
             <Link
               to={`/vault/${encodeURIComponent(promo.sku)}`}
               className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-text3 transition-colors hover:bg-purple/15"
-              title={`${skuDisplayName(promo.sku)} · VAULT730 promo`}
+              title={`${itemDisplayName({ name: skuLookup.get(promo.sku)?.name, sku: promo.sku })} · VAULT730 promo`}
             >
               <Flame className="size-3 text-lavender-dim" aria-hidden />
               <span className="text-lavender">Promo {formatDiscountBps(promo.discount_bps)}</span>
-              <span className="max-w-[96px] truncate text-text2">{skuDisplayName(promo.sku)}</span>
+              <span className="max-w-[96px] truncate text-text2">
+                {itemDisplayName({ name: skuLookup.get(promo.sku)?.name, sku: promo.sku })}
+              </span>
               <Countdown targetMs={promo.end_at_ms} nowMs={worldTime} className="text-lavender" />
             </Link>
           </>
@@ -277,8 +370,8 @@ export function TickerStrip({
   )
 }
 
-function TapeChip({ entry }: { entry: TapeEntry }) {
-  const displayName = skuDisplayName(entry.sku)
+function TapeChip({ entry, name }: { entry: TapeEntry; name: string }) {
+  const displayName = name
   return (
     <Link
       to={`/market/${encodeURIComponent(entry.sku)}`}

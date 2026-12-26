@@ -527,7 +527,7 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
 
     let facets = send_json(&app, Method::GET, "/api/market/facets", &[], None).await;
     assert_eq!(facets.status, StatusCode::OK);
-    assert_eq!(facets.json["total_skus"], 37_945);
+    assert_eq!(facets.json["total_skus"], 36_779);
     assert_eq!(facets.json["categories"].as_array().map(Vec::len), Some(17));
     assert_eq!(facets.json["rarities"].as_array().map(Vec::len), Some(19));
     assert_eq!(
@@ -544,8 +544,8 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
     )
     .await;
     assert_eq!(market_items.status, StatusCode::OK);
-    assert_eq!(market_items.json["total"], 37_945);
-    assert_eq!(market_items.json["total_pages"], 18_973);
+    assert_eq!(market_items.json["total"], 36_779);
+    assert_eq!(market_items.json["total_pages"], 18_390);
     assert_eq!(market_items.json["items"].as_array().map(Vec::len), Some(2));
 
     let vault_items = send_json(
@@ -557,18 +557,18 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
     )
     .await;
     assert_eq!(vault_items.status, StatusCode::OK);
-    assert_eq!(vault_items.json["total"], 37_984);
-    assert_eq!(vault_items.json["total_pages"], 18_992);
+    assert_eq!(vault_items.json["total"], 36_818);
+    assert_eq!(vault_items.json["total_pages"], 18_409);
     assert_eq!(vault_items.json["items"].as_array().map(Vec::len), Some(2));
 
     let screener = send_json(&app, Method::GET, "/api/screener", &[], None).await;
     assert_eq!(screener.status, StatusCode::OK);
-    assert_eq!(screener.json["total"], 37_945);
-    assert_eq!(screener.json["market_count"], 37_945);
-    assert_eq!(screener.json["consensus_count"], 37_945);
+    assert_eq!(screener.json["total"], 36_779);
+    assert_eq!(screener.json["market_count"], 36_779);
+    assert_eq!(screener.json["consensus_count"], 36_779);
 
-    // Hidden collectible kinds are excluded from Market/Vault/analyst reads
-    // and direct detail routes return 404 (keys remain Vault-visible).
+    // Collectibles and souvenir-only stickers are excluded from Market/Vault/
+    // analyst reads and direct detail routes return 404 (keys remain Vault-visible).
     let hidden_sku = {
         let catalog = &state.catalog;
         catalog
@@ -602,9 +602,42 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
         assert_eq!(hidden.status, StatusCode::OK, "{uri}");
         assert_eq!(hidden.json["total"], 0, "{uri}");
     }
+    let souvenir_sku = {
+        let catalog = &state.catalog;
+        catalog
+            .skus
+            .iter()
+            .find(|sku| {
+                catalog
+                    .base_item(&sku.base_id)
+                    .is_some_and(|base| base.souvenir_only)
+            })
+            .expect("souvenir-only sticker SKU")
+            .id
+            .clone()
+    };
+    for uri in [
+        format!("/api/vault/items/{souvenir_sku}"),
+        format!("/api/market/items/{souvenir_sku}"),
+        format!("/api/analyst/consensus?sku={souvenir_sku}"),
+    ] {
+        let hidden = send_json(&app, Method::GET, &uri, &[], None).await;
+        assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{uri}");
+        assert_eq!(hidden.json["error"]["code"], "sku_not_found", "{uri}");
+    }
+    for uri in [
+        format!("/api/vault/items?search={souvenir_sku}&per_page=10"),
+        format!("/api/market/items?search={souvenir_sku}&per_page=10"),
+        format!("/api/vault/intake?skus={souvenir_sku}"),
+        format!("/api/screener?search={souvenir_sku}"),
+    ] {
+        let hidden = send_json(&app, Method::GET, &uri, &[], None).await;
+        assert_eq!(hidden.status, StatusCode::OK, "{uri}");
+        assert_eq!(hidden.json["total"], 0, "{uri}");
+    }
     assert_eq!(screener.json["page"], 1);
     assert_eq!(screener.json["per_page"], 50);
-    assert_eq!(screener.json["total_pages"], 759);
+    assert_eq!(screener.json["total_pages"], 736);
     assert_eq!(screener.json["items"].as_array().map(Vec::len), Some(50));
     assert_eq!(screener.json["screens"], json!([]));
     let screener_row = &screener.json["items"][0];
@@ -716,47 +749,47 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
     assert_eq!(response.json["coverage"]["unavailable"], 162);
     assert_eq!(response.json["entry_counts"]["total"], 38_021);
     assert_eq!(response.json["entry_counts"]["catalog_skus"], 38_346);
-    assert_eq!(response.json["entry_counts"]["mapped_skus"], 36_204);
-    assert_eq!(response.json["entry_counts"]["resolved_entries"], 31_593);
-    assert_eq!(response.json["entry_counts"]["applied_live"], 23_953);
+    assert_eq!(response.json["entry_counts"]["mapped_skus"], 36_671);
+    assert_eq!(response.json["entry_counts"]["resolved_entries"], 32_059);
+    assert_eq!(response.json["entry_counts"]["applied_live"], 24_372);
     assert_eq!(
         response.json["fallback_counts"]["missing_market_hash_name"],
-        2_142
+        1_675
     );
-    assert_eq!(response.json["fallback_counts"]["missing_entry"], 4_611);
-    assert_eq!(response.json["fallback_counts"]["suggested_only"], 7_479);
+    assert_eq!(response.json["fallback_counts"]["missing_entry"], 4_612);
+    assert_eq!(response.json["fallback_counts"]["suggested_only"], 7_526);
     assert_eq!(response.json["fallback_counts"]["unavailable"], 161);
     assert_eq!(response.json["fallback_counts"]["invalid_reference"], 0);
-    assert_eq!(response.json["fallback_counts"]["total"], 14_393);
+    assert_eq!(response.json["fallback_counts"]["total"], 13_974);
     assert_eq!(
         response.json["confidence_counts"]["pricebook_live_median"],
-        23_953
+        24_372
     );
     assert_eq!(
         response.json["confidence_counts"]["catalog_heuristic_fallback"],
-        14_393
+        13_974
     );
-    assert_eq!(response.json["supply_tier_counts"]["tier_0"], 7_640);
-    assert_eq!(response.json["supply_tier_counts"]["tier_1"], 7_957);
-    assert_eq!(response.json["supply_tier_counts"]["tier_2"], 6_862);
-    assert_eq!(response.json["supply_tier_counts"]["tier_3"], 5_485);
-    assert_eq!(response.json["supply_tier_counts"]["tier_4"], 2_225);
-    assert_eq!(response.json["supply_tier_counts"]["tier_5"], 1_424);
-    assert_eq!(response.json["supply_tier_counts"]["total"], 31_593);
+    assert_eq!(response.json["supply_tier_counts"]["tier_0"], 7_687);
+    assert_eq!(response.json["supply_tier_counts"]["tier_1"], 8_058);
+    assert_eq!(response.json["supply_tier_counts"]["tier_2"], 6_953);
+    assert_eq!(response.json["supply_tier_counts"]["tier_3"], 5_580);
+    assert_eq!(response.json["supply_tier_counts"]["tier_4"], 2_282);
+    assert_eq!(response.json["supply_tier_counts"]["tier_5"], 1_499);
+    assert_eq!(response.json["supply_tier_counts"]["total"], 32_059);
 
     {
         let world = state.world.lock().await;
         assert!(world.vault_virtual_stock_enabled());
         assert!(world.vault.skus.len() < 128);
         assert!(world.vault.stock_units.len() < 128);
-        assert_eq!(world.market.supply_tiers.len(), 31_593);
+        assert_eq!(world.market.supply_tiers.len(), 32_059);
         assert_eq!(
             world
                 .applied_pricebook
                 .as_ref()
                 .expect("applied")
                 .supply_tier_counts,
-            [7_640, 7_957, 6_862, 5_485, 2_225, 1_424]
+            [7_687, 8_058, 6_953, 5_580, 2_282, 1_499]
         );
         let statuses = world.vault_all_category_statuses();
         assert!(
@@ -836,7 +869,7 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
         );
         assert!(world.vault_virtual_stock_enabled());
         assert!(world.vault.skus.len() < 128);
-        assert_eq!(world.market.supply_tiers.len(), 31_593);
+        assert_eq!(world.market.supply_tiers.len(), 32_059);
         assert!(
             world
                 .vault_all_category_statuses()

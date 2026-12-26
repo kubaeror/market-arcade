@@ -5,6 +5,7 @@
 
 mod common;
 
+use domain::catalog::DropEntry;
 use domain::enums::{Difficulty, LockKind, LockScope};
 use engine::items::{ContainerOpenRequest, ContainerPreview};
 use engine::mib::MibSignal;
@@ -285,6 +286,99 @@ fn bulk_limits_all_possible_and_deterministic_rng() {
     let first = run("A");
     let second = run("B");
     assert_eq!(first, second);
+}
+
+#[test]
+fn floatless_container_drop_normalizes_attributes_and_omits_wear() {
+    let (mut catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let floatless_base_id = "skin-41061f8a5cc4".to_string();
+    let floatless_sku_id = "skin-41061f8a5cc4_fn_normal".to_string();
+    let rarity = catalog
+        .base_items
+        .iter()
+        .find(|base| base.id == floatless_base_id)
+        .expect("bayonet base")
+        .rarity
+        .clone();
+    {
+        let base = catalog
+            .base_items
+            .iter_mut()
+            .find(|base| base.id == floatless_base_id)
+            .expect("bayonet base");
+        base.min_float_micro = None;
+        base.max_float_micro = None;
+    }
+    for sku in catalog
+        .skus
+        .iter_mut()
+        .filter(|sku| sku.base_id == floatless_base_id)
+    {
+        sku.min_float_micro = None;
+        sku.max_float_micro = None;
+        sku.wear = None;
+        sku.wear_name = None;
+    }
+    {
+        let container = catalog
+            .containers
+            .iter_mut()
+            .find(|container| container.sku == KEYLESS_SKU)
+            .expect("keyless container");
+        container.requires_key = false;
+        container.key_base_id = None;
+        container.key_sku = None;
+        container.key_name = None;
+        container.stat_trak_chance_bps = 0;
+        container.drop_table = vec![DropEntry {
+            target_base_id: floatless_base_id.clone(),
+            target_sku: floatless_sku_id.clone(),
+            target_kind: "unique_skin_variant".to_string(),
+            target_type: "skin".to_string(),
+            rarity: rarity.clone(),
+            group: rarity,
+            probability_bps: 10_000,
+            is_rare_special: true,
+            stat_trak_chance_bps: 0,
+            stat_trak_sku: None,
+        }];
+    }
+    let config = content.config.clone();
+    let mut world = engine::world::initialize_new_world(&catalog, &content, &config, 730, T0)
+        .expect("floatless-container world initializes");
+    let profile = world
+        .create_profile("Floatless Container", Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    world
+        .mint_stack(&profile, KEYLESS_SKU, 1, 100, "test", None, None)
+        .expect("container stack");
+    let result = world
+        .open_containers(&profile, &request(KEYLESS_SKU, Some(1), false), T0)
+        .expect("open floatless container");
+    assert_eq!(result.results.len(), 1);
+    let outcome = &result.results[0];
+    assert_eq!(outcome.sku, floatless_sku_id);
+    assert_eq!(outcome.float_micro, None);
+    assert_eq!(outcome.wear, None);
+    assert_eq!(outcome.min_float_micro, None);
+    assert_eq!(outcome.max_float_micro, None);
+    assert_eq!(outcome.float_percentile_bps, None);
+    assert_eq!(outcome.float_tier, None);
+    assert!(outcome.float_badges.is_empty());
+    assert_eq!(outcome.pattern_seed, Some(0));
+    assert_eq!(outcome.pattern_label, None);
+    let instance_id = outcome.instance_id.as_ref().expect("unique instance");
+    let instance = world
+        .inventory
+        .instances
+        .get(instance_id)
+        .expect("minted floatless instance");
+    assert_eq!(instance.float_micro, 0);
+    assert_eq!(instance.wear, None);
+    assert_eq!(instance.pattern_seed, Some(0));
+    assert_eq!(instance.pattern_tier, None);
+    assert_eq!(instance.pattern_label, None);
 }
 
 #[test]

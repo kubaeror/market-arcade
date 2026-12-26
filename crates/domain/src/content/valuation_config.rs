@@ -98,8 +98,19 @@ pub struct TapeImpactValuation {
     pub max_size_ratio_bps: i64,
     /// Liquidity proxy units per liquidity tier.
     pub size_reference_units: BTreeMap<String, i64>,
+    /// Liquidity proxy units per liquidity tier for Vault buyback prints.
+    #[serde(default = "default_vault_buyback_size_reference_units")]
+    pub vault_buyback_size_reference_units: BTreeMap<String, i64>,
     /// Relative credibility/weight of each venue in bps (10 000 = 1.0).
     pub venue_weights_bps: BTreeMap<String, i64>,
+}
+
+fn default_vault_buyback_size_reference_units() -> BTreeMap<String, i64> {
+    BTreeMap::from([
+        ("high".to_string(), 8),
+        ("medium".to_string(), 4),
+        ("low".to_string(), 2),
+    ])
 }
 
 impl Default for TapeImpactValuation {
@@ -114,10 +125,11 @@ impl Default for TapeImpactValuation {
                 ("medium".to_string(), 80),
                 ("low".to_string(), 25),
             ]),
+            vault_buyback_size_reference_units: default_vault_buyback_size_reference_units(),
             venue_weights_bps: BTreeMap::from([
                 ("market".to_string(), 10_000),
                 ("vault_retail".to_string(), 8_000),
-                ("vault_buyback".to_string(), 6_000),
+                ("vault_buyback".to_string(), 10_000),
                 ("exchange".to_string(), 5_000),
                 ("wanted".to_string(), 5_000),
                 ("otc".to_string(), 4_000),
@@ -205,7 +217,9 @@ impl ValuationConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{FvmValuation, MarketConfig, ValuationConfig};
+    use std::collections::BTreeMap;
+
+    use super::{FvmValuation, MarketConfig, TapeImpactValuation, ValuationConfig};
     use crate::error::DomainError;
 
     fn assert_invalid_market(mutate: impl FnOnce(&mut MarketConfig)) {
@@ -275,5 +289,36 @@ mod tests {
             serde_json::from_value(serde_json::to_value(FvmValuation::default()).unwrap())
                 .expect("fvm roundtrip");
         assert_eq!(fvm.min_cents, 1);
+    }
+
+    #[test]
+    fn tape_impact_buyback_defaults_and_legacy_field_serde_default() {
+        let defaults = TapeImpactValuation::default();
+        assert_eq!(
+            defaults.venue_weights_bps.get("vault_buyback"),
+            Some(&10_000)
+        );
+        assert_eq!(
+            defaults.vault_buyback_size_reference_units,
+            BTreeMap::from([
+                ("high".to_string(), 8),
+                ("medium".to_string(), 4),
+                ("low".to_string(), 2),
+            ])
+        );
+        let legacy = serde_json::json!({
+            "base_impact_bps": 2500,
+            "min_impact_cents": 1,
+            "max_print_impact_bps": 250,
+            "max_size_ratio_bps": 50_000,
+            "size_reference_units": {"high": 200, "medium": 80, "low": 25},
+            "venue_weights_bps": {"vault_buyback": 6_000}
+        });
+        let decoded: TapeImpactValuation = serde_json::from_value(legacy).expect("legacy impact");
+        assert_eq!(
+            decoded.vault_buyback_size_reference_units,
+            defaults.vault_buyback_size_reference_units
+        );
+        assert_eq!(decoded.venue_weights_bps.get("vault_buyback"), Some(&6_000));
     }
 }
