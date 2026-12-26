@@ -237,6 +237,15 @@ pub struct WantedAdView {
     /// Ad fields.
     #[serde(flatten)]
     pub ad: WantedAd,
+    /// Resolved catalog display name for `criteria.sku` when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sku_display_name: Option<String>,
+    /// Resolved catalog display name for `criteria.base_id` when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_display_name: Option<String>,
+    /// Resolved catalog display name for `criteria.required_sticker_sku`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_sticker_display_name: Option<String>,
     /// Units in the viewer's inventory matching the criteria.
     pub match_units: u64,
     /// Whether the viewer can currently fulfill at least one unit.

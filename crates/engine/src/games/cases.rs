@@ -219,10 +219,12 @@ impl World {
             }
             outcome_values.push(prize.estimated_value_cents);
             outcome_big_pull.push(prize.big_pull);
+            let display_name = trial.catalog.display_name_for_sku(&prize.sku);
             outcomes.push(GameOutcomeWire {
                 kind: prize.kind,
                 item_id: prize.item_id,
                 sku: prize.sku,
+                display_name,
                 estimated_value_cents: prize.estimated_value_cents,
                 roll_bps,
                 float_micro: prize.float_micro,

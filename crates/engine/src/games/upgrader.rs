@@ -858,10 +858,12 @@ impl World {
             delivered_big_pull = prize.big_pull;
             delivered_expected = Some(final_target_expected);
             delivered_actual = Some(prize.estimated_value_cents);
+            let display_name = trial.catalog.display_name_for_sku(&prize.sku);
             delivered_wire = Some(GameOutcomeWire {
                 kind: prize.kind,
                 item_id: prize.item_id,
                 sku: prize.sku,
+                display_name,
                 estimated_value_cents: prize.estimated_value_cents,
                 roll_bps: terminal_roll,
                 float_micro: prize.float_micro,

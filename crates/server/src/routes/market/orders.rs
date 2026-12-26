@@ -152,9 +152,18 @@ pub async fn my_orders(
     };
     let world = state.world.lock().await;
     let owner = verified_read_owner(&world, &claims)?;
-    let items = world.orders_for_owner(&owner, filter);
-    let ladders = world.ladders_for_owner(&owner);
-    let icebergs = world.icebergs_for_owner(&owner);
+    let mut items = world.orders_for_owner(&owner, filter);
+    for item in &mut items {
+        item.display_name = world.catalog.display_name_for_sku(&item.sku);
+    }
+    let mut ladders = world.ladders_for_owner(&owner);
+    for ladder in &mut ladders {
+        ladder.display_name = world.catalog.display_name_for_sku(&ladder.sku);
+    }
+    let mut icebergs = world.icebergs_for_owner(&owner);
+    for iceberg in &mut icebergs {
+        iceberg.display_name = world.catalog.display_name_for_sku(&iceberg.sku);
+    }
     Ok(Json(MyOrdersResponse {
         total: items.len(),
         items,

@@ -226,6 +226,8 @@ fn lines_for(
                 side: "receive".to_string(),
                 instance_id: None,
                 sku: item.sku.clone(),
+                display_name: (!item.name.trim().is_empty() && item.name.trim() != item.sku)
+                    .then(|| item.name.clone()),
                 qty,
                 fvm_cents: item
                     .fvm_cents
@@ -243,6 +245,8 @@ fn lines_for(
                 side: "receive".to_string(),
                 instance_id: item.instance_id.clone(),
                 sku: item.sku.clone(),
+                display_name: (!item.name.trim().is_empty() && item.name.trim() != item.sku)
+                    .then(|| item.name.clone()),
                 qty: 1,
                 fvm_cents: item.fvm_cents,
                 partner_value_cents: item.partner_value_cents,

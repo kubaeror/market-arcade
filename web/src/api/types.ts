@@ -1176,6 +1176,7 @@ export interface OrderView {
   id: string
   owner_id: string
   sku: string
+  display_name?: string | null
   side: OrderSide
   kind: OrderKind | string
   price_cents: number | null
@@ -1307,6 +1308,7 @@ export interface IcebergView {
   id: string
   owner_id: string
   sku: string
+  display_name?: string | null
   side: OrderSide
   price_cents: number
   tip_qty: number
@@ -1350,6 +1352,7 @@ export interface LadderView {
   id: string
   owner_id: string
   sku: string
+  display_name?: string | null
   side: OrderSide
   total_qty: number
   start_price_cents: number
@@ -2420,6 +2423,7 @@ export interface CheckoutLineView {
 export interface CheckoutChange {
   index: number
   sku: string
+  display_name?: string | null
   instance_id: string | null
   expected_unit_price_cents: number | null
   current_unit_price_cents: number
@@ -2480,6 +2484,7 @@ export interface BuybackLineQuote {
   kind: string
   instance_id: string | null
   sku: string
+  display_name?: string | null
   qty: number
   unit_price_cents: number
   line_total_cents: number
@@ -3189,6 +3194,7 @@ export interface ExchangeLineQuote {
   side: 'give' | 'receive' | string
   instance_id: string | null
   sku: string
+  display_name?: string | null
   qty: number
   fvm_cents: number
   partner_value_cents: number
@@ -3240,6 +3246,21 @@ export type ExchangeOfferStatus =
   | 'cancelled'
   | 'expired'
 
+export interface OfferInstanceSummary {
+  instance_id: string
+  sku: string
+  display_name?: string | null
+  image?: string | null
+  rarity?: string | null
+  rarity_name?: string | null
+  rarity_color?: string | null
+  float_micro?: number | null
+  wear?: string | null
+  edition?: string | null
+  pattern_tier?: string | null
+  pattern_label?: string | null
+}
+
 export interface ExchangeOffer {
   id: string
   profile_id: string
@@ -3265,6 +3286,8 @@ export interface ExchangeOffer {
   created_at_ms: number
   expires_at_ms: number
   settlement: ExchangeSettlement | null
+  /** Resolved partner/profile unique-instance summaries for offer tiles. */
+  instance_details?: OfferInstanceSummary[]
 }
 
 export interface ExchangeOffersResponse {
@@ -3418,6 +3441,7 @@ export interface ShopTradeIssue {
   code: string
   message: string
   sku?: string | null
+  display_name?: string | null
   instance_id?: string | null
 }
 
@@ -3552,6 +3576,9 @@ export interface WantedAd {
 }
 
 export interface WantedAdView extends WantedAd {
+  sku_display_name?: string | null
+  base_display_name?: string | null
+  required_sticker_display_name?: string | null
   match_units: number
   for_you: boolean
 }

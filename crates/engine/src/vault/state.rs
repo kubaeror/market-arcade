@@ -548,6 +548,9 @@ pub struct CheckoutChange {
     pub index: usize,
     /// SKU id of the line.
     pub sku: String,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Unique instance id when the line references an instance.
     #[serde(default)]
     pub instance_id: Option<String>,

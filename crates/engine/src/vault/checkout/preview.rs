@@ -248,6 +248,7 @@ impl crate::world::World {
                 changed_lines.push(CheckoutChange {
                     index: line.index,
                     sku: line.sku.clone(),
+                    display_name: self.catalog.display_name_for_sku(&line.sku),
                     instance_id: line.instance_id.clone(),
                     expected_unit_price_cents: expected,
                     current_unit_price_cents: line.unit_price_cents,
@@ -264,6 +265,7 @@ impl crate::world::World {
             changed_lines.push(CheckoutChange {
                 index: lines.len(),
                 sku: "total".to_string(),
+                display_name: None,
                 instance_id: None,
                 expected_unit_price_cents: request.expected_total_cents,
                 current_unit_price_cents: total_cents,

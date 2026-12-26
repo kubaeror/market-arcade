@@ -247,6 +247,7 @@ export interface GameOutcomeWire {
   kind: GameOutcomeKind
   item_id: string
   sku: string
+  display_name?: string | null
   estimated_value_cents: number
   roll_bps: number
   float_micro?: number | null
@@ -498,6 +499,7 @@ export interface GameOutcomeRef {
   kind: GameResultItemKind
   item_id: string
   sku: string
+  display_name?: string | null
   estimated_value_cents?: number
   locked?: boolean
   lock_scope?: string | null
@@ -525,6 +527,7 @@ export interface GameResultSellLine {
   kind: GameResultItemKind
   item_id: string
   sku: string
+  display_name?: string | null
   qty: number
   current_intrinsic_value_cents: number | null
   selected: boolean

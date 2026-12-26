@@ -663,12 +663,14 @@ pub(super) fn plan_shop_trade(
                     code: reason.clone(),
                     message: message.clone(),
                     sku: Some(line.sku.clone()),
+                    display_name: world.catalog.display_name_for_sku(&line.sku),
                     instance_id: line.instance_id.clone(),
                 });
             }
             changed_lines.push(CheckoutChange {
                 index: line.index,
                 sku: line.sku.clone(),
+                display_name: world.catalog.display_name_for_sku(&line.sku),
                 instance_id: line.instance_id.clone(),
                 expected_unit_price_cents: item.expected_unit_price_cents,
                 current_unit_price_cents: line.unit_price_cents,
@@ -685,6 +687,7 @@ pub(super) fn plan_shop_trade(
         changed_lines.push(CheckoutChange {
             index: line_count,
             sku: "total".to_string(),
+            display_name: None,
             instance_id: None,
             expected_unit_price_cents: Some(expected),
             current_unit_price_cents: receive_value_cents,
@@ -701,6 +704,7 @@ pub(super) fn plan_shop_trade(
         changed_lines.push(CheckoutChange {
             index: line_count.saturating_add(1),
             sku: "give_value".to_string(),
+            display_name: None,
             instance_id: None,
             expected_unit_price_cents: Some(expected),
             current_unit_price_cents: give_value_cents,
@@ -717,6 +721,7 @@ pub(super) fn plan_shop_trade(
         changed_lines.push(CheckoutChange {
             index: line_count.saturating_add(2),
             sku: "topup".to_string(),
+            display_name: None,
             instance_id: None,
             expected_unit_price_cents: Some(expected),
             current_unit_price_cents: required_topup_cents,
@@ -754,6 +759,7 @@ pub(super) fn plan_shop_trade(
             code: "shop_trade_conflict".to_string(),
             message,
             sku: None,
+            display_name: None,
             instance_id: None,
         });
     }
@@ -764,6 +770,7 @@ pub(super) fn plan_shop_trade(
                 "Give-side value {give_value_cents} cents exceeds receive-side value {receive_value_cents} cents; excess value is not paid out"
             ),
             sku: None,
+            display_name: None,
             instance_id: None,
         });
     }
@@ -774,6 +781,7 @@ pub(super) fn plan_shop_trade(
                 "Vault Balance {wallet_vault_cents} cents is short of the {required_topup_cents}-cent top-up"
             ),
             sku: None,
+            display_name: None,
             instance_id: None,
         });
     }

@@ -379,6 +379,7 @@ fn vault_checkout_conflict_serializes_changed_lines_and_total() {
     let changed_lines = vec![CheckoutChange {
         index: 1,
         sku: "skin-a".to_string(),
+        display_name: None,
         instance_id: Some("item-1".to_string()),
         expected_unit_price_cents: Some(100),
         current_unit_price_cents: 120,

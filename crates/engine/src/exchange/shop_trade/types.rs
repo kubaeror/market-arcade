@@ -161,6 +161,9 @@ pub struct ShopTradeIssue {
     /// Related SKU, if any.
     #[serde(default)]
     pub sku: Option<String>,
+    /// Resolved catalog display name for `sku` when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Related unique instance id, if any.
     #[serde(default)]
     pub instance_id: Option<String>,

@@ -616,6 +616,64 @@ impl CatalogIndex {
         self.bases.get(base_id)
     }
 
+    /// Resolves the catalog display name for a SKU, base id or container id.
+    ///
+    /// Prefers the exact SKU display name, then container/base metadata so
+    /// preview/history DTOs can expose a real name without falling back to the
+    /// raw identifier. Returns `None` when the catalog has no usable name.
+    #[must_use]
+    pub fn display_name_for_sku(&self, sku: &str) -> Option<String> {
+        let trimmed = sku.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some(meta) = self.skus.get(trimmed) {
+            let name = meta.display_name.trim();
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+            if let Some(base) = self.bases.get(&meta.base_id) {
+                let name = base.name.trim();
+                if !name.is_empty() {
+                    return Some(name.to_string());
+                }
+            }
+        }
+        if let Some(container) = self.containers_by_sku.get(trimmed) {
+            let name = container.name.trim();
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+        if let Some(base) = self.bases.get(trimmed) {
+            let name = base.name.trim();
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+        if let Some(container) = self.containers_by_id.get(trimmed) {
+            let name = container.name.trim();
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+        if let Some(stripped) = trimmed.strip_suffix("_stack") {
+            if let Some(base) = self.bases.get(stripped) {
+                let name = base.name.trim();
+                if !name.is_empty() {
+                    return Some(name.to_string());
+                }
+            }
+            if let Some(container) = self.containers_by_id.get(stripped) {
+                let name = container.name.trim();
+                if !name.is_empty() {
+                    return Some(name.to_string());
+                }
+            }
+        }
+        None
+    }
+
     fn sku_base_meta(&self, sku: &str) -> Option<(&SkuMeta, Option<&BaseMeta>)> {
         let meta = self.skus.get(sku)?;
         let base = self.bases.get(&meta.base_id);

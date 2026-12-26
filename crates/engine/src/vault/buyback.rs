@@ -50,6 +50,9 @@ pub struct BuybackLineQuote {
     pub instance_id: Option<String>,
     /// SKU id.
     pub sku: String,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Units sold.
     pub qty: u64,
     /// Unit buyback quote in cents.
@@ -167,6 +170,7 @@ impl crate::world::World {
                 kind: line.kind.clone(),
                 instance_id: line.instance_id.clone(),
                 sku: line.sku.clone(),
+                display_name: self.catalog.display_name_for_sku(&line.sku),
                 qty: line.qty,
                 unit_price_cents: line.unit_price_cents,
                 line_total_cents: line.line_total_cents,

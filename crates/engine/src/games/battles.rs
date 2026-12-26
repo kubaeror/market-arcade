@@ -966,6 +966,7 @@ impl World {
                 kind: prize.kind,
                 item_id: prize.item_id.clone(),
                 sku: prize.sku.clone(),
+                display_name: trial.catalog.display_name_for_sku(&prize.sku),
                 estimated_value_cents: prize.estimated_value_cents,
                 roll_bps: outcome.roll_bps,
                 float_micro: prize.float_micro,

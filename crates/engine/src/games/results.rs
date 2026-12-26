@@ -78,6 +78,9 @@ pub struct GameResultSellLine {
     pub item_id: String,
     /// Resolved SKU (empty when the reference cannot be resolved).
     pub sku: String,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Units represented by this reference (`1` for instances; requested stack
     /// quantity for stack lines, aggregated across repeated refs).
     pub qty: u32,
@@ -480,6 +483,7 @@ impl World {
                     lines.push(GameResultSellLine {
                         kind: resolved.kind,
                         item_id: resolved.item_id,
+                        display_name: self.catalog.display_name_for_sku(&resolved.sku),
                         sku: resolved.sku,
                         qty: resolved.qty,
                         current_intrinsic_value_cents: Some(resolved.value_cents),
@@ -494,6 +498,10 @@ impl World {
                     lines.push(GameResultSellLine {
                         kind: item.kind,
                         item_id: item.item_id.clone(),
+                        display_name: ref_error
+                            .sku
+                            .as_deref()
+                            .and_then(|sku| self.catalog.display_name_for_sku(sku)),
                         sku: ref_error.sku.clone().unwrap_or_default(),
                         qty: item.qty,
                         current_intrinsic_value_cents: None,
@@ -629,6 +637,7 @@ impl World {
                 skipped.push(GameResultSellLine {
                     kind: item.kind,
                     item_id: value.item_id.clone(),
+                    display_name: self.catalog.display_name_for_sku(&value.sku),
                     sku: value.sku.clone(),
                     qty: value.qty,
                     current_intrinsic_value_cents: Some(value.value_cents),

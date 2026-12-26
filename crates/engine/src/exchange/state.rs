@@ -304,6 +304,9 @@ pub struct ExchangeLineQuote {
     pub instance_id: Option<String>,
     /// SKU id.
     pub sku: String,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Units.
     pub qty: u64,
     /// Base FVM in cents for the line.

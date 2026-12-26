@@ -1196,6 +1196,9 @@ pub struct GameOutcomeWire {
     pub item_id: String,
     /// Exact delivered SKU.
     pub sku: String,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Estimated intrinsic value in cents.
     pub estimated_value_cents: i64,
     /// Case/battle/upgrader roll in bps.
@@ -1255,6 +1258,7 @@ impl CompactOutcome {
             kind: self.kind,
             item_id: self.item_id.clone(),
             sku: self.sku.clone(),
+            display_name: None,
             estimated_value_cents: self.estimated_value_cents,
             roll_bps: self.roll_bps,
             float_micro: self.float_micro,

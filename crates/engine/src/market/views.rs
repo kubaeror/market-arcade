@@ -15,6 +15,9 @@ pub struct OrderView {
     pub owner_id: String,
     /// SKU id.
     pub sku: String,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Buy or sell.
     pub side: OrderSide,
     /// Stored kind (`limit` or `market`).
@@ -79,6 +82,7 @@ impl From<&Order> for OrderView {
             id: order.id.clone(),
             owner_id: order.owner_id.clone(),
             sku: order.sku.clone(),
+            display_name: None,
             side: order.side,
             kind: order.kind,
             price_cents: order.price_cents,
@@ -109,6 +113,9 @@ pub struct IcebergView {
     pub owner_id: String,
     /// SKU id.
     pub sku: String,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Buy or sell.
     pub side: OrderSide,
     /// Limit price in cents.
@@ -286,6 +293,9 @@ pub struct LadderView {
     pub owner_id: String,
     /// SKU id.
     pub sku: String,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Buy or sell.
     pub side: OrderSide,
     /// Total quantity.
