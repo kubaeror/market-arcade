@@ -475,6 +475,7 @@ snapshots grew with the expanded 4 108-SKU catalog.
 | Snapshot decode (`from_slice` + `World::from_snapshot_value`) | **85 ms** (87 ms) | load once at startup |
 | In-memory `WorldStore` save + load | **68 ms** (54 ms) | includes move/clone of snapshot value in test |
 | 30-day offline catch-up (engine test, existing evidence from Task 11) | 46.09 s | release ≤ 60 s; `cargo test --release -p engine --test sim_flow release_30_day --ignored --nocapture` |
+| T48 1,000-agent staged scheduler (24 ticks, 100 actions/tick, debug) | **17.4 s** (`speed_fairness` debug run; 17.3–17.7 s range) | test asserts debug < 60 s, release < 8 s; bounded 48-SKU book and ≤256 quiet inventory visits/tick |
 
 Snapshot histories are bounded as described in `docs/ARCHITECTURE.md` (Global
 Tape 5 000, 500 tick candles/SKU, 100 recent trades/SKU, 1 000 terminal market

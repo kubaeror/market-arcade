@@ -429,6 +429,8 @@ pub fn initialize_new_world_with_pricebook(
         next_session_serial: 1,
         active_session: None,
         speed: 1,
+        speed_epoch: 0,
+        deadlines: crate::sim::deadlines::DeadlineState::default(),
         session_ended_at_ms: None,
         last_catchup: None,
         ledger: Vec::new(),

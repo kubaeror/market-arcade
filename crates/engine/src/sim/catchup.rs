@@ -270,6 +270,9 @@ impl World {
         if deferred && let Some(progress) = self.catchup_progress.as_mut() {
             progress.session_id.clone_from(&session_id);
         }
+        if self.speed != session_speed {
+            self.speed_epoch = self.speed_epoch.saturating_add(1);
+        }
         self.speed = session_speed;
         self.session_ended_at_ms = None;
         if !deferred {
@@ -319,7 +322,9 @@ impl World {
             step.world_time_ms = self.world_time_ms;
             return step;
         }
-        let chunk = remaining.min(max_ticks.max(1));
+        let chunk = remaining.min(max_ticks.max(1)).min(u64::from(
+            self.rules.simulation.scheduler.max_catchup_ticks_per_batch,
+        ));
         let tick_ms = self.rules.tick_ms.max(1);
         let start_tick = progress.start_world_ms.div_euclid(tick_ms);
         let first_tick_index = start_tick.saturating_add(1);
@@ -500,7 +505,7 @@ impl World {
             let step = self.advance_catchup_step(chunk);
             let spent = step.processed_ticks.saturating_sub(before);
             *budget = budget.saturating_sub(spent);
-            if spent == 0 || !step.done {
+            if spent == 0 {
                 break;
             }
         }
@@ -574,6 +579,9 @@ impl World {
             self.catchup_progress = None;
         }
         self.active_session = None;
+        if self.speed != 1 {
+            self.speed_epoch = self.speed_epoch.saturating_add(1);
+        }
         self.speed = 1;
         self.session_ended_at_ms = Some(now_ms);
         if let Some(profile) = self.profile_mut(&active.profile_id) {

@@ -330,7 +330,17 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   `max_actions_per_agent_per_tick` 4, `max_actions_per_archetype_per_tick`
   120, `max_actions_per_venue_per_tick` 160, `tick_deadline_ms` 250,
   `catchup_deadline_ms` 5000, `max_catchup_ticks_per_batch` 64 (bounded,
-  positive budgets for T30/T48).
+  positive budgets; T48 validates that `agent_actions_per_tick ×
+  fairness_window_ticks` covers all enabled population bands and each
+  archetype cap × window covers that band, and caps catch-up batches at
+  `max_catchup_ticks_per_batch`). T48 extends T30 with a deterministic
+  archetype-interleaved weighted round-robin agent cursor, overdue-first
+  window safety net, speed-scaled action-budget share (x1 full, x1000 3 076
+  bps, floored to preserve the fairness window), persistent starvation/
+  late-skip/fairness counters and the fixed-order deterministic deadline
+  pipeline (`engine::sim::deadlines`). Staged `population.enabled=false`
+  remains committed until T61 flips the default to 1,000 after T46/T47/T49/
+  T50 land.
 - `liquidity`: `desk_shards` 32, `min_desks_per_sku` 2 (at least two
   independent desks per tradable SKU), `levels_per_side` 3, `quote_ttl_ticks`
   5, `requote_interval_ticks` 1, `max_quote_units` 100,

@@ -71,6 +71,9 @@ impl World {
             action_count: 0,
             last_action_kind: None,
         };
+        if self.speed != speed {
+            self.speed_epoch = self.speed_epoch.saturating_add(1);
+        }
         self.speed = speed;
         self.session_ended_at_ms = None;
         self.catchup_progress = None;
@@ -84,6 +87,9 @@ impl World {
 
     pub(crate) fn end_active_session(&mut self, now_ms: i64) -> Option<SessionEnded> {
         let active = self.active_session.take()?;
+        if self.speed != 1 {
+            self.speed_epoch = self.speed_epoch.saturating_add(1);
+        }
         self.speed = 1;
         self.session_ended_at_ms = Some(now_ms);
         if let Some(profile) = self.profile_mut(&active.profile_id) {
@@ -184,6 +190,9 @@ impl World {
             return Err(WorldError::InvalidSpeed { speed });
         }
         self.advance_online_to(now_ms);
+        if self.speed != speed {
+            self.speed_epoch = self.speed_epoch.saturating_add(1);
+        }
         self.speed = speed;
         if let Some(session) = self.active_session.as_mut() {
             session.speed = speed;

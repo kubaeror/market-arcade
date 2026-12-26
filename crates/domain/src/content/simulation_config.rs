@@ -116,6 +116,8 @@ impl SimulationConfig {
     pub fn validate(&self) -> Result<(), DomainError> {
         self.population.validate()?;
         self.scheduler.validate()?;
+        self.scheduler
+            .validate_population_coherence(&self.population)?;
         self.liquidity.validate()?;
         self.volatility.validate()?;
         self.agent_models.validate()?;
@@ -346,6 +348,43 @@ impl SimulationSchedulerConfig {
             return Err(invalid_config(
                 "simulation.scheduler deadline/catch-up budgets must be positive",
             ));
+        }
+        if self.max_catchup_ticks_per_batch > 10_000 {
+            return Err(invalid_config(
+                "simulation.scheduler.max_catchup_ticks_per_batch must be <= 10000",
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_population_coherence(
+        &self,
+        population: &SimulationPopulationConfig,
+    ) -> Result<(), DomainError> {
+        if !population.enabled || population.bands.is_empty() {
+            return Ok(());
+        }
+        let window = u128::from(self.fairness_window_ticks.max(1));
+        let total_slots = u128::from(self.agent_actions_per_tick) * window;
+        let total_agents: u128 = population
+            .bands
+            .values()
+            .map(|count| u128::from(*count))
+            .sum();
+        if total_agents > total_slots {
+            return Err(invalid_config(
+                "simulation.scheduler agent_actions_per_tick * fairness_window_ticks must cover all active population bands",
+            ));
+        }
+        let archetype_slots = u128::from(self.max_actions_per_archetype_per_tick) * window;
+        if let Some((archetype, count)) = population
+            .bands
+            .iter()
+            .find(|(_, count)| u128::from(**count) > archetype_slots)
+        {
+            return Err(invalid_config(format!(
+                "simulation.scheduler max_actions_per_archetype_per_tick * fairness_window_ticks cannot serve archetype `{archetype}` band of {count} within the window"
+            )));
         }
         Ok(())
     }

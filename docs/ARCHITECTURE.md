@@ -921,6 +921,26 @@ inside each tick is set to the tick boundary timestamp, then restored to the
 batch end. `advance_ticks` is used by the clock ticker, offline catch-up, the
 `/api/test/ticks` helper and the harness.
 
+**Deterministic deadline pipeline (T48).** Every stage below runs through
+`World::run_deadline_stage(crate::sim::deadlines::DeadlineStage::…)` with the
+exact `tick_end_ms`, independently of the bounded agent action budget. The
+persisted `World::deadlines` state records `ticks`, per-stage last tick,
+`stage_runs`, idempotent `late_skips` and skipped-tick `missed_stage_ticks`;
+transient `World::deadline_last_tick_stats()` exposes per-tick stage order and
+the configured `tick_deadline_ms` for T50/T58. Deadlines (interest/loans/margin
+grace, offers/wanted/Quiet/lots, promos, booms, predictions, Armory rotation)
+therefore fire on the first tick whose boundary meets the deadline at x1,
+x1000 and chunked catch-up. Catch-up steps apply at most
+`simulation.scheduler.max_catchup_ticks_per_batch` ticks per batch (restart
+recovery loops batches within its tick budget). The T30 scheduler uses a
+persistent archetype-interleaved weighted round-robin cursor
+(`agent_cursor`), overdue-first window enforcement and speed-scaled budgets
+(`SpeedSemantics::scheduler_action_budget_bps`: x1 10 000 bps, x1000 3 076 bps
+with a fairness window floor); `bot_scheduler_counters()` exposes cumulative
+actions/starved/late-skip/fairness/max-gap counters and
+`SpeedSemantics::replay_key`/`World::speed_replay_key()` bind seed, active
+speed and `World::speed_epoch`.
+
 For each history index `h` from 1 (oldest crossed tick) to `ticks`:
 
 1. **Calendar boundaries** — `run_boundaries(tick_end_ms)`: week boundary

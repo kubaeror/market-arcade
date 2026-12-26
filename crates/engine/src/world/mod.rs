@@ -101,6 +101,15 @@ pub struct World {
     /// Current world speed (1 when no session is active).
     #[serde(default = "speed_one")]
     pub speed: u64,
+    /// Monotonic speed-change epoch for deterministic replay keys.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub speed_epoch: u64,
+    /// Deterministic deadline pipeline counters/order (T48).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::sim::deadlines::DeadlineState::is_empty"
+    )]
+    pub deadlines: crate::sim::deadlines::DeadlineState,
     /// Real UTC timestamp when the last session ended.
     #[serde(default)]
     pub session_ended_at_ms: Option<i64>,
@@ -297,6 +306,11 @@ const fn speed_one() -> u64 {
     1
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
 const fn serial_one() -> u64 {
     1
 }
@@ -306,6 +320,26 @@ impl World {
     #[must_use]
     pub fn is_allowed_speed(&self, speed: u64) -> bool {
         self.rules.speed_presets.contains(&speed)
+    }
+
+    /// Shared speed semantics bound to the T28a volatility config.
+    #[must_use]
+    pub fn speed_semantics(&self) -> crate::sim::SpeedSemantics {
+        crate::sim::SpeedSemantics::from_config(&self.rules.simulation.volatility)
+    }
+
+    /// Active effective speed (offline/catch-up x1, session speed or world speed).
+    #[must_use]
+    pub fn active_speed(&self) -> u64 {
+        self.market_active_speed()
+    }
+
+    /// Deterministic replay key binding seed, active speed, speed epoch and
+    /// volatility multiplier bound.
+    #[must_use]
+    pub fn speed_replay_key(&self) -> String {
+        self.speed_semantics()
+            .replay_key(self.seed, self.active_speed(), self.speed_epoch)
     }
 
     /// Looks up a profile by id.
