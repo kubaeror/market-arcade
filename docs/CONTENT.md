@@ -359,7 +359,21 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   `max_attention_candidates` 64, `memory_horizon_ticks` 2880,
   `max_signal_memory_entries` 64, `learning_rate_bps` 500,
   `max_model_weight_bps` 10000, `max_belief_deviation_bps` 2500,
-  `signal_decay_ticks` 288.
+  `signal_decay_ticks` 288. `engine::sim::bots::models` derives a bounded
+  `AgentBehaviorProfile` deterministically from T28 traits/archetype/identity
+  (value/momentum/inventory-skew/risk/horizon/attention/private-bias/learning
+  fields) and combines T40 derived mid/vol/momentum, T42 fundamentals, T41
+  supply pressure, regime, and bounded public/private signals into reservation
+  quotes/order intentions across market-maker, flipper, sniper,
+  collector/unboxer, whale, casual and analyst paths. Per-agent persisted
+  `AgentModelState` stores only bounded learned belief/value deltas, learning
+  counters, last decision tick and a compact signal queue (hard caps: 6 signal
+  entries and 1,024 serialized bytes per agent, plus config caps), omitted
+  when empty and clamped on snapshot hydration. Read hooks
+  (`agent_behavior_profile`, `agent_reservation_price`, `agent_forecast_inputs`,
+  `agent_model_read_view`/`agent_model_metrics`/`agent_model_state_bytes`) are
+  exposed for T44/T50/T53/T58; `record_agent_signal` and
+  `record_agent_realized_outcome` reject future ticks and enforce caps.
 - `fundamentals` (T42/T44): `enabled` true (when false T42 anchors are
   market-only, sparse flows/pressure and agent fundamental overrides are
   disabled), `demand_cycle_ticks` 288,

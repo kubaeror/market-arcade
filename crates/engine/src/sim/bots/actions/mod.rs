@@ -56,11 +56,12 @@ impl World {
     }
 
     pub(crate) fn bot_note_action(&mut self, firm_id: &str, tick_end_ms: i64) {
+        let tick = u64::try_from(tick_end_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
         if let Some(bot) = self.bots.bots.get_mut(firm_id) {
-            bot.memory.last_action_tick =
-                Some(u64::try_from(tick_end_ms / self.rules.tick_ms.max(1)).unwrap_or(0));
+            bot.memory.last_action_tick = Some(tick);
             bot.memory.observations = bot.memory.observations.saturating_add(1);
         }
+        self.bot_model_note_decision(firm_id, tick);
         self.bots.total_actions = self.bots.total_actions.saturating_add(1);
     }
 
@@ -210,6 +211,22 @@ impl World {
                     crate::progression::armory::XP_MARKET_FILL,
                     now_ms,
                 );
+                // T43 realized-outcome learning: average fill edge vs current
+                // public FVM, bounded and deterministic.
+                let avg_price = if filled_qty > 0 {
+                    gross / i64::try_from(filled_qty).unwrap_or(1).max(1)
+                } else {
+                    0
+                };
+                let fair = self.sku_fvm_cents(sku).max(1);
+                let edge_bps = if side == "buy" {
+                    crate::valuation::mul_div_sat(fair.saturating_sub(avg_price), 10_000, fair)
+                } else {
+                    crate::valuation::mul_div_sat(avg_price.saturating_sub(fair), 10_000, fair)
+                }
+                .clamp(-2_000, 2_000);
+                let tick = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
+                let _ = self.record_agent_realized_outcome(firm_id, sku, edge_bps, tick);
                 true
             } else {
                 false
@@ -411,5 +428,6 @@ impl World {
 }
 
 mod market;
+mod models;
 mod orchestrate;
 mod strategy;

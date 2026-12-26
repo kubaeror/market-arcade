@@ -391,6 +391,7 @@ impl World {
         let migrated = migrate_snapshot(value)?;
         let mut world: Self = serde_json::from_value(migrated)
             .map_err(|err| WorldError::Snapshot(err.to_string()))?;
+        world.hydrate_agent_models();
         world.rebuild_market_book_index();
         world.validate_invariants()?;
         Ok(world)

@@ -4,6 +4,7 @@ use super::super::scheduler::{BotActionOutcome, BotOpportunityQueues};
 use super::*;
 
 impl World {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn prediction_probability_bps(
         &self,
         firm: &BotFirm,
@@ -87,6 +88,51 @@ impl World {
             "league_rank_top" => 4_500,
             _ => 5_000,
         };
+        if self.rules.simulation.agent_models.enabled {
+            let profile = self.bot_behavior_profile(firm);
+            let state = self.bot_model_state(firm);
+            let config = &self.rules.simulation.agent_models;
+            let sku = market.params.sku.as_deref();
+            let key = sku.unwrap_or(&market.id);
+            let private_noise = crate::sim::bots::models::signals::agent_model_private_noise_bps(
+                self.seed, &firm.id, key, tick, config,
+            );
+            let public_signal = sku.map_or(0, |sku| {
+                self.bot_public_signal_bps(firm, sku, self.world_time_ms, 0)
+            });
+            let consensus_change = sku.map_or(0, |sku| {
+                self.leagues
+                    .analyst
+                    .consensus
+                    .get(sku)
+                    .map_or(0, |snapshot| snapshot.expected_change_bps)
+            });
+            let price_momentum_bps = if market.price_history.len() >= 2 {
+                let len = market.price_history.len();
+                let previous = market.price_history[len - 2].price_yes_cents.max(1);
+                let last = market.price_history[len - 1].price_yes_cents;
+                mul_div_sat(last.saturating_sub(previous), 10_000, previous).clamp(-1_500, 1_500)
+            } else {
+                0
+            };
+            let adjust = crate::sim::bots::models::analyst::probability_adjustment_bps(
+                &profile,
+                &state,
+                consensus_change,
+                price_momentum_bps,
+                private_noise,
+                config,
+            );
+            let attention_weight =
+                crate::sim::bots::models::analyst::attention_weight_bps(&profile, config);
+            let signal_component = mul_div_sat(
+                public_signal.clamp(-2_000, 2_000),
+                attention_weight,
+                100_000,
+            )
+            .clamp(-250, 250);
+            return (p + bias / 4 + adjust + signal_component).clamp(200, 9_800);
+        }
         let noise = i64::try_from(
             domain::rng::splitmix64(
                 self.seed
@@ -148,9 +194,11 @@ impl World {
             return false;
         }
         let tick = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
+        let attention = usize::from(self.bot_behavior_profile(firm).attention_limit).max(1);
+        let max_markets = market_ids.len().min(attention.max(max_trades));
         let mut trades = 0usize;
         let mut traded_any = false;
-        for market_id in market_ids {
+        for market_id in market_ids.iter().take(max_markets) {
             if trades >= max_trades {
                 break;
             }

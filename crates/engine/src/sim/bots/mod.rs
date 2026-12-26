@@ -14,6 +14,7 @@ mod directory;
 mod identity;
 mod init;
 mod lifecycle;
+pub mod models;
 mod scheduler;
 mod venues;
 
@@ -24,6 +25,16 @@ pub use directory::{
 };
 pub use identity::{GeneratedIdentity, generate_agent_identity};
 pub use init::{population_targets, try_population_targets};
+pub use models::{
+    AgentBehaviorProfile, AgentModelInputs, AgentModelMetrics, AgentModelReadView, AgentModelState,
+    AgentModelStyle, AgentOrderIntention, AgentOrderSide, AgentPublicSignalBoard,
+    AgentReservationQuote, AgentSignalKind, AgentSignalMemory, MAX_AGENT_MODEL_STATE_BYTES,
+    MAX_ATTENTION_LIMIT, MAX_HORIZON_TICKS, MAX_INVENTORY_SKEW_BPS, MAX_LEARNED_WEIGHT_DELTA_BPS,
+    MAX_LEARNING_RATE_BPS, MAX_PERSISTED_SIGNAL_ENTRIES, MAX_PRIVATE_SIGNAL_BIAS_BPS,
+    MAX_SIGNAL_BOARD_ENTRIES, MAX_SIGNAL_SKU_LEN, MAX_STORED_SIGNAL_DELTA_BPS, MIN_HORIZON_TICKS,
+    SIGNAL_BOARD_SCAN_LIMIT, agent_model_private_noise_bps, compute_agent_order_intention,
+    compute_agent_reservation_quote,
+};
 pub use scheduler::{
     BotActivityCounters, BotActivityMetrics, BotSchedulerState, BotSchedulerTickStats, BotVenue,
 };
@@ -175,6 +186,10 @@ pub struct BotFirm {
     /// Parent firm id for spin-off agents (ownership link; absent otherwise).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_firm_id: Option<String>,
+    /// Bounded per-agent model state (beliefs, signal queue, learning
+    /// counters); omitted while empty for legacy snapshots.
+    #[serde(default, skip_serializing_if = "AgentModelState::is_empty")]
+    pub model_state: AgentModelState,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -402,6 +417,9 @@ pub struct BotsState {
     /// Transient per-tick bot book cache (never persisted).
     #[serde(skip, default)]
     pub(crate) book_cache: Option<BotBookCache>,
+    /// Transient per-tick bounded public signal board (never persisted).
+    #[serde(skip, default)]
+    pub(crate) signal_board: Option<AgentPublicSignalBoard>,
 }
 
 const fn one() -> u64 {

@@ -272,6 +272,7 @@ impl World {
             weekly_budget_overridden: false,
             joined_at_ms: now_ms,
             parent_firm_id: None,
+            model_state: crate::sim::bots::AgentModelState::default(),
         };
         let key = bot.id.clone();
         let is_analyst = bot.is_analyst;

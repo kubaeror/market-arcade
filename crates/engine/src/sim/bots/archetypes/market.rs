@@ -98,7 +98,12 @@ impl World {
             return;
         };
         let fvm = self.sku_fvm_cents(&sku).max(1);
-        let price = mul_div_sat(fvm, 11_200, 10_000).max(1);
+        let price = self
+            .bot_model_quote(&firm, &sku, 0, 2, now_ms, 0)
+            .map_or_else(
+                || mul_div_sat(fvm, 11_200, 10_000).max(1),
+                |model| model.fair_cents,
+            );
         let _ = self.bot_create_wanted(firm_id, &sku, price, now_ms);
     }
 
@@ -108,14 +113,16 @@ impl World {
         // crafts/boosters, bounded wanted ads funded from the firm's wallet.
         let _ = self.bot_collector_targeted_demand(firm, hot, tick, now_ms);
         let _ = self.bot_collector_trim_duplicates(firm, now_ms);
-        // Collectors occasionally take rare items from the market at FVM.
+        // Collectors occasionally take rare items from the market at FVM or
+        // their bounded model reservation price.
+        let attention = usize::from(self.bot_behavior_profile(firm).attention_limit);
         let mut candidates = Vec::new();
         if let Some(sku) = firm.focus_skus.iter().find(|sku| {
             self.is_sku_tradable(sku) && self.catalog.sku(sku).is_some_and(|meta| !meta.stackable)
         }) {
             candidates.push(sku.clone());
         }
-        for sku in hot.iter().take(3) {
+        for sku in hot.iter().take(attention.min(3)) {
             if self.is_sku_tradable(sku) && !candidates.contains(sku) {
                 candidates.push(sku.clone());
             }
@@ -127,10 +134,16 @@ impl World {
             }
             if let Ok(quote) = self.quote_core(&sku, Some(&firm.actor_id))
                 && let Some(ask) = quote.best_ask_cents
-                && ask <= quote.fvm_cents
-                && self.bot_market_take(&firm.id, "buy", &sku, 1, ask, now_ms)
             {
-                taken += 1;
+                let owned = self.bot_owned_units_indexed(&firm.actor_id, &sku);
+                let threshold = self
+                    .bot_model_quote(firm, &sku, owned, 2, now_ms, 0)
+                    .map_or(quote.fvm_cents, |model| {
+                        model.fair_cents.max(quote.fvm_cents.min(model.ask_cents))
+                    });
+                if ask <= threshold && self.bot_market_take(&firm.id, "buy", &sku, 1, ask, now_ms) {
+                    taken += 1;
+                }
             }
         }
         self.bot_maybe_borrow(firm, now_ms);
@@ -139,7 +152,9 @@ impl World {
     pub(crate) fn bot_whale(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
         let regime = self.sim_regime_label();
         let tick = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
-        let mut target = firm.focus_skus.first().cloned();
+        let profile = self.bot_behavior_profile(firm);
+        let attention = usize::from(profile.attention_limit).max(1);
+        let mut target = firm.focus_skus.iter().take(attention).next().cloned();
         if target.is_none() {
             target = hot.first().cloned();
         }
@@ -147,9 +162,10 @@ impl World {
             let regime_index = u64::try_from(hash_index(&regime, 6)).unwrap_or(0);
             if tick % 6 == regime_index {
                 // Spot the focus list so whales do not only touch one SKU.
-                if let Some(alt) = firm.focus_skus.get(
-                    usize::try_from(tick / 6 % firm.focus_skus.len().max(1) as u64).unwrap_or(0),
-                ) {
+                let focus_spot = usize::try_from(tick / 6 % firm.focus_skus.len().max(1) as u64)
+                    .unwrap_or(0)
+                    .min(attention.saturating_sub(1));
+                if let Some(alt) = firm.focus_skus.get(focus_spot) {
                     let alt = alt.clone();
                     self.bot_whale_trade(firm, &alt, &regime, now_ms);
                 } else {
@@ -172,6 +188,7 @@ impl World {
         let fvm = quote.fvm_cents.max(1);
         let owned = self.bot_available_units(&firm.actor_id, sku);
         let fomo = self.boom_fomo_bps_for_sku(sku);
+        let model_quote = self.bot_model_quote(firm, sku, owned, 2, now_ms, fomo / 4);
         let unwind = fomo < 0;
         let distribute = owned > 0
             && (unwind
@@ -182,6 +199,11 @@ impl World {
             let Some(bid) = quote.best_bid_cents else {
                 return;
             };
+            if let Some(model) = model_quote
+                && model.ask_cents > bid
+            {
+                return;
+            }
             let qty = owned.min(if owned > 3 { 2 } else { 1 });
             if qty > 0 {
                 let limit = mul_div_sat(bid, 9_900, 10_000).max(1);
@@ -200,15 +222,24 @@ impl World {
         if cash < fvm.saturating_mul(2) {
             return;
         }
-        let qty = if fomo > 0 || matches!(regime, "euphoria" | "bull") {
+        let base_qty = if fomo > 0 || matches!(regime, "euphoria" | "bull") {
             2
         } else {
             1
         };
-        let limit_price = quote.best_ask_cents.map_or_else(
-            || mul_div_sat(fvm, 10_100, 10_000).max(1),
-            |ask| ask.saturating_add(1),
-        );
+        let risk_cap = model_quote.map_or(10_000, |model| model.risk_cap_bps);
+        let qty = u64::try_from((base_qty * risk_cap / 10_000).max(1)).unwrap_or(1);
+        let limit_price = match (model_quote, quote.best_ask_cents) {
+            (Some(model), Some(ask)) => {
+                if model.bid_cents < ask {
+                    return;
+                }
+                model.bid_cents.min(ask.saturating_add(1)).max(ask)
+            }
+            (Some(model), None) => model.bid_cents,
+            (None, Some(ask)) => ask.saturating_add(1),
+            (None, None) => mul_div_sat(fvm, 10_100, 10_000).max(1),
+        };
         let _ = self.bot_market_take(&firm.id, "buy", sku, qty, limit_price, now_ms);
     }
 
@@ -421,8 +452,10 @@ impl World {
             })
             .map(|stack| (stack.sku.clone(), stack.qty))
             .collect();
+        let profile = self.bot_behavior_profile(firm);
+        let attention = usize::from(profile.attention_limit).max(1);
         let mut listed = 0usize;
-        for (sku, qty) in owned_stacks.into_iter().take(4) {
+        for (sku, qty) in owned_stacks.into_iter().take(attention.min(4)) {
             if listed >= 2 {
                 break;
             }
@@ -436,7 +469,14 @@ impl World {
                 continue;
             }
             let fvm = self.sku_fvm_cents(&sku).max(1);
-            let price = mul_div_sat(fvm, 9_300, 10_000).max(1);
+            let price = self
+                .bot_model_quote(&fresh, &sku, qty, 6, now_ms, 0)
+                .map_or_else(
+                    || mul_div_sat(fvm, 9_300, 10_000).max(1),
+                    |model| {
+                        crate::valuation::mul_div_sat(model.fair_cents.max(1), 9_800, 10_000).max(1)
+                    },
+                );
             let request = crate::market::requests::OrderRequest {
                 kind: "limit".to_string(),
                 side: "sell".to_string(),
@@ -454,10 +494,11 @@ impl World {
         if stamp % 3 == 0 {
             let mut sku = hot
                 .iter()
+                .take(attention)
                 .find(|sku| self.boom_fomo_bps_for_sku(sku) > 0)
                 .cloned();
             if sku.is_none() {
-                sku = fresh.focus_skus.first().cloned();
+                sku = fresh.focus_skus.iter().take(attention).next().cloned();
             }
             if sku.is_none() {
                 sku = hot.first().cloned();
@@ -467,17 +508,24 @@ impl World {
                 && let Some(ask) = quote.best_ask_cents
             {
                 let fomo = self.boom_fomo_bps_for_sku(&sku);
-                let threshold = if fomo > 0 {
+                let owned = self.bot_available_units(&firm.actor_id, &sku);
+                let model_quote = self.bot_model_quote(&fresh, &sku, owned, 6, now_ms, fomo / 4);
+                let threshold = if let Some(model) = model_quote {
+                    model.bid_cents
+                } else if fomo > 0 {
                     mul_div_sat(quote.fvm_cents.max(1), 10_000 + fomo / 2, 10_000)
                 } else {
                     mul_div_sat(quote.fvm_cents.max(1), 9_200, 10_000)
                 };
                 if ask < threshold {
-                    let qty = if fomo > 0 && self.catalog.sku(&sku).is_some_and(|m| m.stackable) {
-                        2
-                    } else {
-                        1
-                    };
+                    let base_qty =
+                        if fomo > 0 && self.catalog.sku(&sku).is_some_and(|m| m.stackable) {
+                            2
+                        } else {
+                            1
+                        };
+                    let risk_cap = model_quote.map_or(10_000, |model| model.risk_cap_bps);
+                    let qty = u64::try_from((base_qty * risk_cap / 10_000).max(1)).unwrap_or(1);
                     let _ = self.bot_market_take(&fresh.id, "buy", &sku, qty, ask, now_ms);
                 }
             }

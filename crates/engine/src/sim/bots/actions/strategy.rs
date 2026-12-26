@@ -636,7 +636,8 @@ impl World {
         include_book: bool,
         limit: usize,
     ) -> Vec<String> {
-        let limit = limit.max(1);
+        let attention = usize::from(self.bot_behavior_profile(firm).attention_limit).max(1);
+        let limit = limit.max(1).min(attention);
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         let allowed = |sku: &str| {
@@ -824,14 +825,22 @@ impl World {
         None
     }
 
-    fn bot_variant_value(&self, _firm: &BotFirm, instance: &ItemInstance) -> VariantValue {
+    fn bot_variant_value(&self, firm: &BotFirm, instance: &ItemInstance) -> VariantValue {
         let fair = crate::vault::pricing::instance_value_cents(self, instance).max(1);
         let cashout = crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1);
         let valuation_cap = fair.min(cashout).max(1);
         let risk = regime_risk_multiplier_bps(&self.sim_regime_label()).max(1);
+        let profile = self.bot_behavior_profile(firm);
+        let profile_edge = if self.rules.simulation.agent_models.enabled {
+            ((profile.risk_aversion_bps - 5_000) / 50).clamp(0, 150)
+        } else {
+            0
+        };
         let edge_bps = mul_div_sat(500, 10_000, risk)
             .clamp(250, 1_400)
-            .saturating_add(self.bot_confidence_guard_bps(&instance.sku));
+            .saturating_add(self.bot_confidence_guard_bps(&instance.sku))
+            .saturating_add(profile_edge)
+            .clamp(250, 1_400);
         let max_buy = mul_div_sat(valuation_cap, (10_000 - edge_bps).max(5_000), 10_000).max(1);
         let max_buy = self.bot_promo_aware_max_buy_price(&instance.sku, max_buy);
         let target = mul_div_sat(fair, 10_350, 10_000).max(1);
@@ -992,11 +1001,12 @@ impl World {
                 let prorated_basis =
                     Self::bot_prorated_basis_cents(stack.cost_basis_total_cents, qty, stack.qty);
                 let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, prorated_basis);
-                let target = self.bot_fee_aware_target(
-                    &firm.actor_id,
-                    mul_div_sat(fvm, 10_350, 10_000).max(fee_floor),
-                    prorated_basis,
-                );
+                let desired_target = self
+                    .bot_model_quote(firm, &stack.sku, stack.qty, 6, now_ms, 0)
+                    .map_or_else(|| mul_div_sat(fvm, 10_350, 10_000), |model| model.ask_cents)
+                    .max(fee_floor);
+                let target =
+                    self.bot_fee_aware_target(&firm.actor_id, desired_target, prorated_basis);
                 if target <= fvm && prorated_basis > 0 && target <= prorated_basis {
                     continue;
                 }
@@ -1022,27 +1032,30 @@ impl World {
         hot: &[String],
         tick: u64,
     ) -> Vec<String> {
+        let attention = usize::from(self.bot_behavior_profile(firm).attention_limit).clamp(1, 4);
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         let push = |sku: &str, out: &mut Vec<String>, seen: &mut BTreeSet<String>| {
-            if out.len() >= 4 || seen.contains(sku) || self.catalog.container_by_sku(sku).is_none()
+            if out.len() >= attention
+                || seen.contains(sku)
+                || self.catalog.container_by_sku(sku).is_none()
             {
                 return;
             }
             seen.insert(sku.to_string());
             out.push(sku.to_string());
         };
-        for sku in firm.focus_skus.iter().take(4) {
+        for sku in firm.focus_skus.iter().take(attention) {
             push(sku, &mut out, &mut seen);
         }
-        for sku in hot.iter().take(3) {
+        for sku in hot.iter().take(attention.min(3)) {
             push(sku, &mut out, &mut seen);
         }
-        for sku in self.bot_owned_skus_bounded(&firm.actor_id, 3) {
+        for sku in self.bot_owned_skus_bounded(&firm.actor_id, attention.min(3)) {
             push(&sku, &mut out, &mut seen);
         }
         let containers = self.catalog.container_sku_ids();
-        if !containers.is_empty() && out.len() < 4 {
+        if !containers.is_empty() && out.len() < attention {
             let mix = domain::rng::splitmix64(
                 self.seed
                     ^ fnv1a_local(firm.id.as_bytes())
@@ -1050,8 +1063,8 @@ impl World {
             );
             let start =
                 usize::try_from(mix % u64::try_from(containers.len()).unwrap_or(1)).unwrap_or(0);
-            for offset in 0..4 {
-                if out.len() >= 4 {
+            for offset in 0..attention {
+                if out.len() >= attention {
                     break;
                 }
                 let index = (start + offset * 17) % containers.len();
@@ -1107,10 +1120,13 @@ impl World {
                     .is_some_and(|key| self.bot_finite_supply(key));
             let confidence_guard = self.bot_confidence_guard_bps(&sku).clamp(0, 400);
             let fundamental_guard = self.bot_fundamental_pressure_guard_bps(&sku);
+            let profile = self.bot_behavior_profile(firm);
+            let risk_guard = ((profile.risk_aversion_bps - 5_000) / 50).clamp(-100, 100);
             let frenzy = self.boom_opening_frenzy_for(&sku) || frenzy_any;
             let threshold_bps: i64 = if frenzy { 9_800_i64 } else { 10_400_i64 }
                 .saturating_add(confidence_guard / 2)
                 .saturating_add(fundamental_guard / 2)
+                .saturating_add(risk_guard)
                 .saturating_add(if finite { 1_500 } else { 0 });
             let required_ev = mul_div_sat(replacement_cost, threshold_bps, 10_000).max(1);
             if preview.ev_per_open_cents < required_ev {
@@ -1246,8 +1262,25 @@ impl World {
             let guard = self.bot_confidence_guard_bps(&sku);
             let tier_guard = self.bot_supply_tier_guard_bps(&sku);
             let fundamental_guard = self.bot_fundamental_pressure_guard_bps(&sku);
-            let edge_bps = (600 + guard + tier_guard + fundamental_guard).clamp(300, 2_700);
-            let max_buy = mul_div_sat(fair, (10_000 - edge_bps).max(1_000), 10_000).max(1);
+            let owned = self.bot_owned_units_indexed(&firm.actor_id, &sku);
+            let model_quote = self.bot_model_quote(firm, &sku, owned, 6, now_ms, 0);
+            // Model signals may only tighten the shared safety guards, never
+            // loosen them past the conservative fee/tier/confidence bounds.
+            let model_edge = model_quote.map_or(0, |model| (model.signal_bps / 40).clamp(0, 150));
+            let risk_edge = self
+                .bot_behavior_profile(firm)
+                .risk_aversion_bps
+                .saturating_sub(5_000)
+                / 100;
+            let edge_bps = (600
+                + guard
+                + tier_guard
+                + fundamental_guard
+                + model_edge
+                + risk_edge.clamp(0, 150))
+            .clamp(300, 2_700);
+            let legacy_max = mul_div_sat(fair, (10_000 - edge_bps).max(1_000), 10_000).max(1);
+            let max_buy = model_quote.map_or(legacy_max, |model| legacy_max.min(model.bid_cents));
             let max_buy = self.bot_promo_aware_max_buy_price(&sku, max_buy);
             if max_buy <= 0 || ask > max_buy {
                 continue;
@@ -1295,11 +1328,14 @@ impl World {
                 Self::bot_prorated_basis_cents(stack.cost_basis_total_cents, qty, stack.qty);
             let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, prorated_basis);
             let fundamental_bias = self.fundamental_pressure_bps(&stack.sku).clamp(-200, 200);
-            let target = self.bot_fee_aware_target(
-                &firm.actor_id,
-                mul_div_sat(fvm, 10_300 + fundamental_bias, 10_000).max(fee_floor),
-                prorated_basis,
-            );
+            let desired = self
+                .bot_model_quote(firm, &stack.sku, stack.qty, 6, now_ms, 0)
+                .map_or_else(
+                    || mul_div_sat(fvm, 10_300 + fundamental_bias, 10_000),
+                    |model| model.ask_cents,
+                )
+                .max(fee_floor);
+            let target = self.bot_fee_aware_target(&firm.actor_id, desired, prorated_basis);
             let request = OrderRequest {
                 kind: "limit".to_string(),
                 side: "sell".to_string(),
@@ -1328,11 +1364,15 @@ impl World {
                 let fundamental_bias = self
                     .fundamental_pressure_bps(&instance.sku)
                     .clamp(-200, 200);
-                let target = self.bot_fee_aware_target(
-                    &firm.actor_id,
-                    mul_div_sat(fair, 10_300 + fundamental_bias, 10_000).max(fee_floor),
-                    instance.cost_basis_cents,
-                );
+                let desired = self
+                    .bot_model_quote(firm, &instance.sku, 1, 2, now_ms, 0)
+                    .map_or_else(
+                        || mul_div_sat(fair, 10_300 + fundamental_bias, 10_000),
+                        |model| model.ask_cents,
+                    )
+                    .max(fee_floor);
+                let target =
+                    self.bot_fee_aware_target(&firm.actor_id, desired, instance.cost_basis_cents);
                 let request = OrderRequest {
                     kind: "limit".to_string(),
                     side: "sell".to_string(),
@@ -1350,11 +1390,15 @@ impl World {
         listed
     }
 
-    fn bot_target_price_cents(&self, _firm: &BotFirm, sku: &str, premium_bps: i64) -> i64 {
-        let fair = self.sku_fvm_cents(sku).max(1);
+    fn bot_target_price_cents(&self, firm: &BotFirm, sku: &str, premium_bps: i64) -> i64 {
+        let fvm = self.sku_fvm_cents(sku).max(1);
         let scarce = self
             .bot_scarcity_premium_bps(sku)
             .saturating_add(self.fundamental_pressure_bps(sku).clamp(-200, 200));
+        let owned = self.bot_owned_units_indexed(&firm.actor_id, sku);
+        let fair = self
+            .bot_model_quote(firm, sku, owned, 2, self.world_time_ms, 0)
+            .map_or(fvm, |model| model.fair_cents.max(1));
         let desired = mul_div_sat(fair, premium_bps.saturating_add(scarce), 10_000).max(1);
         self.bot_promo_aware_max_buy_price(sku, desired).max(0)
     }
@@ -1762,14 +1806,16 @@ impl World {
                 )
             })
             .collect();
-        if open_ads.len() >= COLLECTOR_MAX_OPEN_WANTED {
+        let profile = self.bot_behavior_profile(firm);
+        let max_ads = COLLECTOR_MAX_OPEN_WANTED.min(usize::from(profile.attention_limit).max(1));
+        if open_ads.len() >= max_ads {
             return false;
         }
         let targets = self.bot_demand_targets(firm, hot, tick, true);
         let mut created = 0usize;
         let mut any = false;
         for target in targets {
-            if created >= 2 || open_ads.len() >= COLLECTOR_MAX_OPEN_WANTED {
+            if created >= 2 || open_ads.len() >= max_ads {
                 break;
             }
             if open_ads.iter().any(|(sku, title)| {
@@ -1834,11 +1880,11 @@ impl World {
             let prorated_basis =
                 Self::bot_prorated_basis_cents(stack.cost_basis_total_cents, qty, stack.qty);
             let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, prorated_basis);
-            let target = self.bot_fee_aware_target(
-                &firm.actor_id,
-                mul_div_sat(fvm, 10_400, 10_000).max(fee_floor),
-                prorated_basis,
-            );
+            let desired = self
+                .bot_model_quote(firm, &stack.sku, stack.qty, 6, now_ms, 0)
+                .map_or_else(|| mul_div_sat(fvm, 10_400, 10_000), |model| model.ask_cents)
+                .max(fee_floor);
+            let target = self.bot_fee_aware_target(&firm.actor_id, desired, prorated_basis);
             let request = OrderRequest {
                 kind: "limit".to_string(),
                 side: "sell".to_string(),
@@ -1876,7 +1922,7 @@ impl World {
             if open_buys.contains(&target.sku) {
                 continue;
             }
-            let fair = self.sku_fvm_cents(&target.sku).max(1);
+            let fvm = self.sku_fvm_cents(&target.sku).max(1);
             let mut premium = if target.goal == "booster" {
                 9_800
             } else if target.goal == "souvenir" {
@@ -1889,6 +1935,9 @@ impl World {
             if self.bot_finite_supply(&target.sku) && target.goal != "booster" {
                 premium += self.bot_scarcity_premium_bps(&target.sku);
             }
+            let fair = self
+                .bot_model_quote(firm, &target.sku, 0, 2, now_ms, 0)
+                .map_or(fvm, |model| model.fair_cents.max(1));
             let price = mul_div_sat(fair, premium, 10_000).max(1);
             let price = self.bot_promo_aware_max_buy_price(&target.sku, price);
             if price <= 0 {

@@ -1082,6 +1082,7 @@ impl World {
             weekly_budget_overridden: false,
             joined_at_ms: now_ms,
             parent_firm_id: Some(parent_id.to_string()),
+            model_state: crate::sim::bots::AgentModelState::default(),
         };
         self.bots.bots.insert(identity.id.clone(), child);
         self.index_bot_aliases(&identity.id, &child_actor, archetype == "analyst");

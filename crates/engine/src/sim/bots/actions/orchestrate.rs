@@ -52,6 +52,7 @@ impl World {
     /// bounded fair scheduler dispatch (T30).
     pub fn on_sim_bots_actions(&mut self, tick_end_ms: i64) {
         self.bots.book_cache = None;
+        self.bots.signal_board = None;
         self.inventory.ensure_owner_index();
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
@@ -66,11 +67,13 @@ impl World {
             self.ensure_bots_initialized(tick_end_ms);
         }
         self.bot_book_cache_init();
+        self.refresh_agent_signal_board();
         let buckets = self.bot_active_agent_buckets();
         let (opp, scan) = self.bot_opportunities(&buckets, tick_index);
         self.bots.hot_skus.clone_from(&opp.hot_skus);
         self.bot_run_scheduler_tick(tick_index, tick_end_ms, &buckets, &opp, scan);
         self.bots.book_cache = None;
+        self.bots.signal_board = None;
         self.bots.last_tick_index = Some(tick_index);
     }
 

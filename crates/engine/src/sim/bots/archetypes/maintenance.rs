@@ -215,6 +215,7 @@ impl World {
             let Some(firm) = self.bots.bots.get(&firm_id).cloned() else {
                 continue;
             };
+            let previous_realized = firm.realized_pnl_cents;
             let fin = self.refresh_agent_accounting(&firm.actor_id);
             let net_worth = fin.map_or_else(
                 || self.bot_net_worth_cents(&firm.actor_id),
@@ -222,6 +223,17 @@ impl World {
             );
             let unrealized = fin.map_or(0, |financials| financials.unrealized_pnl_cents);
             let realized = fin.map_or(0, |financials| financials.realized_pnl_cents);
+            let realized_delta = realized.saturating_sub(previous_realized);
+            if realized_delta != 0 {
+                let edge_bps = crate::valuation::mul_div_sat(
+                    realized_delta,
+                    10_000,
+                    firm.initial_capital_cents.max(1),
+                )
+                .clamp(-2_000, 2_000);
+                let tick = tick_index;
+                let _ = self.record_agent_realized_outcome(&firm_id, "", edge_bps, tick);
+            }
             let week = crate::progression::time::week_index(tick_end_ms);
             let external = self
                 .bots
