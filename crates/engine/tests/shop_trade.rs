@@ -1101,7 +1101,24 @@ fn promo_purchase_guard_caps_give_value_active_expired_and_mixed_stacks() {
         later_line.promo_guard_cap_cents,
         Some(later_line.line_value_cents)
     );
-    assert!(later_line.line_value_cents <= expected_line);
+    // T40 derived prices move with world time; recompute the non-promo unit
+    // value at the later timestamp while the promo-purchase cap remains the
+    // permanent cost-basis guard.
+    let later_normal_unit = partner_line_value_cents(
+        &world,
+        PartnerModel::TradeDesk,
+        STICKER,
+        None,
+        1,
+        PartnerItemSide::PartnerReceives,
+    );
+    let later_expected_line = later_normal_unit.saturating_add(cap);
+    assert!(
+        later_line.line_value_cents <= later_expected_line,
+        "{} <= {}",
+        later_line.line_value_cents,
+        later_expected_line
+    );
     // A promo-purchased unique instance is likewise capped even after expiry.
     let instance_id = world
         .mint_instance(

@@ -37,7 +37,8 @@
 //!
 //! A touched SKU (present in `market.skus` because it traded, was shocked, or
 //! had hooks set) remains authoritative for `reference_price_cents` and
-//! `fvm_cents`; those are clamped to the derived collars. The pure waveform
+//! `fvm_cents`; reference is clamped to the derived collars while FVM keeps
+//! its separate valuation min/tick-move/premium bounds. The pure waveform
 //! still supplies anchor, volatility and spread hints. On every market tick a
 //! touched SKU's `reference_anchor_cents` tracks the derived baseline
 //! reference and `reference_price_cents` reverts toward it by
@@ -284,13 +285,11 @@ pub fn derived_market_state(inputs: &DerivedMarketInputs<'_>) -> DerivedMarketSt
     let config = inputs.config;
     let anchor = inputs.seed_price_cents.max(inputs.min_price_cents.max(1));
     let tick_ms = inputs.tick_ms.max(1);
-    let elapsed_ms = inputs
-        .world_time_ms
-        .saturating_sub(inputs.created_at_ms)
-        .max(0)
-        .div_euclid(tick_ms)
-        .saturating_mul(tick_ms);
-    let phase_ms = inputs.speed_phase_ms.max(elapsed_ms).max(0);
+    // Supplied/integrated phase is authoritative (World::effective_dynamics_phase_ms
+    // already falls back to tick-floored elapsed time when no phase is stored),
+    // so sqrt-diffused multi-tick catch-up jumps are not overridden by elapsed
+    // wall game time.
+    let phase_ms = inputs.speed_phase_ms.max(0);
     let semantics = SpeedSemantics::from_config(config);
     let active_speed = inputs.active_speed.max(1);
     let speed_multiplier_bps = semantics.volatility_multiplier_bps(active_speed);
@@ -445,10 +444,9 @@ pub fn derived_market_state(inputs: &DerivedMarketInputs<'_>) -> DerivedMarketSt
             .reference_price_cents
             .max(inputs.min_price_cents.max(1))
             .clamp(collar_min_cents, collar_max_cents);
-        let fvm = state
-            .fvm_cents
-            .max(inputs.min_price_cents.max(1))
-            .clamp(collar_min_cents, collar_max_cents);
+        // FVM has its own valuation min/tick-move/premium bounds; dynamic
+        // collars govern reference/mid and anchor baselines, not stored FVM.
+        let fvm = state.fvm_cents.max(inputs.min_price_cents.max(1));
         let offset = mul_div_sat(reference.saturating_sub(anchor), 10_000, anchor.max(1));
         (reference, fvm, offset)
     } else {

@@ -512,6 +512,7 @@ fn derived_candles_are_bucket_aligned_and_match_touched_semantics() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn multi_tick_delta_uses_sqrt_diffusion_and_stays_bounded() {
     let (base, catalog) = common::market_world(T0);
     let samples = sample_skus_by_tier(&base, &catalog);
@@ -519,47 +520,105 @@ fn multi_tick_delta_uses_sqrt_diffusion_and_stays_bounded() {
     let initial_phase = base.market.dynamics_speed_time_ms;
     let initial_last = base.market.dynamics_last_tick;
     assert_eq!(initial_phase, 0);
-    let delta_ticks = 24u64;
-    let end_ms = i64::try_from(initial_last.saturating_add(delta_ticks))
-        .unwrap_or(i64::MAX)
-        .saturating_mul(tick_ms);
-    let mut jump = base.clone();
-    jump.world_time_ms = end_ms;
-    jump.on_market_tick(end_ms);
-    let expected = engine::valuation::mul_div_sat(
-        tick_ms,
-        SpeedSemantics::diffusion_multiplier_bps(delta_ticks),
-        10_000,
-    )
-    .max(1);
-    assert_eq!(jump.market.dynamics_speed_time_ms, expected);
-    assert!(jump.market.dynamics_speed_time_ms < tick_ms.saturating_mul(24));
-    assert!(jump.market.dynamics_speed_time_ms > tick_ms);
-    let mut jump_again = base.clone();
-    jump_again.world_time_ms = end_ms;
-    jump_again.on_market_tick(end_ms);
-    assert_eq!(jump.market, jump_again.market);
     let max_tick_move = base.rules.simulation.volatility.max_tick_move_bps;
-    for (sku, _) in &samples {
-        let before = base.derived_market_state(sku).expect("before");
-        let after = jump.derived_market_state(sku).expect("after");
-        assert!(after.reference_cents > 0);
-        assert!(after.reference_cents >= after.collar_min_cents);
-        assert!(after.reference_cents <= after.collar_max_cents);
-        let bound = scale_bps(
-            before.reference_cents.max(1),
-            i64::try_from(max_tick_move)
-                .unwrap_or(500)
-                .saturating_mul(6),
+
+    for delta_ticks in [24u64, 2_400u64] {
+        let end_ms = i64::try_from(initial_last.saturating_add(delta_ticks))
+            .unwrap_or(i64::MAX)
+            .saturating_mul(tick_ms);
+        let mut jump = base.clone();
+        jump.world_time_ms = end_ms;
+        jump.on_market_tick(end_ms);
+        let expected = engine::valuation::mul_div_sat(
+            tick_ms,
+            SpeedSemantics::diffusion_multiplier_bps(delta_ticks),
+            10_000,
         )
         .max(1);
-        assert!((after.reference_cents - before.reference_cents).abs() <= bound);
+        assert_eq!(jump.market.dynamics_speed_time_ms, expected);
+        assert!(
+            jump.market.dynamics_speed_time_ms
+                < tick_ms.saturating_mul(i64::try_from(delta_ticks).unwrap_or(i64::MAX))
+        );
+        assert!(jump.market.dynamics_speed_time_ms > tick_ms);
+        let mut jump_again = base.clone();
+        jump_again.world_time_ms = end_ms;
+        jump_again.on_market_tick(end_ms);
+        assert_eq!(jump.market, jump_again.market);
+
+        // The derived price/state must equal a world whose authoritative phase
+        // is exactly the sqrt-diffused phase, not the full elapsed delta.
+        let expected_ticks = expected / tick_ms;
+        let mut expected_world = base.clone();
+        expected_world.world_time_ms = T0 + expected_ticks * tick_ms;
+        expected_world.market.dynamics_speed_time_ms = 0;
+        let mut linear_world = base.clone();
+        linear_world.world_time_ms = end_ms;
+        linear_world.market.dynamics_speed_time_ms = 0;
+        let mut differs_from_linear = false;
+        for (sku, _) in &samples {
+            let before = base.derived_market_state(sku).expect("before");
+            let after = jump.derived_market_state(sku).expect("after");
+            let expected_state = expected_world.derived_market_state(sku).expect("sqrt");
+            let linear_state = linear_world.derived_market_state(sku).expect("linear");
+            assert_eq!(
+                after, expected_state,
+                "delta {delta_ticks} sku {sku} must use sqrt-diffused phase"
+            );
+            if after != linear_state {
+                differs_from_linear = true;
+            }
+            assert!(after.reference_cents > 0);
+            assert!(after.reference_cents >= after.collar_min_cents);
+            assert!(after.reference_cents <= after.collar_max_cents);
+            let allowed_ticks = expected_ticks
+                .min(i64::try_from(delta_ticks).unwrap_or(i64::MAX))
+                .max(1);
+            let bound = scale_bps(
+                before.reference_cents.max(1),
+                i64::try_from(max_tick_move)
+                    .unwrap_or(500)
+                    .saturating_mul(allowed_ticks.min(100)),
+            )
+            .max(1);
+            assert!((after.reference_cents - before.reference_cents).abs() <= bound);
+        }
+        assert!(
+            differs_from_linear,
+            "delta {delta_ticks} sqrt phase must differ from linear elapsed phase"
+        );
+        let probe = &samples[0].0;
+        let expected_probe = expected_world.derived_market_state(probe).expect("probe");
+        let jump_quote = jump.quote(probe, None).expect("jump quote");
+        assert_eq!(
+            jump_quote.reference_price_cents, expected_probe.reference_cents,
+            "quote must observe sqrt phase"
+        );
+        assert_eq!(
+            jump.market_reference_price(probe).expect("jump ref"),
+            expected_probe.reference_cents
+        );
+        assert_eq!(
+            jump.order_book(probe, None, 5)
+                .expect("jump book")
+                .reference_price_cents,
+            expected_probe.reference_cents
+        );
+        let jump_candles = jump
+            .candles(probe, CandleInterval::FiveMinutes, 3)
+            .expect("jump candles");
+        assert_eq!(
+            jump_candles.last().expect("jump candle").close_cents,
+            expected_probe.reference_cents,
+            "derived candles must observe sqrt phase"
+        );
     }
+
     // Tick-by-tick batch/chunking remains linear-time equivalent and bounded.
     let mut batch = base.clone();
-    batch.advance_ticks(delta_ticks);
+    batch.advance_ticks(24);
     let mut chunked = base.clone();
-    for _ in 0..delta_ticks {
+    for _ in 0..24 {
         chunked.advance_ticks(1);
     }
     assert_eq!(batch.market, chunked.market);

@@ -1012,7 +1012,8 @@ directly, and never broadcast SSE price data; deterministic QuietLeak records
   multi-tick skipped-boundary jumps advance phase by bounded `sqrt(delta_ticks)`
   diffusion and the pure waveform amplitude is scaled to an analytic worst-case
   per-tick slope bound so `max_tick_move_bps` holds strictly for every
-  seed/tier/speed (x1 and x1000). Touched FVM is clamped to derived collars.
+  seed/tier/speed (x1 and x1000). Touched references are clamped to derived
+  collars; touched FVM keeps its separate valuation bounds.
 - VAULT730 pricing derives retail sale and buyback quotes with a hard guard
   `buyback <= sale × (1 − min_buyback_margin)` including active promos
   (suspending buyback if rounding cannot satisfy it), dynamic intake caps/quota
