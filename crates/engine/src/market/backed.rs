@@ -6,6 +6,12 @@
 //! ordinary resting Market limit orders through the standard escrow and
 //! matching pipeline. No orders are synthetic or unbacked; curated worlds
 //! (< `6_000` SKUs) never seed or trade this venue.
+//!
+//! T35 retirement note: executable seeding is disabled; retained state is
+//! migrated to Disabled and existing open orders are cancelled during
+//! hydration. Account-backed liquidity comes from `market::liquidity`.
+
+#![allow(dead_code)]
 
 use domain::enums::{LockKind, LockScope, TradePlatform};
 use std::collections::{BTreeMap, BTreeSet};
@@ -277,7 +283,10 @@ impl World {
     /// (large virtual-stock catalog only, same threshold as virtual stock).
     #[must_use]
     pub fn market_maker_backed_enabled(&self) -> bool {
-        self.vault_virtual_stock_enabled() && self.rules.market_maker.backed_enabled
+        // T35: the legacy single-actor backed venue (`market_maker_core`) is
+        // retired from executable paths. Retained only for summary/migration
+        // compatibility; executable liquidity comes from T28 desks.
+        false
     }
 
     /// Deterministic bounded active SKU selection from the full catalog.
@@ -347,20 +356,37 @@ impl World {
     /// Returns engine errors only for impossible inventory/order failures.
     pub fn hydrate_market_maker(&mut self) -> Result<(), WorldError> {
         self.inventory.ensure_owner_index();
-        let full = self.vault_virtual_stock_enabled();
-        let enabled = full && self.rules.market_maker.backed_enabled;
-        if !enabled {
-            if self.market_maker.seeded {
-                self.market_maker.status = MarketMakerVenueStatus::Disabled;
-                self.cancel_market_maker_quotes(self.world_time_ms);
+        // T35 migration/cleanup: legacy single-actor venue seeding is retired.
+        // Any persisted legacy venue state is switched to Disabled and all of
+        // its open executable order escrow is cancelled/returned once.
+        if self.market_maker.seeded {
+            let actor = if self.market_maker.actor_id.trim().is_empty() {
+                MARKET_MAKER_ACTOR_ID.to_string()
+            } else {
+                self.market_maker.actor_id.clone()
+            };
+            let mut ids: Vec<String> = self
+                .market
+                .book_index
+                .open_ids_for_owner(&actor)
+                .cloned()
+                .collect();
+            ids.sort();
+            for id in ids {
+                let open = self
+                    .market
+                    .orders
+                    .get(&id)
+                    .is_some_and(|order| order.owner_id == actor && order.status.is_open());
+                if open {
+                    let _ = self.cancel_order_internal(&actor, &id, self.world_time_ms, false);
+                }
             }
-            return Ok(());
+            self.market_maker.quote_order_ids.clear();
+            self.market_maker.active_skus.clear();
+            self.market_maker.requote_pending = false;
+            self.market_maker.status = MarketMakerVenueStatus::Disabled;
         }
-        if !self.market_maker.seeded {
-            self.seed_market_maker()?;
-            return Ok(());
-        }
-        self.reconcile_market_maker_hydration();
         Ok(())
     }
 

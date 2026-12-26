@@ -11,6 +11,7 @@ pub mod iceberg;
 pub mod indicative;
 pub mod ladder;
 mod ladder_parse;
+pub mod liquidity;
 pub mod matching;
 pub mod order_state;
 pub mod orders;
@@ -37,6 +38,11 @@ pub use book_index::{BookLevelOwner, BookQueryStats, MarketBookIndex, OrderSourc
 pub use indicative::{
     INDICATIVE_SOURCE, IndicativeBook, IndicativeConfidence, IndicativeLevel, IndicativeSide,
     MAX_INDICATIVE_LEVELS,
+};
+pub use liquidity::{
+    LIQUIDITY_DESK_SOURCE, LiquidityBackingSummary, LiquidityBook, LiquidityDesk,
+    LiquidityQuoteLevel, LiquidityRequoteReport, LiquidityState, QuoteMandate,
+    is_liquidity_quote_id,
 };
 pub use pricebook::{
     AppliedPriceBook, PRICEBOOK_STALE_AFTER_MS, PriceBookApplyOutcome, PriceBookFallbackCounts,

@@ -40,9 +40,10 @@ pub use floats::{
 pub use intake::{BuybackAvailability, CategoryCapStatus, IntakeTransition, QuotaSummary};
 pub use meta::ClearanceCandidate;
 pub use pricing::{
-    UniquePremiums, VaultDifficulty, VaultInstanceQuote, VaultListKey, VaultSkuQuote,
-    buyback_guard_cap, difficulty_for, instance_cashout_value_cents, instance_normal_sale_cents,
-    instance_quote, instance_value_cents, sku_quote, stack_unit_value_cents, vault_list_key,
+    UniquePremiums, VAULT_HOUSE_BACKING_SOURCE, VaultDifficulty, VaultHouseBacking,
+    VaultInstanceQuote, VaultListKey, VaultSkuQuote, buyback_guard_cap, difficulty_for,
+    instance_cashout_value_cents, instance_normal_sale_cents, instance_quote, instance_value_cents,
+    sku_quote, stack_unit_value_cents, vault_house_backing, vault_list_key,
 };
 pub use promos::PromoView;
 pub use state::{

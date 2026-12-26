@@ -109,6 +109,12 @@ impl World {
     ///
     /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
     pub fn indicative_book(&self, sku: &str) -> Result<Option<IndicativeBook>, WorldError> {
+        if self.rules.simulation.population.enabled {
+            // Account-backed executable liquidity replaces the display-only
+            // indicative fallback whenever simulation is enabled.
+            self.market.require_seed(sku)?;
+            return Ok(None);
+        }
         build_indicative_book(self, sku)
     }
 }

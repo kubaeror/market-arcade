@@ -445,10 +445,10 @@ synthetic baseline only for genuinely unmaterialized SKUs.
   run a safe Trade Desk stackable-only backfill, preserving existing/sold
   showcase uniques. Decoded snapshots start with empty derived catalog/seeds
   maps, hydrate idempotently, and preserve existing actor/market
-  state/revision. Hydration also seeds the sparse backed Market Maker venue
-  once in large virtual-stock worlds (`World.market_maker`, omitted for
-  unseeded curated worlds) and reconciles persisted quote ids idempotently
-  without resetting venue cash or inventory. Bootstrap
+  state/revision. Hydration retires any legacy sparse backed Market Maker
+  venue state (`World.market_maker`, omitted for fresh/unseeded worlds) to
+  Disabled and cancels its surviving open order escrow without re-seeding;
+  executable liquidity comes from T35 account-backed desks. Bootstrap
   then validates the hydrated catalog index and seeds against the loaded
   catalog. Legacy snapshots that still contain the old serialized `catalog` or
   market `seeds` fields decode with those fields ignored and hydrate the same
@@ -958,13 +958,12 @@ For each history index `h` from 1 (oldest crossed tick) to `ticks`:
    forced liquidation, bad debt and collateral marks.
 6. **Market** — `on_market_tick(tick_end_ms)`: reference/FVM drift and mean
    reversion, event shock hooks, MIB collection/drain and attention/capital
-   flow effects, plus the bounded backed Market Maker tick hook (Phase MM-2,
-   large virtual-stock worlds only): health/drawdown/reserve checks and
-   interval/TTL-gated cancel/replace of `market_maker_core`'s own real
-   escrowed limit quotes (with per-SKU owned unit/instance caps + stack-lot
-   consolidation, promo-aware bid clamps/fill guards, inactive/stray order
-   cleanup and non-crossing external-book clamping). Fresh full-world boot and
-   reset apply the loaded PriceBook before backed venue selection/seeding.
+   flow effects, plus the T35 sparse liquidity requote hook (refreshes only
+   touched/expired mandates with unchanged quote ids preserved) and legacy
+   backed Market Maker retirement/cleanup. The old `market_maker_core` venue
+   and display-only `indicative_market_maker` no longer provide executable
+   liquidity in enabled simulation worlds; disabled-mode indicative fallback
+   stays marked `executable:false`.
 7. **World events** — `on_world_events_tick(tick_end_ms)`: event director
    scheduling/selection/macro state, active-event-kind synchronization (R10),
    newsroom/Gazette/wires/rumors, rivals, analyst desk and league tick/settle
@@ -1036,6 +1035,26 @@ directly, and never broadcast SSE price data; deterministic QuietLeak records
   drive `World::fundamental_pressure_bps` into T40's existing pressure hook and
   agent decisions (unboxer/alchemist/collector/market targets). Sparse flow
   state hydrates via serde defaults and stays O(active supply-chain SKUs).
+- **Account-backed liquidity desks (T35):** `market::liquidity` reuses the
+  active T28 `market_maker` firm accounts as deterministic sharded desks
+  (`simulation.liquidity.desk_shards` / `min_desks_per_sku`), covering every
+  tradable SKU with >=`min_desks_per_sku` distinct owners and none for
+  non-tradables. Exotic multi-level bid/ask ladders are derived lazily from
+  sparse persisted `QuoteMandate` records (no resting `Order` per derived
+  quote; `market.orders` does not scale with catalog size), using T40 derived
+  mid/volatility/spread, T42 fundamental pressure, promo-aware bid caps and
+  per-desk inventory skew. Each level has deterministic `quote_id`, public
+  owner label/source `liquidity_desk`, TTL/generation/revision and finite
+  reserved cash (bids partitioned across assigned SKUs) or lazy ask units
+  (T41-consistent concrete materialization only on fill). Matching, preview,
+  quote/book views merge derived liquidity with real book levels; fills settle
+  atomically through Market settlement (desk wallet/inventory, supply ledger,
+  tape/candles/FVM/PnL/public stats) with self-trade skipping and negative
+  balance/inventory prevention. Opt-in `OrderRequest.quote_id` validates current
+  quote ids and returns `market_quote_stale` (409) for expired/revision-stale
+  ids. Vault house retail/buyback exposes concrete T41b house-account backing
+  via `vault::vault_house_backing`. Sparse `World.liquidity` snapshots omit
+  default state and hydrate/rebuild deterministically.
 - VAULT730 pricing derives retail sale and buyback quotes with a hard guard
   `buyback <= sale × (1 − min_buyback_margin)` including active promos
   (suspending buyback if rounding cannot satisfy it), dynamic intake caps/quota

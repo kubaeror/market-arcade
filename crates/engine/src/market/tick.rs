@@ -201,6 +201,7 @@ impl crate::world::World {
             }
         }
         self.on_market_maker_tick(tick_end_ms);
+        self.requote_liquidity(tick_end_ms);
         self.on_auto_buy_tick(tick_end_ms);
         self.prune_touched_market_states();
     }

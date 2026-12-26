@@ -253,13 +253,50 @@ impl crate::world::World {
         while taker.remaining_qty > 0 {
             let taker_promo_sell =
                 taker.side == OrderSide::Sell && self.escrow_touches_promo(&taker.escrow);
-            let Some(maker_id) = self.find_best_maker(
+            let real_maker_id = self.find_best_maker(
                 &taker.sku,
                 opposite_side,
                 &taker.owner_id,
                 price_limit,
                 taker_promo_sell,
-            ) else {
+            );
+            let real_price = real_maker_id
+                .as_deref()
+                .and_then(|id| self.market.orders.get(id))
+                .and_then(|order| order.price_cents);
+            let derived = self.best_derived_maker_quote(
+                &taker.sku,
+                opposite_side,
+                &taker.owner_id,
+                price_limit,
+                taker_promo_sell,
+            );
+            let choose_derived = match (real_price, &derived) {
+                (None, Some(_)) => true,
+                (None, None) => break,
+                (Some(_), None) => false,
+                (Some(real), Some(quote)) => match opposite_side {
+                    OrderSide::Sell => quote.price_cents < real,
+                    OrderSide::Buy => quote.price_cents > real,
+                },
+            };
+            if choose_derived {
+                let Some(quote) = derived else {
+                    break;
+                };
+                let fill_qty = taker.remaining_qty.min(quote.remaining_qty);
+                if fill_qty == 0 {
+                    break;
+                }
+                let Some(trade) =
+                    self.fill_against_derived_quote(taker, &quote, fill_qty, now_ms)?
+                else {
+                    break;
+                };
+                trades.push(trade);
+                continue;
+            }
+            let Some(maker_id) = real_maker_id else {
                 break;
             };
             if !self.fill_against_maker(taker, &maker_id, now_ms, &mut trades)? {

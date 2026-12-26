@@ -167,6 +167,9 @@ impl crate::world::World {
         } else {
             None
         };
+        if let Some(quote_id) = request.quote_id.as_deref() {
+            self.validate_liquidity_quote_id(&sku, side, quote_id)?;
+        }
         Ok(ParsedOrder {
             kind,
             side,

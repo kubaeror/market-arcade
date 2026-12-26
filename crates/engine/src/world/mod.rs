@@ -145,6 +145,12 @@ pub struct World {
         skip_serializing_if = "crate::market::MarketMakerVenueState::is_default"
     )]
     pub market_maker: crate::market::MarketMakerVenueState,
+    /// Sparse account-backed liquidity desk state (T35; omitted while default).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::market::LiquidityState::is_default"
+    )]
+    pub liquidity: crate::market::LiquidityState,
     /// Last applied offline `PriceBook` artifact metadata; `None` when no
     /// pricebook reference has ever been applied (absent files keep the
     /// existing heuristic pricing and snapshot shape unchanged).

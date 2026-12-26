@@ -7,6 +7,7 @@ use std::iter::Rev;
 use crate::error::WorldError;
 use crate::inventory::StackLot;
 use crate::market::book_index::{BookQueryStats, SideLevel};
+use crate::market::liquidity::LiquidityQuoteLevel;
 use crate::market::state::{
     IcebergStatus, MarketState, Order, OrderEscrow, OrderKind, OrderSide, OrderStatus,
 };
@@ -131,6 +132,7 @@ pub fn simulate_match(
         price_limit,
         qty,
         false,
+        &[],
     )
     .0
 }
@@ -154,6 +156,7 @@ pub fn simulate_match_with_stats(
         price_limit,
         qty,
         false,
+        &[],
     )
 }
 
@@ -197,6 +200,17 @@ pub(crate) fn simulate_match_for_world_with_stats(
     qty: u64,
     taker_promo_sell: bool,
 ) -> (SimMatch, BookQueryStats) {
+    let derived: Vec<LiquidityQuoteLevel> = if world.liquidity_executable_enabled() {
+        world.liquidity_book(sku).map_or_else(
+            |_| Vec::new(),
+            |book| match taker_side.opposite() {
+                OrderSide::Buy => book.bids,
+                OrderSide::Sell => book.asks,
+            },
+        )
+    } else {
+        Vec::new()
+    };
     simulate_match_inner(
         market,
         Some(world),
@@ -206,6 +220,7 @@ pub(crate) fn simulate_match_for_world_with_stats(
         price_limit,
         qty,
         taker_promo_sell,
+        &derived,
     )
 }
 
@@ -219,6 +234,7 @@ fn simulate_match_inner(
     price_limit: Option<i64>,
     qty: u64,
     taker_promo_sell: bool,
+    derived: &[LiquidityQuoteLevel],
 ) -> (SimMatch, BookQueryStats) {
     let opposite = taker_side.opposite();
     let mut stats = BookQueryStats::default();
@@ -235,20 +251,29 @@ fn simulate_match_inner(
             stats,
         )
     };
-    let Some(levels) = market.book_index.side_levels(sku, opposite) else {
+    let real_levels = market.book_index.side_levels(sku, opposite);
+    if real_levels.is_none() && derived.is_empty() {
         return empty(false);
-    };
+    }
     stats.visit_sku();
 
     // Self-trade detection only needs per-level owner metadata, never a scan
     // of every order on the side.
     let mut skipped_own = false;
-    for (&price, level) in ordered_levels(levels, opposite) {
-        if !price_allowed(taker_side, price, price_limit) {
-            break;
+    if let Some(levels) = real_levels {
+        for (&price, level) in ordered_levels(levels, opposite) {
+            if !price_allowed(taker_side, price, price_limit) {
+                break;
+            }
+            if level.owner_qty(taker_owner) > 0 {
+                skipped_own = true;
+            }
         }
-        stats.visit_level(1);
-        if level.owner_qty(taker_owner) > 0 {
+    }
+    for level in derived {
+        if price_allowed(taker_side, level.price_cents, price_limit)
+            && level.owner_id == taker_owner
+        {
             skipped_own = true;
         }
     }
@@ -257,14 +282,103 @@ fn simulate_match_inner(
     let mut fills = Vec::new();
     let mut gross_cents = 0i64;
     let mut best_price_cents: Option<i64> = None;
+    let mut derived_idx = 0usize;
+    let mut derived_remaining: Vec<u64> = derived.iter().map(|level| level.remaining_qty).collect();
+    let mut real_iter = real_levels.map(|levels| ordered_levels(levels, opposite).peekable());
 
-    for (&price, level) in ordered_levels(levels, opposite) {
-        if !price_allowed(taker_side, price, price_limit) {
-            break;
-        }
+    loop {
         if remaining == 0 && best_price_cents.is_some() {
             break;
         }
+        let next_real = real_iter.as_mut().and_then(|iter| {
+            let (price, _) = iter.peek()?;
+            let price = **price;
+            price_allowed(taker_side, price, price_limit).then_some(price)
+        });
+        // Find the next eligible derived quote level.
+        let mut next_derived: Option<(usize, i64)> = None;
+        while derived_idx < derived.len() {
+            let level = &derived[derived_idx];
+            if !price_allowed(taker_side, level.price_cents, price_limit) {
+                derived_idx = derived.len();
+                break;
+            }
+            if derived_remaining[derived_idx] == 0
+                || !level.executable
+                || level.owner_id == taker_owner
+            {
+                derived_idx += 1;
+                continue;
+            }
+            if opposite == OrderSide::Buy
+                && world.is_some_and(|world| {
+                    world.is_automated_market_actor(&level.owner_id)
+                        && (taker_promo_sell
+                            || level.price_cents
+                                > world.promo_aware_max_buy_price(&level.sku, level.price_cents))
+                })
+            {
+                derived_idx += 1;
+                continue;
+            }
+            if opposite == OrderSide::Sell
+                && world.is_some_and(|world| {
+                    world.is_automated_market_actor(taker_owner)
+                        && world.promo_aware_max_buy_price(&level.sku, level.price_cents) <= 0
+                })
+            {
+                derived_idx += 1;
+                continue;
+            }
+            next_derived = Some((derived_idx, level.price_cents));
+            break;
+        }
+        let Some(pick_derived) = (match (next_real, next_derived) {
+            (None, None) => None,
+            (None, Some(_)) => Some(true),
+            (Some(_), None) => Some(false),
+            (Some(real), Some((_, derived_price))) => Some(match opposite {
+                OrderSide::Buy => derived_price > real,
+                OrderSide::Sell => derived_price < real,
+            }),
+        }) else {
+            break;
+        };
+        if pick_derived {
+            let (index, price) = next_derived.expect("derived candidate present");
+            let level = &derived[index];
+            stats.visit_level(1);
+            stats.visit_order();
+            if best_price_cents.is_none() {
+                best_price_cents = Some(price);
+            }
+            if remaining == 0 {
+                break;
+            }
+            let available = derived_remaining[index];
+            let fill_qty = remaining.min(available);
+            if fill_qty == 0 {
+                derived_idx += 1;
+                continue;
+            }
+            fills.push(SimFill {
+                maker_order_id: level.quote_id.clone(),
+                maker_owner_id: level.owner_id.clone(),
+                price_cents: price,
+                qty: fill_qty,
+            });
+            remaining -= fill_qty;
+            derived_remaining[index] = available - fill_qty;
+            gross_cents = gross_cents
+                .saturating_add(price.saturating_mul(i64::try_from(fill_qty).unwrap_or(i64::MAX)));
+            if derived_remaining[index] == 0 {
+                derived_idx += 1;
+            }
+            continue;
+        }
+        let Some((&price, level)) = real_iter.as_mut().and_then(std::iter::Iterator::next) else {
+            break;
+        };
         stats.visit_level(1);
         let mut refills: VecDeque<RefillEntry> = VecDeque::new();
 
@@ -366,9 +480,6 @@ fn simulate_match_inner(
                     refills.push_back(entry);
                 }
             }
-        }
-        if remaining == 0 && best_price_cents.is_some() {
-            break;
         }
     }
 

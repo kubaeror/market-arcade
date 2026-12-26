@@ -7,6 +7,6 @@ mod finalize;
 mod history;
 mod parse;
 mod preview;
-mod taker;
+pub(crate) mod taker;
 
 pub(crate) use parse::order_price_limit;

@@ -542,7 +542,8 @@ impl World {
             .validate()
             .map_err(|err| WorldError::Snapshot(format!("supply ledger invalid: {err}")))?;
         self.games.validate_invariants()?;
-        self.validate_market_maker_invariants()
+        self.validate_market_maker_invariants()?;
+        self.validate_liquidity_invariants()
     }
 
     /// Validates lock platform scope consistency across inventory and escrow

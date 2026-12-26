@@ -174,6 +174,7 @@ impl From<WorldError> for ApiError {
             WorldError::MarginGraceActive { deadline_ms } => CONFLICT { "deadline_ms": deadline_ms };
             WorldError::OfficeItemLocked { item_id } => CONFLICT { "item_id": item_id };
             WorldError::ProfileDeleteBlocked { blockers } => CONFLICT { "blockers": blockers };
+            WorldError::MarketQuoteStale { quote_id, reason } => CONFLICT { "quote_id": quote_id, "reason": reason };
 
             // 410 Gone
             WorldError::CodeExpired | WorldError::CodeRevoked | WorldError::ArmoryOfferExpired(_) => GONE;

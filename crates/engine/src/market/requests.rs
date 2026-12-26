@@ -32,6 +32,9 @@ pub struct OrderRequest {
     /// Confirmed minimum price per unit for market sells (IOC cap).
     #[serde(default)]
     pub min_price_per_unit_cents: Option<i64>,
+    /// Optional selected account-backed liquidity quote/level id (T35/T36).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote_id: Option<String>,
 }
 
 impl OrderRequest {
@@ -48,6 +51,7 @@ impl OrderRequest {
             instance_ids: leg.instance_ids.clone(),
             max_price_per_unit_cents: leg.max_price_per_unit_cents,
             min_price_per_unit_cents: leg.min_price_per_unit_cents,
+            quote_id: None,
         }
     }
 }

@@ -6,8 +6,9 @@ use crate::market::book::{
     aggregate_levels, iceberg_view, ladder_view, mid_and_spread, order_view,
 };
 use crate::market::candles::aggregate_candles;
+use crate::market::liquidity::LiquidityQuoteLevel;
 use crate::market::query_views::{
-    CandleInterval, MarketQuote, MarketQuoteLite, OrderBookView, OrderStatusFilter,
+    CandleInterval, MarketQuote, MarketQuoteLite, OrderBookLevel, OrderBookView, OrderStatusFilter,
 };
 use crate::market::state::{Candle, OrderSide};
 use crate::market::views::{IcebergView, LadderView, OrderView};
@@ -15,6 +16,83 @@ use crate::valuation::{self, mul_div_sat};
 
 /// Bounded samples used for untouched derived 24h high/low statistics.
 const DERIVED_QUOTE_SAMPLES: u64 = 24;
+
+struct MergedLiquidityRow {
+    qty: u64,
+    order_count: usize,
+    own_qty: u64,
+    market_maker_qty: u64,
+    market_maker_order_count: usize,
+}
+
+/// Merges real aggregated levels with derived account-backed liquidity levels
+/// by price for public book views (best-first, cumulative quantity, depth cap).
+fn merge_liquidity_levels(
+    real: Vec<OrderBookLevel>,
+    derived: Option<&[LiquidityQuoteLevel]>,
+    side: OrderSide,
+    viewer: Option<&str>,
+    depth: usize,
+) -> Vec<OrderBookLevel> {
+    let Some(derived) = derived.filter(|levels| !levels.is_empty()) else {
+        return real;
+    };
+    let empty_row = || MergedLiquidityRow {
+        qty: 0,
+        order_count: 0,
+        own_qty: 0,
+        market_maker_qty: 0,
+        market_maker_order_count: 0,
+    };
+    let mut by_price: std::collections::BTreeMap<i64, MergedLiquidityRow> =
+        std::collections::BTreeMap::new();
+    for level in real {
+        let entry = by_price.entry(level.price_cents).or_insert_with(empty_row);
+        entry.qty = entry.qty.saturating_add(level.qty);
+        entry.order_count = entry.order_count.saturating_add(level.order_count);
+        entry.own_qty = entry.own_qty.saturating_add(level.own_qty);
+        entry.market_maker_qty = entry
+            .market_maker_qty
+            .saturating_add(level.market_maker_qty);
+        entry.market_maker_order_count = entry
+            .market_maker_order_count
+            .saturating_add(level.market_maker_order_count);
+    }
+    for level in derived {
+        if level.side != side || !level.executable || level.remaining_qty == 0 {
+            continue;
+        }
+        let entry = by_price.entry(level.price_cents).or_insert_with(empty_row);
+        entry.qty = entry.qty.saturating_add(level.remaining_qty);
+        entry.order_count = entry.order_count.saturating_add(1);
+        if viewer == Some(level.owner_id.as_str()) {
+            entry.own_qty = entry.own_qty.saturating_add(level.remaining_qty);
+        }
+        entry.market_maker_qty = entry.market_maker_qty.saturating_add(level.remaining_qty);
+        entry.market_maker_order_count = entry.market_maker_order_count.saturating_add(1);
+    }
+    let mut rows: Vec<(i64, MergedLiquidityRow)> = by_price.into_iter().collect();
+    match side {
+        OrderSide::Buy => rows.reverse(),
+        OrderSide::Sell => {}
+    }
+    rows.truncate(depth);
+    let mut cumulative = 0u64;
+    rows.into_iter()
+        .map(|(price_cents, row)| {
+            cumulative = cumulative.saturating_add(row.qty);
+            OrderBookLevel {
+                price_cents,
+                qty: row.qty,
+                order_count: row.order_count,
+                cumulative_qty: cumulative,
+                own_qty: row.own_qty,
+                market_maker_qty: row.market_maker_qty,
+                market_maker_order_count: row.market_maker_order_count,
+            }
+        })
+        .collect()
+}
 
 #[derive(Default)]
 struct QuoteStats {
@@ -156,7 +234,7 @@ impl crate::world::World {
         sku: &str,
         viewer: Option<&str>,
     ) -> Result<QuoteCore, WorldError> {
-        let (fvm_cents, _, best_bid_cents, best_ask_cents) =
+        let (fvm_cents, _, mut best_bid_cents, mut best_ask_cents) =
             valuation::fvm_and_public_book_for_viewer_derived(
                 &self.market,
                 sku,
@@ -164,6 +242,19 @@ impl crate::world::World {
                 &self.derived_market_state(sku)?,
                 &self.rules.valuation,
             )?;
+        if self.liquidity_executable_enabled() {
+            let (derived_bid, derived_ask) = self.derived_best_bid_ask(sku, viewer);
+            best_bid_cents = match (best_bid_cents, derived_bid) {
+                (Some(real), Some(derived)) => Some(real.max(derived)),
+                (None, derived) => derived,
+                (real, None) => real,
+            };
+            best_ask_cents = match (best_ask_cents, derived_ask) {
+                (Some(real), Some(derived)) => Some(real.min(derived)),
+                (None, derived) => derived,
+                (real, None) => real,
+            };
+        }
         Ok(QuoteCore {
             fvm_cents,
             best_bid_cents,
@@ -193,7 +284,7 @@ impl crate::world::World {
         let seed = self.market.require_seed(sku)?;
         let derived = self.derived_market_state(sku)?;
         let state = self.market.skus.get(sku);
-        let (fvm_cents, confidence_bps, best_bid, best_ask) = if let Some(books) = books {
+        let (fvm_cents, confidence_bps, mut best_bid, mut best_ask) = if let Some(books) = books {
             valuation::fvm_and_public_book_for_viewer_with_book_derived(
                 &self.market,
                 sku,
@@ -211,6 +302,19 @@ impl crate::world::World {
                 &self.rules.valuation,
             )?
         };
+        if self.liquidity_executable_enabled() {
+            let (derived_bid, derived_ask) = self.derived_best_bid_ask(sku, viewer);
+            best_bid = match (best_bid, derived_bid) {
+                (Some(real), Some(derived)) => Some(real.max(derived)),
+                (None, derived) => derived,
+                (real, None) => real,
+            };
+            best_ask = match (best_ask, derived_ask) {
+                (Some(real), Some(derived)) => Some(real.min(derived)),
+                (None, derived) => derived,
+                (real, None) => real,
+            };
+        }
         let (mid_cents, spread_bps) = mid_and_spread(best_bid, best_ask);
         let tick_ms = self.rules.tick_ms.max(1);
         let current_tick = u64::try_from(self.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
@@ -369,8 +473,25 @@ impl crate::world::World {
     ) -> Result<OrderBookView, WorldError> {
         let derived = self.derived_market_state(sku)?;
         let depth = depth.clamp(1, 100);
-        let bids = aggregate_levels(&self.market, sku, OrderSide::Buy, viewer, Some(depth));
-        let asks = aggregate_levels(&self.market, sku, OrderSide::Sell, viewer, Some(depth));
+        let liquidity_book = if self.liquidity_executable_enabled() && self.is_sku_tradable(sku) {
+            Some(self.liquidity_book(sku)?)
+        } else {
+            None
+        };
+        let bids = merge_liquidity_levels(
+            aggregate_levels(&self.market, sku, OrderSide::Buy, viewer, Some(depth)),
+            liquidity_book.as_ref().map(|book| book.bids.as_slice()),
+            OrderSide::Buy,
+            viewer,
+            depth,
+        );
+        let asks = merge_liquidity_levels(
+            aggregate_levels(&self.market, sku, OrderSide::Sell, viewer, Some(depth)),
+            liquidity_book.as_ref().map(|book| book.asks.as_slice()),
+            OrderSide::Sell,
+            viewer,
+            depth,
+        );
         let best_bid = bids.first().map(|level| level.price_cents);
         let best_ask = asks.first().map(|level| level.price_cents);
         let (mid_cents, spread_bps) = mid_and_spread(best_bid, best_ask);

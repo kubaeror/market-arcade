@@ -235,6 +235,14 @@ pub enum WorldError {
     /// Order id does not exist or is not owned by the acting profile.
     #[error("order not found")]
     OrderNotFound,
+    /// A selected liquidity quote id is expired, unknown or revision-stale.
+    #[error("market quote `{quote_id}` is stale: {reason}")]
+    MarketQuoteStale {
+        /// Requested quote id.
+        quote_id: String,
+        /// Deterministic stale reason tag.
+        reason: String,
+    },
     /// Order or ladder is already terminal.
     #[error("order is not open")]
     OrderNotOpen,
@@ -746,6 +754,7 @@ impl WorldError {
             Self::SelfMatch => "self_match",
             Self::NoLiquidity => "no_liquidity",
             Self::OrderNotFound => "order_not_found",
+            Self::MarketQuoteStale { .. } => "market_quote_stale",
             Self::OrderNotOpen => "order_not_open",
             Self::LadderNotFound => "ladder_not_found",
             Self::OrderLimit { .. } => "order_limit",

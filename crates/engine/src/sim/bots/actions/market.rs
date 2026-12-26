@@ -5,6 +5,12 @@ use super::*;
 impl World {
     #[allow(clippy::too_many_lines)]
     pub(crate) fn bot_market_maker(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
+        if self.liquidity_executable_enabled() {
+            // T35: market-maker accounts serve standing account-backed derived
+            // mandates across the full shard; no cancel-all/order churn.
+            let _ = (firm, hot, now_ms);
+            return;
+        }
         self.bot_cancel_all_orders(&firm.id, now_ms);
         let regime = self.sim_regime_label();
         let spread_mult = regime_spread_multiplier_bps(&regime);
@@ -181,6 +187,16 @@ impl World {
                 mul_div_sat(fvm, 10_000 + fomo / 2, 10_000).max(1)
             } else {
                 mul_div_sat(fvm, (10_000 - discount_bps + fomo / 4).max(500), 10_000).max(1)
+            };
+            // T35 account-backed liquidity: allow bounded speculative taking
+            // around the derived fair value (still promo-capped in
+            // `bot_market_take`) so active flippers including Daybreak-style
+            // firms participate in real Market flow instead of zero prints.
+            let max_buy_price = if self.liquidity_executable_enabled() {
+                let bias = firm.memory.bias_bps.clamp(-150, 150);
+                max_buy_price.max(mul_div_sat(fvm, 10_300_i64.saturating_add(bias), 10_000).max(1))
+            } else {
+                max_buy_price
             };
             if ask <= max_buy_price && cash >= ask.saturating_mul(2) {
                 let qty = if self.catalog.sku(sku).is_some_and(|m| m.stackable) {
