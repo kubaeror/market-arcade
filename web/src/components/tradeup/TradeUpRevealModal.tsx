@@ -5,7 +5,9 @@ import type { TradeUpResultResponse } from '../../api/types'
 import { editionLabel, rarityColor, rarityLabel, wearLabel } from '../../lib/catalogFacets'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { formatFloatMicro, formatUsd, formatWorldTime } from '../../lib/format'
-import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
+import { shortRef } from '../../lib/actorLabels'
+import { itemDisplayName } from '../../lib/skuDisplay'
+import { formatTechnicalIdTag } from '../../lib/exportSanitize'
 import { formatNormalizedFloatPercent } from '../../lib/vault'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -142,8 +144,8 @@ function TradeUpRevealContent({
           </div>
           <div className="col-span-2">
             <p className="text-micro tracking-wide text-text3 uppercase">Output instance</p>
-            <p className="num mt-0.5 truncate text-text2" title={`Instance ID: ${result.output_instance_id}`}>
-              {instanceDisplayName(result.output_instance_id)}
+            <p className="num mt-0.5 truncate text-text2" title={formatTechnicalIdTag(result.output_instance_id)}>
+              instance {shortRef(result.output_instance_id)}
             </p>
           </div>
         </div>

@@ -94,7 +94,7 @@ describe('UpgraderItemPicker', () => {
     await waitFor(() => {
       expect(screen.getAllByTestId('upgrader-inventory-item')).toHaveLength(5)
     })
-    expect(screen.getByRole('checkbox', { name: /inst_1/ })).toBeEnabled()
+    expect(screen.getByRole('checkbox', { name: /\(instance #1\)$/ })).toBeEnabled()
     for (const [id, pattern] of [
       ['inst_locked', /Locked/i],
       ['inst_promo', /Promo purchase/i],
@@ -138,12 +138,12 @@ describe('UpgraderItemPicker', () => {
     await waitFor(() => {
       expect(screen.getAllByTestId('upgrader-inventory-item')).toHaveLength(2)
     })
-    expect(screen.getByRole('checkbox', { name: /inst_market/ })).toBeEnabled()
+    expect(screen.getByRole('checkbox', { name: /\(instance #market\)$/ })).toBeEnabled()
     const marketRow = screen
       .getAllByTestId('upgrader-inventory-item')
       .find((node) => node.getAttribute('data-item-id') === 'inst_market')!
     expect(marketRow).toHaveTextContent(/Locked on Market/)
-    expect(screen.getByRole('checkbox', { name: /inst_vault/ })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /\(instance #vault\)$/ })).toBeDisabled()
     const vaultRow = screen
       .getAllByTestId('upgrader-inventory-item')
       .find((node) => node.getAttribute('data-item-id') === 'inst_vault')!
@@ -205,7 +205,7 @@ describe('UpgraderItemPicker', () => {
       expect(screen.getAllByTestId('upgrader-inventory-item')).toHaveLength(20)
     })
 
-    await user.click(screen.getByRole('checkbox', { name: /\(inst_1\)$/ }))
+    await user.click(screen.getByRole('checkbox', { name: /\(instance #1\)$/ }))
     expect(onChange).toHaveBeenLastCalledWith({
       instance_ids: ['inst_1'],
       stacks: [],
@@ -221,7 +221,7 @@ describe('UpgraderItemPicker', () => {
       stacks: [{ sku: 'sticker-34_stack', qty: 19 }],
     })
     expect(screen.getByTestId('upgrader-stake-units')).toHaveTextContent('20 / 20 units')
-    expect(screen.getByRole('checkbox', { name: /\(inst_2\)$/ })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /\(instance #2\)$/ })).toBeDisabled()
 
     const selected = screen.getByTestId('upgrader-selected-stake')
     expect(selected).toHaveTextContent('Skin 1')

@@ -70,11 +70,10 @@ export function BulkMarketLinksModal({
               <div className="min-w-0">
                 <p
                   className="truncate text-xs font-semibold text-text"
-                  title={`${name} · ${sku}`}
+                  title={`${name} · SKU ${sku}`}
                 >
                   {name}
                 </p>
-                <p className="num truncate text-[10px] text-text3">{sku}</p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <Badge tone="info" className="px-1.5 py-0 text-micro">

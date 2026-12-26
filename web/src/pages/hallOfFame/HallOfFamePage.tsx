@@ -145,7 +145,7 @@ function FloatCard({ entry }: { entry: HallFloatEntry }) {
                 data-testid="hall-instance-ref"
                 tabIndex={0}
                 title={entry.instance_id}
-                aria-label={`Instance reference ${entry.instance_id}`}
+                aria-label={`${entry.name} instance reference ${shortInstanceRef(entry.instance_id)}`}
               >
                 Ref {shortInstanceRef(entry.instance_id)}
               </span>
@@ -287,7 +287,7 @@ function CraftCard({ entry }: { entry: HallCraftEntry }) {
                 data-testid="hall-craft-instance-ref"
                 tabIndex={0}
                 title={entry.instance_id}
-                aria-label={`Instance reference ${entry.instance_id}`}
+                aria-label={`${entry.name} instance reference ${shortInstanceRef(entry.instance_id)}`}
               >
                 Ref {shortInstanceRef(entry.instance_id)}
               </span>

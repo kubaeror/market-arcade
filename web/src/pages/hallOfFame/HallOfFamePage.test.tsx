@@ -324,7 +324,7 @@ describe('HallOfFamePage', () => {
     expect(craft.getByTestId('hall-craft-instance-ref')).toHaveAttribute('tabIndex', '0')
     expect(craft.getByTestId('hall-craft-instance-ref')).toHaveAttribute(
       'aria-label',
-      'Instance reference inst_3',
+      'M4A1-S | Printstream (Factory New) instance reference inst_3',
     )
     expect(craft.getByText('4-sticker combo')).toBeInTheDocument()
     expect(craft.getByText('Full-set bonus')).toBeInTheDocument()
@@ -414,10 +414,10 @@ describe('HallOfFamePage', () => {
     expect(first.getByTestId('hall-instance-ref')).toHaveAttribute('tabIndex', '0')
     expect(first.getByTestId('hall-instance-ref')).toHaveAttribute(
       'aria-label',
-      'Instance reference inst_000000000042',
+      'AWP | Man-o-war (Minimal Wear) instance reference …00000042',
     )
     expect(second.getByTestId('hall-instance-ref')).toHaveAccessibleName(
-      'Instance reference inst_000000000043',
+      'AK-47 | Asiimov (Factory New) instance reference …00000043',
     )
   })
 

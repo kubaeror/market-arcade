@@ -6,6 +6,8 @@ import { formatFloatMicro, formatUsd } from '../../../lib/format'
 import { Badge } from '../../ui/Badge'
 import { SkeletonRows } from '../../ui/Skeleton'
 import type { OwnedInstance } from './useOwnedInventory'
+import { shortRef } from '../../../lib/actorLabels'
+import { formatTechnicalIdTag } from '../../../lib/exportSanitize'
 
 export function FieldError({ message }: { message?: string }) {
   if (!message) {
@@ -235,13 +237,16 @@ export function OwnedInstancesPicker({
               checked={selected.has(instance.id)}
               disabled={instance.locked}
               title={instance.blockedReason ?? undefined}
-              aria-label={`Select instance ${instance.id}${
+              aria-label={`${instance.name ?? 'Owned item'} (instance ${shortRef(instance.id)})${
                 instance.blockedReason ? ` (${instance.blockedReason})` : ''
               }`}
               onChange={() => toggle(instance.id)}
               className="size-3.5 accent-purple"
             />
-            <span className="num min-w-0 flex-1 truncate text-text2" title={`Instance ID: ${instance.id}`}>
+            <span
+              className="num min-w-0 flex-1 truncate text-text2"
+              title={`${formatTechnicalIdTag(instance.id)} · instance ${shortRef(instance.id)}`}
+            >
               {instance.wearName ?? 'Variant'} · float {formatFloatMicro(instance.floatMicro)}
             </span>
             <span className="num shrink-0 text-text">{formatUsd(instance.valueCents)}</span>

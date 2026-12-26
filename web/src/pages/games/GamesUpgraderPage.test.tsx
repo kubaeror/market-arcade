@@ -208,7 +208,10 @@ function renderUpgrader(options: HarnessOptions = {}) {
 }
 
 async function selectStake(user: ReturnType<typeof userEvent.setup>, id = 'inst_1') {
-  const checkbox = await screen.findByRole('checkbox', { name: new RegExp(`\\(${id}\\)$`) })
+  const suffix = id.replace(/^inst_/, '')
+  const checkbox = await screen.findByRole('checkbox', {
+    name: new RegExp(`\\(instance #${suffix}\\)$`),
+  })
   await user.click(checkbox)
 }
 
@@ -407,13 +410,13 @@ describe('GamesUpgraderPage', () => {
 
     for (const item of eligible.slice(0, 20)) {
       const checkbox = screen.getByRole('checkbox', {
-        name: new RegExp(`\\(${item.id}\\)$`),
+        name: new RegExp(`\\(instance #${item.id.replace(/^inst_/, '')}\\)$`),
       })
       expect(checkbox).toBeEnabled()
       await user.click(checkbox)
     }
     expect(screen.getByTestId('upgrader-stake-units')).toHaveTextContent('20 / 20 units')
-    const lastCheckbox = screen.getByRole('checkbox', { name: /\(inst_21\)$/ })
+    const lastCheckbox = screen.getByRole('checkbox', { name: /\(instance #21\)$/ })
     expect(lastCheckbox).toBeDisabled()
     expect(screen.getByTestId('upgrader-selected-stake')).toHaveTextContent('20 selected units')
   })
@@ -719,7 +722,7 @@ describe('GamesUpgraderPage', () => {
       'aria-pressed',
       'true',
     )
-    const checkbox = screen.getByRole('checkbox', { name: /inst_1/i })
+    const checkbox = screen.getByRole('checkbox', { name: /\(instance #1\)/i })
     expect(checkbox).not.toBeChecked()
     await user.click(checkbox)
     const nextExecute = screen.getByRole('button', { name: /Execute upgrade/i })
@@ -897,7 +900,7 @@ describe('GamesUpgraderPage', () => {
     expect(await screen.findByText('Item became unavailable')).toBeInTheDocument()
     expect(made.executeCalls).toHaveLength(1)
     expect(screen.getByTestId('upgrader-selected-stake')).toHaveTextContent('AK-47 | Redline')
-    expect(screen.getByRole('checkbox', { name: /inst_1/i })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /\(instance #1\)$/i })).toBeChecked()
 
     await user.click(screen.getByRole('button', { name: /Execute upgrade/i }))
     await waitFor(() => expect(made.executeCalls).toHaveLength(2))

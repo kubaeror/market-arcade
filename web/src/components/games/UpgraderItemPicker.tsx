@@ -11,6 +11,7 @@ import {
   lockShortLabel,
 } from '../../lib/locks'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { shortRef } from '../../lib/actorLabels'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ItemImage } from '../ui/ItemImage'
@@ -437,9 +438,6 @@ export function UpgraderItemPicker({
                     <p className="truncate text-xs font-semibold text-text" title={entry.name}>
                       {entry.name}
                     </p>
-                    <p className="num truncate text-[10px] text-text3" title={entry.sku}>
-                      {entry.sku}
-                    </p>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       <Badge tone="outline" data-tone="outline" className="games-chip px-1.5 py-0 text-micro">
                         {entry.kind === 'instance' ? 'Unique' : `Stack ×${entry.maxQty}`}
@@ -476,7 +474,7 @@ export function UpgraderItemPicker({
                     <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-text2">
                       <input
                         type="checkbox"
-                        aria-label={`Stake ${entry.name} (${entry.itemId})`}
+                        aria-label={`Stake ${entry.name} (instance ${shortRef(entry.itemId)})`}
                         checked={isSelectedInstance}
                         disabled={rowDisabled}
                         onChange={(event) => toggleInstance(entry.itemId, event.target.checked)}
@@ -486,14 +484,14 @@ export function UpgraderItemPicker({
                     </label>
                   ) : (
                     <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-text2">
-                      <span className="sr-only">Stake quantity for {entry.name} ({entry.sku})</span>
+                      <span className="sr-only">Stake quantity for {entry.name}</span>
                       <input
                         type="number"
                         min={0}
                         max={Math.max(0, stackMax)}
                         step={1}
                         inputMode="numeric"
-                        aria-label={`Stake quantity for ${entry.name} (${entry.sku})`}
+                        aria-label={`Stake quantity for ${entry.name}`}
                         value={selectedStackQty}
                         disabled={rowDisabled}
                         onChange={(event) => {

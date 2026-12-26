@@ -18,7 +18,8 @@ import {
   formatUsd,
 } from '../../lib/format'
 import type { InventoryTile } from '../../lib/inventory'
-import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
+import { shortRef } from '../../lib/actorLabels'
 import {
   NON_TRADABLE_REASON,
   NOT_TRADABLE_LABEL,
@@ -257,7 +258,7 @@ export function InventoryBundleCard({
                   <span className="relative z-20" data-no-open>
                     <SelectCheckbox
                       checked={selected}
-                      label={`Select ${itemDisplayName({ name: entry.name, sku: entry.sku })}${entry.instance_id ? ` · ${instanceDisplayName(entry.instance_id)}` : ''}`}
+                      label={`Select ${itemDisplayName({ name: entry.name, sku: entry.sku })}${entry.instance_id ? ` (instance ${shortRef(entry.instance_id)})` : ''}`}
                       onChange={() => onToggleEntry(entry)}
                     />
                   </span>

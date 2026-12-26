@@ -263,7 +263,7 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
                           to={`/market/${encodeURIComponent(item.sku)}`}
                           onClick={onClose}
                           className="line-clamp-1 text-xs font-semibold text-text hover:text-lavender-dim"
-                          title={itemDisplayName({ name: item.name, sku: item.sku })}
+                          title={`${itemDisplayName({ name: item.name, sku: item.sku })} · SKU ${item.sku}`}
                         >
                           {itemDisplayName({ name: item.name, sku: item.sku })}
                         </Link>
@@ -283,7 +283,6 @@ export function BasketDrawer({ open, onClose }: { open: boolean; onClose: () => 
                         )}
                       </div>
                       <p className="num mt-0.5 text-[11px] text-lavender-dim">{describeBasketLeg(item.leg)}</p>
-                      <p className="num mt-0.5 truncate text-[10px] text-text3">{item.sku}</p>
                       {legPreview && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
                           {legPreview.skipped ? (

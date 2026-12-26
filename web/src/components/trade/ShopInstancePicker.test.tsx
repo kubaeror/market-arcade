@@ -149,7 +149,7 @@ describe('ShopInstancePicker', () => {
     )
     await user.click(
       screen.getByRole('button', {
-        name: 'Select instance inst_house_2 for AK-47 | Redline',
+        name: 'Select AK-47 | Redline instance #house2',
       }),
     )
     expect(onSelect).toHaveBeenCalledWith(item, expect.objectContaining({ id: 'inst_house_2' }))
@@ -166,7 +166,7 @@ describe('ShopInstancePicker', () => {
       />,
     )
     expect(
-      screen.getByRole('button', { name: 'Selected instance inst_house_1' }),
+      screen.getByRole('button', { name: 'Selected AK-47 | Redline instance #house1' }),
     ).toBeDisabled()
     await user.click(screen.getByRole('button', { name: 'Remove from trade' }))
     expect(onRemove).toHaveBeenCalledTimes(1)

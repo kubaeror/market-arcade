@@ -14,7 +14,8 @@ import { invalidateVenues } from '../../lib/invalidation'
 import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
 import { isItemTradable } from '../../lib/tradability'
 import { lockAriaLabel, lockShortLabel } from '../../lib/locks'
-import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
+import { shortRef } from '../../lib/actorLabels'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatWantedCriteria, wantedAdNameContext, wantedAdTitle } from '../../lib/wanted'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -402,7 +403,7 @@ export function WantedFulfillModal({ ad, open, onClose, nameForSku }: WantedFulf
                               {itemDisplayName({ name: item?.name, sku: match.sku })}
                             </p>
                             <p className="mt-0.5 truncate text-micro text-text3">
-                              {instanceDisplayName(id)}
+                              instance {shortRef(id)}
                               {item?.wear ? ` · ${wearText(item.wear)}` : ''}
                               {item?.float_micro != null ? ` · float ${formatFloatMicro(item.float_micro)}` : ''}
                             </p>

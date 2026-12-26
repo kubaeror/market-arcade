@@ -60,16 +60,16 @@ describe('OwnedInstancesPicker platform lock matrix', () => {
       />,
     )
     const marketCheckbox = screen.getByRole('checkbox', {
-      name: /Select instance inst_market \(Locked on Market until/,
+      name: /Owned item \(instance #market\) \(Locked on Market until/,
     })
     expect(marketCheckbox).toBeDisabled()
     const vaultCheckbox = screen.getByRole('checkbox', {
-      name: 'Select instance inst_vault',
+      name: 'Owned item (instance #vault)',
     })
     expect(vaultCheckbox).toBeEnabled()
     expect(screen.getByText('Locked on Vault/Trade · 42 min (Market ok)')).toBeInTheDocument()
     const legacyCheckbox = screen.getByRole('checkbox', {
-      name: /Select instance inst_legacy \(Locked until/,
+      name: /Owned item \(instance #legacy\) \(Locked until/,
     })
     expect(legacyCheckbox).toBeDisabled()
 

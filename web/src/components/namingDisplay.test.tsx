@@ -313,7 +313,7 @@ describe('human-readable item naming in primary UI', () => {
     expect(root).not.toHaveTextContent(result.output_sku)
     expect(root).not.toHaveTextContent('Skin #41061f8a5cc4')
     expect(root.textContent?.match(/Field-Tested/g)).toHaveLength(1)
-    expect(screen.getByText('Instance #abcdef12')).toBeInTheDocument()
+    expect(screen.getByText('instance #abcdef12')).toBeInTheDocument()
     expect(screen.queryByText('inst_abcdef123456')).not.toBeInTheDocument()
   })
 
