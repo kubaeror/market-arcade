@@ -23,6 +23,17 @@ import {
   type SellCandidate,
 } from '../../lib/sell'
 import {
+  groupSellCandidates,
+  selectSellGroupSelection,
+  sellCandidateBlockedReason,
+  sellCandidateSelectedQty,
+  sellGroupAvailableQty,
+  sellGroupSelectedQty,
+  withSellGroupSelection,
+  type SellIntakeMap,
+  type SellGroup,
+} from '../../lib/sellGroups'
+import {
   buybackBlockedReason,
   isBuybackBlocked,
   isLimitedIntake,
@@ -32,7 +43,7 @@ import { Modal } from '../ui/Modal'
 import { useToast } from '../ui/ToastContext'
 import { SellCandidateList } from './SellCandidateList'
 import { SellPreviewSection } from './SellPreviewSection'
-import { SellSuccessView } from './SellSuccessView'
+import { SellSuccessView, type SellReceiptLine } from './SellSuccessView'
 
 export interface SellToVaultModalProps {
   open: boolean
@@ -42,6 +53,74 @@ export interface SellToVaultModalProps {
   tierMultiplierBps?: number | null
   reserveMultiplierBps?: number | null
   worldTimeMs?: number
+}
+
+function buildReceiptLines(
+  result: BuybackResultResponse,
+  candidates: SellCandidate[],
+  preview: BuybackPreviewResponse | null,
+): SellReceiptLine[] {
+  const nameBySku = new Map<string, string>()
+  for (const candidate of candidates) {
+    if (candidate.name) {
+      nameBySku.set(candidate.sku, candidate.name)
+    }
+  }
+  const previewByInstance = new Map<
+    string,
+    { sku: string; name: string | null | undefined; totalCents: number }
+  >()
+  for (const line of preview?.lines ?? []) {
+    if (line.display_name) {
+      nameBySku.set(line.sku, line.display_name)
+    }
+    if (line.instance_id) {
+      previewByInstance.set(line.instance_id, {
+        sku: line.sku,
+        name: line.display_name,
+        totalCents: line.line_total_cents,
+      })
+    }
+  }
+  const entries = new Map<string, { name: string; qty: number; totalCents: number | null }>()
+  for (const instanceId of result.sold_instances) {
+    const candidate = candidates.find(
+      (item) => item.kind === 'instance' && item.id === instanceId,
+    )
+    const previewLine = previewByInstance.get(instanceId)
+    const sku = candidate?.sku ?? previewLine?.sku ?? ''
+    if (!sku) {
+      continue
+    }
+    const name =
+      previewLine?.name ??
+      candidate?.name ??
+      nameBySku.get(sku) ??
+      itemDisplayName({ sku })
+    const existing = entries.get(sku) ?? { name, qty: 0, totalCents: 0 }
+    existing.qty += 1
+    if (previewLine) {
+      existing.totalCents =
+        existing.totalCents == null ? null : existing.totalCents + previewLine.totalCents
+    } else {
+      existing.totalCents = null
+    }
+    entries.set(sku, existing)
+  }
+  for (const stack of result.sold_stacks) {
+    const name =
+      nameBySku.get(stack.sku) ?? itemDisplayName({ sku: stack.sku })
+    const existing = entries.get(stack.sku) ?? { name, qty: 0, totalCents: 0 }
+    existing.qty += stack.qty
+    existing.totalCents =
+      existing.totalCents == null ? null : existing.totalCents + stack.total_cents
+    entries.set(stack.sku, existing)
+  }
+  return [...entries.values()].map((entry) => ({
+    name: entry.name,
+    qty: entry.qty,
+    totalCents: entry.totalCents,
+  }))
 }
 
 /**
@@ -77,6 +156,7 @@ export function SellToVaultModal({
   const [submitting, setSubmitting] = useState(false)
   const [executeError, setExecuteError] = useState<unknown>(null)
   const [success, setSuccess] = useState<BuybackResultResponse | null>(null)
+  const [receiptLines, setReceiptLines] = useState<SellReceiptLine[]>([])
 
   useResetOnChange(open, () => {
     if (open) {
@@ -98,38 +178,53 @@ export function SellToVaultModal({
       setSelection(next)
       setSearch('')
       setSuccess(null)
+      setReceiptLines([])
       setExecuteError(null)
     } else {
       setSuccess(null)
+      setReceiptLines([])
       setSelection({})
       setExecuteError(null)
     }
   })
 
-  const intakeBySku = useMemo(() => {
+  const intakeBySku = useMemo<SellIntakeMap>(() => {
     const map = new Map<string, { intake_state: string; category_state: string }>()
     for (const item of intakeQuery.data?.items ?? []) {
       map.set(item.sku, { intake_state: item.intake_state, category_state: item.category_state })
     }
     return map
   }, [intakeQuery.data])
+  const groupOptions = useMemo(
+    () => ({ nowMs: now, intakeBySku }),
+    [intakeBySku, now],
+  )
+  const groups = useMemo(
+    () => groupSellCandidates(candidates, groupOptions),
+    [candidates, groupOptions],
+  )
 
   const selectedLines = useMemo(
     () =>
       candidates
         .map((candidate) => ({
           candidate,
-          qty:
-            !isItemTradable(candidate) || !isAvailableForNonMarket(candidate, now)
-            ? 0
-            : candidate.kind === 'stack'
-              ? Math.min(candidate.available, Math.max(0, selection[candidate.key] ?? 0))
-              : selection[candidate.key]
-                ? 1
-                : 0,
+          qty: sellCandidateSelectedQty(candidate, selection, groupOptions),
         }))
         .filter((line) => line.qty > 0),
-    [candidates, now, selection],
+    [candidates, groupOptions, selection],
+  )
+  const selectedUnits = useMemo(
+    () => selectedLines.reduce((sum, line) => sum + line.qty, 0),
+    [selectedLines],
+  )
+  const selectedValueCents = useMemo(
+    () =>
+      selectedLines.reduce(
+        (sum, line) => sum + line.qty * line.candidate.unitValueCents,
+        0,
+      ),
+    [selectedLines],
   )
 
   const requestItems = useMemo(
@@ -219,61 +314,105 @@ export function SellToVaultModal({
       ? formatApiError(previewBlockingError)
       : null)
 
+  const visibleGroups = useMemo(() => {
+    const term = search.trim().toLowerCase()
+    if (!term) {
+      return groups
+    }
+    return groups.filter(
+      (group) =>
+        group.displayName.toLowerCase().includes(term) ||
+        group.sku.toLowerCase().includes(term) ||
+        group.candidates.some(
+          (candidate) =>
+            candidate.name.toLowerCase().includes(term) ||
+            candidate.sku.toLowerCase().includes(term) ||
+            candidate.variantLine.toLowerCase().includes(term),
+        ),
+    )
+  }, [groups, search])
+  const selectTarget = search.trim() ? visibleGroups : groups
+  const selectableTargetCount = selectTarget.reduce(
+    (sum, group) => sum + sellGroupAvailableQty(group, groupOptions),
+    0,
+  )
+
+  const toggleGroup = (group: SellGroup) => {
+    if (submitting || success) {
+      return
+    }
+    const selectedQty = sellGroupSelectedQty(group, selection, groupOptions)
+    if (selectedQty > 0) {
+      setSelection((current) => withSellGroupSelection(current, group, {}))
+      return
+    }
+    const availableQty = sellGroupAvailableQty(group, groupOptions)
+    if (availableQty <= 0) {
+      return
+    }
+    setSelection((current) =>
+      withSellGroupSelection(
+        current,
+        group,
+        selectSellGroupSelection(group, availableQty, groupOptions),
+      ),
+    )
+  }
+
+  const changeGroupQty = (group: SellGroup, qty: number) => {
+    if (submitting || success) {
+      return
+    }
+    const availableQty = sellGroupAvailableQty(group, groupOptions)
+    const targetQty = Math.max(0, Math.min(availableQty, Math.floor(qty)))
+    setSelection((current) =>
+      withSellGroupSelection(
+        current,
+        group,
+        selectSellGroupSelection(group, targetQty, groupOptions),
+      ),
+    )
+  }
+
   const toggleCandidate = (candidate: SellCandidate) => {
     if (
-      !isAvailableForNonMarket(candidate, now) ||
-      !isItemTradable(candidate) ||
-      success
+      submitting ||
+      success ||
+      sellCandidateBlockedReason(candidate, intakeBySku.get(candidate.sku), now) != null
     ) {
       return
     }
     setSelection((current) => {
       const next = { ...current }
-      if (next[candidate.key]) {
+      if (sellCandidateSelectedQty(candidate, current, groupOptions) > 0) {
         delete next[candidate.key]
       } else {
-        next[candidate.key] = candidate.kind === 'stack' ? 1 : 1
+        next[candidate.key] =
+          candidate.kind === 'stack' ? Math.max(1, Math.floor(candidate.available)) : 1
       }
       return next
     })
   }
 
-  const setStackQty = (candidate: SellCandidate, qty: number) => {
-    if (!isItemTradable(candidate) || !isAvailableForNonMarket(candidate, now)) {
-      return
-    }
-    setSelection((current) => ({
-      ...current,
-      [candidate.key]: Math.min(candidate.available, Math.max(1, qty)),
-    }))
-  }
-
-  const visibleCandidates = useMemo(() => {
-    const term = search.trim().toLowerCase()
-    if (!term) {
-      return candidates
-    }
-    return candidates.filter(
-      (candidate) =>
-        candidate.name.toLowerCase().includes(term) ||
-        candidate.sku.toLowerCase().includes(term) ||
-        candidate.variantLine.toLowerCase().includes(term),
-    )
-  }, [candidates, search])
-  const selectTarget = search.trim() ? visibleCandidates : candidates
-  const selectableTargetCount = selectTarget.filter(
-    (candidate) => isAvailableForNonMarket(candidate, now) && isItemTradable(candidate),
-  ).length
-
   const selectAllAvailable = () => {
     const next: Record<string, number> = {}
-    for (const candidate of selectTarget) {
-      if (isAvailableForNonMarket(candidate, now) && isItemTradable(candidate)) {
-        next[candidate.key] = candidate.kind === 'stack' ? candidate.available : 1
+    for (const group of selectTarget) {
+      const availableQty = sellGroupAvailableQty(group, groupOptions)
+      if (availableQty <= 0) {
+        continue
       }
+      Object.assign(next, selectSellGroupSelection(group, availableQty, groupOptions))
     }
     setSelection(next)
   }
+
+  const previewQuoteBySku = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const line of preview?.lines ?? []) {
+      map.set(line.sku, (map.get(line.sku) ?? 0) + line.line_total_cents)
+    }
+    return map
+  }, [preview])
 
   const candidateNames = useMemo(() => {
     const map = new Map<string, string>()
@@ -327,6 +466,7 @@ export function SellToVaultModal({
     setExecuteError(null)
     try {
       const result = await vaultApi.buyback({ items: requestItems })
+      setReceiptLines(buildReceiptLines(result, candidates, preview))
       setSuccess(result)
       toast.success(
         result.message || `${formatUsd(result.total_cents)} credited to Vault Balance.`,
@@ -343,7 +483,7 @@ export function SellToVaultModal({
     } finally {
       setSubmitting(false)
     }
-  }, [blocked, preview, queryClient, requestItems, selectedLines, submitting, toast])
+  }, [blocked, candidates, preview, queryClient, requestItems, selectedLines, submitting, toast])
 
   const canConfirm = Boolean(
     preview && !blocked && !previewLoading && selectedLines.length > 0 && !submitting,
@@ -398,25 +538,29 @@ export function SellToVaultModal({
       }
     >
       {success ? (
-        <SellSuccessView result={success} onClose={onClose} />
+        <SellSuccessView result={success} receiptLines={receiptLines} onClose={onClose} />
       ) : (
         <div className="space-y-4">
           <SellCandidateList
             worldTimeMs={now}
             candidates={candidates}
-            visibleCandidates={visibleCandidates}
+            groups={visibleGroups}
             selection={selection}
             submitting={submitting}
             search={search}
             setSearch={setSearch}
-            onToggle={toggleCandidate}
-            onStackQty={setStackQty}
+            onToggleGroup={toggleGroup}
+            onGroupQty={changeGroupQty}
+            onToggleCandidate={toggleCandidate}
             onClear={() => setSelection({})}
             onSelectAll={selectAllAvailable}
             selectLabel={search.trim() ? 'Select all visible' : 'Select all'}
             selectAllDisabled={selectableTargetCount === 0}
             clearDisabled={selectedLines.length === 0 || submitting}
             intakeBySku={intakeBySku}
+            selectedUnits={selectedUnits}
+            selectedValueCents={selectedValueCents}
+            previewQuoteBySku={previewQuoteBySku}
           />
           <SellPreviewSection
             intakeError={intakeQuery.isError}

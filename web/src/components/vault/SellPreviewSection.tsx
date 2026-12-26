@@ -164,13 +164,19 @@ export function SellPreviewSection({
               )}
 
               {preview && (
-                <div className="space-y-2.5 rounded-card border border-lavender/25 bg-lavender/[0.035] p-3">
+                <div
+                  data-testid="buyback-preview"
+                  className="space-y-2.5 rounded-card border border-lavender/25 bg-lavender/[0.035] p-3"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="micro-label text-lavender">Buyback preview</p>
                     <div className="flex flex-wrap items-center gap-2 text-micro text-text3">
                       <span className="num">
                         Total{' '}
-                        <span className="text-sm font-bold text-lavender">
+                        <span
+                          data-testid="buyback-preview-total"
+                          className="text-sm font-bold text-lavender"
+                        >
                           {formatUsd(preview.total_cents)}
                         </span>
                       </span>

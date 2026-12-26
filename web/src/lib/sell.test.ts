@@ -43,6 +43,26 @@ describe('sellCandidateFromInventory', () => {
     } as unknown as InventoryItem)
     expect(candidate.variantLine).not.toContain('0.0000')
   })
+
+  it('preserves the promo-purchase marker so capped buyback is explained', () => {
+    const candidate = sellCandidateFromInventory({
+      kind: 'stack',
+      id: 'stk_promo',
+      sku: 'crate-1_stack',
+      name: 'Promo Case',
+      image: 'case.png',
+      rarity_color: '#4b69ff',
+      qty: 2,
+      unit_value_cents: 100,
+      edition: null,
+      wear_name: null,
+      float_micro: null,
+      locked: false,
+      status: 'available',
+      promo_purchase: true,
+    } as unknown as InventoryItem)
+    expect(candidate.promoPurchase).toBe(true)
+  })
 })
 
 describe('sellToVaultCtaLabel', () => {

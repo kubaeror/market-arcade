@@ -508,6 +508,109 @@ fn buyback_moves_items_credits_vault_emits_tape_and_enforces_guards() {
 }
 
 #[test]
+fn multi_line_buyback_failure_is_atomic() {
+    let (mut world, seller) = setup();
+    world
+        .mint_stack(&seller, STICKER, 3, 100, "test", None, None)
+        .expect("stack");
+    let knife_id = world
+        .mint_instance(
+            &seller,
+            KNIFE,
+            123_456,
+            Some("fn".into()),
+            Some("normal".into()),
+            10_000,
+            "test",
+            None,
+            None,
+        )
+        .expect("knife");
+    let locked_id = world
+        .mint_instance(
+            &seller,
+            KNIFE,
+            200_000,
+            Some("ft".into()),
+            Some("normal".into()),
+            2_000,
+            "test",
+            Some(T0 + 5_000),
+            Some(domain::enums::LockKind::Purchase),
+        )
+        .expect("locked instance");
+    reset_stock_for_buyback(&mut world, STICKER);
+    reset_stock_for_buyback(&mut world, KNIFE);
+    let balance_before = world
+        .profile(&seller)
+        .expect("profile")
+        .balances
+        .vault_cents;
+    let reserve_before = world.vault_reserve_cents();
+    let revision_before = world.revision;
+    let ledger_len_before = world.ledger.len();
+    let tape_before = world.tape_query(&TapeFilter::default()).total;
+    let request = BuybackRequest {
+        items: vec![
+            BuybackLineRequest {
+                instance_id: None,
+                sku: Some(STICKER.to_string()),
+                qty: Some(2),
+                stack_id: None,
+            },
+            BuybackLineRequest {
+                instance_id: Some(knife_id.clone()),
+                sku: None,
+                qty: Some(1),
+                stack_id: None,
+            },
+            BuybackLineRequest {
+                instance_id: Some(locked_id),
+                sku: None,
+                qty: None,
+                stack_id: None,
+            },
+        ],
+    };
+
+    let err = world
+        .execute_buyback(&seller, &request, T0)
+        .expect_err("locked third line rejects the whole batch");
+    assert_eq!(err.code(), "item_locked");
+    assert_eq!(
+        world
+            .profile(&seller)
+            .expect("profile")
+            .balances
+            .vault_cents,
+        balance_before
+    );
+    assert_eq!(world.vault_reserve_cents(), reserve_before);
+    assert_eq!(world.revision, revision_before);
+    assert_eq!(world.ledger.len(), ledger_len_before);
+    assert_eq!(world.tape_query(&TapeFilter::default()).total, tape_before);
+    assert_eq!(world.vault_stock_units(STICKER), 0);
+    assert_eq!(world.vault_stock_units(KNIFE), 0);
+    assert_eq!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == seller && stack.sku == STICKER)
+            .map(|stack| stack.qty)
+            .sum::<u64>(),
+        3
+    );
+    let knife = world
+        .inventory
+        .instances
+        .get(&knife_id)
+        .expect("knife still owned");
+    assert_eq!(knife.owner_id, seller);
+    assert_eq!(knife.source, "test");
+}
+
+#[test]
 fn buyback_never_pays_more_than_guarded_sale_price() {
     let (mut world, seller) = setup();
     let knife_id = world

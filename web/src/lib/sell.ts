@@ -35,6 +35,10 @@ export interface SellCandidate {
   lockKind?: string | null
   status: string
   unitValueCents: number
+  /** Optional buyback/unit quote hint used for deterministic sell ordering. */
+  buybackCents?: number | null
+  /** Promo-purchased units are still sellable, with buyback capped and explained. */
+  promoPurchase?: boolean
   /** Explicit false for keys, collectibles and souvenir-only stickers; missing = tradable. */
   tradable?: boolean
 }
@@ -70,6 +74,7 @@ export function sellCandidateFromInventory(item: InventoryItem): SellCandidate {
     lockKind: item.lock_kind,
     status: isListedOrEscrowed(item) ? 'listed' : item.status,
     unitValueCents: item.unit_value_cents,
+    promoPurchase: item.promo_purchase === true,
     tradable: isItemTradable(item),
   }
 }
