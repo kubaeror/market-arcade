@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import {
@@ -34,8 +34,30 @@ import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 import { PrintTags } from '../market/PrintTags'
-import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 
+const TAPE_MAX_ROWS = 300
+const TAPE_SCROLL_TOP_THRESHOLD_PX = 8
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false
+    }
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  })
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return
+    }
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = () => setReduced(query.matches)
+    onChange()
+    query.addEventListener?.('change', onChange)
+    return () => query.removeEventListener?.('change', onChange)
+  }, [])
+  return reduced
+}
 
 export function TapeTab() {
   const me = useMe(true)
@@ -49,6 +71,11 @@ export function TapeTab() {
   const [bigOnly, setBigOnly] = useState(false)
   const [actorInput, setActorInput] = useState('')
   const [range, setRange] = useState<TapeTimeRange>('all')
+  const [followLive, setFollowLive] = useState(true)
+  const [newPrintsCount, setNewPrintsCount] = useState(0)
+  const listRef = useRef<HTMLDivElement>(null)
+  const newestEntryIdRef = useRef<number | null>(null)
+  const reducedMotion = usePrefersReducedMotion()
   const debouncedSearch = useDebouncedValue(searchText.trim(), 220)
   const debouncedActor = useDebouncedValue(actorInput.trim(), 300)
 
@@ -92,6 +119,72 @@ export function TapeTab() {
   const meId = me.data?.id ?? ''
   const directory = useActorDirectory(meId)
 
+  const scrollToTop = (behavior: ScrollBehavior) => {
+    const node = listRef.current
+    if (!node) {
+      return
+    }
+    if (typeof node.scrollTo === 'function') {
+      node.scrollTo({ top: 0, behavior })
+    } else {
+      node.scrollTop = 0
+    }
+  }
+
+  useEffect(() => {
+    const newestId = entries[0]?.id ?? null
+    const previousId = newestEntryIdRef.current
+    if (previousId == null) {
+      newestEntryIdRef.current = newestId
+      return
+    }
+    if (newestId == null || newestId === previousId) {
+      return
+    }
+    const previousIndex = entries.findIndex((entry) => entry.id === previousId)
+    const arrived = previousIndex === -1 ? entries.length : previousIndex
+    newestEntryIdRef.current = newestId
+    if (arrived <= 0) {
+      return
+    }
+    if (followLive && !reducedMotion) {
+      scrollToTop('smooth')
+    } else {
+      setNewPrintsCount((count) => count + arrived)
+    }
+    // Scroll behavior intentionally depends only on entry arrivals and the
+    // current follow/reduced-motion preference.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entries, followLive, reducedMotion])
+
+  const resumeFollowLive = () => {
+    setFollowLive(true)
+    setNewPrintsCount(0)
+    if (!reducedMotion) {
+      scrollToTop('smooth')
+    }
+  }
+
+  const toggleFollowLive = () => {
+    if (followLive) {
+      setFollowLive(false)
+      return
+    }
+    resumeFollowLive()
+  }
+
+  const handleTapeScroll = () => {
+    const node = listRef.current
+    if (!node) {
+      return
+    }
+    if (followLive && node.scrollTop > TAPE_SCROLL_TOP_THRESHOLD_PX) {
+      setFollowLive(false)
+    }
+  }
+
+  const visibleEntries = useMemo(() => entries.slice(0, TAPE_MAX_ROWS), [entries])
+
   const hasFilters = Boolean(
     selectedSku || venue || bigOnly || debouncedActor || range !== 'all',
   )
@@ -102,6 +195,7 @@ export function TapeTab() {
     setBigOnly(false)
     setActorInput('')
     setRange('all')
+    setNewPrintsCount(0)
   }
 
   const handle = (id: string) => directory.label(id, 'Trader')
@@ -122,10 +216,46 @@ export function TapeTab() {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge tone="neutral" mono>
               {entries.length} / {total} prints
             </Badge>
+            {!followLive && (
+              <span className="text-micro text-warn" role="status">
+                Auto-scroll paused
+              </span>
+            )}
+            {newPrintsCount > 0 && (
+              <button
+                type="button"
+                onClick={resumeFollowLive}
+                className="rounded-chip border border-lavender/40 bg-lavender/10 px-2 py-1 text-micro font-semibold text-lavender hover:bg-lavender/20"
+              >
+                {newPrintsCount} new print{newPrintsCount === 1 ? '' : 's'} · Follow live
+              </button>
+            )}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={followLive}
+              aria-label="Follow live auto-scroll"
+              onClick={toggleFollowLive}
+              className={cn(
+                'inline-flex h-8 items-center gap-1.5 rounded-control border px-2.5 text-micro font-semibold transition-colors',
+                followLive
+                  ? 'border-lavender-dim/40 bg-lavender-dim/12 text-lavender-dim'
+                  : 'border-line bg-white/4 text-text3 hover:text-text2',
+              )}
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  'size-1.5 rounded-full',
+                  followLive ? 'bg-profit' : 'bg-warn',
+                )}
+              />
+              {followLive ? 'Follow live' : 'Follow live (paused)'}
+            </button>
             <Button
               variant="ghost"
               size="sm"
@@ -202,9 +332,9 @@ export function TapeTab() {
                             <span className="truncate">
                               {itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })}
                             </span>
-                            <span className="num shrink-0 text-micro text-text3" title={item.sku}>
-                              {skuDisplayName(item.sku)}
-                            </span>
+                            {item.wear_name ? (
+                              <span className="num shrink-0 text-micro text-text3">{item.wear_name}</span>
+                            ) : null}
                           </button>
                         </li>
                       ))
@@ -311,21 +441,27 @@ export function TapeTab() {
           </div>
         ) : (
           <>
-            <Table>
-              <THead>
-                <TR>
-                  <TH>Time</TH>
-                  <TH>Venue</TH>
-                  <TH>Item</TH>
-                  <TH className="text-right">Qty</TH>
-                  <TH className="text-right">Price</TH>
-                  <TH className="text-right">Value</TH>
-                  <TH>Buyer → Seller</TH>
-                  <TH className="text-right">Replay</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {entries.map((entry) => {
+            <div
+              ref={listRef}
+              onScroll={handleTapeScroll}
+              data-testid="tape-list"
+              className="max-h-[70vh] overflow-y-auto"
+            >
+              <Table>
+                <THead>
+                  <TR>
+                    <TH>Time</TH>
+                    <TH>Venue</TH>
+                    <TH>Item</TH>
+                    <TH className="text-right">Qty</TH>
+                    <TH className="text-right">Price</TH>
+                    <TH className="text-right">Value</TH>
+                    <TH>Buyer → Seller</TH>
+                    <TH className="text-right">Replay</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {visibleEntries.map((entry) => {
                   const detail = lookup.get(entry.sku)
                   const displayName = itemDisplayName({ name: detail?.name, sku: entry.sku })
                   return (
@@ -367,12 +503,6 @@ export function TapeTab() {
                             >
                               {displayName}
                             </Link>
-                            <span
-                              className="num block max-w-[220px] truncate text-micro text-text3"
-                              title={entry.sku}
-                            >
-                              {entry.sku}
-                            </span>
                           </div>
                         </div>
                       </TD>
@@ -419,11 +549,18 @@ export function TapeTab() {
                     </TR>
                   )
                 })}
-              </TBody>
-            </Table>
+                </TBody>
+              </Table>
+            </div>
+            {entries.length > TAPE_MAX_ROWS && (
+              <p className="border-t border-line px-4 py-2 text-micro text-text3" role="note">
+                Showing the newest {TAPE_MAX_ROWS} of {entries.length} loaded prints. Refine filters
+                or load another view for older prints.
+              </p>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
               <p className="text-micro text-text3">
-                Showing {entries.length} of {total} matching prints · live-refreshes when the world
+                Showing {visibleEntries.length} of {total} matching prints · live-refreshes when the world
                 revision changes.
               </p>
               {tapeQuery.hasNextPage && (
