@@ -33,6 +33,14 @@ and the KeyDrop games layer. The user reported:
    find and fix the attribution/activity causes.
 9. Full database wipe ("zaorać całą bazę") is explicitly allowed for this
    release.
+10. Every rival/firm must have its own separate account (wallet, inventory,
+    orders, PnL, public profile) — "każde konto rywala osobno".
+11. Full agent-based simulation at big scale: hundreds–thousands of separate
+    autonomous accounts, dynamically generated flippers/traders entering,
+    competing and retiring; no fake/display-only liquidity.
+12. When the player adds a top-up ("dopłata") to someone in a trade (and in
+    every other cash transfer), the recipient's actual balance must increase
+    immediately and be usable/visible.
 
 ## 2. Goals
 
@@ -47,15 +55,25 @@ and the KeyDrop games layer. The user reported:
   distinct floats/patterns/prices and stackable depth) in one atomic checkout.
 - Bulk list groups on Market in one flow; bulk sell groups to Vault in one flow;
   group game/case drops and explicitly auto-sell groups below a chosen threshold.
-- Every tradable SKU has deterministic, executable, bounded simulated liquidity
-  on Market and Vault: multiple offers/bids with depth, selectable offers/levels,
-  price impact, realistic spread/dynamics and no riskless loops or snapshot
-  explosion.
+- Full agent-based simulation: every tradable SKU has executable, account-owned
+  liquidity on Market and Vault from multiple independent agent accounts with
+  real wallets/inventory/orders; selectable offers/levels/depth, price impact,
+  realistic spreads/dynamics and no riskless loops.
+- Huge population scale: default ~1,000 active autonomous accounts (vs 28
+  today), configurable and stress-tested at 2,000 active; thousands of
+  historical identities over time through procedural generation, births,
+  bankruptcies, acquisitions/spin-offs and retirements. Each has its own
+  separate account and public profile.
 - Preserve determinism, single-writer lock, escrow/locks, fees, tape/candles,
   promos/intake/buyback guards and <32 MB snapshot budget.
-- Fix public rival attribution/activity: named bot firms never hide behind
-  shared legacy seed actors; active firms (including market makers) show real
-  prints/volume and shared-SKU ledgers populate.
+- Fix public rival attribution/activity: every firm owns a unique actor/account
+  (never shared legacy seed accounts); active firms including market makers
+  make real fills/prints and shared-SKU ledgers populate; generated firms work
+  in rivals/league/directory.
+- Every trade/settlement transfer (top-up either direction, counter delta,
+  Quiet deal, Wanted reward, lot/auction/bundle sale, Market/Shop/Trade Desk)
+  credits the actual recipient account immediately, conserves money, and makes
+  funds visible/usable; no top-up disappears into a house/fee sink.
 - Every item's price fluctuates visibly more, with deterministically amplified
   volatility under accelerated world speed, bounded/mean-reverting and free of
   arbitrage loops.
@@ -64,8 +82,14 @@ and the KeyDrop games layer. The user reported:
 
 ## 3. Non-goals
 
-- No full agent-based simulation with tens of thousands of materialized bot
-  orders/positions for 38k SKUs. Liquidity is generated lazily and sparsely.
+- No display-only/anonymous liquidity or fake prints; every quote/fill belongs
+  to a concrete escrow-backed account with finite wallet/inventory. Compact
+  encoding/lazy quote derivation from account state is allowed for scale, but
+  liquidity is never detached from a real account.
+- No unbounded growth: active population, per-agent positions/orders, archived
+  identities, tape/candles and snapshot bytes are capped/configurable; full
+  simulation does not mean unbounded history. Full DB wipe permits a new
+  compact snapshot encoding.
 - No external network/price feed at runtime (offline PriceBook snapshot only).
 - No silent/unannounced auto-selling: auto-sell runs only through the explicit
   saved opt-in threshold preference (`auto_sell_threshold_cents`) or an explicit
@@ -182,28 +206,77 @@ Production diagnosis (fresh reset, world_time `1798325344363`, 409 tape prints):
 
 Fix:
 
-- Named bot firms never reuse generic legacy venue seed accounts. Seed each
-  named firm under its own canonical actor `bot_<firm_id>` (analysts keep
-  `bot_analyst_*`) with finite tier-appropriate capital/inventory; legacy /
-  secondary-venue seed actors remain separate venue participants and must not
-  become an unnamed hidden owner of a rival's tape or wealth.
+- **Every account separate ("każde konto rywala osobno"):** each active firm
+  (founder or procedurally generated) owns a unique canonical actor/account
+  `bot_<firm_id>` (analysts `bot_analyst_*`) with its own wallets, inventory,
+  orders, loans, PnL, memory, profile and league/rival identity. Never reuse
+  legacy generic seed actors (`bot_flipper`, `bot_whale`, `bot_sniper`,
+  `bot_collector`) or share one actor/account between two firms; legacy /
+  secondary-venue seed actors stay separate venue participants and never appear
+  as the hidden owner of a rival's tape/wealth. Fresh seeding gives each firm
+  tier-appropriate capital/inventory (fixes Daybreak's inherited 32M¢ stock).
+  Full account model/dynamic generation is specified in §8.
 - Add one canonical resolver `firm_actor_id` / `firm_actor_aliases` used by
   rivals, ledger, profile, capital condition, challenges, league public stats
-  and notifications; resolve from the bot registry/seed mapping (plus legacy
-  aliases for old snapshots), never hand-build only `bot_<id>` strings. Any
-  shared/legacy actor must attribute explicitly 1:1, never to two firms.
-- Fix Market participation via §8 executable liquidity and bot behavior so
-  market makers/liquidity actors get real fills/prints (hit by bots/flow or
-  crossing at valid prices; no fake tape entries). After a short warm-up,
-  active firms across archetypes incl. market makers must show >0
-  prints/volume and shared-SKU ledgers/rivalry scores must populate; leftover
-  zeros only for genuinely inactive firms with explicit "no public activity
-  yet" copy.
-- Tests: unit test legacy/shared alias attribution (actor lookup/profile/
-  ledger/league), fresh-seed invariant that every named firm actor is unique
-  and owned capital matches tier, deterministic warm-up integration asserting
-  Market venue prints and non-empty Daybreak/Tide-style profiles, API/UI test
-  for non-zero profile card stats.
+  and notifications; resolve from the bot/agent registry (plus legacy aliases
+  only for tolerated old snapshots), never hand-build only `bot_<id>` strings.
+  Public views resolve dynamic generated firms from the agent directory, not
+  only the static `firms.json` roster; rival assignment pools draw from active
+  generated firms by path/tier and reassign when a rival retires/bankrupts.
+- Fix Market participation via §8 full simulation/account-backed liquidity so
+  market makers/liquidity desks and active agents get real fills/prints (hit
+  by other agents/players or crossing at valid prices; no fake tape entries).
+  After a short warm-up, active firms across archetypes incl. market makers
+  must show >0 prints/volume and shared-SKU ledgers/rivalry scores must
+  populate; leftover zeros only for genuinely inactive/new firms with explicit
+  "no public activity yet" copy.
+- Tests: unit test unique actor/account isolation and legacy-alias resolution
+  (actor lookup/profile/ledger/league), fresh-seed invariant every firm actor
+  is unique and owned capital matches tier, deterministic warm-up integration
+  asserting Market venue prints and non-empty Daybreak/Tide-style profiles,
+  generated-firm profile/league/rival tests, API/UI test for non-zero profile
+  card stats.
+
+### 4.5 Trade top-ups, transfers and recipient balances (hard invariant)
+
+User requirement: "jak dopłacam przy trade komuś to ma mu się zwiększać balans
+itp" — adding a top-up to someone must increase their balance, and every other
+transfer must behave the same.
+
+- Audit status: Exchange settlement (`exchange/settlement.rs`) already debits
+  profile/partner Vault for `effective_topup` / `partner_topup_cents` and
+  credits the counterparty profile/actor; Quiet settlement
+  (`quiet/settle.rs`) credits counterparty original/extra topups and profile
+  counterparty topup; Market escrow credits sellers; Wanted fulfillment credits
+  sellers; lot settlement credits sellers/proceeds. The credit legs exist in
+  core paths, but there is no single cross-venue invariant/contract and gaps
+  remain around generated-agent treasury/budget visibility, immediate public
+  net-worth/portfolio refresh, UI receipt delta visibility, and tests for every
+  recipient type/flow. Verify/repair end-to-end:
+  - Every cash leg credits the **actual recipient account** wallet
+    (profile balances or autonomous agent wallet). House/Trade Desk receives
+    cash only when it is the actual counterparty; fees go to house explicitly;
+    a top-up can never be burned or silently routed to house.
+  - Counteroffer top-up deltas credit the correct recipient; decline/cancel/
+    expiry refunds the exact payer from escrow once (idempotent, no double
+    credit/loss); both directions (profile→counterparty and
+    counterparty→profile) work for profiles, contacts, generated agents and
+    Trade Desk.
+  - Immediate effect: recipient available balance/Vault Balance, ledger and
+    net worth/public portfolio update at settlement; autonomous agents can
+    spend received top-ups/sale proceeds from their next action (treasury/
+    weekly budget/capital accounts updated, not stuck until maintenance);
+    receipts/tapes/journals display the balance change for both sides.
+  - Conservation invariant: transfer legs sum to zero across buyer/seller
+    (fees only to house); items conserved except sanctioned house/Vault
+    mint/retire; no negative wallets/inventory; escrow/locks/idempotency hold.
+  - Tests: before/after balances on both sides for Exchange (profile↔profile,
+    profile↔generated agent, profile↔contact, profile↔Trade Desk), Quiet Deal
+    (original, counter delta, counterparty top-up, cut), Market buy/sell,
+    Wanted fulfill/cancel, Lot/Bundle/Auction/Liquidation, Shop/Trade Desk;
+    assert recipient's balance/net worth rises by the exact amount, persists
+    across reload, agent spends it on its next action, and conservation holds
+    in a randomized settlement harness.
 
 ## 5. Real item names everywhere
 
@@ -423,6 +496,12 @@ Fix:
 
 ### 8.1 Current limitations
 
+- Population is only 28 active named firms from static `config.bots.counts.casual`
+  (3 market makers, 4 flippers, 2 snipers, 4 collectors, 2 whales, 4 unboxers,
+  3 casual, analysts) — not hundreds/thousands; entrants appear only after a
+  bankruptcy as generic `Phoenix <archetype>` names inheriting the same
+  archetype's tier/categories, and first firms of some archetypes reuse legacy
+  seed actors/accounts instead of owning isolated ones.
 - Market: every SKU has a deterministic **display-only** indicative ladder
   (`indicative_market_maker`); real escrowed liquidity (`backed_market_maker`)
   exists only for up to 32 active SKUs. Other SKUs have an empty executable book,
@@ -433,119 +512,139 @@ Fix:
   quote per SKU, unique offers are a flat list with per-instance prices, and
   there is no ask/bid depth or offer selection for stackables; buyback is one
   unit price with pressure in a separate path.
+- Market venue has had 0 tape prints since reset: market makers only cancel/post
+  resting quotes and never get filled (§4.4), so rival public profiles are empty.
 
-### 8.2 Chosen approach: unified lazy simulated liquidity engine
+### 8.2 Chosen approach: full autonomous agent simulation at scale
 
-Alternatives considered:
-- Materialize all 38k SKUs' resting orders/inventory/accounts: far exceeds
-  snapshot budget and tick budget; rejected.
-- Full independent bot-agent simulation for all SKUs: huge CPU/snapshot and
-  non-deterministic complexity; rejected.
-- **Lazy venue-backed simulation** (chosen): compact per-SKU state + on-demand
-  deterministic offer synthesis + real settlement through existing engine
-  paths; sparse persistence only for touched/active SKUs. The same engine feeds
-  both Market and Vault with venue-specific parameters. Untouched SKUs derive
-  their whole state deterministically from `(world seed, sku, catalog/PriceBook
-  supply tier, liquidity tier, regime, world tick bucket)` in O(1) with no
-  snapshot entry.
+The user explicitly chose **full simulation** with separate accounts per rival
+and dynamically generated flippers/traders ("Pełna symulacja. Flipperzy
+dynamicznie generowani itp."), rejecting sparse anonymous virtual liquidity.
+The engine may compactly encode/schedule state for scale, but every account,
+quote, fill and balance movement must be real and tied to a concrete agent or
+house account.
 
-Core pieces:
-1. **SkuLiquidityState (sparse, additive snapshot map):** per touched SKU:
-   `version`, `last_tick`, `mid_offset_bps` (deviation from FVM/reference
-   anchor), `spread_bps`, `volatility_bps`, `flow_imbalance_bps`, `momentum_bps`,
-   `inventory_skew_bps`, `depth_multiplier_bps`, `last_trade_price_cents`,
-   maybe small bounded history of recent flow buckets; fixed-size struct (~64
-   bytes) and cap on number of persisted entries (e.g. touched recently /
-   recently traded; default baseline derived lazily for evicted/touched-old
-   SKUs; configurable cap so snapshots stay <32 MB). Legacy snapshots hydrate
-   with empty map/defaults.
-2. **Virtual venue backing:** simulated liquidity providers are real venue
-   actors (house/MM/virtual specialists) with finite configurable capital,
-   reserves, per-SKU/per-category inventory/quote caps, replenishment only from
-   venue budgets/fees — no external faucet. Their concrete inventory/escrow for
-   touched offers is lazily materialized only when a player/real order touches
-   it; untouched quote capacity is deterministic virtual inventory capped by
-   supply tier/liquidity. Settlement uses existing atomic order/escrow/matching/
-   accounting paths (real tape/candles/ledger, locks, fees, portfolio FVM).
-3. **Offer synthesis:** for a SKU on demand, generate a bounded set of offers:
-   - Market: `N` bid and ask levels (config default 4–6 per side, quantities
-     weighted, price steps from spread/volatility/step_bps), plus individual
-     virtual offers/lots where useful (unique variants with concrete
-     float/pattern previews, distinct seller cohorts) so user can pick a level or
-     a concrete offer. Each offer has stable `offer_id` derived from
-     `(sku, side, quote_generation/bucket, slot)` + `price_cents`, `qty`,
-     `source`, optional instance preview; deterministic and idempotent within a
-     quote window; requote/TTL invalidates stale quote ids (conflict 409 like
-     existing previews).
-   - Vault: ask-side retail offers (stackables: multi-level asks; uniques:
-     concrete offer slots with deterministic float/wear/edition/pattern/price/
-     remaining, no 255-slot u8 cap — use u32 slot ids with bounded active
-     count), bid-side buyback offers/levels with depth and intake/stock-state
-     driven prices. Promos overlay per-unit/per-offer respecting promo caps and
-     `promo_purchase` anti-arbitrage guards.
-4. **Execution & order selection:**
-   - Market: order ticket/UI can click a depth row or concrete offer to prefill
-     limit price/qty, choose `Fill`/select multiple offers; market orders walk
-     the virtual+real merged book with weighted average/slippage preview;
-     limit orders crossing virtual quotes fill immediately (price-time
-     priority, partial fills) and update state; resting player limits stay in
-     the real book. Tape/candles/MIB reflect fills (tagged source).
-   - Vault: Buy now/bulk buy preview selects offers cheapest-first (or chosen
-     offers/level) up to qty, returns weighted price/total/promo detail; execute
-     atomically mints/releases exact instances/stacks, updates liquidity state
-     (flow/inventory/price impact). Sell-to-Vault preview selects best bids/
-     levels (highest-first) with qty, applies intake/quota/buyback pressure and
-     caps; execute atomically settles. `Buy all N` simply requests qty equal to
-     all available offers for the SKU.
-   - Unknown/legacy SKUs: old indicative/display path can remain as read-only
-     fallback when simulation disabled, but with simulation enabled every
-     tradable SKU returns executable offers; non-tradable/excluded SKUs return
-     no venue offers.
-5. **Realistic dynamics:** per-tick updates only for bounded touched/active SKUs
-   plus lazily-closed-form evolution for untouched SKUs at read: mid mean
-   reversion to FVM/reference anchor plus momentum/noise; volatility clustering
-   from recent flow; spread widens with volatility/uncertainty/supply tier/
-   confidence and narrows with depth; inventory skew from net flow/venue
-   position; price impact per fill proportional to qty/depth/volatility; regime/
-   event shocks (existing macro/regime state) + optional participant cohorts
-   (market maker vs momentum vs patient collector) affecting depth/skew. All
-   deterministic from seed/tick, bounded per tick (`max_move_bps`), no
-   wall-clock/RNG from OS.
-6. **Boundedness & invariants:**
-   - O(levels) read/execute per SKU; per-tick work bounded by active/touched cap
-     (no 38k scan); sparse state cap; snapshot <32 MB and hydration idempotent;
-     no unbounded tape/candles (existing caps).
-   - No self-trade; no negative balances/inventory; escrow/locks/collateral/
-     credit valuation coherent; existing trader/bot MM/house paths remain
-     compatible (real orders merge/sort with virtual depth; backed MM quotes
-     for active SKUs become special participants instead of separate model).
-   - Cross-venue no-arbitrage: Market/Vault bid ≤ ask with fees/spread;
-     buyback/promos/guards/caps prevent riskless loops; cross-venue price
-     sanity within bounded bps of shared anchor; harness invariants expanded.
-   - Deterministic replay/lock ordering; snapshot serde defaults for sparse map;
-     if existing production world is kept, hydration derives baseline; fresh
-     reset strongly recommended with catalog cleanup anyway.
+Population & account model:
+
+1. **AgentAccount (real separate account per firm):** unique id/actor_id/slug,
+   display name/initials/color/tagline/bio/archetype/strategy params, home
+   categories/focus SKUs, risk profile, capital tier, status
+   (active/former/bankrupt/retired), wallets (Market + Vault), inventory
+   (instances/stacks with cost basis/locks/collateral), open orders, loans/
+   collateral, fees/realized+unrealized PnL, weekly budget/treasury,
+   memory/observations/preferences, reputation/relationships, league/rival
+   membership. No shared legacy accounts/aliases; every firm has fully separate
+   balances/holdings/orders and public profile.
+2. **Scale target:** default **~1,000 active autonomous accounts** (vs 28
+   today), configurable and stress-tested at **2,000 active**. Default bands:
+   ~100 liquidity desks/market makers, ~220 flippers, ~120 snipers, ~90
+   collectors, ~50 whales, ~120 unboxers, ~250 casual cohorts, ~50 analysts.
+   Include founders from `firms.json` plus procedural firms to hit the target.
+   Across a season thousands of distinct identities exist (active + archived).
+   Agent state uses compact integer-ID tables; static identity attributes derive
+   deterministically from seed/serial to avoid string-heavy bloat.
+3. **Procedural identity & dynamic lifecycle:** generate unique names/brands/
+   initials/colors/taglines/bios/strategies/capital tiers from
+   `(world seed, archetype, serial)` (no duplicate/reused identities; no
+   dependence on 28 canned firms). During play new agents enter (opportunities,
+   hot SKUs, spread/volume, regime, population gaps, spin-offs/acquisitions),
+   grow/change strategy, go bankrupt/liquidate, retire or return as former;
+   automatic replenishment maintains archetype bands. Generated firms are
+   full first-class participants: rivals, Exchange partners, league members/
+   leaderboard rows, directory/search profiles, notifications and tape actors.
+   `rivals_view`/`rival_profile_view`/rival assignment resolve dynamic active
+   agents; when a rival retires/bankrupts, archive its public history and
+   reassign a rival. Former identities stay resolvable for old tape/league
+   references via compact tombstones; never delete history stats required by
+   old prints.
+
+Full account-backed liquidity & every SKU:
+
+4. **Account-owned offers only:** every Market bid/ask and Vault retail/buyback
+   offer belongs to a concrete escrow-backed account (liquidity desk/agent,
+   House retail book, or another agent). Legacy display-only indicative ladders
+   and anonymous virtual offers/fills are removed when simulation is enabled; if
+   a read-only fallback is kept for degraded mode, it is marked
+   non-executable and never records fake prints. Every tradable SKU has
+   executable offers from multiple independent liquidity accounts; non-tradable/
+   excluded SKUs have none.
+5. **Liquidity desks & agent strategies:** sharded category/SKU liquidity desks
+   (market-maker accounts) have real finite wallets/inventory/quote limits and
+   standing quote mandates so every tradable SKU is covered. They quote dynamic
+   spreads/depth from account state/volatility; flippers/snipers/collectors/
+   whales/unboxers/casual cohorts trade real holdings/bids, hit/cross quotes,
+   relist, collect, open cases, use Wanted/Exchange/OTC/Vault as before.
+   Accounts replenish capital/inventory only from real PnL/fees/inflows/
+   top-ups (no external faucet). Compactly deriving a desk's standing quotes
+   from its account state is allowed, but each quote is owned by that account,
+   reserves finite cash/inventory capacity, and settles atomically against its
+   wallet/inventory when filled; never anonymous venue liquidity.
+6. **Depth, offer selection & execution:** per SKU expose multiple price levels/
+   offers with qty, owner account/public label, source, and concrete unique
+   attributes (float/pattern/edition/price/slot) where relevant. Market: click
+   level/offer to prefill ticket; market orders walk account-owned depth with
+   weighted-average/slippage preview; limit orders crossing resting agent/desk
+   quotes fill immediately at price-time priority (partial fills allowed),
+   otherwise rest in the real book. Vault: ask-side multilevel retail offers +
+   concrete unique offer slots with u32 ids (no 255-slot cap), bid-side
+   buyback depth/levels; preview/execute pick cheapest asks / highest bids or
+   chosen offer ids, apply promo/intake/stock/pressure guards, settle
+   atomically. Quote ids/TTL are deterministic/idempotent; stale ids conflict
+   409 like existing previews. Every fill debits/credits both accounts and
+   updates tape/candles/reference/MIB/league/rivals/notifications.
+7. **Realistic dynamics & every fill:** account inventory/flows create
+   momentum, mean reversion, volatility clustering, spread widening/narrowing,
+   inventory skew and event/regime shocks; desks/agents react to the same
+   volatility state (wider spreads/smaller size under stress); dynamic entrants
+   respond to spreads/opportunities. No self-trade, no negative balances/
+   inventory, bounded positions/open orders, no riskless loops. Deterministic
+   from seed/tick.
+
+Scale, performance & state budgets:
+
+8. **Compact snapshot:** integer IDs, compact agents/positions/orders/accounts,
+   derived static attributes; caps for active accounts, per-account positions/
+   open orders, archived identities, tape/candles; sparse per-SKU liquidity/
+   quote caches derivable/evictable. Full DB wipe allows a compact/new snapshot
+   encoding if needed; hard budget <32 MB at default 1,000 active accounts
+   (stress 2,000 documented), hydration deterministic/panic-free.
+9. **Bounded scheduler:** no per-tick 38k×1,000 scan. Deterministic priority/
+   cadence scheduler runs a bounded slice of agents per tick (desks/MMs plus
+   sampled flippers/traders) using opportunity/hot-SKU queues and indexed
+   order/inventory books; per-account actions evaluate bounded focus +
+   touched-level work. Speed x1000 catch-up must stay within a documented
+   release benchmark at default scale (measure/record in docs/BALANCE) and
+   multi-day harness remains deterministic within test budgets.
+10. **Invariants preserved:** single-writer lock, escrow/locks/collateral/
+    credit, fees, cross-venue no-arbitrage (bid≤ask with fees/spread; buyback/
+    promo guards/no riskless loops), tape/candle caps, hydration/idempotency,
+    deterministic replay, per-venue conservation and separate-account isolation.
 
 ### 8.3 Market UI/API
 
 - Extend book responses (`/api/market/items/{sku}/book`, list/detail summaries)
-  with executable virtual offer liquidity + best bid/ask for every tradable SKU;
-  keep existing real order book (own orders, MM) merged and labelled, replace
-  `IndicativeBookPanel` display-only copy with actionable offers/depth (click
-  row/offer to prefill ticket, quantity↔offers preview, source/participant
-  tags, "select offer" for unique offers with float preview).
-- Market cards show real best bid/ask/depth source; ticket previews quote exact
+  with executable **account-owned** offer liquidity + best bid/ask for every
+  tradable SKU; keep existing real order book (own orders, agents, desks)
+  merged and labelled with public account/source tags; replace the display-only
+  `IndicativeBookPanel` with actionable offers/depth (click row/offer to
+  prefill ticket, quantity↔offers preview, "select offer" for unique offers
+  with float preview). No anonymous/unbacked offers.
+- Market cards show real best bid/ask/depth/source; ticket previews quote exact
   selected offers or ladder walk; 409 quote-expired/conflict revalidation same
-  pattern as Vault checkout.
-- Add endpoint/API fields for offer levels/details, previews remain server-
-  authoritative; update API docs/types/tests.
+  pattern as Vault checkout; tape/receipts attribute the concrete counterparty
+  account (public name).
+- Add endpoint/API fields for offer levels/details/owner, previews remain
+  server-authoritative; update API docs/types/tests; dynamic/generated accounts
+  appear via normal names/profiles.
 
 ### 8.4 Vault UI/API
 
 - Vault detail/list cards show ask ranges/depth and offer counts; unique SKU
-  detail lists concrete selectable offers (float/pattern/price/availability),
-  quantity/select all/Buy all; stackable/floatless cards/slider use depth-based
-  preview; buyback side shows selectable bid depth/levels for sell modal.
+  detail lists concrete selectable offers (float/pattern/price/availability,
+  owner account where non-house), quantity/select all/Buy all; stackable/
+  floatless cards/slider use depth-based preview; buyback side shows selectable
+  bid depth/levels for sell modal. All offers remain account-backed (house
+  retail/desk accounts), settle against their wallets/inventory.
 - Vault preview/execute endpoints gain offer/level selection fields additively
   (or qty-driven best-offers selection with optional price-limit/offer ids);
   existing previews preserve shape/responses for old clients with new additive
@@ -566,13 +665,13 @@ Core pieces:
     to target typical 24h ranges roughly 5–15% low-liquidity and 2–6%
     high-liquidity (concrete tuned defaults in config; hard collars e.g.
     0.35×–2.5× anchor and per-tick move cap ~300–500 bps).
-  - All-SKU lazy path: untouched SKUs derive current noise/mid/volatility in
+  - All-SKU dynamics: untouched SKUs derive current noise/mid/volatility in
     O(1) from `(seed, sku, tick_index/bucket, active speed)` instead of a
     38k-SKU tick scan or materialized state; touched SKUs update sparse
-    `SkuLiquidityState` each tick within the bounded active/touched cap.
-    Candles, offer/buyback/Vault retail quotes and Market ladders all read the
-    same derived mid + spread/impact state so every item's card/detail/chart
-    moves coherently.
+    liquidity state within the bounded active/touched cap. Assigned liquidity
+    desk/agent accounts quote against the derived mid/vol, so every item's
+    candles, cards, details, Market ladders and Vault quotes move coherently
+    and any fill settles those real accounts.
   - Accelerated tick: scale noise/momentum amplitude (and modestly spread
     premium) by a monotonic bounded factor from active session speed /
     ticks-per-clock-advance (e.g. up to ~3–4× at high speeds), with
@@ -597,10 +696,10 @@ Core pieces:
 2. **Naming + money audit:** DTO display names/name resolver, fix all P0/P1
    raw-name surfaces (§5); server USD copy/structured errors, shared input
    parsers, replay/CSV consistency, round-trip tests (§5.1).
-3. **Rivals/public activity attribution:** canonical firm→actor resolver,
-   unique `bot_<firm_id>` seeding, remove shared legacy account reuse/wealth
-   leak; ledger/profile/league/notifications use it; Market-maker fills via
-   phase 6/7 liquidity; tests for Daybreak/Tide-style profiles (§4.4).
+3. **Transfers, top-ups & balance accounting:** implement/verify §4.5 across
+   every settlement path and recipient type; immediate recipient balance/net
+   worth/agent treasury updates, receipts/tape visibility, conservation/refund
+   tests/harness. (Independent of simulation rewrite.)
 4. **Grouping & trade/Vault buy-all:** shared group helpers; Inventory bundle
    qty/actions; Trade grouped cards/selection/confirm aggregation; Vault offer
    selection + Buy all; consistent Select all/Clear across all inventory
@@ -608,25 +707,28 @@ Core pieces:
 5. **Bulk selling/listing + game drops:** Inventory bulk Market listing modal,
    grouped Vault buyback modal, game result grouping & explicit auto-sell;
    tests/E2E.
-6. **Liquidity engine core + volatility dynamics:** sparse
-   `SkuLiquidityState`, deterministic virtual venues/offer synthesis for
-   Market+Vault, execution/accounting integration, sparse snapshot/hydration,
-   speed-aware all-SKU volatility (§8.5), bot/MM participation fills,
-   invariants/harness, docs.
-7. **Market all-SKU offers/UI:** executable book for every tradable SKU,
-   offer/level selection, ticket/card integration, replace display-only
-   indicative panel; tests.
-8. **Vault depth/offers parity:** ask/bid depth, concrete unique offer list with
-   u32 slots/floats/prices, weighted previews, buy/sell selection/buy-all
-   integration with deeper prices; tests.
-9. **Polish/verification/deploy:** participant cohorts/flow/momentum/event
-   realism, performance/snapshot checks, full harness long/short, web
+6. **Full autonomous agent engine + scale:** AgentAccount separation (one
+   account per firm/rival, no shared legacy actors), procedural identity
+   generator and population bands (~1,000 active default, 2,000 stress),
+   dynamic flippers/entrants/bankruptcies/retirements and archive, generated
+   firms in rivals/league/directory/Exchange partners with dynamic rival
+   reassignment, compact snapshot encoding and bounded scheduler; full-asset
+   isolation/accounting tests + harness (§4.4, §8.2).
+7. **Account-backed Market/Vault liquidity + UI parity:** sharded liquidity
+   desks/agent strategies covering every tradable SKU, real account-owned
+   offers/bids/fills/settlement, depth/offer/level selection and u32 unique
+   offer slots, Market/Vault API+UI integration replacing display-only/
+   indicative panels, concrete owner attribution in tape/receipts, active
+   market makers/agents print; tests (§8.3, §8.4).
+8. **Dynamics, volatility, scale & deploy:** faster all-SKU price fluctuations
+   (speed-aware §8.5), full-sim flow/momentum/regime behavior, snapshot/perf
+   benchmarks at 1,000 active (2,000 stress), full harness short+long, web
    typecheck/lint/tests/build/bundle/E2E, docs, final review, confirmed full DB
    wipe + fresh-world seed 730 deploy with post-deploy verification.
 
-Phases 1–5 are independent of the simulation engine and can ship first while
-engine work is built/tested; phase 6 feeds phases 7–9 and resolves Market Maker
-prints. Each phase can land as a separate PR/branch once planned.
+Phases 1–5 can ship before the simulation rewrite while phases 6–8 are built;
+phase 6 feeds phase 7, which resolves Market Maker/rival public activity.
+Each phase can land as a separate PR/branch once planned.
 
 ## 10. Verification and rollout
 
@@ -635,22 +737,39 @@ prints. Each phase can land as a separate PR/branch once planned.
   new invariants; targeted property/riskless-loop tests for all tiers/venues;
   snapshot size/perf checks.
 - Web: typecheck, lint, full Vitest, build, bundle:check (update budgets
-  deliberately), Playwright games/E2E/axe/responsive where affected.
+  deliberately), Playwright games/E2E/axe/responsive where affected; dynamic/
+  generated firm profiles/league/directory/rivals render correctly.
 - Data: validate excluded ids absent, real names, counts/goldens updated.
-- Rivals: post-reset warm-up asserts `/api/rivals/daybreak_flips` and
-  `tide_market`-style profiles have non-zero prints/volume; every named firm
-  actor unique; Market venue tape prints >0; shared-SKU ledger/rivalry scores
-  populate; no hidden alias attribution.
+- Accounts & scale: fresh seed reaches default ~1,000 active accounts (stress
+  2,000); every firm has a unique actor id/account/wallet/inventory/profile and
+  no shared legacy actor; generated flippers/entrants/retirees appear over a
+  multi-day run and former profiles stay resolvable; generated firms work in
+  rivals/league/directory/Exchange partner lists; rival assignment reassigns
+  after retirement; snapshot <32 MB at default scale, deterministic, bounded
+  scheduler (no 38k×agents scan), documented x1000 catch-up benchmark.
+- Full simulation liquidity: every tradable SKU has executable account-owned
+  offers/bids on Market and Vault; every fill names concrete buyer/seller
+  accounts and updates both wallets/inventories/tape/candles/PnL/league/rivals;
+  no display-only/anonymous offers or fake prints; no negative balances/
+  inventory/self-trade; active firms incl. market makers get real prints
+  (Market venue tape >0); shared-SKU rival ledgers/rivalry scores populate;
+  Daybreak/Tide-style profiles non-zero.
+- Transfers/top-ups: before/after balance assertions on both sides for every
+  venue and recipient type (profile/generated agent/contact/Trade Desk);
+  recipient balance+net worth rise by exact amount, agent spends received
+  funds next action, refunds/idempotency/conservation hold; top-ups never
+  vanish into house unless house is counterparty.
 - Volatility: deterministic samples across tiers/all-SKU untouched + touched;
   x1000 realized ranges > x1; bounds/positive prices/snapshot cap/no riskless
   loop; charts/offers move coherently.
 - Naming/money: catalog-name renders on all P0/P1 surfaces; server player
   strings have no raw cents or raw SKUs; input round-trips via shared helpers.
 - Deploy: production requires a confirmed full DB wipe / fresh seed 730
-  (catalog, bot and simulation state changed); stop old API (single-writer),
-  wipe schema/data, run migrations, deploy api+web, verify health/ready/
-  writer_lock, zero stale profiles, excluded items absent, sample offer
-  selection, rival profiles, volatility, smoke/harness.
+  (catalog, agent/account and simulation state changed); stop old API
+  (single-writer), wipe schema/data, run migrations, deploy api+web, verify
+  health/ready/writer_lock, zero stale profiles, excluded items absent, sample
+  offer selection, generated/rival profiles, top-up recipient balance,
+  volatility, smoke/harness.
 
 ## 11. Calls made by us (user said "co wolisz")
 
@@ -675,25 +794,35 @@ prints. Each phase can land as a separate PR/branch once planned.
 - Every inventory picker gets a consistent Select all/Clear control with
   explicit visible/all scope and group-aware selection (respecting caps and
   exclusions); Vault unique offers get `Select all offers`/`Buy all N`.
-- Simulation approach: lazy venue-backed offer synthesis with sparse per-SKU
-  state, not materialized all-SKU orders or full agent sim; executable offers
-  for every tradable SKU on both Market and Vault; bounded snapshot/tick.
 - Excluded unreleased capsules and all 6 non-tradable default/exclusive music
   kits (not just 3 Valve kits) from catalog economy; stickers/graffiti/
   collectibles of those events stay (collectibles non-tradable).
 - Full database wipe is explicitly approved ("zaorać całą bazę"); deployment
   wipes schema/data and seeds fresh world 730, no legacy data migration;
   hydration stays panic-free but old illegal stickers/data need not migrate.
-- Rivals: active named firms own unique `bot_<firm_id>` actors and
-  tier-appropriate capital (no shared legacy venue-seed account hidden behind
-  a rival id); canonical actor resolver drives profile/ledger/league; market
-  makers must get real public fills via simulation (no fake prints);
-  Daybreak Flips / Tide Market empty cards are fixed and regression-tested.
+- Full simulation approach: every account is real/separate with own wallet,
+  inventory, orders, PnL, memory, profile; default ~1,000 active accounts
+  (bands: ~100 liquidity desks/market makers, ~220 flippers, ~120 snipers,
+  ~90 collectors, ~50 whales, ~120 unboxers, ~250 casual cohort, ~50 analysts)
+  and stress test at 2,000; founders from `firms.json` plus procedural
+  generated identities; dynamic births/retirements/bankruptcies; every quote
+  belongs to an account (no display-only/lazy anonymous liquidity).
+- Rivals: each account is isolated; unique actor/account ids, no shared legacy
+  venue seed accounts; canonical resolver and dynamic active roster drive
+  profile/ledger/league/challenges; retired rivals archived/reassigned; market
+  makers/agents get real fills via full simulation; Daybreak/Tide-style empty
+  cards fixed and regression-tested.
+- Top-ups/transfers: token goes to the actual counterparty account, not house
+  or void; recipient Vault Balance/wallet, net worth and (for agents) usable
+  capital/budget update immediately; all settlement paths audited, conservation
+  and before/after balance tests added. Existing Exchange/Quiet credit legs are
+  verified/extended, all other flows fixed where missing.
 - Volatility: every tradable SKU gets larger deterministic mean-reverting price
   swings; acceleration (up to x1000) amplifies noise/momentum with bounded
-  factor and collars; untouched SKUs derive O(1) lazily; target typical 24h
-  ranges ~5–15% low-liquidity / ~2–6% high-liquidity; spreads/depth/bot limits/
-  promo guards adapt; harness enforces bounds and no riskless loops.
+  factor and collars; untouched SKUs derive price process O(1) but quotes/fills
+  come from real assigned accounts; target typical 24h ranges ~5–15%
+  low-liquidity / ~2–6% high-liquidity; spreads/depth/agent limits/promo
+  guards adapt; harness enforces bounds and no riskless loops.
 - Name/money audit findings (P0/P1/P2 surfaces, raw-cent server strings,
   divergent dollar parsers; audit report at `/tmp/opencode/name-audit.md`) are
   folded into phases 1–2 above.
