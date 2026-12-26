@@ -941,10 +941,15 @@ describe('GamesUpgraderPage', () => {
     const executeButton = await screen.findByRole('button', { name: /Execute upgrade/i })
     await waitFor(() => expect(executeButton).toBeEnabled())
     await user.click(executeButton)
-    const summary = await screen.findByTestId('game-auto-sell-summary')
+    const result = await screen.findByTestId('upgrader-result')
+    const summary = await within(result).findByTestId('game-auto-sell-summary')
     expect(summary).toHaveTextContent('AWP | Dragon Lore ×1')
     expect(summary).toHaveTextContent('$150.00')
     expect(summary).toHaveTextContent(/Vault balance after \$1,150\.00/)
+    expect(within(result).getByTestId('game-result-actions-empty')).toHaveTextContent(
+      /auto-sold to VAULT/i,
+    )
+    expect(within(result).queryByRole('button', { name: /Sell/ })).not.toBeInTheDocument()
   })
 
   it('shows empty state when only locked or promo inventory exists and handles missing session preferences', async () => {

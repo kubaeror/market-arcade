@@ -4,6 +4,7 @@
  * Group key = SKU, consistent with Inventory/Trade/Vault grouping. Outcomes
  * remain the exact server refs; grouping is presentation/action shaping only.
  */
+import type { GameAutoSellResult } from '../api/games'
 import type { FloatRangeMicro } from './grouping'
 import { itemDisplayName } from './skuDisplay'
 
@@ -111,4 +112,40 @@ export function groupGameOutcomes<T extends GameOutcomeGroupInput>(
     })
   }
   return groups
+}
+
+/**
+ * Removes outcome refs covered by the server's opt-in `auto_sell.sold_groups`
+ * summary so result actions only target remaining sellable refs. Server
+ * summaries are grouped by SKU/qty; outcomes are removed deterministically in
+ * order up to the sold quantity for each SKU.
+ */
+export function remainingOutcomesAfterAutoSell<T extends { sku: string }>(
+  outcomes: T[],
+  autoSell?: GameAutoSellResult | null,
+): T[] {
+  if (!autoSell || autoSell.sold_groups.length === 0 || outcomes.length === 0) {
+    return outcomes
+  }
+  const soldBySku = new Map<string, number>()
+  for (const group of autoSell.sold_groups) {
+    if (group.qty <= 0) {
+      continue
+    }
+    soldBySku.set(group.sku, (soldBySku.get(group.sku) ?? 0) + group.qty)
+  }
+  if (soldBySku.size === 0) {
+    return outcomes
+  }
+  const remainingSold = new Map(soldBySku)
+  const remaining: T[] = []
+  for (const outcome of outcomes) {
+    const sold = remainingSold.get(outcome.sku) ?? 0
+    if (sold > 0) {
+      remainingSold.set(outcome.sku, sold - 1)
+      continue
+    }
+    remaining.push(outcome)
+  }
+  return remaining
 }

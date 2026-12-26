@@ -6,6 +6,7 @@ import { Store, Tag, Wallet } from 'lucide-react'
 import { errorMessage, isApiError } from '../../api/client'
 import {
   gamesApi,
+  type GameAutoSellResult,
   type GameOutcomeRef,
   type GamePreferencesPatch,
   type GameResultItemRef,
@@ -24,7 +25,10 @@ import {
   shouldRetryWithSameKey,
   type PendingGameRequest,
 } from '../../lib/gameRequests'
-import { groupGameOutcomes } from '../../lib/gameOutcomeGroups'
+import {
+  groupGameOutcomes,
+  remainingOutcomesAfterAutoSell,
+} from '../../lib/gameOutcomeGroups'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import { listingEntriesFromGameOutcomes } from '../../lib/outcomes'
 import { buildBuybackItems } from '../../lib/sell'
@@ -50,6 +54,8 @@ export interface GameResultActionsProps {
   worldTimeMs?: number
   /** Optional screen-level catalog name resolver for SKU fallbacks. */
   nameForSku?: (sku: string) => string | undefined
+  /** Server-authoritative auto-sell summary; sold refs are removed from actions. */
+  autoSell?: GameAutoSellResult | null
 }
 
 type DialogState =
@@ -134,7 +140,8 @@ interface PreviewLineGroup {
   selectedQty: number
   skippedQty: number
   quoteCents: number
-  intrinsicCents: number | null
+  intrinsicMinCents: number | null
+  intrinsicMaxCents: number | null
   skipReasons: string[]
   errors: string[]
 }
@@ -150,6 +157,7 @@ export function GameResultActions({
   onDone,
   worldTimeMs = 0,
   nameForSku,
+  autoSell = null,
 }: GameResultActionsProps) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -181,27 +189,32 @@ export function GameResultActions({
   const [reloadNonce, setReloadNonce] = useState(0)
   const [marketListOpen, setMarketListOpen] = useState(false)
 
-  const singleOutcome = outcomes.length === 1 ? outcomes[0] : null
+  const activeOutcomes = useMemo(
+    () => remainingOutcomesAfterAutoSell(outcomes, autoSell),
+    [autoSell, outcomes],
+  )
+  const autoSoldCount = outcomes.length - activeOutcomes.length
+  const singleOutcome = activeOutcomes.length === 1 ? activeOutcomes[0] : null
   const groups = useMemo(
-    () => groupGameOutcomes(outcomes, { nameForSku }),
-    [nameForSku, outcomes],
+    () => groupGameOutcomes(activeOutcomes, { nameForSku }),
+    [activeOutcomes, nameForSku],
   )
   const marketListEntries = useMemo(
     () =>
-      listingEntriesFromGameOutcomes(outcomes, {
+      listingEntriesFromGameOutcomes(activeOutcomes, {
         nameForSku,
         nowMs: worldTimeMs,
       }),
-    [nameForSku, outcomes, worldTimeMs],
+    [activeOutcomes, nameForSku, worldTimeMs],
   )
   const outcomeCounts = useMemo(() => {
     const counts = new Map<string, number>()
-    for (const outcome of outcomes) {
+    for (const outcome of activeOutcomes) {
       const key = canonicalOutcomeKey(outcome)
       counts.set(key, (counts.get(key) ?? 0) + 1)
     }
     return counts
-  }, [outcomes])
+  }, [activeOutcomes])
   const outcomeLabel = (outcome: GameOutcomeRef): string => {
     const name = outcomeName(outcome, nameForSku)
     const qty = outcomeCounts.get(canonicalOutcomeKey(outcome)) ?? 1
@@ -232,20 +245,20 @@ export function GameResultActions({
   }
   const sellBlocked = useMemo(
     () =>
-      outcomes
+      activeOutcomes
         .map((outcome) => ({ outcome, reasons: sellBlockReasons(outcome, worldTimeMs) }))
         .filter((entry) => entry.reasons.length > 0),
-    [outcomes, worldTimeMs],
+    [activeOutcomes, worldTimeMs],
   )
   const marketBlocked = useMemo(
     () =>
-      outcomes
+      activeOutcomes
         .map((outcome) => ({ outcome, reasons: marketBlockReasons(outcome, worldTimeMs) }))
         .filter((entry) => entry.reasons.length > 0),
-    [outcomes, worldTimeMs],
+    [activeOutcomes, worldTimeMs],
   )
-  const sellDisabled = outcomes.length === 0 || sellBlocked.length > 0
-  const marketDisabled = outcomes.length === 0 || marketBlocked.length > 0
+  const sellDisabled = activeOutcomes.length === 0 || sellBlocked.length > 0
+  const marketDisabled = activeOutcomes.length === 0 || marketBlocked.length > 0
   const blockedReasonByKey = useMemo(() => {
     const map = new Map<string, string[]>()
     for (const { outcome, reasons } of [...sellBlocked, ...marketBlocked]) {
@@ -263,7 +276,7 @@ export function GameResultActions({
   const blocked = useMemo(() => {
     const seen = new Set<string>()
     const entries: Array<{ outcome: GameOutcomeRef; reasons: string[] }> = []
-    for (const outcome of outcomes) {
+    for (const outcome of activeOutcomes) {
       const key = canonicalOutcomeKey(outcome)
       if (seen.has(key)) {
         continue
@@ -275,7 +288,7 @@ export function GameResultActions({
       }
     }
     return entries
-  }, [blockedReasonByKey, outcomes])
+  }, [activeOutcomes, blockedReasonByKey])
 
   const singleRequest = useMemo(
     () =>
@@ -324,10 +337,10 @@ export function GameResultActions({
 
   const scopedOutcomes = useMemo(() => {
     if (dialog?.kind === 'batch' && dialog.scopeSku) {
-      return outcomes.filter((outcome) => outcome.sku === dialog.scopeSku)
+      return activeOutcomes.filter((outcome) => outcome.sku === dialog.scopeSku)
     }
-    return outcomes
-  }, [dialog, outcomes])
+    return activeOutcomes
+  }, [activeOutcomes, dialog])
 
   const batchBody = useMemo<GameResultSellRequest | null>(() => {
     if (dialog?.kind !== 'batch' && dialog?.kind !== 'auto') {
@@ -378,7 +391,7 @@ export function GameResultActions({
       return
     }
     if (scopeSku) {
-      const scoped = outcomes.filter((outcome) => outcome.sku === scopeSku)
+      const scoped = activeOutcomes.filter((outcome) => outcome.sku === scopeSku)
       if (
         scoped.length === 0 ||
         scoped.some((outcome) => sellBlockReasons(outcome, worldTimeMs).length > 0)
@@ -492,10 +505,10 @@ export function GameResultActions({
   }
 
   const listOnMarket = () => {
-    if (marketDisabled || outcomes.length === 0) {
+    if (marketDisabled || activeOutcomes.length === 0) {
       return
     }
-    const uniqueSkus = [...new Set(outcomes.map((outcome) => outcome.sku))]
+    const uniqueSkus = [...new Set(activeOutcomes.map((outcome) => outcome.sku))]
     if (uniqueSkus.length === 1) {
       navigate(`/market/${encodeURIComponent(uniqueSkus[0])}?intent=sell`)
       return
@@ -510,6 +523,19 @@ export function GameResultActions({
         className="games-panel rounded-card border border-line bg-bg/40 px-3 py-2 text-xs text-text2"
       >
         Results kept in inventory. Manage them from Inventory or result actions later.
+      </div>
+    )
+  }
+
+  if (activeOutcomes.length === 0 && outcomes.length > 0) {
+    return (
+      <div
+        data-testid="game-result-actions-empty"
+        className="games-panel rounded-card border border-line bg-bg/40 px-3 py-2 text-xs text-text2"
+      >
+        All {outcomes.length} outcome{outcomes.length === 1 ? ' was' : 's were'} auto-sold
+        to VAULT by the saved opt-in preference. Review the auto-sell summary above;
+        manage remaining items from Inventory.
       </div>
     )
   }
@@ -544,7 +570,8 @@ export function GameResultActions({
           selectedQty: 0,
           skippedQty: 0,
           quoteCents: 0,
-          intrinsicCents: null,
+          intrinsicMinCents: null,
+          intrinsicMaxCents: null,
           skipReasons: [],
           errors: [],
         }
@@ -554,7 +581,14 @@ export function GameResultActions({
       group.itemIds.push(line.item_id)
       group.qty += line.qty
       if (line.current_intrinsic_value_cents != null) {
-        group.intrinsicCents = line.current_intrinsic_value_cents
+        group.intrinsicMinCents =
+          group.intrinsicMinCents == null
+            ? line.current_intrinsic_value_cents
+            : Math.min(group.intrinsicMinCents, line.current_intrinsic_value_cents)
+        group.intrinsicMaxCents =
+          group.intrinsicMaxCents == null
+            ? line.current_intrinsic_value_cents
+            : Math.max(group.intrinsicMaxCents, line.current_intrinsic_value_cents)
       }
       if (line.selected) {
         group.selectedQty += line.qty
@@ -642,7 +676,7 @@ export function GameResultActions({
     }
     const itemId = batchExecuteError.extra<string>('item_id')
     const failedOutcome = itemId
-      ? outcomes.find((outcome) => outcome.item_id === itemId)
+      ? activeOutcomes.find((outcome) => outcome.item_id === itemId)
       : undefined
     return failedOutcome ? outcomeLabel(failedOutcome) : itemId ? 'Item' : null
   })()
@@ -675,7 +709,18 @@ export function GameResultActions({
       data-testid="game-result-actions"
       className="games-panel games-result-actions min-w-0 space-y-2.5"
     >
-      {outcomes.length > 1 && (
+      {autoSoldCount > 0 && (
+        <p
+          data-testid="game-result-auto-sold-state"
+          className="rounded-card border border-profit/25 bg-profit/8 px-3 py-2 text-[11px] text-text2"
+        >
+          {autoSoldCount} outcome{autoSoldCount === 1 ? '' : 's'} already auto-sold to
+          VAULT via the saved opt-in preference — actions below target remaining outcomes
+          only.
+        </p>
+      )}
+
+      {activeOutcomes.length > 1 && (
         <ul data-testid="game-result-groups" className="space-y-1.5">
           {groups.map((group) => {
             const groupBlocked = group.outcomes.some(
@@ -772,7 +817,7 @@ export function GameResultActions({
           Auto-sell groups below $X
         </Button>
         <Badge tone="outline" data-tone="outline" className="games-chip">
-          {outcomes.length} outcome{outcomes.length === 1 ? '' : 's'}
+          {activeOutcomes.length} outcome{activeOutcomes.length === 1 ? '' : 's'}
         </Badge>
       </div>
 
@@ -908,6 +953,7 @@ export function GameResultActions({
                 id={thresholdId}
                 type="text"
                 inputMode="decimal"
+                data-autofocus
                 value={thresholdInput}
                 onChange={(event) => {
                   setThresholdInput(event.target.value)
@@ -1031,9 +1077,13 @@ export function GameResultActions({
                             ) : (
                               <Badge tone="outline">Skipped</Badge>
                             )}
-                            {group.intrinsicCents != null && (
+                            {group.intrinsicMinCents != null && (
                               <p className="num mt-1 text-[10px] text-text3">
-                                intrinsic {formatUsd(group.intrinsicCents)}
+                                intrinsic {formatUsd(group.intrinsicMinCents)}
+                                {group.intrinsicMaxCents != null &&
+                                group.intrinsicMaxCents !== group.intrinsicMinCents
+                                  ? `–${formatUsd(group.intrinsicMaxCents)}`
+                                  : ''}
                               </p>
                             )}
                             {group.quoteCents > 0 && (
@@ -1120,6 +1170,7 @@ export function GameResultActions({
                   id={autoThresholdId}
                   type="text"
                   inputMode="decimal"
+                  data-autofocus
                   value={thresholdInput}
                   onChange={(event) => {
                     setThresholdInput(event.target.value)

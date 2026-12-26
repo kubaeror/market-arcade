@@ -19,15 +19,17 @@ use domain::rng::StreamRng;
 use engine::WorldError;
 use engine::catalog_index::{BaseMeta, SkuMeta};
 use engine::games::{
-    GameRecord, OutcomeKind, SeasonProgress, UpgradePreset, UpgradeRequest, UpgradeStackInput,
-    UpgradeStepRequest, UpgraderTargetRequest, expected_intrinsic_sku_value_cents,
-    world_intrinsic_instance_value_cents,
+    GamePreferencesPatch, GameRecord, OutcomeKind, SeasonProgress, UpgradePreset, UpgradeRequest,
+    UpgradeStackInput, UpgradeStepRequest, UpgraderTargetRequest,
+    expected_intrinsic_sku_value_cents, world_intrinsic_instance_value_cents,
 };
 use engine::inventory::AppliedSticker;
 use engine::items::provenance::{Certificate, CertificateTier, InstanceProvenance};
+use engine::ledger::LedgerKind;
 use engine::mib::MibSignal;
 use engine::profile::{MAX_JOURNAL_ENTRIES, MAX_NOTIFICATIONS};
 use engine::progression::time::day_index;
+use engine::vault::IntakeState;
 use engine::vault::floats::resolve_float_bounds;
 use engine::vault::pricing::instance_value_cents;
 use engine::vault::unique::pattern_for;
@@ -121,6 +123,35 @@ fn set_price(world: &mut World, sku: &str, cents: i64) {
         .market
         .pricebook_references
         .insert(sku.to_string(), cents);
+}
+
+fn prepare_buyback(world: &mut World, skus: &[&str]) {
+    for sku in skus {
+        world.vault.stock_units.insert((*sku).to_string(), 0);
+        if let Some(state) = world.vault.skus.get_mut(*sku) {
+            state.intake_state = IntakeState::Open;
+            state.state_since_ms = world.world_time_ms;
+        }
+        let category = world
+            .catalog
+            .sku(*sku)
+            .map_or_else(String::new, |meta| meta.category.clone());
+        let _ = world.refresh_vault_category_state(&category);
+    }
+    world.vault.house.treasury.reserve_cents =
+        world.vault.house.treasury.reserve_cents.max(20_000_000);
+}
+
+fn set_auto_sell_threshold(world: &mut World, profile: &str, threshold: Option<i64>) {
+    world
+        .update_game_preferences(
+            profile,
+            &GamePreferencesPatch {
+                auto_sell_threshold_cents: Some(threshold),
+                ..GamePreferencesPatch::default()
+            },
+        )
+        .expect("preference updates");
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3065,4 +3096,183 @@ fn non_tradable_items_are_rejected_as_stakes_targets_and_search_rows() {
             .iter()
             .all(|item| world.is_sku_tradable(&item.sku))
     );
+}
+
+#[test]
+fn upgrader_opt_in_auto_sell_sells_won_target_credits_and_respects_threshold_and_default_off() {
+    // Default off: won target stays in inventory and no auto_sell summary.
+    {
+        let (mut world, profile) = setup();
+        set_price(&mut world, STAKE_STACK, 10_000);
+        set_price(&mut world, TARGET_STACK_A, 20_000);
+        mint_stake_stack(&mut world, &profile, 1, 1_234);
+        let serial = world.games.next_serial;
+        let (seed, _) = find_seed_for_pattern(serial, &[4_750], &[true]);
+        world.seed = seed;
+        let balance_before = world.venue_balance(&profile, domain::enums::Wallet::Vault);
+        let result = world
+            .execute_upgrade(&profile, &single_request(1, TARGET_STACK_A), T0 + 2001)
+            .expect("default-off win executes");
+        assert!(result.won);
+        assert!(result.auto_sell.is_none());
+        let delivered = result.delivered.as_ref().expect("delivered target");
+        assert_eq!(
+            world
+                .inventory
+                .stacks
+                .get(&delivered.item_id)
+                .expect("retained delivered stack")
+                .owner_id,
+            profile
+        );
+        assert_eq!(
+            world.venue_balance(&profile, domain::enums::Wallet::Vault),
+            balance_before
+        );
+    }
+
+    // Opt-in under threshold: delivered target auto-sells through buyback and
+    // credits the recipient Vault wallet immediately.
+    {
+        let (mut world, profile) = setup();
+        set_price(&mut world, STAKE_STACK, 10_000);
+        set_price(&mut world, TARGET_STACK_A, 20_000);
+        prepare_buyback(&mut world, &[TARGET_STACK_A]);
+        set_auto_sell_threshold(&mut world, &profile, Some(25_000));
+        mint_stake_stack(&mut world, &profile, 1, 1_234);
+        let serial = world.games.next_serial;
+        let (seed, _) = find_seed_for_pattern(serial, &[4_750], &[true]);
+        world.seed = seed;
+        let balance_before = world.venue_balance(&profile, domain::enums::Wallet::Vault);
+        let ledger_before = world.ledger.len();
+        let result = world
+            .execute_upgrade(&profile, &single_request(1, TARGET_STACK_A), T0 + 2002)
+            .expect("opt-in win executes");
+        assert!(result.won);
+        let auto_sell = result.auto_sell.as_ref().expect("auto-sell summary");
+        assert_eq!(auto_sell.threshold_cents, 25_000);
+        assert_eq!(auto_sell.sold_groups.len(), 1);
+        let sold = &auto_sell.sold_groups[0];
+        assert_eq!(sold.sku, TARGET_STACK_A);
+        assert_eq!(sold.qty, 1);
+        assert!(sold.proceeds_cents > 0);
+        assert!(
+            sold.display_name
+                .as_deref()
+                .is_some_and(|name| !name.is_empty())
+        );
+        assert!(auto_sell.skipped_groups.is_empty());
+        assert_eq!(auto_sell.total_proceeds_cents, sold.proceeds_cents);
+        assert_eq!(
+            auto_sell.wallet_vault_after_cents,
+            balance_before + auto_sell.total_proceeds_cents
+        );
+        assert_eq!(
+            world.venue_balance(&profile, domain::enums::Wallet::Vault),
+            auto_sell.wallet_vault_after_cents,
+            "auto-sell proceeds credit Vault immediately"
+        );
+        let delivered = result.delivered.as_ref().expect("delivered target");
+        assert!(
+            world
+                .inventory
+                .stacks
+                .get(&delivered.item_id)
+                .is_none_or(|stack| stack.owner_id != profile),
+            "auto-sold delivered stack must leave the profile"
+        );
+        let buyback_total: i64 = world.ledger[ledger_before..]
+            .iter()
+            .filter(|entry| entry.kind == LedgerKind::VaultBuyback)
+            .map(|entry| entry.amount_cents)
+            .sum();
+        assert_eq!(buyback_total, auto_sell.total_proceeds_cents);
+        assert_eq!(
+            world
+                .games
+                .profile(&profile)
+                .expect("games profile")
+                .history
+                .len(),
+            1,
+            "auto-sell does not pollute game history"
+        );
+        assert_eq!(world.games.next_serial, serial + 1);
+    }
+
+    // Threshold guard: when delivered value is >= threshold, skip with reason
+    // and keep the item.
+    {
+        let (mut world, profile) = setup();
+        set_price(&mut world, STAKE_STACK, 10_000);
+        set_price(&mut world, TARGET_STACK_A, 20_000);
+        prepare_buyback(&mut world, &[TARGET_STACK_A]);
+        set_auto_sell_threshold(&mut world, &profile, Some(10_000));
+        mint_stake_stack(&mut world, &profile, 1, 1_234);
+        let serial = world.games.next_serial;
+        let (seed, _) = find_seed_for_pattern(serial, &[4_750], &[true]);
+        world.seed = seed;
+        let balance_before = world.venue_balance(&profile, domain::enums::Wallet::Vault);
+        let result = world
+            .execute_upgrade(&profile, &single_request(1, TARGET_STACK_A), T0 + 2003)
+            .expect("threshold-skipped win executes");
+        assert!(result.won);
+        let auto_sell = result.auto_sell.as_ref().expect("auto-sell summary");
+        assert!(auto_sell.sold_groups.is_empty());
+        let skipped = auto_sell
+            .skipped_groups
+            .iter()
+            .find(|group| group.sku == TARGET_STACK_A)
+            .expect("threshold skipped group");
+        assert_eq!(skipped.qty, 1);
+        assert_eq!(skipped.reason, "threshold_not_met");
+        assert_eq!(auto_sell.total_proceeds_cents, 0);
+        assert_eq!(
+            world.venue_balance(&profile, domain::enums::Wallet::Vault),
+            balance_before
+        );
+        let delivered = result.delivered.as_ref().expect("delivered target");
+        assert_eq!(
+            world
+                .inventory
+                .stacks
+                .get(&delivered.item_id)
+                .expect("retained delivered stack")
+                .owner_id,
+            profile
+        );
+    }
+
+    // Loss with opt-in preference set: no outcome delivered, no auto_sell.
+    {
+        let (mut world, profile) = setup();
+        set_price(&mut world, STAKE_STACK, 10_000);
+        set_price(&mut world, TARGET_STACK_A, 20_000);
+        prepare_buyback(&mut world, &[TARGET_STACK_A]);
+        set_auto_sell_threshold(&mut world, &profile, Some(25_000));
+        mint_stake_stack(&mut world, &profile, 1, 1_234);
+        let serial = world.games.next_serial;
+        let (seed, _) = find_seed_for_pattern(serial, &[4_750], &[false]);
+        world.seed = seed;
+        let balance_before = world.venue_balance(&profile, domain::enums::Wallet::Vault);
+        let ledger_before = world.ledger.len();
+        let result = world
+            .execute_upgrade(&profile, &single_request(1, TARGET_STACK_A), T0 + 2004)
+            .expect("loss executes");
+        assert!(!result.won);
+        assert!(result.delivered.is_none());
+        assert!(
+            result.auto_sell.is_none(),
+            "loss has no delivered outcome and no auto_sell summary"
+        );
+        assert_eq!(
+            world.venue_balance(&profile, domain::enums::Wallet::Vault),
+            balance_before
+        );
+        assert!(
+            !world.ledger[ledger_before..]
+                .iter()
+                .any(|entry| entry.kind == LedgerKind::VaultBuyback)
+        );
+    }
 }

@@ -516,6 +516,7 @@ export function GamesBattlesPage() {
                     }
                     worldTimeMs={result.world_time_ms}
                     nameForSku={(sku) => lookup.get(sku)?.name}
+                    autoSell={result.auto_sell}
                   />
                 </div>
               )}

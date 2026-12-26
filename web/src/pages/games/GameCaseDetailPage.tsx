@@ -459,6 +459,7 @@ export function GameCaseDetailPage() {
                   thresholdDefault={preferencesQuery.data?.auto_sell_threshold_cents ?? null}
                   worldTimeMs={result.world_time_ms}
                   nameForSku={(sku) => outcomeLookup.get(sku)?.name}
+                  autoSell={result.auto_sell}
                 />
                 <div className="flex flex-wrap items-center gap-2">
                   <Link

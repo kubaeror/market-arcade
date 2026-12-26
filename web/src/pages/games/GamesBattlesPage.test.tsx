@@ -533,7 +533,7 @@ describe('GamesBattlesPage', () => {
                     {
                       sku: 'skin-ak47-redline_ft_normal',
                       display_name: 'AK-47 | Redline',
-                      qty: 1,
+                      qty: 2,
                       proceeds_cents: 1_500,
                     },
                   ],
@@ -550,10 +550,15 @@ describe('GamesBattlesPage', () => {
     const executeButton = await screen.findByRole('button', { name: 'Execute battle' })
     await waitFor(() => expect(executeButton).toBeEnabled())
     await user.click(executeButton)
-    const summary = await screen.findByTestId('game-auto-sell-summary')
-    expect(summary).toHaveTextContent('AK-47 | Redline ×1')
+    const result = await screen.findByTestId('battle-result')
+    const summary = await within(result).findByTestId('game-auto-sell-summary')
+    expect(summary).toHaveTextContent('AK-47 | Redline ×2')
     expect(summary).toHaveTextContent('$15.00')
     expect(summary).toHaveTextContent(/Vault balance after \$1,015\.00/)
+    expect(within(result).getByTestId('game-result-actions-empty')).toHaveTextContent(
+      /auto-sold to VAULT/i,
+    )
+    expect(within(result).queryByRole('button', { name: /Sell/ })).not.toBeInTheDocument()
   })
 
   it('replayRevealUsesStoredResultNoMutation', async () => {

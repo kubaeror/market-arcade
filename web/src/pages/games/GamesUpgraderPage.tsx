@@ -449,6 +449,7 @@ export function GamesUpgraderPage() {
                     thresholdDefault={preferencesQuery.data?.auto_sell_threshold_cents ?? null}
                     worldTimeMs={result.world_time_ms}
                     nameForSku={(sku) => deliveredLookup.get(sku)?.name}
+                    autoSell={result.auto_sell}
                   />
                 </div>
               ) : (

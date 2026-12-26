@@ -16,9 +16,11 @@ use domain::games::{
 use domain::pricebook::{PriceBook, parse_pricebook};
 use domain::rng::StreamRng;
 use engine::WorldError;
-use engine::games::{BattleRequest, BattleResult, GameRecord};
+use engine::games::{BattleRequest, BattleResult, GamePreferencesPatch, GameRecord};
+use engine::ledger::LedgerKind;
 use engine::progression::time::{DAY_MS, day_index, week_index};
 use engine::sim::bots::BotFirm;
+use engine::vault::IntakeState;
 use engine::venues::ActorVenueAccount;
 use engine::world::World;
 use serde_json::json;
@@ -120,6 +122,62 @@ fn case_fee(world: &World, case_ids: &[&str]) -> i64 {
                 .price_cents
         })
         .sum()
+}
+
+fn prepare_case_buyback(world: &mut World, case_id: &str) {
+    let skus: Vec<String> = world
+        .games_catalog
+        .case(case_id)
+        .expect("case exists")
+        .drop_table
+        .iter()
+        .map(|entry| entry.sku.clone())
+        .collect();
+    for sku in &skus {
+        world.vault.stock_units.insert(sku.clone(), 0);
+        if let Some(state) = world.vault.skus.get_mut(sku) {
+            state.intake_state = IntakeState::Open;
+            state.state_since_ms = world.world_time_ms;
+        }
+        let category = world
+            .catalog
+            .sku(sku)
+            .map_or_else(String::new, |meta| meta.category.clone());
+        let _ = world.refresh_vault_category_state(&category);
+    }
+    world.vault.house.treasury.reserve_cents =
+        world.vault.house.treasury.reserve_cents.max(20_000_000);
+}
+
+fn set_auto_sell_threshold(world: &mut World, profile: &str, threshold: Option<i64>) {
+    world
+        .update_game_preferences(
+            profile,
+            &GamePreferencesPatch {
+                auto_sell_threshold_cents: Some(threshold),
+                ..GamePreferencesPatch::default()
+            },
+        )
+        .expect("preference updates");
+}
+
+fn profile_owns_outcome(
+    world: &World,
+    profile: &str,
+    outcome: &engine::games::BattleOutcomeWire,
+) -> bool {
+    match outcome.outcome.kind {
+        engine::games::OutcomeKind::Instance => world
+            .inventory
+            .instances
+            .get(&outcome.outcome.item_id)
+            .is_some_and(|instance| instance.owner_id == profile),
+        engine::games::OutcomeKind::Stack => world
+            .inventory
+            .stacks
+            .get(&outcome.outcome.item_id)
+            .is_some_and(|stack| stack.owner_id == profile),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1638,4 +1696,164 @@ fn battle_season_and_lifetime_stats_update_on_win_and_loss() {
     assert_eq!(feed.actor_kind, "bot");
     assert_eq!(feed.value_cents, total_value);
     assert_eq!(result.winner_seat, 1);
+}
+
+#[test]
+fn battle_opt_in_auto_sell_sells_player_win_credits_and_respects_guard_default_off_and_loss() {
+    let request = BattleRequest {
+        case_ids: vec![CHEAP_CASE.to_string()],
+        opponents: 1,
+        mode: BattleMode::Highest,
+    };
+    let setup_base = || {
+        let (mut world, profile) = battle_world(T0);
+        install_manual_bots(&mut world, 1, 100_000_000, 100_000_000);
+        base_check_case_available(&world, CHEAP_CASE);
+        prepare_case_buyback(&mut world, CHEAP_CASE);
+        (world, profile)
+    };
+
+    // Default off: player win keeps all outcomes and returns no auto_sell.
+    {
+        let (base, profile) = setup_base();
+        let balance_before = base.venue_balance(&profile, Wallet::Vault);
+        let (world, result) = find_seed_until(&base, &profile, &request, T0 + 3001, |result| {
+            result.winner_seat == 0
+        });
+        assert!(result.auto_sell.is_none());
+        let outcomes: Vec<_> = result
+            .seats
+            .iter()
+            .flat_map(|seat| seat.outcomes.iter())
+            .collect();
+        assert!(!outcomes.is_empty());
+        for outcome in &outcomes {
+            assert!(
+                profile_owns_outcome(&world, &profile, outcome),
+                "default-off battle outcome stays owned"
+            );
+        }
+        assert_eq!(
+            world.venue_balance(&profile, Wallet::Vault),
+            balance_before - result.entry_fee_cents
+        );
+    }
+
+    // Opt-in under threshold: all player-won outcomes sell in grouped summary
+    // and proceeds credit the Vault balance immediately.
+    {
+        let (mut base, profile) = setup_base();
+        set_auto_sell_threshold(&mut base, &profile, Some(1_000_000_000));
+        let balance_before = base.venue_balance(&profile, Wallet::Vault);
+        let ledger_before = base.ledger.len();
+        let (world, result) = find_seed_until(&base, &profile, &request, T0 + 3002, |result| {
+            result.winner_seat == 0
+        });
+        let outcomes: Vec<_> = result
+            .seats
+            .iter()
+            .flat_map(|seat| seat.outcomes.iter())
+            .collect();
+        let auto_sell = result.auto_sell.as_ref().expect("auto-sell summary");
+        assert_eq!(auto_sell.threshold_cents, 1_000_000_000);
+        assert!(!auto_sell.sold_groups.is_empty());
+        assert!(auto_sell.skipped_groups.is_empty());
+        assert_eq!(
+            auto_sell
+                .sold_groups
+                .iter()
+                .map(|group| u64::from(group.qty))
+                .sum::<u64>(),
+            u64::try_from(outcomes.len()).expect("outcome count")
+        );
+        assert_eq!(
+            auto_sell.total_proceeds_cents,
+            auto_sell
+                .sold_groups
+                .iter()
+                .map(|group| group.proceeds_cents)
+                .sum::<i64>()
+        );
+        assert_eq!(
+            auto_sell.wallet_vault_after_cents,
+            balance_before - result.entry_fee_cents + auto_sell.total_proceeds_cents
+        );
+        assert_eq!(
+            world.venue_balance(&profile, Wallet::Vault),
+            auto_sell.wallet_vault_after_cents
+        );
+        for outcome in &outcomes {
+            assert!(
+                !profile_owns_outcome(&world, &profile, outcome),
+                "auto-sold battle outcome leaves the profile"
+            );
+        }
+        let buyback_total: i64 = world.ledger[ledger_before..]
+            .iter()
+            .filter(|entry| entry.kind == LedgerKind::VaultBuyback)
+            .map(|entry| entry.amount_cents)
+            .sum();
+        assert_eq!(buyback_total, auto_sell.total_proceeds_cents);
+        assert_eq!(
+            world
+                .games
+                .profile(&profile)
+                .expect("games profile")
+                .history
+                .len(),
+            1
+        );
+    }
+
+    // Threshold guard: player win with low threshold skips outcomes with
+    // threshold_not_met, keeps items and credits nothing.
+    {
+        let (mut base, profile) = setup_base();
+        set_auto_sell_threshold(&mut base, &profile, Some(1));
+        let balance_before = base.venue_balance(&profile, Wallet::Vault);
+        let (world, result) = find_seed_until(&base, &profile, &request, T0 + 3003, |result| {
+            result.winner_seat == 0
+        });
+        let auto_sell = result.auto_sell.as_ref().expect("auto-sell summary");
+        assert!(auto_sell.sold_groups.is_empty());
+        assert!(!auto_sell.skipped_groups.is_empty());
+        assert!(
+            auto_sell
+                .skipped_groups
+                .iter()
+                .all(|group| group.reason == "threshold_not_met")
+        );
+        assert_eq!(auto_sell.total_proceeds_cents, 0);
+        assert_eq!(
+            world.venue_balance(&profile, Wallet::Vault),
+            balance_before - result.entry_fee_cents
+        );
+        for seat in &result.seats {
+            for outcome in &seat.outcomes {
+                assert!(profile_owns_outcome(&world, &profile, outcome));
+            }
+        }
+    }
+
+    // Player loss with opt-in preference set: no player outcomes, no summary,
+    // only the entry fee leaves the Vault wallet.
+    {
+        let (mut base, profile) = setup_base();
+        set_auto_sell_threshold(&mut base, &profile, Some(1_000_000_000));
+        let balance_before = base.venue_balance(&profile, Wallet::Vault);
+        let (world, result) = find_seed_until(&base, &profile, &request, T0 + 3004, |result| {
+            result.winner_seat != 0
+        });
+        assert_eq!(result.player_outcome_value_cents, 0);
+        assert!(result.auto_sell.is_none());
+        assert_eq!(
+            world.venue_balance(&profile, Wallet::Vault),
+            balance_before - result.entry_fee_cents
+        );
+        for seat in &result.seats {
+            for outcome in &seat.outcomes {
+                assert!(!profile_owns_outcome(&world, &profile, outcome));
+            }
+        }
+    }
 }

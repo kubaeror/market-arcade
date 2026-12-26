@@ -587,7 +587,7 @@ describe('GameCaseDetailPage', () => {
         estimated_value_cents: 9_000,
       }),
     ]
-    renderDetail({
+    const made = renderDetail({
       preferences: { auto_sell_threshold_cents: 5_000, instant_resolve: true },
       openHandlers: [
         () =>
@@ -635,5 +635,19 @@ describe('GameCaseDetailPage', () => {
     expect(summary).toHaveTextContent('$1,030.00')
     expect(screen.getAllByTestId('game-outcome-group')).toHaveLength(1)
     expect(screen.getAllByTestId('game-outcome')).toHaveLength(1)
+    const actions = screen.getByTestId('game-result-actions')
+    expect(within(actions).getByTestId('game-result-auto-sold-state')).toHaveTextContent(
+      /2 outcomes already auto-sold/i,
+    )
+    await user.click(within(actions).getByRole('button', { name: 'Sell to VAULT' }))
+    await waitFor(() => {
+      const previewCall = made.fetchMock.mock.calls.find(([input]) =>
+        String(input).includes('/api/vault/buyback/preview'),
+      )
+      expect(previewCall).toBeDefined()
+      const body = JSON.parse(String((previewCall?.[1] as RequestInit | undefined)?.body))
+      expect(body).toEqual({ items: [{ instance_id: 'inst_g3', qty: 1 }] })
+    })
+    expect(within(actions).queryByText(/inst_g1|inst_g2/)).not.toBeInTheDocument()
   })
 })
