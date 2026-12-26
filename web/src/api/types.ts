@@ -952,6 +952,8 @@ export interface MarketItemSummary {
   stackable: boolean
   /** Floatless unique SKU (suppress false 0.0000 floats/badges/percentiles). */
   floatless?: boolean
+  /** Additive server predicate: stackable or floatless unique (bulk-buyable). */
+  bulk_purchasable?: boolean
   image: string
   liquidity_tier: string
   tags: string[]

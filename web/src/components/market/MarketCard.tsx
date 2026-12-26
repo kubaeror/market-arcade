@@ -1,15 +1,21 @@
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import { Plus, ShoppingBasket } from 'lucide-react'
 
 import type { MarketItemSummary } from '../../api/types'
 import { useBasket } from '../../context/basket'
+import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { formatPercentBps, formatQty, formatUsd, humanizeKey } from '../../lib/format'
-import { marketBestAskQtyLabel } from '../../lib/availability'
+import {
+  marketBestAskQtyLabel,
+  marketCardMaxQty,
+  marketItemBulkBuyable,
+} from '../../lib/availability'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import { cardFromMarketItem } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { tradeVariantLine } from '../../lib/trade'
 import { Badge } from '../ui/Badge'
+import { Button } from '../ui/Button'
 import { ButtonLink } from '../ui/ButtonLink'
 import { ChangeBadge } from '../ui/Usd'
 import { IconButton } from '../ui/IconButton'
@@ -18,6 +24,7 @@ import { Tooltip } from '../ui/Tooltip'
 import { useToast } from '../ui/ToastContext'
 import { CardActionBar, CardBadgeSet } from '../skins/CardParts'
 import { SkinCard } from '../skins/SkinCard'
+import { VaultQtySlider } from '../vault/VaultQtySlider'
 import { WatchlistButton } from './WatchlistButton'
 
 export interface MarketCardProps {
@@ -61,14 +68,30 @@ export const MarketCard = memo(function MarketCard({
   const askQtyLabel = marketBestAskQtyLabel(item)
   const hasDiscountBadge = item.best_ask_cents != null && discountBps != null && discountBps > 0
   const showBadges = hasDiscountBadge || item.provenance_eligible
+  const bulkBuyable = marketItemBulkBuyable(item)
+  const maxQty = bulkBuyable ? marketCardMaxQty(item) : 1
+  const unavailable = bulkBuyable && (item.best_ask_cents == null || maxQty <= 0)
+  const [selectedQty, setSelectedQty] = useState(1)
+  useResetOnChange(`${item.sku}:${item.best_ask_cents ?? 'none'}:${maxQty}`, () => {
+    setSelectedQty((previous) => Math.min(Math.max(1, previous), Math.max(1, maxQty)))
+  })
+  const qty = maxQty > 0 ? Math.min(Math.max(1, selectedQty), maxQty) : 1
+  const limitPrice = item.best_ask_cents ?? item.reference_price_cents
+  const totalCents = limitPrice * qty
+  const showQtySlider = bulkBuyable && !unavailable && maxQty > 1
 
-  const addToBasket = () => {
-    const limitPrice = item.best_ask_cents ?? item.reference_price_cents
+  const addToBasket = (qtyToBuy = 1) => {
+    if (unavailable) {
+      return
+    }
     basket.addItem(
       { sku: item.sku, name: displayName, image: item.image, rarityColor: item.rarity_color },
-      { kind: 'limit', side: 'buy', sku: item.sku, price_cents: limitPrice, qty: 1 },
+      { kind: 'limit', side: 'buy', sku: item.sku, price_cents: limitPrice, qty: qtyToBuy },
     )
-    toast.success(`${displayName} added as a limit buy @ ${formatUsd(limitPrice)}.`, 'Added to basket')
+    toast.success(
+      `${displayName}${qtyToBuy > 1 ? ` ×${formatQty(qtyToBuy)}` : ''} added as a limit buy @ ${formatUsd(limitPrice)}.`,
+      'Added to basket',
+    )
   }
 
   return (
@@ -110,21 +133,48 @@ export const MarketCard = memo(function MarketCard({
       }
       footer={
         <CardActionBar>
-          <ButtonLink
-            to={item.best_ask_cents != null ? `${detailPath}?intent=buy` : detailPath}
-            size="sm"
-            className="h-8 min-w-0 flex-1 px-2.5 text-micro"
-          >
-            {item.best_ask_cents != null ? `Buy · ${formatUsd(item.best_ask_cents)}` : 'View item'}
-            <span className="sr-only"> {displayName}</span>
-          </ButtonLink>
-          <Tooltip content="Add limit buy to basket">
+          {bulkBuyable ? (
+            unavailable ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled
+                className="h-8 min-w-0 flex-1 px-2.5 text-micro"
+              >
+                No asks
+                <span className="sr-only"> for {displayName}</span>
+              </Button>
+            ) : (
+              <Button
+                variant="market"
+                size="sm"
+                className="h-8 min-w-0 flex-1 px-2.5 text-micro"
+                onClick={() => addToBasket(qty)}
+              >
+                {qty > 1
+                  ? `Buy ×${formatQty(qty)} · ${formatUsd(totalCents)}`
+                  : `Buy · ${formatUsd(totalCents)}`}
+                <span className="sr-only"> {displayName}</span>
+              </Button>
+            )
+          ) : (
+            <ButtonLink
+              to={item.best_ask_cents != null ? `${detailPath}?intent=buy` : detailPath}
+              size="sm"
+              className="h-8 min-w-0 flex-1 px-2.5 text-micro"
+            >
+              {item.best_ask_cents != null ? `Buy · ${formatUsd(item.best_ask_cents)}` : 'View item'}
+              <span className="sr-only"> {displayName}</span>
+            </ButtonLink>
+          )}
+          <Tooltip content={`Add limit buy ×${formatQty(qty)} to basket`}>
             <IconButton
               label={`Add ${displayName} to basket`}
               tone="default"
               size="md"
               className="size-8 border border-line bg-raised/70"
-              onClick={addToBasket}
+              disabled={unavailable}
+              onClick={() => addToBasket(qty)}
             >
               <ShoppingBasket className="size-3.5" aria-hidden />
             </IconButton>
@@ -141,7 +191,18 @@ export const MarketCard = memo(function MarketCard({
           </ButtonLink>
         </CardActionBar>
       }
-    />
+    >
+      {showQtySlider && (
+        <VaultQtySlider
+          value={qty}
+          max={maxQty}
+          onChange={setSelectedQty}
+          label={displayName}
+          disabled={unavailable}
+          testIdPrefix="market-qty"
+        />
+      )}
+    </SkinCard>
   )
 })
 
