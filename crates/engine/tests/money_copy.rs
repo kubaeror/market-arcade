@@ -188,6 +188,44 @@ fn error_display_variants_hide_raw_skus_and_instance_ids() {
             },
             "item is not provenance eligible",
         ),
+        (
+            WorldError::ContactLocked {
+                contact: "mira".to_string(),
+            },
+            "contact is locked",
+        ),
+        (
+            WorldError::TrustTooLow {
+                contact: "architect".to_string(),
+                required: 4,
+                current: 2,
+            },
+            "contact trust level 2 is below required level 4",
+        ),
+        (
+            WorldError::AlreadyCertified {
+                instance_id: "inst_000000000001".to_string(),
+            },
+            "item is already certified",
+        ),
+        (
+            WorldError::CollateralLocked {
+                item_id: STICKER.to_string(),
+            },
+            "item is locked as credit collateral",
+        ),
+        (
+            WorldError::OfficeItemLocked {
+                item_id: "furniture_alpha".to_string(),
+            },
+            "office item is locked",
+        ),
+        (
+            WorldError::OfficeItemNotOwned {
+                item_id: "inst_000000000001".to_string(),
+            },
+            "office display item is not owned",
+        ),
     ];
     for (error, expected) in cases {
         let text = error.to_string();
@@ -196,6 +234,12 @@ fn error_display_variants_hide_raw_skus_and_instance_ids() {
         assert!(!text.contains(CASE), "raw container SKU leaked: {text}");
         assert!(!text.contains(KEY), "raw key SKU leaked: {text}");
         assert!(!text.contains("inst_"), "raw instance id leaked: {text}");
+        assert!(!text.contains("mira"), "raw contact id leaked: {text}");
+        assert!(!text.contains("architect"), "raw contact id leaked: {text}");
+        assert!(
+            !text.contains("furniture_alpha"),
+            "raw office item id leaked: {text}"
+        );
     }
 }
 

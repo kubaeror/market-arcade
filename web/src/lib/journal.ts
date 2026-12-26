@@ -8,7 +8,7 @@ import type {
   TradeJournalAnnotation,
 } from '../api/types'
 import { centsToPlainDollar } from './format'
-import { exportItemName } from './exportSanitize'
+import { csvExportCell, exportItemName, toCsv } from './exportSanitize'
 import type { SkuNameSource } from './itemNames'
 
 export interface JournalEntryModel {
@@ -257,21 +257,6 @@ export function computeJournalStats(entries: JournalEntryView[]): {
   }
 }
 
-/** Prevents spreadsheet formula injection in user-entered text cells. */
-function csvGuardUserText(value: string): string {
-  if (/^[=+\-@]/.test(value)) {
-    return `'${value}`
-  }
-  return value
-}
-
-function csvEscape(value: string): string {
-  if (/[",\n\r]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`
-  }
-  return value
-}
-
 export const JOURNAL_CSV_HEADER = [
   'world_or_event_time_ms',
   'entry_id',
@@ -290,25 +275,21 @@ export const JOURNAL_CSV_HEADER = [
 ] as const
 
 export function journalEntriesToCsv(entries: JournalEntryView[]): string {
-  const rows = entries.map((entry) =>
-    [
-      String(entry.atMs),
-      entry.id,
-      entry.venue,
-      entry.itemName,
-      entry.sku,
-      entry.side,
-      String(entry.qty),
-      centsToPlainDollar(entry.priceCents),
-      centsToPlainDollar(entry.valueCents),
-      centsToPlainDollar(entry.feeCents),
-      centsToPlainDollar(entry.pnlCents),
-      csvGuardUserText(entry.tags.join('; ')),
-      csvGuardUserText(entry.note),
-      csvGuardUserText(entry.thesis),
-    ]
-      .map((cell) => csvEscape(cell))
-      .join(','),
-  )
-  return [JOURNAL_CSV_HEADER.join(','), ...rows].join('\r\n')
+  const rows = entries.map((entry) => [
+    csvExportCell(entry.atMs, false),
+    csvExportCell(entry.id, false),
+    csvExportCell(entry.venue, false),
+    csvExportCell(entry.itemName, false),
+    csvExportCell(entry.sku, false),
+    csvExportCell(entry.side, false),
+    csvExportCell(entry.qty, false),
+    csvExportCell(centsToPlainDollar(entry.priceCents), false),
+    csvExportCell(centsToPlainDollar(entry.valueCents), false),
+    csvExportCell(centsToPlainDollar(entry.feeCents), false),
+    csvExportCell(centsToPlainDollar(entry.pnlCents), false),
+    csvExportCell(entry.tags.join('; ')),
+    csvExportCell(entry.note),
+    csvExportCell(entry.thesis),
+  ])
+  return toCsv(JOURNAL_CSV_HEADER, rows)
 }

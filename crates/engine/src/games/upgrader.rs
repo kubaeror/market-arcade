@@ -417,10 +417,7 @@ impl World {
         let mut steps = Vec::with_capacity(resolved.len());
         for step in &resolved {
             let meta = self.catalog.sku(&step.target_sku).ok_or_else(|| {
-                WorldError::UpgradeTargetInvalid(format!(
-                    "unknown target SKU `{}`",
-                    step.target_sku
-                ))
+                WorldError::UpgradeTargetInvalid("unknown upgrade target".to_string())
             })?;
             steps.push(UpgradeStepPreview {
                 step: step.step,

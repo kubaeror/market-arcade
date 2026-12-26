@@ -168,7 +168,10 @@ function TradeUpRevealContent({
             Find in inventory
           </ButtonLink>
         </div>
-        <p className="text-center text-micro text-text3">{result.message}</p>
+        <p className="text-center text-micro text-text3">
+          The forged item is in your inventory. Market lock applies; available on Vault/Trade
+          immediately.
+        </p>
       </div>
     </Modal>
   )

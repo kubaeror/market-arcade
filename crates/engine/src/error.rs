@@ -416,13 +416,13 @@ pub enum WorldError {
         sku: String,
     },
     /// Required contact is locked.
-    #[error("contact `{contact}` is locked")]
+    #[error("contact is locked")]
     ContactLocked {
         /// Contact id.
         contact: String,
     },
     /// Contact trust level is below the required threshold.
-    #[error("contact `{contact}` trust level {current} is below required level {required}")]
+    #[error("contact trust level {current} is below required level {required}")]
     TrustTooLow {
         /// Contact id.
         contact: String,
@@ -432,7 +432,7 @@ pub enum WorldError {
         current: u8,
     },
     /// This instance already carries a curator certificate.
-    #[error("instance `{instance_id}` is already certified")]
+    #[error("item is already certified")]
     AlreadyCertified {
         /// Certified instance id.
         instance_id: String,
@@ -631,7 +631,7 @@ pub enum WorldError {
         available_cents: i64,
     },
     /// Item is pledged as credit collateral and cannot be used elsewhere.
-    #[error("item `{item_id}` is locked as credit collateral")]
+    #[error("item is locked as credit collateral")]
     CollateralLocked {
         /// Collateral instance/stack id or SKU.
         item_id: String,
@@ -649,7 +649,7 @@ pub enum WorldError {
     #[error("invalid credit amount: {0}")]
     InvalidCreditAmount(String),
     /// Office catalog item is not unlocked for this profile.
-    #[error("office item `{item_id}` is locked")]
+    #[error("office item is locked")]
     OfficeItemLocked {
         /// Office catalog item id.
         item_id: String,
@@ -658,7 +658,7 @@ pub enum WorldError {
     #[error("invalid office layout: {0}")]
     InvalidOfficeLayout(String),
     /// Office layout references an inventory item not owned by the profile.
-    #[error("office display item `{item_id}` is not owned")]
+    #[error("office display item is not owned")]
     OfficeItemNotOwned {
         /// Displayed inventory id.
         item_id: String,

@@ -70,29 +70,29 @@ impl crate::world::World {
         } else {
             (String::new(), 0, 0, 10_000)
         };
+        let display_name = self.quiet_leak_display_name(&sku);
         let (headline, body, profile_ref) = match tier {
             QuietLeakTier::Rumor => (
-                format!("Rumor: quiet size moved in {sku}"),
+                format!("Rumor: quiet size moved in {display_name}"),
                 format!(
-                    "An unconfirmed rumor says somebody moved size in {sku} quietly off the public tape."
+                    "An unconfirmed rumor says somebody moved size in {display_name} quietly off the public tape."
                 ),
                 None,
             ),
             QuietLeakTier::WhaleWatch => (
-                format!("Whale Watch: confirmed quiet block in {sku}"),
+                format!("Whale Watch: confirmed quiet block in {display_name}"),
                 format!(
-                    "A confirmed large quiet transfer moved {qty} x {sku} near {}% of FVM.",
+                    "A confirmed large quiet transfer moved {qty} x {display_name} near {}% of FVM.",
                     pct_bps / 100
                 ),
                 None,
             ),
             QuietLeakTier::Expose => (
-                format!("Exposé: {profile_name} moved {sku} quietly"),
+                format!("Exposé: {profile_name} moved {display_name} quietly"),
                 format!(
-                    "{profile_name} quietly traded {qty} x {sku} near {}% of FVM (about ${}.{:02}).",
+                    "{profile_name} quietly traded {qty} x {display_name} near {}% of FVM (about {}).",
                     pct_bps / 100,
-                    value_cents / 100,
-                    value_cents % 100
+                    domain::format_usd_cents(value_cents)
                 ),
                 Some(profile_id.to_string()),
             ),

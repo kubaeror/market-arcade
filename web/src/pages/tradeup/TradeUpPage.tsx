@@ -189,11 +189,9 @@ export function TradeUpPage() {
       setResultOpen(true)
       setConfirmOpen(false)
       setSelectedIds([])
-      const outputName = executed.message
-        ? null
-        : await resolveTradeUpOutputName(queryClient, executed)
+      const outputName = await resolveTradeUpOutputName(queryClient, executed)
       toast.success(
-        executed.message || `Trade-Up forged ${outputName}.`,
+        `Trade-Up forged ${outputName}.`,
         'Contract signed',
       )
       invalidateItemSystems(queryClient)

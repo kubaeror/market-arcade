@@ -279,7 +279,7 @@ impl crate::world::World {
             estimated_value_cents: value_cents,
             lock_until_ms,
             normalized_float_avg_micro: plan.normalized_avg_micro,
-            message: format!("Received {output_sku}"),
+            message: format!("Received {item_name}"),
         })
     }
 }

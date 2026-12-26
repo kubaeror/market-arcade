@@ -408,7 +408,7 @@ pub(crate) fn validate_upgrade_target_sku(world: &World, sku: &str) -> Result<i6
     let meta = world
         .catalog
         .sku(sku)
-        .ok_or_else(|| WorldError::UpgradeTargetInvalid(format!("unknown target SKU `{sku}`")))?;
+        .ok_or_else(|| WorldError::UpgradeTargetInvalid("unknown upgrade target".to_string()))?;
     if !world.is_sku_tradable(sku) {
         return Err(WorldError::ItemNotTradable {
             sku: sku.to_string(),
@@ -421,14 +421,12 @@ pub(crate) fn validate_upgrade_target_sku(world: &World, sku: &str) -> Result<i6
         )));
     }
     if !meta.stackable && unique_authored_bounds(meta).is_err() {
-        return Err(WorldError::UpgradeTargetInvalid(format!(
-            "target SKU `{sku}` is a vanilla/no-float unique"
-        )));
+        return Err(WorldError::UpgradeTargetInvalid(
+            "target item is a vanilla/no-float unique".to_string(),
+        ));
     }
     let reference = world_usable_reference_price_cents(world, sku).ok_or_else(|| {
-        WorldError::UpgradeTargetInvalid(format!(
-            "target SKU `{sku}` has no usable reference price"
-        ))
+        WorldError::UpgradeTargetInvalid("target item has no usable reference price".to_string())
     })?;
     if meta.stackable {
         return Ok(reference);
