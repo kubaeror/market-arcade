@@ -261,36 +261,36 @@ job, so a regression fails the PR. The script prints every measured raw/gzip
 size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
-Baseline and budgets on 2026-12-25 after the KeyDrop-inspired scoped games
+Baseline and budgets on 2026-12-25 after merging the stacking/tradability/
+sticker economy follow-ups (PR #45) with the KeyDrop-inspired scoped games
 visual layer (CSS-only `games-theme` styling for the cases browser, case
-detail/opening, Case Battle and Upgrader) on top of final minor-polish (PB
-backend promo/preview fixes + PW web/UI/tests/E2E polish), Phase E2, main PR
-#41 (VAULT730 Games Arcade), Phase D2a/D2b and PR #40 (Node 26, Vite
+detail/opening, Case Battle and Upgrader, PR #46) on top of final minor-polish
+(PB backend promo/preview fixes + PW web/UI/tests/E2E polish), Phase E2, main
+PR #41 (VAULT730 Games Arcade), Phase D2a/D2b and PR #40 (Node 26, Vite
 production build; includes the Auto-Buy / Sniper rules drawer, marketplace
 H+B+F integration, Games Arcade route chunks and the shared trade
 workspace/Shop UI):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,380,956 B | 2,410,000 B | 731,893 B | 735,000 B |
-| Total CSS (1 file) | 196,220 B | 207,000 B | 27,582 B | 29,000 B |
-| Largest JS chunk (`assets/index-BSGYdu79.js`) | 466,415 B | 600,000 B | 143,571 B | 175,000 B |
-| Entry JS (`assets/index-BSGYdu79.js`) | 466,415 B | 600,000 B | 143,571 B | 175,000 B |
-| Entry CSS (`assets/index-BX3NjmTk.css`) | 196,220 B | 207,000 B | 27,582 B | 29,000 B |
+| Total JS (all chunks) | 2,392,993 B | 2,410,000 B | 735,396 B | 740,000 B |
+| Total CSS (1 file) | 196,297 B | 207,000 B | 27,640 B | 29,000 B |
+| Largest JS chunk (`assets/index-CVUZ_UGI.js`) | 471,796 B | 600,000 B | 145,174 B | 175,000 B |
+| Entry JS (`assets/index-CVUZ_UGI.js`) | 471,796 B | 600,000 B | 145,174 B | 175,000 B |
+| Entry CSS (`assets/index-BDWyBrUg.css`) | 196,297 B | 207,000 B | 27,640 B | 29,000 B |
 
-Budgets carry ~1–8% headroom over the baseline (total JS ~1.2% raw / ~0.4%
-gzip; CSS ~5.5% raw / ~5.1% gzip after the games visual layer). Route/overlay
-code-splitting keeps the entry payload down while aggregate gzip rises as
-chunks compress independently. The games visual layer is CSS-only (no new
-runtime dependencies) and added ~39.9 kB raw / ~6.2 kB gzip over the previous
-baseline (156,302 B / 21,370 B); JS stayed within the existing budgets, while
-the CSS budgets were raised deliberately (~25.5% raw / ~28.9% gzip) to absorb
-the scoped themed styles. To update after an intentional size
-change: run the build and
-script, confirm the increase is expected/reviewed (e.g. a new dependency or
-route), then update `BUDGETS` in `web/scripts/check-bundle-size.mjs` and the
-table above in the same change. Chunk filenames are content-hashed, so the
-script identifies entries from `index.html` rather than hard-coding names.
+Budgets carry ~0.6–8% headroom over the baseline (total JS ~0.7% raw / ~0.6%
+gzip; CSS ~5.5% raw / ~4.9% gzip). Route/overlay code-splitting keeps the entry
+payload down while aggregate gzip rises as chunks compress independently. The
+combined follow-up + games visual waves raised total JS gzip slightly above the
+previous 735,000 B budget, so the total-JS gzip budget was raised deliberately
+to 740,000 B; CSS stayed within the 207,000 / 29,000 B budgets raised for the
+CSS-only scoped games styles (no new runtime dependencies). To update after an
+intentional size change: run the build and script, confirm the increase is
+expected/reviewed (e.g. a new dependency or route), then update `BUDGETS` in
+`web/scripts/check-bundle-size.mjs` and the table above in the same change.
+Chunk filenames are content-hashed, so the script identifies entries from
+`index.html` rather than hard-coding names.
 
 ## Rust coverage — deferred (with next step)
 

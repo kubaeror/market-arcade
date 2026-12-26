@@ -678,7 +678,7 @@ describe('ShopTradeWorkspace', () => {
     await waitFor(() =>
       expect(screen.getByTestId('location').textContent).not.toContain('only_promo=1'),
     )
-    expect(hoisted.lastShopParams?.only_promo).toBeUndefined()
+    await waitFor(() => expect(hoisted.lastShopParams?.only_promo).toBeUndefined())
 
     await user.click(screen.getByRole('checkbox', { name: /Rifles/ }))
     await waitFor(() =>
@@ -688,7 +688,7 @@ describe('ShopTradeWorkspace', () => {
     await waitFor(() =>
       expect(screen.getByTestId('location').textContent).toContain('categories=knives'),
     )
-    expect(hoisted.lastShopParams?.categories).toBe('knives')
+    await waitFor(() => expect(hoisted.lastShopParams?.categories).toBe('knives'))
 
     const search = screen.getByLabelText('Search VAULT730 Shop')
     await user.clear(search)
@@ -697,11 +697,11 @@ describe('ShopTradeWorkspace', () => {
       () => expect(screen.getByTestId('location').textContent).toContain('search=banana'),
       { timeout: 1500 },
     )
-    expect(hoisted.lastShopParams?.search).toBe('banana')
+    await waitFor(() => expect(hoisted.lastShopParams?.search).toBe('banana'), { timeout: 1500 })
 
     await user.selectOptions(screen.getByLabelText('Shop exterior'), 'fn')
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('wear=fn'))
-    expect(hoisted.lastShopParams?.wear).toBe('fn')
+    await waitFor(() => expect(hoisted.lastShopParams?.wear).toBe('fn'))
     expect(screen.getByLabelText('Search VAULT730 Shop')).toHaveValue('banana')
     await user.click(screen.getByRole('button', { name: /^Show/ }))
     await waitFor(() =>
@@ -712,13 +712,13 @@ describe('ShopTradeWorkspace', () => {
     await waitFor(() =>
       expect(screen.getByTestId('location').textContent).toContain('sort=discount_desc'),
     )
-    expect(hoisted.lastShopParams?.sort).toBe('discount_desc')
+    await waitFor(() => expect(hoisted.lastShopParams?.sort).toBe('discount_desc'))
     expect(screen.getByTestId('location').textContent).toContain('tab=trade')
     expect(screen.getByTestId('location').textContent).toContain('partner=shop')
 
     await user.click(screen.getByRole('button', { name: 'Next page' }))
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('page=2'))
-    expect(hoisted.lastShopParams?.page).toBe(2)
+    await waitFor(() => expect(hoisted.lastShopParams?.page).toBe(2))
 
     await user.selectOptions(screen.getByLabelText('Trade partner'), 'trade_desk')
     expect(onPartnerChange).toHaveBeenCalledWith('trade_desk')
