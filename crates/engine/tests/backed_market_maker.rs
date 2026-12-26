@@ -1559,6 +1559,7 @@ fn corrupted_mm_invariants_and_stray_or_inactive_orders_are_rejected_and_cleaned
     extra.remaining_qty = 1;
     extra.status = engine::market::OrderStatus::Open;
     stray.market.orders.insert(extra.id.clone(), extra);
+    stray.market.rebuild_book_index();
     let err = stray.validate_invariants().unwrap_err().to_string();
     assert!(err.contains("not tracked"), "{err}");
     let tracked_before = stray.market_maker.quote_order_ids.clone();

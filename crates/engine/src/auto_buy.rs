@@ -930,44 +930,11 @@ impl crate::world::World {
         Ok(())
     }
 
-    fn build_auto_buy_ask_index(&self) -> BTreeMap<String, Vec<String>> {
-        let mut grouped: BTreeMap<String, Vec<(i64, u64, String)>> = BTreeMap::new();
-        for order in self.market.orders.values() {
-            if order.side != OrderSide::Sell
-                || order.kind != OrderKind::Limit
-                || !order.status.is_open()
-                || order.remaining_qty == 0
-            {
-                continue;
-            }
-            let Some(price) = order.price_cents else {
-                continue;
-            };
-            if price <= 0 || !self.is_sku_tradable(&order.sku) {
-                continue;
-            }
-            grouped.entry(order.sku.clone()).or_default().push((
-                price,
-                order.seq,
-                order.id.clone(),
-            ));
-        }
-        grouped
-            .into_iter()
-            .map(|(sku, mut rows)| {
-                rows.sort();
-                rows.dedup_by(|left, right| left.2 == right.2);
-                (sku, rows.into_iter().map(|row| row.2).collect())
-            })
-            .collect()
-    }
-
     #[allow(clippy::too_many_lines)]
     fn select_auto_buy_candidate(
         &self,
         profile_id: &str,
         rule: &AutoBuyRule,
-        ask_index: &BTreeMap<String, Vec<String>>,
     ) -> Option<AutoBuyChoice> {
         let candidate_skus: Vec<String> = if let Some(sku) = &rule.sku {
             vec![sku.clone()]
@@ -989,10 +956,14 @@ impl crate::world::World {
             if !self.is_sku_tradable(sku) {
                 continue;
             }
-            let Some(order_ids) = ask_index.get(sku) else {
+            let Some(levels) = self.market.book_index.side_levels(sku, OrderSide::Sell) else {
                 continue;
             };
-            for order_id in order_ids {
+            for order_id in levels
+                .values()
+                .flat_map(|level| level.orders.iter())
+                .map(|queued| &queued.order_id)
+            {
                 let Some(order) = self.market.orders.get(order_id) else {
                     continue;
                 };
@@ -1152,7 +1123,6 @@ impl crate::world::World {
             return;
         }
         self.auto_buy.last_tick_index = Some(tick_index);
-        let ask_index = self.build_auto_buy_ask_index();
         let profile_ids: Vec<String> = self.auto_buy.profiles.keys().cloned().collect();
         let mut changed = false;
         for profile_id in profile_ids {
@@ -1200,8 +1170,7 @@ impl crate::world::World {
                 {
                     continue;
                 }
-                let Some(choice) = self.select_auto_buy_candidate(&profile_id, &rule, &ask_index)
-                else {
+                let Some(choice) = self.select_auto_buy_candidate(&profile_id, &rule) else {
                     continue;
                 };
                 let request = AutoBuyFillRequest {

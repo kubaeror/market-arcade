@@ -104,10 +104,10 @@ fn inventory_totals(world: &World, actor_id: &str) -> (i64, i64) {
         basis = basis.saturating_add(stack.cost_basis_total_cents.max(0));
     }
     // Detached stack lots held in open Market orders / iceberg hidden reserves.
-    for order in world.market.orders.values() {
-        if order.owner_id != actor_id {
+    for order_id in world.market.book_index.all_ids_for_owner(actor_id) {
+        let Some(order) = world.market.orders.get(order_id) else {
             continue;
-        }
+        };
         for lot in &order.escrow.stack_lots {
             if lot.qty == 0 {
                 continue;
@@ -177,12 +177,7 @@ fn escrow_cash_cents(world: &World, actor_id: &str, is_profile: bool) -> i64 {
                 .saturating_add(profile.escrow.vault_cents)
         });
     }
-    let mut escrow = 0i64;
-    for order in world.market.orders.values() {
-        if order.owner_id == actor_id && order.escrow.cash_cents > 0 {
-            escrow = escrow.saturating_add(order.escrow.cash_cents);
-        }
-    }
+    let mut escrow = world.market.book_index.owner_escrow_cash_cents(actor_id);
     for iceberg in world.market.icebergs.values() {
         if iceberg.owner_id == actor_id
             && iceberg.status == crate::market::IcebergStatus::Open

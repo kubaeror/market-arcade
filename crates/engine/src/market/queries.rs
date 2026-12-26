@@ -361,11 +361,10 @@ impl crate::world::World {
         if let Some(viewer) = viewer {
             let mut owned: Vec<&crate::market::state::Order> = self
                 .market
-                .orders
-                .values()
-                .filter(|order| {
-                    order.sku == sku && order.owner_id == viewer && order.status.is_open()
-                })
+                .book_index
+                .open_ids_for_owner(viewer)
+                .filter_map(|id| self.market.orders.get(id))
+                .filter(|order| order.sku == sku && order.status.is_open())
                 .collect();
             owned.sort_by(|a, b| {
                 b.created_at_ms
@@ -428,8 +427,9 @@ impl crate::world::World {
     pub fn orders_for_owner(&self, owner_id: &str, filter: OrderStatusFilter) -> Vec<OrderView> {
         let mut orders: Vec<&crate::market::state::Order> = self
             .market
-            .orders
-            .values()
+            .book_index
+            .all_ids_for_owner(owner_id)
+            .filter_map(|id| self.market.orders.get(id))
             .filter(|order| {
                 order.owner_id == owner_id
                     && match filter {

@@ -161,76 +161,26 @@ pub fn update_fvm_target(
 /// Best price and aggregate quantity on one book side.
 pub type BookSide = Option<(i64, u64)>;
 
-/// Updates one book side from a candidate resting order.
-fn consider_side(slot: &mut BookSide, side: OrderSide, price: i64, qty: u64) {
-    match side {
-        OrderSide::Buy => match slot {
-            Some((best_price, best_qty)) => {
-                if price > *best_price {
-                    *best_price = price;
-                    *best_qty = qty;
-                } else if price == *best_price {
-                    *best_qty = best_qty.saturating_add(qty);
-                }
-            }
-            None => *slot = Some((price, qty)),
-        },
-        OrderSide::Sell => match slot {
-            Some((best_price, best_qty)) => {
-                if price < *best_price {
-                    *best_price = price;
-                    *best_qty = qty;
-                } else if price == *best_price {
-                    *best_qty = best_qty.saturating_add(qty);
-                }
-            }
-            None => *slot = Some((price, qty)),
-        },
-    }
-}
-
-/// Single-pass scan returning public best bid/ask and best bid/ask excluding
-/// one owner's quotes.
+/// Returns public best bid/ask and best bid/ask excluding one owner's quotes
+/// from the indexed per-SKU book levels.
 fn scan_top_of_book(
     market: &MarketState,
     sku: &str,
     exclude_owner: Option<&str>,
 ) -> (BookSide, BookSide, BookSide, BookSide) {
-    let mut public_bid: BookSide = None;
-    let mut public_ask: BookSide = None;
-    let mut excl_bid: BookSide = None;
-    let mut excl_ask: BookSide = None;
-    for order in market.orders.values() {
-        if order.sku != sku
-            || !order.status.is_open()
-            || order.remaining_qty == 0
-            || order.kind != crate::market::state::OrderKind::Limit
-        {
-            continue;
-        }
-        let Some(price) = order.price_cents else {
-            continue;
-        };
-        let excluded = exclude_owner.is_some_and(|owner| order.owner_id == owner);
-        match order.side {
-            OrderSide::Buy => {
-                consider_side(&mut public_bid, order.side, price, order.remaining_qty);
-                if !excluded {
-                    consider_side(&mut excl_bid, order.side, price, order.remaining_qty);
-                }
-            }
-            OrderSide::Sell => {
-                consider_side(&mut public_ask, order.side, price, order.remaining_qty);
-                if !excluded {
-                    consider_side(&mut excl_ask, order.side, price, order.remaining_qty);
-                }
-            }
-        }
-    }
-    if exclude_owner.is_none() {
-        excl_bid = public_bid;
-        excl_ask = public_ask;
-    }
+    let public_bid = market.book_index.best_level(sku, OrderSide::Buy);
+    let public_ask = market.book_index.best_level(sku, OrderSide::Sell);
+    let (excl_bid, excl_ask) = match exclude_owner {
+        None => (public_bid, public_ask),
+        Some(owner) => (
+            market
+                .book_index
+                .best_level_excluding_owner(sku, OrderSide::Buy, owner),
+            market
+                .book_index
+                .best_level_excluding_owner(sku, OrderSide::Sell, owner),
+        ),
+    };
     (public_bid, public_ask, excl_bid, excl_ask)
 }
 
@@ -240,22 +190,25 @@ fn top_of_book_filtered(
 ) -> std::collections::HashMap<String, (BookSide, BookSide)> {
     let mut out: std::collections::HashMap<String, (BookSide, BookSide)> =
         std::collections::HashMap::new();
-    for order in market.orders.values() {
-        if !order.status.is_open()
-            || order.remaining_qty == 0
-            || order.kind != crate::market::state::OrderKind::Limit
-            || exclude_owner.is_some_and(|owner| order.owner_id == owner)
-        {
-            continue;
-        }
-        let Some(price) = order.price_cents else {
-            continue;
+    for sku in market.book_index.indexed_skus() {
+        let (bid, ask) = match exclude_owner {
+            None => (
+                market.book_index.best_level(sku, OrderSide::Buy),
+                market.book_index.best_level(sku, OrderSide::Sell),
+            ),
+            Some(owner) => (
+                market
+                    .book_index
+                    .best_level_excluding_owner(sku, OrderSide::Buy, owner),
+                market
+                    .book_index
+                    .best_level_excluding_owner(sku, OrderSide::Sell, owner),
+            ),
         };
-        let entry = out.entry(order.sku.clone()).or_insert((None, None));
-        match order.side {
-            OrderSide::Buy => consider_side(&mut entry.0, order.side, price, order.remaining_qty),
-            OrderSide::Sell => consider_side(&mut entry.1, order.side, price, order.remaining_qty),
+        if exclude_owner.is_some() && bid.is_none() && ask.is_none() {
+            continue;
         }
+        out.insert(sku.clone(), (bid, ask));
     }
     out
 }

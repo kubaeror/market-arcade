@@ -4,6 +4,7 @@
 pub mod backed;
 pub mod basket;
 pub mod book;
+pub mod book_index;
 pub mod candles;
 pub mod escrow;
 pub mod iceberg;
@@ -29,8 +30,10 @@ pub use backed::{
     MarketMakerVenueSummary,
 };
 pub use book::{
-    aggregate_levels, best_bid_ask, iceberg_view, ladder_view, mid_and_spread, order_view,
+    aggregate_levels, aggregate_levels_with_stats, best_bid_ask, iceberg_view, ladder_view,
+    level_order_ids, level_owners, mid_and_spread, order_view,
 };
+pub use book_index::{BookLevelOwner, BookQueryStats, MarketBookIndex, OrderSource};
 pub use indicative::{
     INDICATIVE_SOURCE, IndicativeBook, IndicativeConfidence, IndicativeLevel, IndicativeSide,
     MAX_INDICATIVE_LEVELS,

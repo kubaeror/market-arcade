@@ -494,6 +494,7 @@ pub fn initialize_new_world_with_pricebook(
         world.initialize_agent_population(now_ms, false);
     }
     world.rebuild_agent_indexes();
+    world.rebuild_market_book_index();
     world.reconcile_supply_ledger_from_world()?;
     world.validate_invariants()?;
     Ok((world, pricebook_outcome))

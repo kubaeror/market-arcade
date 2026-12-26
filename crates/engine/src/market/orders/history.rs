@@ -47,7 +47,7 @@ impl World {
         terminal.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
         let excess = terminal.len() - MAX_TERMINAL_ORDERS;
         for (_, order_id) in terminal.into_iter().take(excess) {
-            self.market.orders.remove(&order_id);
+            self.market.remove_stored_order(&order_id);
         }
     }
 }

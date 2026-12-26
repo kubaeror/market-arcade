@@ -578,14 +578,10 @@ impl World {
         let tracked: BTreeSet<String> = ids.iter().cloned().collect();
         let mut stray: Vec<String> = self
             .market
-            .orders
-            .values()
-            .filter(|order| {
-                order.owner_id == actor
-                    && order.status.is_open()
-                    && (!status_active || !tracked.contains(&order.id))
-            })
-            .map(|order| order.id.clone())
+            .book_index
+            .open_ids_for_owner(&actor)
+            .filter(|id| !status_active || !tracked.contains(*id))
+            .cloned()
             .collect();
         stray.sort();
         if !status_active {
@@ -685,11 +681,11 @@ impl World {
             .iter()
             .map(String::as_str)
             .collect();
-        let untracked_open = self.market.orders.values().any(|order| {
-            order.owner_id == self.market_maker.actor_id
-                && order.status.is_open()
-                && !tracked_ids.contains(order.id.as_str())
-        });
+        let untracked_open = self
+            .market
+            .book_index
+            .open_ids_for_owner(&self.market_maker.actor_id)
+            .any(|id| !tracked_ids.contains(id.as_str()));
         let force = self.market_maker.requote_pending
             || any_expired
             || quote_for_removed_sku
@@ -739,10 +735,9 @@ impl World {
         self.market_maker.quote_order_ids.clear();
         let mut ids: Vec<String> = self
             .market
-            .orders
-            .values()
-            .filter(|order| order.owner_id == actor && order.status.is_open())
-            .map(|order| order.id.clone())
+            .book_index
+            .open_ids_for_owner(&actor)
+            .cloned()
             .collect();
         ids.sort();
         let mut cancelled = 0usize;
@@ -775,8 +770,9 @@ impl World {
                 .fold(0u64, u64::saturating_add);
             let escrowed: u64 = self
                 .market
-                .orders
-                .values()
+                .book_index
+                .open_ids_for_owner(actor)
+                .filter_map(|id| self.market.orders.get(id))
                 .filter(|order| {
                     order.owner_id == actor
                         && order.status.is_open()
@@ -907,15 +903,20 @@ impl World {
             return;
         }
         let actor = self.market_maker.actor_id.clone();
-        let affected = self.market.orders.values().any(|order| {
-            order.owner_id == actor
-                && order.sku == sku
-                && order.side == OrderSide::Buy
-                && order.status.is_open()
-                && order.price_cents.is_some_and(|price| {
-                    price > self.promo_aware_max_buy_price_at(sku, price, now_ms)
-                })
-        });
+        let affected = self
+            .market
+            .book_index
+            .open_ids_for_owner(&actor)
+            .filter_map(|id| self.market.orders.get(id))
+            .any(|order| {
+                order.owner_id == actor
+                    && order.sku == sku
+                    && order.side == OrderSide::Buy
+                    && order.status.is_open()
+                    && order.price_cents.is_some_and(|price| {
+                        price > self.promo_aware_max_buy_price_at(sku, price, now_ms)
+                    })
+            });
         if !affected {
             return;
         }
@@ -981,7 +982,12 @@ impl World {
     fn market_maker_cash_and_open_orders(&self, actor: &str) -> (i64, usize) {
         let mut escrow_cash = 0i64;
         let mut open = 0usize;
-        for order in self.market.orders.values() {
+        for order in self
+            .market
+            .book_index
+            .open_ids_for_owner(actor)
+            .filter_map(|id| self.market.orders.get(id))
+        {
             if order.owner_id == actor && order.status.is_open() && order.remaining_qty > 0 {
                 open = open.saturating_add(1);
                 escrow_cash = escrow_cash.saturating_add(order.escrow.cash_cents.max(0));
@@ -1018,7 +1024,12 @@ impl World {
             let entry = by_category.entry(category).or_insert(0);
             *entry = entry.saturating_add(item_value);
         }
-        for order in self.market.orders.values() {
+        for order in self
+            .market
+            .book_index
+            .open_ids_for_owner(actor)
+            .filter_map(|id| self.market.orders.get(id))
+        {
             if order.owner_id != actor || !order.status.is_open() {
                 continue;
             }
@@ -1073,7 +1084,12 @@ impl World {
             let entry = by_category.entry(category).or_insert(0);
             *entry = entry.saturating_add(unit.saturating_mul(qty));
         }
-        for order in self.market.orders.values() {
+        for order in self
+            .market
+            .book_index
+            .open_ids_for_owner(actor)
+            .filter_map(|id| self.market.orders.get(id))
+        {
             if order.owner_id != actor || !order.status.is_open() || order.side != OrderSide::Sell {
                 continue;
             }
@@ -1098,36 +1114,15 @@ impl World {
         &self,
         actor: &str,
     ) -> BTreeMap<String, (Option<i64>, Option<i64>)> {
-        let mut books: BTreeMap<String, (Option<i64>, Option<i64>)> = BTreeMap::new();
-        for order in self.market.orders.values() {
-            if order.owner_id == actor
-                || !order.status.is_open()
-                || order.remaining_qty == 0
-                || order.kind != crate::market::OrderKind::Limit
-            {
-                continue;
-            }
-            let Some(price) = order.price_cents else {
-                continue;
-            };
-            if let Some(entry) = books.get_mut(&order.sku) {
-                match order.side {
-                    OrderSide::Buy => {
-                        entry.0 = Some(entry.0.map_or(price, |best| best.max(price)));
-                    }
-                    OrderSide::Sell => {
-                        entry.1 = Some(entry.1.map_or(price, |best| best.min(price)));
-                    }
-                }
-            } else {
-                let entry = match order.side {
-                    OrderSide::Buy => (Some(price), None),
-                    OrderSide::Sell => (None, Some(price)),
-                };
-                books.insert(order.sku.clone(), entry);
-            }
-        }
-        books
+        crate::valuation::top_of_book_by_sku_excluding(&self.market, actor)
+            .into_iter()
+            .map(|(sku, (bid, ask))| {
+                (
+                    sku,
+                    (bid.map(|(price, _)| price), ask.map(|(price, _)| price)),
+                )
+            })
+            .collect()
     }
 
     /// Cancels existing MM quotes and posts fresh real limit orders around

@@ -237,7 +237,16 @@ impl World {
         let current_week = crate::progression::time::week_index(now_ms);
         let mut refund = 0i64;
         let mut count = 0usize;
-        for order in self.market.orders.values() {
+        for order_id in self
+            .market
+            .book_index
+            .open_ids_for_owner(&firm.actor_id)
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            let Some(order) = self.market.orders.get(&order_id) else {
+                continue;
+            };
             if order.owner_id != firm.actor_id || !order.status.is_open() {
                 continue;
             }

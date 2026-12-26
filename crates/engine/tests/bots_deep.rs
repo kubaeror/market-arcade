@@ -1995,6 +1995,7 @@ fn bots_bounded_with_long_inventory_and_order_book() {
         );
     }
     world.market.next_seq = base_seq.saturating_add(2_000);
+    world.market.rebuild_book_index();
     let start = Instant::now();
     world.advance_ticks(72);
     let elapsed = start.elapsed();

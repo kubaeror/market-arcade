@@ -97,6 +97,7 @@ async fn seed_book(state: &AppState) {
             serial += 1;
         }
     }
+    world.market.rebuild_book_index();
     assert!(world.market.orders.len() >= 180);
     let tick_ms = world.rules.tick_ms.max(1);
     let tick = u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);

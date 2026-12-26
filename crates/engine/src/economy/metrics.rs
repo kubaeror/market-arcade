@@ -117,9 +117,8 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
     // Non-profile actor escrow: pending Market buy orders (open orders and
     // hidden iceberg reserves), actor wanted ads, and active non-profile lot
     // bids.
-    for order in world.market.orders.values() {
-        if world.profile(&order.owner_id).is_none() && order.escrow.cash_cents > 0 {
-            let cash = order.escrow.cash_cents;
+    for (owner_id, cash) in world.market.book_index.owners_with_escrow_cash() {
+        if world.profile(owner_id).is_none() && cash > 0 {
             market_cents = market_cents.saturating_add(cash);
             agents_cents = agents_cents.saturating_add(cash);
             escrow_cents = escrow_cents.saturating_add(cash);

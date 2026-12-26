@@ -4,7 +4,7 @@ use domain::content::config::MarketConfig;
 
 use crate::error::WorldError;
 use crate::market::requests::{OrderRequest, RequestOrderKind};
-use crate::market::state::{Order, OrderKind, OrderSide};
+use crate::market::state::{OrderKind, OrderSide};
 
 /// Parsed and basic-validated order request.
 #[derive(Debug, Clone)]
@@ -193,14 +193,7 @@ impl crate::world::World {
     }
 
     pub(crate) fn open_order_count(&self, owner_id: &str) -> u64 {
-        u64::try_from(
-            self.market
-                .orders
-                .values()
-                .filter(|order| order.owner_id == owner_id && order.status.is_open())
-                .count(),
-        )
-        .unwrap_or(u64::MAX)
+        self.market.book_index.open_order_count_for_owner(owner_id)
     }
 
     pub(crate) fn find_best_maker(
@@ -211,58 +204,99 @@ impl crate::world::World {
         price_limit: Option<i64>,
         taker_promo_sell: bool,
     ) -> Option<String> {
-        let mut best: Option<&Order> = None;
-        for order in self.market.orders.values() {
-            if order.sku != sku
-                || order.side != opposite_side
-                || !order.status.is_open()
-                || order.remaining_qty == 0
-                || order.kind != OrderKind::Limit
-                || order.owner_id == taker_owner
-            {
-                continue;
-            }
-            let Some(price) = order.price_cents else {
-                continue;
-            };
-            let allowed = match (opposite_side, price_limit) {
-                (_, None) => true,
-                (OrderSide::Sell, Some(limit)) => price <= limit,
-                (OrderSide::Buy, Some(limit)) => price >= limit,
-            };
-            if !allowed {
-                continue;
-            }
-            if opposite_side == OrderSide::Buy
-                && self.is_automated_market_actor(&order.owner_id)
-                && (taker_promo_sell || price > self.promo_aware_max_buy_price(&order.sku, price))
-            {
-                continue;
-            }
-            if opposite_side == OrderSide::Sell
-                && self.is_automated_market_actor(taker_owner)
-                && self.escrow_touches_promo(&order.escrow)
-            {
-                continue;
-            }
-            let better = match best {
-                None => true,
-                Some(current) => {
-                    let current_price = current.price_cents.unwrap_or(price);
-                    let price_better = match opposite_side {
-                        OrderSide::Sell => price < current_price,
-                        OrderSide::Buy => price > current_price,
-                    };
-                    price_better
-                        || (price == current_price
-                            && (order.seq < current.seq
-                                || (order.seq == current.seq && order.id < current.id)))
+        let levels = self.market.book_index.side_levels(sku, opposite_side)?;
+        match opposite_side {
+            OrderSide::Sell => {
+                for (&price, level) in levels {
+                    if price_limit.is_some_and(|limit| price > limit) {
+                        break;
+                    }
+                    if let Some(id) = best_maker_in_level(
+                        self,
+                        sku,
+                        opposite_side,
+                        price,
+                        level,
+                        taker_owner,
+                        price_limit,
+                        taker_promo_sell,
+                    ) {
+                        return Some(id);
+                    }
                 }
-            };
-            if better {
-                best = Some(order);
+            }
+            OrderSide::Buy => {
+                for (&price, level) in levels.iter().rev() {
+                    if price_limit.is_some_and(|limit| price < limit) {
+                        break;
+                    }
+                    if let Some(id) = best_maker_in_level(
+                        self,
+                        sku,
+                        opposite_side,
+                        price,
+                        level,
+                        taker_owner,
+                        price_limit,
+                        taker_promo_sell,
+                    ) {
+                        return Some(id);
+                    }
+                }
             }
         }
-        best.map(|order| order.id.clone())
+        None
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn best_maker_in_level(
+    world: &crate::world::World,
+    sku: &str,
+    opposite_side: OrderSide,
+    level_price: i64,
+    level: &crate::market::book_index::SideLevel,
+    taker_owner: &str,
+    price_limit: Option<i64>,
+    taker_promo_sell: bool,
+) -> Option<String> {
+    for queued in &level.orders {
+        let Some(order) = world.market.orders.get(&queued.order_id) else {
+            continue;
+        };
+        if order.sku != sku
+            || order.side != opposite_side
+            || !order.status.is_open()
+            || order.remaining_qty == 0
+            || order.kind != OrderKind::Limit
+            || order.owner_id == taker_owner
+        {
+            continue;
+        }
+        let Some(price) = order.price_cents.filter(|price| *price == level_price) else {
+            continue;
+        };
+        let allowed = match (opposite_side, price_limit) {
+            (_, None) => true,
+            (OrderSide::Sell, Some(limit)) => price <= limit,
+            (OrderSide::Buy, Some(limit)) => price >= limit,
+        };
+        if !allowed {
+            continue;
+        }
+        if opposite_side == OrderSide::Buy
+            && world.is_automated_market_actor(&order.owner_id)
+            && (taker_promo_sell || price > world.promo_aware_max_buy_price(&order.sku, price))
+        {
+            continue;
+        }
+        if opposite_side == OrderSide::Sell
+            && world.is_automated_market_actor(taker_owner)
+            && world.escrow_touches_promo(&order.escrow)
+        {
+            continue;
+        }
+        return Some(order.id.clone());
+    }
+    None
 }

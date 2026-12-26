@@ -427,12 +427,12 @@ impl World {
             if listed >= 2 {
                 break;
             }
-            let has_sell = self.market.orders.values().any(|order| {
-                order.owner_id == firm.actor_id
-                    && order.sku == sku
-                    && order.side == crate::market::OrderSide::Sell
-                    && order.status.is_open()
-            });
+            let has_sell = self.market.book_index.has_open_order_for(
+                &self.market.orders,
+                &firm.actor_id,
+                &sku,
+                crate::market::OrderSide::Sell,
+            );
             if has_sell {
                 continue;
             }

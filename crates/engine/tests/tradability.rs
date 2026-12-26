@@ -2097,6 +2097,7 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
         .expect("buy order");
     let buy_id = buy.order.id.clone();
     world.market.orders.get_mut(&buy_id).expect("order").sku = KEY.into();
+    world.market.rebuild_book_index();
 
     // Open sell order (stack escrow) on a non-tradable SKU.
     let sell = world
@@ -2121,6 +2122,7 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
             lot.sku = KEY.into();
         }
     }
+    world.market.rebuild_book_index();
 
     // Open iceberg (hidden reserve escrow) on a non-tradable SKU.
     let ice = world
@@ -2156,6 +2158,7 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
             lot.sku = KEY.into();
         }
     }
+    world.market.rebuild_book_index();
 
     // Ladder buy with cash escrow moved onto a non-tradable SKU.
     let ladder = world
@@ -2183,6 +2186,7 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
             world.market.orders.get_mut(&id).expect("child").sku = KEY.into();
         }
     }
+    world.market.rebuild_book_index();
 
     // Auto-buy rules targeting non-tradables.
     let buy_rule = |sku: Option<&str>, base: Option<&str>| AutoBuyRuleRequest {
@@ -2569,6 +2573,7 @@ fn cleanup_returns_unique_order_escrow_quiet_stack_and_auction_bid() {
         Some(sell_id.as_str())
     );
     world.market.orders.get_mut(&sell_id).expect("order").sku = KEY.into();
+    world.market.rebuild_book_index();
 
     // Profile-initiated Quiet deal escrowing a stack, with give side moved to
     // a non-tradable SKU so cleanup must release the real escrow.

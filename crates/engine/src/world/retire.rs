@@ -592,9 +592,9 @@ impl World {
         }
         if self
             .market
-            .orders
-            .values()
-            .any(|order| order.owner_id == profile_id && order.status.is_open())
+            .book_index
+            .open_order_count_for_owner(profile_id)
+            > 0
             || self
                 .market
                 .ladders
@@ -730,9 +730,15 @@ impl World {
         }
 
         // Market records owned by the profile (terminal history).
-        self.market
-            .orders
-            .retain(|_, order| order.owner_id != profile_id);
+        let market_order_ids: Vec<String> = self
+            .market
+            .book_index
+            .all_ids_for_owner(profile_id)
+            .cloned()
+            .collect();
+        for order_id in market_order_ids {
+            self.market.remove_stored_order(&order_id);
+        }
         self.market
             .ladders
             .retain(|_, ladder| ladder.owner_id != profile_id);

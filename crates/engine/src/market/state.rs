@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use domain::catalog::Catalog;
 
 use crate::error::WorldError;
+use crate::market::book_index::{MarketBookIndex, OrderSource};
 use crate::vault::supply::SupplyTier;
 
 pub use crate::market::order_state::*;
@@ -178,6 +179,10 @@ pub struct MarketState {
     /// All orders (open plus bounded terminal history).
     #[serde(default)]
     pub orders: BTreeMap<String, Order>,
+    /// Transient derived per-SKU order-book index (never serialized; rebuilt
+    /// on hydration/deserialization and maintained by mutation hooks).
+    #[serde(skip, default)]
+    pub book_index: MarketBookIndex,
     /// Ladders keyed by id.
     #[serde(default)]
     pub ladders: BTreeMap<String, Ladder>,
@@ -216,6 +221,7 @@ impl Default for MarketState {
             pricebook_references: BTreeMap::new(),
             supply_tiers: BTreeMap::new(),
             orders: BTreeMap::new(),
+            book_index: MarketBookIndex::default(),
             ladders: BTreeMap::new(),
             icebergs: BTreeMap::new(),
             actor_cash: BTreeMap::new(),
@@ -293,5 +299,57 @@ impl MarketState {
         let seq = self.next_seq;
         self.next_seq = self.next_seq.saturating_add(1);
         seq
+    }
+
+    /// Rebuilds the transient order-book index from raw `orders`, preserving
+    /// known owner source classifications.
+    pub fn rebuild_book_index(&mut self) {
+        self.book_index.rebuild_from_orders(&self.orders);
+    }
+
+    /// Rebuilds the transient order-book index with explicit owner source
+    /// classifications (used by world hydration/classification).
+    pub fn rebuild_book_index_with_sources(
+        &mut self,
+        owner_sources: BTreeMap<String, OrderSource>,
+    ) {
+        self.book_index
+            .rebuild_from_orders_with_sources(&self.orders, owner_sources);
+    }
+
+    /// Whether the transient book index exactly matches the raw order map.
+    #[must_use]
+    pub fn book_index_consistent(&self) -> bool {
+        self.book_index.is_consistent_with_orders(&self.orders)
+    }
+
+    /// Registers/reclassifies an owner's book source. Rebuilds price levels
+    /// when the owner already has indexed resting orders.
+    pub fn set_book_owner_source(&mut self, owner_id: &str, source: OrderSource) {
+        self.book_index
+            .set_owner_source(&self.orders, owner_id, source);
+    }
+
+    /// Inserts an order into `orders` and increments the transient book index.
+    pub fn insert_stored_order(&mut self, order: Order) {
+        self.book_index.on_insert(&order);
+        self.orders.insert(order.id.clone(), order);
+    }
+
+    /// Removes an order from `orders` and the transient book index.
+    pub fn remove_stored_order(&mut self, order_id: &str) -> Option<Order> {
+        let order = self.orders.remove(order_id)?;
+        self.book_index.on_remove(&order);
+        Some(order)
+    }
+
+    /// Synchronizes the index after an in-place mutation of the stored order
+    /// identified by `before.id`, given its state before the mutation.
+    pub(crate) fn sync_order_index(&mut self, before: &Order) {
+        if let Some(after) = self.orders.get(&before.id) {
+            self.book_index.on_update(before, after);
+        } else {
+            self.book_index.on_remove(before);
+        }
     }
 }

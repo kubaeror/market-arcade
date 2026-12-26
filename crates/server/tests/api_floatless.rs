@@ -164,6 +164,7 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
                 budget_week: 0,
             },
         );
+        world.market.rebuild_book_index();
         (owned_id, house_id, trade_id, quiet_id, core_premium_bps)
     };
     assert_eq!(

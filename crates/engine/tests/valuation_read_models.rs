@@ -54,6 +54,7 @@ fn insert_order_full(
             budget_week: 0,
         },
     );
+    world.market.rebuild_book_index();
 }
 
 fn insert_order(

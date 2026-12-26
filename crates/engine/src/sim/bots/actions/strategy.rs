@@ -85,54 +85,69 @@ impl World {
             recent_seen.insert(order.sku.clone());
             cache.recent_sell_skus.push(order.sku.clone());
         }
-        for order in self.market.orders.values() {
-            if order.kind != OrderKind::Limit
-                || !order.status.is_open()
-                || order.remaining_qty == 0
-                || order.sku.is_empty()
-            {
+        for sku in self.market.book_index.indexed_skus() {
+            if sku.is_empty() {
                 continue;
             }
-            let Some(price) = order.price_cents else {
-                continue;
-            };
-            if price <= 0 {
-                continue;
-            }
-            match order.side {
-                OrderSide::Buy => {
-                    cache
-                        .open_buy_skus
-                        .entry(order.owner_id.clone())
-                        .or_default()
-                        .insert(order.sku.clone());
-                    let count = cache
-                        .open_buy_counts
-                        .entry(order.owner_id.clone())
-                        .or_insert(0);
-                    *count = count.saturating_add(1);
-                }
-                OrderSide::Sell => {
-                    cache
-                        .open_sell_skus
-                        .entry(order.owner_id.clone())
-                        .or_default()
-                        .insert(order.sku.clone());
-                    let count = cache
-                        .open_sell_counts
-                        .entry(order.owner_id.clone())
-                        .or_insert(0);
-                    *count = count.saturating_add(1);
-                    cache
-                        .asks
-                        .entry(order.sku.clone())
-                        .or_default()
-                        .push(BotBestAsk {
-                            price_cents: price,
-                            seq: order.seq,
-                            order_id: order.id.clone(),
-                            owner_id: order.owner_id.clone(),
-                        });
+            for side in [OrderSide::Buy, OrderSide::Sell] {
+                let Some(levels) = self.market.book_index.side_levels(sku, side) else {
+                    continue;
+                };
+                for level in levels.values() {
+                    for queued in &level.orders {
+                        let Some(order) = self.market.orders.get(&queued.order_id) else {
+                            continue;
+                        };
+                        if order.kind != OrderKind::Limit
+                            || !order.status.is_open()
+                            || order.remaining_qty == 0
+                            || order.sku.is_empty()
+                        {
+                            continue;
+                        }
+                        let Some(price) = order.price_cents else {
+                            continue;
+                        };
+                        if price <= 0 {
+                            continue;
+                        }
+                        match side {
+                            OrderSide::Buy => {
+                                cache
+                                    .open_buy_skus
+                                    .entry(order.owner_id.clone())
+                                    .or_default()
+                                    .insert(order.sku.clone());
+                                let count = cache
+                                    .open_buy_counts
+                                    .entry(order.owner_id.clone())
+                                    .or_insert(0);
+                                *count = count.saturating_add(1);
+                            }
+                            OrderSide::Sell => {
+                                cache
+                                    .open_sell_skus
+                                    .entry(order.owner_id.clone())
+                                    .or_default()
+                                    .insert(order.sku.clone());
+                                let count = cache
+                                    .open_sell_counts
+                                    .entry(order.owner_id.clone())
+                                    .or_insert(0);
+                                *count = count.saturating_add(1);
+                                cache
+                                    .asks
+                                    .entry(order.sku.clone())
+                                    .or_default()
+                                    .push(BotBestAsk {
+                                        price_cents: price,
+                                        seq: order.seq,
+                                        order_id: order.id.clone(),
+                                        owner_id: order.owner_id.clone(),
+                                    });
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -488,17 +503,20 @@ impl World {
             };
             return map.get(actor_id).cloned().unwrap_or_default();
         }
-        self.market
-            .orders
-            .values()
-            .filter(|order| {
-                order.owner_id == actor_id
-                    && order.side == side
-                    && order.status.is_open()
-                    && order.remaining_qty > 0
-            })
-            .map(|order| order.sku.clone())
-            .collect()
+        let mut skus = BTreeSet::new();
+        for order_id in self.market.book_index.open_ids_for_owner(actor_id) {
+            let Some(order) = self.market.orders.get(order_id) else {
+                continue;
+            };
+            if order.owner_id == actor_id
+                && order.side == side
+                && order.status.is_open()
+                && order.remaining_qty > 0
+            {
+                skus.insert(order.sku.clone());
+            }
+        }
+        skus
     }
 
     fn bot_open_order_count(&self, actor_id: &str, side: Option<OrderSide>) -> usize {
@@ -513,8 +531,9 @@ impl World {
             };
         }
         self.market
-            .orders
-            .values()
+            .book_index
+            .open_ids_for_owner(actor_id)
+            .filter_map(|order_id| self.market.orders.get(order_id))
             .filter(|order| {
                 order.owner_id == actor_id
                     && order.status.is_open()
@@ -739,34 +758,32 @@ impl World {
             }
             return None;
         }
-        // Dirty/uncached SKU: direct sku-filtered scan matching the engine's
+        // Dirty/uncached SKU: direct indexed scan matching the engine's
         // price/seq/id maker selection and skipping the taker's own asks.
+        let levels = self.market.book_index.side_levels(sku, OrderSide::Sell)?;
         let mut best: Option<&crate::market::Order> = None;
-        for order in self.market.orders.values() {
-            if order.sku != sku
-                || order.side != OrderSide::Sell
-                || order.kind != OrderKind::Limit
-                || !order.status.is_open()
-                || order.remaining_qty == 0
-                || order.owner_id == taker_actor
-            {
+        'levels: for (&level_price, level) in levels {
+            if level_price <= 0 {
                 continue;
             }
-            let Some(price) = order.price_cents.filter(|price| *price > 0) else {
-                continue;
-            };
-            let better = match best {
-                None => true,
-                Some(current) => {
-                    let current_price = current.price_cents.unwrap_or(i64::MAX);
-                    price < current_price
-                        || (price == current_price
-                            && (order.seq < current.seq
-                                || (order.seq == current.seq && order.id < current.id)))
+            for queued in &level.orders {
+                let Some(order) = self.market.orders.get(&queued.order_id) else {
+                    continue;
+                };
+                if order.sku != sku
+                    || order.side != OrderSide::Sell
+                    || order.kind != OrderKind::Limit
+                    || !order.status.is_open()
+                    || order.remaining_qty == 0
+                    || order.owner_id == taker_actor
+                {
+                    continue;
                 }
-            };
-            if better {
+                if order.price_cents != Some(level_price) || level_price <= 0 {
+                    continue;
+                }
                 best = Some(order);
+                break 'levels;
             }
         }
         let order = best?;

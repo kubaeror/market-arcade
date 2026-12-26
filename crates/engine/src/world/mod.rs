@@ -21,6 +21,8 @@ use crate::inventory::{InventoryState, SupplyLedger};
 use crate::ledger::LedgerEntry;
 use crate::lots::LotsState;
 use crate::market::MarketState;
+use crate::market::book_index::OrderSource;
+use crate::market::state::Order;
 use crate::mib::MibState;
 use crate::profile::Profile;
 use crate::quiet::QuietState;
@@ -370,10 +372,62 @@ impl World {
     /// migration path.
     pub fn from_snapshot_value(value: Value) -> Result<Self, WorldError> {
         let migrated = migrate_snapshot(value)?;
-        let world: Self = serde_json::from_value(migrated)
+        let mut world: Self = serde_json::from_value(migrated)
             .map_err(|err| WorldError::Snapshot(err.to_string()))?;
+        world.rebuild_market_book_index();
         world.validate_invariants()?;
         Ok(world)
+    }
+
+    /// Classifies one actor's resting-liquidity source without relying on a
+    /// hardcoded legacy Market Maker actor id.
+    #[must_use]
+    pub fn classify_order_source(&self, owner_id: &str) -> OrderSource {
+        if self.market_maker.seeded
+            && !self.market_maker.actor_id.is_empty()
+            && self.market_maker.actor_id == owner_id
+        {
+            OrderSource::BackedMarketMaker
+        } else if self.bots.bots.values().any(|bot| bot.actor_id == owner_id) {
+            OrderSource::Bot
+        } else if self.profile(owner_id).is_some() {
+            OrderSource::Trader
+        } else if self.venue_accounts.accounts.contains_key(owner_id) {
+            OrderSource::VenueAccount
+        } else {
+            OrderSource::Trader
+        }
+    }
+
+    /// Rebuilds the transient per-SKU book index from raw stored orders and
+    /// current owner classifications (hydration/restore helper).
+    pub fn rebuild_market_book_index(&mut self) {
+        let owners: std::collections::BTreeSet<String> = self
+            .market
+            .orders
+            .values()
+            .map(|order| order.owner_id.clone())
+            .collect();
+        let sources: BTreeMap<String, OrderSource> = owners
+            .into_iter()
+            .map(|owner| {
+                let source = self.classify_order_source(&owner);
+                (owner, source)
+            })
+            .collect();
+        self.market.rebuild_book_index_with_sources(sources);
+    }
+
+    /// Registers an order owner's current book source without a full rebuild.
+    pub(crate) fn note_market_order_source(&mut self, owner_id: &str) {
+        let source = self.classify_order_source(owner_id);
+        self.market.set_book_owner_source(owner_id, source);
+    }
+
+    /// Inserts a finalized order through the index-aware path.
+    pub(crate) fn insert_market_order(&mut self, order: Order) {
+        self.note_market_order_source(&order.owner_id);
+        self.market.insert_stored_order(order);
     }
 }
 

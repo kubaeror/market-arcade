@@ -89,6 +89,7 @@ impl World {
         // Capture presence before any venue seeding/backfill can mint new stock
         // through the ledger hooks.
         let ledger_missing = self.supply_ledger.is_empty();
+        self.rebuild_market_book_index();
         self.hydrate_rules_from_config(catalog, config);
         let backfill_trade_desk = self.hydrate_catalog_state(catalog, config);
         // Deterministic duplicate-stack consolidation after catalog rebuild.
@@ -117,6 +118,7 @@ impl World {
             })?;
         }
         self.rebuild_agent_indexes();
+        self.rebuild_market_book_index();
         Ok(())
     }
 

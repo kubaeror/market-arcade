@@ -4,7 +4,8 @@ use domain::enums::TradePlatform;
 use std::collections::BTreeMap;
 
 use crate::error::WorldError;
-use crate::market::matching::{SimMatch, simulate_match_for_world};
+use crate::market::book_index::BookQueryStats;
+use crate::market::matching::{SimMatch, simulate_match_for_world_with_stats};
 use crate::market::orders::order_price_limit;
 use crate::market::orders::parse::ParsedOrder;
 use crate::market::requests::{OrderRequest, RequestOrderKind};
@@ -71,6 +72,14 @@ impl crate::world::World {
         owner_id: &str,
         parsed: &ParsedOrder,
     ) -> Result<OrderPreview, WorldError> {
+        Ok(self.build_order_preview_with_stats(owner_id, parsed)?.0)
+    }
+
+    fn build_order_preview_with_stats(
+        &self,
+        owner_id: &str,
+        parsed: &ParsedOrder,
+    ) -> Result<(OrderPreview, BookQueryStats), WorldError> {
         let price_limit = order_price_limit(parsed, false)?;
         let sell_plan = if parsed.side == OrderSide::Sell {
             Some(self.plan_sell_for(
@@ -88,7 +97,7 @@ impl crate::world::World {
             && sell_plan
                 .as_ref()
                 .is_some_and(|plan| self.sell_plan_touches_promo(plan));
-        let sim = simulate_match_for_world(
+        let (sim, stats) = simulate_match_for_world_with_stats(
             self,
             &self.market,
             &parsed.sku,
@@ -98,7 +107,7 @@ impl crate::world::World {
             parsed.qty,
             taker_promo_sell,
         );
-        Ok(self.preview_from_sim(owner_id, parsed, &sim))
+        Ok((self.preview_from_sim(owner_id, parsed, &sim), stats))
     }
 
     fn preview_from_sim(
@@ -208,5 +217,20 @@ impl crate::world::World {
     ) -> Result<OrderPreview, WorldError> {
         let parsed = self.parse_order_request(request)?;
         self.build_order_preview(owner_id, &parsed)
+    }
+
+    /// Previews an order and returns deterministic book-query work counters
+    /// (for complexity bounds and diagnostics).
+    ///
+    /// # Errors
+    ///
+    /// Returns the same validation errors as [`World::preview_order`].
+    pub fn preview_order_with_stats(
+        &self,
+        owner_id: &str,
+        request: &OrderRequest,
+    ) -> Result<(OrderPreview, BookQueryStats), WorldError> {
+        let parsed = self.parse_order_request(request)?;
+        self.build_order_preview_with_stats(owner_id, &parsed)
     }
 }

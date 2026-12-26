@@ -2,7 +2,7 @@
 
 use crate::error::WorldError;
 use crate::market::book::order_view;
-use crate::market::state::{OrderEscrow, OrderStatus};
+use crate::market::state::{OrderEscrow, OrderSide, OrderStatus};
 use crate::market::views::CancelOrderOutcome;
 
 impl crate::world::World {
@@ -92,6 +92,7 @@ impl crate::world::World {
         } else {
             return Err(WorldError::OrderNotFound);
         };
+        self.market.sync_order_index(&order);
         self.prune_terminal_orders();
         if bump_revision {
             self.revision = self.revision.saturating_add(1);
@@ -121,20 +122,29 @@ impl crate::world::World {
             .values()
             .map(|bot| bot.actor_id.clone())
             .collect();
-        let ids: Vec<(String, String)> = self
-            .market
-            .orders
-            .values()
-            .filter(|order| {
-                order.status.is_open()
-                    && order.sku == sku
-                    && order.side == crate::market::OrderSide::Buy
-                    && order.iceberg_id.is_none()
-                    && order.price_cents.unwrap_or(0) > max_price_cents
-                    && bot_actors.contains(&order.owner_id)
-            })
-            .map(|order| (order.owner_id.clone(), order.id.clone()))
-            .collect();
+        let mut ids: Vec<(String, String)> = Vec::new();
+        if let Some(levels) = self.market.book_index.side_levels(sku, OrderSide::Buy) {
+            for level in levels
+                .range((
+                    std::ops::Bound::Excluded(max_price_cents),
+                    std::ops::Bound::Unbounded,
+                ))
+                .map(|(_, level)| level)
+            {
+                for queued in &level.orders {
+                    let Some(order) = self.market.orders.get(&queued.order_id) else {
+                        continue;
+                    };
+                    if order.status.is_open()
+                        && order.iceberg_id.is_none()
+                        && bot_actors.contains(&order.owner_id)
+                    {
+                        ids.push((order.owner_id.clone(), order.id.clone()));
+                    }
+                }
+            }
+        }
+        ids.sort_by(|left, right| left.1.cmp(&right.1));
         for (owner_id, order_id) in ids {
             let _ = self.cancel_order_internal(&owner_id, &order_id, now_ms, false);
         }
@@ -156,21 +166,30 @@ impl crate::world::World {
             .values()
             .map(|bot| bot.actor_id.clone())
             .collect();
-        let ids: Vec<(String, String)> = self
-            .market
-            .orders
-            .values()
-            .filter(|order| {
-                order.status.is_open()
-                    && order.side == crate::market::OrderSide::Buy
-                    && order.iceberg_id.is_none()
-                    && bot_actors.contains(&order.owner_id)
-                    && caps
-                        .get(order.sku.as_str())
-                        .is_some_and(|cap| order.price_cents.unwrap_or(0) > *cap)
-            })
-            .map(|order| (order.owner_id.clone(), order.id.clone()))
-            .collect();
+        let mut ids: Vec<(String, String)> = Vec::new();
+        for (sku, cap) in caps {
+            let Some(levels) = self.market.book_index.side_levels(sku, OrderSide::Buy) else {
+                continue;
+            };
+            for level in levels
+                .range((std::ops::Bound::Excluded(*cap), std::ops::Bound::Unbounded))
+                .map(|(_, level)| level)
+            {
+                for queued in &level.orders {
+                    let Some(order) = self.market.orders.get(&queued.order_id) else {
+                        continue;
+                    };
+                    if order.status.is_open()
+                        && order.iceberg_id.is_none()
+                        && bot_actors.contains(&order.owner_id)
+                    {
+                        ids.push((order.owner_id.clone(), order.id.clone()));
+                    }
+                }
+            }
+        }
+        ids.sort_by(|left, right| left.1.cmp(&right.1));
+        ids.dedup_by(|left, right| left.1 == right.1);
         for (owner_id, order_id) in ids {
             let _ = self.cancel_order_internal(&owner_id, &order_id, now_ms, false);
         }
@@ -180,10 +199,9 @@ impl crate::world::World {
     pub fn cancel_all_orders_for_owner(&mut self, owner_id: &str, now_ms: i64) {
         let order_ids: Vec<String> = self
             .market
-            .orders
-            .values()
-            .filter(|order| order.owner_id == owner_id && order.status.is_open())
-            .map(|order| order.id.clone())
+            .book_index
+            .open_ids_for_owner(owner_id)
+            .cloned()
             .collect();
         let mut cancelled_icebergs = std::collections::BTreeSet::new();
         for order_id in order_ids {

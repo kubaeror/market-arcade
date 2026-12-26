@@ -450,6 +450,7 @@ impl crate::world::World {
         } else {
             return Ok(false);
         };
+        self.market.sync_order_index(&maker_snapshot);
         if let Some(maker_iceberg_id) = maker_after.iceberg_id.as_deref() {
             if let Some(group) = self.market.icebergs.get_mut(maker_iceberg_id) {
                 group.filled_qty = group.filled_qty.saturating_add(fill_qty);

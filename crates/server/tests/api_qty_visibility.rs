@@ -72,10 +72,12 @@ fn insert_order(
             budget_week: 0,
         },
     );
+    world.market.rebuild_book_index();
 }
 
 fn reset_market_orders_for(world: &mut World, sku: &str) {
     world.market.orders.retain(|_, order| order.sku != sku);
+    world.market.rebuild_book_index();
 }
 
 fn find_item<'a>(response: &'a Value, sku: &str) -> &'a Value {

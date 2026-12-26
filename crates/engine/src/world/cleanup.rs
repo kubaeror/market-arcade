@@ -207,13 +207,15 @@ impl crate::world::World {
                 }
             }
         }
-        let orders: Vec<(String, String)> = self
+        let mut orders: Vec<(String, String)> = self
             .market
-            .orders
-            .values()
+            .book_index
+            .all_open_ids()
+            .filter_map(|id| self.market.orders.get(id))
             .filter(|order| order.status.is_open() && !self.is_sku_tradable(&order.sku))
             .map(|order| (order.owner_id.clone(), order.id.clone()))
             .collect();
+        orders.sort_by(|left, right| left.1.cmp(&right.1));
         for (owner_id, order_id) in orders {
             match self.cancel_order(&owner_id, &order_id, now) {
                 Ok(_) => {

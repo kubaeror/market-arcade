@@ -227,12 +227,12 @@ impl World {
             if available == 0 {
                 continue;
             }
-            let has_sell = self.market.orders.values().any(|order| {
-                order.owner_id == firm.actor_id
-                    && order.sku == *sku
-                    && order.side == OrderSide::Sell
-                    && order.status.is_open()
-            });
+            let has_sell = self.market.book_index.has_open_order_for(
+                &self.market.orders,
+                &firm.actor_id,
+                sku,
+                OrderSide::Sell,
+            );
             if has_sell {
                 continue;
             }
