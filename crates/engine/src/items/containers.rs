@@ -176,6 +176,9 @@ fn consume_stack_units(
         consumed_basis = consumed_basis.saturating_add(basis);
         left -= take;
     }
+    if qty > 0 {
+        world.record_supply_burn(sku, qty, owner, None, "container_open")?;
+    }
     Ok(consumed_basis)
 }
 

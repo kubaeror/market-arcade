@@ -1287,6 +1287,8 @@ impl World {
                 if listed >= 2
                     || open_sells.contains(&instance.sku)
                     || !self.is_sku_tradable(&instance.sku)
+                    || (self.sku_is_provenance_eligible(&instance.sku)
+                        && instance.provenance.certificate.is_none())
                 {
                     continue;
                 }

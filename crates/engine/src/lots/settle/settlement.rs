@@ -166,6 +166,22 @@ impl crate::world::World {
                     .instances
                     .get(instance_id)
                     .map(|instance| instance.owner_id.clone());
+                let instance_sku = self
+                    .inventory
+                    .instances
+                    .get(instance_id)
+                    .map_or_default(|instance| instance.sku.clone());
+                if let Some(old_owner) = old_owner.as_deref()
+                    && old_owner != buyer_id
+                {
+                    self.record_supply_transfer(
+                        &instance_sku,
+                        1,
+                        old_owner,
+                        buyer_id,
+                        Some(instance_id),
+                    )?;
+                }
                 let sku = {
                     let instance =
                         self.inventory
@@ -233,16 +249,21 @@ impl crate::world::World {
                 } else {
                     item.origin_source.as_str()
                 };
-                self.mint_stack_with_origin_scoped(
-                    buyer_id,
-                    &item.sku,
-                    item.qty,
-                    price,
-                    &source,
-                    origin,
-                    Some(unlock_at_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                self.transfer_stack_with_metadata(
+                    &lot.owner_id,
+                    crate::inventory::StackMintSpec {
+                        owner_id: buyer_id.to_string(),
+                        sku: item.sku.clone(),
+                        qty: item.qty,
+                        cost_basis_total_cents: price,
+                        source: source.clone(),
+                        origin_source: origin.to_string(),
+                        unlock_at_ms: Some(unlock_at_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        acquired_at_ms: Some(self.world_time_ms),
+                        ..crate::inventory::StackMintSpec::default()
+                    },
                 )?;
                 let entry = self.print_secondary_fill(
                     &item.sku,

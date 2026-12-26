@@ -162,8 +162,8 @@ impl World {
         }
         let _ = self.bot_whale_targeted_demand(firm, hot, tick, now_ms);
         self.bot_maybe_borrow(firm, now_ms);
-        // Whales also take directional prediction bets.
-        self.bot_prediction_trade(firm, now_ms, true);
+        // Directional prediction bets are dispatched by the scheduler
+        // Predictions venue (T30) instead of inside the Market strategy.
     }
 
     pub(super) fn bot_whale_trade(&mut self, firm: &BotFirm, sku: &str, regime: &str, now_ms: i64) {

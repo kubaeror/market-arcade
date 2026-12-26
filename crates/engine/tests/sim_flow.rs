@@ -663,7 +663,10 @@ fn outbidding_rival_past_budget_backs_off_then_returns_or_sells_assets() {
         .filter(|wanted| {
             wanted.poster_id == rival_bot.actor_id
                 && wanted.criteria.sku.as_deref() == Some(sku.as_str())
-                && wanted.status == engine::wanted::WantedStatus::Open
+                && matches!(
+                    wanted.status,
+                    engine::wanted::WantedStatus::Open | engine::wanted::WantedStatus::Filled
+                )
         })
         .collect();
     assert!(

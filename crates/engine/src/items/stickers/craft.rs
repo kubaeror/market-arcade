@@ -172,6 +172,7 @@ impl crate::world::World {
             if let crate::inventory::SellPlan::Stacks(takes) = &plan {
                 self.apply_stack_plan(profile_id, sku, takes)?;
             }
+            self.record_supply_burn(sku, *qty, profile_id, None, "sticker_craft")?;
         }
         let mut applied = Vec::with_capacity(planned.len());
         for item in &planned {

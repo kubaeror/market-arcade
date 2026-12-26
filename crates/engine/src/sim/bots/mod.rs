@@ -14,6 +14,7 @@ mod directory;
 mod identity;
 mod init;
 mod lifecycle;
+mod scheduler;
 mod venues;
 
 pub use accounts::{AgentAccount, AgentStatus, FormerAgent, FrozenAgentMarker, PendingReplenish};
@@ -23,6 +24,9 @@ pub use directory::{
 };
 pub use identity::{GeneratedIdentity, generate_agent_identity};
 pub use init::{population_targets, try_population_targets};
+pub use scheduler::{
+    BotActivityCounters, BotActivityMetrics, BotSchedulerState, BotSchedulerTickStats, BotVenue,
+};
 
 /// Maximum bot regime/index history points.
 pub const MAX_REGIME_HISTORY: usize = 600;
@@ -351,6 +355,9 @@ pub struct BotsState {
     /// Last tick index processed by lifecycle retirement checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_lifecycle_retire_tick: Option<u64>,
+    /// Bounded fair multi-venue scheduler cursors and cumulative metrics.
+    #[serde(default, skip_serializing_if = "BotSchedulerState::is_empty")]
+    pub scheduler: BotSchedulerState,
     /// Transient per-tick bot book cache (never persisted).
     #[serde(skip, default)]
     pub(crate) book_cache: Option<BotBookCache>,

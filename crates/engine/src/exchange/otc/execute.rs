@@ -157,16 +157,21 @@ impl crate::world::World {
                     .map(|lot| lot.origin_source.as_str())
                     .filter(|origin| !origin.is_empty())
                     .unwrap_or("otc");
-                self.mint_stack_with_origin_scoped(
-                    profile_id,
-                    &request.sku,
-                    request.qty,
-                    gross.saturating_add(fee),
-                    "otc",
-                    origin,
-                    Some(unlock_at_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                self.transfer_stack_with_metadata(
+                    &desk_actor,
+                    crate::inventory::StackMintSpec {
+                        owner_id: profile_id.to_string(),
+                        sku: request.sku.clone(),
+                        qty: request.qty,
+                        cost_basis_total_cents: gross.saturating_add(fee),
+                        source: "otc".to_string(),
+                        origin_source: origin.to_string(),
+                        unlock_at_ms: Some(unlock_at_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        acquired_at_ms: Some(self.world_time_ms),
+                        ..crate::inventory::StackMintSpec::default()
+                    },
                 )?;
             } else {
                 let ids = available_instances(self, &desk_actor, &request.sku);
@@ -272,16 +277,21 @@ impl crate::world::World {
                     .filter(|origin| !origin.is_empty())
                     .or_else(|| sold_sources.first().map(String::as_str))
                     .unwrap_or("otc");
-                self.mint_stack_with_origin_scoped(
-                    &desk_actor,
-                    &request.sku,
-                    request.qty,
-                    gross,
-                    "otc",
-                    origin,
-                    Some(unlock_at_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                self.transfer_stack_with_metadata(
+                    profile_id,
+                    crate::inventory::StackMintSpec {
+                        owner_id: desk_actor.clone(),
+                        sku: request.sku.clone(),
+                        qty: request.qty,
+                        cost_basis_total_cents: gross,
+                        source: "otc".to_string(),
+                        origin_source: origin.to_string(),
+                        unlock_at_ms: Some(unlock_at_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        acquired_at_ms: Some(self.world_time_ms),
+                        ..crate::inventory::StackMintSpec::default()
+                    },
                 )?;
             } else {
                 let ids = available_instances(self, profile_id, &request.sku);

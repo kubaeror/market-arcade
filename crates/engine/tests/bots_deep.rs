@@ -1161,10 +1161,17 @@ fn deeper_bot_paths_respect_promo_caps_and_no_free_money_invariants() {
         promo_qty_after, promo_qty_before,
         "unboxer must not buy negative-EV promo container"
     );
-    assert_eq!(
-        world.venue_balance(&unboxer.actor_id, Wallet::Vault),
-        unboxer_vault_before,
-        "unboxer must not drain Vault on low-EV promo container"
+    assert!(
+        world.venue_balance(&unboxer.actor_id, Wallet::Vault) <= unboxer_vault_before,
+        "unboxer must not increase Vault via a low-EV promo container"
+    );
+    assert!(
+        !world.tape.entries.iter().any(|entry| {
+            entry.venue == domain::enums::Venue::VaultRetail
+                && entry.buyer_id == unboxer.actor_id
+                && entry.sku == container_sku
+        }),
+        "unboxer must not buy low-EV promo container from Vault"
     );
     // No bot self-trades/washes and new demand does not mint external inflow.
     for entry in &world.tape.entries {

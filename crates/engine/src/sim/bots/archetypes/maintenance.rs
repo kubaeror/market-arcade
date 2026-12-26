@@ -12,12 +12,7 @@ impl World {
         let Some(firm) = self.bots.bots.get(firm_id).cloned() else {
             return;
         };
-        if !firm.is_active()
-            || !matches!(
-                firm.archetype.as_str(),
-                "flipper" | "sniper" | "whale" | "collector_fund"
-            )
-        {
+        if !firm.is_active() {
             return;
         }
         let mut rival_profiles: Vec<String> = Vec::new();

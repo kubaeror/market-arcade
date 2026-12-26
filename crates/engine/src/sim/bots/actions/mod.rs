@@ -7,10 +7,7 @@ use std::collections::BTreeSet;
 
 use domain::Wallet;
 
-use super::{
-    BotFirm, archetype_cadence, fnv1a_local, regime_risk_multiplier_bps,
-    regime_spread_multiplier_bps,
-};
+use super::{BotFirm, fnv1a_local, regime_risk_multiplier_bps, regime_spread_multiplier_bps};
 use crate::market::OrderSide;
 use crate::market::requests::OrderRequest;
 use crate::valuation::mul_div_sat;

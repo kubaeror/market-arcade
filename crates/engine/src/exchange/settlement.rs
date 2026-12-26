@@ -218,6 +218,11 @@ impl crate::world::World {
                 .instances
                 .get(id)
                 .map(|instance| instance.owner_id.clone());
+            if let Some(old_owner) = old_owner.as_deref()
+                && old_owner != partner.actor_id
+            {
+                self.record_supply_transfer(&sku, 1, old_owner, &partner.actor_id, Some(id))?;
+            }
             {
                 let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                     WorldError::InstanceNotFound {
@@ -295,16 +300,21 @@ impl crate::world::World {
                 .filter(|origin| !origin.is_empty())
                 .or_else(|| sold_sources.first().map(String::as_str))
                 .unwrap_or("exchange");
-            self.mint_stack_with_origin_scoped(
-                &partner.actor_id,
-                &line.sku,
-                line.qty,
-                value,
-                "exchange",
-                origin,
-                Some(unlock_at_ms),
-                Some(LockKind::Purchase),
-                TradePlatform::NonMarket.acquisition_lock_scope(),
+            self.transfer_stack_with_metadata(
+                &profile_id,
+                crate::inventory::StackMintSpec {
+                    owner_id: partner.actor_id.clone(),
+                    sku: line.sku.clone(),
+                    qty: line.qty,
+                    cost_basis_total_cents: value,
+                    source: "exchange".to_string(),
+                    origin_source: origin.to_string(),
+                    unlock_at_ms: Some(unlock_at_ms),
+                    lock_kind: Some(LockKind::Purchase),
+                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                    acquired_at_ms: Some(self.world_time_ms),
+                    ..crate::inventory::StackMintSpec::default()
+                },
             )?;
             let entry = self.print_secondary_fill(
                 &line.sku,
@@ -340,6 +350,11 @@ impl crate::world::World {
                 .instances
                 .get(id)
                 .map(|instance| instance.owner_id.clone());
+            if let Some(old_owner) = old_owner.as_deref()
+                && old_owner != profile_id
+            {
+                self.record_supply_transfer(&sku, 1, old_owner, &profile_id, Some(id))?;
+            }
             {
                 let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                     WorldError::InstanceNotFound {
@@ -415,16 +430,21 @@ impl crate::world::World {
                 .map(|lot| lot.origin_source.as_str())
                 .filter(|origin| !origin.is_empty())
                 .unwrap_or("exchange");
-            self.mint_stack_with_origin_scoped(
-                &profile_id,
-                &line.sku,
-                line.qty,
-                basis,
-                "exchange",
-                origin,
-                Some(unlock_at_ms),
-                Some(LockKind::Purchase),
-                TradePlatform::NonMarket.acquisition_lock_scope(),
+            self.transfer_stack_with_metadata(
+                &partner.actor_id,
+                crate::inventory::StackMintSpec {
+                    owner_id: profile_id.clone(),
+                    sku: line.sku.clone(),
+                    qty: line.qty,
+                    cost_basis_total_cents: basis,
+                    source: "exchange".to_string(),
+                    origin_source: origin.to_string(),
+                    unlock_at_ms: Some(unlock_at_ms),
+                    lock_kind: Some(LockKind::Purchase),
+                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                    acquired_at_ms: Some(self.world_time_ms),
+                    ..crate::inventory::StackMintSpec::default()
+                },
             )?;
             let entry = self.print_secondary_fill(
                 &line.sku,

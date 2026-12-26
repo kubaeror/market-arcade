@@ -366,6 +366,22 @@ impl crate::world::World {
                 .instances
                 .get(id)
                 .map(|instance| instance.owner_id.clone());
+            let give_sku = self
+                .inventory
+                .instances
+                .get(id)
+                .map_or_default(|instance| instance.sku.clone());
+            if let Some(old_owner) = old_owner.as_deref()
+                && old_owner != counterparty_actor
+            {
+                self.record_supply_transfer(
+                    &give_sku,
+                    1,
+                    old_owner,
+                    &counterparty_actor,
+                    Some(id),
+                )?;
+            }
             let Some(instance) = self.inventory.instances.get_mut(id) else {
                 return Err(WorldError::InstanceNotFound {
                     instance_id: id.clone(),
@@ -411,16 +427,21 @@ impl crate::world::World {
                 sold_sources.push(origin.to_string());
             }
             if lot.qty > 0 {
-                self.mint_stack_with_origin_scoped(
-                    &counterparty_actor,
-                    &lot.sku,
-                    lot.qty,
-                    alloc,
-                    "quiet",
-                    origin,
-                    Some(unlock_at_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                self.transfer_stack_with_metadata(
+                    &profile_id,
+                    crate::inventory::StackMintSpec {
+                        owner_id: counterparty_actor.clone(),
+                        sku: lot.sku.clone(),
+                        qty: lot.qty,
+                        cost_basis_total_cents: alloc,
+                        source: "quiet".to_string(),
+                        origin_source: origin.to_string(),
+                        unlock_at_ms: Some(unlock_at_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        acquired_at_ms: Some(self.world_time_ms),
+                        ..crate::inventory::StackMintSpec::default()
+                    },
                 )?;
             }
         }
@@ -451,6 +472,16 @@ impl crate::world::World {
                 .instances
                 .get(id)
                 .map(|instance| instance.owner_id.clone());
+            let receive_sku = self
+                .inventory
+                .instances
+                .get(id)
+                .map_or_default(|instance| instance.sku.clone());
+            if let Some(old_owner) = old_owner.as_deref()
+                && old_owner != profile_id
+            {
+                self.record_supply_transfer(&receive_sku, 1, old_owner, &profile_id, Some(id))?;
+            }
             let Some(instance) = self.inventory.instances.get_mut(id) else {
                 return Err(WorldError::InstanceNotFound {
                     instance_id: id.clone(),
@@ -501,16 +532,21 @@ impl crate::world::World {
                 .map(|lot| lot.origin_source.as_str())
                 .filter(|origin| !origin.is_empty())
                 .unwrap_or("quiet");
-            self.mint_stack_with_origin_scoped(
-                &profile_id,
-                &line.sku,
-                line.qty,
-                alloc,
-                "quiet",
-                origin,
-                Some(unlock_at_ms),
-                Some(LockKind::Purchase),
-                TradePlatform::NonMarket.acquisition_lock_scope(),
+            self.transfer_stack_with_metadata(
+                &counterparty_actor,
+                crate::inventory::StackMintSpec {
+                    owner_id: profile_id.clone(),
+                    sku: line.sku.clone(),
+                    qty: line.qty,
+                    cost_basis_total_cents: alloc,
+                    source: "quiet".to_string(),
+                    origin_source: origin.to_string(),
+                    unlock_at_ms: Some(unlock_at_ms),
+                    lock_kind: Some(LockKind::Purchase),
+                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                    acquired_at_ms: Some(self.world_time_ms),
+                    ..crate::inventory::StackMintSpec::default()
+                },
             )?;
         }
         let realized_pnl_cents = give_value.saturating_sub(basis_given);

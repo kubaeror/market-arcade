@@ -54,6 +54,56 @@ impl crate::world::World {
         Ok(result)
     }
 
+    /// Cancels an open non-profile/bot wanted ad owned by `poster_id` and
+    /// refunds remaining escrow to that actor's Vault venue account.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured ad errors; state is unchanged on failure.
+    pub fn cancel_actor_wanted_ad(
+        &mut self,
+        poster_id: &str,
+        ad_id: &str,
+        now_ms: i64,
+    ) -> Result<WantedAd, WorldError> {
+        self.ensure_actor_can_act(poster_id)?;
+        let ad = self
+            .wanted
+            .ads
+            .get(ad_id)
+            .cloned()
+            .ok_or(WorldError::WantedAdNotFound)?;
+        if ad.poster_id != poster_id || ad.poster_profile_id.is_some() {
+            return Err(WorldError::WantedAdNotFound);
+        }
+        if ad.status != WantedStatus::Open {
+            return Err(WorldError::WantedAdClosed);
+        }
+        let refund = ad.escrow_remaining_cents;
+        if refund > 0 {
+            crate::economy::credit_existing_account(
+                self,
+                poster_id,
+                Wallet::Vault,
+                refund,
+                LedgerKind::WantedSettlement,
+                Some(ad.id.clone()),
+                "Wanted ad cancelled refund",
+                now_ms,
+            )?;
+        }
+        let stored = self
+            .wanted
+            .ads
+            .get_mut(ad_id)
+            .ok_or(WorldError::WantedAdNotFound)?;
+        stored.escrow_remaining_cents = 0;
+        stored.status = WantedStatus::Cancelled;
+        let result = stored.clone();
+        self.revision = self.revision.saturating_add(1);
+        Ok(result)
+    }
+
     /// Cancels open bot wanted ads for `sku` priced above a newly active
     /// Vault promo sale price, refunding their escrow to the bot's venue
     /// wallet. Called on promo activation to keep promo→wanted arbitrage away.
