@@ -51,9 +51,10 @@ pub fn contact_trust_threshold(
 
 /// Maximum estimated float share held by `profile_id` across SKUs in bps.
 ///
-/// Uses the documented float proxy (25 copies for unique skins, 500 for
-/// stackables) scaled up by holdings when a profile owns more copies, so the
-/// share is always bounded to 10 000 bps (100%).
+/// Uses the real supply-ledger float view (`live_units - house_units`) as the
+/// per-SKU denominator, floored at the profile's held units (and 1), so the
+/// share is always bounded to 10 000 bps (100%) and never uses synthetic
+/// stackable/unique proxy constants.
 #[must_use]
 pub fn profile_max_float_share_bps(world: &World, profile_id: &str) -> i64 {
     let mut held: BTreeMap<String, u64> = BTreeMap::new();
@@ -87,11 +88,11 @@ pub fn profile_max_float_share_bps(world: &World, profile_id: &str) -> i64 {
     }
     let mut best = 0i64;
     for (sku, units) in held {
-        let Some(meta) = world.catalog.sku(&sku) else {
+        if world.catalog.sku(&sku).is_none() {
             continue;
-        };
-        let estimated = if meta.stackable { 500u64 } else { 25u64 };
-        let denom = estimated.max(units).max(1);
+        }
+        let float_units = world.supply_float_view(&sku).float_units;
+        let denom = float_units.max(units).max(1);
         let share = crate::valuation::mul_div_sat(
             i64::try_from(units).unwrap_or(i64::MAX),
             10_000,

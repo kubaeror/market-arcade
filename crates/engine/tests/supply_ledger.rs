@@ -543,6 +543,205 @@ fn market_order_fill_and_cancel_transfer_conserve_ledger_buckets() {
 }
 
 #[test]
+fn contacts_float_share_uses_ledger_float_instead_of_proxy_constants() {
+    use engine::progression::contacts::profile_max_float_share_bps;
+
+    let (mut world, alice) = setup("Ledger Share Alice");
+    let bob = world
+        .create_profile("Ledger Share Bob", Difficulty::Standard, None, T0)
+        .expect("bob")
+        .id;
+    world
+        .mint_stack(&alice, STICKER, 1, 100, "test", None, None)
+        .expect("alice stack");
+    world
+        .mint_stack(&bob, STICKER, 4, 400, "test", None, None)
+        .expect("bob stack");
+    let view = world.supply_float_view(STICKER);
+    assert!(view.float_units >= 5);
+    let expected = |units: u64| {
+        let denom = view.float_units.max(units).max(1);
+        engine::valuation::mul_div_sat(
+            i64::try_from(units).unwrap_or(i64::MAX),
+            10_000,
+            i64::try_from(denom).unwrap_or(i64::MAX),
+        )
+        .clamp(0, 10_000)
+    };
+    assert_eq!(profile_max_float_share_bps(&world, &alice), expected(1));
+    assert_eq!(profile_max_float_share_bps(&world, &bob), expected(4));
+    assert_ne!(
+        profile_max_float_share_bps(&world, &bob),
+        4 * 10_000 / 500,
+        "ledger float replaces the old 500-copy proxy"
+    );
+    // Holding one unit of a ledger float of 1 is a 100% share (old proxy
+    // would have reported 20 bps for a stackable).
+    let unique = KNIFE;
+    let carol = world
+        .create_profile("Ledger Share Carol", Difficulty::Standard, None, T0)
+        .expect("carol")
+        .id;
+    world
+        .mint_instance(&carol, unique, 100_000, None, None, 100, "test", None, None)
+        .expect("carol unique");
+    let unique_view = world.supply_float_view(unique);
+    let unique_denom = unique_view.float_units.max(1);
+    assert_eq!(
+        profile_max_float_share_bps(&world, &carol),
+        engine::valuation::mul_div_sat(1, 10_000, i64::try_from(unique_denom).unwrap_or(i64::MAX))
+            .clamp(0, 10_000)
+    );
+}
+
+#[test]
+fn stack_checkout_and_buyback_ledger_failures_are_atomic() {
+    // Checkout stack failure: ledger transfer validation fails before any cash
+    // debit or source stack removal.
+    let (mut world, profile) = setup("Atomic Checkout");
+    let quote = sku_quote(&world, STICKER, Some(&profile)).expect("quote");
+    let request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(STICKER.to_string()),
+            qty: Some(1),
+            expected_unit_price_cents: Some(quote.sale_cents),
+        }],
+        expected_total_cents: Some(quote.sale_cents),
+        accept_changed: false,
+    };
+    world
+        .supply_ledger
+        .skus
+        .get_mut(STICKER)
+        .expect("ledger stock")
+        .house_units = 0;
+    let before_checkout = world.clone();
+    let err = world
+        .execute_checkout(&profile, &request, T0)
+        .expect_err("corrupted house ledger rejects checkout");
+    assert!(matches!(err, engine::WorldError::InvalidQty(_)), "{err:?}");
+    assert_eq!(world, before_checkout, "checkout failure mutates nothing");
+    world
+        .validate_supply_ledger()
+        .expect_err("fixture ledger corruption remains unchanged");
+
+    // Buyback stack failure: ledger transfer validation fails before reserve /
+    // balance payout or player stack removal.
+    let (mut world, profile) = setup("Atomic Buyback");
+    world
+        .mint_stack(&profile, STICKER, 2, 200, "test_owned", None, None)
+        .expect("player stack");
+    let buyback = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(STICKER.to_string()),
+            qty: Some(1),
+            stack_id: None,
+        }],
+    };
+    world
+        .supply_ledger
+        .skus
+        .get_mut(STICKER)
+        .expect("ledger stock")
+        .player_units = 0;
+    let before_buyback = world.clone();
+    let err = world
+        .execute_buyback(&profile, &buyback, T0)
+        .expect_err("corrupted player ledger rejects buyback");
+    assert!(matches!(err, engine::WorldError::InvalidQty(_)), "{err:?}");
+    assert_eq!(world, before_buyback, "buyback failure mutates nothing");
+}
+
+#[test]
+fn bounded_randomized_vault_operations_preserve_partition_and_validation() {
+    let (mut world, alice) = setup("Ledger Random Alice");
+    let bob = world
+        .create_profile("Ledger Random Bob", Difficulty::Standard, None, T0)
+        .expect("bob")
+        .id;
+    for profile in [&alice, &bob] {
+        world
+            .profile_mut(profile)
+            .expect("profile")
+            .balances
+            .vault_cents = 500_000_000;
+    }
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    for step in 0..32_u64 {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let actor = if step % 2 == 0 { &alice } else { &bob };
+        match (state >> 33) % 4 {
+            0 => {
+                let qty = 1 + ((state >> 24) % 3);
+                world
+                    .mint_stack(actor, STICKER, qty, 100, "test_random", None, None)
+                    .expect("mint stack");
+            }
+            1 => {
+                world
+                    .mint_instance(
+                        actor,
+                        KNIFE,
+                        100_000,
+                        None,
+                        None,
+                        100,
+                        "test_random",
+                        None,
+                        None,
+                    )
+                    .expect("mint instance");
+            }
+            2 => {
+                let buyback = BuybackRequest {
+                    items: vec![BuybackLineRequest {
+                        instance_id: None,
+                        sku: Some(STICKER.to_string()),
+                        qty: Some(1),
+                        stack_id: None,
+                    }],
+                };
+                let _ =
+                    world.execute_buyback(actor, &buyback, T0 + i64::try_from(step).unwrap_or(0));
+            }
+            _ => {
+                let quote = sku_quote(&world, STICKER, Some(actor)).expect("quote");
+                let request = CheckoutRequest {
+                    items: vec![CheckoutLineRequest {
+                        instance_id: None,
+                        sku: Some(STICKER.to_string()),
+                        qty: Some(1),
+                        expected_unit_price_cents: Some(quote.sale_cents),
+                    }],
+                    expected_total_cents: Some(quote.sale_cents),
+                    accept_changed: false,
+                };
+                let _ =
+                    world.execute_checkout(actor, &request, T0 + i64::try_from(step).unwrap_or(0));
+            }
+        }
+        world
+            .validate_supply_ledger()
+            .expect("random operations keep ledger/storage partition valid");
+        let view = world.supply_float_view(STICKER);
+        assert_eq!(view.minted_units - view.burned_units, view.live_units);
+        assert_eq!(
+            view.player_units + view.agent_units + view.house_units + view.venue_units,
+            view.live_units
+        );
+    }
+    let summary = world.supply_ledger_summary();
+    assert_eq!(
+        summary.minted_units - summary.burned_units,
+        summary.live_units
+    );
+}
+
+#[test]
 fn float_estimate_uses_real_ledger_counts_and_storage_flags() {
     let (mut world, profile) = setup("Ledger Float");
     let instance_id = world

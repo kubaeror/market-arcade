@@ -8,12 +8,14 @@ use super::types::PromoView;
 
 impl crate::world::World {
     /// Enforceable purchasable retail stack units for `sku` at `now_ms`:
-    /// unlocked, non-collateral concrete house stacks at `now_ms` plus virtual
-    /// baseline remaining stock when virtual supply is enabled, capped by the
-    /// tracked retail stock.
+    /// unlocked, non-collateral concrete house stacks at `now_ms` plus
+    /// synthetic virtual baseline capacity only for genuinely unmaterialized
+    /// lazy stock, capped by the tracked retail stock. Materialized lazy
+    /// baseline stacks are already included in the unlocked house count and
+    /// are therefore never double-counted.
     fn vault_purchasable_stack_units_at(&self, sku: &str, now_ms: i64) -> u64 {
         let stock = self.vault_stock_units(sku);
-        let unlocked_concrete = self.available_units_for_at(
+        let unlocked_house = self.available_units_for_at(
             TradePlatform::NonMarket,
             HOUSE_RETAIL_ACTOR,
             sku,
@@ -21,11 +23,11 @@ impl crate::world::World {
             now_ms,
         );
         let virtual_remaining = if self.vault_virtual_stock_enabled() {
-            stock.saturating_sub(self.vault_concrete_house_qty(sku))
+            stock.saturating_sub(self.vault_total_house_qty(sku))
         } else {
             0
         };
-        stock.min(unlocked_concrete.saturating_add(virtual_remaining))
+        stock.min(unlocked_house.saturating_add(virtual_remaining))
     }
 
     /// Effective purchasable retail stock for `sku` at `now_ms`: stackable

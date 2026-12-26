@@ -5,6 +5,7 @@ use domain::enums::{LockKind, LockScope};
 use crate::error::WorldError;
 use crate::items::provenance::InstanceProvenance;
 
+use super::sell::StackTake;
 use super::state::{ItemInstance, ItemStack, StackLot, normalized_lock_scope};
 
 /// Complete metadata for minting (or merging into) an inventory stack.
@@ -423,50 +424,115 @@ impl crate::world::World {
         Ok(self.insert_stack(spec))
     }
 
-    /// Delivers a stack sale to the buyer: `concrete_qty` units are
-    /// transferred from the seller bucket and any virtual stock remainder is
-    /// recorded as materialized issuance (T41a; T41b replaces virtual
-    /// remainder with baseline-backed transfer). Ledger validation is atomic
-    /// before stack insertion.
+    /// Atomically moves already-counted stack units described by `takes` from
+    /// `from_owner_id` to the receiver `spec`: validates and commits the
+    /// complete ledger transfer on a clone before mutating source stacks, rolls
+    /// source stacks back if plan application fails, then inserts the receiver
+    /// stack.
     ///
     /// # Errors
     ///
-    /// Returns [`WorldError::InvalidQty`] for invalid spec, concrete quantity
-    /// above total quantity or insufficient/conflicting ledger records.
-    pub(crate) fn deliver_stack_sale_with_metadata(
+    /// Returns [`WorldError::InvalidQty`] for invalid spec, mismatched plan
+    /// quantity/SKU, insufficient/conflicting ledger records or plan failure.
+    pub(crate) fn transfer_stack_plan_with_metadata(
         &mut self,
         from_owner_id: &str,
+        sku: &str,
+        takes: &[StackTake],
         mut spec: StackMintSpec,
-        concrete_qty: u64,
-    ) -> Result<String, WorldError> {
+    ) -> Result<(String, Vec<StackLot>), WorldError> {
         Self::normalize_stack_spec(&mut spec)?;
-        if concrete_qty > spec.qty {
+        if spec.sku != sku {
             return Err(WorldError::InvalidQty(format!(
-                "concrete sale quantity {concrete_qty} exceeds stack quantity {}",
+                "stack transfer plan SKU `{sku}` does not match spec `{}`",
+                spec.sku
+            )));
+        }
+        let planned_qty = takes
+            .iter()
+            .map(|take| take.qty)
+            .try_fold(0_u64, u64::checked_add)
+            .ok_or_else(|| WorldError::InvalidQty("stack plan quantity overflow".to_string()))?;
+        if planned_qty != spec.qty {
+            return Err(WorldError::InvalidQty(format!(
+                "stack transfer plan quantity {planned_qty} does not match stack quantity {}",
                 spec.qty
             )));
         }
         let from_bucket = self.supply_owner_bucket(from_owner_id);
         let to_bucket = self.supply_owner_bucket(&spec.owner_id);
-        let virtual_qty = spec.qty - concrete_qty;
         let mut next_ledger = self.supply_ledger.clone();
-        if concrete_qty > 0 {
-            next_ledger
-                .record_transfer(&spec.sku, concrete_qty, from_bucket, to_bucket, None)
-                .map_err(WorldError::from)?;
-        }
-        if virtual_qty > 0 {
-            let mint_source = if spec.source.trim().is_empty() {
-                "virtual_supply_materialization"
-            } else {
-                spec.source.as_str()
-            };
-            next_ledger
-                .record_mint(&spec.sku, virtual_qty, to_bucket, None, mint_source)
-                .map_err(WorldError::from)?;
-        }
+        next_ledger
+            .record_transfer(&spec.sku, spec.qty, from_bucket, to_bucket, None)
+            .map_err(WorldError::from)?;
+        let backup = self.inventory.stacks.clone();
+        let lots = match self.apply_stack_plan(from_owner_id, sku, takes) {
+            Ok(lots) => lots,
+            Err(err) => {
+                self.inventory.stacks = backup;
+                self.inventory.owner_index = None;
+                return Err(err);
+            }
+        };
         self.supply_ledger = next_ledger;
-        Ok(self.insert_stack(spec))
+        let id = self.insert_stack(spec);
+        Ok((id, lots))
+    }
+
+    /// Atomically applies a stack sale plan to the buyer: validates/commits the
+    /// complete ledger transfer on a clone before removing seller stacks, rolls
+    /// source stacks back on plan failure, commits ledger and inserts the
+    /// receiver stack. No virtual remainder may be minted; `takes` must cover
+    /// the full `spec.qty`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] for invalid spec or mismatched plan
+    /// quantity/SKU, [`WorldError::InsufficientItems`] for plan failure or
+    /// ledger transfer errors.
+    pub(crate) fn deliver_stack_sale_plan_with_metadata(
+        &mut self,
+        from_owner_id: &str,
+        sku: &str,
+        takes: &[StackTake],
+        mut spec: StackMintSpec,
+    ) -> Result<(String, Vec<StackLot>), WorldError> {
+        Self::normalize_stack_spec(&mut spec)?;
+        if spec.sku != sku {
+            return Err(WorldError::InvalidQty(format!(
+                "stack sale plan SKU `{sku}` does not match spec `{}`",
+                spec.sku
+            )));
+        }
+        let planned_qty = takes
+            .iter()
+            .map(|take| take.qty)
+            .try_fold(0_u64, u64::checked_add)
+            .ok_or_else(|| WorldError::InvalidQty("stack sale quantity overflow".to_string()))?;
+        if planned_qty != spec.qty {
+            return Err(WorldError::InvalidQty(format!(
+                "concrete sale quantity {planned_qty} does not match stack quantity {}",
+                spec.qty
+            )));
+        }
+        let from_bucket = self.supply_owner_bucket(from_owner_id);
+        let to_bucket = self.supply_owner_bucket(&spec.owner_id);
+        let mut next_ledger = self.supply_ledger.clone();
+        next_ledger
+            .record_transfer(&spec.sku, spec.qty, from_bucket, to_bucket, None)
+            .map_err(WorldError::from)?;
+        let backup = self.inventory.stacks.clone();
+        let lots = match self.apply_stack_plan(from_owner_id, sku, takes) {
+            Ok(lots) => lots,
+            Err(err) => {
+                self.inventory.stacks = backup;
+                self.inventory.owner_index = None;
+                return Err(err);
+            }
+        };
+        self.supply_ledger = next_ledger;
+        let id = self.insert_stack(spec);
+        Ok((id, lots))
     }
 
     fn insert_stack(&mut self, spec: StackMintSpec) -> String {

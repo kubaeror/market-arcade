@@ -244,6 +244,18 @@ pub(super) fn execute_shop_trade_inner(
             available_cents: preview.wallet_vault_cents,
         });
     }
+    // Preflight every SKU used by a tape print so no fallible print can run
+    // after any mutation has started (does not depend on materialization).
+    for line in &preview.give_lines {
+        if !world.market.seeds.contains_key(&line.sku) {
+            return Err(WorldError::InvalidSku(line.sku.clone()));
+        }
+    }
+    for line in &preview.receive_lines {
+        if !world.market.seeds.contains_key(&line.sku) {
+            return Err(WorldError::InvalidSku(line.sku.clone()));
+        }
+    }
     {
         let mut skus = BTreeSet::new();
         for line in &preview.give_lines {
@@ -257,18 +269,6 @@ pub(super) fn execute_shop_trade_inner(
         }
     }
     let receive_plans = build_receive_plans(world, &preview.receive_lines)?;
-    // Preflight every SKU used by a tape print so no fallible print can run
-    // after any mutation has started.
-    for line in &preview.give_lines {
-        if !world.market.seeds.contains_key(&line.sku) {
-            return Err(WorldError::InvalidSku(line.sku.clone()));
-        }
-    }
-    for line in &preview.receive_lines {
-        if !world.market.seeds.contains_key(&line.sku) {
-            return Err(WorldError::InvalidSku(line.sku.clone()));
-        }
-    }
     let mut mutated_skus = BTreeSet::new();
     let mut tape_entry_ids = Vec::new();
     let mut removed_instances = Vec::new();
@@ -388,27 +388,30 @@ pub(super) fn execute_shop_trade_inner(
                 ));
             }
             GiveExec::Stack(give) => {
-                let lots = world.apply_stack_plan(profile_id, &give.sku, &give.takes)?;
-                let origin = lots
+                let origin = give
+                    .takes
                     .first()
-                    .map(|lot| lot.origin_source.as_str())
+                    .and_then(|take| world.inventory.stacks.get(&take.stack_id))
+                    .map(|stack| stack.effective_origin_source().to_string())
                     .filter(|origin| !origin.is_empty())
                     .or_else(|| {
                         give.origin_sources
                             .first()
-                            .map(String::as_str)
+                            .cloned()
                             .filter(|origin| !origin.is_empty())
                     })
-                    .unwrap_or("vault");
-                let house_stack_id = world.transfer_stack_with_metadata(
+                    .unwrap_or_else(|| "vault".to_string());
+                let (house_stack_id, _lots) = world.transfer_stack_plan_with_metadata(
                     profile_id,
+                    &give.sku,
+                    &give.takes,
                     crate::inventory::StackMintSpec {
                         owner_id: HOUSE_RETAIL_ACTOR.to_string(),
                         sku: give.sku.clone(),
                         qty: give.qty,
                         cost_basis_total_cents: give.line_value_cents,
                         source: "vault_buyback".to_string(),
-                        origin_source: origin.to_string(),
+                        origin_source: origin,
                         unlock_at_ms: Some(lock_until_ms),
                         lock_kind: Some(LockKind::Purchase),
                         lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
@@ -723,11 +726,6 @@ pub(super) fn execute_shop_trade_inner(
                 receive_house_basis_cents =
                     receive_house_basis_cents.saturating_add(plan.house_basis_cents);
                 let promo_purchase = plan.promo_id.is_some();
-                let concrete_qty = plan
-                    .takes
-                    .iter()
-                    .map(|take| take.qty)
-                    .fold(0u64, u64::saturating_add);
                 let baseline_qty = plan
                     .takes
                     .iter()
@@ -741,11 +739,12 @@ pub(super) fn execute_shop_trade_inner(
                     .filter(|(stack, _)| world.vault_is_lazy_baseline_stack(stack))
                     .map(|(_, qty)| qty)
                     .fold(0u64, u64::saturating_add);
-                world.apply_stack_plan(HOUSE_RETAIL_ACTOR, &plan.sku, &plan.takes)?;
                 let locker_id =
                     world.resolve_auto_file_stack_locker(profile_id, &plan.sku, "vault");
-                let stack_id = world.deliver_stack_sale_with_metadata(
+                let (stack_id, _lots) = world.deliver_stack_sale_plan_with_metadata(
                     HOUSE_RETAIL_ACTOR,
+                    &plan.sku,
+                    &plan.takes,
                     crate::inventory::StackMintSpec {
                         owner_id: profile_id.to_string(),
                         sku: plan.sku.clone(),
@@ -760,7 +759,6 @@ pub(super) fn execute_shop_trade_inner(
                         promo_purchase,
                         ..crate::inventory::StackMintSpec::default()
                     },
-                    concrete_qty,
                 )?;
                 world.vault_record_virtual_stack_sale(&plan.sku, baseline_qty);
                 world.vault_adjust_stock(&plan.sku, -i64::try_from(plan.qty).unwrap_or(i64::MAX));
@@ -993,23 +991,28 @@ impl crate::world::World {
     /// purchase metadata and records accounting/tape/MIB/progress hooks.
     ///
     /// Invalid stock/promo lines are reported as `shop_trade_conflict` with
-    /// `changed_lines` (external contract). The atomicity guarantee for the
-    /// HTTP API comes from the server running this method on a trial world
-    /// clone and committing only on `Ok`; this engine method mutates in place
-    /// once the debit/top-up starts, so direct callers that need rollback on a
-    /// late failure must likewise execute against a clone/trial.
+    /// `changed_lines` (external contract). The engine snapshots the world and
+    /// restores it on any error, so failed direct calls (including late
+    /// ledger/plan failures after lazy materialization) leave state unchanged.
     ///
     /// # Errors
     ///
     /// Returns validation, `insufficient_shop_value`, `shop_trade_conflict`,
-    /// stock/funds/ownership/lock/tradability errors. Failed server calls
-    /// leave persisted state unchanged via the trial clone.
+    /// stock/funds/ownership/lock/tradability errors; failed calls leave state
+    /// unchanged via internal rollback.
     pub fn execute_shop_trade(
         &mut self,
         profile_id: &str,
         request: &ShopTradeRequest,
         now_ms: i64,
     ) -> Result<ShopTradeResult, WorldError> {
-        execute_shop_trade_inner(self, profile_id, request, now_ms)
+        let backup = self.clone();
+        match execute_shop_trade_inner(self, profile_id, request, now_ms) {
+            Ok(result) => Ok(result),
+            Err(err) => {
+                *self = backup;
+                Err(err)
+            }
+        }
     }
 }

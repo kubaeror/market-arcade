@@ -473,7 +473,7 @@ impl World {
 
     /// Total live house-owned units for one SKU (lazy baseline + concrete).
     #[must_use]
-    fn vault_total_house_qty(&self, sku: &str) -> u64 {
+    pub(crate) fn vault_total_house_qty(&self, sku: &str) -> u64 {
         let mut total = 0u64;
         for instance in self.inventory.instances.values() {
             if instance.owner_id == HOUSE_RETAIL_ACTOR && instance.sku == sku {
@@ -543,13 +543,23 @@ impl World {
     pub(crate) fn reconcile_virtual_supply_after_pricebook_apply(
         &mut self,
         old_supply_tiers: &BTreeMap<String, SupplyTier>,
-    ) {
+    ) -> Result<(), WorldError> {
         if !self.vault_virtual_stock_enabled() {
-            return;
+            return Ok(());
         }
         let concrete = self.vault_concrete_house_stock();
         let mut touched: BTreeSet<String> = self.vault.stock_units.keys().cloned().collect();
         touched.extend(self.vault.skus.keys().cloned());
+        // Include materialized/planned Vault house supply even when no sparse
+        // Vault state entry exists yet (lazy materialization alone must stay
+        // synchronized across PriceBook rotations).
+        touched.extend(
+            self.supply_ledger
+                .skus
+                .iter()
+                .filter(|(_, supply)| supply.lazy_issuance.is_some() || supply.house_units > 0)
+                .map(|(sku, _)| sku.clone()),
+        );
         let seed = self.seed;
         let mut plans: Vec<VirtualReconcilePlan> = Vec::with_capacity(touched.len());
         {
@@ -673,7 +683,15 @@ impl World {
                     .sku_supply(&plan.sku)
                     .is_some_and(|supply| supply.minted_units > 0);
             if materialized {
-                let _ = self.ensure_vault_house_supply(&plan.sku);
+                self.ensure_vault_house_supply(&plan.sku)?;
+            } else if self
+                .supply_ledger
+                .sku_supply(&plan.sku)
+                .is_some_and(|supply| supply.lazy_issuance.is_some())
+            {
+                // Keep a plan-only lazy baseline current without materializing
+                // untouched SKUs.
+                let _ = self.ensure_lazy_house_supply_baseline(&plan.sku)?;
             }
         }
         let category_statuses = self.vault_all_category_statuses();
@@ -690,6 +708,7 @@ impl World {
                 .and_then(|category| category_statuses.get(category));
             self.sync_materialized_virtual_state(&plan.sku, plan.base_target_micro, status);
         }
+        Ok(())
     }
 
     /// Derives `SkuVaultState::virtual_sold_units` once for legacy virtual

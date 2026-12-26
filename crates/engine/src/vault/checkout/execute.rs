@@ -141,6 +141,112 @@ impl crate::world::World {
                 bulk_plans.insert(line.index, BulkPlan { offers: selected });
             }
         }
+        // Prevalidate every ledger transfer for all checkout lines on a ledger
+        // clone before any balance/cash or inventory mutation starts, so a
+        // ledger failure can never leave cash moved or stacks removed.
+        {
+            let mut next_ledger = self.supply_ledger.clone();
+            let to_bucket = self.supply_owner_bucket(profile_id);
+            let house_bucket = self.supply_owner_bucket(HOUSE_RETAIL_ACTOR);
+            for line in &preview.lines {
+                match line.kind.as_str() {
+                    "instance" => {
+                        let instance_id = line.instance_id.clone().ok_or_else(|| {
+                            WorldError::InvalidQty("missing instance id".to_string())
+                        })?;
+                        if !self.inventory.instances.contains_key(&instance_id) {
+                            return Err(WorldError::VaultOutOfStock {
+                                sku: line.sku.clone(),
+                                requested: 1,
+                                available: 0,
+                            });
+                        }
+                        let owner_id = self
+                            .inventory
+                            .instances
+                            .get(&instance_id)
+                            .map(|instance| instance.owner_id.clone())
+                            .ok_or_else(|| WorldError::VaultOutOfStock {
+                                sku: line.sku.clone(),
+                                requested: 1,
+                                available: 0,
+                            })?;
+                        let from_bucket = self.supply_owner_bucket(&owner_id);
+                        next_ledger
+                            .record_transfer(
+                                &line.sku,
+                                1,
+                                from_bucket,
+                                to_bucket,
+                                Some(&instance_id),
+                            )
+                            .map_err(WorldError::from)?;
+                    }
+                    "bulk" => {
+                        let plan = bulk_plans.get(&line.index).ok_or_else(|| {
+                            WorldError::VaultOutOfStock {
+                                sku: line.sku.clone(),
+                                requested: line.qty,
+                                available: 0,
+                            }
+                        })?;
+                        for offer in &plan.offers {
+                            if !self.inventory.instances.contains_key(&offer.id) {
+                                return Err(WorldError::VaultOutOfStock {
+                                    sku: line.sku.clone(),
+                                    requested: line.qty,
+                                    available: 0,
+                                });
+                            }
+                            next_ledger
+                                .record_transfer(
+                                    &line.sku,
+                                    1,
+                                    house_bucket,
+                                    to_bucket,
+                                    Some(&offer.id),
+                                )
+                                .map_err(WorldError::from)?;
+                        }
+                    }
+                    "stack" => {
+                        let plan = stack_plans.get(&line.index).ok_or_else(|| {
+                            WorldError::InsufficientItems {
+                                sku: line.sku.clone(),
+                                requested: line.qty,
+                                available: 0,
+                            }
+                        })?;
+                        if plan.virtual_qty > 0 {
+                            return Err(WorldError::VaultOutOfStock {
+                                sku: line.sku.clone(),
+                                requested: line.qty,
+                                available: 0,
+                            });
+                        }
+                        let taken = plan
+                            .takes
+                            .iter()
+                            .map(|take| take.qty)
+                            .try_fold(0_u64, u64::checked_add)
+                            .ok_or_else(|| {
+                                WorldError::InvalidQty("stack plan quantity overflow".to_string())
+                            })?;
+                        if taken != line.qty {
+                            return Err(WorldError::VaultOutOfStock {
+                                sku: line.sku.clone(),
+                                requested: line.qty,
+                                available: taken,
+                            });
+                        }
+                        next_ledger
+                            .record_transfer(&line.sku, line.qty, house_bucket, to_bucket, None)
+                            .map_err(WorldError::from)?;
+                    }
+                    _ => {}
+                }
+            }
+        }
         let lock_until_ms = self.purchase_unlock_at_ms();
         if preview.total_cents > 0 {
             crate::economy::post_transfer(
@@ -421,10 +527,6 @@ impl crate::world::World {
                 })?;
                 let takes = plan.takes;
                 let virtual_qty = plan.virtual_qty;
-                let concrete_qty = takes
-                    .iter()
-                    .map(|take| take.qty)
-                    .fold(0u64, u64::saturating_add);
                 let baseline_qty = takes
                     .iter()
                     .filter_map(|take| {
@@ -462,15 +564,16 @@ impl crate::world::World {
                         },
                         |stack| stack.effective_origin_source().to_string(),
                     );
-                self.apply_stack_plan(HOUSE_RETAIL_ACTOR, &sku, &takes)?;
                 let origin = if stack_origin.is_empty() {
                     "vault"
                 } else {
                     stack_origin.as_str()
                 };
                 let locker_id = self.resolve_auto_file_stack_locker(profile_id, &sku, "vault");
-                let stack_id = self.deliver_stack_sale_with_metadata(
+                let (stack_id, _lots) = self.deliver_stack_sale_plan_with_metadata(
                     HOUSE_RETAIL_ACTOR,
+                    &sku,
+                    &takes,
                     crate::inventory::StackMintSpec {
                         owner_id: profile_id.to_string(),
                         sku: sku.clone(),
@@ -485,7 +588,6 @@ impl crate::world::World {
                         promo_purchase: line.promo_id.is_some(),
                         ..crate::inventory::StackMintSpec::default()
                     },
-                    concrete_qty,
                 )?;
                 self.vault_record_virtual_stack_sale(&sku, baseline_qty);
                 self.vault_adjust_stock(&sku, -i64::try_from(qty).unwrap_or(i64::MAX));

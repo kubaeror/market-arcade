@@ -384,8 +384,9 @@ fn lazy_house_baseline_is_deterministic_idempotent_and_recorded() {
     assert_eq!(issued_again, expected);
     assert_eq!(ledger, before, "lazy baseline plan must be idempotent");
 
-    // Same seed/version is idempotent even if the formula inputs change.
-    let issued_changed_formula = ledger
+    // A changed effective supply tier refreshes the deterministic baseline plan
+    // even for the same seed/version (tier growth must not stay stale).
+    let updated_plan = ledger
         .ensure_lazy_house_baseline(
             &rules,
             730,
@@ -394,9 +395,37 @@ fn lazy_house_baseline_is_deterministic_idempotent_and_recorded() {
             "stickers",
             Some(SupplyTier::Abundant),
         )
-        .expect("same key stays recorded");
-    assert_eq!(issued_changed_formula, expected);
-    assert_eq!(ledger, before);
+        .expect("changed tier updates baseline plan");
+    let expected_updated = SupplyTier::Abundant.base_units_for_category(true, "stickers");
+    assert_eq!(updated_plan, expected_updated);
+    assert_ne!(updated_plan, expected);
+    let updated = ledger.sku_supply("lazy_stack_sku").expect("updated sku");
+    assert_eq!(updated.lazy_house_issued_units, expected_updated);
+    assert_eq!(
+        updated
+            .lazy_issuance
+            .as_ref()
+            .expect("updated plan")
+            .baseline_units,
+        expected_updated
+    );
+    assert_eq!(updated.minted_units, 0);
+    assert_eq!(updated.house_units, 0);
+    let after_update = ledger.clone();
+    assert_eq!(
+        ledger
+            .ensure_lazy_house_baseline(
+                &rules,
+                730,
+                "lazy_stack_sku",
+                true,
+                "stickers",
+                Some(SupplyTier::Abundant),
+            )
+            .expect("same tier idempotent"),
+        expected_updated
+    );
+    assert_eq!(ledger, after_update);
 
     let expected_mapped = SupplyTier::Deep.base_units_for_category(true, "stickers");
     let issued_mapped = ledger

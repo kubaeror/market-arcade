@@ -202,7 +202,14 @@ impl crate::world::World {
                 "world catch-up is still in progress".to_string(),
             ));
         }
-        self.apply_pricebook_inner(book, artifact_sha256)
+        let backup = self.clone();
+        match self.apply_pricebook_inner(book, artifact_sha256) {
+            Ok(outcome) => Ok(outcome),
+            Err(err) => {
+                *self = backup;
+                Err(err)
+            }
+        }
     }
 
     /// Boot-only `PriceBook` application invoked by server bootstrap after
@@ -228,7 +235,14 @@ impl crate::world::World {
                 "a world tick is currently in progress".to_string(),
             ));
         }
-        self.apply_pricebook_inner(book, artifact_sha256)
+        let backup = self.clone();
+        match self.apply_pricebook_inner(book, artifact_sha256) {
+            Ok(outcome) => Ok(outcome),
+            Err(err) => {
+                *self = backup;
+                Err(err)
+            }
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -367,7 +381,7 @@ impl crate::world::World {
             // targets/intake states and recompute aggregate category states
             // deterministically so quotes and guards immediately reflect the
             // applied artifact.
-            self.reconcile_virtual_supply_after_pricebook_apply(&old_supply_tiers);
+            self.reconcile_virtual_supply_after_pricebook_apply(&old_supply_tiers)?;
             let statuses = self.vault_all_category_statuses();
             self.vault.category_states = statuses
                 .into_iter()

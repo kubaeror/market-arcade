@@ -1038,7 +1038,11 @@ impl SupplyLedger {
     }
 
     /// Records/deterministically derives the lazy house baseline capacity plan
-    /// for one SKU exactly once per `(sku, seed, version)` key.
+    /// for one SKU from its effective baseline inputs (`seed`, formula version,
+    /// SKU, stackable/category, effective supply tier and vault rules). The
+    /// plan is refreshed whenever the derived baseline or input key changes
+    /// (for example a `PriceBook` supply-tier rotation/growth), and is a no-op
+    /// when all derived values match.
     ///
     /// The baseline quantity reuses
     /// [`virtual_base_stock_with_tier_for_category`] from virtual stock supply
@@ -1046,9 +1050,7 @@ impl SupplyLedger {
     /// it NEVER increments `minted_units`, owner buckets, live units or unique
     /// registry entries, and never materializes per-SKU inventory. T41b
     /// materializes planned units via `record_mint`/transfer when stock is
-    /// actually issued. Repeating the same key returns the recorded baseline
-    /// without recalculation or mutation; a changed key updates the plan to
-    /// the newly derived deterministic baseline.
+    /// actually issued.
     ///
     /// # Errors
     ///
@@ -1067,14 +1069,6 @@ impl SupplyLedger {
                 "SKU id must not be empty".to_string(),
             ));
         }
-        let existing = self.skus.get(sku).cloned();
-        if let Some(supply) = &existing
-            && let Some(lazy) = &supply.lazy_issuance
-            && lazy.seed == seed
-            && lazy.version == LAZY_HOUSE_BASELINE_VERSION
-        {
-            return Ok(lazy.baseline_units);
-        }
         let baseline = virtual_base_stock_with_tier_for_category(
             seed,
             rules,
@@ -1084,13 +1078,21 @@ impl SupplyLedger {
             supply_tier,
         )
         .max(1);
-        let mut next = existing.unwrap_or_default();
-        next.lazy_house_issued_units = baseline;
-        next.lazy_issuance = Some(LazyHouseIssuance {
+        let existing = self.skus.get(sku).cloned();
+        let next_issuance = LazyHouseIssuance {
             seed,
             version: LAZY_HOUSE_BASELINE_VERSION,
             baseline_units: baseline,
-        });
+        };
+        if let Some(supply) = &existing
+            && supply.lazy_house_issued_units == baseline
+            && supply.lazy_issuance.as_ref() == Some(&next_issuance)
+        {
+            return Ok(baseline);
+        }
+        let mut next = existing.unwrap_or_default();
+        next.lazy_house_issued_units = baseline;
+        next.lazy_issuance = Some(next_issuance);
         self.skus.insert(sku.to_string(), next);
         Ok(baseline)
     }

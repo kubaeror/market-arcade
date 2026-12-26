@@ -228,6 +228,43 @@ impl crate::world::World {
         if total > reserve_before {
             return Err(WorldError::VaultReserveLow);
         }
+        // Prevalidate every ledger transfer for all buyback lines on a ledger
+        // clone before materialization/cash payout/inventory mutation.
+        {
+            let mut next_ledger = self.supply_ledger.clone();
+            let house_bucket = self.supply_owner_bucket(HOUSE_RETAIL_ACTOR);
+            for line in &plan.lines {
+                if line.kind == "instance" {
+                    let instance_id = line
+                        .instance_id
+                        .clone()
+                        .ok_or_else(|| WorldError::InvalidQty("missing instance id".to_string()))?;
+                    let owner = self
+                        .inventory
+                        .instances
+                        .get(&instance_id)
+                        .map(|instance| instance.owner_id.clone())
+                        .ok_or_else(|| WorldError::InstanceNotFound {
+                            instance_id: instance_id.clone(),
+                        })?;
+                    let from_bucket = self.supply_owner_bucket(&owner);
+                    next_ledger
+                        .record_transfer(
+                            &line.sku,
+                            1,
+                            from_bucket,
+                            house_bucket,
+                            Some(&instance_id),
+                        )
+                        .map_err(WorldError::from)?;
+                } else {
+                    let from_bucket = self.supply_owner_bucket(profile_id);
+                    next_ledger
+                        .record_transfer(&line.sku, line.qty, from_bucket, house_bucket, None)
+                        .map_err(WorldError::from)?;
+                }
+            }
+        }
         {
             let mut skus = std::collections::BTreeSet::new();
             for line in &request.items {
@@ -414,9 +451,10 @@ impl crate::world::World {
                     }
                     sources
                 };
-                self.apply_stack_plan(profile_id, &sku, &takes)?;
-                let _ = self.transfer_stack_with_metadata(
+                self.transfer_stack_plan_with_metadata(
                     profile_id,
+                    &sku,
+                    &takes,
                     crate::inventory::StackMintSpec {
                         owner_id: HOUSE_RETAIL_ACTOR.to_string(),
                         sku: sku.clone(),
