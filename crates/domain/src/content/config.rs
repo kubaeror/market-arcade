@@ -37,6 +37,18 @@ pub use valuation_config::{
 mod market_maker_config;
 pub use market_maker_config::{MarketMakerConfidencePenalty, MarketMakerConfig};
 
+#[path = "simulation_config.rs"]
+mod simulation_config;
+pub use simulation_config::{
+    DEFAULT_POPULATION_BANDS, SimulationAgentModelsConfig, SimulationCalendarConfig,
+    SimulationConfig, SimulationFundamentalsConfig, SimulationGameDemandConfig,
+    SimulationLiquidityConfig, SimulationNewsDiffusionConfig, SimulationOrderProfileConfig,
+    SimulationPopulationConfig, SimulationRfqConfig, SimulationRivalryConfig,
+    SimulationScenarioConfig, SimulationSchedulerConfig, SimulationStreamConfig,
+    SimulationTelemetryConfig, SimulationVolatilityConfig, TRADE_HOLD_PROFILES,
+    default_population_bands,
+};
+
 #[path = "world_config.rs"]
 mod world_config;
 pub use world_config::{
@@ -159,6 +171,10 @@ pub struct GameConfig {
     /// Prediction market anchors (Task 10).
     #[serde(default)]
     pub predictions: PredictionsConfig,
+    /// Staged full-simulation configuration contract (T28a; defaults keep the
+    /// legacy disabled/staged population until T48/T61).
+    #[serde(default)]
+    pub simulation: SimulationConfig,
 }
 
 impl GameConfig {
@@ -186,7 +202,8 @@ impl GameConfig {
         self.crafting.validate()?;
         self.promos.validate()?;
         self.booms.validate()?;
-        self.armory.validate()
+        self.armory.validate()?;
+        self.simulation.validate()
     }
 
     /// Returns the profile for `difficulty`, falling back to a validation
@@ -224,7 +241,7 @@ mod tests {
     use super::{
         ArmoryConfig, BoomsConfig, BotsConfig, ClockConfig, CraftingConfig, GameConfig,
         LeaguesConfig, MarketConfig, PromoConfig, ProvenanceConfig, RiskCapsConfig, SessionConfig,
-        ValuationConfig,
+        SimulationConfig, ValuationConfig,
     };
     use crate::error::DomainError;
 
@@ -320,6 +337,7 @@ mod tests {
         assert_eq!(config.armory, ArmoryConfig::default());
         assert_eq!(config.leagues, LeaguesConfig::default());
         assert_eq!(config.bots, BotsConfig::default());
+        assert_eq!(config.simulation, SimulationConfig::default());
         assert_eq!(
             config.clock,
             ClockConfig {
@@ -389,5 +407,10 @@ mod tests {
         assert_invalid(&config, "invalid armory configuration anchors");
         config.armory.pass_price_cents = 999;
         assert!(config.validate().is_ok());
+        config.simulation.liquidity.min_desks_per_sku = 1;
+        assert_invalid(
+            &config,
+            "simulation.liquidity.min_desks_per_sku must be at least 2 and <= desk_shards",
+        );
     }
 }

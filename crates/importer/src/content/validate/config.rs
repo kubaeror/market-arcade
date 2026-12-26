@@ -38,6 +38,7 @@ pub(crate) fn validate(catalog: &Catalog, envelope: &ContentEnvelope<Config>) ->
     check_valuation(config)?;
     check_market_maker(config)?;
     check_crafting(config)?;
+    config.simulation.validate()?;
     for (key, value) in &config.comments {
         if !is_safe_id(key) {
             bail!("config comment key `{key}` is not a safe id");

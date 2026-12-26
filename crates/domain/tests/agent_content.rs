@@ -6,9 +6,9 @@ use std::path::PathBuf;
 
 use domain::content::config::AgentIdentityConfig;
 use domain::content::{
-    AGENT_ARCHETYPES, CONTENT_FILES, MIN_ARCHETYPE_LABELS, MIN_BIO_TEMPLATES, MIN_FIRST_NAME_PARTS,
-    MIN_NAME_PREFIXES, MIN_NAME_SUFFIXES, MIN_SECOND_NAME_PARTS, MIN_TAGLINE_TEMPLATES,
-    MIN_TRAIT_VOCABULARY, parse_content,
+    AGENT_ARCHETYPES, AGENT_TEMPLATE_PLACEHOLDERS, CONTENT_FILES, MIN_ARCHETYPE_LABELS,
+    MIN_BIO_TEMPLATES, MIN_FIRST_NAME_PARTS, MIN_NAME_PREFIXES, MIN_NAME_SUFFIXES,
+    MIN_SECOND_NAME_PARTS, MIN_TAGLINE_TEMPLATES, MIN_TRAIT_VOCABULARY, parse_content,
 };
 use serde_json::json;
 
@@ -83,7 +83,21 @@ fn fixture_validates_required_pools_and_archetype_labels() {
     let config = valid_fixture();
     config.validate().expect("valid fixture");
     assert_eq!(config.first_name_parts.len(), MIN_FIRST_NAME_PARTS);
+    assert_eq!(AGENT_ARCHETYPES.len(), 8);
+    assert!(AGENT_ARCHETYPES.contains(&"analyst"));
     assert_eq!(config.archetype_labels.len(), AGENT_ARCHETYPES.len());
+    assert_eq!(
+        AGENT_TEMPLATE_PLACEHOLDERS,
+        [
+            "name",
+            "archetype",
+            "label",
+            "category",
+            "trait",
+            "prefix",
+            "suffix"
+        ]
+    );
 }
 
 #[test]
@@ -107,6 +121,11 @@ fn committed_content_pack_loads_and_validates_agent_identities() {
             .unwrap_or_else(|| panic!("missing archetype labels for {archetype}"));
         assert!(labels.len() >= MIN_ARCHETYPE_LABELS);
     }
+    let analyst_labels = identities
+        .archetype_labels
+        .get("analyst")
+        .expect("analyst label pool");
+    assert!(analyst_labels.len() >= MIN_ARCHETYPE_LABELS);
     assert!(bundle.raw("agent_identities").is_some());
 }
 
@@ -192,12 +211,22 @@ fn banned_tokens_in_pools_and_templates_are_rejected() {
 #[test]
 fn unknown_template_placeholders_are_rejected() {
     let mut config = valid_fixture();
+    config.bio_templates[0] = "Bio for {name} as {label} at {category}.".to_owned();
+    config
+        .validate()
+        .expect("{label} is a canonical placeholder");
+
+    let mut config = valid_fixture();
     config.bio_templates[0] = "Bio for {name} with {mystery}.".to_owned();
     assert_invalid(&config, "placeholder");
 
     let mut config = valid_fixture();
     config.tagline_templates[0] = "Tagline for {label} with {unknown_token}.".to_owned();
     assert_invalid(&config, "placeholder");
+
+    let mut config = valid_fixture();
+    config.bio_templates[0] = "Bio for {name} from {home}.".to_owned();
+    assert_invalid(&config, "unknown placeholder `{home}`");
 }
 
 #[test]
@@ -224,6 +253,18 @@ fn archetype_label_vocabulary_is_required_and_bounded() {
     let mut config = valid_fixture();
     config.archetype_labels.remove("whale");
     assert_invalid(&config, "whale");
+
+    let mut config = valid_fixture();
+    config.archetype_labels.remove("analyst");
+    assert_invalid(&config, "analyst");
+
+    let mut config = valid_fixture();
+    config
+        .archetype_labels
+        .get_mut("analyst")
+        .expect("analyst labels")
+        .truncate(1);
+    assert_invalid(&config, "analyst");
 
     let mut config = valid_fixture();
     config

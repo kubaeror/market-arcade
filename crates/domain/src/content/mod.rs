@@ -29,10 +29,17 @@ pub use agent::{
     MIN_NAME_SUFFIXES, MIN_SECOND_NAME_PARTS, MIN_TAGLINE_TEMPLATES, MIN_TRAIT_VOCABULARY,
 };
 pub use config::{
-    ArmoryConfig, BotsConfig, CapitalTierConfig, ClockConfig, DifficultyProfile, FeeRules, FeeTier,
-    FvmValuation, GameConfig, LeagueDivisionConfig, LeaguesConfig, LockerRules, LockerTemplate,
-    LocksConfig, MarketConfig, MarketMakerConfidencePenalty, MarketMakerConfig, ReferenceValuation,
-    RiskCapsConfig, SessionConfig, TapeImpactValuation, ValuationConfig,
+    ArmoryConfig, BotsConfig, CapitalTierConfig, ClockConfig, DEFAULT_POPULATION_BANDS,
+    DifficultyProfile, FeeRules, FeeTier, FvmValuation, GameConfig, LeagueDivisionConfig,
+    LeaguesConfig, LockerRules, LockerTemplate, LocksConfig, MarketConfig,
+    MarketMakerConfidencePenalty, MarketMakerConfig, ReferenceValuation, RiskCapsConfig,
+    SessionConfig, SimulationAgentModelsConfig, SimulationCalendarConfig, SimulationConfig,
+    SimulationFundamentalsConfig, SimulationGameDemandConfig, SimulationLiquidityConfig,
+    SimulationNewsDiffusionConfig, SimulationOrderProfileConfig, SimulationPopulationConfig,
+    SimulationRfqConfig, SimulationRivalryConfig, SimulationScenarioConfig,
+    SimulationSchedulerConfig, SimulationStreamConfig, SimulationTelemetryConfig,
+    SimulationVolatilityConfig, TRADE_HOLD_PROFILES, TapeImpactValuation, ValuationConfig,
+    default_population_bands,
 };
 pub use contacts::{Contact, ContactAvatar, ContactsDoc, TrustLevel, UnlockCondition, UnlockRule};
 pub use crafting_config::{

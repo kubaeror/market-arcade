@@ -33,8 +33,9 @@ pub const MIN_TAGLINE_TEMPLATES: usize = 4;
 /// Minimum entries in [`AgentIdentityConfig::trait_vocabulary`].
 pub const MIN_TRAIT_VOCABULARY: usize = 8;
 
-/// Firm archetypes that must each declare a label pool.
-pub const AGENT_ARCHETYPES: [&str; 7] = [
+/// Firm archetypes that must each declare a label pool (the seven firm
+/// archetypes plus the analyst/research desk pool).
+pub const AGENT_ARCHETYPES: [&str; 8] = [
     "market_maker",
     "flipper",
     "sniper",
@@ -42,6 +43,7 @@ pub const AGENT_ARCHETYPES: [&str; 7] = [
     "whale",
     "casual_cohort",
     "unboxer_alchemist",
+    "analyst",
 ];
 
 /// Banned substrings (case-insensitive) rejected in every identity token,
@@ -87,8 +89,9 @@ pub struct AgentIdentityConfig {
     /// Human-readable desk labels keyed by archetype id.
     #[serde(default)]
     pub archetype_labels: BTreeMap<String, Vec<String>>,
-    /// Bio templates with `{name}`, `{archetype}`, `{category}`, `{home}`,
-    /// `{trait}`, `{prefix}` or `{suffix}` placeholders.
+    /// Bio templates using the canonical placeholder vocabulary: `{name}`,
+    /// `{archetype}`, `{label}`, `{category}`, `{trait}`, `{prefix}` and
+    /// `{suffix}` (see [`AGENT_TEMPLATE_PLACEHOLDERS`]).
     #[serde(default)]
     pub bio_templates: Vec<String>,
     /// Tagline templates using the same placeholder vocabulary.

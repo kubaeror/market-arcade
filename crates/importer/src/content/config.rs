@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use domain::content::config::SimulationConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::content::{
@@ -44,6 +45,9 @@ pub struct Config {
     pub valuation: ValuationRules,
     pub market_maker: MarketMakerRules,
     pub crafting: CraftingRules,
+    /// Staged full-simulation configuration contract (reuses the domain
+    /// schema so importer and runtime validation cannot drift).
+    pub simulation: SimulationConfig,
     pub comments: BTreeMap<String, String>,
 }
 
