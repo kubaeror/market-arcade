@@ -97,23 +97,25 @@ pub struct SkuSupply {
     /// Live concrete unique instances (subset of `live_units`).
     #[serde(default)]
     pub unique_units: u64,
-    /// Cumulative house baseline units issued through the recorded lazy
-    /// issuance helper (subset of `minted_units`).
+    /// Recorded deterministic lazy house baseline capacity plan for this SKU
+    /// (unmaterialized; NOT included in `minted_units`/live owner buckets until
+    /// T41b materializes the planned units via `record_mint`).
     #[serde(default)]
     pub lazy_house_issued_units: u64,
-    /// Last recorded lazy issuance key (seed/version) and peak baseline units.
+    /// Last recorded lazy baseline plan key (seed/version) and planned units.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lazy_issuance: Option<LazyHouseIssuance>,
 }
 
-/// Recorded deterministic lazy house baseline issuance for one SKU.
+/// Recorded deterministic lazy house baseline plan for one SKU.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LazyHouseIssuance {
     /// World seed the baseline was derived for.
     pub seed: u64,
     /// Baseline formula version.
     pub version: u32,
-    /// Highest baseline units issued for this SKU (idempotency peak).
+    /// Deterministic baseline capacity units for this SKU (plan only, not
+    /// minted/live until materialized by T41b).
     pub baseline_units: u64,
 }
 
@@ -272,17 +274,13 @@ pub enum SupplyLedgerError {
         /// Live units.
         live_units: u64,
     },
-    /// Lazy issuance subset invariant violated.
-    #[error(
-        "lazy house issuance subset violated for SKU `{sku}`: lazy {lazy_units} > minted {minted_units}"
-    )]
-    LazySubsetExceeded {
+    /// Lazy baseline plan record is inconsistent with its key/capacity fields.
+    #[error("lazy baseline plan mismatch for SKU `{sku}`: {detail}")]
+    LazyIssuanceMismatch {
         /// SKU id.
         sku: String,
-        /// Lazy issued units.
-        lazy_units: u64,
-        /// Minted units.
-        minted_units: u64,
+        /// Mismatch description.
+        detail: String,
     },
     /// Insufficient live units in an owner bucket.
     #[error(
@@ -476,30 +474,30 @@ impl SupplyLedger {
                     live_units,
                 });
             }
-            if supply.lazy_house_issued_units > supply.minted_units {
-                return Err(SupplyLedgerError::LazySubsetExceeded {
-                    sku: sku.clone(),
-                    lazy_units: supply.lazy_house_issued_units,
-                    minted_units: supply.minted_units,
-                });
-            }
             if let Some(lazy) = &supply.lazy_issuance {
                 if lazy.version == 0 {
-                    return Err(SupplyLedgerError::InvalidInput(format!(
-                        "lazy issuance version 0 for SKU `{sku}`"
-                    )));
+                    return Err(SupplyLedgerError::LazyIssuanceMismatch {
+                        sku: sku.clone(),
+                        detail: "lazy issuance version 0".to_string(),
+                    });
                 }
                 if lazy.baseline_units != supply.lazy_house_issued_units {
-                    return Err(SupplyLedgerError::LazySubsetExceeded {
+                    return Err(SupplyLedgerError::LazyIssuanceMismatch {
                         sku: sku.clone(),
-                        lazy_units: supply.lazy_house_issued_units,
-                        minted_units: lazy.baseline_units,
+                        detail: format!(
+                            "recorded baseline {} != lazy_house_issued_units {}",
+                            lazy.baseline_units, supply.lazy_house_issued_units
+                        ),
                     });
                 }
             } else if supply.lazy_house_issued_units > 0 {
-                return Err(SupplyLedgerError::InvalidInput(format!(
-                    "SKU `{sku}` has lazy issued units without a lazy issuance record"
-                )));
+                return Err(SupplyLedgerError::LazyIssuanceMismatch {
+                    sku: sku.clone(),
+                    detail: format!(
+                        "lazy_house_issued_units {} without a lazy issuance record",
+                        supply.lazy_house_issued_units
+                    ),
+                });
             }
         }
         Ok(())
@@ -526,6 +524,14 @@ impl SupplyLedger {
                     "unique registry id/SKU must not be empty".to_string(),
                 ));
             }
+            if !self.skus.contains_key(&record.sku) {
+                return Err(SupplyLedgerError::UniqueRegistryMismatch {
+                    sku: record.sku.clone(),
+                    detail: format!(
+                        "unique registry record `{id}` references SKU absent from skus counters"
+                    ),
+                });
+            }
             if record.status == UniqueInstanceStatus::Live {
                 let count = live_by_sku.entry(&record.sku).or_insert(0);
                 *count = count
@@ -537,6 +543,25 @@ impl SupplyLedger {
                 *bucket_count = bucket_count.checked_add(1).ok_or_else(|| {
                     SupplyLedgerError::Overflow("unique_bucket_count".to_string())
                 })?;
+            }
+        }
+        for (sku, registry_live) in &live_by_sku {
+            let Some(supply) = self.skus.get(*sku) else {
+                return Err(SupplyLedgerError::UniqueRegistryMismatch {
+                    sku: (*sku).to_string(),
+                    detail: format!(
+                        "live registry records {registry_live} exist without skus counters entry"
+                    ),
+                });
+            };
+            if *registry_live != supply.unique_units {
+                return Err(SupplyLedgerError::UniqueRegistryMismatch {
+                    sku: (*sku).to_string(),
+                    detail: format!(
+                        "ledger unique_units {} != live registry records {registry_live}",
+                        supply.unique_units
+                    ),
+                });
             }
         }
         for (sku, supply) in &self.skus {
@@ -567,6 +592,20 @@ impl SupplyLedger {
             }
         }
         Ok(())
+    }
+
+    /// Counts live unique-instance registry records owned in one bucket.
+    fn live_unique_in_bucket(&self, sku: &str, bucket: SupplyOwnerBucket) -> u64 {
+        let count = self
+            .unique_instances
+            .values()
+            .filter(|record| {
+                record.status == UniqueInstanceStatus::Live
+                    && record.sku == sku
+                    && record.owner_bucket == bucket
+            })
+            .count();
+        u64::try_from(count).unwrap_or(u64::MAX)
     }
 
     /// Records minted units atomically.
@@ -667,6 +706,7 @@ impl SupplyLedger {
     ///
     /// Returns [`SupplyLedgerError`] without mutating on invalid input,
     /// insufficient bucket balance, unique record mismatch or overflow.
+    #[allow(clippy::too_many_lines)]
     pub fn record_burn(
         &mut self,
         sku: &str,
@@ -758,6 +798,27 @@ impl SupplyLedger {
                 burned_units: next_burned,
             });
         }
+        if unique_id.is_none() {
+            let live_after = next.live_units() - qty;
+            if next.unique_units > live_after {
+                return Err(SupplyLedgerError::UniqueSubsetExceeded {
+                    sku: sku.to_string(),
+                    unique_units: next.unique_units,
+                    live_units: live_after,
+                });
+            }
+            if next.unique_units > 0 {
+                let unique_in_bucket = self.live_unique_in_bucket(sku, bucket);
+                let remaining_bucket = available - qty;
+                if remaining_bucket < unique_in_bucket {
+                    return Err(SupplyLedgerError::UniqueSubsetExceeded {
+                        sku: sku.to_string(),
+                        unique_units: unique_in_bucket,
+                        live_units: remaining_bucket,
+                    });
+                }
+            }
+        }
         next.burned_units = next_burned;
         *next.owner_units_mut(bucket) = available - qty;
         if unique_id.is_some() {
@@ -847,6 +908,17 @@ impl SupplyLedger {
             });
         }
         if from != to {
+            if unique_id.is_none() && next.unique_units > 0 {
+                let unique_in_from = self.live_unique_in_bucket(sku, from);
+                let remaining_from = available - qty;
+                if remaining_from < unique_in_from {
+                    return Err(SupplyLedgerError::UniqueSubsetExceeded {
+                        sku: sku.to_string(),
+                        unique_units: unique_in_from,
+                        live_units: remaining_from,
+                    });
+                }
+            }
             let target = next.owner_units(to);
             let next_target = target
                 .checked_add(qty)
@@ -863,20 +935,22 @@ impl SupplyLedger {
         Ok(())
     }
 
-    /// Records/deterministically derives the lazy house baseline stock for one
-    /// SKU exactly once per `(sku, seed, version)` key.
+    /// Records/deterministically derives the lazy house baseline capacity plan
+    /// for one SKU exactly once per `(sku, seed, version)` key.
     ///
     /// The baseline quantity reuses
     /// [`virtual_base_stock_with_tier_for_category`] from virtual stock supply
-    /// tiers/config helpers. Issuance is recorded as house + minted units and
-    /// tracked in `lazy_house_issued_units` (subset of minted). Repeating the
-    /// same key is a no-op returning the recorded baseline; switching keys
-    /// records only an increase above the previously issued peak. Never
-    /// materializes per-SKU maps for untouched SKUs.
+    /// tiers/config helpers. It is a deterministic capacity/plan record only:
+    /// it NEVER increments `minted_units`, owner buckets, live units or unique
+    /// registry entries, and never materializes per-SKU inventory. T41b
+    /// materializes planned units via `record_mint`/transfer when stock is
+    /// actually issued. Repeating the same key returns the recorded baseline
+    /// without recalculation or mutation; a changed key updates the plan to
+    /// the newly derived deterministic baseline.
     ///
     /// # Errors
     ///
-    /// Returns [`SupplyLedgerError`] on empty SKU or counter overflow.
+    /// Returns [`SupplyLedgerError`] on empty SKU.
     pub fn ensure_lazy_house_baseline(
         &mut self,
         rules: &VaultConfig,
@@ -909,33 +983,12 @@ impl SupplyLedger {
         )
         .max(1);
         let mut next = existing.unwrap_or_default();
-        let recorded_peak = next
-            .lazy_issuance
-            .as_ref()
-            .map_or(0, |lazy| lazy.baseline_units);
-        let peak = recorded_peak.max(next.lazy_house_issued_units);
-        let additional = baseline.saturating_sub(peak);
-        if additional > 0 {
-            check_mint_overflow(&mut next, additional, SupplyOwnerBucket::House, false)?;
-            let next_lazy = next
-                .lazy_house_issued_units
-                .checked_add(additional)
-                .ok_or_else(|| {
-                    SupplyLedgerError::Overflow("lazy_house_issued_units".to_string())
-                })?;
-            next.lazy_house_issued_units = next_lazy;
-            next.lazy_issuance = Some(LazyHouseIssuance {
-                seed,
-                version: LAZY_HOUSE_BASELINE_VERSION,
-                baseline_units: next_lazy,
-            });
-        } else {
-            next.lazy_issuance = Some(LazyHouseIssuance {
-                seed,
-                version: LAZY_HOUSE_BASELINE_VERSION,
-                baseline_units: peak,
-            });
-        }
+        next.lazy_house_issued_units = baseline;
+        next.lazy_issuance = Some(LazyHouseIssuance {
+            seed,
+            version: LAZY_HOUSE_BASELINE_VERSION,
+            baseline_units: baseline,
+        });
         self.skus.insert(sku.to_string(), next);
         Ok(baseline)
     }
@@ -1043,15 +1096,18 @@ impl World {
     /// House; registered bot firms or bot/agent actor rules (`bot_*`, `bot:*`,
     /// `firm_*`, `entrant_*`) -> Agent; every other finite non-profile venue
     /// account -> Venue.
-    #[must_use]
-    pub fn supply_owner_bucket(&self, owner_id: &str) -> SupplyOwnerBucket {
+    fn classify_supply_owner(
+        &self,
+        owner_id: &str,
+        registered_agents: &BTreeSet<&str>,
+    ) -> SupplyOwnerBucket {
         if self.profile(owner_id).is_some() {
             return SupplyOwnerBucket::Player;
         }
         if is_house_supply_actor(owner_id) {
             return SupplyOwnerBucket::House;
         }
-        if self.bots.bots.values().any(|bot| bot.actor_id == owner_id)
+        if registered_agents.contains(owner_id)
             || owner_id.starts_with("bot_")
             || owner_id.starts_with("bot:")
             || owner_id.starts_with("firm_")
@@ -1060,6 +1116,17 @@ impl World {
             return SupplyOwnerBucket::Agent;
         }
         SupplyOwnerBucket::Venue
+    }
+
+    #[must_use]
+    pub fn supply_owner_bucket(&self, owner_id: &str) -> SupplyOwnerBucket {
+        let registered_agents: BTreeSet<&str> = self
+            .bots
+            .bots
+            .values()
+            .map(|bot| bot.actor_id.as_str())
+            .collect();
+        self.classify_supply_owner(owner_id, &registered_agents)
     }
 
     /// Records a mint for `owner_id` via the World ledger wrapper (T28/T41b
@@ -1149,8 +1216,14 @@ impl World {
 
     fn derive_supply_from_storage(&self) -> Result<ActualWorldSupply, SupplyLedgerError> {
         let mut actual = ActualWorldSupply::default();
+        let registered_agents: BTreeSet<&str> = self
+            .bots
+            .bots
+            .values()
+            .map(|bot| bot.actor_id.as_str())
+            .collect();
         for (id, instance) in &self.inventory.instances {
-            let bucket = self.supply_owner_bucket(&instance.owner_id);
+            let bucket = self.classify_supply_owner(&instance.owner_id, &registered_agents);
             actual
                 .skus
                 .entry(instance.sku.clone())
@@ -1164,7 +1237,7 @@ impl World {
             if stack.qty == 0 {
                 continue;
             }
-            let bucket = self.supply_owner_bucket(&stack.owner_id);
+            let bucket = self.classify_supply_owner(&stack.owner_id, &registered_agents);
             actual
                 .skus
                 .entry(stack.sku.clone())
@@ -1175,7 +1248,7 @@ impl World {
         // venue escrow. Unique instances stay in `inventory.instances` with an
         // escrow marker, so their ids are already counted above.
         for order in self.market.orders.values() {
-            let bucket = self.supply_owner_bucket(&order.owner_id);
+            let bucket = self.classify_supply_owner(&order.owner_id, &registered_agents);
             for lot in &order.escrow.stack_lots {
                 if lot.qty == 0 {
                     continue;
@@ -1188,7 +1261,7 @@ impl World {
             }
         }
         for iceberg in self.market.icebergs.values() {
-            let bucket = self.supply_owner_bucket(&iceberg.owner_id);
+            let bucket = self.classify_supply_owner(&iceberg.owner_id, &registered_agents);
             for lot in &iceberg.hidden_escrow.stack_lots {
                 if lot.qty == 0 {
                     continue;
@@ -1204,7 +1277,7 @@ impl World {
             if !lot.is_live() {
                 continue;
             }
-            let bucket = self.supply_owner_bucket(&lot.owner_id);
+            let bucket = self.classify_supply_owner(&lot.owner_id, &registered_agents);
             for item in &lot.items {
                 if item.kind != "stack" || item.qty == 0 {
                     continue;
@@ -1220,7 +1293,7 @@ impl World {
             let Some(escrow) = &deal.escrow else {
                 continue;
             };
-            let bucket = self.supply_owner_bucket(&deal.profile_id);
+            let bucket = self.classify_supply_owner(&deal.profile_id, &registered_agents);
             for lot in &escrow.stack_lots {
                 if lot.qty == 0 {
                     continue;
@@ -1391,25 +1464,6 @@ impl World {
             supply.house_units = target.house_units;
             supply.venue_units = target.venue_units;
             supply.unique_units = target.unique_units;
-            if supply.lazy_house_issued_units > supply.minted_units {
-                let delta = supply.lazy_house_issued_units - supply.minted_units;
-                supply.minted_units = supply
-                    .minted_units
-                    .checked_add(delta)
-                    .ok_or_else(|| WorldError::Snapshot("lazy minted overflow".to_string()))?;
-                supply.burned_units = supply
-                    .burned_units
-                    .checked_add(delta)
-                    .ok_or_else(|| WorldError::Snapshot("lazy burned overflow".to_string()))?;
-                report.minted_delta_units = report
-                    .minted_delta_units
-                    .checked_add(delta)
-                    .ok_or_else(|| WorldError::Snapshot("minted delta overflow".to_string()))?;
-                report.burned_delta_units = report
-                    .burned_delta_units
-                    .checked_add(delta)
-                    .ok_or_else(|| WorldError::Snapshot("burned delta overflow".to_string()))?;
-            }
             if let Some(lazy) = &mut supply.lazy_issuance {
                 lazy.baseline_units = supply.lazy_house_issued_units;
                 if lazy.version == 0 {
@@ -1423,7 +1477,9 @@ impl World {
                 });
             }
             if supply.is_empty() {
-                next.skus.remove(&sku);
+                if next.skus.remove(&sku).is_some() {
+                    adjusted_skus.insert(sku.clone());
+                }
             } else {
                 if supply != before {
                     adjusted_skus.insert(sku.clone());

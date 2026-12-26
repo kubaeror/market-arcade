@@ -216,20 +216,27 @@ derived catalog/seeds and legacy market anchors/content definitions.
 `player + agent + house + venue = live` per SKU. Escrow/lock/collateral states
 are subsets within an owner bucket, never additive buckets, and unique concrete
 instances are globally registered by id (live + burned tombstones) while
-remaining a `unique_units` subset of live units. Central inventory mint helpers
-record mints atomically; `record_supply_transfer`/`record_supply_burn` wrappers
-and deterministic `ensure_lazy_house_supply_baseline` (reusing virtual stock
-tier/config helpers once per SKU/seed/version) are ready for T28/T41b. The
-field is omitted from snapshots while empty so existing golden fixtures stay
-byte-identical; hydration rebuilds it from storage for legacy snapshots lacking
-the field, preserves a non-empty persisted ledger verbatim (internal invariants
-validated on decode), exposes storage mismatches through
-`validate_supply_ledger`, and repairs them deterministically only on explicit
-`reconcile_supply_ledger_from_world` (fresh-world init reconciles once).
-T41b wires all venue mint/burn/transfer flows and extends validation; T41a does
-not. Virtual unique offer ids use `vinst_<u32>_<sku>` and
-`SkuVaultState.virtual_sold_slots: Vec<u32>` (no 255 slot cap; legacy JSON
-arrays remain compatible).
+remaining a `unique_units` subset of live units; stack burns/transfers reject
+attempts that would abandon live unique records. Central inventory mint helpers
+(`mint_stack_with_metadata`/`mint_instance_scoped`) record true issuance
+atomically; internal moves/splits/collateral/escrow construction use the
+non-minting `construct_stack_with_metadata` path, and owner-changing stack or
+instance sales/buybacks record explicit ledger transfers (virtual stack sale
+remainder materializes as minted until T41b). Deterministic
+`ensure_lazy_house_supply_baseline` reuses virtual stock tier/config helpers once
+per SKU/seed/version and records a plan/baseline capacity only: it never
+increments minted/live owner buckets or creates live unique registry entries
+until T41b materializes via `record_mint`. The field is omitted from snapshots
+while empty so existing golden fixtures stay byte-identical. Hydration captures
+ledger absence before venue seeding/backfill: absent/empty ledgers rebuild via
+reconciliation after seeding, while persisted non-empty ledgers are validated
+against storage with `validate_supply_ledger` and fail closed with a structured
+`Snapshot` error on mismatch (no silent drift); explicit
+`reconcile_supply_ledger_from_world` remains available for deterministic repair
+(fresh-world init reconciles once). T41b wires all remaining venue flows and
+extends validation; T41a does not. Virtual unique offer ids use
+`vinst_<u32>_<sku>` and `SkuVaultState.virtual_sold_slots: Vec<u32>` (no 255
+slot cap; legacy JSON arrays remain compatible).
 
 ### VAULT730 Games Arcade
 

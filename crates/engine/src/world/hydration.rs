@@ -86,6 +86,9 @@ impl World {
         catalog: &Catalog,
         config: &GameConfig,
     ) -> Result<(), WorldError> {
+        // Capture presence before any venue seeding/backfill can mint new stock
+        // through the ledger hooks.
+        let ledger_missing = self.supply_ledger.is_empty();
         self.hydrate_rules_from_config(catalog, config);
         let backfill_trade_desk = self.hydrate_catalog_state(catalog, config);
         // Deterministic duplicate-stack consolidation after catalog rebuild.
@@ -99,13 +102,19 @@ impl World {
         self.consolidate_stacks();
         self.hydrate_seeded_venues(catalog, backfill_trade_desk)?;
         // Legacy/default snapshots without a persisted ledger rebuild baseline
-        // counts from current storage. A persisted non-empty ledger is
-        // preserved verbatim here (its internal invariants were validated on
-        // decode); mismatches from unwired flows remain reportable through
-        // `validate_supply_ledger` and repairable through explicit
-        // `reconcile_supply_ledger_from_world` until T41b wires every flow.
-        if self.supply_ledger.is_empty() {
+        // counts from current storage after seeding/backfill. A persisted,
+        // non-empty ledger is validated against storage and fails closed on
+        // mismatch (no silent drift); T41b wires every remaining flow before
+        // mismatch can occur in normal play.
+        if ledger_missing {
             self.reconcile_supply_ledger_from_world()?;
+        } else {
+            self.validate_supply_ledger().map_err(|err| match err {
+                WorldError::Snapshot(message) => WorldError::Snapshot(format!(
+                    "hydrate supply ledger validation failed: {message}"
+                )),
+                other => other,
+            })?;
         }
         self.rebuild_agent_indexes();
         Ok(())

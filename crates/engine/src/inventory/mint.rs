@@ -342,16 +342,9 @@ impl crate::world::World {
         })
     }
 
-    /// Mints a stack from complete lot metadata or merges into an existing
-    /// compatible stack.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`WorldError::InvalidQty`] for invalid owner/SKU/quantity/basis.
-    pub fn mint_stack_with_metadata(
-        &mut self,
-        mut spec: StackMintSpec,
-    ) -> Result<String, WorldError> {
+    /// Validates and normalizes a stack constructor input without recording
+    /// supply issuance.
+    fn normalize_stack_spec(spec: &mut StackMintSpec) -> Result<(), WorldError> {
         if spec.owner_id.trim().is_empty() || spec.sku.trim().is_empty() {
             return Err(WorldError::InvalidQty(
                 "owner_id and sku must not be empty".to_string(),
@@ -371,12 +364,108 @@ impl crate::world::World {
             spec.origin_source.clone_from(&spec.source);
         }
         spec.lock_scope = normalized_lock_scope(spec.unlock_at_ms, spec.lock_kind, spec.lock_scope);
+        Ok(())
+    }
+
+    /// Mints a stack from complete lot metadata or merges into an existing
+    /// compatible stack. This is a true issuance entry point and records the
+    /// minted units in the supply ledger atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] for invalid owner/SKU/quantity/basis.
+    pub fn mint_stack_with_metadata(
+        &mut self,
+        mut spec: StackMintSpec,
+    ) -> Result<String, WorldError> {
+        Self::normalize_stack_spec(&mut spec)?;
         let ledger_source = if spec.source.trim().is_empty() {
             "mint_stack"
         } else {
             spec.source.as_str()
         };
         self.record_supply_mint(&spec.sku, spec.qty, &spec.owner_id, None, ledger_source)?;
+        Ok(self.insert_stack(spec))
+    }
+
+    /// Constructs/merges a stack for already-counted units (moves, splits,
+    /// escrow returns, collateral re-inserts) without recording new supply.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] for invalid owner/SKU/quantity/basis.
+    pub(crate) fn construct_stack_with_metadata(
+        &mut self,
+        mut spec: StackMintSpec,
+    ) -> Result<String, WorldError> {
+        Self::normalize_stack_spec(&mut spec)?;
+        Ok(self.insert_stack(spec))
+    }
+
+    /// Moves already-counted stack units between two owners/buckets and
+    /// constructs the receiver stack without changing minted/burned totals.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] for invalid spec or insufficient
+    /// ledger balance.
+    pub(crate) fn transfer_stack_with_metadata(
+        &mut self,
+        from_owner_id: &str,
+        mut spec: StackMintSpec,
+    ) -> Result<String, WorldError> {
+        Self::normalize_stack_spec(&mut spec)?;
+        let from_bucket = self.supply_owner_bucket(from_owner_id);
+        let to_bucket = self.supply_owner_bucket(&spec.owner_id);
+        self.supply_ledger
+            .record_transfer(&spec.sku, spec.qty, from_bucket, to_bucket, None)
+            .map_err(WorldError::from)?;
+        Ok(self.insert_stack(spec))
+    }
+
+    /// Delivers a stack sale to the buyer: `concrete_qty` units are
+    /// transferred from the seller bucket and any virtual stock remainder is
+    /// recorded as materialized issuance (T41a; T41b replaces virtual
+    /// remainder with baseline-backed transfer). Ledger validation is atomic
+    /// before stack insertion.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidQty`] for invalid spec, concrete quantity
+    /// above total quantity or insufficient/conflicting ledger records.
+    pub(crate) fn deliver_stack_sale_with_metadata(
+        &mut self,
+        from_owner_id: &str,
+        mut spec: StackMintSpec,
+        concrete_qty: u64,
+    ) -> Result<String, WorldError> {
+        Self::normalize_stack_spec(&mut spec)?;
+        if concrete_qty > spec.qty {
+            return Err(WorldError::InvalidQty(format!(
+                "concrete sale quantity {concrete_qty} exceeds stack quantity {}",
+                spec.qty
+            )));
+        }
+        let from_bucket = self.supply_owner_bucket(from_owner_id);
+        let to_bucket = self.supply_owner_bucket(&spec.owner_id);
+        let virtual_qty = spec.qty - concrete_qty;
+        let mut next_ledger = self.supply_ledger.clone();
+        if concrete_qty > 0 {
+            next_ledger
+                .record_transfer(&spec.sku, concrete_qty, from_bucket, to_bucket, None)
+                .map_err(WorldError::from)?;
+        }
+        if virtual_qty > 0 {
+            let mint_source = if spec.source.trim().is_empty() {
+                "virtual_supply_materialization"
+            } else {
+                spec.source.as_str()
+            };
+            next_ledger
+                .record_mint(&spec.sku, virtual_qty, to_bucket, None, mint_source)
+                .map_err(WorldError::from)?;
+        }
+        self.supply_ledger = next_ledger;
         Ok(self.insert_stack(spec))
     }
 

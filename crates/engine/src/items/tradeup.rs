@@ -141,9 +141,30 @@ impl crate::world::World {
         };
         let lock_until_ms = reward_lock_until_ms(self);
         let cost_basis_cents = plan.input_cost_basis_cents;
-        // Consume inputs and mint output.
+        // Consume inputs (burned/converted supply) and mint output atomically
+        // against the supply ledger before mutating inventory.
+        let mut burned_inputs = Vec::with_capacity(plan.inputs.len());
         for input in &plan.inputs {
-            if let Some(removed) = self.inventory.instances.remove(&input.instance_id) {
+            let Some(instance) = self.inventory.instances.get(&input.instance_id).cloned() else {
+                continue;
+            };
+            let bucket = self.supply_owner_bucket(&instance.owner_id);
+            burned_inputs.push((
+                instance.sku.clone(),
+                instance.owner_id.clone(),
+                instance.id,
+                bucket,
+            ));
+        }
+        let mut next_ledger = self.supply_ledger.clone();
+        for (sku, _owner, instance_id, bucket) in &burned_inputs {
+            next_ledger
+                .record_burn(sku, 1, *bucket, Some(instance_id), "trade_up")
+                .map_err(WorldError::from)?;
+        }
+        self.supply_ledger = next_ledger;
+        for (_, _, instance_id, _) in &burned_inputs {
+            if let Some(removed) = self.inventory.instances.remove(instance_id) {
                 self.inventory
                     .on_instance_removed(&removed.id, &removed.owner_id, &removed.sku);
             }

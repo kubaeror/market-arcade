@@ -5,15 +5,25 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+
 use domain::enums::Difficulty;
+use engine::WorldError;
+use engine::credit::CreditCollateralRequest;
+use engine::exchange::{ShopGiveStackLine, ShopReceiveLine, ShopTradeRequest};
 use engine::inventory::supply_ledger::{
-    LAZY_HOUSE_BASELINE_VERSION, SUPPLY_LEDGER_VERSION, SupplyLedger, SupplyLedgerError,
-    SupplyOwnerBucket, UniqueInstanceStatus,
+    LAZY_HOUSE_BASELINE_VERSION, SUPPLY_LEDGER_VERSION, SkuSupply, SupplyLedger, SupplyLedgerError,
+    SupplyOwnerBucket, UniqueInstanceRecord, UniqueInstanceStatus,
 };
+use engine::inventory::{MoveInventoryRequest, StackMoveRequest};
 use engine::vault::virtual_stock::{
     parse_virtual_instance_id, virtual_base_stock_with_tier_for_category, virtual_instance_id,
+    virtual_offer_pool,
 };
-use engine::vault::{SkuVaultState, SupplyTier};
+use engine::vault::{
+    CheckoutLineRequest, CheckoutRequest, HOUSE_RETAIL_ACTOR, SkuVaultState, SupplyTier,
+};
+use engine::venues::StackLine;
 use engine::world::World;
 
 const T0: i64 = 1_700_006_400_000;
@@ -354,8 +364,9 @@ fn lazy_house_baseline_is_deterministic_idempotent_and_recorded() {
     assert_eq!(issued, expected);
     assert!(issued > 0);
     let supply = ledger.sku_supply("lazy_stack_sku").expect("lazy sku");
-    assert_eq!(supply.minted_units, expected);
-    assert_eq!(supply.house_units, expected);
+    assert_eq!(supply.minted_units, 0, "lazy baseline is plan only");
+    assert_eq!(supply.house_units, 0, "lazy baseline is plan only");
+    assert_eq!(supply.live_units(), 0, "lazy baseline is not live");
     assert_eq!(supply.lazy_house_issued_units, expected);
     assert_eq!(supply.burned_units, 0);
     let lazy = supply.lazy_issuance.as_ref().expect("lazy record");
@@ -363,13 +374,15 @@ fn lazy_house_baseline_is_deterministic_idempotent_and_recorded() {
     assert_eq!(lazy.version, LAZY_HOUSE_BASELINE_VERSION);
     assert_eq!(lazy.baseline_units, expected);
     assert_eq!(supply.unique_units, 0);
+    assert_eq!(ledger.total_minted_units(), 0);
+    assert_eq!(ledger.total_live_units(), 0);
 
     let before = ledger.clone();
     let issued_again = ledger
         .ensure_lazy_house_baseline(&rules, 730, "lazy_stack_sku", true, "stickers", None)
         .expect("idempotent lazy baseline");
     assert_eq!(issued_again, expected);
-    assert_eq!(ledger, before, "lazy issuance must not mint twice");
+    assert_eq!(ledger, before, "lazy baseline plan must be idempotent");
 
     // Same seed/version is idempotent even if the formula inputs change.
     let issued_changed_formula = ledger
@@ -397,15 +410,123 @@ fn lazy_house_baseline_is_deterministic_idempotent_and_recorded() {
         )
         .expect("mapped tier lazy baseline");
     assert_eq!(issued_mapped, expected_mapped);
-    assert_eq!(
-        ledger
-            .sku_supply("lazy_mapped_sku")
-            .expect("mapped sku")
-            .house_units,
-        expected_mapped
+    let mapped = ledger.sku_supply("lazy_mapped_sku").expect("mapped sku");
+    assert_eq!(mapped.house_units, 0);
+    assert_eq!(mapped.minted_units, 0);
+    assert_eq!(mapped.lazy_house_issued_units, expected_mapped);
+
+    let expected_unique = virtual_base_stock_with_tier_for_category(
+        730,
+        &rules,
+        "lazy_unique_sku",
+        false,
+        "rifles",
+        None,
+    );
+    let issued_unique = ledger
+        .ensure_lazy_house_baseline(&rules, 730, "lazy_unique_sku", false, "rifles", None)
+        .expect("unique lazy baseline plan");
+    assert_eq!(issued_unique, expected_unique.max(1));
+    let unique_plan = ledger.sku_supply("lazy_unique_sku").expect("unique plan");
+    assert_eq!(unique_plan.minted_units, 0);
+    assert_eq!(unique_plan.house_units, 0);
+    assert_eq!(unique_plan.live_units(), 0);
+    assert_eq!(unique_plan.unique_units, 0);
+    assert_eq!(unique_plan.lazy_house_issued_units, expected_unique.max(1));
+    assert!(
+        !ledger
+            .unique_instances
+            .values()
+            .any(|record| record.sku == "lazy_unique_sku"),
+        "lazy unique plan must not create live registry entries"
     );
 
     ledger.validate().expect("lazy ledger valid");
+}
+
+#[test]
+fn world_lazy_baseline_records_plan_without_minting_and_validates() {
+    let (mut world, catalog) = common::market_world(T0);
+    let stack_sku = catalog
+        .skus
+        .iter()
+        .find(|sku| {
+            world
+                .catalog
+                .sku(&sku.id)
+                .is_some_and(|meta| meta.stackable)
+        })
+        .expect("stackable sku")
+        .id
+        .clone();
+    let unique_sku = catalog
+        .skus
+        .iter()
+        .find(|sku| {
+            world
+                .catalog
+                .sku(&sku.id)
+                .is_some_and(|meta| !meta.stackable)
+        })
+        .expect("unique sku")
+        .id
+        .clone();
+    let minted_before = world.supply_ledger.total_minted_units();
+    let live_before = world.supply_ledger.total_live_units();
+    let stack_before = world
+        .supply_ledger
+        .sku_supply(&stack_sku)
+        .cloned()
+        .unwrap_or_default();
+    let unique_before = world
+        .supply_ledger
+        .sku_supply(&unique_sku)
+        .cloned()
+        .unwrap_or_default();
+
+    let stack_plan = world
+        .ensure_lazy_house_supply_baseline(&stack_sku)
+        .expect("stack lazy plan");
+    let unique_plan = world
+        .ensure_lazy_house_supply_baseline(&unique_sku)
+        .expect("unique lazy plan");
+    assert!(stack_plan > 0 && unique_plan > 0);
+    assert_eq!(world.supply_ledger.total_minted_units(), minted_before);
+    assert_eq!(world.supply_ledger.total_live_units(), live_before);
+    let stack_after = world
+        .supply_ledger
+        .sku_supply(&stack_sku)
+        .expect("stack entry");
+    assert_eq!(stack_after.minted_units, stack_before.minted_units);
+    assert_eq!(stack_after.house_units, stack_before.house_units);
+    assert_eq!(stack_after.unique_units, stack_before.unique_units);
+    assert_eq!(stack_after.lazy_house_issued_units, stack_plan);
+    let unique_after = world
+        .supply_ledger
+        .sku_supply(&unique_sku)
+        .expect("unique entry");
+    assert_eq!(unique_after.minted_units, unique_before.minted_units);
+    assert_eq!(unique_after.house_units, unique_before.house_units);
+    assert_eq!(unique_after.unique_units, unique_before.unique_units);
+    assert_eq!(unique_after.lazy_house_issued_units, unique_plan);
+    world
+        .validate_supply_ledger()
+        .expect("plan-only lazy baseline keeps world ledger consistent");
+
+    let ledger_before = world.supply_ledger.clone();
+    assert_eq!(
+        world
+            .ensure_lazy_house_supply_baseline(&stack_sku)
+            .expect("idempotent stack plan"),
+        stack_plan
+    );
+    assert_eq!(
+        world
+            .ensure_lazy_house_supply_baseline(&unique_sku)
+            .expect("idempotent unique plan"),
+        unique_plan
+    );
+    assert_eq!(world.supply_ledger, ledger_before);
 }
 
 #[test]
@@ -622,7 +743,68 @@ fn legacy_snapshot_without_ledger_hydrates_and_rebuilds_from_inventory() {
 }
 
 #[test]
-fn persisted_mismatched_ledger_hydrates_preserved_and_explicitly_reconciles() {
+fn legacy_unseeded_snapshot_with_inventory_reconciles_after_seeding_mints() {
+    let (mut world, catalog) = common::market_world(T0);
+    let profile = world
+        .create_profile("Legacy Unseeded", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    let instance_sku = catalog
+        .skus
+        .iter()
+        .find(|sku| {
+            world.is_sku_retail_sellable(&sku.id)
+                && world
+                    .catalog
+                    .sku(&sku.id)
+                    .is_some_and(|meta| !meta.stackable)
+        })
+        .expect("unique retail sku")
+        .id
+        .clone();
+    let instance_id = world
+        .mint_instance(
+            &profile,
+            &instance_sku,
+            0,
+            None,
+            None,
+            100,
+            "test",
+            None,
+            None,
+        )
+        .expect("mint instance");
+    let mut legacy_value = world.to_snapshot_value().expect("snapshot");
+    let object = legacy_value.as_object_mut().expect("snapshot object");
+    object.remove("supply_ledger");
+    object.remove("snapshot_meta");
+    legacy_value["vault"]["seeded"] = serde_json::Value::Bool(false);
+    legacy_value["venue_accounts"]["secondary_seeded"] = serde_json::Value::Bool(false);
+    let mut legacy = World::from_snapshot_value(legacy_value).expect("legacy decodes");
+    assert!(legacy.supply_ledger.is_empty());
+    let (_, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    legacy
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("legacy unseeded snapshot hydrates");
+    assert!(
+        !legacy.supply_ledger.is_empty(),
+        "seeding/backfill mints populated the ledger before reconciliation"
+    );
+    legacy
+        .validate_supply_ledger()
+        .expect("existing inventory reconciled after seeding/backfill mints");
+    let record = legacy
+        .supply_ledger
+        .unique_instance(&instance_id)
+        .expect("existing inventory instance registered after reconcile");
+    assert_eq!(record.sku, instance_sku);
+    assert_eq!(record.owner_bucket, SupplyOwnerBucket::Player);
+    assert_eq!(record.status, UniqueInstanceStatus::Live);
+}
+
+#[test]
+fn persisted_mismatched_ledger_hydration_fails_closed_and_explicit_reconcile_repairs() {
     let (mut world, catalog) = common::market_world(T0);
     let profile = world
         .create_profile("Mismatch Alice", Difficulty::Standard, None, T0)
@@ -649,27 +831,426 @@ fn persisted_mismatched_ledger_hydrates_preserved_and_explicitly_reconciles() {
     assert!(world.validate_supply_ledger().is_err());
     let persisted_ledger = world.supply_ledger.clone();
     let value = world.to_snapshot_value().expect("snapshot");
-    let mut loaded = World::from_snapshot_value(value).expect("decode snapshot");
+    let mut loaded = World::from_snapshot_value(value.clone()).expect("decode snapshot");
+    assert_eq!(loaded.supply_ledger, persisted_ledger);
     let (_, content) = common::load_catalog_and_content(&common::curated_data_dir());
-    loaded
+    let err = loaded
         .hydrate_loaded_snapshot(&catalog, &content)
-        .expect("hydrate persisted mismatched ledger");
-    assert_eq!(
-        loaded.supply_ledger, persisted_ledger,
-        "hydration preserves non-empty persisted ledger verbatim"
-    );
+        .expect_err("persisted mismatched ledger fails closed on hydration");
+    assert!(matches!(err, WorldError::Snapshot(_)), "{err:?}");
     assert!(
-        loaded.validate_supply_ledger().is_err(),
-        "persisted mismatch remains reportable"
+        err.to_string().contains("supply ledger"),
+        "structured mismatch message: {err}"
     );
-    let report = loaded
+    let mut repairable = World::from_snapshot_value(value).expect("decode snapshot for repair");
+    let report = repairable
         .reconcile_supply_ledger_from_world()
         .expect("explicit reconcile repairs mismatch");
     assert!(report.changed);
     assert!(report.burned_delta_units >= 5);
-    loaded
+    repairable
         .validate_supply_ledger()
         .expect("explicit reconciliation matches storage");
+}
+
+#[test]
+fn stack_burn_and_transfer_cannot_abandon_live_unique_records() {
+    let mut ledger = SupplyLedger::default();
+    ledger
+        .record_mint(
+            "mixed",
+            1,
+            SupplyOwnerBucket::Player,
+            Some("inst_mix"),
+            "seed",
+        )
+        .expect("mint unique");
+    ledger
+        .record_mint("mixed", 1, SupplyOwnerBucket::Player, None, "seed")
+        .expect("mint stack");
+    let before = ledger.clone();
+    let err = ledger
+        .record_burn("mixed", 2, SupplyOwnerBucket::Player, None, "sink")
+        .expect_err("stack burn cannot consume unique unit");
+    assert!(
+        matches!(err, SupplyLedgerError::UniqueSubsetExceeded { .. }),
+        "{err:?}"
+    );
+    assert_eq!(ledger, before, "failed burn is atomic");
+
+    let err = ledger
+        .record_transfer(
+            "mixed",
+            2,
+            SupplyOwnerBucket::Player,
+            SupplyOwnerBucket::Agent,
+            None,
+        )
+        .expect_err("stack transfer cannot leave unique record behind");
+    assert!(
+        matches!(err, SupplyLedgerError::UniqueSubsetExceeded { .. }),
+        "{err:?}"
+    );
+    assert_eq!(ledger, before, "failed transfer is atomic");
+
+    ledger
+        .record_burn("mixed", 1, SupplyOwnerBucket::Player, None, "sink")
+        .expect("burn stack unit while unique remains");
+    let supply = ledger.sku_supply("mixed").expect("mixed supply");
+    assert_eq!(supply.player_units, 1);
+    assert_eq!(supply.unique_units, 1);
+    assert_eq!(supply.burned_units, 1);
+    ledger.validate().expect("valid mixed ledger");
+    let err = ledger
+        .record_burn("mixed", 1, SupplyOwnerBucket::Player, None, "sink")
+        .expect_err("remaining unique unit cannot be burned as stack");
+    assert!(
+        matches!(err, SupplyLedgerError::UniqueSubsetExceeded { .. }),
+        "{err:?}"
+    );
+    ledger.validate().expect("ledger still valid");
+
+    let mut transfer_ledger = SupplyLedger::default();
+    transfer_ledger
+        .record_mint(
+            "mixed2",
+            1,
+            SupplyOwnerBucket::Player,
+            Some("inst_m2"),
+            "seed",
+        )
+        .expect("mint unique");
+    transfer_ledger
+        .record_mint("mixed2", 1, SupplyOwnerBucket::Player, None, "seed")
+        .expect("mint stack");
+    transfer_ledger
+        .record_transfer(
+            "mixed2",
+            1,
+            SupplyOwnerBucket::Player,
+            SupplyOwnerBucket::Agent,
+            None,
+        )
+        .expect("transfer stack only when unique remains in source bucket");
+    let supply = transfer_ledger.sku_supply("mixed2").expect("mixed2");
+    assert_eq!(supply.player_units, 1);
+    assert_eq!(supply.agent_units, 1);
+    assert_eq!(supply.unique_units, 1);
+    assert_eq!(
+        transfer_ledger
+            .unique_instance("inst_m2")
+            .expect("unique record")
+            .owner_bucket,
+        SupplyOwnerBucket::Player
+    );
+    transfer_ledger.validate().expect("valid transfer ledger");
+}
+
+#[test]
+fn validate_rejects_unique_registry_records_without_sku_counters() {
+    let mut orphan = SupplyLedger::default();
+    orphan.unique_instances.insert(
+        "inst_orphan".to_string(),
+        UniqueInstanceRecord {
+            sku: "orphan_sku".to_string(),
+            owner_bucket: SupplyOwnerBucket::Player,
+            status: UniqueInstanceStatus::Live,
+        },
+    );
+    let err = orphan
+        .validate()
+        .expect_err("live unique record with absent SKU entry rejected");
+    assert!(
+        matches!(err, SupplyLedgerError::UniqueRegistryMismatch { .. }),
+        "{err:?}"
+    );
+
+    let mut mismatch = SupplyLedger::default();
+    mismatch.skus.insert(
+        "sku_x".to_string(),
+        SkuSupply {
+            minted_units: 1,
+            player_units: 1,
+            unique_units: 0,
+            ..SkuSupply::default()
+        },
+    );
+    mismatch.unique_instances.insert(
+        "inst_x".to_string(),
+        UniqueInstanceRecord {
+            sku: "sku_x".to_string(),
+            owner_bucket: SupplyOwnerBucket::Player,
+            status: UniqueInstanceStatus::Live,
+        },
+    );
+    let err = mismatch
+        .validate()
+        .expect_err("live registry count must match unique_units");
+    assert!(
+        matches!(err, SupplyLedgerError::UniqueRegistryMismatch { .. }),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn partial_locker_move_does_not_mint_supply() {
+    let (mut world, catalog) = common::market_world(T0);
+    let profile = world
+        .create_profile("Locker Ledger", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    let stack_sku = catalog
+        .skus
+        .iter()
+        .find(|sku| {
+            world
+                .catalog
+                .sku(&sku.id)
+                .is_some_and(|meta| meta.stackable)
+        })
+        .expect("stackable sku")
+        .id
+        .clone();
+    let stack_id = world
+        .mint_stack(&profile, &stack_sku, 7, 700, "test", None, None)
+        .expect("mint stack");
+    let minted_before = world.supply_ledger.total_minted_units();
+    let live_before = world.supply_ledger.total_live_units();
+    let sku_minted_before = world
+        .supply_ledger
+        .sku_supply(&stack_sku)
+        .expect("sku ledger")
+        .minted_units;
+    let result = world
+        .move_inventory(
+            &profile,
+            &MoveInventoryRequest {
+                instance_ids: Vec::new(),
+                stacks: vec![StackMoveRequest {
+                    stack_id,
+                    qty: Some(3),
+                }],
+                locker_id: Some("locker_3".to_string()),
+            },
+        )
+        .expect("partial locker move");
+    assert_eq!(result.moved_stack_units, 3);
+    assert_eq!(world.supply_ledger.total_minted_units(), minted_before);
+    assert_eq!(world.supply_ledger.total_live_units(), live_before);
+    assert_eq!(
+        world
+            .supply_ledger
+            .sku_supply(&stack_sku)
+            .expect("sku ledger")
+            .minted_units,
+        sku_minted_before
+    );
+    world
+        .validate_supply_ledger()
+        .expect("partial locker move preserves ledger consistency");
+}
+
+#[test]
+fn collateral_pledge_and_release_do_not_mint_supply() {
+    let (mut world, catalog) = common::market_world(T0);
+    let profile = world
+        .create_profile("Collateral Ledger", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    let stack_sku = catalog
+        .skus
+        .iter()
+        .find(|sku| {
+            world
+                .catalog
+                .sku(&sku.id)
+                .is_some_and(|meta| meta.stackable)
+        })
+        .expect("stackable sku")
+        .id
+        .clone();
+    world
+        .mint_stack(&profile, &stack_sku, 5, 500, "test", None, None)
+        .expect("mint stack");
+    let minted_before = world.supply_ledger.total_minted_units();
+    let live_before = world.supply_ledger.total_live_units();
+    let add_request = CreditCollateralRequest {
+        instance_ids: Vec::new(),
+        stacks: vec![StackLine {
+            sku: stack_sku.clone(),
+            qty: 3,
+        }],
+    };
+    world
+        .add_credit_collateral(&profile, &add_request, T0)
+        .expect("pledge collateral");
+    assert_eq!(world.supply_ledger.total_minted_units(), minted_before);
+    assert_eq!(world.supply_ledger.total_live_units(), live_before);
+    world
+        .validate_supply_ledger()
+        .expect("collateral pledge preserves ledger consistency");
+
+    let remove_request = CreditCollateralRequest {
+        instance_ids: Vec::new(),
+        stacks: vec![StackLine {
+            sku: stack_sku.clone(),
+            qty: 2,
+        }],
+    };
+    world
+        .remove_credit_collateral(&profile, &remove_request, T0)
+        .expect("release partial collateral");
+    assert_eq!(world.supply_ledger.total_minted_units(), minted_before);
+    assert_eq!(world.supply_ledger.total_live_units(), live_before);
+    world
+        .validate_supply_ledger()
+        .expect("collateral release preserves ledger consistency");
+}
+
+#[test]
+fn vault_and_shop_stack_purchases_transfer_without_inflating_mint() {
+    let (mut world, _catalog) = common::market_world(T0);
+    let profile = world
+        .create_profile("Vault Stack Buyer", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    let stack_sku = "sticker-34_stack";
+    assert!(world.is_sku_retail_sellable(stack_sku));
+    assert!(world.vault_concrete_house_qty(stack_sku) > 0);
+    let minted_before = world.supply_ledger.total_minted_units();
+    let live_before = world.supply_ledger.total_live_units();
+    let house_before = world.vault_concrete_house_qty(stack_sku);
+    let quote = engine::vault::sku_quote(&world, stack_sku, Some(&profile)).expect("stack quote");
+    let request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(stack_sku.to_string()),
+            qty: Some(2),
+            expected_unit_price_cents: Some(quote.sale_cents),
+        }],
+        expected_total_cents: None,
+        accept_changed: false,
+    };
+    let result = world
+        .execute_checkout(&profile, &request, T0)
+        .expect("vault stack checkout");
+    assert_eq!(result.purchased_stacks.len(), 1);
+    assert_eq!(world.supply_ledger.total_minted_units(), minted_before);
+    assert_eq!(world.supply_ledger.total_live_units(), live_before);
+    assert!(world.vault_concrete_house_qty(stack_sku) < house_before);
+    world
+        .validate_supply_ledger()
+        .expect("vault stack sale preserves ledger consistency");
+
+    let (mut shop_world, _) = common::market_world(T0);
+    let shop_profile = shop_world
+        .create_profile("Shop Stack Buyer", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    if let Some(profile) = shop_world.profile_mut(&shop_profile) {
+        profile.balances.vault_cents = 1_000_000;
+    }
+    let give_sku = "sticker-34_stack";
+    let receive_sku = "sticker-103_stack";
+    let receive_price = shop_world
+        .catalog
+        .sku(receive_sku)
+        .expect("receive sku")
+        .seed_price_cents
+        .max(1);
+    shop_world
+        .mint_stack(
+            HOUSE_RETAIL_ACTOR,
+            receive_sku,
+            5,
+            receive_price.saturating_mul(5),
+            "vault_initial",
+            None,
+            None,
+        )
+        .expect("house receive stack");
+    shop_world.vault_adjust_stock(receive_sku, 5);
+    shop_world
+        .mint_stack(&shop_profile, give_sku, 5, 500, "test", None, None)
+        .expect("profile give stack");
+    let minted_before = shop_world.supply_ledger.total_minted_units();
+    let live_before = shop_world.supply_ledger.total_live_units();
+    let request = ShopTradeRequest {
+        give_instances: Vec::new(),
+        give_stacks: vec![ShopGiveStackLine {
+            sku: give_sku.to_string(),
+            qty: 4,
+        }],
+        receive_items: vec![ShopReceiveLine {
+            instance_id: None,
+            sku: Some(receive_sku.to_string()),
+            qty: Some(2),
+            expected_unit_price_cents: None,
+        }],
+        expected_give_value_cents: None,
+        expected_receive_value_cents: None,
+        expected_topup_cents: None,
+    };
+    let preview = shop_world
+        .preview_shop_trade(&shop_profile, &request)
+        .expect("shop preview");
+    assert!(preview.valid && preview.can_execute, "{:?}", preview.issues);
+    shop_world
+        .execute_shop_trade(&shop_profile, &request, T0)
+        .expect("shop stack trade");
+    assert_eq!(shop_world.supply_ledger.total_minted_units(), minted_before);
+    assert_eq!(shop_world.supply_ledger.total_live_units(), live_before);
+    shop_world
+        .validate_supply_ledger()
+        .expect("shop stack trade preserves ledger consistency");
+}
+
+#[test]
+fn virtual_offer_pool_generates_slots_above_255() {
+    let (mut world, catalog) = common::market_world(T0);
+    world.rules.vault.intake.initial.unique_skin_stock_range = vec![301, 301];
+    let unique_sku = catalog
+        .skus
+        .iter()
+        .find(|sku| {
+            let Some(meta) = world.catalog.sku(&sku.id) else {
+                return false;
+            };
+            !meta.stackable
+                && world.is_sku_retail_sellable(&sku.id)
+                && meta.min_float_micro.is_some()
+                && meta.max_float_micro.is_some()
+        })
+        .expect("unique float sku")
+        .id
+        .clone();
+    let offers = virtual_offer_pool(&world, &unique_sku);
+    assert_eq!(offers.len(), 301);
+    let ids: BTreeSet<&str> = offers.iter().map(|offer| offer.id.as_str()).collect();
+    assert_eq!(ids.len(), 301);
+    let mut slots: Vec<u32> = offers
+        .iter()
+        .map(|offer| parse_virtual_instance_id(&offer.id).expect("slot").1)
+        .collect();
+    slots.sort_unstable();
+    assert_eq!(slots, (0..=300).collect::<Vec<u32>>());
+    assert_eq!(offers[256].id, virtual_instance_id(&unique_sku, 256));
+    assert_eq!(offers[300].id, virtual_instance_id(&unique_sku, 300));
+}
+
+#[test]
+fn sold_slots_set_is_sorted_u32_above_255() {
+    let state = SkuVaultState {
+        virtual_sold_slots: vec![300, 0, 256, 2],
+        ..SkuVaultState::default()
+    };
+    let (mut world, _) = common::market_world(T0);
+    world.vault.skus.insert("sku".to_string(), state);
+    let slots = world.vault_virtual_sold_slots("sku");
+    assert_eq!(
+        slots.into_iter().collect::<Vec<u32>>(),
+        vec![0, 2, 256, 300]
+    );
 }
 
 #[test]
@@ -693,6 +1274,63 @@ fn owner_classification_covers_profiles_agents_house_and_venue() {
     assert_eq!(
         world.supply_owner_bucket("venue_contact"),
         SupplyOwnerBucket::Venue
+    );
+}
+
+#[test]
+fn snapshot_ledger_bytes_overhead_is_bounded() {
+    let (world, _) = common::market_world(T0);
+    let with_ledger = serde_json::to_vec(&world.to_snapshot_value().expect("snapshot"))
+        .expect("encode")
+        .len();
+    let mut stripped = world.clone();
+    stripped.supply_ledger = SupplyLedger::default();
+    let without_ledger = serde_json::to_vec(&stripped.to_snapshot_value().expect("snapshot"))
+        .expect("encode")
+        .len();
+    assert!(with_ledger > without_ledger);
+    let base_overhead = with_ledger - without_ledger;
+    assert!(
+        base_overhead < 4_000_000,
+        "fresh seeded ledger overhead {base_overhead} bytes"
+    );
+
+    let mut scaled = stripped;
+    for index in 0..1_000u64 {
+        let sku = format!("measure-stack-{index:04}");
+        scaled
+            .supply_ledger
+            .record_mint(&sku, index + 1, SupplyOwnerBucket::Player, None, "measure")
+            .expect("measure stack");
+    }
+    for index in 0..100 {
+        let id = format!("inst_measure_{index:04}");
+        scaled
+            .supply_ledger
+            .record_mint(
+                "measure-unique",
+                1,
+                SupplyOwnerBucket::Player,
+                Some(&id),
+                "measure",
+            )
+            .expect("measure unique");
+    }
+    let scaled_with = serde_json::to_vec(&scaled.to_snapshot_value().expect("snapshot"))
+        .expect("encode")
+        .len();
+    let scaled_overhead = scaled_with - without_ledger;
+    assert!(
+        scaled_overhead > 0,
+        "scaled ledger overhead {scaled_overhead} should be positive"
+    );
+    assert!(
+        scaled_overhead < 1_000_000,
+        "1000 SKU + 100 unique ledger entries overhead {scaled_overhead} bytes"
+    );
+    assert!(
+        scaled_overhead < base_overhead,
+        "unexpected lexicographic sizing: scaled {scaled_overhead} >= base {base_overhead}"
     );
 }
 

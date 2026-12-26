@@ -181,7 +181,7 @@ impl World {
                         stack.origin_source.clone()
                     };
                     let freed =
-                        trial.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+                        trial.construct_stack_with_metadata(crate::inventory::StackMintSpec {
                             owner_id: actor_id.to_string(),
                             sku: sku.clone(),
                             qty: take,

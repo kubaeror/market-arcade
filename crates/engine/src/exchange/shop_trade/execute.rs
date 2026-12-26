@@ -320,6 +320,15 @@ pub(super) fn execute_shop_trade_inner(
                     .instances
                     .get(&give.instance_id)
                     .map(|instance| instance.owner_id.clone());
+                if let Some(old_owner_id) = old_owner.as_deref() {
+                    world.record_supply_transfer(
+                        &give.sku,
+                        1,
+                        old_owner_id,
+                        HOUSE_RETAIL_ACTOR,
+                        Some(&give.instance_id),
+                    )?;
+                }
                 {
                     let instance = world
                         .inventory
@@ -403,16 +412,20 @@ pub(super) fn execute_shop_trade_inner(
                             .filter(|origin| !origin.is_empty())
                     })
                     .unwrap_or("vault");
-                let house_stack_id = world.mint_stack_with_origin_scoped(
-                    HOUSE_RETAIL_ACTOR,
-                    &give.sku,
-                    give.qty,
-                    give.line_value_cents,
-                    "vault_buyback",
-                    origin,
-                    Some(lock_until_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                let house_stack_id = world.transfer_stack_with_metadata(
+                    profile_id,
+                    crate::inventory::StackMintSpec {
+                        owner_id: HOUSE_RETAIL_ACTOR.to_string(),
+                        sku: give.sku.clone(),
+                        qty: give.qty,
+                        cost_basis_total_cents: give.line_value_cents,
+                        source: "vault_buyback".to_string(),
+                        origin_source: origin.to_string(),
+                        unlock_at_ms: Some(lock_until_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        ..crate::inventory::StackMintSpec::default()
+                    },
                 )?;
                 world.vault_adjust_stock(&give.sku, i64::try_from(give.qty).unwrap_or(i64::MAX));
                 let entry = world.record_venue_print(
@@ -484,6 +497,15 @@ pub(super) fn execute_shop_trade_inner(
                         .instances
                         .get(&plan.instance_id)
                         .map(|instance| instance.owner_id.clone());
+                    if let Some(old_owner_id) = old_owner.as_deref() {
+                        world.record_supply_transfer(
+                            &plan.sku,
+                            1,
+                            old_owner_id,
+                            profile_id,
+                            Some(&plan.instance_id),
+                        )?;
+                    }
                     {
                         let instance = world
                             .inventory
@@ -602,6 +624,13 @@ pub(super) fn execute_shop_trade_inner(
                             }
                             instance.owner_id.clone()
                         };
+                        world.record_supply_transfer(
+                            &plan.sku,
+                            1,
+                            &old_owner,
+                            profile_id,
+                            Some(&instance_id),
+                        )?;
                         {
                             let instance =
                                 world.inventory.instances.get_mut(&instance_id).ok_or_else(
@@ -712,23 +741,32 @@ pub(super) fn execute_shop_trade_inner(
                 receive_house_basis_cents =
                     receive_house_basis_cents.saturating_add(plan.house_basis_cents);
                 let promo_purchase = plan.promo_id.is_some();
+                let concrete_qty = plan
+                    .takes
+                    .iter()
+                    .map(|take| take.qty)
+                    .fold(0u64, u64::saturating_add);
                 world.apply_stack_plan(HOUSE_RETAIL_ACTOR, &plan.sku, &plan.takes)?;
                 let locker_id =
                     world.resolve_auto_file_stack_locker(profile_id, &plan.sku, "vault");
-                let stack_id = world.mint_stack_with_metadata(crate::inventory::StackMintSpec {
-                    owner_id: profile_id.to_string(),
-                    sku: plan.sku.clone(),
-                    qty: plan.qty,
-                    cost_basis_total_cents: plan.line_total_cents,
-                    source: "vault".to_string(),
-                    origin_source: plan.origin.clone(),
-                    unlock_at_ms: Some(lock_until_ms),
-                    lock_kind: Some(LockKind::Purchase),
-                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
-                    locker_id,
-                    promo_purchase,
-                    ..crate::inventory::StackMintSpec::default()
-                })?;
+                let stack_id = world.deliver_stack_sale_with_metadata(
+                    HOUSE_RETAIL_ACTOR,
+                    crate::inventory::StackMintSpec {
+                        owner_id: profile_id.to_string(),
+                        sku: plan.sku.clone(),
+                        qty: plan.qty,
+                        cost_basis_total_cents: plan.line_total_cents,
+                        source: "vault".to_string(),
+                        origin_source: plan.origin.clone(),
+                        unlock_at_ms: Some(lock_until_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        locker_id,
+                        promo_purchase,
+                        ..crate::inventory::StackMintSpec::default()
+                    },
+                    concrete_qty,
+                )?;
                 world.vault_record_virtual_stack_sale(&plan.sku, plan.virtual_qty);
                 world.vault_adjust_stock(&plan.sku, -i64::try_from(plan.qty).unwrap_or(i64::MAX));
                 if let Some(promo_id) = &plan.promo_id {

@@ -261,6 +261,14 @@ pub(crate) fn derived_intake_state_with_supply_tier(
     )
 }
 
+/// Records one sold virtual slot once in ascending u32 order.
+fn insert_sold_slot(slots: &mut Vec<u32>, slot: u32) {
+    if !slots.contains(&slot) {
+        slots.push(slot);
+        slots.sort_unstable();
+    }
+}
+
 /// Deterministic stable id for virtual unique offer `slot` of `sku`.
 #[must_use]
 pub fn virtual_instance_id(sku: &str, slot: u32) -> String {
@@ -812,10 +820,7 @@ impl World {
     /// Marks one virtual unique slot sold and decrements tracked stock.
     pub(crate) fn vault_sell_virtual_slot(&mut self, sku: &str, slot: u32) {
         let state = self.vault_ensure_sku_state(sku);
-        if !state.virtual_sold_slots.contains(&slot) {
-            state.virtual_sold_slots.push(slot);
-            state.virtual_sold_slots.sort_unstable();
-        }
+        insert_sold_slot(&mut state.virtual_sold_slots, slot);
         self.vault_adjust_stock(sku, -1);
     }
 
@@ -949,5 +954,32 @@ impl World {
             &meta.category,
             self.vault_supply_tier(sku),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{insert_sold_slot, parse_virtual_instance_id, virtual_instance_id};
+
+    #[test]
+    fn sold_slot_tracking_keeps_u32_slots_sorted_above_255() {
+        let mut slots = Vec::new();
+        insert_sold_slot(&mut slots, 300);
+        insert_sold_slot(&mut slots, 256);
+        insert_sold_slot(&mut slots, 0);
+        insert_sold_slot(&mut slots, 256);
+        assert_eq!(slots, vec![0, 256, 300]);
+    }
+
+    #[test]
+    fn virtual_instance_ids_roundtrip_u32_slots_above_255() {
+        for slot in [256_u32, 300, u32::MAX] {
+            let id = virtual_instance_id("AK-47 | Redline", slot);
+            assert_eq!(
+                parse_virtual_instance_id(&id),
+                Some(("AK-47 | Redline", slot))
+            );
+        }
+        assert_eq!(parse_virtual_instance_id("vinst_4294967296_sku"), None);
     }
 }

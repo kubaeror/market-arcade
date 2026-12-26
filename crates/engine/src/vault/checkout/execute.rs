@@ -203,6 +203,15 @@ impl crate::world::World {
                         .instances
                         .get(&instance_id)
                         .map(|instance| instance.owner_id.clone());
+                    if let Some(old_owner_id) = old_owner.as_deref() {
+                        self.record_supply_transfer(
+                            &sku,
+                            1,
+                            old_owner_id,
+                            profile_id,
+                            Some(&instance_id),
+                        )?;
+                    }
                     if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
                         instance.owner_id = profile_id.to_string();
                         instance.escrow_order_id = None;
@@ -305,6 +314,15 @@ impl crate::world::World {
                             .instances
                             .get(&instance_id)
                             .map(|instance| instance.owner_id.clone());
+                        if let Some(old_owner_id) = old_owner.as_deref() {
+                            self.record_supply_transfer(
+                                &sku,
+                                1,
+                                old_owner_id,
+                                profile_id,
+                                Some(&instance_id),
+                            )?;
+                        }
                         if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
                             instance.owner_id = profile_id.to_string();
                             instance.escrow_order_id = None;
@@ -399,6 +417,10 @@ impl crate::world::World {
                 })?;
                 let takes = plan.takes;
                 let virtual_qty = plan.virtual_qty;
+                let concrete_qty = takes
+                    .iter()
+                    .map(|take| take.qty)
+                    .fold(0u64, u64::saturating_add);
                 let seed_price = self
                     .catalog
                     .sku(&sku)
@@ -432,20 +454,24 @@ impl crate::world::World {
                     stack_origin.as_str()
                 };
                 let locker_id = self.resolve_auto_file_stack_locker(profile_id, &sku, "vault");
-                let stack_id = self.mint_stack_with_metadata(crate::inventory::StackMintSpec {
-                    owner_id: profile_id.to_string(),
-                    sku: sku.clone(),
-                    qty,
-                    cost_basis_total_cents: line_total,
-                    source: "vault".to_string(),
-                    origin_source: origin.to_string(),
-                    unlock_at_ms: Some(lock_until_ms),
-                    lock_kind: Some(LockKind::Purchase),
-                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
-                    locker_id,
-                    promo_purchase: line.promo_id.is_some(),
-                    ..crate::inventory::StackMintSpec::default()
-                })?;
+                let stack_id = self.deliver_stack_sale_with_metadata(
+                    HOUSE_RETAIL_ACTOR,
+                    crate::inventory::StackMintSpec {
+                        owner_id: profile_id.to_string(),
+                        sku: sku.clone(),
+                        qty,
+                        cost_basis_total_cents: line_total,
+                        source: "vault".to_string(),
+                        origin_source: origin.to_string(),
+                        unlock_at_ms: Some(lock_until_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        locker_id,
+                        promo_purchase: line.promo_id.is_some(),
+                        ..crate::inventory::StackMintSpec::default()
+                    },
+                    concrete_qty,
+                )?;
                 self.vault_record_virtual_stack_sale(&sku, virtual_qty);
                 self.vault_adjust_stock(&sku, -i64::try_from(qty).unwrap_or(i64::MAX));
                 if let Some(promo_id) = &line.promo_id {

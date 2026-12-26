@@ -281,6 +281,15 @@ impl crate::world::World {
                         .instances
                         .get(&instance_id)
                         .map(|instance| instance.owner_id.clone());
+                    if let Some(old_owner_id) = old_owner.as_deref() {
+                        self.record_supply_transfer(
+                            &sku,
+                            1,
+                            old_owner_id,
+                            HOUSE_RETAIL_ACTOR,
+                            Some(&instance_id),
+                        )?;
+                    }
                     let instance =
                         self.inventory
                             .instances
@@ -390,16 +399,23 @@ impl crate::world::World {
                     sources
                 };
                 self.apply_stack_plan(profile_id, &sku, &takes)?;
-                let _ = self.mint_stack_with_origin_scoped(
-                    HOUSE_RETAIL_ACTOR,
-                    &sku,
-                    line.qty,
-                    line.line_total_cents,
-                    "vault_buyback",
-                    sold_sources.first().map_or("vault", String::as_str),
-                    Some(lock_until_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                let _ = self.transfer_stack_with_metadata(
+                    profile_id,
+                    crate::inventory::StackMintSpec {
+                        owner_id: HOUSE_RETAIL_ACTOR.to_string(),
+                        sku: sku.clone(),
+                        qty: line.qty,
+                        cost_basis_total_cents: line.line_total_cents,
+                        source: "vault_buyback".to_string(),
+                        origin_source: sold_sources
+                            .first()
+                            .map_or("vault", String::as_str)
+                            .to_string(),
+                        unlock_at_ms: Some(lock_until_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        ..crate::inventory::StackMintSpec::default()
+                    },
                 )?;
                 self.vault_adjust_stock(&sku, i64::try_from(line.qty).unwrap_or(i64::MAX));
                 let _ = self.record_venue_print(

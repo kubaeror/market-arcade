@@ -313,7 +313,7 @@ impl World {
                 };
                 // Each take/lot carries its own source stack lock record; never
                 // copy one stack's lock metadata across a mixed multi-stack line.
-                let id = self.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+                let id = self.construct_stack_with_metadata(crate::inventory::StackMintSpec {
                     owner_id: actor_id.to_string(),
                     sku: lot.sku.clone(),
                     qty: lot.qty,
