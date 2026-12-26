@@ -135,6 +135,9 @@ pub struct QuietIndication {
     pub side: QuietIndicationSide,
     /// SKU id.
     pub sku: String,
+    /// Catalog display name (additive).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Whether the SKU is stackable (unique indications consume instances).
     pub stackable: bool,
     /// Original quantity.
@@ -159,6 +162,9 @@ pub struct QuietCounterpartyItemView {
     pub instance_id: Option<String>,
     /// SKU id.
     pub sku: String,
+    /// Catalog display name (additive).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Units available.
     pub qty: u64,
     /// Float in micro-units for unique instances.

@@ -92,6 +92,14 @@ async fn quiet_http_flow_privacy_no_tape_or_sse_and_structured_errors() {
     }
     let items = indications.json["items"].as_array().expect("indications");
     assert!(items.len() >= 2);
+    for indication in items {
+        let sku = indication["sku"].as_str().expect("indication sku");
+        let name = indication["display_name"]
+            .as_str()
+            .expect("indication display_name");
+        assert!(!name.is_empty());
+        assert_ne!(name, sku);
+    }
     let ask = items
         .iter()
         .find(|indication| indication["side"] == "ask")
@@ -125,6 +133,18 @@ async fn quiet_http_flow_privacy_no_tape_or_sse_and_structured_errors() {
     assert_eq!(history.status, StatusCode::OK);
     assert_eq!(history.json["total"], 1);
     assert_eq!(history.json["items"][0]["cut_bps"], 400);
+    for summary in history.json["items"][0]["receive_instance_summaries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let sku = summary["sku"].as_str().expect("summary sku");
+        let name = summary["display_name"]
+            .as_str()
+            .expect("summary display_name");
+        assert!(!name.is_empty());
+        assert_ne!(name, sku);
+    }
     let deal_id = executed.json["id"].as_str().expect("deal id").to_string();
     let deal = get(
         &app,
@@ -287,7 +307,12 @@ async fn quiet_counterparty_inventories_gate_and_shape() {
     let positions = first["items"].as_array().expect("inventory items");
     assert!(!positions.is_empty());
     for position in positions {
-        assert!(position["sku"].as_str().is_some());
+        let sku = position["sku"].as_str().expect("position sku");
+        let name = position["display_name"]
+            .as_str()
+            .expect("position display_name");
+        assert!(!name.is_empty());
+        assert_ne!(name, sku);
         assert!(position["fvm_cents"].as_i64().is_some_and(|fvm| fvm >= 0));
         assert!(position["qty"].as_u64().is_some_and(|qty| qty > 0));
         match position["kind"].as_str() {

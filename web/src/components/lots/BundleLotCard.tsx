@@ -47,7 +47,7 @@ export function BundleLotCard({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <h3 className="truncate font-display text-sm font-semibold text-text">
-              {lotTitle(lot)}
+              {lotTitle(lot, { lookup })}
             </h3>
             <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
             {own && <Badge tone="lavender">Your lot</Badge>}

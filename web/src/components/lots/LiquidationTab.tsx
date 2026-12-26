@@ -134,7 +134,7 @@ export function LiquidationTab({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="truncate font-display text-xs font-semibold text-text">
-                        {lotTitle(lot)}
+                        {lotTitle(lot, { lookup })}
                       </p>
                       <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
                       <Badge tone="outline">{firm}</Badge>
@@ -202,7 +202,7 @@ function LiquidationCard({
             {leading && <Badge tone="profit">You lead</Badge>}
           </div>
           <h3 className="mt-1.5 line-clamp-2 font-display text-sm leading-snug font-semibold text-text">
-            {lotTitle(lot)}
+            {lotTitle(lot, { lookup })}
           </h3>
           <p className="mt-0.5 text-micro text-text3">
             <span className="num" title={lot.id}>

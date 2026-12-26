@@ -62,7 +62,7 @@ export function BundleLotsTab({
       setBuyTarget(null)
       setBuyError(null)
       toast.success(
-        `Bought ${lotTitle(lot)} for ${formatUsd(lot.settlement?.hammer_cents ?? lot.current_price_cents)} — items delivered with a 30-minute Market lock (available on Vault/Trade immediately).`,
+        `Bought ${lotTitle(lot, { lookup })} for ${formatUsd(lot.settlement?.hammer_cents ?? lot.current_price_cents)} — items delivered with a 30-minute Market lock (available on Vault/Trade immediately).`,
         'Bundle lot purchased',
       )
     },
@@ -208,7 +208,7 @@ export function BundleLotsTab({
           <div className="space-y-2 text-xs">
             <div className="flex justify-between">
               <span className="text-text3">Lot</span>
-              <span className="font-semibold text-text">{lotTitle(buyTarget)}</span>
+              <span className="font-semibold text-text">{lotTitle(buyTarget, { lookup })}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-text3">Positions / units</span>

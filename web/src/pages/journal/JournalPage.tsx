@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { ArrowRight, BookOpen, Download, Lock, RefreshCw } from 'lucide-react'
 
 import { errorMessage, isApiError } from '../../api/client'
+import { useCatalogNames } from '../../hooks/useCatalogNames'
 import {
   useDeleteTradeJournalNote,
   useJournalSources,
@@ -56,12 +57,23 @@ export function JournalPage() {
     () => journalQuery.data?.items ?? [],
     [journalQuery.data?.items],
   )
+  const journalSkus = useMemo(
+    () => [
+      ...tapeItems.map((entry) => entry.sku),
+      ...quietItems.flatMap((entry) => [
+        ...entry.give_stacks.map((line) => line.sku),
+        ...entry.receive_stacks.map((line) => line.sku),
+      ]),
+    ],
+    [tapeItems, quietItems],
+  )
+  const catalogNames = useCatalogNames(journalSkus)
 
   const entries = useMemo(() => {
     if (!profileId) return []
-    const base = buildJournalEntries(profileId, tapeItems, quietItems)
+    const base = buildJournalEntries(profileId, tapeItems, quietItems, catalogNames)
     return annotateEntries(base, annotationsById(annotationList))
-  }, [profileId, tapeItems, quietItems, annotationList])
+  }, [profileId, tapeItems, quietItems, annotationList, catalogNames])
 
   const allTags = useMemo(() => {
     const map = new Map<string, string>()

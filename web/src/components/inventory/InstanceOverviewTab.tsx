@@ -152,6 +152,7 @@ export function InstanceOverviewTab({
       const message = stickerScrapeErrorMessage(error, {
         entry,
         stickerSku: scrapeTarget.sticker.sticker_sku,
+        stickerName: resolveStickerName(scrapeTarget.sticker.sticker_sku),
         slot,
       })
       setScrapeError(message)
@@ -210,12 +211,14 @@ export function InstanceOverviewTab({
                 {entry.base_name || entry.name}
               </dd>
             </div>
-            <div className="sm:col-span-3">
-              <dt className="text-[10px] tracking-wide text-text3 uppercase">Identifiers</dt>
+            <details className="sm:col-span-3">
+              <summary className="cursor-pointer text-[10px] tracking-wide text-text3 uppercase">
+                Technical identifiers
+              </summary>
               <dd className="num mt-0.5 break-all text-[10px] text-text3" title={`${entry.sku} · ${entry.base_id}`}>
                 SKU {entry.sku} · Base {entry.base_id}
               </dd>
-            </div>
+            </details>
             <div>
               <dt className="text-[10px] tracking-wide text-text3 uppercase">Category</dt>
               <dd className="mt-0.5 text-text">{entry.category_name}</dd>
@@ -276,7 +279,9 @@ export function InstanceOverviewTab({
                     className="num mt-0.5 text-text2"
                     title={entry.container_key_sku ?? undefined}
                   >
-                    {entry.container_key_sku ? skuDisplayName(entry.container_key_sku) : 'Keyless'}
+                    {entry.container_key_sku
+                      ? entry.container_key_name || skuDisplayName(entry.container_key_sku)
+                      : 'Keyless'}
                   </dd>
                 </div>
                 <div>

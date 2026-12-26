@@ -12,9 +12,15 @@ import { VENUE_LABEL, VENUE_TONE } from '../../../lib/news'
 import { Badge } from '../../ui/Badge'
 import { LineChart } from '../../ui/LineChart'
 import { Table, TBody, TD, TH, THead, TR } from '../../ui/Table'
-import { skuDisplayName } from '../../../lib/skuDisplay'
+import { resolveSkuName, type SkuNameSource } from '../../../lib/itemNames'
 
-export function OfflineReportDetails({ report }: { report: OfflineReport }) {
+export function OfflineReportDetails({
+  report,
+  names,
+}: {
+  report: OfflineReport
+  names?: SkuNameSource
+}) {
   const fills = report.fills ?? []
   const indexHistory = (report.index_history ?? []).map((point) => ({
     t: point.at_ms,
@@ -64,9 +70,9 @@ export function OfflineReportDetails({ report }: { report: OfflineReport }) {
                           </TD>
                           <TD
                             className="max-w-[160px] truncate text-[10px]"
-                            title={`${skuDisplayName(fill.sku)} · ${fill.sku}`}
+                            title={`${resolveSkuName(fill.sku, names)} · ${fill.sku}`}
                           >
-                            {skuDisplayName(fill.sku)}
+                            {resolveSkuName(fill.sku, names)}
                           </TD>
                           <TD className="text-[10px] capitalize">
                             {fill.role}
@@ -142,7 +148,7 @@ export function OfflineReportDetails({ report }: { report: OfflineReport }) {
                           </Badge>
                           {leak.headline}
                           <span className="num ml-1 text-[10px] text-text3">
-                            {skuDisplayName(leak.sku)} · {formatWorldTime(leak.at_ms)}
+                            {resolveSkuName(leak.sku, names)} · {formatWorldTime(leak.at_ms)}
                           </span>
                         </li>
                       ))}

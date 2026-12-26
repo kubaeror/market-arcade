@@ -41,7 +41,7 @@ export function AuctionCard({
     <header className="flex items-start justify-between gap-2">
       <div className="min-w-0">
         <h3 className="line-clamp-2 font-display text-sm leading-snug font-semibold text-text">
-          {lotTitle(lot)}
+          {lotTitle(lot, { lookup })}
         </h3>
         <p className="mt-0.5 text-micro text-text3">
           <span className="num" title={lot.id}>

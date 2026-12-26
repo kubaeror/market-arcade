@@ -8,13 +8,16 @@ import type {
   TradeJournalAnnotation,
 } from '../api/types'
 import { centsToPlainDollar } from './format'
-import { skuDisplayName } from './skuDisplay'
+import { exportItemName } from './exportSanitize'
+import type { SkuNameSource } from './itemNames'
 
 export interface JournalEntryModel {
   id: string
   atMs: number
   venue: string
   sku: string
+  /** Catalog-resolved item name when available (never a raw id). */
+  itemName: string
   side: 'buy' | 'sell' | 'deal' | 'other'
   qty: number
   priceCents: number | null
@@ -36,6 +39,7 @@ export function buildJournalEntries(
   profileId: string,
   tapeEntries: TapeEntry[],
   quietEntries: QuietLedgerEntry[],
+  names?: SkuNameSource,
 ): JournalEntryModel[] {
   const entries: JournalEntryModel[] = []
   for (const tape of tapeEntries) {
@@ -44,11 +48,13 @@ export function buildJournalEntries(
     if (!isBuy && !isSell) {
       continue
     }
+    const itemName = exportItemName(tape.sku, names)
     entries.push({
       id: `tape-${tape.id}`,
       atMs: tape.world_time_ms,
       venue: tape.venue,
       sku: tape.sku,
+      itemName,
       side: isBuy ? 'buy' : 'sell',
       qty: tape.qty,
       priceCents: tape.unit_price_cents,
@@ -56,7 +62,7 @@ export function buildJournalEntries(
       feeCents: tape.fee_cents ?? null,
       pnlCents: null,
       costCents: tape.gross_cents,
-      summary: `${isBuy ? 'Bought' : 'Sold'} ${tape.qty} × ${skuDisplayName(tape.sku)} on ${tape.venue}`,
+      summary: `${isBuy ? 'Bought' : 'Sold'} ${tape.qty} × ${itemName} on ${tape.venue}`,
       isPrivate: false,
     })
   }
@@ -68,11 +74,15 @@ export function buildJournalEntries(
       quiet.receive_instances.length +
       stacks.reduce((total, stack) => total + stack.qty, 0)
     const value = quiet.give_value_cents || quiet.receive_value_cents
+    const itemName = stacks[0]?.sku
+      ? exportItemName(stacks[0].sku, names)
+      : (quiet.label || 'Quiet Desk deal')
     entries.push({
       id: `quiet-${quiet.id}`,
       atMs: quiet.at_ms,
       venue: 'quiet',
       sku,
+      itemName,
       side: 'deal',
       qty,
       priceCents: qty > 0 ? Math.round(value / qty) : null,
@@ -266,6 +276,7 @@ export const JOURNAL_CSV_HEADER = [
   'world_or_event_time_ms',
   'entry_id',
   'venue',
+  'item_name',
   'sku',
   'side',
   'qty',
@@ -284,6 +295,7 @@ export function journalEntriesToCsv(entries: JournalEntryView[]): string {
       String(entry.atMs),
       entry.id,
       entry.venue,
+      entry.itemName,
       entry.sku,
       entry.side,
       String(entry.qty),

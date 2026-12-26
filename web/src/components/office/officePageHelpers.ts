@@ -8,6 +8,7 @@ import type {
   OfficeSlots,
 } from '../../api/types'
 import type { OfficeSlotRef } from '../../lib/office'
+import { itemDisplayName } from '../../lib/skuDisplay'
 
 export function layoutCounts(slots: OfficeSlots): { wall: number; floor: number; display: number } {
   return { wall: slots.wall, floor: slots.desk_floor, display: slots.display }
@@ -125,7 +126,7 @@ export function buildOfficeDisplayItems(
       kind: item.kind,
       id: item.id,
       sku: item.sku,
-      name: item.sku || 'Showcase item',
+      name: item.sku ? itemDisplayName({ sku: item.sku }) : 'Unavailable showcase item',
       category: null,
       stickers: 0,
     })

@@ -2856,12 +2856,17 @@ iceberg groups:
 }
 ```
 
-`LadderView` includes `id`, `owner_id`, `sku`, `side`, `total_qty`,
+`LadderView` includes `id`, `owner_id`, `sku`, `display_name?` (additive catalog
+name), `side`, `total_qty`,
 `start_price_cents`, `end_price_cents`, `steps`, `distribution`,
 `created_at_ms`, `cancelled`, `cancelled_at_ms`, derived `status`
 (`open`|`partial`|`filled`|`cancelled`), `filled_qty`,
 `remaining_escrow_cents`, `remaining_escrow_units`, and `children[]`
 (`order_id`, `price_cents`, `qty`, `filled_qty`, `remaining_qty`, `status`).
+
+`LadderView` and `IcebergView` owner rows include additive `display_name?`
+resolved from the catalog; `OrderView` rows in this response carry the same
+additive `display_name?`.
 
 **Errors:** auth/session errors; `400 invalid_request` for unknown status.
 
@@ -3726,7 +3731,7 @@ Each line has exactly one of `instance_id` (unique skin, qty 1) or `sku`
 change detection. Response fields (top level plus `revision`, `world_time_ms`):
 `lines` (`index`, `kind`, `instance_id`, `sku`, `qty`, `unit_price_cents`,
 `promo_id`, `promo_discount_bps`, `promo_available_units`, `promo_qty_limit`,
-`available`, `valid`, `line_total_cents`, `reason`), `changed_lines` (`index`, `sku`, `display_name?`, `instance_id`,
+`available`, `valid`, `line_total_cents`, `reason`, additive `display_name?`), `changed_lines` (`index`, `sku`, `display_name?`, `instance_id`,
 `expected_unit_price_cents`, `current_unit_price_cents`, `available`, `reason`,
 `message`; reason codes `price_changed`, `out_of_stock`, `promo_changed`,
 `instance_unavailable`, `total_changed`), `total_cents`,
@@ -3832,7 +3837,8 @@ Requires active session cookie. Request body:
 Combine repeated SKUs into one stack line; unique lines require `qty` 1 (or
 omitted). Items must be owned, unlocked and not escrowed. Preview returns
 `revision`, `world_time_ms`, `lines` (`index`, `kind`, `instance_id`, `sku`,
-`qty`, `unit_price_cents`, `line_total_cents`, `retail_sale_cents`,
+`display_name?` (additive catalog name), `qty`, `unit_price_cents`,
+`line_total_cents`, `retail_sale_cents`,
 `intake_state`, `category_state`), `total_cents`, `item_count`, `quota`
 (`used_units`, `used_value_cents`, `used_sku_units`, `limit_units`,
 `limit_value_cents`, `per_sku_limit_units`, `mina_bonus_bps`, `window_ms`,
@@ -4704,9 +4710,9 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   `RevisionEnvelope<OpenGameCasesResult>` (`record_id`, `serial`, `case_id`,
   `qty`, `price_per_open_cents`, `total_cost_cents`, `outcomes`,
   `total_estimated_value_cents`, `best_value_cents`, `big_pull_count`,
-  `message`) where each outcome is `{kind, item_id, sku,
+  `message`) where each outcome is `{kind, item_id, sku, display_name?,
   estimated_value_cents, roll_bps, float_micro?, pattern_tier?,
-  pattern_seed?}`. The compact `qty=100` body is at most `32,768` bytes
+  pattern_seed?}` (`display_name?` is the additive catalog display name). The compact `qty=100` body is at most `32,768` bytes
   (`GAME_WIRE_MAX_BYTES`). Errors: `400 insufficient_funds` (extras
   `required_cents`/`available_cents`), `400 invalid_game_request`,
   `404 game_case_not_found`, `409 game_case_unavailable_season`, `409
@@ -5555,14 +5561,17 @@ collectibles and souvenir-only stickers are excluded; see
   `partner_id`, optional `give_instances[]`, `give_stacks[{sku,qty}]`,
   `receive_instances[]`, `receive_stacks[{sku,qty}]`, `profile_topup_cents`,
   `partner_topup_cents`, `message`. Returns `ExchangePreview` with quoted
-  give/receive lines, `profile_gives_value_cents`,
+  give/receive lines (each line carries additive `display_name?` resolved from
+  the catalog), `profile_gives_value_cents`,
   `partner_gives_value_cents`, `commission_bps/cents`, required/available
   Vault balances, affordability flags, `decision`
   (`accept|counter|decline|manual`), `counter_profile_topup_cents?`, `reason?`,
   `expires_at_ms`.
 - `POST /api/exchange/offers` — auth; creates an offer and returns
   `ExchangeOffer` (`id`, `status`: `pending|accepted|countered|declined|
-  cancelled|expired`, terms, `settlement?`). Non-profile partners evaluate
+  cancelled|expired`, terms, `settlement?`, additive `instance_details[]` for
+  partner unique instances with `instance_id`, `sku`, `display_name?`, float/
+  edition/pattern metadata). Non-profile partners evaluate
   immediately: acceptable offers settle atomically (`accepted`); close offers
   become `countered`; poor offers become `declined`; local-profile offers stay
   `pending` in the other profile's inbox and push one idempotent
@@ -5693,10 +5702,12 @@ or ETag/cache write).
     value does not exceed receive value; `can_execute` additionally requires no
     `changed_lines`, sufficient Vault Balance and positive receive value.
   - `give_lines[]`: `index`, `kind` (`instance|stack`), `instance_id?`, `sku`,
-    `qty`, `unit_fvm_cents`, `unit_value_cents`, `line_value_cents`,
+    `display_name?` (additive catalog name), `qty`, `unit_fvm_cents`,
+    `unit_value_cents`, `line_value_cents`,
     `promo_purchase`, `promo_guard_cap_cents?` (per-unit A-1 cap for unique
     instances, guarded line total for stacks; present when `promo_purchase`).
-  - `receive_lines[]`: `index`, `kind`, `instance_id?`, `sku`, `qty`, `valid`,
+  - `receive_lines[]`: `index`, `kind`, `instance_id?`, `sku`, `display_name?`
+    (additive catalog name), `qty`, `valid`,
     `reason?` (`out_of_stock|promo_changed|instance_unavailable`), `available`,
     `stock_units`, `normal_unit_price_cents`, `unit_price_cents`,
     `promo_savings_cents`, `line_total_cents`, `promo?` (`PromoView`),
@@ -5837,7 +5848,9 @@ unique instances get OTC pedigree. Desk cash/inventory never go negative.
   non-tradable SKUs/bases are excluded from the board, detail, matches and
   my-list (direct reads return `404 wanted_ad_not_found`); terminal
   filled/cancelled/expired ads remain visible as history. Each
-  `WantedAdView` flattens `WantedAd` and adds `match_units` and `for_you`
+  `WantedAdView` flattens `WantedAd`, adds `match_units`, `for_you` and
+  additive resolved display names `sku_display_name?`, `base_display_name?`,
+  `required_sticker_display_name?` (catalog names for criteria targets)
   (units in the viewer's inventory matching the criteria, respecting
   unlocked/unescrowed/locks). `poster` accepts `profile`, `contact`, `bot` or
   an exact poster id.
@@ -5909,14 +5922,16 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
 - `GET /api/quiet/indications` — auth; active indications `{ items:
   QuietIndication[], total, revision, world_time_ms }` (`id`,
   `counterparty_id`, anonymous `label`, `side: "bid"|"ask"`, `sku`,
-  `stackable`, `qty_total`, `qty_remaining`, `pct_bps`, timestamps). Only
+  `display_name?` (additive catalog name), `stackable`, `qty_total`,
+  `qty_remaining`, `pct_bps`, timestamps). Only
   active indications on tradable SKUs are returned; legacy non-tradable
   indications are ignored and removed on hydration.
 - `GET /api/quiet/counterparties` — auth; Cipher-gated private book list for the
   Quiet deal builder `{ items: QuietCounterpartyInventoryView[], total, revision,
   world_time_ms }`. Each row exposes opaque `id`, anonymous `label`, `archetype`,
   finite `capital_cents` and available `items` (`kind`, `instance_id?`, `sku`,
-  `qty`, `float_micro?`, additive `floatless: bool` with `float_micro: null` for
+  `display_name?` (additive catalog name), `qty`, `float_micro?`, additive
+  `floatless: bool` with `float_micro: null` for
   floatless uniques, `wear?`, `edition?`, `pattern_tier?`, `sticker_count`,
   `fvm_cents`). Own-profile only; `?profile_id=` for another profile returns
   `403 forbidden`.
@@ -5925,14 +5940,18 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
   `resume_threshold` 70, `penalty_bps`, `leak_count`, `last_leak_tier?`).
 - `GET /api/quiet/history` — auth; own private ledger newest first
   (`items: QuietLedgerEntry[]`) with deal, counterparty label/archetype,
-  items, FVM/values, cut, top-ups, realized P&L, allocated basis, exposure
+  items, additive `give_instance_summaries?`/`receive_instance_summaries?`
+  rows (`instance_id`, `sku`, `display_name?`, `qty`), FVM/values, cut,
+  top-ups, realized P&L, allocated basis, exposure
   before/after, `leaked`, `leak_tier?`, `leaked_at_ms?`. Never returns other
   profiles.
 - `GET /api/quiet/deals?status=` — auth; own deals `{ items: QuietDeal[],
   total, revision, world_time_ms }`; open legacy deals containing non-tradable
   items/indications are hidden.
 - `GET /api/quiet/deals/{id}` — auth; own deal only (`QuietDeal` includes
-  terms, status, `escrow?`, `settlement?`); hidden legacy open non-tradable
+  terms, status, additive `give_instance_summaries?`/
+  `receive_instance_summaries?` rows (`instance_id`, `sku`, `display_name?`,
+  `qty`), `escrow?`, `settlement?`); hidden legacy open non-tradable
   deals return `404 quiet_deal_not_found`.
 - `POST /api/quiet/quote` and `POST /api/quiet/preview` — auth. Body is
   either an indication request `{ indication_id, qty, give_instances?,
@@ -6226,7 +6245,8 @@ resets trust/quests/flags/contacts.
 `QuestView` fields: `id, category, path, title, description, giver, chapter,
 act, status, visibility, reset_group, period_key, accepted_at_ms,
 completed_at_ms, claimed_at_ms, expires_at_ms, chosen_choice, objectives[],
-optional_objectives[], choices[], rewards[], prerequisites, time_limit_ms,
+optional_objectives[], choices[], rewards[] (loot rewards include additive
+`loot.loot_name?` resolved from the catalog), prerequisites, time_limit_ms,
 repeatable, precomplete_on_activate, requires_active_path, contact_questline,
 milestone, journal, tags[], tracked, optional_done, in_current_pool`.
 Each objective row is `{ kind, target_count, current_count,

@@ -384,6 +384,8 @@ export function StickerCraftModal({
                 previewLoading={previewLoading}
                 activePreview={activePreview}
                 previewError={previewError}
+                stickerPreviews={instance.sticker_previews}
+                stickerNames={stickerNames}
               />
             </div>
           )}

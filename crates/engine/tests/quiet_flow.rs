@@ -58,6 +58,24 @@ fn quiet_gate_indications_cut_basis_and_no_public_prints() {
     unlock_cipher(&mut world, &alice, 1);
     let indications = world.quiet_indications(&alice).expect("indications");
     assert!(indications.len() >= 5);
+    for indication in &indications {
+        let expected = world.catalog.display_name_for_sku(&indication.sku);
+        assert_eq!(
+            indication.display_name, expected,
+            "quiet indication should expose catalog display name"
+        );
+        assert!(indication.display_name.is_some());
+    }
+    let counterparties = world
+        .quiet_counterparty_inventories(&alice)
+        .expect("counterparty inventories");
+    for item in counterparties.iter().flat_map(|cp| cp.items.iter()) {
+        assert_eq!(
+            item.display_name,
+            world.catalog.display_name_for_sku(&item.sku),
+            "quiet counterparty item should expose catalog display name"
+        );
+    }
     assert!(
         indications
             .iter()
@@ -144,6 +162,26 @@ fn quiet_gate_indications_cut_basis_and_no_public_prints() {
     assert_eq!(history.len(), 1);
     assert!(!history[0].leaked);
     assert_eq!(history[0].cut_bps, 400);
+    if !ask.stackable {
+        assert_eq!(deal.receive_instance_summaries.len(), 1);
+        let summary = &deal.receive_instance_summaries[0];
+        assert_eq!(summary.sku, ask.sku);
+        assert_eq!(summary.qty, 1);
+        assert!(summary.display_name.is_some());
+        assert_ne!(summary.display_name.as_deref(), Some(summary.sku.as_str()));
+        assert_eq!(history[0].receive_instance_summaries.len(), 1);
+        assert_eq!(history[0].receive_instance_summaries[0].sku, ask.sku);
+        assert!(
+            history[0].receive_instance_summaries[0]
+                .display_name
+                .is_some()
+        );
+        let listed = world
+            .quiet_deals(&alice, &QuietHistoryFilter::default())
+            .expect("deals");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].receive_instance_summaries.len(), 1);
+    }
     let exposure = world.quiet_exposure(&alice).expect("exposure");
     assert!(exposure.exposure > 0);
     // Another profile cannot read the deal or history (privacy).

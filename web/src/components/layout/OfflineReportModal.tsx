@@ -5,6 +5,7 @@ import { ChevronDown, ChevronUp, Newspaper, Radio, Wallet } from 'lucide-react'
 import type { OfflineReport, OfflineReportSummary } from '../../api/types'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
+import type { SkuNameSource } from '../../lib/itemNames'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ErrorState } from '../ui/States'
@@ -23,6 +24,7 @@ export function OfflineReportModal({
   onRetry,
   onAck,
   acking,
+  names,
 }: {
   open: boolean
   onClose: () => void
@@ -33,6 +35,7 @@ export function OfflineReportModal({
   onRetry: () => void
   onAck: () => void
   acking: boolean
+  names?: SkuNameSource
 }) {
   const [showDetails, setShowDetails] = useState(false)
 
@@ -137,7 +140,7 @@ export function OfflineReportModal({
 
           {showDetails && report && (
             <div id="offline-report-details">
-              <OfflineReportDetails report={report} />
+              <OfflineReportDetails report={report} names={names} />
             </div>
           )}
 

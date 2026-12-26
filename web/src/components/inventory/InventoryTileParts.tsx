@@ -19,7 +19,7 @@ import {
   lockPrefixForItem,
 } from '../../lib/locks'
 import { Badge } from '../ui/Badge'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { resolvedStickerName } from '../../lib/stickerSlots'
 
 export function SourceIcon({ source, className }: { source: string; className?: string }) {
   const Icon = SOURCE_ICONS[source] ?? Tag
@@ -83,7 +83,7 @@ export function StickerDots({ entry }: { entry: InventoryItem }) {
         .map((sticker) => (
           <span
             key={`${sticker.slot}-${sticker.sticker_sku}`}
-            title={`Slot ${sticker.slot + 1}: ${skuDisplayName(sticker.sticker_sku)}`}
+            title={`Slot ${sticker.slot + 1}: ${resolvedStickerName(sticker.sticker_sku, entry.sticker_previews)}`}
             className="flex size-4 items-center justify-center rounded border border-line bg-raised text-micro font-semibold text-text2"
           >
             {sticker.slot + 1}

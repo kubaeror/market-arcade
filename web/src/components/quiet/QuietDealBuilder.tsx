@@ -114,7 +114,12 @@ export function QuietDealBuilder({
     [counterparties, counterpartyId],
   )
   const indicationName = indication
-    ? itemDisplayName({ name: indicationInventory[0]?.name, sku: indication.sku })
+    ? itemDisplayName({
+        name:
+          indication.display_name ??
+          indicationInventory.find((item) => item.sku === indication.sku)?.name,
+        sku: indication.sku,
+      })
     : null
 
   const giveTopupParsed = useMemo(() => parseTopup(profileTopup), [profileTopup])

@@ -6,8 +6,8 @@ import { shortRef } from '../../lib/actorLabels'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { cn } from '../../lib/cn'
 import { formatSignedUsd, formatUsd, formatWorldTime } from '../../lib/format'
-import { leakTierLabel, quietArchetypeLabel, quietPctLabel } from '../../lib/quiet'
-import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
+import { leakTierLabel, quietArchetypeLabel, quietInstanceLineLabels, quietPctLabel } from '../../lib/quiet'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { SkeletonRows } from '../ui/Skeleton'
@@ -15,13 +15,14 @@ import { EmptyState, ErrorState } from '../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 
 function lineList(
-  instances: string[],
-  stacks: Array<{ sku: string; qty: number }>,
+  entry: QuietLedgerEntry,
+  side: 'give' | 'receive',
   lookup: ReadonlyMap<string, MarketItemSummary>,
 ): string {
+  const stacks = side === 'give' ? entry.give_stacks : entry.receive_stacks
   const parts = [
     ...stacks.map((line) => `${itemDisplayName({ name: lookup.get(line.sku)?.name, sku: line.sku })} ×${line.qty}`),
-    ...instances.map((id) => instanceDisplayName(id)),
+    ...quietInstanceLineLabels(entry, side),
   ]
   return parts.length > 0 ? parts.join(', ') : 'No items'
 }
@@ -117,8 +118,8 @@ export function QuietHistoryPanel({
                   </Badge>
                 </TD>
                 <TD className="max-w-[190px] text-body-lg text-text2">
-                  <p className="truncate" title={lineList(entry.give_instances, entry.give_stacks, skuLookup)}>
-                    {lineList(entry.give_instances, entry.give_stacks, skuLookup)}
+                  <p className="truncate" title={lineList(entry, 'give', skuLookup)}>
+                    {lineList(entry, 'give', skuLookup)}
                   </p>
                   <p className="num mt-0.5 text-micro text-text3">
                     {formatUsd(entry.give_value_cents)} · {quietPctLabel(entry.give_pct_bps)} · FVM{' '}
@@ -126,8 +127,8 @@ export function QuietHistoryPanel({
                   </p>
                 </TD>
                 <TD className="max-w-[190px] text-body-lg text-text2">
-                  <p className="truncate" title={lineList(entry.receive_instances, entry.receive_stacks, skuLookup)}>
-                    {lineList(entry.receive_instances, entry.receive_stacks, skuLookup)}
+                  <p className="truncate" title={lineList(entry, 'receive', skuLookup)}>
+                    {lineList(entry, 'receive', skuLookup)}
                   </p>
                   <p className="num mt-0.5 text-micro text-text3">
                     {formatUsd(entry.receive_value_cents)} · {quietPctLabel(entry.receive_pct_bps)} · FVM{' '}

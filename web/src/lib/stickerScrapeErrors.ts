@@ -5,6 +5,8 @@ import { itemDisplayName, skuDisplayName } from './skuDisplay'
 export interface StickerScrapeErrorContext {
   entry: Pick<InventoryItem, 'name' | 'base_name' | 'sku' | 'base_id'>
   stickerSku: string
+  /** Optional catalog/preview display name resolved by the caller. */
+  stickerName?: string | null
   /** Zero-based slot used by the API; user-facing copy is 1-based. */
   slot: number
 }
@@ -23,7 +25,7 @@ const STALE_SCRAPE_ERROR_CODES = new Set([
  */
 export function stickerScrapeErrorMessage(
   error: unknown,
-  { entry, stickerSku, slot }: StickerScrapeErrorContext,
+  { entry, stickerSku, stickerName: resolvedStickerName, slot }: StickerScrapeErrorContext,
 ): string {
   const instanceName = itemDisplayName({
     name: entry.name,
@@ -31,7 +33,7 @@ export function stickerScrapeErrorMessage(
     sku: entry.sku,
     base_id: entry.base_id,
   })
-  const stickerName = skuDisplayName(stickerSku)
+  const stickerName = resolvedStickerName?.trim() || skuDisplayName(stickerSku)
   const slotNumber = slot + 1
 
   if (isApiError(error)) {

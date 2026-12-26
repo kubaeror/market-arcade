@@ -1,10 +1,10 @@
 import { AlertTriangle, Sparkles } from 'lucide-react'
 
-import type { StickerCraftPreviewResponse } from '../../api/types'
+import type { StickerCraftPreviewResponse, StickerPreview } from '../../api/types'
 import { formatPercentBps, formatUsd } from '../../lib/format'
+import { resolvedStickerName } from '../../lib/stickerSlots'
 import { InlineError } from '../ui/States'
 import { SkeletonRows } from '../ui/Skeleton'
-import { skuDisplayName } from '../../lib/skuDisplay'
 
 /** Right-hand craft preview (basis, uplift, slot plan) and irreversibility warning. */
 export function StickerCraftSummary({
@@ -13,12 +13,16 @@ export function StickerCraftSummary({
   previewLoading,
   activePreview,
   previewError,
+  stickerPreviews,
+  stickerNames,
 }: {
   freeSlots: number
   totalSelected: number
   previewLoading: boolean
   activePreview: StickerCraftPreviewResponse | null
   previewError: unknown
+  stickerPreviews?: StickerPreview[]
+  stickerNames?: Record<string, string>
 }) {
   return (
     <div className="space-y-2.5">
@@ -85,7 +89,8 @@ export function StickerCraftSummary({
                       key={`${plan.slot}-${plan.sticker_sku}`}
                       className="text-[11px] text-text2"
                     >
-                      Slot {plan.slot + 1}: {skuDisplayName(plan.sticker_sku)}
+                      Slot {plan.slot + 1}:{' '}
+                      {resolvedStickerName(plan.sticker_sku, stickerPreviews, stickerNames)}
                     </p>
                   ))}
                 </dd>

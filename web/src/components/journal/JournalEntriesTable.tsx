@@ -140,9 +140,9 @@ export function JournalEntriesTable({
                               <Link
                                 to={`/market/${encodeURIComponent(entry.sku)}`}
                                 className="block max-w-[220px] truncate text-xs font-medium text-text hover:text-lavender-dim"
-                                title={`${itemDisplayName({ name: lookup.get(entry.sku)?.name, sku: entry.sku })} · ${entry.sku}`}
+                                title={`${itemDisplayName({ name: lookup.get(entry.sku)?.name ?? entry.itemName, sku: entry.sku })}`}
                               >
-                                {itemDisplayName({ name: lookup.get(entry.sku)?.name, sku: entry.sku })}
+                                {itemDisplayName({ name: lookup.get(entry.sku)?.name ?? entry.itemName, sku: entry.sku })}
                               </Link>
                             )}
                             <span className="num block max-w-[220px] truncate text-micro text-text3">

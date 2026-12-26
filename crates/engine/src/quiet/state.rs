@@ -91,6 +91,26 @@ pub struct QuietDealSettlement {
     pub settled_at_ms: i64,
 }
 
+/// One concrete instance line summary attached to Quiet deal/history payloads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct QuietInstanceSummary {
+    /// Unique instance id.
+    pub instance_id: String,
+    /// Resolved SKU id.
+    #[serde(default)]
+    pub sku: String,
+    /// Catalog display name (additive, absent only if unknown).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// Units represented by this line (always 1 for unique instances).
+    #[serde(default = "default_summary_qty")]
+    pub qty: u64,
+}
+
+const fn default_summary_qty() -> u64 {
+    1
+}
+
 /// One Quiet deal record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuietDeal {
@@ -116,12 +136,18 @@ pub struct QuietDeal {
     /// Profile-given unique instances.
     #[serde(default)]
     pub give_instances: Vec<String>,
+    /// Resolved summary rows for `give_instances` (instance id, sku, name).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub give_instance_summaries: Vec<QuietInstanceSummary>,
     /// Profile-given stack lines.
     #[serde(default)]
     pub give_stacks: Vec<StackLine>,
     /// Received unique instances.
     #[serde(default)]
     pub receive_instances: Vec<String>,
+    /// Resolved summary rows for `receive_instances` (instance id, sku, name).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub receive_instance_summaries: Vec<QuietInstanceSummary>,
     /// Received stack lines.
     #[serde(default)]
     pub receive_stacks: Vec<StackLine>,
@@ -198,10 +224,16 @@ pub struct QuietLedgerEntry {
     pub initiator: String,
     /// Profile-given items.
     pub give_instances: Vec<String>,
+    /// Resolved summary rows for `give_instances` (instance id, sku, name).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub give_instance_summaries: Vec<QuietInstanceSummary>,
     /// Profile-given stacks.
     pub give_stacks: Vec<StackLine>,
     /// Received items.
     pub receive_instances: Vec<String>,
+    /// Resolved summary rows for `receive_instances` (instance id, sku, name).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub receive_instance_summaries: Vec<QuietInstanceSummary>,
     /// Received stacks.
     pub receive_stacks: Vec<StackLine>,
     /// Give FVM.

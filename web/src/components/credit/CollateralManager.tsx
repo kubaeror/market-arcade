@@ -7,6 +7,7 @@ import type {
   CreditSummaryView,
   InventoryItem,
 } from '../../api/types'
+import { useCatalogNames } from '../../hooks/useCatalogNames'
 import {
   useCreditCollateralAdd,
   useCreditCollateralRemove,
@@ -22,7 +23,8 @@ import {
   formatLtvPercent,
 } from '../../lib/credit'
 import { formatRateBps, formatUsd } from '../../lib/format'
-import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { resolveSkuName, type SkuNameSource } from '../../lib/itemNames'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { lockAriaLabel, lockShortLabel } from '../../lib/locks'
 import { NON_TRADABLE_REASON, countNonTradableItems } from '../../lib/tradability'
 import { Badge } from '../ui/Badge'
@@ -50,6 +52,11 @@ export function CollateralManager({
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [actionError, setActionError] = useState<unknown>(null)
   const graceActive = Boolean(summary.loan?.grace_active)
+  const collateralSkus = useMemo(
+    () => summary.collateral.map((item) => item.sku),
+    [summary.collateral],
+  )
+  const collateralNames = useCatalogNames(collateralSkus)
   useResetOnChange(mode, () => {
     setSelectedIds([])
     setActionError(null)
@@ -206,6 +213,7 @@ export function CollateralManager({
                     <CollateralRow
                       key={`${item.kind}:${item.id}`}
                       item={item}
+                      names={collateralNames}
                       selectable={mode === 'remove'}
                       checked={selectedIds.includes(item.id)}
                       disabled={graceActive}
@@ -372,18 +380,20 @@ export function CollateralManager({
 
 function CollateralRow({
   item,
+  names,
   selectable,
   checked,
   disabled,
   onToggle,
 }: {
   item: CreditCollateralItemView
+  names?: SkuNameSource
   selectable: boolean
   checked: boolean
   disabled: boolean
   onToggle: () => void
 }) {
-  const displayName = skuDisplayName(item.sku)
+  const displayName = resolveSkuName(item.sku, names)
   return (
     <TR className={cn(checked && 'bg-lavender-dim/[0.05]')}>
       {selectable && (

@@ -4,7 +4,7 @@ import { ArrowRight, Clock3, Pause, Play, SkipBack, SkipForward } from 'lucide-r
 import type { TapeEntry } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatPercentBps, formatWorldTime } from '../../lib/format'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { resolveSkuName, type SkuNameSource } from '../../lib/itemNames'
 import type { ReplayEventOption, ReplaySnapshot, ReplaySpeed, ReplayState } from '../../lib/replay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -20,6 +20,7 @@ export function ReplayTimelineControls({
   onScrub,
   onTogglePlay,
   onSetSpeed,
+  names,
 }: {
   selectedEvent: ReplayEventOption
   activeSku: string | null
@@ -29,7 +30,9 @@ export function ReplayTimelineControls({
   onScrub: (cursorMs: number) => void
   onTogglePlay: () => void
   onSetSpeed: (speed: ReplaySpeed) => void
+  names?: SkuNameSource
 }) {
+  const activeSkuName = activeSku ? resolveSkuName(activeSku, names) : null
   const selectedKind = KIND_META[selectedEvent.kind]
   const cursor = state.cursorMs ?? state.atMs ?? 0
   const windowStart = state.windowStartMs ?? cursor
@@ -48,7 +51,7 @@ export function ReplayTimelineControls({
                             to={`/market/${encodeURIComponent(activeSku)}`}
                             className="num text-[10px] text-lavender-dim hover:underline"
                           >
-                            {skuDisplayName(activeSku)}
+                            {activeSkuName}
                           </Link>
                         )}
                       </div>

@@ -9,7 +9,7 @@
 
 
 import type { Candle, NewsArticle, OrderView, TapeEntry } from '../api/types'
-import { skuDisplayName } from './skuDisplay'
+import { resolveSkuName, type SkuNameSource } from './itemNames'
 
 export type ReplayEventKind = 'big_print' | 'auction' | 'quiet_leak' | 'event' | 'own_trade'
 
@@ -28,6 +28,7 @@ export function buildReplayEvents(input: {
   ownTape?: TapeEntry[]
   news?: NewsArticle[]
   profileId?: string | null
+  names?: SkuNameSource
 }): ReplayEventOption[] {
   const options: ReplayEventOption[] = []
   const seen = new Set<string>()
@@ -42,7 +43,7 @@ export function buildReplayEvents(input: {
       push({
         id: `big-${entry.id}`,
         kind: 'big_print',
-        label: `Big print · ${skuDisplayName(entry.sku)}`,
+        label: `Big print · ${resolveSkuName(entry.sku, input.names)}`,
         detail: `${entry.qty} × ${entry.unit_price_cents}¢ on ${entry.venue}`,
         sku: entry.sku,
         atMs: entry.world_time_ms,
@@ -53,7 +54,7 @@ export function buildReplayEvents(input: {
       push({
         id: `auction-${entry.id}`,
         kind: 'auction',
-        label: `Lot settlement · ${skuDisplayName(entry.sku)}`,
+        label: `Lot settlement · ${resolveSkuName(entry.sku, input.names)}`,
         detail: `${entry.qty} × ${entry.unit_price_cents}¢ · ${entry.venue}`,
         sku: entry.sku,
         atMs: entry.world_time_ms,
@@ -69,7 +70,7 @@ export function buildReplayEvents(input: {
     push({
       id: `own-${entry.id}`,
       kind: 'own_trade',
-      label: `Your fill · ${skuDisplayName(entry.sku)}`,
+      label: `Your fill · ${resolveSkuName(entry.sku, input.names)}`,
       detail: `${entry.qty} × ${entry.unit_price_cents}¢ on ${entry.venue}`,
       sku: entry.sku,
       atMs: entry.world_time_ms,

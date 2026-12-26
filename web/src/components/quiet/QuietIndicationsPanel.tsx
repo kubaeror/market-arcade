@@ -178,7 +178,10 @@ function IndicationTable({
               const impliedCents =
                 detail != null ? Math.round((detail.fvm_cents * indication.pct_bps) / 10_000) : null
               const expired = indication.expires_at_ms <= nowMs
-              const displayName = itemDisplayName({ name: detail?.name, sku: indication.sku })
+              const displayName = itemDisplayName({
+                name: indication.display_name ?? detail?.name,
+                sku: indication.sku,
+              })
               return (
                 <TR key={indication.id}>
                   <TD>

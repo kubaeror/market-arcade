@@ -11,6 +11,32 @@ use crate::error::WorldError;
 mod create;
 
 impl crate::world::World {
+    pub(crate) fn quiet_instance_summaries(
+        &self,
+        ids: &[String],
+    ) -> Vec<super::state::QuietInstanceSummary> {
+        ids.iter()
+            .map(|instance_id| {
+                let sku = self
+                    .inventory
+                    .instances
+                    .get(instance_id)
+                    .map_or_else(String::new, |instance| instance.sku.clone());
+                let display_name = if sku.is_empty() {
+                    None
+                } else {
+                    self.catalog.display_name_for_sku(&sku)
+                };
+                super::state::QuietInstanceSummary {
+                    instance_id: instance_id.clone(),
+                    sku,
+                    display_name,
+                    qty: 1,
+                }
+            })
+            .collect()
+    }
+
     pub(super) fn next_quiet_deal_id(&mut self) -> (String, u64) {
         let serial = self.quiet.next_deal_serial;
         self.quiet.next_deal_serial = serial.saturating_add(1);
@@ -40,8 +66,10 @@ impl crate::world::World {
             status,
             indication_id: plan.indication_id.clone(),
             give_instances: plan.give_instances.clone(),
+            give_instance_summaries: self.quiet_instance_summaries(&plan.give_instances),
             give_stacks: plan.give_stacks.clone(),
             receive_instances: plan.receive_instances.clone(),
+            receive_instance_summaries: self.quiet_instance_summaries(&plan.receive_instances),
             receive_stacks: plan.receive_stacks.clone(),
             give_pct_bps: plan.give_pct_bps,
             receive_pct_bps: plan.receive_pct_bps,

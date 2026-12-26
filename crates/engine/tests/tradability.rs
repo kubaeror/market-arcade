@@ -212,7 +212,7 @@ fn helpers_classify_tradability_retail_and_promo_eligibility() {
     let err = world.ensure_sku_tradable(KEY).expect_err("key rejected");
     assert!(matches!(err, WorldError::ItemNotTradable { ref sku } if sku == KEY));
     assert_eq!(err.code(), "item_not_tradable");
-    assert_eq!(err.to_string(), format!("item `{KEY}` is not tradable"));
+    assert_eq!(err.to_string(), "item is not tradable");
     assert!(matches!(
         world.ensure_sku_tradable("missing-sku"),
         Err(WorldError::InvalidSku(_))
@@ -1119,6 +1119,7 @@ fn a1_partner_channels_guard_promo_cost_basis_active_expired_and_post_overhang()
                 label: cp.label.clone(),
                 side: QuietIndicationSide::Bid,
                 sku: STICKER.to_string(),
+                display_name: None,
                 stackable: true,
                 qty_total: 1,
                 qty_remaining: 1,
@@ -1926,6 +1927,7 @@ fn mixed_promo_and_normal_stack_lots_are_guarded_per_lot_not_whole_qty() {
             label: cp.label.clone(),
             side: QuietIndicationSide::Bid,
             sku: HIGH_STACK.into(),
+            display_name: None,
             stackable: true,
             qty_total: 3,
             qty_remaining: 3,
@@ -2266,6 +2268,7 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
             label: cp.label.clone(),
             side: QuietIndicationSide::Bid,
             sku: KEY.into(),
+            display_name: None,
             stackable: true,
             qty_total: 2,
             qty_remaining: 2,

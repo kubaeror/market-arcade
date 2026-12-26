@@ -324,6 +324,7 @@ impl crate::world::World {
                         counterparty_id: counterparty.id.clone(),
                         label: counterparty.label.clone(),
                         side: QuietIndicationSide::Ask,
+                        display_name: self.catalog.display_name_for_sku(&sku),
                         sku,
                         stackable,
                         qty_total: qty,
@@ -355,6 +356,7 @@ impl crate::world::World {
                         counterparty_id: counterparty.id.clone(),
                         label: counterparty.label.clone(),
                         side: QuietIndicationSide::Bid,
+                        display_name: self.catalog.display_name_for_sku(&sku),
                         sku,
                         stackable: true,
                         qty_total: qty,
@@ -430,6 +432,7 @@ impl crate::world::World {
                 items.push(QuietCounterpartyItemView {
                     kind: "instance".to_string(),
                     instance_id: Some(instance.id.clone()),
+                    display_name: self.catalog.display_name_for_sku(&instance.sku),
                     sku: instance.sku.clone(),
                     qty: 1,
                     float_micro: if floatless {
@@ -466,6 +469,7 @@ impl crate::world::World {
                 items.push(QuietCounterpartyItemView {
                     kind: "stack".to_string(),
                     instance_id: None,
+                    display_name: self.catalog.display_name_for_sku(&sku),
                     sku: sku.clone(),
                     qty,
                     float_micro: None,

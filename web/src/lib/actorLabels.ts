@@ -6,10 +6,10 @@
  * raw ids as primary copy. Raw ids belong in `title` tooltips/secondary refs.
  */
 
-import type { ActorDirectoryEntry, LotView } from '../api/types'
+import type { ActorDirectoryEntry, LotView, MarketItemSummary } from '../api/types'
 import { formatWorldDate, pluralize } from './format'
 import { lotKindLabel } from './enumLabels'
-import { skuDisplayName } from './skuDisplay'
+import { namesFromLookup, resolveSkuName, type SkuNameSource } from './itemNames'
 
 const HOUSE_ACTOR_LABELS: Record<string, string> = {
   vault_retail: 'VAULT730 Store',
@@ -153,19 +153,48 @@ export type LotTitleInput = Pick<LotView, 'kind' | 'title' | 'id'> & {
   created_at_ms?: number
 }
 
+export interface LotTitleOptions {
+  names?: SkuNameSource
+  lookup?: ReadonlyMap<string, MarketItemSummary>
+}
+
+function lotNameSource(
+  options: SkuNameSource | LotTitleOptions | undefined,
+): SkuNameSource {
+  if (!options) {
+    return undefined
+  }
+  if (options instanceof Map || typeof options === 'function') {
+    return options
+  }
+  const raw = options as Record<string, unknown>
+  if ('lookup' in raw || 'names' in raw) {
+    const lotOptions = options as LotTitleOptions
+    if (lotOptions.names) {
+      return lotOptions.names
+    }
+    return lotOptions.lookup ? namesFromLookup(lotOptions.lookup) : undefined
+  }
+  return options as Record<string, string>
+}
+
 /** Human title for a Lot House lot; never falls back to the raw lot id. */
-export function lotTitle(lot: LotTitleInput): string {
+export function lotTitle(
+  lot: LotTitleInput,
+  names?: SkuNameSource | LotTitleOptions,
+): string {
   const explicit = lot.title?.trim()
   if (explicit && explicit !== lot.id) {
     return explicit
   }
+  const source = lotNameSource(names)
   const kind = lotKindLabel(lot.kind)
   const items = lot.items ?? []
   const top = [...items].sort((a, b) => (b.fvm_cents ?? 0) - (a.fvm_cents ?? 0))[0]
   const count = lot.item_count ?? items.length
   if (lot.kind === 'bundle_buy_now') {
     if (top) {
-      const name = skuDisplayName(top.sku)
+      const name = resolveSkuName(top.sku, source)
       if (count > 1) {
         return `${name} bundle`
       }
@@ -181,7 +210,7 @@ export function lotTitle(lot: LotTitleInput): string {
     return date ? `${kind} · ${date}` : kind
   }
   if (top) {
-    return `${skuDisplayName(top.sku)} · ${kind}`
+    return `${resolveSkuName(top.sku, source)} · ${kind}`
   }
   return kind
 }

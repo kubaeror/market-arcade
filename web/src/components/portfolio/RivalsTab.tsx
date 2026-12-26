@@ -2,9 +2,10 @@ import { useMemo, useState } from 'react'
 import { Award, Crosshair, MessageSquare, Swords, Trophy } from 'lucide-react'
 
 import type { ChallengeProgressView } from '../../api/types'
+import { useCatalogNames } from '../../hooks/useCatalogNames'
 import { useChallengeAction, useOfferChallenge, useRivals } from '../../hooks/portfolioQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { resolveSkuName } from '../../lib/itemNames'
 import { cn } from '../../lib/cn'
 import {
   formatDateTime,
@@ -50,6 +51,11 @@ export function RivalsTab() {
     () => new Map(rivals.map((rival) => [rival.firm_id, rival.name])),
     [rivals],
   )
+  const sharedSkus = useMemo(
+    () => rivals.flatMap((rival) => rival.ledger.shared_skus ?? []),
+    [rivals],
+  )
+  const skuNames = useCatalogNames(sharedSkus)
   const pending =
     acceptMutation.isPending || declineMutation.isPending || claimMutation.isPending || offerMutation.isPending
 
@@ -125,6 +131,7 @@ export function RivalsTab() {
                 <RivalCard
                   key={rival.firm_id}
                   rival={rival}
+                  names={skuNames}
                   onViewProfile={() => setProfileFirmId(rival.firm_id)}
                   onChallenge={() => setChallengeRivalId(rival.firm_id)}
                   hasActiveChallenge={challenges.some(
@@ -288,7 +295,7 @@ export function RivalsTab() {
                         ) : (
                           rival.ledger.shared_skus.slice(0, 3).map((sku) => (
                             <Badge key={sku} tone="outline" mono className="text-micro" title={sku}>
-                              {skuDisplayName(sku)}
+                              {resolveSkuName(sku, skuNames)}
                             </Badge>
                           ))
                         )}

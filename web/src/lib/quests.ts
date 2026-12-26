@@ -2,6 +2,7 @@
 
 import type { ChoiceDef, ObjectiveView, Prerequisites, QuestStatus, RewardDef } from '../api/types'
 import { formatQty, formatUsd, humanizeKey } from './format'
+import { resolveSkuName, type SkuNameSource } from './itemNames'
 
 const OBJECTIVE_LABELS: Record<string, string> = {
   trade_count: 'Complete market trades',
@@ -88,7 +89,11 @@ export interface RewardDisplay {
   kind: string
 }
 
-export function formatReward(reward: RewardDef, contactNames: Record<string, string> = {}): RewardDisplay {
+export function formatReward(
+  reward: RewardDef,
+  contactNames: Record<string, string> = {},
+  lootNames?: SkuNameSource,
+): RewardDisplay {
   switch (reward.kind) {
     case 'cash': {
       const wallet = reward.wallet === 'vault' ? 'Vault Balance' : 'Market Balance'
@@ -122,10 +127,15 @@ export function formatReward(reward: RewardDef, contactNames: Record<string, str
     }
     case 'loot': {
       const loot = reward.loot
-      const what = loot?.sku ?? loot?.base_id ?? loot?.category ?? loot?.rarity ?? 'Item'
+      const explicitName = loot?.loot_name?.trim()
+      const targetSku = loot?.sku ?? loot?.base_id ?? null
+      const itemName =
+        explicitName ||
+        (targetSku ? resolveSkuName(targetSku, lootNames) : null) ||
+        humanizeKey(loot?.category ?? loot?.rarity ?? 'Item')
       return {
         kind: 'loot',
-        label: `${formatQty(loot?.quantity ?? 1)}× ${String(what).replace(/_/g, ' ')}`,
+        label: `${formatQty(loot?.quantity ?? 1)}× ${itemName}`,
         detail: loot?.note ?? 'Reward loot',
       }
     }
@@ -185,7 +195,11 @@ export function romanAct(act: number): string {
   return ['I', 'II', 'III', 'IV'][act - 1] ?? String(act)
 }
 
-export function choiceConsequenceHints(choice: ChoiceDef, contactNames: Record<string, string> = {}): string[] {
+export function choiceConsequenceHints(
+  choice: ChoiceDef,
+  contactNames: Record<string, string> = {},
+  lootNames?: SkuNameSource,
+): string[] {
   const hints: string[] = []
   for (const effect of choice.effects) {
     if (effect.kind === 'trust' && effect.contact) {
@@ -195,7 +209,7 @@ export function choiceConsequenceHints(choice: ChoiceDef, contactNames: Record<s
     } else if (effect.kind === 'set_flag' && effect.flag) {
       hints.push(`Sets story flag: ${humanizeKey(effect.flag)}`)
     } else if (effect.kind === 'reward' && effect.reward) {
-      const reward = formatReward(effect.reward, contactNames)
+      const reward = formatReward(effect.reward, contactNames, lootNames)
       hints.push(`Immediate reward: ${reward.label} (${reward.detail})`)
     }
   }

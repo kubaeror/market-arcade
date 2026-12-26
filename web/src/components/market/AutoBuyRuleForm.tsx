@@ -65,10 +65,11 @@ export function AutoBuyRuleForm({
     [itemsQuery.data?.items],
   )
   const targetLabel =
+    (lookupItem
+      ? itemDisplayName({ name: lookupItem.name, base_name: lookupItem.base_name, sku: lookupItem.sku })
+      : '') ||
     form.targetLabel ||
-    (lookupItem ? itemDisplayName({ name: lookupItem.name, base_name: lookupItem.base_name, sku: lookupItem.sku }) : '') ||
-    form.sku ||
-    form.baseId
+    (form.sku ? 'Loading target…' : form.baseId ? 'All variants · Loading item…' : '')
 
   const chooseSku = (item: MarketItemSummary) => {
     patch({

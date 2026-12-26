@@ -543,6 +543,8 @@ impl crate::world::World {
         };
         let ledger_serial = self.quiet.next_ledger_serial;
         self.quiet.next_ledger_serial = ledger_serial.saturating_add(1);
+        let give_instance_summaries = self.quiet_instance_summaries(&deal.give_instances);
+        let receive_instance_summaries = self.quiet_instance_summaries(&deal.receive_instances);
         self.quiet.ledger.push(QuietLedgerEntry {
             id: format!("qled_{ledger_serial:06}"),
             deal_id: deal.id.clone(),
@@ -552,8 +554,10 @@ impl crate::world::World {
             archetype: deal.archetype,
             initiator: deal.initiator.clone(),
             give_instances: deal.give_instances.clone(),
+            give_instance_summaries,
             give_stacks: deal.give_stacks.clone(),
             receive_instances: deal.receive_instances.clone(),
+            receive_instance_summaries,
             receive_stacks: deal.receive_stacks.clone(),
             give_fvm_cents: deal.give_fvm_cents,
             receive_fvm_cents: deal.receive_fvm_cents,

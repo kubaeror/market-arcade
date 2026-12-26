@@ -9,6 +9,7 @@ import type {
 } from '../api/types'
 import { formatFloatMicro, formatQty, parseUsdToCents } from './format'
 import { formatLockRemaining } from './locks'
+import { itemDisplayName } from './skuDisplay'
 
 export interface TradeCardData {
   kind: string
@@ -130,7 +131,7 @@ export function cardFromInventoryItem(item: InventoryItem): TradeCardData {
     (item.stickers ?? []).map((sticker) => ({
       slot: sticker.slot,
       sticker_sku: sticker.sticker_sku,
-      name: sticker.sticker_sku,
+      name: itemDisplayName({ sku: sticker.sticker_sku }),
       image: '',
     }))
   return {
@@ -138,7 +139,7 @@ export function cardFromInventoryItem(item: InventoryItem): TradeCardData {
     instance_id: item.instance_id,
     sku: item.sku,
     qty: item.qty,
-    name: item.name,
+    name: item.name || itemDisplayName({ base_name: item.base_name, sku: item.sku }),
     base_name: item.base_name,
     image: item.image,
     rarity: item.rarity,

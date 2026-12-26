@@ -2,6 +2,8 @@
 
 import type { QuietDeal } from '../api/types'
 import { humanizeKey } from './format'
+import { resolveSkuName, type SkuNameSource } from './itemNames'
+import { instanceDisplayName } from './skuDisplay'
 
 export function quietArchetypeLabel(archetype: string): string {
   switch (archetype) {
@@ -194,4 +196,38 @@ export function quietDealCanAccept(deal: QuietDeal, profileId: string): boolean 
     return false
   }
   return deal.status === 'countered' || quietDealNeedsAnswer(deal, profileId)
+}
+
+export interface QuietInstanceSummaryLike {
+  instance_id: string
+  sku?: string | null
+  display_name?: string | null
+  qty?: number | null
+}
+
+export interface QuietLineContainer {
+  give_instances?: string[]
+  give_instance_summaries?: QuietInstanceSummaryLike[]
+  receive_instances?: string[]
+  receive_instance_summaries?: QuietInstanceSummaryLike[]
+}
+
+/** Formats instance line labels from server summary rows, falling back to
+ * instance refs only when a summary row is unavailable. */
+export function quietInstanceLineLabels(
+  entry: QuietLineContainer,
+  side: 'give' | 'receive',
+  names?: SkuNameSource,
+): string[] {
+  const summaries =
+    side === 'give' ? entry.give_instance_summaries : entry.receive_instance_summaries
+  if (summaries && summaries.length > 0) {
+    return summaries.map((summary) => {
+      const displayName = summary.display_name?.trim()
+      const resolved = displayName || resolveSkuName(summary.sku, names)
+      return `${resolved} ×${summary.qty ?? 1}`
+    })
+  }
+  const ids = side === 'give' ? entry.give_instances : entry.receive_instances
+  return (ids ?? []).map((id) => instanceDisplayName(id))
 }

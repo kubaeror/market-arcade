@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { Layers } from 'lucide-react'
 
 import { formatUsd, formatWorldTime } from '../../lib/format'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { resolveSkuName, type SkuNameSource } from '../../lib/itemNames'
 import { LineChart } from '../ui/LineChart'
 import { Panel } from '../ui/Card'
 import { ErrorState } from '../ui/States'
@@ -16,6 +16,7 @@ export function ReplayPricePanels({
   candlesFailed,
   candlesError,
   onRetryCandles,
+  names,
 }: {
   activeSku: string | null
   candleCount: number
@@ -25,14 +26,16 @@ export function ReplayPricePanels({
   candlesFailed: boolean
   candlesError: unknown
   onRetryCandles: () => void
+  names?: SkuNameSource
 }) {
+  const activeSkuName = activeSku ? resolveSkuName(activeSku, names) : null
   return (
     <>
                     <Panel
                       title="Synced price candles (close)"
                       subtitle={
                         activeSku
-                          ? `${skuDisplayName(activeSku)} · ${candleCount} candles up to the cursor`
+                          ? `${activeSkuName} · ${candleCount} candles up to the cursor`
                           : 'Select an event with a related SKU to see price candles'
                       }
                       icon={<Layers className="size-4" aria-hidden />}
@@ -54,7 +57,7 @@ export function ReplayPricePanels({
                             markerT={cursor}
                             formatValue={(value) => formatUsd(value)}
                             formatTime={(value) => formatWorldTime(value)}
-                            ariaLabel={`Replay price chart for ${skuDisplayName(activeSku)} up to cursor ${formatWorldTime(cursor)}`}
+                            ariaLabel={`Replay price chart for ${activeSkuName} up to cursor ${formatWorldTime(cursor)}`}
                             emptyLabel={
                               candlesLoading
                                 ? 'Loading stored candles…'

@@ -5,7 +5,7 @@ import { cn } from '../../lib/cn'
 import { formatQty, formatUsd, formatWorldTime } from '../../lib/format'
 import { useActorDirectory } from '../../hooks/useActorDirectory'
 import { VENUE_LABEL, VENUE_TONE } from '../../lib/news'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { resolveSkuName, type SkuNameSource } from '../../lib/itemNames'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
 import { SkeletonRows } from '../ui/Skeleton'
@@ -15,16 +15,19 @@ export function ReplayPrintsPanel({
   activeSku,
   printsLoading,
   snapshotPrints,
+  names,
 }: {
   activeSku: string | null
   printsLoading: boolean
   snapshotPrints: TapeEntry[]
+  names?: SkuNameSource
 }) {
   const directory = useActorDirectory()
+  const activeSkuName = activeSku ? resolveSkuName(activeSku, names) : null
   return (
                     <Panel
                       title="Tape prints at or before cursor"
-                      subtitle={`${snapshotPrints.length} public print${snapshotPrints.length === 1 ? '' : 's'}${activeSku ? ` for ${skuDisplayName(activeSku)}` : ''}`}
+                      subtitle={`${snapshotPrints.length} public print${snapshotPrints.length === 1 ? '' : 's'}${activeSku ? ` for ${activeSkuName}` : ''}`}
                       icon={<Radio className="size-4" aria-hidden />}
                     >
                       {printsLoading ? (

@@ -16,9 +16,10 @@ import {
   quietDealNeedsAnswer,
   quietDealStatusLabel,
   quietDealStatusTone,
+  quietInstanceLineLabels,
   quietPctLabel,
 } from '../../lib/quiet'
-import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Card } from '../ui/Card'
@@ -31,16 +32,22 @@ type DealAction = 'accept' | 'decline' | 'cancel'
 
 function LineSummary({
   instances,
+  instanceSummaries,
   stacks,
   lookup,
 }: {
   instances: string[]
+  instanceSummaries?: QuietDeal['give_instance_summaries']
   stacks: Array<{ sku: string; qty: number }>
   lookup: ReadonlyMap<string, MarketItemSummary>
 }) {
   if (instances.length === 0 && stacks.length === 0) {
     return <span className="text-text3">No items</span>
   }
+  const labels = quietInstanceLineLabels(
+    { give_instances: instances, give_instance_summaries: instanceSummaries },
+    'give',
+  )
   return (
     <span className="space-y-0.5">
       {stacks.map((line) => (
@@ -49,9 +56,9 @@ function LineSummary({
           <span className="num text-text3">×{line.qty}</span>
         </span>
       ))}
-      {instances.map((id) => (
-        <span key={id} className="block truncate text-body-lg text-text2">
-          <span className="num">{instanceDisplayName(id)}</span>
+      {labels.map((label, index) => (
+        <span key={`${instances[index] ?? label}-${index}`} className="block truncate text-body-lg text-text2">
+          <span className="num">{label}</span>
         </span>
       ))}
     </span>
@@ -202,7 +209,12 @@ export function QuietDealsPanel({
                   <span className="micro-label text-text3">You give · {quietPctLabel(deal.give_pct_bps)}</span>
                   <span className="num text-text2">{formatUsd(deal.give_value_cents)}</span>
                 </div>
-                <LineSummary instances={deal.give_instances} stacks={deal.give_stacks} lookup={lookup} />
+                <LineSummary
+                  instances={deal.give_instances}
+                  instanceSummaries={deal.give_instance_summaries}
+                  stacks={deal.give_stacks}
+                  lookup={lookup}
+                />
                 <p className="num mt-1 text-micro text-text3">FVM {formatUsd(deal.give_fvm_cents)}</p>
                 {effectiveTopup > 0 && (
                   <p className="num mt-1 text-lavender">+ {formatUsd(effectiveTopup)} Vault top-up</p>
@@ -213,7 +225,12 @@ export function QuietDealsPanel({
                   <span className="micro-label text-text3">You receive · {quietPctLabel(deal.receive_pct_bps)}</span>
                   <span className="num text-text2">{formatUsd(deal.receive_value_cents)}</span>
                 </div>
-                <LineSummary instances={deal.receive_instances} stacks={deal.receive_stacks} lookup={lookup} />
+                <LineSummary
+                  instances={deal.receive_instances}
+                  instanceSummaries={deal.receive_instance_summaries}
+                  stacks={deal.receive_stacks}
+                  lookup={lookup}
+                />
                 <p className="num mt-1 text-micro text-text3">FVM {formatUsd(deal.receive_fvm_cents)}</p>
                 {deal.counterparty_topup_cents > 0 && (
                   <p className="num mt-1 text-lavender-dim">+ {formatUsd(deal.counterparty_topup_cents)} counterparty top-up</p>

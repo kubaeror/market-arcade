@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use domain::content::{ChoiceDef, Prerequisites, QuestDef, RewardDef};
+use domain::content::{ChoiceEffectDef, LootSpec};
 
 use super::super::paths;
 use super::super::state::{QuestRecord, QuestStatus, StoryEntry};
@@ -10,6 +11,42 @@ use super::eval::{self, ObjectiveView};
 use super::rewards::RewardSummary;
 use super::selection::{self, QuestSelection};
 use crate::world::World;
+
+fn enrich_loot(world: &World, loot: &mut LootSpec) {
+    if loot.loot_name.is_some() {
+        return;
+    }
+    let target = loot.sku.as_deref().or(loot.base_id.as_deref());
+    if let Some(target) = target {
+        loot.loot_name = world.catalog.display_name_for_sku(target);
+    }
+}
+
+fn enrich_reward(world: &World, reward: &RewardDef) -> RewardDef {
+    let mut enriched = reward.clone();
+    if let Some(loot) = enriched.loot.as_mut() {
+        enrich_loot(world, loot);
+    }
+    enriched
+}
+
+fn enrich_effect(world: &World, effect: &ChoiceEffectDef) -> ChoiceEffectDef {
+    let mut enriched = effect.clone();
+    if let Some(reward) = enriched.reward.as_mut() {
+        *reward = enrich_reward(world, reward);
+    }
+    enriched
+}
+
+fn enrich_choice(world: &World, choice: &ChoiceDef) -> ChoiceDef {
+    let mut enriched = choice.clone();
+    enriched.effects = choice
+        .effects
+        .iter()
+        .map(|effect| enrich_effect(world, effect))
+        .collect();
+    enriched
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[allow(clippy::struct_excessive_bools)]
@@ -212,8 +249,16 @@ fn build_quest_view(
         chosen_choice: record.and_then(|record| record.chosen_choice.clone()),
         objectives,
         optional_objectives,
-        choices: quest.choices.clone(),
-        rewards: quest.rewards.clone(),
+        choices: quest
+            .choices
+            .iter()
+            .map(|choice| enrich_choice(world, choice))
+            .collect(),
+        rewards: quest
+            .rewards
+            .iter()
+            .map(|reward| enrich_reward(world, reward))
+            .collect(),
         prerequisites: quest.prerequisites.clone(),
         time_limit_ms: quest.time_limit_ms,
         repeatable: quest.repeatable,

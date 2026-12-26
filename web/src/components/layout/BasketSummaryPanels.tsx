@@ -5,7 +5,7 @@ import type { BasketExecuteResponse, BasketPreviewResponse } from '../../api/typ
 import { basketLegKindLabel, basketLegStatusLabel } from '../../lib/enumLabels'
 import { cn } from '../../lib/cn'
 import { formatSignedUsd, formatUsd } from '../../lib/format'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 
 export function BasketPreviewPanel({ preview }: { preview: BasketPreviewResponse }) {
@@ -75,7 +75,10 @@ export function BasketResultPanel({
             <li key={leg.index} className="flex flex-wrap items-center gap-2 text-[11px]">
               <span className="num text-text3">{leg.index + 1}.</span>
               <span className="min-w-0 flex-1 truncate text-text">
-                {meta?.name ?? (leg.sku ? skuDisplayName(leg.sku) : leg.kind)}
+                {meta?.name ??
+                  (leg.sku
+                    ? itemDisplayName({ name: meta?.name, sku: leg.sku })
+                    : basketLegKindLabel(leg.kind))}
               </span>
               <span className="num hidden text-[10px] text-lavender-dim sm:inline">
                 {meta?.description ?? basketLegKindLabel(leg.kind)}

@@ -1130,6 +1130,7 @@ fn reward_loot_minting_is_deterministic_with_reward_lock() {
         rarity: Some("rarity_rare".to_string()),
         base_id: None,
         sku: None,
+        loot_name: None,
         quantity: 2,
         note: None,
     };

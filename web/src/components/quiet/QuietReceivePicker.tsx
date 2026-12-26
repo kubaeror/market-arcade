@@ -30,7 +30,10 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
       return items
     }
     return items.filter((item) => {
-      const name = itemDisplayName({ name: lookup.get(item.sku)?.name, sku: item.sku })
+      const name = itemDisplayName({
+        name: item.display_name ?? lookup.get(item.sku)?.name,
+        sku: item.sku,
+      })
       return `${name} ${item.wear ?? ''} ${item.edition ?? ''}`.toLowerCase().includes(needle)
     })
   }, [items, query, lookup])
@@ -80,7 +83,10 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
               : 0
             const active = isInstance ? selectedInstance : stackQty > 0
             const detail = lookup.get(item.sku)
-            const label = itemDisplayName({ name: detail?.name, sku: item.sku })
+            const label = itemDisplayName({
+              name: item.display_name ?? detail?.name,
+              sku: item.sku,
+            })
             return (
               <ItemRow
                 key={`${item.kind}:${item.instance_id ?? item.sku}`}

@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, Radio } from 'lucide-react'
 
 import { useMarketCandles, useMarketTape, useMyOrders, useMe } from '../../hooks/queries'
 import { useNewsList } from '../../hooks/newsQueries'
+import { useCatalogNames } from '../../hooks/useCatalogNames'
 import {
   INITIAL_REPLAY_STATE,
   REPLAY_SCOPE_NOTE,
@@ -14,7 +15,7 @@ import {
   type ReplayEventKind,
   type ReplayEventOption,
 } from '../../lib/replay'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { resolveSkuName } from '../../lib/itemNames'
 import { ReplayEventList } from '../../components/replay/ReplayEventList'
 import { ReplayPricePanels } from '../../components/replay/ReplayPricePanels'
 import { ReplayPrintsPanel } from '../../components/replay/ReplayPrintsPanel'
@@ -50,12 +51,33 @@ export function ReplayPage() {
   const boundsAppliedFor = useRef<string | null>(null)
   const autoSelectedRef = useRef(false)
 
+  const replaySkus = useMemo(() => {
+    const skus = new Set<string>()
+    if (querySku) skus.add(querySku)
+    for (const entry of [...(bigTape.data?.items ?? []), ...(auctionTape.data?.items ?? [])]) {
+      skus.add(entry.sku)
+    }
+    for (const entry of ownTape.data?.items ?? []) skus.add(entry.sku)
+    for (const article of newsQuery.data?.items ?? []) {
+      for (const sku of article.related_skus ?? []) skus.add(sku)
+    }
+    return [...skus]
+  }, [
+    querySku,
+    bigTape.data?.items,
+    auctionTape.data?.items,
+    ownTape.data?.items,
+    newsQuery.data?.items,
+  ])
+  const catalogNames = useCatalogNames(replaySkus)
+
   const events = useMemo<ReplayEventOption[]>(() => {
     const base = buildReplayEvents({
       tape: [...(bigTape.data?.items ?? []), ...(auctionTape.data?.items ?? [])],
       ownTape: ownTape.data?.items ?? [],
       news: newsQuery.data?.items ?? [],
       profileId: me.data?.id,
+      names: catalogNames,
     })
     const prefill: ReplayEventOption[] = []
     if (querySku) {
@@ -63,7 +85,7 @@ export function ReplayPage() {
       prefill.push({
         id: `prefill-${querySku}-${at}`,
         kind: 'own_trade',
-        label: `Replay ${skuDisplayName(querySku)}`,
+        label: `Replay ${resolveSkuName(querySku, catalogNames)}`,
         detail: 'Opened from a tape print / trade link',
         sku: querySku,
         atMs: at,
@@ -84,6 +106,7 @@ export function ReplayPage() {
     querySku,
     queryAt,
     fallbackAt,
+    catalogNames,
   ])
 
   const filteredEvents = useMemo(
@@ -120,6 +143,14 @@ export function ReplayPage() {
     [events, state.eventId],
   )
   const activeSku = state.sku
+  const replayNames = useMemo(() => {
+    const names = new Map(catalogNames)
+    if (activeSku) {
+      const name = resolveSkuName(activeSku, catalogNames)
+      names.set(activeSku, name)
+    }
+    return names
+  }, [catalogNames, activeSku])
 
   const candlesQuery = useMarketCandles(activeSku ?? undefined, '5m', 200)
   const printsQuery = useMarketTape({ sku: activeSku ?? undefined, limit: 200 }, Boolean(activeSku))
@@ -271,6 +302,7 @@ export function ReplayPage() {
                   dispatch({ type: 'toggle_play' })
                 }}
                 onSetSpeed={(speed) => dispatch({ type: 'set_speed', speed })}
+                names={replayNames}
               />
 
               <div className="grid gap-4 2xl:grid-cols-[minmax(950px,1.35fr)_minmax(0,1fr)] 2xl:items-start">
@@ -284,11 +316,13 @@ export function ReplayPage() {
                     candlesFailed={candlesQuery.isError && candles.length === 0}
                     candlesError={candlesQuery.error}
                     onRetryCandles={() => void candlesQuery.refetch()}
+                    names={replayNames}
                   />
                   <ReplayPrintsPanel
                     activeSku={activeSku}
                     printsLoading={printsQuery.isLoading && prints.length === 0}
                     snapshotPrints={snapshot.prints}
+                    names={replayNames}
                   />
                 </div>
 
@@ -300,6 +334,7 @@ export function ReplayPage() {
                     snapshotHeadlines={snapshot.headlines}
                     ordersLoading={ordersQuery.isLoading && orders.length === 0}
                     snapshotOrders={snapshot.orders}
+                    names={replayNames}
                   />
                 </div>
               </div>

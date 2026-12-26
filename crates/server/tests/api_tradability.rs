@@ -642,6 +642,7 @@ async fn trading_venue_reads_hide_non_tradables_and_reject_direct_reads() {
                 label: cp.label.clone(),
                 side: QuietIndicationSide::Bid,
                 sku: KEY.into(),
+                display_name: None,
                 stackable: true,
                 qty_total: 2,
                 qty_remaining: 2,

@@ -160,7 +160,7 @@ export function cardFromInventoryEntry(
     (item.stickers ?? []).map((sticker) => ({
       slot: sticker.slot,
       sticker_sku: sticker.sticker_sku,
-      name: sticker.sticker_sku,
+      name: itemDisplayName({ sku: sticker.sticker_sku }),
       image: '',
       value_cents: 0,
     }))

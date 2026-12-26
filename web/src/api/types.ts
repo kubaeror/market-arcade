@@ -3646,6 +3646,8 @@ export interface QuietIndication {
   label: string
   side: 'bid' | 'ask'
   sku: string
+  /** Additive server-resolved catalog display name. */
+  display_name?: string | null
   stackable: boolean
   qty_total: number
   qty_remaining: number
@@ -3765,6 +3767,13 @@ export type QuietDealStatus =
   | 'cancelled'
   | 'expired'
 
+export interface QuietInstanceSummary {
+  instance_id: string
+  sku: string
+  display_name?: string | null
+  qty: number
+}
+
 export interface QuietDeal {
   id: string
   serial: number
@@ -3776,8 +3785,10 @@ export interface QuietDeal {
   status: QuietDealStatus
   indication_id: string | null
   give_instances: string[]
+  give_instance_summaries?: QuietInstanceSummary[]
   give_stacks: StackLine[]
   receive_instances: string[]
+  receive_instance_summaries?: QuietInstanceSummary[]
   receive_stacks: StackLine[]
   give_pct_bps: number
   receive_pct_bps: number
@@ -3814,8 +3825,10 @@ export interface QuietLedgerEntry {
   archetype: QuietArchetype
   initiator: string
   give_instances: string[]
+  give_instance_summaries?: QuietInstanceSummary[]
   give_stacks: StackLine[]
   receive_instances: string[]
+  receive_instance_summaries?: QuietInstanceSummary[]
   receive_stacks: StackLine[]
   give_fvm_cents: number
   receive_fvm_cents: number
@@ -3849,6 +3862,8 @@ export interface QuietCounterpartyItem {
   kind: string
   instance_id: string | null
   sku: string
+  /** Additive server-resolved catalog display name. */
+  display_name?: string | null
   qty: number
   float_micro: number | null
   /** Floatless unique SKU (suppress false 0.0000 floats). */
@@ -4073,6 +4088,8 @@ export interface LootSpec {
   rarity?: string | null
   base_id?: string | null
   sku?: string | null
+  /** Additive server-resolved catalog display name for the loot target. */
+  loot_name?: string | null
   quantity: number
   note?: string | null
 }

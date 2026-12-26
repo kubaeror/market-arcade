@@ -7,7 +7,7 @@ import {
   rivalryLabelTone,
 } from '../../../lib/league'
 import { formatUsd } from '../../../lib/format'
-import { skuDisplayName } from '../../../lib/skuDisplay'
+import { resolveSkuName, type SkuNameSource } from '../../../lib/itemNames'
 import { Avatar } from '../../ui/Avatar'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
@@ -17,11 +17,13 @@ export function RivalCard({
   onViewProfile,
   onChallenge,
   hasActiveChallenge,
+  names,
 }: {
   rival: RivalView
   onViewProfile: () => void
   onChallenge: () => void
   hasActiveChallenge: boolean
+  names?: SkuNameSource
 }) {
   const latestMessage = rival.messages[rival.messages.length - 1]
   const ledger = rival.ledger
@@ -76,7 +78,7 @@ export function RivalCard({
             ) : (
               ledger.shared_skus.slice(0, 4).map((sku) => (
                 <Badge key={sku} tone="outline" mono className="text-micro" title={sku}>
-                  {skuDisplayName(sku)}
+                  {resolveSkuName(sku, names)}
                 </Badge>
               ))
             )}

@@ -68,6 +68,31 @@ describe('AutoBuyRuleForm', () => {
     expect(screen.queryByText('ask 5920¢')).not.toBeInTheDocument()
   })
 
+  it('shows a neutral loading placeholder instead of a raw SKU while target lookup is pending', async () => {
+    vi.spyOn(marketApi, 'lookup').mockImplementation(() => new Promise(() => {}))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <AutoBuyRuleForm
+          form={{
+            ...EMPTY_AUTO_BUY_FORM,
+            selectorMode: 'sku',
+            sku: 'crate-4669_stack',
+            targetLabel: '',
+          }}
+          formError={null}
+          submitting={false}
+          editing={false}
+          onChange={vi.fn()}
+          onCancel={vi.fn()}
+          onSubmit={vi.fn()}
+        />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByText('Loading target…')).toBeInTheDocument()
+    expect(screen.queryByText('crate-4669_stack')).not.toBeInTheDocument()
+  })
+
   it('hides non-tradable SKUs from auto-buy target results defensively', async () => {
     const user = userEvent.setup()
     const nonTradable = {
