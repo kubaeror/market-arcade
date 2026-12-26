@@ -5,6 +5,7 @@
  */
 
 import type { InventoryItem, MoveInventoryRequest } from '../api/types'
+import { groupBySku, type ItemGroup } from './grouping'
 import {
   isAvailableForNonMarket,
   isListedOrEscrowed,
@@ -298,39 +299,62 @@ function tileFromSingle(entry: InventoryItem): InventoryTile {
   }
 }
 
+/** Collapses repeated same-SKU unique instances into one bundle tile. */
+function bundleTileFromGroup(group: ItemGroup<InventoryItem>): InventoryTile {
+  const entries = group.instances
+  const first = entries[0]
+  return {
+    key: `bundle:${group.sku}`,
+    kind: 'bundle',
+    entries,
+    qty: entries.length,
+    valueCents: entries.reduce((sum, entry) => sum + entry.value_cents, 0),
+    unitValueCents: first.unit_value_cents,
+    minUnitValueCents: entries.reduce(
+      (min, entry) => Math.min(min, entry.unit_value_cents),
+      first.unit_value_cents,
+    ),
+    maxUnitValueCents: entries.reduce(
+      (max, entry) => Math.max(max, entry.unit_value_cents),
+      first.unit_value_cents,
+    ),
+    pnlCents: entries.reduce((sum, entry) => sum + entry.pnl_cents, 0),
+  }
+}
+
 /**
  * Collapses entries into tiles. When `flatten` is false, unique instances with
  * the same SKU become a `bundle` tile (`×N`) while each stack row stays its own
- * tile; when true every entry is its own tile.
+ * tile; when true every entry is its own tile. Uses the shared `groupBySku`
+ * grouping model so Inventory and every other surface agree on group keys.
  */
 export function buildInventoryTiles(entries: InventoryItem[], flatten: boolean): InventoryTile[] {
   if (flatten) {
     return entries.map(tileFromSingle)
   }
-  const tiles: InventoryTile[] = []
-  const bundleIndex = new Map<string, number>()
-  for (const entry of entries) {
-    if (entry.kind !== 'instance') {
-      tiles.push(tileFromSingle(entry))
-      continue
+  const positions = new Map<InventoryItem, number>()
+  entries.forEach((entry, index) => positions.set(entry, index))
+  const positioned: Array<{ index: number; tile: InventoryTile }> = []
+  for (const group of groupBySku(entries)) {
+    if (group.instances.length > 0) {
+      const tile =
+        group.instances.length === 1
+          ? tileFromSingle(group.instances[0])
+          : bundleTileFromGroup(group)
+      positioned.push({
+        index: positions.get(group.instances[0]) ?? Number.MAX_SAFE_INTEGER,
+        tile,
+      })
     }
-    const existingIndex = bundleIndex.get(entry.sku)
-    if (existingIndex != null) {
-      const tile = tiles[existingIndex]
-      tile.key = `bundle:${entry.sku}`
-      tile.kind = 'bundle'
-      tile.entries = [...tile.entries, entry]
-      tile.qty += 1
-      tile.valueCents += entry.value_cents
-      tile.pnlCents += entry.pnl_cents
-      tile.minUnitValueCents = Math.min(tile.minUnitValueCents, entry.unit_value_cents)
-      tile.maxUnitValueCents = Math.max(tile.maxUnitValueCents, entry.unit_value_cents)
-      continue
+    for (const stack of group.stacks) {
+      positioned.push({
+        index: positions.get(stack) ?? Number.MAX_SAFE_INTEGER,
+        tile: tileFromSingle(stack),
+      })
     }
-    bundleIndex.set(entry.sku, tiles.length)
-    tiles.push(tileFromSingle(entry))
   }
-  return tiles
+  positioned.sort((a, b) => a.index - b.index)
+  return positioned.map((entry) => entry.tile)
 }
 
 export interface MoveSource {
