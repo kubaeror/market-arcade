@@ -2575,9 +2575,9 @@ fn full_catalog_virtual_stock_smoke() {
     let catalog_text =
         std::fs::read_to_string(data_dir.join("catalog.json")).expect("read full catalog");
     let catalog = parse_catalog(&catalog_text).expect("full catalog parses");
-    assert_eq!(catalog.base_items.len(), 17_985);
-    assert_eq!(catalog.skus.len(), 38_346);
-    assert_eq!(catalog.containers.len(), 482);
+    assert_eq!(catalog.base_items.len(), 17_969);
+    assert_eq!(catalog.skus.len(), 38_330);
+    assert_eq!(catalog.containers.len(), 473);
     assert_eq!(catalog.categories.len(), 17);
     assert_eq!(catalog.collections.len(), 110);
     let (_, content) = common::load_catalog_and_content(&data_dir);

@@ -22,6 +22,7 @@ use anyhow::{Context, Result, bail};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use crate::builder::is_excluded_base_item;
 use crate::model::{Catalog, SCHEMA_VERSION, rarity_tier};
 use crate::selection::{CATEGORIES, EQUIPMENT_CATEGORY};
 
@@ -132,6 +133,7 @@ pub fn validate_data_dir(data_dir: &Path) -> Result<ValidationSummary> {
 /// Returns the first violated invariant with a descriptive message.
 pub fn validate_catalog(catalog: &Catalog, images_dir: &Path) -> Result<ValidationSummary> {
     validate_top_level(catalog)?;
+    validate_exclusions(catalog)?;
     let category_ids: BTreeSet<&str> = validate_categories(catalog)?;
     let rarity_ids: BTreeSet<&str> = validate_rarities(catalog)?;
     let collection_ids: BTreeSet<&str> = validate_collections(catalog)?;
@@ -236,6 +238,38 @@ fn validate_top_level(catalog: &Catalog) -> Result<()> {
             .all(|ch| ch.is_ascii_hexdigit())
     {
         bail!("source.snapshot_sha256 must be 64 hex characters");
+    }
+    Ok(())
+}
+
+fn validate_exclusions(catalog: &Catalog) -> Result<()> {
+    if let Some(base) = catalog
+        .base_items
+        .iter()
+        .find(|base| is_excluded_base_item(&base.id))
+    {
+        bail!("excluded base item `{}` is present in the catalog", base.id);
+    }
+    if let Some(container) = catalog
+        .containers
+        .iter()
+        .find(|container| is_excluded_base_item(&container.id))
+    {
+        bail!(
+            "excluded container `{}` is present in the catalog",
+            container.id
+        );
+    }
+    if let Some(collection) = catalog.collections.iter().find(|collection| {
+        collection
+            .contains_base_ids
+            .iter()
+            .any(|base_id| is_excluded_base_item(base_id))
+    }) {
+        bail!(
+            "collection `{}` references an excluded base item",
+            collection.id
+        );
     }
     Ok(())
 }

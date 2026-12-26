@@ -63,10 +63,10 @@ fn current_v1_fixture_migrates_deterministically_and_roundtrips() {
     let (catalog, content) = common::load_catalog_and_content(&full_data_dir());
     let expected_metadata = snapshot_metadata_for(&catalog, &content, &content.config)
         .expect("build expected metadata");
-    assert_eq!(expected_metadata.catalog_fingerprint, "b2b61a8c48250b37");
+    assert_eq!(expected_metadata.catalog_fingerprint, "3488e1e5372a2d40");
     assert_eq!(
         expected_metadata.catalog_structure_fingerprint,
-        "366edcc2a5ffd537"
+        "d7e32dcc165fc709"
     );
     assert_eq!(
         world.snapshot_meta.as_ref(),

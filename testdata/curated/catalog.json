@@ -12902,7 +12902,7 @@
       "provenance_eligible": false
     },
     {
-      "id": "music_kit-1",
+      "id": "music_kit-10",
       "name": "Valve, Counter-Strike 2",
       "type": "music_kit",
       "weapon": null,
@@ -12910,7 +12910,7 @@
       "category": "music_kits",
       "rarity": "rarity_rare",
       "collection": null,
-      "image": "music_kit-1.webp",
+      "image": "music_kit-10.webp",
       "description": "This Music Kit will replace all of the music in the game and is shareable with anyone you are playing with. It also includes an MVP Anthem that plays for everyone in the match when you are MVP.\\n\\nThe Music Kit replaces the following music:\\n- Main Menu\\n- Round Start and End\\n- Map Objective\\n- Ten Second Warning\\n- Death Camera The official music kit of...",
       "min_float_micro": null,
       "max_float_micro": null,
@@ -119129,8 +119129,8 @@
       "provenance_eligible": false
     },
     {
-      "id": "music_kit-1_stack",
-      "base_id": "music_kit-1",
+      "id": "music_kit-10_stack",
+      "base_id": "music_kit-10",
       "kind": "stackable",
       "category": "music_kits",
       "rarity": "rarity_rare",
@@ -119141,7 +119141,7 @@
       "max_float_micro": null,
       "display_name": "Valve, Counter-Strike 2",
       "market_hash_name": null,
-      "image": "music_kit-1.webp",
+      "image": "music_kit-10.webp",
       "seed_price_cents": 360,
       "liquidity_tier": "medium",
       "tags": [

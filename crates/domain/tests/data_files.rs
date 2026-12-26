@@ -45,14 +45,14 @@ fn catalog_parses_with_documented_counts() {
     assert_eq!(counts.categories, 17);
     assert_eq!(counts.rarities, 19);
     assert_eq!(counts.collections, 110);
-    assert_eq!(counts.base_items, 17_985);
-    assert_eq!(counts.skus, 38_346);
-    assert_eq!(counts.containers, 482);
+    assert_eq!(counts.base_items, 17_969);
+    assert_eq!(counts.skus, 38_330);
+    assert_eq!(counts.containers, 473);
     assert!(catalog.base_item("crate-4669").is_some());
     assert!(catalog.sku("crate-4669_stack").is_some());
     assert!(catalog.container("crate-4669").is_some());
     let images = catalog.image_files();
-    assert_eq!(images.len(), 17_985);
+    assert_eq!(images.len(), 17_969);
     assert!(images.iter().all(|name| !name.contains('/')));
 }
 

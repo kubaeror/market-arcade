@@ -18,9 +18,9 @@ fn committed_catalog_flags_exact_souvenir_only_stickers() {
     let pricebook =
         load_pricebook_file(&data_dir().join("pricebook.json")).expect("load pricebook");
 
-    assert_eq!(catalog.base_items.len(), 17_985);
-    assert_eq!(catalog.skus.len(), 38_346);
-    assert_eq!(catalog.containers.len(), 482);
+    assert_eq!(catalog.base_items.len(), 17_969);
+    assert_eq!(catalog.skus.len(), 38_330);
+    assert_eq!(catalog.containers.len(), 473);
 
     let bases: BTreeMap<&str, _> = catalog
         .base_items
@@ -189,15 +189,15 @@ fn committed_catalog_maps_container_market_hash_names() {
         .iter()
         .filter(|base| base.item_type == "container")
         .collect();
-    assert_eq!(container_bases.len(), 486);
-    assert_eq!(catalog.containers.len(), 482);
+    assert_eq!(container_bases.len(), 476);
+    assert_eq!(catalog.containers.len(), 473);
 
     let container_skus: Vec<_> = catalog
         .skus
         .iter()
         .filter(|sku| bases[sku.base_id.as_str()].item_type == "container")
         .collect();
-    assert_eq!(container_skus.len(), 486);
+    assert_eq!(container_skus.len(), 476);
     let with_mhn: Vec<_> = container_skus
         .iter()
         .filter(|sku| sku.market_hash_name.is_some())
@@ -207,7 +207,7 @@ fn committed_catalog_maps_container_market_hash_names() {
         .filter(|sku| sku.market_hash_name.is_none())
         .collect();
     assert_eq!(with_mhn.len(), 467);
-    assert_eq!(without_mhn.len(), 19);
+    assert_eq!(without_mhn.len(), 9);
     let pricebook_matches = with_mhn
         .iter()
         .filter(|sku| {

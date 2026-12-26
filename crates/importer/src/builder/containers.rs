@@ -188,6 +188,9 @@ pub(super) fn build_full_containers(
     let key_for_crate = key_map(source);
     let mut containers = Vec::with_capacity(openable_crates.len());
     for &krate in openable_crates {
+        if super::is_excluded_base_item(&krate.id) {
+            continue;
+        }
         let kind = container_kind(krate.crate_type.as_deref()).with_context(|| {
             format!(
                 "crate `{}` has unsupported type `{:?}`",

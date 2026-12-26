@@ -2348,8 +2348,8 @@
   "seed": 730,
   "session_ended_at_ms": null,
   "snapshot_meta": {
-    "catalog_fingerprint": "b2b61a8c48250b37",
-    "catalog_structure_fingerprint": "366edcc2a5ffd537",
+    "catalog_fingerprint": "3488e1e5372a2d40",
+    "catalog_structure_fingerprint": "d7e32dcc165fc709",
     "catalog_version": "1.0.0",
     "config_fingerprint": "50d96a48775abcb0",
     "content_fingerprint": "1ff804de457aaf05",

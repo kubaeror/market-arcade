@@ -778,7 +778,7 @@ Liveness, database reachability and loaded data versions/counts. No auth.
   "database": "ok",
   "catalog_version": "1.0.0",
   "content_version": "1.0.0",
-  "catalog_counts": { "categories": 17, "rarities": 19, "collections": 110, "base_items": 17985, "skus": 38346, "containers": 482 },
+  "catalog_counts": { "categories": 17, "rarities": 19, "collections": 110, "base_items": 17969, "skus": 38330, "containers": 473 },
   "content_counts": { "contacts": 12, "quests": 271, "titles": 28, "world_events": 5, "flash_events": 19, "macro_events": 6, "predictions": 9, "rival_challenges": 8, "firms": 28, "office_items": 28 }
 }
 ```
@@ -1053,9 +1053,9 @@ Public config subset for the app shell and profile picker. No auth.
     "categories": 17,
     "rarities": 19,
     "collections": 110,
-    "base_items": 17985,
-    "skus": 38346,
-    "containers": 482
+    "base_items": 17969,
+    "skus": 38330,
+    "containers": 473
   },
   "content_counts": {
     "contacts": 12,
@@ -2110,7 +2110,7 @@ current world). No secrets are returned.
     "unavailable": 162,
     "illiquid": 13032,
     "with_history": 21742,
-    "catalog_skus": 38346,
+    "catalog_skus": 38330,
     "mapped_skus": 36204,
     "resolved_entries": 31593,
     "applied_live": 23953
@@ -2208,7 +2208,7 @@ snapshot, broadcast a public `revision` SSE event, and include `revision` and
 `world_time_ms` alongside their result. Preview routes do not mutate or persist.
 
 Amounts are integer USD cents; prices/quantities are validated server-side
-(no floats). After the catalog loads, all 38,346 SKUs already report seed,
+(no floats). After the catalog loads, all 38,330 SKUs already report seed,
 reference and FVM prices even with an empty book.
 
 ### Market error codes

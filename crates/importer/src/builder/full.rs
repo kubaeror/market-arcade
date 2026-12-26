@@ -16,7 +16,7 @@ use super::stackables::{
 };
 use super::{
     ATTRIBUTION, BuildState, BuiltCatalog, apply_collection_release_dates, build_rarity_defs,
-    collections_by_crate, sort_base_items, sort_skus, validate_generated_at,
+    collections_by_crate, is_excluded_base_item, sort_base_items, sort_skus, validate_generated_at,
 };
 
 fn full_categories() -> Vec<Category> {
@@ -130,6 +130,9 @@ fn add_all_agents(source: &SourceBundle, state: &mut BuildState) -> Result<()> {
 
 fn add_all_music_kits(source: &SourceBundle, state: &mut BuildState) -> Result<()> {
     for item in &source.music_kits {
+        if is_excluded_base_item(&item.id) {
+            continue;
+        }
         let (base, sku) = build_music_kit(item, &mut state.rarities)?;
         state
             .image_sources
@@ -170,6 +173,9 @@ fn add_all_crates<'a>(
 ) -> Result<Vec<&'a SourceCrate>> {
     let collection_for_crate = collections_by_crate(&source.collections);
     for krate in &source.crates {
+        if is_excluded_base_item(&krate.id) {
+            continue;
+        }
         let kind = container_kind(krate.crate_type.as_deref()).with_context(|| {
             format!(
                 "crate `{}` has unsupported type `{:?}`",
@@ -189,7 +195,10 @@ fn add_all_crates<'a>(
     Ok(source
         .crates
         .iter()
-        .filter(|krate| !krate.contains.is_empty() || !krate.contains_rare.is_empty())
+        .filter(|krate| {
+            !is_excluded_base_item(&krate.id)
+                && (!krate.contains.is_empty() || !krate.contains_rare.is_empty())
+        })
         .collect())
 }
 
@@ -208,6 +217,9 @@ fn apply_collection_membership(source: &SourceBundle, state: &mut BuildState) ->
     for collection in &source.collections {
         let mut member_ids: BTreeSet<String> = BTreeSet::new();
         for reference in collection.contains.iter().chain(collection.crates.iter()) {
+            if is_excluded_base_item(&reference.id) {
+                continue;
+            }
             if !base_ids.contains(reference.id.as_str()) {
                 bail!(
                     "collection `{}` references unknown base item `{}`",

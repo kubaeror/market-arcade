@@ -18,19 +18,19 @@ private, non-commercial fan project with no affiliation to Valve or CS.MONEY.
 | Data base URL | `https://raw.githubusercontent.com/ByMykel/CSGO-API/8e67bdd5dde05ed70ff3d00b2683685a5ace21a7/public/api/en/` |
 | Source files | `agents.json`, `collectibles.json`, `collections.json`, `crates.json`, `graffiti.json`, `keychains.json`, `keys.json`, `music_kits.json`, `patches.json`, `skins.json`, `skins_not_grouped.json`, `stickers.json` |
 | Source snapshot SHA-256 | `0077f91ccddd09d845b08ce98e76319521f4df305114ee339e22a4c53ad6d7b2` |
-| Committed `catalog.json` | 54322821 bytes |
-| Committed `data/images/` | 17986 files, 244360172 bytes |
+| Committed `catalog.json` | 52567761 bytes |
+| Committed `data/images/` | 17970 files, 244199154 bytes |
 
 Attribution: CS2 item names, rarities, categories and images are the property of Valve Corporation. Catalog data by ByMykel/CSGO-API (MIT license). Private, non-commercial fan project; not affiliated with Valve or CS.MONEY. All prices, odds and balances are simulated.
 
 ## Counts
 
-- Base items: **17985** (target 350–100000)
-- SKUs: **38346** (stackable: 15739, unique_skin_variant: 22607)
-- Containers: **482** (autograph_capsule: 140, case: 42, graffiti_box: 3, music_kit_box: 13, patch_capsule: 7, pins_capsule: 4, source_pack: 6, souvenir_highlight: 14, souvenir_package: 150, sticker_capsule: 103)
-- Keyless containers: **437**
+- Base items: **17969** (target 350–100000)
+- SKUs: **38330** (stackable: 15723, unique_skin_variant: 22607)
+- Containers: **473** (autograph_capsule: 138, case: 42, graffiti_box: 3, music_kit_box: 13, patch_capsule: 7, pins_capsule: 4, source_pack: 6, souvenir_highlight: 14, souvenir_package: 150, sticker_capsule: 96)
+- Keyless containers: **428**
 - Key-required weapon cases: **42**
-- Distinct image filenames referenced: **17985**
+- Distinct image filenames referenced: **17969**
 
 ### Base items by category
 
@@ -43,12 +43,12 @@ Attribution: CS2 item names, rarities, categories and images are the property of
 | `smgs` | SMGs | 304 | 10 |
 | `heavy` | Heavy | 216 | 8 |
 | `stickers` | Stickers | 11927 | 15 |
-| `cases_capsules` | Cases & Capsules | 486 | 8 |
+| `cases_capsules` | Cases & Capsules | 476 | 8 |
 | `keys` | Keys | 39 | 5 |
 | `collectibles` | Collectibles | 604 | 5 |
 | `charms` | Charms | 78 | 12 |
 | `agents` | Agents | 63 | 10 |
-| `music_kits` | Music Kits | 207 | 10 |
+| `music_kits` | Music Kits | 201 | 10 |
 | `pins` | Pins | 79 | 12 |
 | `patches` | Patches | 112 | 10 |
 | `graffiti` | Graffiti | 2144 | 10 |
@@ -262,10 +262,6 @@ Key requirements come from `keys.json` reverse mappings (`crates[].id`):
 | Chicken Capsule (`crate-4477`) | `sticker_capsule` | false | — | 17 | 0 | 10000 |
 | Cologne 2016 Challengers (Holo/Foil) (`crate-4255`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
 | Cologne 2016 Legends (Holo/Foil) (`crate-4254`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
-| Cologne 2026 Sticker Capsule (`crate-4040`) | `sticker_capsule` | false | — | 579 | 0 | 10000 |
-| Cologne 2026 Sticker Capsule (`crate-5316`) | `sticker_capsule` | false | — | 772 | 0 | 10000 |
-| Cologne 2026 Sticker Capsule (`crate-5329`) | `sticker_capsule` | false | — | 20 | 0 | 10000 |
-| Cologne 2026 Team Sticker Capsule (`crate-5317`) | `sticker_capsule` | false | — | 231 | 0 | 10000 |
 | Community Capsule 2018 (`crate-4470`) | `sticker_capsule` | false | — | 14 | 0 | 10000 |
 | Community Sticker Capsule 1 (`crate-4016`) | `sticker_capsule` | true | Community Sticker Capsule 1 Key | 17 | 0 | 10000 |
 | Copenhagen 2024 Challengers Sticker Capsule (`crate-4924`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
@@ -315,9 +311,6 @@ Key requirements come from `keys.json` reverse mappings (`crates[].id`):
 | Shanghai 2024 Contenders Sticker Capsule (`crate-4966`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
 | Shanghai 2024 Legends Sticker Capsule (`crate-4964`) | `sticker_capsule` | false | — | 36 | 0 | 10000 |
 | Shattered Web Sticker Collection (`crate-4600`) | `sticker_capsule` | false | — | 9 | 0 | 10000 |
-| Singapore 2026 Sticker Capsule (`crate-5416`) | `sticker_capsule` | false | — | 772 | 0 | 10000 |
-| Singapore 2026 Sticker Capsule (`crate-5425`) | `sticker_capsule` | false | — | 20 | 0 | 10000 |
-| Singapore 2026 Team Sticker Capsule (`crate-5417`) | `sticker_capsule` | false | — | 132 | 0 | 10000 |
 | Skill Groups Capsule (`crate-4547`) | `sticker_capsule` | false | — | 18 | 0 | 10000 |
 | Slid3 Capsule (`crate-4184`) | `sticker_capsule` | false | — | 15 | 0 | 10000 |
 | Sticker Capsule (`crate-4007`) | `sticker_capsule` | true | CS:GO Capsule Key | 15 | 0 | 10000 |
@@ -445,7 +438,6 @@ Key requirements come from `keys.json` reverse mappings (`crates[].id`):
 | Budapest 2025 Champions Autograph Capsule (`crate-5233`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
 | Budapest 2025 Contenders Autograph Capsule (`crate-5232`) | `autograph_capsule` | false | — | 320 | 0 | 10000 |
 | Budapest 2025 Legends Autograph Capsule (`crate-5230`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
-| Cologne 2026 Autograph Capsule (`crate-5318`) | `autograph_capsule` | false | — | 1140 | 0 | 10000 |
 | Copenhagen 2024 Challengers Autograph Capsule (`crate-4938`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
 | Copenhagen 2024 Champions Autograph Capsule (`crate-4940`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
 | Copenhagen 2024 Contenders Autograph Capsule (`crate-4939`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
@@ -470,7 +462,6 @@ Key requirements come from `keys.json` reverse mappings (`crates[].id`):
 | Shanghai 2024 Champions Autograph Capsule (`crate-4981`) | `autograph_capsule` | false | — | 20 | 0 | 10000 |
 | Shanghai 2024 Contenders Autograph Capsule (`crate-4980`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
 | Shanghai 2024 Legends Autograph Capsule (`crate-4978`) | `autograph_capsule` | false | — | 160 | 0 | 10000 |
-| Singapore 2026 Autograph Capsule (`crate-5418`) | `autograph_capsule` | false | — | 660 | 0 | 10000 |
 | Stockholm 2021 Champions Autograph Capsule (`crate-4816`) | `autograph_capsule` | false | — | 15 | 0 | 10000 |
 | Stockholm 2021 Finalists Autograph Capsule (`crate-4817`) | `autograph_capsule` | false | — | 105 | 0 | 10000 |
 | Antwerp 2022 Ancient Souvenir Package (`crate-4839`) | `souvenir_package` | false | — | 19 | 0 | 10000 |

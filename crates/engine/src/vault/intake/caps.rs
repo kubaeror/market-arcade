@@ -1039,7 +1039,7 @@ mod tests {
         // Large catalog (11,927 sticker SKUs) scales by 11927/82 and clamps
         // share to the active virtual ceiling (below 100%); FVM scales with
         // the same ratio.
-        let large = effective_virtual_category_cap(&configured, "stickers", 11_927, 38_346, 10_000);
+        let large = effective_virtual_category_cap(&configured, "stickers", 11_927, 38_330, 10_000);
         assert_eq!(large.max_units, 4_000 * 11_927 / 82);
         assert_eq!(large.max_fvm_cents, 3_000_000 * 11_927 / 82);
         assert_eq!(large.max_share_house_bps, VIRTUAL_SHARE_HOUSE_BPS_CEILING);
@@ -1049,19 +1049,19 @@ mod tests {
         assert_eq!(small.max_fvm_cents, 1_500_000);
         assert_eq!(small.max_share_house_bps, 300);
         // Unknown categories use the whole-catalog ratio.
-        let unknown = effective_virtual_category_cap(&configured, "equipment", 80, 38_346, 10_000);
-        assert_eq!(unknown.max_units, 4_000 * 38_346 / 4_108);
-        assert_eq!(unknown.max_share_house_bps, 600 * 38_346 / 4_108);
+        let unknown = effective_virtual_category_cap(&configured, "equipment", 80, 38_330, 10_000);
+        assert_eq!(unknown.max_units, 4_000 * 38_330 / 4_108);
+        assert_eq!(unknown.max_share_house_bps, 600 * 38_330 / 4_108);
         // Higher reference price level (e.g. live PriceBook medians) scales
         // the FVM cap without loosening unit/share guards; lower references
         // never tighten below the count-scaled cap.
         let priced =
-            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_346, 63_700);
+            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_330, 63_700);
         assert_eq!(priced.max_units, large.max_units);
         assert_eq!(priced.max_fvm_cents, large.max_fvm_cents * 63_700 / 10_000);
         assert_eq!(priced.max_share_house_bps, large.max_share_house_bps);
         let lowered =
-            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_346, 5_000);
+            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_330, 5_000);
         assert_eq!(lowered.max_fvm_cents, large.max_fvm_cents);
         assert_eq!(reference_price_scale_bps(63_700, 10_000), 63_700);
         assert_eq!(reference_price_scale_bps(5_000, 10_000), 10_000);
@@ -1075,7 +1075,7 @@ mod tests {
             },
             "stickers",
             11_927,
-            38_346,
+            38_330,
             10_000,
         );
         assert_eq!(relaxed.max_share_house_bps, 20_000);
@@ -1089,7 +1089,7 @@ mod tests {
             max_share_house_bps: 15_000,
         };
         let scaled =
-            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_346, 10_000);
+            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_330, 10_000);
         assert_eq!(scaled.max_units, 14_545_121);
         assert_eq!(scaled.max_fvm_cents, 80_000_000 * 11_927 / 82);
         assert_eq!(
@@ -1097,7 +1097,7 @@ mod tests {
             "explicitly relaxed >100% share cap stays relaxed"
         );
         let priced =
-            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_346, 63_700);
+            effective_virtual_category_cap(&configured, "stickers", 11_927, 38_330, 63_700);
         assert_eq!(priced.max_units, scaled.max_units);
         assert_eq!(priced.max_fvm_cents, scaled.max_fvm_cents * 63_700 / 10_000);
         assert_eq!(priced.max_share_house_bps, 15_000);
