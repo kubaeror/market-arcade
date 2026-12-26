@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 
 use domain::catalog::{EDITION_CODES, WEAR_CODES};
+use domain::format_usd_cents;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::WorldError;
@@ -1213,7 +1214,7 @@ impl crate::world::World {
                 let Ok(trade) = self.execute_auto_buy_fill(&request) else {
                     continue;
                 };
-                let display_name = self.item_display_name(&trade.sku);
+                let display_name = self.player_item_name(&trade.sku);
                 let world_time_ms = self.world_time_ms;
                 let notice = {
                     let Some(stored) = self
@@ -1260,20 +1261,20 @@ impl crate::world::World {
                         ""
                     };
                     let message = format!(
-                        "Auto-buy \"{label}\" bought {} x {} at {} cents ({} gross). Remaining budget {} cents, remaining quantity {}.{}",
+                        "Auto-buy \"{label}\" bought {} x {} at {} ({} gross). Remaining budget {}, remaining quantity {}.{}",
                         trade.qty,
                         display_name,
-                        trade.unit_price_cents,
-                        trade.gross_cents,
-                        remaining_budget,
+                        format_usd_cents(trade.unit_price_cents),
+                        format_usd_cents(trade.gross_cents),
+                        format_usd_cents(remaining_budget),
                         remaining_qty,
                         disabled_note
                     );
                     let journal = format!(
-                        "Sniper rule \"{label}\" bought {} x {} at {} cents (order {}).",
+                        "Sniper rule \"{label}\" bought {} x {} at {} (order {}).",
                         trade.qty,
-                        trade.sku,
-                        trade.unit_price_cents,
+                        display_name,
+                        format_usd_cents(trade.unit_price_cents),
                         trade.order_id.as_deref().unwrap_or("-")
                     );
                     (format!("Auto-buy filled: {display_name}"), message, journal)

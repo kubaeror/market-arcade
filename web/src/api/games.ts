@@ -519,6 +519,7 @@ export interface GameResultSellRequest {
 export interface GameResultItemError {
   item_id: string
   sku: string | null
+  display_name?: string | null
   code: string
   message: string
 }

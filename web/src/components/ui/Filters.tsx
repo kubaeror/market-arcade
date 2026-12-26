@@ -3,6 +3,7 @@ import { ChevronDown, RotateCcw, SlidersHorizontal, X } from 'lucide-react'
 
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { cn } from '../../lib/cn'
+import { centsToInput, parseUsdToCents } from '../../lib/format'
 import { Button } from './Button'
 import { Drawer } from './Drawer'
 import { IconButton } from './IconButton'
@@ -48,22 +49,23 @@ export function PriceField({
   cents: string
   onCommit: (cents: string) => void
 }) {
-  const [draft, setDraft] = useState(cents ? (Number(cents) / 100).toFixed(2) : '')
+  const [draft, setDraft] = useState(cents ? centsToInput(Number(cents)) : '')
   useResetOnChange(cents, () => {
-    setDraft(cents ? (Number(cents) / 100).toFixed(2) : '')
+    setDraft(cents ? centsToInput(Number(cents)) : '')
   })
 
   const commit = () => {
-    const trimmed = draft.trim().replace(/[$,\s]/g, '')
-    if (trimmed === '') {
+    if (draft.trim() === '') {
       onCommit('')
       return
     }
-    const value = Number(trimmed)
-    if (Number.isFinite(value) && value >= 0) {
-      onCommit(String(Math.round(value * 100)))
+    const parsed = parseUsdToCents(draft)
+    if (parsed != null) {
+      onCommit(String(parsed))
     } else {
-      setDraft(cents ? (Number(cents) / 100).toFixed(2) : '')
+      // Blank clears the filter; invalid or zero input (shared parser rejects
+      // `$0` and extra precision/scientific notation) restores the current value.
+      setDraft(cents ? centsToInput(Number(cents)) : '')
     }
   }
 

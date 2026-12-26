@@ -1,7 +1,12 @@
 /** Tape Replay read-only model, event discovery and pure timeline reducer.
  * Replay never mutates the world and never fabricates order-book snapshots:
  * it projects stored candles, Global Tape prints, newsroom headlines and the
- * profile's own orders onto a scrubbable world-time cursor. */
+ * profile's own orders onto a scrubbable world-time cursor.
+ *
+ * Replay event details intentionally use the compact cent convention
+ * (`125¢`) alongside prices shown as per-unit contract/tape values; this is a
+ * documented presentation convention, not raw server cents. */
+
 
 import type { Candle, NewsArticle, OrderView, TapeEntry } from '../api/types'
 import { skuDisplayName } from './skuDisplay'

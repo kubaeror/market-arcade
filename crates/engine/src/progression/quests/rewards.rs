@@ -333,7 +333,7 @@ pub fn apply_rewards(
         let mut parts = Vec::new();
         if !summary.cash.is_empty() {
             let total: i64 = summary.cash.iter().map(|grant| grant.amount_cents).sum();
-            parts.push(format!("cash {total} cents"));
+            parts.push(format!("cash {}", domain::format_usd_cents(total)));
         }
         if summary.xp > 0 {
             parts.push(format!("{} XP", summary.xp));

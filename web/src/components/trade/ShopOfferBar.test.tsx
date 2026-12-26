@@ -197,13 +197,13 @@ describe('ShopOfferBar', () => {
             current_unit_price_cents: 1300,
             available: 3,
             reason: 'price_changed',
-            message: 'Price for sticker-103_stack changed to 1300 cents',
+            message: 'Price for Sticker | High changed to $13.00',
           },
         ],
         issues: [
           {
             code: 'shop_trade_conflict',
-            message: 'Price for sticker-103_stack changed to 1300 cents',
+            message: 'Price for Sticker | High changed to $13.00',
           },
         ],
       }),
@@ -216,7 +216,7 @@ describe('ShopOfferBar', () => {
       'Prices, totals, promo or stock changed. Review the updated quote before confirming.',
     )
     expect(issues).not.toHaveTextContent('sticker-103_stack')
-    expect(issues).not.toHaveTextContent('1300 cents')
+    expect(issues).not.toHaveTextContent('cents')
   })
 
   it('lists changed lines with accessible text and revalidates prices', async () => {

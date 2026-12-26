@@ -482,7 +482,7 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
         return basePreview({
           decision: 'counter',
           counter_profile_topup_cents: 1_000,
-          reason: 'Partner counters: add 1000 cents Vault Balance to close the gap',
+          reason: 'Partner counters: add $10.00 Vault Balance to close the gap',
         })
       }
       return basePreview({

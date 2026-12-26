@@ -314,7 +314,8 @@ pub(super) fn counter_config(
             QuietDecision::Counter,
             Some(profile_topup.saturating_add(shortfall)),
             Some(format!(
-                "Counterparty counters: add {shortfall} cents Vault Balance"
+                "Counterparty counters: add {} Vault Balance",
+                domain::format_usd_cents(shortfall)
             )),
         );
     }

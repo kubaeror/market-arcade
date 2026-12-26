@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use domain::enums::Wallet;
+use domain::format_usd_cents;
 use domain::games::{
     BattleMode, GAME_BATTLE_MAX_CASES, GAME_BATTLE_MAX_OPPONENTS, GAME_HISTORY_RECORD_MAX_BYTES,
     GameCaseDef, GameCaseRarity, GameCaseTheme, PoolType,
@@ -1104,21 +1105,19 @@ impl World {
         });
         let message = if winner_is_player {
             format!(
-                "Won {seat_count}-seat {} case battle as winner {} ({}): entry {} cents, outcomes worth {} cents",
+                "Won {seat_count}-seat {} case battle as winner {}: entry {}, outcomes worth {}",
                 request.mode.as_str(),
                 winner_actor.name,
-                winner_actor.id,
-                fee,
-                total_outcome_value_cents
+                format_usd_cents(fee),
+                format_usd_cents(total_outcome_value_cents)
             )
         } else {
             format!(
-                "Lost {seat_count}-seat {} case battle to winner {} ({}): entry {} cents, outcomes worth {} cents",
+                "Lost {seat_count}-seat {} case battle to winner {}: entry {}, outcomes worth {}",
                 request.mode.as_str(),
                 winner_actor.name,
-                winner_actor.id,
-                fee,
-                total_outcome_value_cents
+                format_usd_cents(fee),
+                format_usd_cents(total_outcome_value_cents)
             )
         };
         if let Some(profile) = trial.profile_mut(profile_id) {

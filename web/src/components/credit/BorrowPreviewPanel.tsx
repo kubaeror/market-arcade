@@ -6,7 +6,7 @@ import {
   creditErrorGuidance,
   formatLtvPercent,
 } from '../../lib/credit'
-import { formatRateBps, formatUsd } from '../../lib/format'
+import { centsToInput, formatRateBps, formatUsd } from '../../lib/format'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { CreditErrorNotice } from './CreditErrorNotice'
@@ -88,14 +88,14 @@ export function BorrowPreviewPanel({
                   onChange={(event) => {
                     onAmountInputChange(event.target.value)
                   }}
-                  placeholder={preview ? (preview.max_borrow_cents / 100).toFixed(2) : '0.00'}
+                  placeholder={preview ? centsToInput(preview.max_borrow_cents) : '0.00'}
                   className="num h-10 w-full bg-transparent px-2 text-sm text-text outline-none placeholder:text-text3"
                 />
                 {preview && preview.max_borrow_cents > 0 && (
                   <button
                     type="button"
                     onClick={() => {
-                      onAmountInputChange((preview.max_borrow_cents / 100).toFixed(2))
+                      onAmountInputChange(centsToInput(preview.max_borrow_cents))
                     }}
                     className="pr-3 text-[10px] font-semibold text-lavender uppercase hover:text-text"
                   >

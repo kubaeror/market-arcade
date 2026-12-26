@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use domain::Wallet;
 use domain::enums::TradePlatform;
+use domain::format_usd_cents;
 
 use super::COLLATERAL_MARKER;
 use super::state::{
@@ -446,7 +447,10 @@ impl World {
                     ltv_bps: 0,
                     loan_id: Some(loan.id.clone()),
                     note: format!(
-                        "Loan closed on profile retirement; paid {amount} of {debt} cents; house absorbed {shortfall} shortfall"
+                        "Loan closed on profile retirement; paid {} of {}; house absorbed {} shortfall",
+                        format_usd_cents(amount),
+                        format_usd_cents(debt),
+                        format_usd_cents(shortfall)
                     ),
                 });
                 if account.history.len() > MAX_CREDIT_HISTORY {

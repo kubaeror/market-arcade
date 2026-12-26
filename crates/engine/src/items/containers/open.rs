@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use domain::enums::{LockKind, TradePlatform};
+use domain::format_usd_cents;
 use domain::rng::StreamRng;
 
 use super::{
@@ -518,15 +519,17 @@ impl crate::world::World {
                     "container_open",
                     "Container opened",
                     &format!(
-                        "Opened {} x {} (estimated value {} cents).",
-                        opened_qty, container.name, total_value
+                        "Opened {} x {} (estimated value {}).",
+                        opened_qty,
+                        container.name,
+                        format_usd_cents(total_value)
                     ),
                 );
                 profile.push_journal(
                     now_ms,
                     world_time_ms,
                     "container_open",
-                    &format!("Opened {} x {}", opened_qty, container.sku),
+                    &format!("Opened {} x {}", opened_qty, container.name),
                 );
             }
         }

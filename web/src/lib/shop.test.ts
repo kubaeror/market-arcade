@@ -148,7 +148,7 @@ describe('shop naming helpers', () => {
       current_unit_price_cents: 120,
       available: 2,
       reason: 'price_changed',
-      message: 'Price for sticker-34_stack changed to 120 cents',
+      message: 'Price for Sticker | Banana changed to $1.20',
     }
     expect(shopChangeText(change)).toBe('Sticker | Banana: price changed from $1.00 to $1.20')
     expect(
@@ -167,7 +167,7 @@ describe('shop naming helpers', () => {
       shopIssueLabel(
         {
           code: 'shop_trade_conflict',
-          message: 'Price for sticker-34_stack changed to 1300 cents',
+          message: 'Price for Sticker | Banana changed to $13.00',
         },
         () => undefined,
       ),

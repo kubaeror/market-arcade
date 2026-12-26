@@ -10,6 +10,7 @@ import type {
 import type { TradeOfferController } from '../../hooks/useTradeOffer'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { offerStatusMeta } from '../../lib/exchange'
+import { centsToInput } from '../../lib/format'
 import { clearSelection, setSelectionStackQty, type ItemSelection } from '../../lib/items'
 import { shortRef } from '../../lib/actorLabels'
 import { filterTradableItems } from '../../lib/tradability'
@@ -152,9 +153,7 @@ export function TradeWorkspace({
 
   const applySuggestion = (receive: ItemSelection, profileTopupCents: number) => {
     offer.setReceive(receive)
-    offer.setProfileTopup(
-      profileTopupCents > 0 ? (profileTopupCents / 100).toFixed(2) : '',
-    )
+    offer.setProfileTopup(profileTopupCents > 0 ? centsToInput(profileTopupCents) : '')
     offer.setAutoCover(false)
   }
 

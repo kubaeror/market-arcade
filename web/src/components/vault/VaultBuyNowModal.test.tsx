@@ -107,7 +107,7 @@ describe('VaultBuyNowModal promo stock', () => {
             current_unit_price_cents: 50,
             available: 2,
             reason: 'price_changed',
-            message: 'Price for sticker-34_stack changed to 50 cents',
+            message: 'Price for Sticker | Banana changed to $0.50',
           },
         ],
         total_cents: 50,
@@ -122,7 +122,7 @@ describe('VaultBuyNowModal promo stock', () => {
     expect(screen.getByText(/\$0\.48/)).toBeInTheDocument()
     expect(screen.getAllByText(/\$0\.50/).length).toBeGreaterThan(0)
     expect(screen.queryByText(/sticker-34_stack/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/50 cents/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/cents/i)).not.toBeInTheDocument()
   })
 
   it('shows Promo sold out when the preview effective units hit zero', async () => {

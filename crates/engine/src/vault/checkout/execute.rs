@@ -9,6 +9,7 @@ use crate::market::OrderSide;
 use crate::mib::MibSignal;
 use crate::vault::state::HOUSE_RETAIL_ACTOR;
 use domain::enums::{LockKind, TradePlatform, Venue, Wallet};
+use domain::format_usd_cents;
 
 struct StackPlan {
     takes: Vec<crate::inventory::StackTake>,
@@ -546,15 +547,20 @@ impl crate::world::World {
                     "vault_purchase",
                     "VAULT730 purchase complete",
                     &format!(
-                        "Paid {} cents for {} item(s); Vault Balance {} cents.",
-                        preview.total_cents, preview.item_count, balance_after
+                        "Paid {} for {} item(s); Vault Balance {}.",
+                        format_usd_cents(preview.total_cents),
+                        preview.item_count,
+                        format_usd_cents(balance_after)
                     ),
                 );
                 profile.push_journal(
                     now_ms,
                     world_time_ms,
                     "vault_purchase",
-                    &format!("VAULT730 checkout: {} cents", preview.total_cents),
+                    &format!(
+                        "VAULT730 checkout: {}",
+                        format_usd_cents(preview.total_cents)
+                    ),
                 );
             }
         }

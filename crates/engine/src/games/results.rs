@@ -63,6 +63,9 @@ pub struct GameResultItemError {
     pub item_id: String,
     /// Resolved SKU, when known.
     pub sku: Option<String>,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Stable `WorldError` code.
     pub code: String,
     /// Human-readable message.
@@ -182,6 +185,59 @@ impl RefError {
             sku: Some(sku),
             missing_price: true,
         }
+    }
+}
+
+fn result_action_error_message(world: &World, sku: Option<&str>, error: &WorldError) -> String {
+    let item = sku.map_or_else(
+        || "Item".to_string(),
+        |sku| {
+            let name = world.player_item_name(sku);
+            if name.trim().is_empty() || name == sku {
+                "Item".to_string()
+            } else {
+                name
+            }
+        },
+    );
+    match error {
+        WorldError::InstanceNotFound { .. } => "Item instance not found".to_string(),
+        WorldError::ItemNotTradable { .. } => format!("{item} is not tradable"),
+        WorldError::InsufficientItems {
+            requested,
+            available,
+            ..
+        } => format!("Only {available} of {requested} requested units are available"),
+        WorldError::CollateralLocked { .. } => format!("{item} is pledged as credit collateral"),
+        WorldError::ItemLocked { .. } => format!("{item} is locked"),
+        WorldError::InvalidGameRequest(detail) => {
+            if detail.contains("not a game-origin result") {
+                format!("{item} is not a game-origin result")
+            } else if detail.contains("escrowed") {
+                format!("{item} is escrowed in an order")
+            } else if detail.contains("promo purchase") {
+                format!("{item} is a promo purchase")
+            } else {
+                "Item cannot be used for this action".to_string()
+            }
+        }
+        WorldError::VaultIntakeFull { .. } => {
+            "VAULT730 is not buying this item right now".to_string()
+        }
+        WorldError::VaultBuybackSuspended { .. } => {
+            "VAULT730 buyback for this item is temporarily suspended".to_string()
+        }
+        WorldError::VaultOutOfStock {
+            requested,
+            available,
+            ..
+        } => {
+            format!("VAULT730 stock is insufficient: {requested} requested, {available} available")
+        }
+        WorldError::VaultQuotaExceeded { remaining, .. } => {
+            format!("VAULT730 intake quota would be exceeded ({remaining} units remaining)")
+        }
+        other => other.to_string(),
     }
 }
 
@@ -463,6 +519,7 @@ impl World {
     /// Returns profile/artifact errors, [`WorldError::InvalidGameRequest`] for
     /// invalid request shape, and only internal preview failures (per-item
     /// validation/pricing/buyback problems are returned as line errors).
+    #[allow(clippy::too_many_lines)]
     pub fn sell_game_results_preview(
         &self,
         profile_id: &str,
@@ -511,9 +568,17 @@ impl World {
                         buyback_total_cents: None,
                         error: Some(GameResultItemError {
                             item_id: item.item_id.clone(),
+                            display_name: ref_error
+                                .sku
+                                .as_deref()
+                                .and_then(|sku| self.catalog.display_name_for_sku(sku)),
+                            message: result_action_error_message(
+                                self,
+                                ref_error.sku.as_deref(),
+                                &ref_error.error,
+                            ),
                             sku: ref_error.sku,
                             code: ref_error.error.code().to_string(),
-                            message: ref_error.error.to_string(),
                         }),
                     });
                 }
@@ -549,11 +614,13 @@ impl World {
                     total_proceeds_cents = total_proceeds_cents.saturating_add(result.total_cents);
                 }
                 Err(err) => {
+                    let sku = (!line.sku.is_empty()).then(|| line.sku.clone());
                     line.error = Some(GameResultItemError {
                         item_id: line.item_id.clone(),
-                        sku: (!line.sku.is_empty()).then(|| line.sku.clone()),
+                        display_name: self.catalog.display_name_for_sku(&line.sku),
+                        message: result_action_error_message(self, sku.as_deref(), &err),
+                        sku,
                         code: err.code().to_string(),
-                        message: err.to_string(),
                     });
                 }
             }
@@ -593,7 +660,7 @@ impl World {
         }
         let normalized = validate_result_request(request)?;
         let mut resolved = Vec::with_capacity(normalized.len());
-        let mut first_validation_error: Option<(String, WorldError)> = None;
+        let mut first_validation_error: Option<(String, Option<String>, WorldError)> = None;
         let mut any_missing_price = false;
         for item in &normalized {
             match self.resolve_result_ref(profile_id, item) {
@@ -602,7 +669,8 @@ impl World {
                     if ref_error.missing_price {
                         any_missing_price = true;
                     } else if first_validation_error.is_none() {
-                        first_validation_error = Some((item.item_id.clone(), ref_error.error));
+                        first_validation_error =
+                            Some((item.item_id.clone(), ref_error.sku, ref_error.error));
                     }
                     resolved.push(None);
                 }
@@ -611,11 +679,11 @@ impl World {
         if any_missing_price {
             return Err(WorldError::GamesUnavailable);
         }
-        if let Some((item_id, error)) = first_validation_error {
+        if let Some((item_id, sku, error)) = first_validation_error {
             return Err(WorldError::GameResultActionFailed {
                 item_id,
                 code: error.code().to_string(),
-                message: error.to_string(),
+                message: result_action_error_message(self, sku.as_deref(), &error),
             });
         }
 
@@ -674,7 +742,7 @@ impl World {
                 .map_err(|err| WorldError::GameResultActionFailed {
                     item_id: resolved.item_id.clone(),
                     code: err.code().to_string(),
-                    message: err.to_string(),
+                    message: result_action_error_message(self, Some(&resolved.sku), &err),
                 })?;
             let proceeds_cents = result.total_cents;
             total_proceeds_cents = total_proceeds_cents.saturating_add(proceeds_cents);

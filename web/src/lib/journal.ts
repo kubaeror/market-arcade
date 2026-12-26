@@ -7,6 +7,7 @@ import type {
   TapeEntry,
   TradeJournalAnnotation,
 } from '../api/types'
+import { centsToPlainDollar } from './format'
 import { skuDisplayName } from './skuDisplay'
 
 export interface JournalEntryModel {
@@ -261,13 +262,6 @@ function csvEscape(value: string): string {
   return value
 }
 
-function centsToDecimal(cents: number | null | undefined): string {
-  if (cents == null || !Number.isFinite(cents)) {
-    return ''
-  }
-  return (cents / 100).toFixed(2)
-}
-
 export const JOURNAL_CSV_HEADER = [
   'world_or_event_time_ms',
   'entry_id',
@@ -293,10 +287,10 @@ export function journalEntriesToCsv(entries: JournalEntryView[]): string {
       entry.sku,
       entry.side,
       String(entry.qty),
-      centsToDecimal(entry.priceCents),
-      centsToDecimal(entry.valueCents),
-      centsToDecimal(entry.feeCents),
-      centsToDecimal(entry.pnlCents),
+      centsToPlainDollar(entry.priceCents),
+      centsToPlainDollar(entry.valueCents),
+      centsToPlainDollar(entry.feeCents),
+      centsToPlainDollar(entry.pnlCents),
       csvGuardUserText(entry.tags.join('; ')),
       csvGuardUserText(entry.note),
       csvGuardUserText(entry.thesis),

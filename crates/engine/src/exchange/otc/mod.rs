@@ -3,6 +3,7 @@
 //! public `OTC` tape prints and finite desk books.
 
 use domain::enums::{ContactId, TradePlatform, Wallet};
+use domain::format_usd_cents;
 use serde::{Deserialize, Serialize};
 
 use super::state::OtcTradeRecord;
@@ -472,29 +473,30 @@ impl crate::world::World {
             unit_available(self, &resolved.info.actor_id, &request.sku, meta.stackable);
         let profile_available = unit_available(self, profile_id, &request.sku, meta.stackable);
         let mut reason = None;
+        let item_name = self.player_item_name(&request.sku);
         if gross < resolved.info.min_ticket_cents {
             reason = Some(format!(
-                "ticket below minimum {} cents",
-                resolved.info.min_ticket_cents
+                "ticket below minimum {}",
+                format_usd_cents(resolved.info.min_ticket_cents)
             ));
         } else if gross > resolved.info.max_ticket_cents {
             reason = Some(format!(
-                "ticket above maximum {} cents",
-                resolved.info.max_ticket_cents
+                "ticket above maximum {}",
+                format_usd_cents(resolved.info.max_ticket_cents)
             ));
         } else if unit_price < min_unit || unit_price > max_unit {
             reason = Some(format!(
-                "price outside negotiated band {min_unit}..={max_unit}"
+                "price outside negotiated band {}..={}",
+                format_usd_cents(min_unit),
+                format_usd_cents(max_unit)
             ));
         } else if side == "buy" && desk_available < request.qty {
             reason = Some(format!(
-                "desk has only {desk_available} units of {}",
-                request.sku
+                "desk has only {desk_available} units of {item_name} available"
             ));
         } else if side == "sell" && profile_available < request.qty {
             reason = Some(format!(
-                "profile has only {profile_available} unlocked units of {}",
-                request.sku
+                "profile has only {profile_available} unlocked units of {item_name}"
             ));
         } else if side == "buy" && wallet_balance < gross.saturating_add(fee_cents) {
             reason = Some("insufficient funds for notional plus commission".to_string());

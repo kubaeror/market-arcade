@@ -12,7 +12,7 @@ import {
 
 import type { ContainerOpenResultResponse, ContainerOutcome } from '../../api/types'
 import { cn } from '../../lib/cn'
-import { formatUsd, formatWorldTime, pluralize } from '../../lib/format'
+import { formatUsd, formatWorldTime, parseUsdToCents, pluralize } from '../../lib/format'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import { isHitOutcome } from '../../lib/containers'
 import { normalizeLockScope } from '../../lib/locks'
@@ -144,8 +144,7 @@ export function ContainerResultsModal({
   )
 
   const filtered = useMemo(() => {
-    const minDollars = Number(minValueDollars)
-    const minCents = Number.isFinite(minDollars) && minDollars > 0 ? Math.round(minDollars * 100) : 0
+    const minCents = parseUsdToCents(minValueDollars) ?? 0
     return indexed
       .filter(({ outcome }) => {
         if (hitsOnly && !isHitOutcome(outcome, bigPullThresholdCents)) {
@@ -331,7 +330,7 @@ export function ContainerResultsModal({
               inputMode="decimal"
               value={minValueDollars}
               onChange={(event) => {
-                setMinValueDollars(event.target.value.replace(/[^\d.]/g, ''))
+                setMinValueDollars(event.target.value)
                 setPage(0)
               }}
               placeholder="0.00"

@@ -14,6 +14,7 @@ pub use types::*;
 use crate::error::WorldError;
 use crate::mib::MibSignal;
 use domain::enums::Venue;
+use domain::format_usd_cents;
 
 fn push_entry(entries: &mut Vec<PedigreeEntry>, entry: PedigreeEntry) {
     entries.push(entry);
@@ -222,9 +223,9 @@ impl crate::world::World {
         let buyer_handle = actor_handle(self, buyer_id);
         let seller_handle = actor_handle(self, seller_id);
         let note = format!(
-            "Traded on {} at {} cents (buyer {}, seller {})",
+            "Traded on {} at {} (buyer {}, seller {})",
             venue_label(venue),
-            price_cents,
+            format_usd_cents(price_cents),
             buyer_handle,
             seller_handle
         );

@@ -216,6 +216,7 @@ impl crate::world::World {
             .map_or(1, |instance| {
                 crate::vault::pricing::instance_value_cents(self, instance)
             });
+        let item_name = self.player_item_name(&output_sku);
         {
             let world_time_ms = self.world_time_ms;
             if let Some(profile) = self.profile_mut(profile_id) {
@@ -224,13 +225,13 @@ impl crate::world::World {
                     world_time_ms,
                     "trade_up",
                     "Trade-Up complete",
-                    &format!("Received {output_sku} from the contract."),
+                    &format!("Received {item_name} from the contract."),
                 );
                 profile.push_journal(
                     now_ms,
                     world_time_ms,
                     "trade_up",
-                    &format!("Forged {output_sku} via trade-up"),
+                    &format!("Forged {item_name} via trade-up"),
                 );
             }
         }

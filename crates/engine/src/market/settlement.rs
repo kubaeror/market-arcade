@@ -2,6 +2,7 @@
 //! signals and profile notifications.
 
 use domain::enums::{LockKind, TradePlatform, Venue};
+use domain::format_usd_cents;
 
 use crate::error::WorldError;
 use crate::market::candles::update_candle;
@@ -360,11 +361,12 @@ impl crate::world::World {
         now_ms: i64,
     ) {
         let world_time_ms = self.world_time_ms;
+        let item_name = self.player_item_name(params.sku);
         let text = format!(
-            "Traded {} x {} at {} cents (order {}).",
+            "Traded {} x {} at {} (order {}).",
             params.qty,
-            params.sku,
-            params.unit_price_cents,
+            item_name,
+            format_usd_cents(params.unit_price_cents),
             params.order_id.unwrap_or("-")
         );
         if let Some(profile) = self.profile_mut(params.buyer_id) {
@@ -374,8 +376,10 @@ impl crate::world::World {
                 "market_fill",
                 "Purchase filled",
                 &format!(
-                    "Bought {} x {} at {} cents.",
-                    entry.qty, entry.sku, entry.unit_price_cents
+                    "Bought {} x {} at {}.",
+                    entry.qty,
+                    item_name,
+                    format_usd_cents(entry.unit_price_cents)
                 ),
             );
             profile.push_journal(now_ms, world_time_ms, "market_trade", &text);
@@ -387,8 +391,11 @@ impl crate::world::World {
                 "market_fill",
                 "Sale filled",
                 &format!(
-                    "Sold {} x {} at {} cents (fee {} cents).",
-                    entry.qty, entry.sku, entry.unit_price_cents, fee_cents
+                    "Sold {} x {} at {} (fee {}).",
+                    entry.qty,
+                    item_name,
+                    format_usd_cents(entry.unit_price_cents),
+                    format_usd_cents(fee_cents)
                 ),
             );
             profile.push_journal(now_ms, world_time_ms, "market_trade", &text);

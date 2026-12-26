@@ -107,6 +107,31 @@ impl Money {
     }
 }
 
+/// Formats integer USD cents as a player-facing USD string (`$1,234.56`,
+/// `-$2.50`). Matches the web `formatUsd` helper's thousands grouping and two
+/// decimals; negative values carry a leading minus.
+#[must_use]
+pub fn format_usd_cents(cents: i64) -> String {
+    let negative = cents < 0;
+    let abs = i128::from(cents).abs();
+    let dollars = abs / 100;
+    let rest = abs % 100;
+    let raw = dollars.to_string();
+    let mut grouped = String::new();
+    for (index, ch) in raw.chars().enumerate() {
+        if index > 0 && (raw.len() - index) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    format!(
+        "{}${}.{:02}",
+        if negative { "-" } else { "" },
+        grouped,
+        rest
+    )
+}
+
 /// Integer basis points (1% = 100 bps, 100% = 10 000 bps).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
@@ -239,7 +264,18 @@ pub fn mul_div_half_up(value: i64, numerator: i64, denominator: i64) -> Option<i
 
 #[cfg(test)]
 mod tests {
-    use super::{Bps, Micro, Money, mul_div_half_up};
+    use super::{Bps, Micro, Money, format_usd_cents, mul_div_half_up};
+
+    #[test]
+    fn format_usd_cents_groups_dollars_and_handles_signs_and_bounds() {
+        assert_eq!(format_usd_cents(0), "$0.00");
+        assert_eq!(format_usd_cents(5), "$0.05");
+        assert_eq!(format_usd_cents(1234), "$12.34");
+        assert_eq!(format_usd_cents(123_456), "$1,234.56");
+        assert_eq!(format_usd_cents(-250), "-$2.50");
+        assert_eq!(format_usd_cents(1_000_000), "$10,000.00");
+        assert_eq!(format_usd_cents(i64::MIN), "-$92,233,720,368,547,758.08");
+    }
 
     #[test]
     fn money_add_sub_and_overflow_are_checked() {

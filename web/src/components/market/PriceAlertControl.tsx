@@ -9,21 +9,16 @@ import {
   useSetPriceAlert,
 } from '../../hooks/queries'
 import { cn } from '../../lib/cn'
-import { formatUsd } from '../../lib/format'
+import { centsToInput, formatUsd, parseUsdToCents } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Button } from '../ui/Button'
 import { useToast } from '../ui/ToastContext'
 
-function parseUsdToCents(raw: string): number | null | 'invalid' {
-  const trimmed = raw.trim()
-  if (!trimmed) {
+function parseOptionalUsdToCents(raw: string): number | null | 'invalid' {
+  if (!raw.trim()) {
     return null
   }
-  const value = Number(trimmed)
-  if (!Number.isFinite(value) || value <= 0) {
-    return 'invalid'
-  }
-  return Math.round(value * 100)
+  return parseUsdToCents(raw) ?? 'invalid'
 }
 
 /**
@@ -44,8 +39,8 @@ export function PriceAlertControl({ sku, displayName }: { sku: string; displayNa
     `${open}|${existing?.above_cents ?? ''}|${existing?.below_cents ?? ''}`,
     () => {
       if (open) {
-        setAbove(existing?.above_cents != null ? (existing.above_cents / 100).toFixed(2) : '')
-        setBelow(existing?.below_cents != null ? (existing.below_cents / 100).toFixed(2) : '')
+        setAbove(centsToInput(existing?.above_cents))
+        setBelow(centsToInput(existing?.below_cents))
       }
     },
   )
@@ -55,8 +50,8 @@ export function PriceAlertControl({ sku, displayName }: { sku: string; displayNa
     if (setAlert.isPending) {
       return
     }
-    const aboveCents = parseUsdToCents(above)
-    const belowCents = parseUsdToCents(below)
+    const aboveCents = parseOptionalUsdToCents(above)
+    const belowCents = parseOptionalUsdToCents(below)
     if (aboveCents === 'invalid' || belowCents === 'invalid') {
       toast.error('Enter positive USD amounts for the price targets.', 'Price alert')
       return
@@ -123,9 +118,7 @@ export function PriceAlertControl({ sku, displayName }: { sku: string; displayNa
           <label className="block text-[10px] font-medium tracking-wide text-text3 uppercase">
             Alert above (USD)
             <input
-              type="number"
-              min="0"
-              step="0.01"
+              type="text"
               inputMode="decimal"
               value={above}
               onChange={(event) => setAbove(event.target.value)}
@@ -136,9 +129,7 @@ export function PriceAlertControl({ sku, displayName }: { sku: string; displayNa
           <label className="block text-[10px] font-medium tracking-wide text-text3 uppercase">
             Alert below (USD)
             <input
-              type="number"
-              min="0"
-              step="0.01"
+              type="text"
               inputMode="decimal"
               value={below}
               onChange={(event) => setBelow(event.target.value)}

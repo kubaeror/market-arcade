@@ -47,7 +47,7 @@ const match: CartPreviewMatch = {
     current_unit_price_cents: 40,
     available: 24,
     reason: 'price_changed',
-    message: 'Price for sticker-34_stack changed to 40 cents',
+    message: 'Price for Sticker | Banana changed to $0.40',
   },
 }
 
@@ -70,6 +70,6 @@ describe('VaultCartLineRow', () => {
     expect(screen.getByText(/\$0\.36/)).toBeInTheDocument()
     expect(screen.getAllByText(/\$0\.40/).length).toBeGreaterThan(0)
     expect(screen.queryByText(/sticker-34_stack/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/40 cents/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/cents/i)).not.toBeInTheDocument()
   })
 })

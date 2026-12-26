@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use domain::format_usd_cents;
+
 use crate::world::World;
 
 /// Bounded history of ended promo ids retained per profile watchlist.
@@ -83,10 +85,10 @@ impl World {
                             "watchlist_price_alert".to_string(),
                             format!("Price alert: {}", self.item_display_name(sku)),
                             format!(
-                                "{} moved {} bps ({direction}) to {} cents since your last alert.",
+                                "{} moved {} bps ({direction}) to {} since your last alert.",
                                 self.item_display_name(sku),
                                 change_bps.abs(),
-                                price
+                                format_usd_cents(price)
                             ),
                         ));
                         new_prices.insert(sku.clone(), price);
@@ -172,11 +174,9 @@ impl World {
                             "watchlist_target_alert".to_string(),
                             format!("Price target hit: {name}"),
                             format!(
-                                "{name} rose to ${}.{:02}, at or above your ${}.{:02} target.",
-                                price / 100,
-                                price % 100,
-                                above / 100,
-                                above % 100
+                                "{name} rose to {}, at or above your {} target.",
+                                format_usd_cents(price),
+                                format_usd_cents(above),
                             ),
                         ));
                     } else if price < above && alert.above_triggered {
@@ -192,11 +192,9 @@ impl World {
                             "watchlist_target_alert".to_string(),
                             format!("Price target hit: {name}"),
                             format!(
-                                "{name} fell to ${}.{:02}, at or below your ${}.{:02} target.",
-                                price / 100,
-                                price % 100,
-                                below / 100,
-                                below % 100
+                                "{name} fell to {}, at or below your {} target.",
+                                format_usd_cents(price),
+                                format_usd_cents(below),
                             ),
                         ));
                     } else if price > below && alert.below_triggered {

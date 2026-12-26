@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::market::OrderSide;
 use domain::enums::{LockKind, TradePlatform, Venue, Wallet};
+use domain::format_usd_cents;
 
 use crate::error::WorldError;
 use crate::ledger::LedgerKind;
@@ -498,15 +499,17 @@ impl crate::world::World {
                     "vault_buyback",
                     "VAULT730 buyback complete",
                     &format!(
-                        "Sold {} item(s) for {} cents; Vault Balance {} cents.",
-                        plan.item_count, total, balance_after
+                        "Sold {} item(s) for {}; Vault Balance {}.",
+                        plan.item_count,
+                        format_usd_cents(total),
+                        format_usd_cents(balance_after)
                     ),
                 );
                 profile.push_journal(
                     now_ms,
                     world_time_ms,
                     "vault_buyback",
-                    &format!("VAULT730 buyback: +{total} cents"),
+                    &format!("VAULT730 buyback: +{}", format_usd_cents(total)),
                 );
             }
         }

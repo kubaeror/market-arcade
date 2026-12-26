@@ -35,7 +35,7 @@ function conflictPreview(overrides: Partial<CheckoutPreviewResponse> = {}): Chec
         current_unit_price_cents: 40,
         available: 24,
         reason: 'price_changed',
-        message: 'Price for sticker-34_stack changed to 40 cents',
+        message: 'Price for Sticker | Banana changed to $0.40',
       },
     ],
     total_cents: 80,
@@ -67,7 +67,7 @@ describe('CartConflictModal', () => {
     expect(screen.getByText('Prices or stock changed')).toBeInTheDocument()
     expect(screen.getByText('Sticker | Banana')).toBeInTheDocument()
     expect(screen.queryByText(/sticker-34_stack/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/40 cents/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/cents/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Price for/)).not.toBeInTheDocument()
     expect(screen.getByText('Price changed')).toBeInTheDocument()
     expect(screen.queryByText('price changed')).not.toBeInTheDocument()
@@ -142,7 +142,7 @@ describe('CartConflictModal', () => {
               current_unit_price_cents: 120,
               available: 2,
               reason: 'price_changed',
-              message: 'Price for crate-4669_stack changed to 120 cents',
+              message: 'Price for CS20 Case changed to $1.20',
             },
           ],
         })}
@@ -153,7 +153,7 @@ describe('CartConflictModal', () => {
     )
     expect(screen.getByText('CS20 Case')).toBeInTheDocument()
     expect(screen.queryByText(/crate-4669_stack/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/120 cents/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/cents/i)).not.toBeInTheDocument()
   })
 
   it('shows the balance shortfall and blocks confirm when insufficient', () => {

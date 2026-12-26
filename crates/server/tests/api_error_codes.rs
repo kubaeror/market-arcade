@@ -678,7 +678,7 @@ async fn representative_error_envelopes_preserve_json_contract() {
         serde_json::json!({
             "error": {
                 "code": "insufficient_funds",
-                "message": "insufficient funds: 1500 cents required, 400 available",
+                "message": "insufficient funds: $15.00 required, $4.00 available",
                 "required_cents": 1500,
                 "available_cents": 400,
             }

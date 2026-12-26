@@ -33,7 +33,7 @@ const preview = (overrides: Partial<ExchangePreview> = {}): ExchangePreview => (
   items_valid: true,
   decision: 'counter',
   counter_profile_topup_cents: 1_000,
-  reason: 'Partner counters: add 1000 cents Vault Balance to close the gap',
+  reason: 'Partner counters: add $10.00 Vault Balance to close the gap',
   expires_at_ms: 2_000_000,
   ...overrides,
 })

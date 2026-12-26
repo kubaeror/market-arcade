@@ -1,6 +1,7 @@
 //! Game case read models and atomic case-opening execution.
 
 use domain::enums::Wallet;
+use domain::format_usd_cents;
 use domain::games::{
     GAME_CASE_BULK_MAX, GAME_FEED_MIN_VALUE_CENTS, GAME_HISTORY_RECORD_MAX_BYTES, GameCaseDef,
     GameDropEntry,
@@ -297,8 +298,9 @@ impl World {
         }
         if let Some(profile) = trial.profile_mut(profile_id) {
             let summary = format!(
-                "Opened {qty} x {} ({}) for {total_cost_cents} cents",
-                case.id, case.name
+                "Opened {qty} x {} for {}",
+                case.name,
+                format_usd_cents(total_cost_cents)
             );
             profile.push_notification(
                 now_ms,
@@ -332,7 +334,11 @@ impl World {
             total_estimated_value_cents,
             best_value_cents,
             big_pull_count,
-            message: format!("Opened {qty} x {} for {total_cost_cents} cents", case.id),
+            message: format!(
+                "Opened {qty} x {} for {}",
+                case.name,
+                format_usd_cents(total_cost_cents)
+            ),
         })
     }
 }

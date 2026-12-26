@@ -195,7 +195,11 @@ pub enum WorldError {
     #[error("invalid ladder distribution `{0}`")]
     InvalidDistribution(String),
     /// Buyer lacks available Market Balance for the required cash.
-    #[error("insufficient funds: {required_cents} cents required, {available_cents} available")]
+    #[error(
+        "insufficient funds: {} required, {} available",
+        domain::format_usd_cents(*required_cents),
+        domain::format_usd_cents(*available_cents)
+    )]
     InsufficientFunds {
         /// Cash required in cents (immediate fills + resting escrow).
         required_cents: i64,
@@ -203,7 +207,7 @@ pub enum WorldError {
         available_cents: i64,
     },
     /// Seller lacks enough unlocked, unescrowed units of the SKU.
-    #[error("insufficient items for `{sku}`: {requested} requested, {available} available")]
+    #[error("insufficient items: {requested} requested, {available} available")]
     InsufficientItems {
         /// Requested SKU.
         sku: String,
@@ -288,7 +292,9 @@ pub enum WorldError {
     },
     /// Give-side value exceeds receive-side value in a Vault Shop trade.
     #[error(
-        "give-side value {give_value_cents} cents exceeds receive-side value {receive_value_cents} cents"
+        "give-side value {} exceeds receive-side value {}",
+        domain::format_usd_cents(*give_value_cents),
+        domain::format_usd_cents(*receive_value_cents)
     )]
     InsufficientShopValue {
         /// Give-side `TradeDesk` receive valuation in cents.
@@ -535,7 +541,7 @@ pub enum WorldError {
     #[error("lot is not open")]
     LotNotOpen,
     /// Bid is below the current minimum next bid.
-    #[error("bid too low: minimum is {minimum_cents} cents")]
+    #[error("bid too low: minimum is {}", domain::format_usd_cents(*minimum_cents))]
     LotBidTooLow {
         /// Minimum acceptable bid in cents.
         minimum_cents: i64,
@@ -616,7 +622,9 @@ pub enum WorldError {
     },
     /// Global House credit budget does not cover the requested loan.
     #[error(
-        "house credit budget exceeded: requested {requested_cents} cents, available {available_cents} cents"
+        "house credit budget exceeded: requested {}, available {}",
+        domain::format_usd_cents(*requested_cents),
+        domain::format_usd_cents(*available_cents)
     )]
     HouseCreditBudgetExceeded {
         /// Requested principal in cents.

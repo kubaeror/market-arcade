@@ -54,6 +54,7 @@ function renderModal(options: {
   lockScope?: string | null
   onSellSelected?: (outcomes: ContainerOutcome[]) => void
   onListSelected?: (outcomes: ContainerOutcome[]) => void
+  resultOverrides?: Partial<ContainerOpenResultResponse>
 } = {}) {
   const lookup = new Map<string, OutcomeLookupEntry>([
     ['skin-ak-redline_ft_normal', { name: 'AK-47 | Redline', image: 'skin-ak.png' }],
@@ -61,7 +62,7 @@ function renderModal(options: {
   return render(
     <ContainerResultsModal
       open
-      result={result({ lock_scope: options.lockScope ?? 'market' })}
+      result={result({ lock_scope: options.lockScope ?? 'market', ...options.resultOverrides })}
       bigPullThresholdCents={5_000}
       outcomesLocked={options.outcomesLocked ?? true}
       lockScope={options.lockScope ?? 'market'}
@@ -110,5 +111,41 @@ describe('ContainerResultsModal platform lock actions', () => {
     expect(screen.getByRole('button', { name: 'Sell selected to VAULT730' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'List selected' })).toBeEnabled()
     expect(screen.queryByText(/locked on/i)).not.toBeInTheDocument()
+  })
+
+  it('parses the min-value filter with shared USD rules and rejects malformed decimals/scientific input', async () => {
+    const user = userEvent.setup()
+    const low = result().results[0]!
+    const high: ContainerOutcome = {
+      ...low,
+      instance_id: 'inst_high',
+      estimated_value_cents: 10_000,
+      cost_basis_cents: 1_000,
+      display_name: 'AK-47 | Redline',
+    }
+    renderModal({
+      outcomesLocked: false,
+      resultOverrides: { results: [{ ...low, estimated_value_cents: 500 }, high] },
+    })
+    const filter = screen.getByLabelText('Minimum result value in USD')
+    const summary = () => screen.getByText(/Showing/)
+    expect(summary()).toHaveTextContent('Showing 1–2 of 2')
+
+    await user.type(filter, '$50.00')
+    expect(summary()).toHaveTextContent('Showing 1–1 of 1 (filtered from 2)')
+
+    for (const rejected of ['1.234', '1e2', '$0', '-5']) {
+      await user.clear(filter)
+      await user.type(filter, rejected)
+      expect(summary(), `filter ${rejected} must be ignored`).toHaveTextContent('Showing 1–2 of 2')
+    }
+
+    await user.clear(filter)
+    await user.type(filter, '0.01')
+    expect(summary()).toHaveTextContent('Showing 1–2 of 2')
+
+    await user.clear(filter)
+    await user.type(filter, '$1,000')
+    expect(summary()).toHaveTextContent('Showing 0 of 2')
   })
 })

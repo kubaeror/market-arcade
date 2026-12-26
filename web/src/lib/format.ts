@@ -66,7 +66,12 @@ export function formatDiscountBps(bps: number): string {
   return `-${Math.round(Math.abs(bps) / 100)}%`
 }
 
-/** Parses a user-typed USD price string into integer cents, or `null` when invalid. */
+/**
+ * Parses a user-typed USD price string into integer cents, or `null` when
+ * invalid. Accepts optional `$`, thousands commas and surrounding whitespace,
+ * at most two decimal places, and strictly positive amounts (`0.01`+); rejects
+ * zero/negative, scientific notation and extra decimals.
+ */
 export function parseUsdToCents(input: string): number | null {
   const cleaned = input.trim().replace(/[$,\s]/g, '')
   if (!/^\d+(\.\d{0,2})?$/.test(cleaned)) {
@@ -80,12 +85,17 @@ export function parseUsdToCents(input: string): number | null {
   return cents
 }
 
-/** Formats cents as a plain editable dollar input value (`12.34`). */
-export function centsToInput(cents: number | null | undefined): string {
+/** Formats cents as a plain signed dollar value without `$` (`12.34`, `-2.50`). */
+export function centsToPlainDollar(cents: number | null | undefined): string {
   if (cents == null || !Number.isFinite(cents)) {
     return ''
   }
   return (cents / 100).toFixed(2)
+}
+
+/** Formats cents as a plain editable dollar input value (`12.34`). */
+export function centsToInput(cents: number | null | undefined): string {
+  return centsToPlainDollar(cents)
 }
 
 /** Formats a float stored in micro-units (0..1_000_000) with 4 decimals. */

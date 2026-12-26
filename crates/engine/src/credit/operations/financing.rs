@@ -1,6 +1,7 @@
 #![allow(clippy::wildcard_imports)]
 
 use super::*;
+use domain::format_usd_cents;
 
 impl World {
     /// Opens a collateralized loan paying simple daily interest. Principal is
@@ -148,8 +149,10 @@ impl World {
                 "credit_borrowed",
                 "Loan disbursed",
                 &format!(
-                    "Borrowed {} cents to Vault Balance at {} bps/day (fee {} cents).",
-                    request.principal_cents, rate, fee
+                    "Borrowed {} to Vault Balance at {} bps/day (fee {}).",
+                    format_usd_cents(request.principal_cents),
+                    rate,
+                    format_usd_cents(fee)
                 ),
             );
             profile.push_journal(
@@ -157,8 +160,9 @@ impl World {
                 world_time_ms,
                 "credit_borrow",
                 &format!(
-                    "Opened credit loan {} for {} cents",
-                    loan.id, request.principal_cents
+                    "Opened credit loan {} for {}",
+                    loan.id,
+                    format_usd_cents(request.principal_cents)
                 ),
             );
         }
@@ -306,7 +310,10 @@ impl World {
                 "credit_repay",
                 "Loan payment applied",
                 &format!(
-                    "Paid {amount} cents ({interest_paid} interest, {principal_paid} principal)."
+                    "Paid {} ({} interest, {} principal).",
+                    format_usd_cents(amount),
+                    format_usd_cents(interest_paid),
+                    format_usd_cents(principal_paid)
                 ),
             );
             if loan_closed {

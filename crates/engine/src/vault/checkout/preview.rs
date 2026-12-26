@@ -7,6 +7,7 @@ use crate::vault::pricing::{instance_quote, sku_quote};
 use crate::vault::state::{CheckoutChange, HOUSE_RETAIL_ACTOR};
 use crate::vault::unique::{sku_bulk_purchasable, sku_is_floatless_unique};
 use domain::enums::TradePlatform;
+use domain::format_usd_cents;
 
 #[allow(clippy::too_many_lines)]
 fn price_lines(
@@ -222,25 +223,20 @@ impl crate::world::World {
                 reason = Some("price_changed".to_string());
             }
             if let Some(reason) = reason {
+                let display_name = self.catalog.display_name_for_sku(&line.sku);
+                let item_label = display_name.clone().unwrap_or_else(|| {
+                    if line.sku.is_empty() {
+                        "item".to_string()
+                    } else {
+                        self.player_item_name(&line.sku)
+                    }
+                });
                 let message = match reason.as_str() {
                     "price_changed" => format!(
-                        "Price for {} changed to {} cents",
-                        if line.sku.is_empty() {
-                            "item"
-                        } else {
-                            &line.sku
-                        },
-                        line.unit_price_cents
+                        "Price for {item_label} changed to {}",
+                        format_usd_cents(line.unit_price_cents)
                     ),
-                    "out_of_stock" => format!(
-                        "Only {} available for {}",
-                        line.available,
-                        if line.sku.is_empty() {
-                            "item"
-                        } else {
-                            &line.sku
-                        }
-                    ),
+                    "out_of_stock" => format!("Only {} available for {item_label}", line.available),
                     "promo_changed" => "Promo stock changed".to_string(),
                     "instance_unavailable" => "Instance is no longer available".to_string(),
                     other => other.to_string(),
@@ -248,7 +244,7 @@ impl crate::world::World {
                 changed_lines.push(CheckoutChange {
                     index: line.index,
                     sku: line.sku.clone(),
-                    display_name: self.catalog.display_name_for_sku(&line.sku),
+                    display_name,
                     instance_id: line.instance_id.clone(),
                     expected_unit_price_cents: expected,
                     current_unit_price_cents: line.unit_price_cents,
@@ -272,9 +268,9 @@ impl crate::world::World {
                 available: 0,
                 reason: "total_changed".to_string(),
                 message: format!(
-                    "Checkout total changed from {} to {} cents",
-                    request.expected_total_cents.unwrap_or_default(),
-                    total_cents
+                    "Checkout total changed from {} to {}",
+                    format_usd_cents(request.expected_total_cents.unwrap_or_default()),
+                    format_usd_cents(total_cents)
                 ),
             });
         }

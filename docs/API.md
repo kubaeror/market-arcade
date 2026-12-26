@@ -3789,12 +3789,13 @@ eligible instances, refreshes profile inventory FVM and notifies the profile.
       {
         "index": 0,
         "sku": "sticker-34_stack",
+        "display_name": "Sticker | Banana",
         "instance_id": null,
         "expected_unit_price_cents": 36,
         "current_unit_price_cents": 37,
         "available": 24,
         "reason": "price_changed",
-        "message": "Price for sticker-34_stack changed to 37 cents"
+        "message": "Price for Sticker | Banana changed to $0.37"
       }
     ]
   }

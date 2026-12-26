@@ -38,7 +38,13 @@ export function formatPredictionPercent(priceCents: number): string {
   return `${Math.round(priceCents)}%`
 }
 
-/** Converts server price cents to per-share price "62¢". */
+/**
+ * Converts server price cents (1–99¢, also implied probability %) to "62¢".
+ *
+ * Prediction contract prices are deliberately displayed in cents/`¢` (per-share
+ * contract convention, matching implied probability %) rather than USD; this
+ * helper and `formatPredictionPercent` are the canonical prediction formatters.
+ */
 export function formatPredictionCents(priceCents: number): string {
   if (!Number.isFinite(priceCents)) {
     return '—'

@@ -56,25 +56,7 @@ pub fn sanitize_plain(input: &str) -> String {
 /// Formats integer cents as plain USD (`$1,234.56`).
 #[must_use]
 pub fn format_usd(cents: i64) -> String {
-    let negative = cents < 0;
-    let abs = cents.unsigned_abs();
-    let dollars = abs / 100;
-    let rest = abs % 100;
-    let raw = dollars.to_string();
-    let mut grouped = String::new();
-    for (index, ch) in raw.chars().rev().enumerate() {
-        if index > 0 && index % 3 == 0 {
-            grouped.push(',');
-        }
-        grouped.push(ch);
-    }
-    let grouped: String = grouped.chars().rev().collect();
-    format!(
-        "{}${}.{:02}",
-        if negative { "-" } else { "" },
-        grouped,
-        rest
-    )
+    domain::format_usd_cents(cents)
 }
 
 /// Formats an index micro value (`1_000_000` = 1000.00) with two decimals.
@@ -95,6 +77,15 @@ pub fn format_pct_bps(bps: i64) -> String {
 }
 
 impl World {
+    /// Catalog display name preferred for player-facing copy, falling back to
+    /// the variant construction (and finally the raw SKU) only when absent.
+    #[must_use]
+    pub fn player_item_name(&self, sku: &str) -> String {
+        self.catalog
+            .display_name_for_sku(sku)
+            .unwrap_or_else(|| self.item_display_name(sku))
+    }
+
     /// Human-readable item name from the catalog index (base name + variant).
     #[must_use]
     pub fn item_display_name(&self, sku: &str) -> String {

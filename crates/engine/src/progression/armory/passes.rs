@@ -98,8 +98,9 @@ pub fn buy_armory_pass(
                 "armory_pass_activated",
                 "Armory Pass activated",
                 &format!(
-                    "{} activated for {price} cents from Vault Balance.",
-                    pass.id
+                    "{} activated for {} from Vault Balance.",
+                    pass.id,
+                    domain::format_usd_cents(price)
                 ),
             );
             profile.push_journal(

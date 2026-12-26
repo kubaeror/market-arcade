@@ -1178,12 +1178,16 @@ fn open_single_debits_vault_books_house_and_mints_exact_unlocked_sku_with_basis(
     assert_eq!(notification.at_ms, now_ms);
     assert_eq!(notification.world_time_ms, world.world_time_ms);
     let text = format!("{} {}", notification.title, notification.message);
-    assert!(text.contains("gcase_0001"));
-    assert!(text.contains(&case.price_cents.to_string()));
+    assert!(text.contains(&case.name));
+    assert!(text.contains(&domain::format_usd_cents(case.price_cents)));
+    assert!(!text.contains("gcase_0001"));
+    assert!(!text.to_ascii_lowercase().contains("cents"));
     assert_eq!(profile_obj.journal.len(), journal_before + 1);
     let journal = profile_obj.journal.last().expect("journal");
     assert_eq!(journal.kind, "game_case_open");
-    assert!(journal.text.contains("gcase_0001"));
+    assert!(journal.text.contains(&case.name));
+    assert!(!journal.text.contains("gcase_0001"));
+    assert!(!journal.text.to_ascii_lowercase().contains("cents"));
 }
 
 #[test]

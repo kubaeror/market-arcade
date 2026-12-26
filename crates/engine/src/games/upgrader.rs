@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use domain::format_usd_cents;
 use domain::games::ELIGIBLE_GAME_CATEGORIES;
 use serde::{Deserialize, Serialize};
 
@@ -958,28 +959,29 @@ impl World {
                 big_pull: delivered_big_pull,
             });
         }
+        let final_target_name = trial.player_item_name(&final_target_sku);
         let message = if won {
             format!(
-                "Upgrader won {final_target_sku} worth {} cents in {} step(s)",
-                delivered_actual.unwrap_or(0),
+                "Upgrader won {final_target_name} worth {} in {} step(s)",
+                format_usd_cents(delivered_actual.unwrap_or(0)),
                 resolved.len()
             )
         } else {
             format!(
-                "Upgrader lost at step {} of {}; forfeited {} cents intrinsic stake",
+                "Upgrader lost at step {} of {}; forfeited {} intrinsic stake",
                 attempted_steps.max(1),
                 resolved.len(),
-                plan.stake_value_cents
+                format_usd_cents(plan.stake_value_cents)
             )
         };
         if let Some(profile) = trial.profile_mut(profile_id) {
             if won {
                 let summary = format!(
-                    "Won {final_target_sku} worth {} cents from {} cents stake in {} step(s) (basis {} cents)",
-                    delivered_actual.unwrap_or(0),
-                    plan.stake_value_cents,
+                    "Won {final_target_name} worth {} from {} stake in {} step(s) (basis {})",
+                    format_usd_cents(delivered_actual.unwrap_or(0)),
+                    format_usd_cents(plan.stake_value_cents),
                     resolved.len(),
-                    plan.consumed_basis_cents
+                    format_usd_cents(plan.consumed_basis_cents)
                 );
                 profile.push_notification(
                     now_ms,
@@ -991,11 +993,11 @@ impl World {
                 profile.push_journal(now_ms, world_time_ms, "game_upgrade_win", &summary);
             } else {
                 let summary = format!(
-                    "Lost at step {} of {}; forfeited {} cents intrinsic stake (basis {} cents)",
+                    "Lost at step {} of {}; forfeited {} intrinsic stake (basis {})",
                     attempted_steps.max(1),
                     resolved.len(),
-                    plan.stake_value_cents,
-                    plan.consumed_basis_cents
+                    format_usd_cents(plan.stake_value_cents),
+                    format_usd_cents(plan.consumed_basis_cents)
                 );
                 profile.push_notification(
                     now_ms,

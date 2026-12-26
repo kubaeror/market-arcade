@@ -32,10 +32,8 @@ struct VerifiedOutcome {
 }
 
 struct WantedDetail {
-    ad_id: String,
     title: String,
-    sku: String,
-    item_id: String,
+    name: String,
 }
 
 fn verify_outcome(
@@ -153,17 +151,33 @@ pub(crate) fn emit_game_alerts(
         return;
     }
 
-    // Watchlist: exact SKU match across unique fresh outcomes.
-    let watched: Vec<&VerifiedOutcome> = verified
-        .iter()
-        .filter(|outcome| watchlist.contains(&outcome.sku))
-        .collect();
-    if !watched.is_empty() {
-        let total = watched.len();
-        let details: Vec<String> = watched
+    // Watchlist: exact SKU match across unique fresh outcomes, grouped by
+    // catalog display name with counts instead of raw ids.
+    let mut watched_entries: Vec<(String, usize)> = Vec::new();
+    for outcome in &verified {
+        if watchlist.contains(&outcome.sku) {
+            let name = world.player_item_name(&outcome.sku);
+            if let Some(entry) = watched_entries
+                .iter_mut()
+                .find(|(existing, _)| *existing == name)
+            {
+                entry.1 = entry.1.saturating_add(1);
+            } else {
+                watched_entries.push((name, 1));
+            }
+        }
+    }
+    if !watched_entries.is_empty() {
+        let total = watched_entries.len();
+        let details: Vec<String> = watched_entries
             .iter()
-            .take(GAME_ALERT_MAX_LISTED)
-            .map(|outcome| format!("{} ({})", outcome.sku, outcome.item_id))
+            .map(|(name, count)| {
+                if *count > 1 {
+                    format!("{name} x{count}")
+                } else {
+                    name.clone()
+                }
+            })
             .collect();
         let message = bounded_alert_message("", &details, total, "; ");
         if let Some(profile) = world.profile_mut(profile_id) {
@@ -213,10 +227,8 @@ pub(crate) fn emit_game_alerts(
                 wanted_ad_ids.insert(ad.id.clone());
                 if wanted_details.len() < GAME_ALERT_MAX_LISTED {
                     wanted_details.push(WantedDetail {
-                        ad_id: ad.id.clone(),
                         title: ad.title.clone(),
-                        sku: outcome.sku.clone(),
-                        item_id: outcome.item_id.clone(),
+                        name: world.player_item_name(&outcome.sku),
                     });
                 }
             }
@@ -237,10 +249,7 @@ pub(crate) fn emit_game_alerts(
                 } else {
                     detail.title.as_str()
                 };
-                format!(
-                    "{} {}: {} ({})",
-                    detail.ad_id, title, detail.sku, detail.item_id
-                )
+                format!("{title}: {}", detail.name)
             })
             .collect();
         let message = bounded_alert_message(&prefix, &details, wanted_count, "; ");

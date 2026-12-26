@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 
 use domain::enums::{LockKind, TradePlatform, Venue, Wallet};
+use domain::format_usd_cents;
 
 use crate::error::WorldError;
 use crate::inventory::{ItemInstance, SellPlan, StackTake};
@@ -882,11 +883,11 @@ pub(super) fn execute_shop_trade_inner(
                 "vault_shop_trade",
                 "VAULT730 shop trade complete",
                 &format!(
-                    "Received {} item(s), gave {} item(s); paid {} cents top-up; Vault Balance {} cents.",
+                    "Received {} item(s), gave {} item(s); paid {} top-up; Vault Balance {}.",
                     preview.receive_item_count,
                     preview.give_item_count,
-                    preview.required_topup_cents,
-                    balance_after_cents
+                    format_usd_cents(preview.required_topup_cents),
+                    format_usd_cents(balance_after_cents)
                 ),
             );
             profile.push_journal(
@@ -894,10 +895,10 @@ pub(super) fn execute_shop_trade_inner(
                 world_time_ms,
                 "vault_shop_trade",
                 &format!(
-                    "VAULT730 shop trade: paid {} cents, gave {} cents, received {} cents",
-                    preview.required_topup_cents,
-                    preview.give_value_cents,
-                    preview.receive_value_cents
+                    "VAULT730 shop trade: paid {}, gave {}, received {}",
+                    format_usd_cents(preview.required_topup_cents),
+                    format_usd_cents(preview.give_value_cents),
+                    format_usd_cents(preview.receive_value_cents)
                 ),
             );
         }

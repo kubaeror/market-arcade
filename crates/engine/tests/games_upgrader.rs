@@ -2105,19 +2105,22 @@ fn single_execute_win_and_loss_rolls_once_and_persists_audit() {
     let notification = profile_data.notifications.last().expect("notification");
     assert_eq!(notification.kind, "game_upgrade_win");
     assert!(
-        notification.message.contains("20000"),
+        notification.message.contains("$200.00"),
         "{}",
         notification.message
     );
     assert!(
-        notification.message.contains("1234"),
+        notification.message.contains("$12.34"),
         "{}",
         notification.message
     );
+    assert!(!notification.message.to_ascii_lowercase().contains("cents"));
     assert_eq!(profile_data.journal.len(), journal_before + 1);
     let journal = profile_data.journal.last().expect("journal");
     assert_eq!(journal.kind, "game_upgrade_win");
-    assert!(journal.text.contains("20000"));
+    assert!(journal.text.contains("$200.00"));
+    assert!(journal.text.contains("$12.34"));
+    assert!(!journal.text.to_ascii_lowercase().contains("cents"));
     assert_eq!(world.games.feed.len(), 1);
     let feed = &world.games.feed[0];
     assert_eq!(feed.id, "game_feed_1_0");
@@ -2238,10 +2241,13 @@ fn single_execute_win_and_loss_rolls_once_and_persists_audit() {
     let profile_data = world.profile(&profile).expect("profile");
     let notification = profile_data.notifications.last().expect("notification");
     assert_eq!(notification.kind, "game_upgrade_loss");
-    assert!(notification.message.contains("10000") || notification.message.contains('1'));
+    assert!(notification.message.contains("$100.00"));
+    assert!(notification.message.contains("$12.34"));
+    assert!(!notification.message.to_ascii_lowercase().contains("cents"));
     let journal = profile_data.journal.last().expect("journal");
     assert_eq!(journal.kind, "game_upgrade_loss");
-    assert!(journal.text.contains("10000") || journal.text.contains("forfeit"));
+    assert!(journal.text.contains("$100.00"));
+    assert!(journal.text.contains("$12.34"));
 }
 
 #[test]

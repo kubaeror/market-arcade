@@ -10,6 +10,7 @@ use crate::items::stickers::legal_stickers;
 use crate::ledger::LedgerKind;
 use crate::mib::MibSignal;
 use domain::enums::Wallet;
+use domain::format_usd_cents;
 use domain::money::mul_div_half_up;
 
 impl crate::world::World {
@@ -327,6 +328,7 @@ impl crate::world::World {
             source: "curation".to_string(),
             strength_bps: preview.premium_bps.saturating_mul(2),
         });
+        let item_name = self.player_item_name(&sku);
         {
             let world_time_ms = self.world_time_ms;
             if let Some(profile) = self.profile_mut(profile_id) {
@@ -336,15 +338,17 @@ impl crate::world::World {
                     "certification",
                     "Item certified",
                     &format!(
-                        "{} awarded to {} for {} cents.",
-                        preview.tier_label, sku, preview.fee_cents
+                        "{} awarded to {} for {}.",
+                        preview.tier_label,
+                        item_name,
+                        format_usd_cents(preview.fee_cents)
                     ),
                 );
                 profile.push_journal(
                     now_ms,
                     world_time_ms,
                     "certification",
-                    &format!("Certified {} ({})", sku, preview.tier_label),
+                    &format!("Certified {} ({})", item_name, preview.tier_label),
                 );
             }
         }

@@ -4,6 +4,7 @@
 
 use domain::Wallet;
 use domain::enums::{LockKind, TradePlatform, Venue};
+use domain::format_usd_cents;
 
 use super::HOUSE_LIQUIDATION_ACTOR;
 use super::state::CreditHistoryEntry;
@@ -325,12 +326,17 @@ impl World {
             loan_id: Some(loan.id.clone()),
             note: if shortfall > 0 {
                 format!(
-                    "Collateral liquidated; repaid {repaid} of {debt}; house absorbed {shortfall} shortfall"
+                    "Collateral liquidated; repaid {} of {}; house absorbed {} shortfall",
+                    format_usd_cents(repaid),
+                    format_usd_cents(debt),
+                    format_usd_cents(shortfall)
                 )
             } else {
                 format!(
-                    "Collateral liquidated; repaid {repaid} of {debt}; refund {}",
-                    proceeds.saturating_sub(repaid)
+                    "Collateral liquidated; repaid {} of {}; refund {}",
+                    format_usd_cents(repaid),
+                    format_usd_cents(debt),
+                    format_usd_cents(proceeds.saturating_sub(repaid))
                 )
             },
         });
@@ -343,7 +349,9 @@ impl World {
                 "margin_liquidation",
                 "Collateral liquidated",
                 &format!(
-                    "Lombard liquidated collateral to cover {debt} cents of debt (proceeds {proceeds} cents)."
+                    "Lombard liquidated collateral to cover {} of debt (proceeds {}).",
+                    format_usd_cents(debt),
+                    format_usd_cents(proceeds)
                 ),
             );
             profile.push_journal(

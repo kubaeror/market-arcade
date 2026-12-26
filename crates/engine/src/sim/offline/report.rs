@@ -316,8 +316,10 @@ impl World {
                         }
                         "liquidation" => {
                             liquidation_events.push(format!(
-                                "liquidation {} cents ({} bps) {}",
-                                entry.amount_cents, entry.ltv_bps, entry.note
+                                "liquidation {} ({} bps) {}",
+                                domain::format_usd_cents(entry.amount_cents),
+                                entry.ltv_bps,
+                                entry.note
                             ));
                         }
                         _ => {}

@@ -142,7 +142,8 @@ fn partner_decision(
             PartnerDecision::Counter,
             Some(profile_topup_cents.saturating_add(extra)),
             Some(format!(
-                "Partner counters: add {extra} cents Vault Balance to close the gap"
+                "Partner counters: add {} Vault Balance to close the gap",
+                domain::format_usd_cents(extra)
             )),
         );
     }
