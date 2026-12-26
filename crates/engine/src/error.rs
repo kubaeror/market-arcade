@@ -165,7 +165,7 @@ pub enum WorldError {
     StaleSeasonClaim,
     /// The SKU is known but is not tradable anywhere (keys, collectibles and
     /// souvenir-only stickers).
-    #[error("item `{sku}` is not tradable")]
+    #[error("item is not tradable")]
     ItemNotTradable {
         /// Rejected SKU id.
         sku: String,
@@ -217,7 +217,7 @@ pub enum WorldError {
         available: u64,
     },
     /// A selected unit is locked by a trade lock.
-    #[error("item `{item_id}` is locked until {unlock_at_ms}")]
+    #[error("item is locked until {unlock_at_ms}")]
     ItemLocked {
         /// Locked instance or stack id.
         item_id: String,
@@ -248,7 +248,7 @@ pub enum WorldError {
         max: u64,
     },
     /// VAULT730 intake is FULL or otherwise not buying this SKU.
-    #[error("VAULT730 is not buying `{sku}` right now")]
+    #[error("VAULT730 is not buying this item right now")]
     VaultIntakeFull {
         /// SKU rejected by intake.
         sku: String,
@@ -265,15 +265,13 @@ pub enum WorldError {
     #[error("VAULT730 buyback reserve is below its operating floor")]
     VaultReserveLow,
     /// Buyback is suspended because a sale-price rounding guard cannot hold.
-    #[error("VAULT730 buyback for `{sku}` is temporarily suspended")]
+    #[error("VAULT730 buyback for this item is temporarily suspended")]
     VaultBuybackSuspended {
         /// SKU suspended.
         sku: String,
     },
     /// Storefront stock cannot cover the requested quantity.
-    #[error(
-        "VAULT730 stock for `{sku}` is insufficient: {requested} requested, {available} available"
-    )]
+    #[error("VAULT730 stock is insufficient: {requested} requested, {available} available")]
     VaultOutOfStock {
         /// SKU requested.
         sku: String,
@@ -315,7 +313,7 @@ pub enum WorldError {
         required_topup_cents: i64,
     },
     /// A key-required container lacks enough matching keys.
-    #[error("not enough keys for container `{container_sku}`: need {required}, have {available}")]
+    #[error("not enough keys for container: need {required}, have {available}")]
     MissingKeys {
         /// Container SKU being opened.
         container_sku: String,
@@ -412,7 +410,7 @@ pub enum WorldError {
     #[error("invalid sticker scrape: {0}")]
     InvalidStickerScrape(String),
     /// Item is not eligible for provenance/certification.
-    #[error("item `{sku}` is not provenance eligible")]
+    #[error("item is not provenance eligible")]
     ProvenanceIneligible {
         /// SKU of the rejected item.
         sku: String,

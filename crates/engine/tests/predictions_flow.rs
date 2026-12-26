@@ -196,6 +196,15 @@ fn close_blocks_trading_and_profile_caps_and_bot_budgets_enforced() {
         )
         .expect_err("cap");
     assert!(matches!(err, WorldError::PredictionCapExceeded(_)));
+    let cap_text = err.to_string();
+    assert!(
+        cap_text.contains('$'),
+        "cap error should format USD: {cap_text}"
+    );
+    assert!(
+        !cap_text.to_ascii_lowercase().contains("cents"),
+        "cap error must not mention raw cents: {cap_text}"
+    );
 
     // Self-referential profile market gets the reduced cap.
     let profile_market_id = "pred_self_test".to_string();

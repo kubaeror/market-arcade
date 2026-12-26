@@ -119,7 +119,7 @@ impl World {
                     metrics.change_24h_bps, metrics.breadth_bps
                 ),
                 body: format!(
-                    "Regime probabilities: {} . Spreads average {} bps and 24h tape volume is {} cents.",
+                    "Regime probabilities: {} . Spreads average {} bps and 24h tape volume is {}.",
                     REGIMES
                         .iter()
                         .map(|r| format!(
@@ -134,7 +134,7 @@ impl World {
                         .collect::<Vec<_>>()
                         .join(", "),
                     metrics.avg_spread_bps,
-                    metrics.volume_gross_cents
+                    domain::format_usd_cents(metrics.volume_gross_cents)
                 ),
                 author_desk: "desk_market".to_string(),
                 related_skus: Vec::new(),

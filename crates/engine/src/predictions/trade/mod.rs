@@ -122,7 +122,8 @@ impl crate::world::World {
                 .saturating_add(total);
             if cost_after > cap {
                 return Err(WorldError::PredictionCapExceeded(format!(
-                    "position cap is {cap} cents"
+                    "position cap is {}",
+                    domain::format_usd_cents(cap)
                 )));
             }
             if balance < total {

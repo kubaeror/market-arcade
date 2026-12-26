@@ -34,6 +34,7 @@ const TICK: i64 = 300_000;
 const STICKER: &str = "sticker-34_stack";
 const HIGH_STICKER: &str = "sticker-103_stack";
 const KEY: &str = "key-1385_stack";
+const CASE: &str = "crate-4669_stack";
 
 fn assert_usd_copy(text: &str, context: &str) {
     assert!(text.contains('$'), "{context} should format USD: {text}");
@@ -133,6 +134,69 @@ fn error_display_variants_format_usd_and_hide_raw_skus() {
     .to_string();
     assert_eq!(items, "insufficient items: 2 requested, 1 available");
     assert!(!items.contains(STICKER));
+}
+
+#[test]
+fn error_display_variants_hide_raw_skus_and_instance_ids() {
+    let cases = [
+        (
+            WorldError::ItemNotTradable {
+                sku: STICKER.to_string(),
+            },
+            "item is not tradable",
+        ),
+        (
+            WorldError::ItemLocked {
+                item_id: "inst_000000000001".to_string(),
+                unlock_at_ms: 1_700_000_000_000,
+                lock_scope: domain::enums::LockScope::Both,
+            },
+            "item is locked until",
+        ),
+        (
+            WorldError::VaultIntakeFull {
+                sku: STICKER.to_string(),
+            },
+            "VAULT730 is not buying this item right now",
+        ),
+        (
+            WorldError::VaultBuybackSuspended {
+                sku: STICKER.to_string(),
+            },
+            "VAULT730 buyback for this item is temporarily suspended",
+        ),
+        (
+            WorldError::VaultOutOfStock {
+                sku: STICKER.to_string(),
+                requested: 2,
+                available: 1,
+            },
+            "VAULT730 stock is insufficient: 2 requested, 1 available",
+        ),
+        (
+            WorldError::MissingKeys {
+                container_sku: CASE.to_string(),
+                key_sku: KEY.to_string(),
+                required: 1,
+                available: 0,
+            },
+            "not enough keys for container: need 1, have 0",
+        ),
+        (
+            WorldError::ProvenanceIneligible {
+                sku: STICKER.to_string(),
+            },
+            "item is not provenance eligible",
+        ),
+    ];
+    for (error, expected) in cases {
+        let text = error.to_string();
+        assert!(text.contains(expected), "unexpected error copy: {text}");
+        assert!(!text.contains(STICKER), "raw SKU leaked: {text}");
+        assert!(!text.contains(CASE), "raw container SKU leaked: {text}");
+        assert!(!text.contains(KEY), "raw key SKU leaked: {text}");
+        assert!(!text.contains("inst_"), "raw instance id leaked: {text}");
+    }
 }
 
 #[test]

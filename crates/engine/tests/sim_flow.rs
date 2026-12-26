@@ -288,10 +288,15 @@ fn regime_index_whale_detection_and_float_estimates() {
     let sum: i64 = world.bots.regime.probabilities_bps.values().sum();
     assert_eq!(sum, 10_000);
     assert!(world.bots.index_history.len() <= engine::sim::bots::MAX_REGIME_HISTORY);
-    // Newsroom picks up regime/whale attention with plain text.
+    // Newsroom picks up regime/whale attention with plain text, no raw cents.
     assert!(!world.world_events.articles.is_empty());
     for article in &world.world_events.articles {
         assert!(!article.headline.contains('<') && !article.headline.contains('>'));
+        assert!(
+            !article.body.to_ascii_lowercase().contains("cents"),
+            "regime news body must not mention raw cents: {}",
+            article.body
+        );
     }
     // Supply/float refresh stores bounded estimates.
     assert!(world.bots.float_estimates.len() <= engine::sim::bots::MAX_FLOAT_ESTIMATES);
@@ -616,6 +621,18 @@ fn outbidding_rival_past_budget_backs_off_then_returns_or_sells_assets() {
             .any(|action| action.kind == "back_off" || action.kind == "outbid"),
         "starved rival must back off or try to outbid"
     );
+    for action in &new_actions {
+        assert!(
+            !action.note.to_ascii_lowercase().contains("cents"),
+            "rival activity copy must not mention raw cents: {}",
+            action.note
+        );
+        assert!(
+            !action.note.contains(&sku),
+            "rival activity copy must not contain raw SKU: {}",
+            action.note
+        );
+    }
     assert_bot_invariants(&world);
     // Now fund the rival: it outbids, or raises assets/borrows to continue,
     // while still respecting its weekly budget and finite capital.

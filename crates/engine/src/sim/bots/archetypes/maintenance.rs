@@ -105,8 +105,10 @@ impl World {
                         Some(&sku),
                         target,
                         &format!(
-                            "{} raised its wanted bid on {sku} to {target} cents.",
-                            firm.name
+                            "{} raised its wanted bid on {} to {}.",
+                            firm.name,
+                            self.player_item_name(&sku),
+                            domain::format_usd_cents(target)
                         ),
                         now_ms,
                     );
@@ -129,8 +131,9 @@ impl World {
                         Some(&sku),
                         target,
                         &format!(
-                            "{} backed off: budget exhausted at {target} cents.",
-                            firm.name
+                            "{} backed off: budget exhausted at {}.",
+                            firm.name,
+                            domain::format_usd_cents(target)
                         ),
                         now_ms,
                     );
