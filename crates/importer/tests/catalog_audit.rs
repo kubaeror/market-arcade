@@ -67,6 +67,38 @@ fn assert_report_fields_ordered(json: &str) {
     }
 }
 
+fn assert_summary_fields_ordered(json: &str) {
+    let start = json
+        .find("\"summary\": {")
+        .expect("summary object in report JSON");
+    let summary = &json[start..];
+    let fields = [
+        "\"base_items\"",
+        "\"skus\"",
+        "\"containers\"",
+        "\"categories\"",
+        "\"tradable_base_items\"",
+        "\"non_tradable_base_items\"",
+        "\"missing_names\"",
+        "\"missing_images\"",
+        "\"missing_odds\"",
+        "\"issue_count\"",
+        "\"clean\"",
+    ];
+    let mut previous = 0;
+    for field in fields {
+        let needle = format!("\n    {field}");
+        let index = summary
+            .find(&needle)
+            .unwrap_or_else(|| panic!("missing summary field {field}"));
+        assert!(
+            index > previous,
+            "summary field {field} is out of deterministic order"
+        );
+        previous = index;
+    }
+}
+
 #[test]
 fn curated_fixture_audit_is_clean_and_counts_match_catalog() {
     let catalog = load_catalog(&curated_dir()).expect("curated catalog");
@@ -78,6 +110,9 @@ fn curated_fixture_audit_is_clean_and_counts_match_catalog() {
     assert_eq!(report.summary.skus, catalog.skus.len());
     assert_eq!(report.summary.containers, catalog.containers.len());
     assert_eq!(report.summary.categories, catalog.categories.len());
+    assert_eq!(report.summary.missing_names, 0);
+    assert_eq!(report.summary.missing_images, 0);
+    assert_eq!(report.summary.missing_odds, 0);
     assert_eq!(report.containers.total, catalog.containers.len());
     assert!(report.containers.openable > 0);
     assert_eq!(
@@ -133,6 +168,9 @@ fn full_catalog_audit_is_clean_and_deterministic() {
     );
     assert_eq!(report.issues, Vec::new());
     assert_eq!(report.summary.issue_count, 0);
+    assert_eq!(report.summary.missing_names, 0);
+    assert_eq!(report.summary.missing_images, 0);
+    assert_eq!(report.summary.missing_odds, 0);
     assert_eq!(report.excluded_ids.len(), EXCLUDED_BASE_ITEM_IDS.len());
     assert!(
         report
@@ -159,6 +197,9 @@ fn full_catalog_audit_is_clean_and_deterministic() {
 
     let parsed: serde_json::Value = serde_json::from_str(&first).expect("parse report JSON");
     assert_eq!(parsed["summary"]["clean"], serde_json::json!(true));
+    assert_eq!(parsed["summary"]["missing_names"], serde_json::json!(0));
+    assert_eq!(parsed["summary"]["missing_images"], serde_json::json!(0));
+    assert_eq!(parsed["summary"]["missing_odds"], serde_json::json!(0));
     assert_eq!(
         parsed["excluded_ids"]
             .as_array()
@@ -231,10 +272,19 @@ fn synthetic_missing_odds_and_name_reports_deterministic_json_and_nonzero_exit()
     assert!(codes.contains(&"missing_container_name"), "{codes:?}");
     assert!(codes.contains(&"missing_container_image"), "{codes:?}");
     assert_eq!(report.containers.missing_odds, 1);
+    assert_eq!(report.summary.missing_names, 1);
+    assert_eq!(report.summary.missing_images, 1);
+    assert_eq!(report.summary.missing_odds, 1);
 
     let first = report.to_json_pretty().expect("serialize audit report");
     assert_report_fields_ordered(&first);
+    assert_summary_fields_ordered(&first);
     assert_issue_fields_ordered(&first);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&first).expect("parse synthetic report JSON");
+    assert_eq!(parsed["summary"]["missing_names"], serde_json::json!(1));
+    assert_eq!(parsed["summary"]["missing_images"], serde_json::json!(1));
+    assert_eq!(parsed["summary"]["missing_odds"], serde_json::json!(1));
     let again = audit_data_dir(dir.path())
         .expect("audit synthetic catalog again")
         .to_json_pretty()
@@ -309,4 +359,60 @@ fn audit_reads_only_catalog_json_without_images_or_network() {
     assert!(!dir.path().join("pricebook.json").exists());
     let report = audit_data_dir(dir.path()).expect("offline audit");
     assert!(report.summary.clean, "{:#?}", report.issues);
+}
+
+#[test]
+fn synthetic_missing_counters_aggregate_base_sku_and_container_issues() {
+    let mut synthetic = load_catalog(&curated_dir()).expect("curated catalog");
+    let container_id = synthetic.containers[0].id.clone();
+    let container = &mut synthetic.containers[0];
+    container.drop_table.clear();
+    container.name.clear();
+    container.image.clear();
+
+    let base = synthetic
+        .base_items
+        .iter_mut()
+        .find(|base| base.id != container_id)
+        .expect("base item distinct from container");
+    base.name.clear();
+    base.image.clear();
+
+    let sku = synthetic.skus.first_mut().expect("sku");
+    sku.display_name.clear();
+    sku.image.clear();
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    write_catalog(dir.path(), &synthetic);
+    let report = audit_data_dir(dir.path()).expect("audit synthetic catalog");
+    let count_code = |predicate: fn(&str) -> bool| {
+        report
+            .issues
+            .iter()
+            .filter(|issue| predicate(issue.code.as_str()))
+            .count()
+    };
+    let missing_names = count_code(|code| code.ends_with("_name"));
+    let missing_images = count_code(|code| code.ends_with("_image"));
+    let missing_odds = count_code(|code| code == "missing_container_odds");
+    assert_eq!(report.summary.missing_names, missing_names);
+    assert_eq!(report.summary.missing_images, missing_images);
+    assert_eq!(report.summary.missing_odds, missing_odds);
+    assert_eq!(report.summary.missing_names, 3);
+    assert_eq!(report.summary.missing_images, 3);
+    assert_eq!(report.summary.missing_odds, 1);
+    assert_eq!(report.summary.missing_odds, report.containers.missing_odds);
+
+    let first = report.to_json_pretty().expect("serialize synthetic report");
+    let second = audit_data_dir(dir.path())
+        .expect("audit again")
+        .to_json_pretty()
+        .expect("serialize again");
+    assert_eq!(first, second);
+    assert_report_fields_ordered(&first);
+    assert_summary_fields_ordered(&first);
+    let parsed: serde_json::Value = serde_json::from_str(&first).expect("parse report JSON");
+    assert_eq!(parsed["summary"]["missing_names"], serde_json::json!(3));
+    assert_eq!(parsed["summary"]["missing_images"], serde_json::json!(3));
+    assert_eq!(parsed["summary"]["missing_odds"], serde_json::json!(1));
 }

@@ -107,6 +107,12 @@ pub struct AuditSummary {
     pub tradable_base_items: usize,
     /// Total non-tradable base items.
     pub non_tradable_base_items: usize,
+    /// Aggregate count of missing base/SKU/container name issues.
+    pub missing_names: usize,
+    /// Aggregate count of missing base/SKU/container image issues.
+    pub missing_images: usize,
+    /// Aggregate count of containers with a missing drop table/odds.
+    pub missing_odds: usize,
     /// Number of lint issues.
     pub issue_count: usize,
     /// Whether the audit found no issues.
@@ -151,6 +157,13 @@ impl CatalogAudit {
     pub fn to_json_pretty(&self) -> Result<String> {
         serde_json::to_string_pretty(self).context("failed to serialize catalog audit report")
     }
+}
+
+fn count_issues_with_codes(issues: &[LintIssue], codes: &[&str]) -> usize {
+    issues
+        .iter()
+        .filter(|issue| codes.contains(&issue.code.as_str()))
+        .count()
 }
 
 /// Loads `<data_dir>/catalog.json` and returns its deterministic audit report.
@@ -221,13 +234,13 @@ pub fn audit_catalog(catalog: &Catalog) -> CatalogAudit {
 
     let mut by_kind = BTreeMap::new();
     let mut openable = 0_usize;
-    let mut missing_odds = 0_usize;
+    let mut container_missing_odds = 0_usize;
     let mut key_required = 0_usize;
     let mut keyless = 0_usize;
     for container in &catalog.containers {
         *by_kind.entry(container.kind.clone()).or_insert(0) += 1;
         if container.drop_table.is_empty() {
-            missing_odds += 1;
+            container_missing_odds += 1;
         } else {
             openable += 1;
         }
@@ -287,6 +300,24 @@ pub fn audit_catalog(catalog: &Catalog) -> CatalogAudit {
         }
     }
 
+    let missing_names = count_issues_with_codes(
+        &issues,
+        &[
+            "missing_base_name",
+            "missing_sku_name",
+            "missing_container_name",
+        ],
+    );
+    let missing_images = count_issues_with_codes(
+        &issues,
+        &[
+            "missing_base_image",
+            "missing_sku_image",
+            "missing_container_image",
+        ],
+    );
+    let missing_odds = count_issues_with_codes(&issues, &["missing_container_odds"]);
+
     let summary = AuditSummary {
         base_items: catalog.base_items.len(),
         skus: catalog.skus.len(),
@@ -294,6 +325,9 @@ pub fn audit_catalog(catalog: &Catalog) -> CatalogAudit {
         categories: categories.len(),
         tradable_base_items,
         non_tradable_base_items,
+        missing_names,
+        missing_images,
+        missing_odds,
         issue_count: issues.len(),
         clean: issues.is_empty(),
     };
@@ -307,7 +341,7 @@ pub fn audit_catalog(catalog: &Catalog) -> CatalogAudit {
         containers: ContainerAudit {
             total: catalog.containers.len(),
             openable,
-            missing_odds,
+            missing_odds: container_missing_odds,
             key_required,
             keyless,
             by_kind,

@@ -745,10 +745,10 @@ cargo run -p importer -- audit-catalog --data-dir data --json
 `audit-catalog` is an offline, read-only audit of `data/catalog.json` (no images,
 pricebook, database or network access). It emits deterministic per-category counts,
 container availability and odds coverage, the documented excluded base ids, the
-non-tradable policy summary and the sorted catalog quality lint issues. `--json` prints
-stable pretty JSON suitable for CI diffs; any issue (missing names/images/odds,
-unobtainable container, undocumented non-tradable category, excluded id present) exits
-nonzero.
+non-tradable policy summary, explicit missing-name/image/odds counters and the sorted
+catalog quality lint issues. `--json` prints stable pretty JSON suitable for CI diffs;
+any issue (missing names/images/odds, unobtainable container, undocumented non-tradable
+category, excluded id present) exits nonzero.
 
 ## Regenerating
 

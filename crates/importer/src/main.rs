@@ -406,6 +406,10 @@ fn print_catalog_audit(report: &importer::audit::CatalogAudit) {
         report.containers.key_required,
         report.containers.keyless
     );
+    println!(
+        "missing summary: {} name(s), {} image(s), {} odds",
+        report.summary.missing_names, report.summary.missing_images, report.summary.missing_odds
+    );
     println!("excluded ids: {}", report.excluded_ids.len());
     let kinds = report
         .containers
