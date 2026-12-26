@@ -227,6 +227,36 @@ async fn market_selection_preview_execute_and_stale_409_contract() {
     assert_eq!(partial.json["unfilled_qty"], 3);
     assert_eq!(partial.json["partial_fill"], true);
 
+    // Resting limit remainder is not a partial fill and reports zero unfilled.
+    let bid_price = book.json["executable_book"]["bids"][0]["price_cents"]
+        .as_i64()
+        .expect("best bid");
+    let rest_preview = request(
+        &app,
+        Method::POST,
+        "/api/market/orders/preview",
+        Some(&cookie),
+        Some(json!({
+            "kind": "limit",
+            "side": "buy",
+            "sku": STACK,
+            "qty": 2,
+            "price_cents": bid_price,
+            "expected_generation": generation,
+        })),
+    )
+    .await;
+    assert_eq!(
+        rest_preview.status,
+        StatusCode::OK,
+        "{:?}",
+        rest_preview.json
+    );
+    assert_eq!(rest_preview.json["immediate_fill_qty"], 0);
+    assert_eq!(rest_preview.json["resting_qty"], 2);
+    assert_eq!(rest_preview.json["partial_fill"], false);
+    assert_eq!(rest_preview.json["unfilled_qty"], 0);
+
     // Stale generation conflict returns structured 409.
     let mut stale_body = body.clone();
     stale_body["expected_generation"] = json!(generation + 50);

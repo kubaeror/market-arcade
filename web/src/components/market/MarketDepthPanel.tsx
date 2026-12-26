@@ -81,11 +81,14 @@ function DepthLevelRow({
 }) {
   const pct = maxCumulative > 0 ? Math.min(100, (level.cumulative_qty / maxCumulative) * 100) : 0
   const topOffer = level.offers[0]
+  // A level may aggregate several offers/orders: do not bind one top quote id
+  // to the whole level quantity or execution would silently limit to that
+  // offer. A null quote id lets the price-limited ticket walk the level depth.
   const selection: DepthSelection = {
     side: ticketSideFor(side),
     priceCents: level.price_cents,
     qty: level.qty,
-    quoteId: topOffer?.quote_id ?? null,
+    quoteId: null,
     ownerLabel: topOffer?.owner_label ?? 'Market book',
     level: level.level,
   }

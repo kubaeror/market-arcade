@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::BuybackRequest;
 use crate::error::WorldError;
 use crate::vault::intake::QuotaSummary;
-use crate::vault::offers::VaultBuybackSelection;
+use crate::vault::offers::{VaultBuybackSelection, validate_offer_generation};
 use crate::vault::pricing::{instance_quote, sku_quote};
 use crate::vault::state::IntakeState;
 
@@ -39,14 +39,7 @@ fn validate_selection_line(
     };
     let book = world.vault_offer_book(sku, Some(profile_id))?;
     let requested = line.offer_id.unwrap_or(0);
-    if let Some(expected) = line.expected_generation
-        && expected != book.generation
-    {
-        return Err(WorldError::VaultOfferStale {
-            offer_id: requested,
-            reason: "generation_mismatch".to_string(),
-        });
-    }
+    validate_offer_generation(book.generation, line.expected_generation, requested)?;
     if let Some(offer_id) = line.offer_id {
         let Some(level) = book
             .bid_levels
@@ -84,7 +77,7 @@ fn validate_selection_line(
             reason: "price_below_limit".to_string(),
         });
     }
-    Ok(book.bid_levels.first().map(|level| level.offer_id))
+    Ok(None)
 }
 
 pub(super) struct BuybackPlan {

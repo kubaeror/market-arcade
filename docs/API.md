@@ -2356,11 +2356,16 @@ floor). Supplying `quote_id` binds execution to that concrete derived quote
 (price-time/self-trade/promo guards still apply; IOC remainder cancels).
 Previews walk account-owned depth with weighted-average/slippage/partial fills
 and add `weighted_average_price_cents`, `partial_fill`, `unfilled_qty`,
-`selected_quote_id`, `quote_generation`, `book_source`, and per-level
-`level`, `cumulative_qty`, `owner_labels`, `quote_ids` and `sources`. Fills add
-public `buyer_label`/`seller_label` (tape entries already expose the same
-labels). Stale/expired/generation-mismatched or price/slippage-capped
-selections return `409 market_quote_stale` with `quote_id` and `reason`.
+`selected_quote_id`, `quote_generation`, `book_source` (derived from the actual
+matched fills: `liquidity_desk` when derived quotes filled, `order_book` when
+only resting orders filled), and per-level `level`, `cumulative_qty`,
+`owner_labels`, `quote_ids` and `sources`. `partial_fill`/`unfilled_qty` apply
+only to IOC `market` orders (remainder cancelled); resting limit/iceberg
+remainders are reported via `resting_qty`/`resting_notional_cents` with
+`partial_fill: false` and `unfilled_qty: 0`. Fills add public
+`buyer_label`/`seller_label` (tape entries already expose the same labels).
+Stale/expired/generation-mismatched or price/slippage-capped selections return
+`409 market_quote_stale` with `quote_id` and `reason`.
 `?depth=N` clamps to `1..=20` and payload caps above keep responses bounded.
 
 ### Non-tradable items (keys, collectibles and souvenir-only stickers)
@@ -3844,19 +3849,23 @@ sibling `variants` (hidden collectibles and souvenir-only stickers excluded; key
 eligible weapon skins, 0 on knives/gloves/agents), `sticker_slots_free`,
 `provenance`, `sale_cents`, `buyback_cents`, `promo_id`, plus additive T36
 offer metadata `offer_id` (deterministic u32, supports virtual slots above
-255), `slot_id`, `level`, `price_cents`, `available_qty`, `owner_actor_id`
-(`vault_retail`), `owner_label` (`VAULT730 Store`), `source`
+255), `slot_id`, `level` (`u32` 1-based ask price-level index best-first —
+distinct price rank, not saturated at 255 for >255 offer fixtures and matching
+`ask_levels[].level` for displayed levels), `price_cents`, `available_qty`,
+`owner_actor_id` (`vault_retail`), `owner_label` (`VAULT730 Store`), `source`
 (`vault_house_retail`), `executable`, `generation`, `revision`, `issued_tick`,
 `expires_tick`, `ttl_ticks`, `expires_at_ms`; floatless instances
 carry `floatless: true` and `float_micro: null` with suppressed
 percentile/tier/badges), bounded T36 offer book `offers[]` (concrete unique
 offers or stack-level offers, max 512, `offers_truncated`), `ask_levels[]`
-and `bid_levels[]` (best-first `level`, `price_cents`, `qty`,
+and `bid_levels[]` (best-first `level: u32`, `price_cents`, `qty`,
 `cumulative_qty`, `offer_id`, `owner_actor_id`, `owner_label`, `source`,
 `executable`, `generation`, `revision`, `issued_tick`, `expires_tick`,
-`ttl_ticks`, `expires_at_ms`, `promo_id`; retail levels use
-`vault_house_retail`, buyback bid depth uses `vault_house_buyback` with
-level offer ids in reserved ranges `0x80000000|level` / `0xc0000000|level`),
+`ttl_ticks`, `expires_at_ms`, `promo_id`; retail ask levels use
+`vault_retail`/"VAULT730 Store"/`vault_house_retail`; buyback bid depth is
+Treasury-backed with `vault_treasury`/"VAULT730 Treasury"/`vault_house_buyback`
+and level offer ids in reserved ranges `0x80000000|level` /
+`0xc0000000|level`),
 `offer_generation`, `offer_revision`, `offer_issued_tick`,
 `offer_expires_tick` (`5` tick deterministic TTL), `offer_expires_at_ms`,
 `offer_ttl_ticks`, `offer_source`, `buyback_depth_units`, full `quote` (`VaultSkuQuote` fields: caps,
@@ -3934,14 +3943,21 @@ selected level capacity. Preview lines add `selected_offer_ids`,
 `offer_expires_tick`, `offer_expires_at_ms`, `offer_ttl_ticks`,
 `offer_source` and `max_slippage_bps`. Purchase locks, promo/intake/stock
 guards, idempotency and atomic settlement remain unchanged. Execute result
-adds `purchased_offer_ids`, `counterparty_actor_id` and `counterparty_source`
-alongside existing public counterparty labels and signed balance deltas.
+adds `purchased_offer_ids` (exact concrete ids once each, in execution order,
+no duplicates on bulk unique lines), and the two-leg house attribution:
+cash-settlement `counterparty_actor_id` (`vault_treasury`), `counterparty_label`
+(`VAULT730 Treasury`) and `counterparty_source` (`vault_house_treasury`);
+inventory-offer `offer_owner_actor_id` (`vault_retail`), `offer_owner_label`
+(`VAULT730 Store`) and `offer_source` (`vault_house_retail`), alongside
+signed balance deltas and tape labels (`VAULT730 Store`).
 
 **Errors:** `401 unauthorized`, session/validation errors, `404 sku_not_found`
 /variant shape errors (`invalid_qty`), `409 vault_offer_stale` (extras
-`offer_id`, `reason`: `generation_mismatch`, `unknown_offer`,
-`insufficient_level_qty`, `price_above_limit`, `slippage_exceeded`,
-`expired`).
+`offer_id`, `reason`: `expired` when a client `expected_generation` is older
+than the current 5-tick generation window, `generation_mismatch` when newer,
+plus `unknown_offer`, `insufficient_level_qty`, `price_above_limit`,
+`slippage_exceeded`). The same deterministic TTL/expiry validation is used by
+checkout and buyback selection paths through the shared offer validator.
 
 ### `POST /api/vault/checkout`
 
@@ -4039,11 +4055,15 @@ Additive T36 buyback line selection fields: `offer_id` (exact bid level),
 `offer_expires_at_ms`, `offer_ttl_ticks`, `offer_source`; preview adds
 `offer_generation`, `offer_revision`, `offer_expires_tick`,
 `offer_expires_at_ms`, `offer_ttl_ticks`, `offer_source`, `bid_depth_units`;
-result adds `sold_offer_ids`, `counterparty_actor_id` and
-`counterparty_source`. Stale/unknown/generation-mismatched or below-floor
+result adds `sold_offer_ids` (explicit selected bid level ids), two-leg
+Treasury attribution (`counterparty_actor_id: "vault_treasury"`,
+`counterparty_label: "VAULT730 Treasury"`, `counterparty_source:
+"vault_house_buyback"`, `offer_owner_actor_id: "vault_treasury"`,
+`offer_owner_label: "VAULT730 Treasury"`, `offer_source:
+"vault_house_buyback"`). Stale/unknown/generation-mismatched or below-floor
 selections return `409 vault_offer_stale` (`offer_id`, `reason` including
-`generation_mismatch`, `unknown_offer`, `insufficient_level_qty`,
-`price_below_limit`, `expired`).
+`expired` (older expected generation), `generation_mismatch`,
+`unknown_offer`, `insufficient_level_qty`, `price_below_limit`).
 
 **Errors:** `400 item_locked`, `400 insufficient_items`,
 `404 instance_not_found`, `409 item_not_tradable` (keys, collectibles and
@@ -4683,8 +4703,10 @@ rejected; the daily cap resets per game day.
 `scope`, `remaining`), `vault_reserve_low` (409), `vault_buyback_suspended`
 (409, extra `sku`), `vault_out_of_stock` (409, extras `sku`, `requested`,
 `available`), `vault_checkout_conflict` (409, extras `changed_lines`,
-`new_total_cents`), `vault_offer_stale` (409, extras `offer_id`, `reason`),
-`missing_keys` (400, extras `container_sku`, `key_sku`,
+`new_total_cents`), `vault_offer_stale` (409, extras `offer_id`, `reason`
+including `expired`/`generation_mismatch`/`unknown_offer`/
+`insufficient_level_qty`/`price_above_limit`/`slippage_exceeded`/
+`price_below_limit`), `missing_keys` (400, extras `container_sku`, `key_sku`,
 `required`, `available`), `container_not_openable` (404), `invalid_trade_up`
 (400), `invalid_sticker_craft` (400), `provenance_ineligible` (400, extra
 `sku`), `contact_locked` (403, extra `contact`), `trust_too_low` (403, extras

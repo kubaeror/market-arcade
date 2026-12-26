@@ -8,7 +8,7 @@ mod common;
 
 use axum::Router;
 use axum::http::{Method, StatusCode};
-use common::{TestResponse, create_profile, select_profile, send_json, test_app};
+use common::{TestResponse, create_profile, select_profile, send_json, test_app, test_app_full};
 use serde_json::{Value, json};
 use server::state::AppState;
 
@@ -115,7 +115,8 @@ async fn vault_list_detail_emit_exact_offer_summary_and_concrete_offers() {
     let bid_levels = detail.json["bid_levels"].as_array().expect("bid_levels");
     assert!(bid_levels.iter().all(|level| {
         level["source"] == "vault_house_buyback"
-            && level["owner_label"] == "VAULT730 Store"
+            && level["owner_actor_id"] == "vault_treasury"
+            && level["owner_label"] == "VAULT730 Treasury"
             && level["price_cents"].as_i64().unwrap_or(0) > 0
             && level["offer_id"].is_u64()
             && level["expires_at_ms"].as_i64().unwrap_or(0) > 0
@@ -139,7 +140,8 @@ async fn vault_list_detail_emit_exact_offer_summary_and_concrete_offers() {
     assert!(stack.json["buyback_depth_units"].as_u64().unwrap_or(0) > 0);
     let bid_level = &stack_bids[0];
     assert_eq!(bid_level["source"], "vault_house_buyback");
-    assert_eq!(bid_level["owner_label"], "VAULT730 Store");
+    assert_eq!(bid_level["owner_actor_id"], "vault_treasury");
+    assert_eq!(bid_level["owner_label"], "VAULT730 Treasury");
     assert!(bid_level["price_cents"].as_i64().unwrap_or(0) > 0);
     assert!(bid_level["qty"].as_u64().unwrap_or(0) > 0);
     assert!(bid_level["offer_id"].is_u64());
@@ -273,7 +275,10 @@ async fn vault_checkout_and_buyback_selection_stale_409_and_receipts() {
     assert_eq!(executed.json["purchased_offer_ids"], json!([offer_id]));
     assert_eq!(executed.json["counterparty_label"], "VAULT730 Treasury");
     assert_eq!(executed.json["counterparty_actor_id"], "vault_treasury");
-    assert_eq!(executed.json["counterparty_source"], "vault_house_retail");
+    assert_eq!(executed.json["counterparty_source"], "vault_house_treasury");
+    assert_eq!(executed.json["offer_owner_actor_id"], "vault_retail");
+    assert_eq!(executed.json["offer_owner_label"], "VAULT730 Store");
+    assert_eq!(executed.json["offer_source"], "vault_house_retail");
     assert!(
         executed.json["profile_balance_delta_cents"]
             .as_i64()
@@ -441,4 +446,300 @@ async fn vault_checkout_and_buyback_selection_stale_409_and_receipts() {
         executed_buyback.json["counterparty_actor_id"],
         "vault_treasury"
     );
+    assert_eq!(
+        executed_buyback.json["counterparty_source"],
+        "vault_house_buyback"
+    );
+    assert_eq!(
+        executed_buyback.json["offer_owner_actor_id"],
+        "vault_treasury"
+    );
+    assert_eq!(
+        executed_buyback.json["offer_owner_label"],
+        "VAULT730 Treasury"
+    );
+    assert_eq!(executed_buyback.json["offer_source"], "vault_house_buyback");
+}
+
+#[tokio::test]
+async fn vault_expired_generation_crossing_ttl_returns_409() {
+    let (app, state) = test_app(32).await;
+    let (profile_id, cookie) = funded_profile(&app, &state, "Expiry Buyer").await;
+    let detail = get(&app, &format!("/api/vault/items/{UNIQUE}")).await;
+    assert_eq!(detail.status, StatusCode::OK);
+    let offer = &detail.json["offers"][0];
+    let generation = detail.json["offer_generation"]
+        .as_u64()
+        .expect("generation");
+    let offer_id = offer["offer_id"].as_u64().expect("offer id");
+    let instance_id = offer["instance_id"].as_str().expect("instance id");
+    let price = offer["price_cents"].as_i64().expect("price");
+    let stack_detail = get(&app, &format!("/api/vault/items/{STACK}")).await;
+    assert_eq!(stack_detail.status, StatusCode::OK);
+    let stack_generation = stack_detail.json["offer_generation"]
+        .as_u64()
+        .expect("stack generation");
+    let bid_level = &stack_detail.json["bid_levels"][0];
+    let bid_offer_id = bid_level["offer_id"].as_u64().expect("bid offer id");
+    let bid_price = bid_level["price_cents"].as_i64().expect("bid price");
+    {
+        let mut world = state.world.lock().await;
+        world
+            .mint_stack(&profile_id, STACK, 2, 0, "test", None, None)
+            .expect("mint expiry buyback stack");
+        let ttl_ms = engine::vault::VAULT_OFFER_TTL_TICKS
+            .saturating_mul(u64::try_from(world.rules.tick_ms.max(1)).unwrap_or(1));
+        world.world_time_ms = world
+            .world_time_ms
+            .saturating_add(i64::try_from(ttl_ms).unwrap_or(i64::MAX));
+    }
+    let expired = request(
+        &app,
+        Method::POST,
+        "/api/vault/checkout/preview",
+        Some(&cookie),
+        Some(json!({
+            "items": [{
+                "instance_id": instance_id,
+                "qty": 1,
+                "expected_unit_price_cents": price,
+                "offer_id": offer_id,
+                "expected_generation": generation,
+                "max_price_cents": price,
+            }],
+            "offer_generation": generation,
+        })),
+        &[],
+    )
+    .await;
+    assert_eq!(expired.status, StatusCode::CONFLICT, "{:?}", expired.json);
+    assert_eq!(expired.json["error"]["code"], "vault_offer_stale");
+    assert_eq!(expired.json["error"]["reason"], "expired");
+
+    let mismatched = request(
+        &app,
+        Method::POST,
+        "/api/vault/checkout/preview",
+        Some(&cookie),
+        Some(json!({
+            "items": [{
+                "instance_id": instance_id,
+                "qty": 1,
+                "expected_unit_price_cents": price,
+                "offer_id": offer_id,
+                "expected_generation": generation + 99,
+            }],
+        })),
+        &[],
+    )
+    .await;
+    assert_eq!(mismatched.status, StatusCode::CONFLICT);
+    assert_eq!(mismatched.json["error"]["reason"], "generation_mismatch");
+
+    let expired_buyback = request(
+        &app,
+        Method::POST,
+        "/api/vault/buyback/preview",
+        Some(&cookie),
+        Some(json!({
+            "items": [{
+                "sku": STACK,
+                "qty": 1,
+                "offer_id": bid_offer_id,
+                "expected_generation": stack_generation,
+                "min_price_cents": bid_price,
+            }]
+        })),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        expired_buyback.status,
+        StatusCode::CONFLICT,
+        "{:?}",
+        expired_buyback.json
+    );
+    assert_eq!(expired_buyback.json["error"]["code"], "vault_offer_stale");
+    assert_eq!(expired_buyback.json["error"]["reason"], "expired");
+}
+
+#[tokio::test]
+async fn vault_bulk_unique_checkout_returns_exact_offer_ids_once() {
+    const FLOATLESS: &str = "skin-vanilla-weapon_bayonet_normal";
+    let (app, state) = test_app_full(33).await;
+    let (_profile_id, cookie) = funded_profile(&app, &state, "Bulk Offer Buyer").await;
+    {
+        let mut world = state.world.lock().await;
+        while world.vault_available_offer_instances(FLOATLESS).len() < 3 {
+            world
+                .mint_instance(
+                    engine::vault::HOUSE_RETAIL_ACTOR,
+                    FLOATLESS,
+                    0,
+                    None,
+                    Some("normal".to_string()),
+                    10_000,
+                    "test",
+                    None,
+                    None,
+                )
+                .expect("mint house floatless");
+        }
+        // Keep tracked virtual stock above concrete house offers so checkout
+        // materialization never burns the selected concrete offers.
+        world.vault.stock_units.insert(FLOATLESS.to_string(), 20);
+    }
+    let detail = get(&app, &format!("/api/vault/items/{FLOATLESS}")).await;
+    assert_eq!(detail.status, StatusCode::OK, "{:?}", detail.json);
+    let generation = detail.json["offer_generation"]
+        .as_u64()
+        .expect("generation");
+    let offers: Vec<&Value> = detail.json["offers"]
+        .as_array()
+        .expect("offers")
+        .iter()
+        .filter(|offer| offer["kind"] == "instance")
+        .take(2)
+        .collect();
+    assert_eq!(offers.len(), 2);
+    let ids: Vec<u64> = offers
+        .iter()
+        .map(|offer| offer["offer_id"].as_u64().expect("offer id"))
+        .collect();
+    let max_price = offers
+        .iter()
+        .filter_map(|offer| offer["price_cents"].as_i64())
+        .max()
+        .expect("price");
+    let first_price = offers[0]["price_cents"].as_i64().expect("price");
+    let body = json!({
+        "items": [{
+            "sku": FLOATLESS,
+            "qty": 2,
+            "expected_unit_price_cents": first_price,
+            "offer_ids": ids,
+            "expected_generation": generation,
+            "max_price_cents": max_price,
+        }],
+        "offer_generation": generation,
+        "max_slippage_bps": 100_000,
+    });
+    let preview = request(
+        &app,
+        Method::POST,
+        "/api/vault/checkout/preview",
+        Some(&cookie),
+        Some(body.clone()),
+        &[],
+    )
+    .await;
+    assert_eq!(preview.status, StatusCode::OK, "{:?}", preview.json);
+    assert_eq!(preview.json["lines"][0]["kind"], "bulk");
+    assert_eq!(preview.json["lines"][0]["selected_offer_ids"], json!(ids));
+    let executed = request(
+        &app,
+        Method::POST,
+        "/api/vault/checkout",
+        Some(&cookie),
+        Some(body),
+        &[("X-Idempotency-Key", "t36-bulk-offer-ids")],
+    )
+    .await;
+    assert_eq!(executed.status, StatusCode::OK, "{:?}", executed.json);
+    assert_eq!(executed.json["purchased_offer_ids"], json!(ids));
+    assert_eq!(
+        executed.json["purchased_offer_ids"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+    assert_eq!(
+        executed.json["purchased_instances"]
+            .as_array()
+            .map(Vec::len),
+        Some(2)
+    );
+}
+
+#[tokio::test]
+async fn vault_u32_offer_levels_above_255_serialize_with_price_level() {
+    let (app, state) = test_app(34).await;
+    {
+        let mut world = state.world.lock().await;
+        while world.vault_available_offer_instances(UNIQUE).len() < 300 {
+            world
+                .mint_instance(
+                    engine::vault::HOUSE_RETAIL_ACTOR,
+                    UNIQUE,
+                    100_000,
+                    None,
+                    Some("normal".to_string()),
+                    10_000,
+                    "test",
+                    None,
+                    None,
+                )
+                .expect("mint house unique");
+        }
+    }
+    let detail = get(&app, &format!("/api/vault/items/{UNIQUE}")).await;
+    assert_eq!(detail.status, StatusCode::OK, "{:?}", detail.json);
+    assert_eq!(detail.json["offer_count"], 300);
+    let offers = detail.json["offers"].as_array().expect("offers");
+    assert_eq!(offers.len(), 300);
+    let max_slot = offers
+        .iter()
+        .filter_map(|offer| offer["offer_id"].as_u64())
+        .max()
+        .expect("offer ids");
+    assert!(max_slot > 255, "fixture covers u32 offer ids above 255");
+    let mut prices: Vec<i64> = offers
+        .iter()
+        .filter_map(|offer| offer["price_cents"].as_i64())
+        .collect();
+    prices.sort_unstable();
+    prices.dedup();
+    let expected_level = |price: i64| -> u64 {
+        u64::try_from(
+            prices
+                .iter()
+                .position(|candidate| *candidate == price)
+                .expect("price present"),
+        )
+        .expect("rank")
+            + 1
+    };
+    for offer in offers {
+        let price = offer["price_cents"].as_i64().expect("price");
+        assert_eq!(
+            offer["level"],
+            expected_level(price),
+            "offer level is the real distinct price-level rank, not saturated offer rank"
+        );
+        assert!(offer["level"].as_u64().unwrap_or(0) <= prices.len() as u64);
+    }
+    let ask_levels = detail.json["ask_levels"].as_array().expect("ask levels");
+    for level in ask_levels {
+        let price = level["price_cents"].as_i64().expect("level price");
+        assert_eq!(level["level"], expected_level(price));
+    }
+    let total_level_qty: u64 = ask_levels
+        .iter()
+        .filter_map(|level| level["qty"].as_u64())
+        .sum();
+    assert_eq!(total_level_qty, 300);
+    let instances = detail.json["instances"].as_array().expect("instances");
+    let offer_levels: std::collections::BTreeMap<u64, u64> = detail.json["offers"]
+        .as_array()
+        .expect("offers")
+        .iter()
+        .filter_map(|offer| Some((offer["offer_id"].as_u64()?, offer["level"].as_u64()?)))
+        .collect();
+    for instance in instances {
+        let offer_id = instance["offer_id"].as_u64().expect("offer id");
+        assert_eq!(
+            instance["level"].as_u64(),
+            offer_levels.get(&offer_id).copied()
+        );
+    }
 }

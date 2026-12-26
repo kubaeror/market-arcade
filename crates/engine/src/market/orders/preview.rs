@@ -89,6 +89,27 @@ fn preview_slippage_bps(side: OrderSide, sim: &SimMatch, average: Option<i64>) -
     }
 }
 
+fn preview_book_source(sim: &SimMatch, liquidity_enabled: bool, selected_quote: bool) -> String {
+    let mut filled_derived = false;
+    let mut filled_real = false;
+    for fill in &sim.fills {
+        if crate::market::is_liquidity_quote_id(&fill.maker_order_id) {
+            filled_derived = true;
+        } else {
+            filled_real = true;
+        }
+    }
+    if filled_derived {
+        crate::market::LIQUIDITY_DESK_SOURCE.to_string()
+    } else if filled_real {
+        "order_book".to_string()
+    } else if liquidity_enabled || selected_quote {
+        crate::market::LIQUIDITY_DESK_SOURCE.to_string()
+    } else {
+        "order_book".to_string()
+    }
+}
+
 /// Validates post-simulation selection guards (slippage cap).
 pub(crate) fn validate_selection_after_sim(
     parsed: &ParsedOrder,
@@ -279,7 +300,14 @@ impl crate::world::World {
             partial_fill: parsed.kind == RequestOrderKind::Market
                 && sim.filled_qty > 0
                 && sim.filled_qty < parsed.qty,
-            unfilled_qty: parsed.qty.saturating_sub(sim.filled_qty),
+            // Only IOC market orders have an "unfilled" remainder; limit /
+            // iceberg remainders rest in the book and are reported via
+            // `resting_qty`.
+            unfilled_qty: if parsed.kind == RequestOrderKind::Market {
+                parsed.qty.saturating_sub(sim.filled_qty)
+            } else {
+                0
+            },
             selected_quote_id: parsed.quote_id.clone(),
             quote_generation: if self.liquidity_executable_enabled() {
                 self.liquidity_book(&parsed.sku)
@@ -287,11 +315,11 @@ impl crate::world::World {
             } else {
                 0
             },
-            book_source: if self.liquidity_executable_enabled() || parsed.quote_id.is_some() {
-                crate::market::LIQUIDITY_DESK_SOURCE.to_string()
-            } else {
-                "order_book".to_string()
-            },
+            book_source: preview_book_source(
+                sim,
+                self.liquidity_executable_enabled(),
+                parsed.quote_id.is_some(),
+            ),
         }
     }
 

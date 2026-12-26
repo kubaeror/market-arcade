@@ -198,10 +198,19 @@ pub struct CheckoutResult {
     /// Concrete u32 offer ids purchased (unique instances or stack levels).
     #[serde(default)]
     pub purchased_offer_ids: Vec<u32>,
-    /// Counterparty account actor id (`vault_treasury` / house book).
+    /// Cash-settlement counterparty account actor id (`vault_treasury`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counterparty_actor_id: Option<String>,
-    /// Counterparty source tag.
+    /// Cash-settlement counterparty source tag (`vault_house_treasury`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counterparty_source: Option<String>,
+    /// Inventory-offer owner actor id (`vault_retail`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_owner_actor_id: Option<String>,
+    /// Inventory-offer owner public label (`VAULT730 Store`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_owner_label: Option<String>,
+    /// Inventory-offer source tag (`vault_house_retail`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_source: Option<String>,
 }

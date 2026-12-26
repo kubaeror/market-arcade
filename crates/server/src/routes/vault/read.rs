@@ -538,7 +538,7 @@ pub async fn item_detail(
             |offer| offer.offer_id,
         );
         let slot_id = offer.map_or(offer_id, |offer| offer.slot_id);
-        let level = offer.map_or(1, |offer| offer.level);
+        let level = offer.map_or(1_u32, |offer| offer.level);
         let available_qty = offer.map_or(1, |offer| offer.available_qty);
         let owner_actor_id = offer.map_or_else(
             || engine::vault::HOUSE_RETAIL_ACTOR.to_string(),

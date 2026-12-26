@@ -121,7 +121,7 @@ export function OrderPreviewSummary({ preview }: { preview: OrderPreview }) {
           label="Immediate fills"
           value={`${formatQty(preview.immediate_fill_qty)} units · ${formatUsd(preview.immediate_gross_cents)}`}
         />
-        {(preview.partial_fill || (preview.unfilled_qty ?? 0) > 0) && (
+        {preview.partial_fill && preview.kind === 'market' && (
           <Metric
             label="Partial fill"
             value={`${formatQty(preview.unfilled_qty ?? Math.max(0, preview.qty - preview.immediate_fill_qty))} unfilled`}

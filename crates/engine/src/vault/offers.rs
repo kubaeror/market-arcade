@@ -1,9 +1,13 @@
 //! Account-backed Vault retail ask offers, buyback bid depth and deterministic
 //! offer selection metadata (Task T36).
 //!
-//! Vault retail/buyback offers are owned by the concrete house Retail Book
-//! account (`vault_retail`) and backed by real inventory/ledger and treasury
-//! reserve capacity. Every offer/level carries a deterministic generation,
+//! Two-leg house model (T36): executable ask offers are owned by the concrete
+//! Retail Book account (`vault_retail`, "VAULT730 Store") and backed by real
+//! inventory/ledger, while buyback bid depth is backed by the Treasury reserve
+//! account (`vault_treasury`, "VAULT730 Treasury"). Checkout cash settles to
+//! Treasury (`vault_house_treasury`) while the retail offer/inventory leg is
+//! `vault_house_retail`; buyback cash/inventory bid depth is
+//! `vault_house_buyback`. Every offer/level carries a deterministic generation,
 //! tick TTL and u32 offer id (unique virtual/concrete slots and stack-level
 //! tranches keep distinct reserved id ranges). Reads are pure and bounded.
 
@@ -12,9 +16,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::error::WorldError;
-use crate::inventory::ItemInstance;
 use crate::vault::pricing::{instance_quote, sku_quote};
-use crate::vault::state::HOUSE_RETAIL_ACTOR;
+use crate::vault::state::{HOUSE_RETAIL_ACTOR, HOUSE_TREASURY_ACTOR};
 use crate::vault::virtual_stock::parse_virtual_instance_id;
 use crate::world::World;
 
@@ -22,6 +25,8 @@ use crate::world::World;
 pub const VAULT_OFFER_SOURCE: &str = "vault_house_retail";
 /// Stable source tag for executable house buyback bid levels.
 pub const VAULT_BUYBACK_SOURCE: &str = "vault_house_buyback";
+/// Stable source tag for the checkout cash-settlement leg (Treasury account).
+pub const VAULT_TREASURY_SOURCE: &str = "vault_house_treasury";
 /// Deterministic offer/level generation TTL in ticks.
 pub const VAULT_OFFER_TTL_TICKS: u64 = 5;
 /// Maximum concrete unique offers returned per detail payload.
@@ -43,8 +48,9 @@ pub struct VaultOfferSummary {
     pub offer_id: u32,
     /// Slot/level id (`u32`, supports slots above 255).
     pub slot_id: u32,
-    /// 1-based ask level index best-first.
-    pub level: u8,
+    /// 1-based ask price-level index best-first (`u32`, not saturated at 255
+    /// for large >255 offer fixtures; matches `ask_levels[].level` when shown).
+    pub level: u32,
     /// Unit price in integer cents.
     pub price_cents: i64,
     /// Executable quantity available at this offer (1 for unique instances).
@@ -96,8 +102,8 @@ pub struct VaultOfferSummary {
 /// One executable ask or buyback bid price/depth level.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VaultOfferLevel {
-    /// 1-based level index best-first.
-    pub level: u8,
+    /// 1-based level index best-first (`u32`).
+    pub level: u32,
     /// Level price in integer cents.
     pub price_cents: i64,
     /// Executable quantity at this level.
@@ -258,14 +264,42 @@ pub fn vault_offer_id_for_instance(instance_id: &str) -> u32 {
 
 /// Deterministic stackable ask-level offer id.
 #[must_use]
-pub const fn vault_ask_level_offer_id(level: u8) -> u32 {
-    VAULT_ASK_LEVEL_ID_BASE | (level as u32)
+pub const fn vault_ask_level_offer_id(level: u32) -> u32 {
+    VAULT_ASK_LEVEL_ID_BASE | level
 }
 
 /// Deterministic buyback bid-level offer id.
 #[must_use]
-pub const fn vault_bid_level_offer_id(level: u8) -> u32 {
-    VAULT_BID_LEVEL_ID_BASE | (level as u32)
+pub const fn vault_bid_level_offer_id(level: u32) -> u32 {
+    VAULT_BID_LEVEL_ID_BASE | level
+}
+
+/// Validates an optional client-expected offer generation against the current
+/// deterministic schema generation. An older expected generation is reported
+/// as `expired` (the offer TTL window rolled over); a future generation is a
+/// `generation_mismatch`.
+///
+/// # Errors
+///
+/// Returns [`WorldError::VaultOfferStale`] with `expired` or
+/// `generation_mismatch`.
+pub fn validate_offer_generation(
+    book_generation: u64,
+    expected_generation: Option<u64>,
+    offer_id: u32,
+) -> Result<(), WorldError> {
+    match expected_generation {
+        None => Ok(()),
+        Some(expected) if expected == book_generation => Ok(()),
+        Some(expected) if expected < book_generation => Err(WorldError::VaultOfferStale {
+            offer_id,
+            reason: "expired".to_string(),
+        }),
+        Some(_) => Err(WorldError::VaultOfferStale {
+            offer_id,
+            reason: "generation_mismatch".to_string(),
+        }),
+    }
 }
 
 /// Splits `total` units into up to `max_levels` deterministic non-empty
@@ -362,6 +396,8 @@ impl World {
         let revision = self.revision;
         let owner_actor_id = HOUSE_RETAIL_ACTOR.to_string();
         let owner_label = crate::economy::public_actor_label(self, HOUSE_RETAIL_ACTOR);
+        let bid_owner_actor_id = HOUSE_TREASURY_ACTOR.to_string();
+        let bid_owner_label = crate::economy::public_actor_label(self, HOUSE_TREASURY_ACTOR);
         let empty = || VaultOfferBook {
             sku: sku.to_string(),
             executable: false,
@@ -391,7 +427,7 @@ impl World {
         let mut offers = Vec::new();
         let mut offers_truncated = false;
         let mut ask_levels: Vec<VaultOfferLevel> = Vec::new();
-        let mut ask_by_price: BTreeMap<i64, (u64, Vec<u32>, u8)> = BTreeMap::new();
+        let mut ask_by_price: BTreeMap<i64, (u64, Vec<u32>, u32)> = BTreeMap::new();
         let mut offer_count = 0u64;
         let mut ask_min_cents: Option<i64> = None;
         let mut ask_max_cents: Option<i64> = None;
@@ -407,7 +443,7 @@ impl World {
                 let chunks = split_depth(total, MAX_VAULT_ASK_LEVELS);
                 let mut cumulative = 0u64;
                 for (index, qty) in chunks.into_iter().enumerate() {
-                    let level = u8::try_from(index + 1).unwrap_or(u8::MAX);
+                    let level = u32::try_from(index + 1).unwrap_or(u32::from(u8::MAX));
                     let offer_id = vault_ask_level_offer_id(level);
                     cumulative = cumulative.saturating_add(qty);
                     ask_levels.push(VaultOfferLevel {
@@ -488,9 +524,7 @@ impl World {
                 offer_depth_units = offer_depth_units.saturating_add(1);
                 ask_min_cents = Some(ask_min_cents.map_or(price, |current| current.min(price)));
                 ask_max_cents = Some(ask_max_cents.map_or(price, |current| current.max(price)));
-                let entry = ask_by_price
-                    .entry(price)
-                    .or_insert((0, Vec::new(), u8::MAX));
+                let entry = ask_by_price.entry(price).or_insert((0, Vec::new(), 0));
                 entry.0 = entry.0.saturating_add(1);
                 entry.1.push(offer_id);
                 if offers.len() >= MAX_VAULT_OFFERS {
@@ -501,11 +535,10 @@ impl World {
                 // Floatless uniques have no authored float bounds and store 0.
                 let floatless = sku_is_floatless_unique(meta);
                 let float_micro = if floatless { None } else { raw_float };
-                let level = u8::try_from(ask_by_price.len().min(MAX_VAULT_ASK_LEVELS)).unwrap_or(1);
                 offers.push(VaultOfferSummary {
                     offer_id,
                     slot_id: offer_id,
-                    level,
+                    level: 1,
                     price_cents: price,
                     available_qty: 1,
                     owner_actor_id: instance.owner_id.clone(),
@@ -548,14 +581,14 @@ impl World {
                 .take(MAX_VAULT_ASK_LEVELS)
                 .enumerate()
             {
-                let level = u8::try_from(index + 1).unwrap_or(u8::MAX);
+                let level = u32::try_from(index + 1).unwrap_or(u32::MAX);
                 cumulative = cumulative.saturating_add(qty);
                 ask_levels.push(VaultOfferLevel {
                     level,
                     price_cents: price,
                     qty,
                     cumulative_qty: cumulative,
-                    offer_id: ids.first().copied().unwrap_or(u32::from(level)),
+                    offer_id: ids.first().copied().unwrap_or(level),
                     owner_actor_id: owner_actor_id.clone(),
                     owner_label: owner_label.clone(),
                     source: VAULT_OFFER_SOURCE.to_string(),
@@ -570,14 +603,26 @@ impl World {
                 });
             }
         }
-        // Keep offer levels best-first (cheapest first); assign concrete levels.
+        // Keep offers best-first (cheapest first). For unique offers assign the
+        // real 1-based ask price-level index (distinct prices, u32, no u8
+        // saturation) matching `ask_levels` for the displayed levels. Stack
+        // offers already carry their tranche level.
         offers.sort_by(|a, b| {
             a.price_cents
                 .cmp(&b.price_cents)
                 .then_with(|| a.offer_id.cmp(&b.offer_id))
         });
-        for (index, offer) in offers.iter_mut().enumerate() {
-            offer.level = u8::try_from(index + 1).unwrap_or(u8::MAX);
+        if !meta.stackable {
+            let mut price_levels: BTreeMap<i64, u32> = BTreeMap::new();
+            for offer in &offers {
+                let next = u32::try_from(price_levels.len() + 1).unwrap_or(u32::MAX);
+                price_levels.entry(offer.price_cents).or_insert(next);
+            }
+            for offer in &mut offers {
+                if let Some(level) = price_levels.get(&offer.price_cents) {
+                    offer.level = *level;
+                }
+            }
         }
         // Buyback bid depth: highest price first, capacity bounded by the
         // operating reserve surplus and remaining hard intake cap.
@@ -599,7 +644,7 @@ impl World {
                 let chunks = split_depth(bid_depth, MAX_VAULT_BID_LEVELS);
                 let mut cumulative = 0u64;
                 for (index, qty) in chunks.into_iter().enumerate() {
-                    let level = u8::try_from(index + 1).unwrap_or(u8::MAX);
+                    let level = u32::try_from(index + 1).unwrap_or(u32::MAX);
                     cumulative = cumulative.saturating_add(qty);
                     bid_levels.push(VaultOfferLevel {
                         level,
@@ -607,8 +652,8 @@ impl World {
                         qty,
                         cumulative_qty: cumulative,
                         offer_id: vault_bid_level_offer_id(level),
-                        owner_actor_id: owner_actor_id.clone(),
-                        owner_label: owner_label.clone(),
+                        owner_actor_id: bid_owner_actor_id.clone(),
+                        owner_label: bid_owner_label.clone(),
                         source: VAULT_BUYBACK_SOURCE.to_string(),
                         executable: true,
                         generation,
@@ -667,22 +712,7 @@ impl World {
         max_price_cents: Option<i64>,
     ) -> Result<(VaultOfferBook, VaultOfferSummary), WorldError> {
         let book = self.vault_offer_book(sku, viewer)?;
-        let (_generation, _issued, expires_tick, _ttl, current_tick, _exp) =
-            vault_offer_schedule(self);
-        if let Some(expected) = expected_generation
-            && expected != book.generation
-        {
-            return Err(WorldError::VaultOfferStale {
-                offer_id,
-                reason: "generation_mismatch".to_string(),
-            });
-        }
-        if current_tick >= expires_tick {
-            return Err(WorldError::VaultOfferStale {
-                offer_id,
-                reason: "expired".to_string(),
-            });
-        }
+        validate_offer_generation(book.generation, expected_generation, offer_id)?;
         let offer = book
             .offers
             .iter()
@@ -732,22 +762,7 @@ impl World {
         min_price_cents: Option<i64>,
     ) -> Result<(VaultOfferBook, VaultOfferLevel), WorldError> {
         let book = self.vault_offer_book(sku, viewer)?;
-        let (_generation, _issued, expires_tick, _ttl, current_tick, _exp) =
-            vault_offer_schedule(self);
-        if let Some(expected) = expected_generation
-            && expected != book.generation
-        {
-            return Err(WorldError::VaultOfferStale {
-                offer_id,
-                reason: "generation_mismatch".to_string(),
-            });
-        }
-        if current_tick >= expires_tick {
-            return Err(WorldError::VaultOfferStale {
-                offer_id,
-                reason: "expired".to_string(),
-            });
-        }
+        validate_offer_generation(book.generation, expected_generation, offer_id)?;
         let Some(level) = book
             .bid_levels
             .iter()
@@ -771,15 +786,4 @@ impl World {
 
 fn sku_is_floatless_unique(meta: &crate::catalog_index::SkuMeta) -> bool {
     crate::vault::unique::sku_is_floatless_unique(meta)
-}
-
-/// Finds the concrete offer summary for a house instance id in one book.
-#[must_use]
-pub fn vault_offer_for_instance<'a>(
-    book: &'a VaultOfferBook,
-    instance: &ItemInstance,
-) -> Option<&'a VaultOfferSummary> {
-    book.offers
-        .iter()
-        .find(|offer| offer.instance_id.as_deref() == Some(instance.id.as_str()))
 }

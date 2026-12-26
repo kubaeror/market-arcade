@@ -565,8 +565,8 @@ describe('SellToVaultModal bid depth selection', () => {
                   qty: 5,
                   cumulative_qty: 5,
                   offer_id: 0xc000_0001,
-                  owner_actor_id: 'vault_retail',
-                  owner_label: 'VAULT730 Store',
+                  owner_actor_id: 'vault_treasury',
+                  owner_label: 'VAULT730 Treasury',
                   source: 'vault_house_buyback',
                   executable: true,
                   generation: 12,
@@ -585,7 +585,7 @@ describe('SellToVaultModal bid depth selection', () => {
         </ToastProvider>
       </QueryClientProvider>,
     )
-    expect(screen.getByTestId('sell-bid-depth')).toHaveTextContent('VAULT730 Store')
+    expect(screen.getByTestId('sell-bid-depth')).toHaveTextContent('VAULT730 Treasury')
     expect(screen.getByTestId('sell-bid-depth')).toHaveTextContent('vault_house_buyback')
     await user.click(screen.getByTestId('sell-bid-level'))
     expect(screen.getByTestId('sell-bid-selected')).toHaveTextContent('floor $0.90')

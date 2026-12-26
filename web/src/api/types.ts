@@ -2659,6 +2659,9 @@ export interface CheckoutResultResponse {
   purchased_offer_ids?: number[]
   counterparty_actor_id?: string | null
   counterparty_source?: string | null
+  offer_owner_actor_id?: string | null
+  offer_owner_label?: string | null
+  offer_source?: string | null
 }
 
 export interface BuybackLineRequest {
@@ -2739,6 +2742,9 @@ export interface BuybackResultResponse {
   sold_offer_ids?: number[]
   counterparty_actor_id?: string | null
   counterparty_source?: string | null
+  offer_owner_actor_id?: string | null
+  offer_owner_label?: string | null
+  offer_source?: string | null
 }
 
 // ---------------------------------------------------------------------------

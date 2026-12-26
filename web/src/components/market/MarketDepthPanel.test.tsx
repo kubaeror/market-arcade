@@ -102,15 +102,26 @@ describe('MarketDepthPanel', () => {
     expect(screen.getAllByTestId('depth-offer')).toHaveLength(3)
   })
 
-  it('calls onSelectOffer when clicking a level or a concrete offer', async () => {
+  it('selects aggregate level without a single-offer quote id and binds exact offer rows', async () => {
     const user = userEvent.setup()
     const onSelectOffer = vi.fn()
     render(<MarketDepthPanel book={book} onSelectOffer={onSelectOffer} />)
+    // Ask level 1 aggregates Meridian Desk (3, dq_ask_1) + Alice (1, real).
     await user.click(screen.getByTestId('depth-level-ask-1'))
     expect(onSelectOffer).toHaveBeenCalledWith({
       side: 'buy',
       priceCents: 102,
       qty: 4,
+      quoteId: null,
+      ownerLabel: 'Meridian Desk',
+      level: 1,
+    })
+    onSelectOffer.mockClear()
+    await user.click(screen.getByRole('button', { name: /Select ask offer from Meridian Desk/ }))
+    expect(onSelectOffer).toHaveBeenCalledWith({
+      side: 'buy',
+      priceCents: 102,
+      qty: 3,
       quoteId: 'dq_ask_1',
       ownerLabel: 'Meridian Desk',
       level: 1,

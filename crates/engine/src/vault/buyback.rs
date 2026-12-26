@@ -14,9 +14,7 @@ use crate::error::WorldError;
 use crate::ledger::LedgerKind;
 use crate::mib::MibSignal;
 use crate::vault::intake::QuotaSummary;
-use crate::vault::offers::{
-    VAULT_BUYBACK_SOURCE, VAULT_OFFER_SOURCE, VaultBuybackSelection, vault_offer_schedule,
-};
+use crate::vault::offers::{VAULT_BUYBACK_SOURCE, VaultBuybackSelection, vault_offer_schedule};
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, HOUSE_TREASURY_ACTOR, IntakeState};
 
 /// One buyback line: unique instance id or stackable SKU + qty.
@@ -179,12 +177,21 @@ pub struct BuybackResult {
     /// Selected/executed buyback bid offer ids.
     #[serde(default)]
     pub sold_offer_ids: Vec<u32>,
-    /// Counterparty account actor id (`vault_treasury`).
+    /// Cash/bid counterparty account actor id (`vault_treasury`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counterparty_actor_id: Option<String>,
-    /// Counterparty source tag.
+    /// Buyback bid/settlement counterparty source tag (`vault_house_buyback`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counterparty_source: Option<String>,
+    /// Bid-level offer owner actor id (`vault_treasury`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_owner_actor_id: Option<String>,
+    /// Bid-level offer owner public label (`VAULT730 Treasury`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_owner_label: Option<String>,
+    /// Bid-level offer source tag (`vault_house_buyback`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_source: Option<String>,
 }
 
 mod plan;
@@ -726,12 +733,15 @@ impl crate::world::World {
             ledger_entry_id,
             quota,
             message: format!("Sold {} item(s)", plan.item_count),
-            counterparty_label: Some(counterparty_label),
+            counterparty_label: Some(counterparty_label.clone()),
             profile_balance_delta_cents: Some(total),
             counterparty_balance_delta_cents: Some(total.saturating_neg()),
             sold_offer_ids,
             counterparty_actor_id: Some(HOUSE_TREASURY_ACTOR.to_string()),
-            counterparty_source: Some(VAULT_OFFER_SOURCE.to_string()),
+            counterparty_source: Some(VAULT_BUYBACK_SOURCE.to_string()),
+            offer_owner_actor_id: Some(HOUSE_TREASURY_ACTOR.to_string()),
+            offer_owner_label: Some(counterparty_label),
+            offer_source: Some(VAULT_BUYBACK_SOURCE.to_string()),
         })
     }
 }

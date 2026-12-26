@@ -8,7 +8,7 @@ use crate::ledger::LedgerKind;
 use crate::market::OrderSide;
 use crate::mib::MibSignal;
 use crate::vault::offers::{
-    VAULT_OFFER_SOURCE, VaultCheckoutSelection, vault_offer_id_for_instance,
+    VAULT_OFFER_SOURCE, VAULT_TREASURY_SOURCE, VaultCheckoutSelection, vault_offer_id_for_instance,
 };
 use crate::vault::state::{HOUSE_RETAIL_ACTOR, HOUSE_TREASURY_ACTOR};
 use crate::vault::virtual_stock::parse_virtual_instance_id;
@@ -573,7 +573,6 @@ impl crate::world::World {
                     line.promo_id.clone(),
                 );
                 progress_lines.push((sku.clone(), line_total, line.promo_id.is_some()));
-                purchased_offer_ids.extend(line.selected_offer_ids.iter().copied());
             } else {
                 let plan = stack_plans.remove(&line.index).ok_or_else(|| {
                     WorldError::InsufficientItems {
@@ -770,8 +769,8 @@ impl crate::world::World {
             }
         }
         self.revision = self.revision.saturating_add(1);
-        let counterparty_label =
-            crate::economy::public_actor_label(self, crate::vault::state::HOUSE_TREASURY_ACTOR);
+        let counterparty_label = crate::economy::public_actor_label(self, HOUSE_TREASURY_ACTOR);
+        let offer_owner_label = crate::economy::public_actor_label(self, HOUSE_RETAIL_ACTOR);
         Ok(CheckoutResult {
             purchased_instances,
             purchased_stacks,
@@ -787,7 +786,10 @@ impl crate::world::World {
             counterparty_balance_delta_cents: Some(preview.total_cents),
             purchased_offer_ids,
             counterparty_actor_id: Some(HOUSE_TREASURY_ACTOR.to_string()),
-            counterparty_source: Some(VAULT_OFFER_SOURCE.to_string()),
+            counterparty_source: Some(VAULT_TREASURY_SOURCE.to_string()),
+            offer_owner_actor_id: Some(HOUSE_RETAIL_ACTOR.to_string()),
+            offer_owner_label: Some(offer_owner_label),
+            offer_source: Some(VAULT_OFFER_SOURCE.to_string()),
         })
     }
 }

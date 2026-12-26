@@ -369,8 +369,8 @@ pub struct VaultInstanceSummary {
     pub offer_id: u32,
     /// Slot/level id (`u32`, slots above 255 supported).
     pub slot_id: u32,
-    /// 1-based ask level index best-first.
-    pub level: u8,
+    /// 1-based ask price-level index best-first (`u32`, not saturated at 255).
+    pub level: u32,
     /// Unit price in cents (same as `sale_cents`).
     pub price_cents: i64,
     /// Available quantity at this offer (1 for unique instances).

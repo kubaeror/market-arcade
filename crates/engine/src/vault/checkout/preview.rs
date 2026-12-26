@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{CheckoutLineView, CheckoutPreview, CheckoutRequest};
 use crate::error::WorldError;
 use crate::vault::offers::{
-    VAULT_OFFER_SOURCE, VaultCheckoutSelection, VaultOfferBook, vault_offer_id_for_instance,
-    vault_offer_schedule,
+    VAULT_OFFER_SOURCE, VaultCheckoutSelection, VaultOfferBook, validate_offer_generation,
+    vault_offer_id_for_instance, vault_offer_schedule,
 };
 use crate::vault::pricing::{instance_quote, sku_quote};
 use crate::vault::state::{CheckoutChange, HOUSE_RETAIL_ACTOR};
@@ -43,15 +43,7 @@ fn validate_generation(
     expected: Option<u64>,
     offer_id: u32,
 ) -> Result<(), WorldError> {
-    if let Some(expected) = expected
-        && expected != book.generation
-    {
-        return Err(WorldError::VaultOfferStale {
-            offer_id,
-            reason: "generation_mismatch".to_string(),
-        });
-    }
-    Ok(())
+    validate_offer_generation(book.generation, expected, offer_id)
 }
 
 #[allow(clippy::too_many_lines)]

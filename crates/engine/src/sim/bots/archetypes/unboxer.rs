@@ -258,6 +258,9 @@ mod tests {
     #[test]
     fn bot_sticker_craft_ignores_ineligible_and_caps_at_five_slots() {
         let mut world = load_world();
+        // Focus this fixture on slot/eligibility enforcement; the separate
+        // fundamentals test covers supply-chain gating.
+        world.rules.simulation.fundamentals.enabled = false;
         let owner = world
             .create_profile("Bot Craft Target", Difficulty::Standard, None, T0)
             .expect("profile")
@@ -272,9 +275,16 @@ mod tests {
             .mint_stack(&owner, STICKER, 10, 10, "test", None, None)
             .expect("sticker stack");
         let mut ineligible_ids = Vec::new();
-        for sku in [KNIFE, GLOVE, AGENT] {
+        for sku in [KNIFE, GLOVE] {
             ineligible_ids.push((sku, mint_unique(&mut world, &owner, sku)));
         }
+        // Agents are stackable SKUs: mint as a real stack so the supply-ledger
+        // unique/stackable invariant stays valid while still verifying the bot
+        // never treats an ineligible stack as a sticker-craft target.
+        world
+            .mint_stack(&owner, AGENT, 2, 100, "test", None, None)
+            .expect("agent stack");
+
         let skin_id = mint_unique(&mut world, &owner, SKIN);
 
         for _ in 0..6 {
@@ -293,6 +303,22 @@ mod tests {
                 instance.stickers
             );
         }
+        let agent_remaining: u64 = world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == owner && stack.sku == AGENT)
+            .map(|stack| stack.qty)
+            .sum();
+        assert_eq!(agent_remaining, 2, "ineligible agent stack stays intact");
+        assert!(
+            world
+                .inventory
+                .instances
+                .values()
+                .all(|instance| instance.owner_id != owner || instance.sku != AGENT),
+            "no agent instance is crafted or minted"
+        );
         let skin = world
             .inventory
             .instances

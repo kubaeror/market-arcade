@@ -142,6 +142,23 @@ describe('ticket preview rendering', () => {
     expect(screen.getByText('1 unfilled')).toBeInTheDocument()
   })
 
+  it('does not label normal resting limit remainders as partial fills', () => {
+    render(
+      <OrderPreviewSummary
+        preview={{
+          ...preview,
+          kind: 'limit',
+          immediate_fill_qty: 0,
+          resting_qty: 2,
+          partial_fill: false,
+          unfilled_qty: 0,
+        }}
+      />,
+    )
+    expect(screen.queryByText('Partial fill')).not.toBeInTheDocument()
+    expect(screen.getByText('Resting qty')).toBeInTheDocument()
+  })
+
   it('renders ladder preview totals and per-step rows', () => {
     render(<LadderPreviewSummary preview={ladderPreview} />)
     expect(screen.getByText('Estimated proceeds')).toBeInTheDocument()
@@ -259,6 +276,56 @@ describe('OrderTicket preview -> submit flow', () => {
       qty: 1,
     })
     expect(await screen.findByText(/Order accepted/)).toBeInTheDocument()
+  })
+
+  it('prefills aggregate level or exact offer payloads matching the displayed depth selection', async () => {
+    const calls: Array<{ url: string; body: unknown }> = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+        return jsonResponse({ ...preview, kind: 'limit', side: 'buy' })
+      }),
+    )
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const user = userEvent.setup()
+    const view = (
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <OrderTicket
+            item={item}
+            bestBidCents={950}
+            bestAskCents={1200}
+            lastCents={null}
+            prefill={{
+              side: 'buy',
+              priceCents: 102,
+              qty: 4,
+              quoteId: null,
+              ownerLabel: 'Meridian Desk',
+              level: 1,
+              nonce: 1,
+            }}
+          />
+        </ToastProvider>
+      </QueryClientProvider>
+    )
+    const { unmount } = render(view)
+    expect(screen.getByLabelText('Limit price')).toHaveValue('1.02')
+    expect(screen.getByLabelText('Quantity (exact)')).toHaveValue('4')
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0))
+    expect(calls[0]?.body).toMatchObject({
+      kind: 'limit',
+      side: 'buy',
+      price_cents: 102,
+      qty: 4,
+      quote_id: null,
+    })
+    unmount()
   })
 
   it('shows a stale quote conflict and resets the preview so the user can revalidate', async () => {
