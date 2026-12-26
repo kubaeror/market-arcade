@@ -96,21 +96,21 @@ async fn taxonomy_filters_facets_and_collection_album_public_and_session() {
     let teams = facets.json["teams"].as_array().expect("teams");
     assert_eq!(sticker_types.len(), 4);
     assert_eq!(sticker_effects.len(), 7);
-    assert_eq!(tournaments.len(), 26);
-    assert_eq!(teams.len(), 132);
+    assert_eq!(tournaments.len(), 25);
+    assert_eq!(teams.len(), 128);
     assert_eq!(sticker_types[0]["id"], "autograph");
-    assert_eq!(sticker_types[0]["count"], 8_635);
+    assert_eq!(sticker_types[0]["count"], 8_235);
     assert_eq!(sticker_types[0]["name"], "Autograph");
     let team_type = sticker_types
         .iter()
         .find(|row| row["id"] == "team")
         .expect("team type facet");
-    assert_eq!(team_type["count"], 2_228);
+    assert_eq!(team_type["count"], 1_742);
     let gold = sticker_effects
         .iter()
         .find(|row| row["id"] == "gold")
         .expect("gold effect facet");
-    assert_eq!(gold["count"], 3_060);
+    assert_eq!(gold["count"], 2_419);
     assert_eq!(gold["name"], "Gold");
     let rio = tournaments
         .iter()
@@ -132,8 +132,8 @@ async fn taxonomy_filters_facets_and_collection_album_public_and_session() {
     )
     .await;
     assert_eq!(team_items.status, StatusCode::OK);
-    assert_eq!(team_items.json["total"], 2_228);
-    assert_eq!(team_items.json["total_pages"], 446);
+    assert_eq!(team_items.json["total"], 1_742);
+    assert_eq!(team_items.json["total_pages"], 349);
     assert_eq!(team_items.json["items"].as_array().map(Vec::len), Some(5));
     items_have_tag(
         team_items.json["items"].as_array().expect("items"),
@@ -142,7 +142,7 @@ async fn taxonomy_filters_facets_and_collection_album_public_and_session() {
 
     let gold_items = get(&app, "/api/market/items?sticker_effect=gold", None).await;
     assert_eq!(gold_items.status, StatusCode::OK);
-    assert_eq!(gold_items.json["total"], 3_060);
+    assert_eq!(gold_items.json["total"], 2_419);
     items_have_tag(
         gold_items.json["items"].as_array().expect("items"),
         "effect:gold",
@@ -155,8 +155,8 @@ async fn taxonomy_filters_facets_and_collection_album_public_and_session() {
     )
     .await;
     assert_eq!(combo.status, StatusCode::OK);
-    assert_eq!(combo.json["total"], 557);
-    assert_eq!(combo.json["total_pages"], 56);
+    assert_eq!(combo.json["total"], 328);
+    assert_eq!(combo.json["total_pages"], 33);
     assert_eq!(combo.json["items"].as_array().map(Vec::len), Some(10));
     for item in combo.json["items"].as_array().expect("items") {
         let tags = item["tags"].as_array().expect("tags");
@@ -171,7 +171,7 @@ async fn taxonomy_filters_facets_and_collection_album_public_and_session() {
     .await;
     assert_eq!(page_two.status, StatusCode::OK);
     assert_eq!(page_two.json["page"], 2);
-    assert_eq!(page_two.json["total"], 557);
+    assert_eq!(page_two.json["total"], 328);
     assert_eq!(page_two.json["items"].as_array().map(Vec::len), Some(10));
     let past_end = get(
         &app,
@@ -180,7 +180,7 @@ async fn taxonomy_filters_facets_and_collection_album_public_and_session() {
     )
     .await;
     assert_eq!(past_end.status, StatusCode::OK);
-    assert_eq!(past_end.json["total"], 557);
+    assert_eq!(past_end.json["total"], 328);
     assert_eq!(past_end.json["items"].as_array().map(Vec::len), Some(0));
 
     let full_combo = get(
@@ -228,7 +228,7 @@ async fn taxonomy_filters_facets_and_collection_album_public_and_session() {
     )
     .await;
     assert_eq!(effect_alias.status, StatusCode::OK);
-    assert_eq!(effect_alias.json["total"], 557);
+    assert_eq!(effect_alias.json["total"], 328);
     assert_eq!(header(&effect_alias, "etag"), header(&combo, "etag"));
 
     let etag = header(&full_combo, "etag").expect("etag").to_string();

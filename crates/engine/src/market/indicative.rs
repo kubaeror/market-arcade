@@ -339,17 +339,34 @@ fn build_indicative_book(world: &World, sku: &str) -> Result<Option<IndicativeBo
             .clamp(1, u8::try_from(MAX_INDICATIVE_LEVELS).unwrap_or(5)),
     );
     let weights = &config.level_qty_weights_bps;
-    let fallback_units = world
-        .rules
-        .vault
-        .intake
-        .base_target_units
-        .get(seed.liquidity_tier.as_str())
-        .copied()
-        .unwrap_or(6)
-        .max(1);
+    let category = world
+        .catalog
+        .sku(sku)
+        .map_or("", |meta| meta.category.as_str());
+    let fallback_units = if category == crate::vault::supply::STICKER_CATEGORY {
+        crate::vault::virtual_stock::target_units_for_sku(
+            &world.rules.vault,
+            world.seed,
+            sku,
+            seed.stackable,
+            category,
+            seed.liquidity_tier.as_str(),
+            None,
+        )
+    } else {
+        world
+            .rules
+            .vault
+            .intake
+            .base_target_units
+            .get(seed.liquidity_tier.as_str())
+            .copied()
+            .unwrap_or(6)
+            .max(1)
+    };
     let base_units = anchor.persisted_tier.map_or(fallback_units, |tier| {
-        tier.base_units(seed.stackable).max(1)
+        tier.base_units_for_category(seed.stackable, category)
+            .max(1)
     });
     let step_bps = i64::try_from(config.level_step_bps)
         .unwrap_or(i64::MAX)

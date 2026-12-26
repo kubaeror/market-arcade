@@ -734,7 +734,7 @@ async fn market_and_vault_reads_match_direct_scans_across_mutations_and_ticks() 
     // Intake pagination contract + parity with the old per-SKU calculation.
     let intake = fetch_with_cookie(&app, "/api/vault/intake", None).await;
     assert_eq!(intake.status, StatusCode::OK);
-    assert_eq!(intake.json["total"], 4089);
+    assert_eq!(intake.json["total"], 4081);
     assert_eq!(intake.json["page"], 1);
     assert_eq!(intake.json["per_page"], 100);
     assert_eq!(intake.json["total_pages"], 41);
@@ -789,7 +789,7 @@ async fn market_and_vault_reads_match_direct_scans_across_mutations_and_ticks() 
     assert_eq!(intake_big.json["total_pages"], 9);
     let intake_end = fetch_with_cookie(&app, "/api/vault/intake?page=999", None).await;
     assert_eq!(intake_end.json["items"], json!([]));
-    assert_eq!(intake_end.json["total"], 4089);
+    assert_eq!(intake_end.json["total"], 4081);
     let intake_skus = fetch_with_cookie(
         &app,
         "/api/vault/intake?skus=sticker-34_stack,not-a-sku,sticker-34_stack",

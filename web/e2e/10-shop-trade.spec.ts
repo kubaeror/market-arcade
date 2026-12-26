@@ -56,7 +56,6 @@ test.describe('VAULT730 Shop trade mode', () => {
     await page.getByLabel('Trade partner').selectOption('shop')
     await expect(page).toHaveURL(/partner=shop/)
     await waitForRouteReady(page)
-    await expect(page.getByTestId('shop-filter-sidebar')).toBeVisible()
     await expect(page.getByTestId('trade-inventory-panel')).toBeVisible()
     await expect(page.getByTestId('shop-toolbar-hint')).toBeVisible()
     await expect(page.getByTestId('shop-grid').getByTestId('shop-item-card').first()).toBeVisible()
@@ -65,13 +64,20 @@ test.describe('VAULT730 Shop trade mode', () => {
     await expect(page.getByRole('note')).toContainText(/1 non-tradable item hidden/i)
     await expect(page.getByTestId('trade-inventory-panel')).not.toContainText('CS20 Case Key')
 
+    // Shop filters open in the accessible drawer from the header trigger.
+    const filtersTrigger = page.getByRole('button', { name: /^Filters/ })
+    await filtersTrigger.click()
+    const filtersDrawer = page.getByRole('dialog', { name: 'Shop filters' })
+    await expect(filtersDrawer).toBeVisible()
+    await expect(filtersDrawer.getByTestId('shop-filter-sidebar')).toBeVisible()
+
     // Promo-only filter syncs the URL and keeps promo cards visible.
-    await page.getByRole('checkbox', { name: /On sale only/ }).click()
+    await filtersDrawer.getByRole('checkbox', { name: /On sale only/ }).click()
     await expect(page).toHaveURL(/only_promo=1/)
     await expect(page.getByTestId('shop-grid').getByTestId('shop-item-card').first()).toBeVisible()
 
     // Search the chosen promo SKU and wait for the catalog response deterministically.
-    const search = page.getByLabel('Search VAULT730 Shop')
+    const search = filtersDrawer.getByLabel('Search VAULT730 Shop')
     const [searchResponse] = await Promise.all([
       page.waitForResponse(
         (res) =>
@@ -83,6 +89,12 @@ test.describe('VAULT730 Shop trade mode', () => {
     ])
     expect(searchResponse.ok()).toBeTruthy()
     await waitForRouteReady(page)
+    await page.keyboard.press('Escape')
+    await expect(filtersDrawer).toBeHidden()
+    await page.getByLabel('Sort shop items').selectOption('price_asc')
+    await expect(page).toHaveURL(/sort=price_asc/)
+    await expect(page).toHaveURL(/partner=shop/)
+
     const card = page
       .getByTestId('shop-grid')
       .getByTestId('shop-item-card')
@@ -93,14 +105,17 @@ test.describe('VAULT730 Shop trade mode', () => {
     await expect(card).toContainText(/\d+%/)
     await expect(card.getByTestId('shop-promo-countdown')).toBeVisible()
 
-    await page.getByLabel('Sort shop items').selectOption('price_asc')
-    await expect(page).toHaveURL(/sort=price_asc/)
-    await expect(page).toHaveURL(/partner=shop/)
-
-    // Select the promo stackable shop item and a tradable give inventory item.
+    // Select the promo stackable shop item (defaults to the whole stack, then
+    // reduce to one unit) and a tradable give inventory item.
     const cardButton = card.locator('button[aria-pressed]').first()
     await cardButton.click()
     await expect(cardButton).toHaveAttribute('aria-pressed', 'true')
+    await expect(card.getByTestId('shop-selected-qty')).toContainText('Selected ')
+    const receiveQty = card.getByRole('textbox', { name: /quantity$/i })
+    await receiveQty.fill('1')
+    await receiveQty.blur()
+    await expect(receiveQty).toHaveValue('1')
+    await expect(card.getByTestId('shop-selected-qty')).toContainText('Selected 1 of ')
     const inventoryCard = page
       .getByTestId('trade-inventory-panel')
       .getByTestId('trade-item-card')
@@ -212,12 +227,15 @@ test.describe('VAULT730 Shop trade mode', () => {
     const { page } = ctx
     await page.goto('/exchange?tab=trade&partner=shop')
     await waitForRouteReady(page)
-    await expect(page.getByTestId('shop-filter-sidebar')).toBeVisible()
     await expect(page.getByLabel('Trade partner')).toHaveValue('shop')
     await expect(page).toHaveURL(/tab=trade/)
     await expect(page).toHaveURL(/partner=shop/)
+    await page.getByRole('button', { name: /^Filters/ }).click()
+    const filtersDrawer = page.getByRole('dialog', { name: 'Shop filters' })
+    await expect(filtersDrawer).toBeVisible()
+    await expect(filtersDrawer.getByTestId('shop-filter-sidebar')).toBeVisible()
 
-    const shopSearch = page.getByLabel('Search VAULT730 Shop')
+    const shopSearch = filtersDrawer.getByLabel('Search VAULT730 Shop')
     const [cheapResponse] = await Promise.all([
       page.waitForResponse(
         (res) =>
@@ -228,6 +246,8 @@ test.describe('VAULT730 Shop trade mode', () => {
     ])
     expect(cheapResponse.ok()).toBeTruthy()
     await waitForRouteReady(page)
+    await page.keyboard.press('Escape')
+    await expect(filtersDrawer).toBeHidden()
     const cheapCard = page
       .getByTestId('shop-grid')
       .getByTestId('shop-item-card')
@@ -293,7 +313,11 @@ test.describe('VAULT730 Shop trade mode', () => {
     const { page } = ctx
     await page.goto('/exchange?tab=trade&partner=shop')
     await waitForRouteReady(page)
-    const search = page.getByLabel('Search VAULT730 Shop')
+    await page.getByRole('button', { name: /^Filters/ }).click()
+    const filtersDrawer = page.getByRole('dialog', { name: 'Shop filters' })
+    await expect(filtersDrawer).toBeVisible()
+    await expect(filtersDrawer.getByTestId('shop-filter-sidebar')).toBeVisible()
+    const search = filtersDrawer.getByLabel('Search VAULT730 Shop')
     const [searchResponse] = await Promise.all([
       page.waitForResponse(
         (res) =>
@@ -304,6 +328,8 @@ test.describe('VAULT730 Shop trade mode', () => {
     ])
     expect(searchResponse.ok()).toBeTruthy()
     await waitForRouteReady(page)
+    await page.keyboard.press('Escape')
+    await expect(filtersDrawer).toBeHidden()
     const card = page
       .getByTestId('shop-grid')
       .getByTestId('shop-item-card')

@@ -219,3 +219,149 @@ fn clearance_selection_scans_past_candidates_on_cooldown() {
         .expect("later eligible candidate selected");
     assert_eq!(promo.sku, target);
 }
+
+#[test]
+fn buyback_pressure_lowers_stackable_and_unique_sale_and_next_buyback_quotes() {
+    let (mut world, _) = common::market_world(T0);
+    world.vault.promos.clear();
+    world.vault.house.treasury.reserve_cents = world.vault.house.treasury.target_cents;
+    let base = sku_quote(&world, STICKER, None).expect("base quote");
+    let base_buyback = base.buyback_cents.expect("base buyback quote");
+    world.vault_ensure_sku_state(STICKER).buyback_pressure_bps = 600;
+    let pressured = sku_quote(&world, STICKER, None).expect("pressured quote");
+    assert!(pressured.sale_cents < base.sale_cents);
+    assert!(
+        pressured
+            .buyback_cents
+            .is_some_and(|quote| quote < base_buyback),
+        "pressure must also lower the next buyback quote"
+    );
+
+    let knife = world
+        .inventory
+        .instances
+        .values()
+        .find(|instance| instance.sku == KNIFE && instance.owner_id == HOUSE_RETAIL_ACTOR)
+        .cloned()
+        .expect("seeded knife instance");
+    let base_instance = instance_quote(&world, &knife, None).expect("base instance quote");
+    let base_instance_buyback = base_instance
+        .buyback_cents
+        .expect("base instance buyback quote");
+    world.vault_ensure_sku_state(KNIFE).buyback_pressure_bps = 300;
+    let pressured_instance =
+        instance_quote(&world, &knife, None).expect("pressured instance quote");
+    assert!(pressured_instance.sale_cents < base_instance.sale_cents);
+    assert!(
+        pressured_instance
+            .buyback_cents
+            .is_some_and(|quote| quote < base_instance_buyback),
+        "unique instance quote must inherit pressure"
+    );
+}
+
+#[test]
+fn buyback_pressure_skips_promo_price_and_floors_normal_sale_at_500_bps() {
+    let (mut world, _) = common::market_world(T0);
+    world.vault.promos.clear();
+    let baseline_buyback = sku_quote(&world, STICKER, None)
+        .expect("baseline quote")
+        .buyback_cents
+        .expect("baseline buyback");
+    let now = world.world_time_ms;
+    world
+        .create_vault_promo(STICKER, "scheduled", 5_000, 100, now, now + 3_600_000)
+        .expect("promo");
+    let promo_before = sku_quote(&world, STICKER, None).expect("promo quote");
+    assert!(promo_before.promo.is_some());
+    let promo_normal_buyback_before = promo_before
+        .normal_buyback_cents
+        .expect("promo-active normal buyback quote");
+    let normal_before =
+        engine::vault::pricing::sku_normal_sale_cents(&world, STICKER, None).expect("normal");
+    world.vault_ensure_sku_state(STICKER).buyback_pressure_bps = 3_000;
+    let promo_after = sku_quote(&world, STICKER, None).expect("promo quote after");
+    assert_eq!(promo_after.sale_cents, promo_before.sale_cents);
+    assert!(
+        promo_after
+            .normal_buyback_cents
+            .is_some_and(|quote| quote < promo_normal_buyback_before),
+        "next buyback quote must reflect pressure while the promo is active"
+    );
+    let normal_after =
+        engine::vault::pricing::sku_normal_sale_cents(&world, STICKER, None).expect("normal after");
+    assert!(normal_after < normal_before);
+
+    // Once the promo expires/clears, normal sale and buyback reflect pressure.
+    world.vault.promos.clear();
+    let post_promo = sku_quote(&world, STICKER, None).expect("post-promo quote");
+    assert!(post_promo.promo.is_none());
+    assert_eq!(post_promo.sale_cents, normal_after);
+    assert!(
+        post_promo
+            .buyback_cents
+            .is_some_and(|quote| quote < baseline_buyback),
+        "post-promo buyback quote must reflect accumulated pressure"
+    );
+
+    // Extreme corrupt pressure stops at the 500 bps sale floor without
+    // overflowing or panicking in sale/buyback arithmetic.
+    world.vault_ensure_sku_state(STICKER).buyback_pressure_bps = i64::MAX;
+    let reference = world.market_reference_price(STICKER).expect("reference");
+    let floored =
+        engine::vault::pricing::sku_normal_sale_cents(&world, STICKER, None).expect("floored");
+    assert_eq!(
+        floored,
+        engine::vault::pricing::round_bps(reference, 500).max(1)
+    );
+    let extreme = sku_quote(&world, STICKER, None).expect("extreme quote");
+    assert_eq!(extreme.sale_cents, floored);
+    assert!(
+        extreme
+            .normal_buyback_cents
+            .is_none_or(|quote| quote <= extreme.sale_cents),
+        "extreme pressure must not overflow the buyback ratio"
+    );
+}
+
+#[test]
+fn buyback_pressure_survives_unrelated_recomputes_and_decays_to_zero() {
+    let (mut world, _) = common::market_world(T0);
+    world.vault.skus.clear();
+    world.vault_ensure_sku_state(STICKER).buyback_pressure_bps = 3_000;
+    let _ = world.refresh_vault_intake_sku(STICKER, T0);
+    let _ = world.refresh_vault_target(STICKER, 9_000_000);
+    let _ = world.refresh_vault_category_state("stickers");
+    assert_eq!(
+        world
+            .vault
+            .skus
+            .get(STICKER)
+            .expect("state")
+            .buyback_pressure_bps,
+        3_000
+    );
+    world.vault.skus.retain(|sku, _| sku == STICKER);
+    let mut previous = 3_000;
+    let mut ticks = 0u64;
+    while world
+        .vault
+        .skus
+        .get(STICKER)
+        .is_some_and(|state| state.buyback_pressure_bps > 0)
+    {
+        ticks += 1;
+        assert!(ticks <= 500, "pressure must reach zero in bounded ticks");
+        world.update_vault_meta_tick(ticks);
+        let pressure = world
+            .vault
+            .skus
+            .get(STICKER)
+            .expect("state")
+            .buyback_pressure_bps;
+        assert!(pressure < previous, "pressure must decay every tick");
+        previous = pressure;
+    }
+    assert_eq!(previous, 0);
+    assert!(ticks > 0);
+}

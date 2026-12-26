@@ -101,7 +101,7 @@ fn default_category_caps() -> BTreeMap<String, CategoryCapConfig> {
         ("pistols", 5_100, 10_000_000, 1_500),
         ("smgs", 3_700, 8_000_000, 1_500),
         ("heavy", 2_600, 8_000_000, 1_500),
-        ("stickers", 4_000, 3_000_000, 600),
+        ("stickers", 100_000, 80_000_000, 15_000),
         ("cases_capsules", 1_400, 4_000_000, 800),
         ("keys", 950, 5_000_000, 1_000),
         ("collectibles", 400, 6_000_000, 1_200),
@@ -432,6 +432,23 @@ mod tests {
         assert_eq!(partial.intake.states.resume_threshold_bps, 8_000);
         assert_eq!(partial.intake.quota, IntakeQuotaConfig::default());
         assert!(partial.validate().is_ok());
+    }
+
+    #[test]
+    fn sticker_category_default_caps_are_raised() {
+        let config: VaultConfig = serde_json::from_value(json!({
+            "intake": {}
+        }))
+        .expect("vault intake defaults");
+        let stickers = config
+            .intake
+            .category_caps
+            .get("stickers")
+            .cloned()
+            .expect("stickers cap");
+        assert_eq!(stickers.max_units, 100_000);
+        assert_eq!(stickers.max_fvm_cents, 80_000_000);
+        assert_eq!(stickers.max_share_house_bps, 15_000);
     }
 
     #[test]

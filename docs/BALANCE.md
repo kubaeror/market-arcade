@@ -27,9 +27,9 @@ values are integer cents/bps/micros.
   to Collector/Whale/FairValue/Generic is never profitable; Collector
   give-side premiums remain unchanged. R14/promo-aware guards are untouched.
 - **Trade Desk seed:** deterministic tradable assortment is **288 total positions** at the current expanded
-  catalog: **232 stackables** (tradable stickers/cases/collectibles/charms/agents/
-  music kits/pins/patches/graffiti; non-tradable keys and five collectible
-  kinds excluded) + **56 unique skin variants**
+  catalog: **232 stackables** (tradable stickers/cases/charms/agents/
+  music kits/pins/patches/graffiti; non-tradable keys, collectibles and
+  souvenir-only stickers excluded) + **56 unique skin variants**
   (knives/gloves/pistols/rifles/SMGs/heavy; varied floats/editions/patterns,
   some with 1–4 real applied stickers whose seed cost is added to cost basis,
   4 trade-locked showcase instances) = **284 available + 4 locked** (expanded

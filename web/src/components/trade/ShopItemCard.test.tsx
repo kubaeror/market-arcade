@@ -24,6 +24,8 @@ const promoItem: ShopCatalogItem = {
   edition: null,
   edition_name: null,
   stackable: true,
+  floatless: false,
+  bulk_purchasable: true,
   kind: 'stackable',
   reference_price_cents: 2000,
   fvm_cents: 1500,
@@ -76,6 +78,8 @@ const uniqueItem: ShopCatalogItem = {
   edition: 'normal',
   edition_name: 'Normal',
   stackable: false,
+  floatless: false,
+  bulk_purchasable: false,
   kind: 'unique_skin_variant',
   reference_price_cents: 60_000,
   fvm_cents: 58_000,
@@ -94,6 +98,36 @@ const uniqueItem: ShopCatalogItem = {
   stock_units: 2,
   purchasable_stock_units: 2,
   effective_available_units: 2,
+  in_stock: true,
+}
+
+const floatlessItem: ShopCatalogItem = {
+  ...uniqueItem,
+  sku: 'knife-vanilla_fn_normal',
+  base_id: 'knife-vanilla',
+  name: '★ Knife',
+  base_name: '★ Knife',
+  image: 'knife.png',
+  category: 'knives',
+  category_name: 'Knives',
+  rarity: 'rarity_ancient_weapon',
+  rarity_name: 'Covert',
+  rarity_color: '#eb4b4b',
+  kind: 'unique_skin_variant',
+  stackable: false,
+  floatless: true,
+  bulk_purchasable: true,
+  wear: null,
+  wear_name: null,
+  edition: null,
+  edition_name: null,
+  reference_price_cents: 11_000,
+  fvm_cents: 9_500,
+  normal_sale_cents: 10_000,
+  sale_cents: 10_000,
+  stock_units: 4,
+  purchasable_stock_units: 4,
+  effective_available_units: 4,
   in_stock: true,
 }
 
@@ -243,6 +277,7 @@ describe('ShopItemCard', () => {
     )
     const input = screen.getByLabelText('Sticker | High quantity')
     expect(input).toHaveValue('2')
+    expect(screen.getByTestId('shop-selected-qty')).toHaveTextContent('Selected 2 of 3')
     await user.click(screen.getByRole('button', { name: /Increase sticker \| high quantity/i }))
     expect(onQtyChange).toHaveBeenCalledWith(3)
   })
@@ -277,5 +312,54 @@ describe('ShopItemCard', () => {
     expect(screen.getByTestId('shop-instance-selection')).toHaveTextContent('Blue Gem')
     expect(screen.getByTestId('shop-instance-selection')).toHaveTextContent('$564.00 selected')
     expect(screen.getByRole('button', { name: /Change instance — AK-47 \| Redline/ })).toBeInTheDocument()
+  })
+
+  it('renders floatless bulk items as quantity stepper cards without an instance picker', async () => {
+    const user = userEvent.setup()
+    const onQtyChange = vi.fn()
+    const { rerender } = render(
+      <ShopItemCard
+        item={floatlessItem}
+        selected={false}
+        worldTimeMs={1_000_000}
+        onToggle={vi.fn()}
+      />,
+    )
+    const card = screen.getByTestId('shop-item-card')
+    expect(card.querySelector('button[aria-pressed]')).toBeTruthy()
+    expect(screen.queryByTestId('shop-instance-selection')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Choose instance/ })).not.toBeInTheDocument()
+    expect(card).toHaveTextContent('Bulk')
+    expect(card).not.toHaveTextContent('0.0000')
+
+    rerender(
+      <ShopItemCard
+        item={floatlessItem}
+        selected
+        selectedQty={2}
+        maxQty={4}
+        worldTimeMs={1_000_000}
+        onToggle={vi.fn()}
+        onQtyChange={onQtyChange}
+      />,
+    )
+    expect(screen.getByTestId('shop-selected-qty')).toHaveTextContent('Selected 2 of 4')
+    expect(screen.getByLabelText('★ Knife quantity')).toHaveValue('2')
+    await user.click(screen.getByRole('button', { name: /Increase ★ knife quantity/i }))
+    expect(onQtyChange).toHaveBeenCalledWith(3)
+
+    rerender(
+      <ShopItemCard
+        item={{ ...floatlessItem, effective_available_units: 0, in_stock: false }}
+        selected
+        selectedQty={2}
+        maxQty={0}
+        worldTimeMs={1_000_000}
+        onToggle={vi.fn()}
+        onQtyChange={onQtyChange}
+      />,
+    )
+    expect(screen.queryByTestId('shop-selected-qty')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('★ Knife quantity')).not.toBeInTheDocument()
   })
 })

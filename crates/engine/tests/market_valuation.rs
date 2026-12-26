@@ -3,11 +3,13 @@
 
 mod common;
 
-use domain::enums::Difficulty;
+use domain::content::config::ValuationConfig;
+use domain::enums::{Difficulty, Venue};
 use engine::market::requests::OrderRequest;
+use engine::market::state::SkuMarketState;
 use engine::mib::MibSignal;
 use engine::tape::TapeFilter;
-use engine::valuation::{scale_bps, top_of_book};
+use engine::valuation::{PrintImpact, apply_tape_print, scale_bps, top_of_book};
 use engine::world::World;
 
 const T0: i64 = 1_700_006_400_000;
@@ -309,4 +311,51 @@ fn venue_print_hook_records_tape_candles_and_valuation_for_future_venues() {
         .expect("candles");
     assert_eq!(candles.len(), 1);
     assert_eq!(candles[0].volume_qty, 2);
+}
+
+#[test]
+fn vault_buyback_tape_print_uses_buyback_reference_units_and_exact_cap() {
+    let config = ValuationConfig::default();
+    let apply = |liquidity_tier: &str, unit_price_cents: i64, gross_cents: i64| {
+        let mut state = SkuMarketState::seeded(10_000);
+        let moved = apply_tape_print(
+            &mut state,
+            liquidity_tier,
+            &PrintImpact {
+                venue: Venue::VaultBuyback,
+                side: engine::market::OrderSide::Sell,
+                unit_price_cents,
+                gross_cents,
+            },
+            &config,
+        );
+        (state.reference_price_cents, moved)
+    };
+    // high: 10_000 × 2_500 bps × (12_000 / (10_000 × 8)) = 75 bps-ish exact
+    // integer move: ratio 1_500 bps, fraction 375 bps, distance 2_000 → 75.
+    assert_eq!(apply("high", 12_000, 12_000), (10_075, 10_075));
+    // medium: ratio 3_000 bps, fraction 750 bps, distance 2_000 → 150.
+    assert_eq!(apply("medium", 12_000, 12_000), (10_150, 10_150));
+    // low: ratio 6_000 bps, fraction 1_500 bps, distance 2_000 → 300 capped
+    // at max_print_impact_bps = 250 bps of 10_000 = 250 cents.
+    assert_eq!(apply("low", 12_000, 12_000), (10_250, 10_250));
+    // Bulk notional also hits the per-print cap, never chases the print price.
+    assert_eq!(apply("high", 11_000, 1_100_000), (10_250, 10_250));
+
+    // The same print at a non-buyback venue keeps the original size reference
+    // (high 200): ratio 60 bps, fraction 12 bps, distance 2_000 → 2 cents.
+    let mut retail_state = SkuMarketState::seeded(10_000);
+    let retail_move = apply_tape_print(
+        &mut retail_state,
+        "high",
+        &PrintImpact {
+            venue: Venue::VaultRetail,
+            side: engine::market::OrderSide::Sell,
+            unit_price_cents: 12_000,
+            gross_cents: 12_000,
+        },
+        &config,
+    );
+    assert_eq!(retail_move, 10_002);
+    assert!(retail_move < 10_075);
 }

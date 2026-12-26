@@ -136,18 +136,15 @@ impl crate::world::World {
             }
             let target_micro = state.map_or_else(
                 || {
-                    i64::try_from(
-                        self.rules
-                            .vault
-                            .intake
-                            .base_target_units
-                            .get(&meta.liquidity_tier)
-                            .copied()
-                            .unwrap_or(6),
+                    crate::vault::virtual_stock::target_units_micro_for_sku(
+                        &self.rules.vault,
+                        self.seed,
+                        sku,
+                        meta.stackable,
+                        &meta.category,
+                        &meta.liquidity_tier,
+                        self.vault_supply_tier(sku),
                     )
-                    .unwrap_or(6)
-                    .max(1)
-                    .saturating_mul(1_000_000)
                 },
                 |state| state.target_units_micro.max(1_000_000),
             );

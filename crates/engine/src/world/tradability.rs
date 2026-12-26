@@ -1,9 +1,9 @@
 //! Single source of truth for tradability and retail/promo eligibility.
 //!
-//! Keys and the five collectible medal/trophy kinds are non-tradable in every
-//! player venue. Keys stay purchasable from Vault retail at normal price; the
-//! five collectible kinds are hidden from Vault retail. No promotions are
-//! allowed on any non-tradable SKU.
+//! Keys, all collectibles and souvenir-only stickers are non-tradable in every
+//! player venue. Keys stay purchasable from Vault retail at normal price;
+//! collectibles and souvenir-only stickers are hidden from Vault retail. No
+//! promotions are allowed on any non-tradable SKU.
 
 use domain::enums::TradePlatform;
 
@@ -70,15 +70,15 @@ impl crate::world::World {
     }
 
     /// Whether a SKU may receive Vault promotions. False for non-tradables
-    /// (keys + five collectible kinds) and unknown SKUs.
+    /// (keys, collectibles and souvenir-only stickers) and unknown SKUs.
     #[must_use]
     pub fn is_sku_promo_eligible(&self, sku: &str) -> bool {
         self.catalog.sku_is_tradable(sku)
     }
 
     /// Whether a SKU is sold from Vault retail. True for keys and ordinary
-    /// tradable items; false for the five hidden collectible kinds and unknown
-    /// SKUs.
+    /// tradable items; false for collectibles, souvenir-only stickers and
+    /// unknown SKUs.
     #[must_use]
     pub fn is_sku_retail_sellable(&self, sku: &str) -> bool {
         self.catalog.sku_is_retail_sellable(sku)

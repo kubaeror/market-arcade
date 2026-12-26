@@ -54,7 +54,7 @@ interface VaultPromoFields {
  * Effective purchasable promo units for a Vault item: the server-provided
  * `promo_available_units` (`min(purchasable stock, promo.remaining)`), never
  * the uncapped raw `promo.remaining_qty`. Returns null when there is no active
- * promo or the item is non-tradable (keys / collectibles).
+ * promo or the item is non-tradable (keys, collectibles, souvenir-only stickers).
  */
 export function effectivePromoAvailableUnits(item: VaultPromoFields): number | null {
   if (!isItemTradable(item) || !item.promo) {

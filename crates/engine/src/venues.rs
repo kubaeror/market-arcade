@@ -102,6 +102,18 @@ pub struct BasisStackLot {
     /// legacy default omitted on serialize to preserve snapshot bytes).
     #[serde(default, skip_serializing_if = "LockScope::is_both")]
     pub lock_scope: LockScope,
+    /// Current acquisition source label preserved on Quiet escrow returns.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    /// Locker assignment preserved on Quiet escrow returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locker_id: Option<String>,
+    /// Credit collateral marker preserved on Quiet escrow returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collateral_id: Option<String>,
+    /// Original acquisition timestamp preserved on Quiet escrow returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acquired_at_ms: Option<i64>,
 }
 
 pub use crate::venues_alloc::allocate_proportional;

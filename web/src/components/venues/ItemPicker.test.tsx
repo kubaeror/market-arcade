@@ -228,7 +228,7 @@ describe('ItemPicker tradability guard', () => {
       />,
     )
     expect(screen.getByText('No tradable items available')).toBeInTheDocument()
-    expect(screen.getByText(/Keys and collectible medals\/trophies are not tradable/)).toBeInTheDocument()
+    expect(screen.getByText(/Keys, collectibles and souvenir-only stickers are not tradable/)).toBeInTheDocument()
     expect(screen.queryByText(/Wait for Vault\/Trade locks/)).not.toBeInTheDocument()
   })
 

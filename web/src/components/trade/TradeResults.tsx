@@ -1,3 +1,4 @@
+import { useEffect, useMemo } from 'react'
 import { RotateCcw, Store } from 'lucide-react'
 
 import type { TradeInventoryItem } from '../../api/types'
@@ -57,6 +58,29 @@ export function TradeResults({
   onInspect,
   bulkMode = false,
 }: TradeResultsProps) {
+  const stackQtyBySku = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const item of items) {
+      if (item.kind !== 'instance') {
+        map.set(item.sku, Math.max(0, item.qty))
+      }
+    }
+    return map
+  }, [items])
+
+  useEffect(() => {
+    let next = receive
+    for (const line of receive.stacks) {
+      const maxQty = stackQtyBySku.get(line.sku)
+      if (maxQty != null && line.qty > maxQty) {
+        next = setSelectionStackQty(next, line.sku, maxQty, maxQty)
+      }
+    }
+    if (next !== receive) {
+      setReceive(next)
+    }
+  }, [receive, setReceive, stackQtyBySku])
+
   return (
     <>
       {error != null && hasData && (
@@ -105,6 +129,9 @@ export function TradeResults({
             const selected = isInstance
               ? receive.instances.includes(instanceId)
               : (receive.stacks.find((line) => line.sku === item.sku)?.qty ?? 0) > 0
+            const selectedQty = isInstance
+              ? 1
+              : (receive.stacks.find((line) => line.sku === item.sku)?.qty ?? 0)
             return (
               <TradeItemCard
                 key={key}
@@ -117,6 +144,7 @@ export function TradeResults({
                 onQtyChange={(qty) =>
                   setReceive(setSelectionStackQty(receive, item.sku, qty, item.qty))
                 }
+                selectedQty={selectedQty}
                 maxQty={item.qty}
                 favorite={Boolean(favorites?.has(item.sku))}
                 onToggleFavorite={

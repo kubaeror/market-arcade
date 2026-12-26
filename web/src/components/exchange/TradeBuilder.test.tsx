@@ -504,11 +504,15 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
       initialEntry: '/exchange?tab=trade&partner=bot_collector&sort=price_asc',
     })
     expect(screen.getByTestId('trade-offer-bar')).toBeInTheDocument()
-    expect(screen.getByTestId('trade-filter-sidebar')).toBeInTheDocument()
+    expect(screen.queryByTestId('trade-filter-sidebar')).not.toBeInTheDocument()
+    expect(screen.getByTestId('trade-workspace-grid').className).toContain('lg:grid-cols-2')
     expect(screen.getByTestId('trade-inventory-panel')).toBeInTheDocument()
     expect(screen.getByTestId('trade-grid')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: /Your inventory/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
     expect(screen.getByRole('heading', { name: 'Filters' })).toBeInTheDocument()
+    expect(screen.getByTestId('trade-filter-sidebar')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Show/ }))
     expect(screen.getByLabelText('Trade partner')).toHaveValue('bot_collector')
     expect(hoisted.lastParams).toMatchObject({ partner: 'bot_collector', sort: 'price_asc' })
 
@@ -545,6 +549,7 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
     )
     expect(hoisted.lastParams?.only_below_steam).toBe(true)
 
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
     await user.click(screen.getByRole('checkbox', { name: /Stickers/ }))
     await waitFor(() =>
       expect(screen.getByTestId('location').textContent).toContain('categories=stickers'),
@@ -558,6 +563,10 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
       { timeout: 1500 },
     )
     expect(hoisted.lastParams?.search).toBe('banana')
+    await user.click(screen.getByRole('button', { name: /^Show/ }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('trade-filter-sidebar')).not.toBeInTheDocument(),
+    )
 
     // Pagination writes page to the URL and API query.
     await user.click(screen.getByRole('button', { name: 'Next page' }))
@@ -570,11 +579,16 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
     })[0]
     await user.click(star)
     expect(hoisted.toggleFavorites[0]).toEqual({ sku: 'sticker-34_stack_fn', favorite: true })
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
     await user.click(screen.getByRole('checkbox', { name: /Favorites only/ }))
     await waitFor(() =>
       expect(screen.getByTestId('location').textContent).toContain('favorites_only=1'),
     )
     expect(hoisted.lastParams?.favorites_only).toBe(true)
+    await user.click(screen.getByRole('button', { name: /^Show/ }))
+    await waitFor(() =>
+      expect(screen.queryByTestId('trade-filter-sidebar')).not.toBeInTheDocument(),
+    )
     expect(
       within(screen.getByTestId('trade-grid')).getAllByRole('button', {
         name: /Remove Sticker \| Banana from favorites/,
@@ -613,8 +627,8 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
     await waitFor(() =>
       expect(hoisted.preview.mock.calls.at(-1)?.[0]).toMatchObject({
         partner_id: 'trade_desk',
-        give_stacks: [{ sku: 'sticker-34_stack', qty: 1 }],
-        receive_stacks: [{ sku: 'sticker-34_stack', qty: 1 }],
+        give_stacks: [{ sku: 'sticker-34_stack', qty: 3 }],
+        receive_stacks: [{ sku: 'sticker-34_stack', qty: 5 }],
       }),
     )
 
@@ -653,8 +667,8 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
     await waitFor(() => expect(hoisted.createOffer).toHaveBeenCalledTimes(1))
     expect(hoisted.createOffer.mock.calls[0]?.[0]).toMatchObject({
       partner_id: 'trade_desk',
-      give_stacks: [{ sku: 'sticker-34_stack', qty: 1 }],
-      receive_stacks: [{ sku: 'sticker-34_stack', qty: 1 }],
+      give_stacks: [{ sku: 'sticker-34_stack', qty: 3 }],
+      receive_stacks: [{ sku: 'sticker-34_stack', qty: 5 }],
       profile_topup_cents: 1000,
       partner_topup_cents: 10,
       message: 'Enjoy',
@@ -980,7 +994,10 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
       expect(screen.getByTestId('location').textContent).toContain('partner=shop'),
     )
     expect(screen.getByTestId('location').textContent).toContain('tab=trade')
+    expect(screen.queryByTestId('shop-filter-sidebar')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
     expect(screen.getByTestId('shop-filter-sidebar')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Show/ }))
     expect(screen.getByTestId('shop-toolbar-hint')).toBeInTheDocument()
     expect(
       await screen.findByText('No VAULT730 Shop items match these filters'),
@@ -991,12 +1008,16 @@ describe('Exchange TradeBuilder CS.MONEY workspace', () => {
       expect(screen.getByTestId('location').textContent).not.toContain('partner=shop'),
     )
     expect(screen.getByTestId('location').textContent).toContain('tab=trade')
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
     expect(screen.getByTestId('trade-filter-sidebar')).toBeInTheDocument()
   })
 
   it('deep-links VAULT730 Shop mode from /exchange?tab=trade&partner=shop', async () => {
+    const user = userEvent.setup()
     renderBuilder({ initialEntry: '/exchange?tab=trade&partner=shop&search=sticker' })
-    expect(await screen.findByTestId('shop-filter-sidebar')).toBeInTheDocument()
+    expect(screen.queryByTestId('shop-filter-sidebar')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /^Filters/ }))
+    expect(screen.getByTestId('shop-filter-sidebar')).toBeInTheDocument()
     expect(screen.getByLabelText('Trade partner')).toHaveValue('shop')
     expect(screen.getByLabelText('Search VAULT730 Shop')).toHaveValue('sticker')
     expect(screen.getByTestId('location').textContent).toContain('tab=trade')

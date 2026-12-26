@@ -143,8 +143,8 @@ export function TradeWorkspace({
         if (id && !instances.includes(id)) {
           instances.push(id)
         }
-      } else if ((next.stacks.find((line) => line.sku === item.sku)?.qty ?? 0) === 0) {
-        next = setSelectionStackQty(next, item.sku, 1, item.qty)
+      } else if ((next.stacks.find((line) => line.sku === item.sku)?.qty ?? 0) !== item.qty) {
+        next = setSelectionStackQty(next, item.sku, item.qty, item.qty)
       }
     }
     offer.setReceive({ ...next, instances })

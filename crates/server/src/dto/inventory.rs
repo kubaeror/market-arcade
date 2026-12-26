@@ -46,7 +46,10 @@ pub struct InventoryEntryDto {
     pub collection_name: Option<String>,
     /// Units represented (1 for an instance, stack quantity for stacks).
     pub qty: u64,
-    /// Float in micro-units for unique instances.
+    /// Whether the SKU is a floatless unique variant (suppresses false
+    /// `0.0000` floats/range badges/percentiles).
+    pub floatless: bool,
+    /// Float in micro-units for unique instances (`None` for floatless rows).
     pub float_micro: Option<i64>,
     /// Variant minimum float in micro-units for unique instances.
     pub min_float_micro: Option<i64>,
@@ -138,9 +141,9 @@ pub struct InventoryEntryDto {
     /// True when the entry was bought from VAULT730 at a promo price and
     /// still carries the capped-buyback promo-purchase marker.
     pub promo_purchase: bool,
-    /// Whether the SKU is tradable at player venues (false for keys and the
-    /// five hidden collectible medal/trophy kinds; legacy owned items are
-    /// still returned in inventory).
+    /// Whether the SKU is tradable at player venues (false for keys,
+    /// collectibles and souvenir-only stickers; legacy owned items are still
+    /// returned in inventory).
     pub tradable: bool,
 }
 

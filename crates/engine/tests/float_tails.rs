@@ -335,13 +335,24 @@ fn vanilla_secondary_and_quiet_seeders_keep_uniform_fallback_range() {
         "quiet private books produced vanilla SKU instances"
     );
     for float_micro in secondary.iter().chain(quiet.iter()) {
-        assert!(
-            (50_000..=250_000).contains(float_micro),
-            "vanilla seeder float {float_micro} must stay in legacy fallback [50_000, 250_000]"
+        assert_eq!(
+            *float_micro, 0,
+            "floatless unique seeder instances must normalize to float_micro 0"
         );
     }
-    // Dev-only deterministic liquidity helper keeps its legacy fixed 100 000
-    // micro vanilla fallback while still using deterministic pattern metadata.
+    for instance in world
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| instance.sku == vanilla_sku)
+    {
+        assert_eq!(instance.float_micro, 0);
+        assert_eq!(instance.pattern_seed, Some(0));
+        assert_eq!(instance.pattern_tier, None);
+        assert_eq!(instance.pattern_label, None);
+    }
+    // Dev-only deterministic liquidity helper also normalizes known floatless
+    // SKUs to float 0 / pattern seed 0 with no pattern tier/label.
     catalog.skus.retain(|sku| sku.id == vanilla_sku);
     let mut seed_world =
         engine::world::initialize_new_world(&catalog, &content, &content.config, 738, T0)
@@ -356,7 +367,13 @@ fn vanilla_secondary_and_quiet_seeders_keep_uniform_fallback_range() {
         .filter(|instance| instance.sku == vanilla_sku && instance.source == "seed")
         .map(|instance| instance.float_micro)
         .collect();
-    assert_eq!(seed_maker_floats, vec![100_000]);
+    assert_eq!(seed_maker_floats, vec![0]);
+    assert!(seed_world.inventory.instances.values().all(|instance| {
+        instance.sku != vanilla_sku
+            || (instance.pattern_seed == Some(0)
+                && instance.pattern_tier.is_none()
+                && instance.pattern_label.is_none())
+    }));
 }
 
 #[test]

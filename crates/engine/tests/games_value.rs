@@ -25,10 +25,10 @@ use engine::catalog_index::{BaseMeta, CatalogIndex, SkuMeta};
 use engine::games::{
     OutcomeKind, RolledPrizeAttrs, UniqueCollisionSet, expected_float_premium_bps_exact,
     expected_intrinsic_sku_value_cents, expected_pattern_premium_bps_exact,
-    intrinsic_instance_value_cents, is_games_eligible_sku, mint_exact_sku_prize,
-    mint_exact_sku_prize_prepared, roll_exact_sku_prize_attrs, usable_pricebook_reference_cents,
-    world_expected_sku_value_cents, world_intrinsic_instance_value_cents,
-    world_usable_reference_price_cents,
+    intrinsic_instance_value_cents, intrinsic_instance_value_cents_for_meta, is_games_eligible_sku,
+    mint_exact_sku_prize, mint_exact_sku_prize_prepared, roll_exact_sku_prize_attrs,
+    usable_pricebook_reference_cents, world_expected_sku_value_cents,
+    world_intrinsic_instance_value_cents, world_usable_reference_price_cents,
 };
 use engine::inventory::{AppliedSticker, AutoFileConditions, AutoFileRuleInput};
 use engine::items::provenance::{Certificate, CertificateTier, InstanceProvenance};
@@ -1653,6 +1653,27 @@ fn expected_value_rejects_unknown_vanilla_and_nonpositive_reference() {
         1
     );
     assert!(expected_intrinsic_sku_value_cents(&catalog, &crafting, "doppler", 1).is_ok());
+}
+
+#[test]
+fn floatless_intrinsic_instance_value_skips_float_and_pattern_premiums() {
+    let catalog = math_catalog();
+    let crafting = crafting_config(1_000, 2_000, 8_000);
+    let vanilla = catalog.sku("vanilla").expect("vanilla meta");
+    assert_eq!(
+        intrinsic_instance_value_cents_for_meta(&crafting, 10_000, vanilla, 0, Some("ruby")),
+        10_000
+    );
+    let doppler = catalog.sku("doppler").expect("doppler meta");
+    assert!(
+        intrinsic_instance_value_cents_for_meta(&crafting, 10_000, doppler, 0, Some("ruby"))
+            > 10_000
+    );
+    // Games expected-value helpers keep rejecting floatless/vanilla SKUs.
+    assert!(matches!(
+        expected_intrinsic_sku_value_cents(&catalog, &crafting, "vanilla", 10_000),
+        Err(WorldError::InvalidGameRequest(_))
+    ));
 }
 
 #[test]

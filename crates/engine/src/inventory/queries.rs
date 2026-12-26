@@ -73,7 +73,7 @@ pub struct InventoryInstanceView {
     #[serde(default)]
     pub promo_purchase: bool,
     /// Whether the SKU is tradable at player venues (false for keys and the
-    /// five hidden collectible medal/trophy kinds; legacy owned items remain
+    /// collectibles and souvenir-only stickers; legacy owned items remain
     /// owned). SKU-level buyback/retail eligibility follows the same
     /// tradability classification; entry lock/escrow state is separate.
     #[serde(default)]
@@ -138,7 +138,7 @@ pub struct InventoryStackView {
     #[serde(default)]
     pub promo_purchase: bool,
     /// Whether the SKU is tradable at player venues (false for keys and the
-    /// five hidden collectible medal/trophy kinds; legacy owned items remain
+    /// collectibles and souvenir-only stickers; legacy owned items remain
     /// owned). SKU-level buyback/retail eligibility follows the same
     /// tradability classification; entry lock/escrow state is separate.
     #[serde(default)]

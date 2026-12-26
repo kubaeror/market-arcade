@@ -11,6 +11,7 @@ use super::books_state::{QuietCounterpartyInventoryView, QuietCounterpartyItemVi
 use super::state::{QuietArchetype, QuietCounterparty, QuietIndication, QuietIndicationSide};
 use crate::error::WorldError;
 use crate::vault::floats::draw_unique_float_attributes_with_fallback;
+use crate::vault::unique::sku_is_floatless_unique;
 
 /// Cipher contact id gating the Quiet Desk.
 pub const QUIET_CONTACT: ContactId = ContactId::CipherNowak;
@@ -166,6 +167,8 @@ impl crate::world::World {
                         250_000,
                         |float, seed| seen_attrs.contains(&(float, seed)),
                     );
+                    let (float_micro, seed) =
+                        crate::vault::unique::normalize_unique_attributes(&meta, float_micro, seed);
                     seen_attrs.insert((float_micro, seed));
                     let id = self.mint_instance(
                         &actor_id,
@@ -179,12 +182,13 @@ impl crate::world::World {
                         None,
                     );
                     if let Ok(instance_id) = id {
-                        let (tier, label) = crate::vault::pricing::pattern_for(self, &sku, seed);
-                        if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
-                            instance.pattern_seed = Some(seed);
-                            instance.pattern_tier = tier;
-                            instance.pattern_label = label;
-                        }
+                        let (tier, label) = crate::vault::unique::unique_pattern_attributes(
+                            &self.catalog,
+                            &meta,
+                            &sku,
+                            seed,
+                        );
+                        self.apply_instance_attributes(&instance_id, seed, tier, label);
                     }
                 }
             }
@@ -419,15 +423,28 @@ impl crate::world::World {
                     continue;
                 }
                 let fvm = self.venue_unit_fvm_cents(&instance.sku, Some(&instance.id));
+                let floatless = self
+                    .catalog
+                    .sku(&instance.sku)
+                    .is_some_and(sku_is_floatless_unique);
                 items.push(QuietCounterpartyItemView {
                     kind: "instance".to_string(),
                     instance_id: Some(instance.id.clone()),
                     sku: instance.sku.clone(),
                     qty: 1,
-                    float_micro: Some(instance.float_micro),
+                    float_micro: if floatless {
+                        None
+                    } else {
+                        Some(instance.float_micro)
+                    },
+                    floatless,
                     wear: instance.wear.clone(),
                     edition: instance.edition.clone(),
-                    pattern_tier: instance.pattern_tier.clone(),
+                    pattern_tier: if floatless {
+                        None
+                    } else {
+                        instance.pattern_tier.clone()
+                    },
                     sticker_count: instance.stickers.len(),
                     fvm_cents: fvm,
                 });
@@ -451,6 +468,7 @@ impl crate::world::World {
                     sku: sku.clone(),
                     qty,
                     float_micro: None,
+                    floatless: false,
                     wear: None,
                     edition: None,
                     pattern_tier: None,

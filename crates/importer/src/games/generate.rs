@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
-use domain::catalog::Catalog;
+use domain::catalog::{BaseItem, Catalog};
 use domain::content::config::GameConfig;
 use domain::content::{CONTENT_FILES, ContentBundle, parse_content};
 use domain::games::{
@@ -294,6 +294,23 @@ fn verify_economics_and_summary(
     label: &str,
 ) -> Result<GamesValidationSummary> {
     let index = CatalogIndex::from_catalog(catalog);
+    let bases: BTreeMap<&str, &BaseItem> = catalog
+        .base_items
+        .iter()
+        .map(|base| (base.id.as_str(), base))
+        .collect();
+    let ensure_not_souvenir_only = |context: &str, field: &str, sku_id: &str| -> Result<()> {
+        if let Some(meta) = index.sku(sku_id)
+            && bases
+                .get(meta.base_id.as_str())
+                .is_some_and(|base| base.souvenir_only)
+        {
+            bail!(
+                "{context} {field} sku `{sku_id}` is a souvenir-only sticker excluded from game pools"
+            );
+        }
+        Ok(())
+    };
     let mut value_cache: BTreeMap<String, i64> = BTreeMap::new();
     let mut distinct_skus = BTreeSet::new();
     let mut families: BTreeMap<String, usize> = GameCaseFamily::ALL
@@ -328,6 +345,7 @@ fn verify_economics_and_summary(
         let mut non_top_values = Vec::new();
         for entry in &case.drop_table {
             distinct_skus.insert(entry.sku.clone());
+            ensure_not_souvenir_only(&context, "drop_table", &entry.sku)?;
             let meta = index.sku(&entry.sku).ok_or_else(|| {
                 anyhow!(
                     "{context} drop_table sku `{}` is missing from the catalog",
@@ -367,6 +385,7 @@ fn verify_economics_and_summary(
             }
         }
         for hero_sku in &case.theme.hero_skus {
+            ensure_not_souvenir_only(&context, "theme.hero_skus", hero_sku)?;
             let meta = index.sku(hero_sku).ok_or_else(|| {
                 anyhow!("{context} theme.hero_skus sku `{hero_sku}` is missing from the catalog")
             })?;

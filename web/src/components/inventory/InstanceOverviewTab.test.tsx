@@ -250,7 +250,7 @@ describe('InstanceOverviewTab sticker scraping', () => {
     renderTab()
 
     expect(screen.getByTestId('instance-float-badges')).toHaveAccessibleName(
-      'Rare float: Top 1% float',
+      'Rare float: Top 1% of range',
     )
     expect(
       screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' }),
@@ -260,6 +260,26 @@ describe('InstanceOverviewTab sticker scraping', () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /from slot 2/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /from slot 4/ })).not.toBeInTheDocument()
+  })
+
+  it('suppresses raw float, badges and pattern for floatless instances', () => {
+    renderTab({
+      entry: makeInstance({
+        floatless: true,
+        float_micro: 0,
+        min_float_micro: null,
+        max_float_micro: null,
+        float_percentile_bps: null,
+        float_tier: 'min_float',
+        float_badges: ['min_float'],
+        pattern_label: 'Ruby',
+        pattern_tier: 'ruby',
+      }),
+    })
+
+    expect(screen.queryByText('0.0000')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('instance-float-badges')).not.toBeInTheDocument()
+    expect(screen.queryByText('Ruby')).not.toBeInTheDocument()
   })
 
   it('asks for confirmation with the destructive warning including cost basis and no refund', () => {
@@ -382,9 +402,30 @@ describe('InstanceOverviewTab sticker scraping', () => {
 
   it('shows a non-tradable note in overview while keeping sticker craft controls independent', () => {
     renderTab({ entry: makeInstance({ tradable: false }) })
-    expect(screen.getByRole('note')).toHaveTextContent(/Keys and collectible medals\/trophies are not tradable/)
+    expect(screen.getByRole('note')).toHaveTextContent(/Keys, collectibles and souvenir-only stickers are not tradable/)
     expect(screen.getAllByText('Not tradable').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' })).toBeEnabled()
+  })
+
+  it('suppresses legacy float badges and float text for floatless instances in the drawer', () => {
+    renderDrawer(
+      makeInstance({
+        floatless: true,
+        float_micro: 0,
+        min_float_micro: null,
+        max_float_micro: null,
+        float_percentile_bps: null,
+        float_tier: 'min_float',
+        float_badges: ['min_float'],
+        pattern_label: 'Ruby',
+        pattern_tier: 'ruby',
+        stickers: [],
+      }),
+    )
+    expect(screen.queryByTestId('instance-drawer-float-badges')).not.toBeInTheDocument()
+    expect(screen.queryByText('0.0000')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Min float/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Ruby')).not.toBeInTheDocument()
   })
 
   it('disables trading actions in the drawer with an explanation while keeping move available', () => {

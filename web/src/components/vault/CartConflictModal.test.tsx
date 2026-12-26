@@ -140,4 +140,50 @@ describe('CartConflictModal', () => {
     expect(screen.getByText(/Vault Balance is short by \$0\.30/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Confirm new total/ })).toBeDisabled()
   })
+
+  it('handles bulk floatless preview lines in conflict review and confirmability', () => {
+    const preview = conflictPreview({
+      lines: [
+        {
+          index: 0,
+          kind: 'bulk',
+          instance_id: null,
+          sku: 'knife-vanilla_fn_normal',
+          qty: 2,
+          unit_price_cents: 10_000,
+          promo_id: null,
+          promo_discount_bps: null,
+          available: 3,
+          valid: true,
+          line_total_cents: 20_000,
+          reason: null,
+        },
+      ],
+      changed_lines: [
+        {
+          index: 0,
+          sku: 'knife-vanilla_fn_normal',
+          instance_id: null,
+          expected_unit_price_cents: 9_000,
+          current_unit_price_cents: 10_000,
+          available: 3,
+          reason: 'price_changed',
+          message: 'Knife price changed',
+        },
+      ],
+      total_cents: 20_000,
+      expected_total_cents: 18_000,
+    })
+    expect(conflictConfirmable(preview)).toBe(true)
+    render(
+      <CartConflictModal
+        open
+        preview={preview}
+        onConfirm={vi.fn()}
+        onReturn={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('Knife price changed')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Confirm new total · \$200\.00/ })).toBeEnabled()
+  })
 })

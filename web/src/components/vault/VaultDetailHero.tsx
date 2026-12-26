@@ -22,6 +22,7 @@ import {
 } from '../../lib/format'
 import { editionLabel } from '../../lib/catalogFacets'
 import { wearText } from '../../lib/enumLabels'
+import { floatView } from '../../lib/floatView'
 import { intakeMeta } from '../../lib/vault'
 import {
   effectivePromoAvailableUnits,
@@ -44,6 +45,7 @@ import { RarityBar } from '../ui/RarityBar'
 import { PriceFlash } from '../ui/PriceFlash'
 import { WatchlistButton } from '../market/WatchlistButton'
 import { IntakeStateBadge, StockCapsMeter } from './IntakeParts'
+import { isBulkPurchasable } from './vaultCardHelpers'
 
 export function VaultDetailHero({
   detail,
@@ -102,6 +104,14 @@ export function VaultDetailHero({
   const promoLabel = promoAvailabilityLabel(promoText, detail.sale_cents)
   const promoHasUnits = effectivePromoUnits != null && effectivePromoUnits > 0
   const limited = tradable && !blocked && (detail.intake_state !== 'open' || detail.category_state !== 'open')
+  const bulkPurchasable = isBulkPurchasable(detail)
+  const floats = floatView({
+    floatless: detail.floatless,
+    preview_float_micro: detail.preview_float_micro,
+    preview_float_percentile_bps: detail.preview_float_percentile_bps,
+    preview_float_tier: detail.preview_float_tier,
+    preview_float_badges: detail.preview_float_badges,
+  })
   return (
     <section
       className="relative overflow-hidden rounded-panel border border-line bg-surface shadow-card"
@@ -189,14 +199,14 @@ export function VaultDetailHero({
                     Wear <span className="text-text2">{wearText(detail.preview_wear ?? detail.wear) ?? '—'}</span>
                   </span>
                 )}
-                {detail.preview_float_micro != null && (
+                {floats.float_micro != null && (
                   <span className="num rounded-md border border-line bg-canvas/60 px-1.5 py-0.5">
-                    Float <span className="text-text2">{formatFloatMicro(detail.preview_float_micro)}</span>
+                    Float <span className="text-text2">{formatFloatMicro(floats.float_micro)}</span>
                   </span>
                 )}
                 <FloatBadges
-                  badges={detail.preview_float_badges}
-                  tier={detail.preview_float_tier}
+                  badges={floats.float_badges}
+                  tier={floats.float_tier}
                   testId="vault-detail-float-badges"
                 />
                 {(detail.preview_edition ?? detail.edition) && (
@@ -364,7 +374,7 @@ export function VaultDetailHero({
             </div>
           </div>
 
-          {detail.stackable ? (
+          {bulkPurchasable ? (
             <div className="mt-4 space-y-2 rounded-card border border-line bg-bg/40 p-3">
               <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>

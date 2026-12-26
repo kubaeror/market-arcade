@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { CheckoutPreviewResponse } from '../../api/types'
 import { ToastProvider } from '../ui/ToastProvider'
-import { VaultBuyNowModal } from './VaultBuyNowModal'
+import { VaultBuyNowModal, type BuyNowTarget } from './VaultBuyNowModal'
 
 const { previewMock } = vi.hoisted(() => ({ previewMock: vi.fn() }))
 
@@ -52,7 +52,7 @@ function preview(overrides: Partial<CheckoutPreviewResponse> = {}): CheckoutPrev
   }
 }
 
-function renderModal() {
+function renderModal(overrides: Partial<BuyNowTarget> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
@@ -65,6 +65,7 @@ function renderModal() {
               qty: 1,
               unitPriceCents: 48,
               name: 'Sticker | Banana',
+              ...overrides,
             }}
             onClose={() => undefined}
           />
@@ -144,5 +145,54 @@ describe('VaultBuyNowModal promo stock', () => {
     expect(await screen.findByText('2 of 10 left at promo price')).toBeInTheDocument()
     expect(screen.getByText(/no longer available in the requested quantity/)).toBeInTheDocument()
     expect(screen.queryByText('Promo sold out')).not.toBeInTheDocument()
+  })
+
+  it('renders bulk quantity targets, promo fallback availability and Bulk badge', async () => {
+    previewMock.mockResolvedValueOnce(
+      preview({
+        lines: [
+          {
+            index: 0,
+            kind: 'bulk',
+            instance_id: null,
+            sku: 'knife-vanilla_fn_normal',
+            qty: 3,
+            unit_price_cents: 10_000,
+            promo_id: 'promo_1',
+            promo_discount_bps: 1_000,
+            promo_available_units: null,
+            promo_qty_limit: 10,
+            available: 2,
+            valid: true,
+            line_total_cents: 30_000,
+            reason: null,
+          },
+        ],
+        total_cents: 30_000,
+        expected_total_cents: 30_000,
+        item_count: 3,
+      }),
+    )
+    renderModal({
+      sku: 'knife-vanilla_fn_normal',
+      qty: 3,
+      unitPriceCents: 10_000,
+      name: '★ Knife',
+      bulk: true,
+    })
+    expect(await screen.findByText('2 of 10 left at promo price')).toBeInTheDocument()
+    expect(screen.getByText('Bulk')).toBeInTheDocument()
+    expect(screen.getByText(/3 units/)).toBeInTheDocument()
+    expect(previewMock).toHaveBeenCalledWith({
+      items: [
+        {
+          sku: 'knife-vanilla_fn_normal',
+          qty: 3,
+          expected_unit_price_cents: 10_000,
+        },
+      ],
+      expected_total_cents: 30_000,
+      accept_changed: false,
+    })
   })
 })

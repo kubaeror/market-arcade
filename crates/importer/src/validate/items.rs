@@ -136,6 +136,9 @@ const PHASE_VALUES: [&str; 8] = [
 ];
 
 fn validate_skin_base(base: &BaseItem) -> Result<()> {
+    if base.souvenir_only {
+        bail!("skin `{}` must not be marked souvenir_only", base.id);
+    }
     if base.weapon.as_deref().unwrap_or("").trim().is_empty() || base.kind.is_some() {
         bail!("skin `{}` must have a weapon and no subtype kind", base.id);
     }
@@ -213,6 +216,13 @@ fn validate_stackable_base(base: &BaseItem) -> Result<()> {
         || base.pattern.is_some()
     {
         bail!("stackable base `{}` carries skin-only fields", base.id);
+    }
+    if base.souvenir_only && base.item_type != "sticker" {
+        bail!(
+            "base `{}` of type `{}` must not be marked souvenir_only",
+            base.id,
+            base.item_type
+        );
     }
     match base.item_type.as_str() {
         "container" => {

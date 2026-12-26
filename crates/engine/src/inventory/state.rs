@@ -300,6 +300,21 @@ impl ItemStack {
     }
 }
 
+/// Normalizes a lock scope to the legacy `Both` default when the lock record
+/// is incomplete (missing expiry or kind).
+#[must_use]
+pub(crate) fn normalized_lock_scope(
+    unlock_at_ms: Option<i64>,
+    lock_kind: Option<LockKind>,
+    lock_scope: LockScope,
+) -> LockScope {
+    if unlock_at_ms.is_some() && lock_kind.is_some() {
+        lock_scope
+    } else {
+        LockScope::Both
+    }
+}
+
 /// A quantity lot detached from a stack (held in order escrow or returned).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StackLot {
@@ -310,6 +325,9 @@ pub struct StackLot {
     /// Proportional cost basis in cents.
     #[serde(default)]
     pub cost_basis_cents: i64,
+    /// Current acquisition source label preserved across escrow/returns.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
     /// Preserved provenance origin source of the detached stack units.
     #[serde(default)]
     pub origin_source: String,
@@ -326,6 +344,15 @@ pub struct StackLot {
     /// legacy default is omitted on serialize to preserve snapshot bytes).
     #[serde(default, skip_serializing_if = "LockScope::is_both")]
     pub lock_scope: LockScope,
+    /// Locker assignment preserved across escrow detach/return.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locker_id: Option<String>,
+    /// Credit collateral marker preserved across detach/return.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collateral_id: Option<String>,
+    /// Original acquisition timestamp preserved across escrow/returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acquired_at_ms: Option<i64>,
 }
 
 /// All inventory primitives stored in the world snapshot.

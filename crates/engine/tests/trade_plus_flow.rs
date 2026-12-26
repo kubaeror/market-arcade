@@ -414,22 +414,36 @@ fn partner_bot_assortment_retry_restores_partial_seed_without_duplicates() {
         seeded_instances, 176,
         "fresh world must contain all 176 planned partner-bot seeded instances"
     );
-    // Planned stacks that overlap venue_initial seeding must still be minted by
-    // the partner-bot seeder rather than skipped by the dedupe lookup.
-    for (owner, sku) in [
-        ("bot_collector", "crate-4669_stack"),
-        ("contact_mara_voss", "collectible-6126_stack"),
-        ("contact_viktor_orlov", "collectible-6102_stack"),
-    ] {
+    // Partner-bot books keep all planned stacks. Any (owner, SKU) pair already
+    // seeded as venue_initial stock must still receive its separate
+    // partner_bot_assortment stack rather than being skipped by the dedupe
+    // lookup (non-tradables such as collectibles are excluded from both books).
+    for owner in ["bot_collector", "contact_mara_voss", "contact_viktor_orlov"] {
         assert!(
             world.inventory.stacks.values().any(|stack| {
-                stack.owner_id == owner
-                    && stack.sku == sku
-                    && stack.source == "partner_bot_assortment"
+                stack.owner_id == owner && stack.source == "partner_bot_assortment"
             }),
-            "{owner} should retain partner_bot_assortment stack {sku}"
+            "{owner} should retain partner_bot_assortment stacks"
         );
     }
+    let venue_initial: std::collections::BTreeSet<(String, String)> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.source == "venue_initial")
+        .map(|stack| (stack.owner_id.clone(), stack.sku.clone()))
+        .collect();
+    let overlaps = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.source == "partner_bot_assortment")
+        .filter(|stack| venue_initial.contains(&(stack.owner_id.clone(), stack.sku.clone())))
+        .count();
+    assert!(
+        overlaps > 0,
+        "partner_bot_assortment should retain stacks overlapping venue_initial seeding"
+    );
     let stack_before = world
         .inventory
         .stacks

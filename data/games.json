@@ -1451,7 +1451,7 @@
       ],
       "drop_table": [
         {
-          "sku": "sticker-2532_stack",
+          "sku": "sticker-3410_stack",
           "probability_bps": 1826,
           "is_top_tier": false
         },
@@ -2515,7 +2515,7 @@
           "is_top_tier": false
         },
         {
-          "sku": "sticker-1345_stack",
+          "sku": "sticker-2792_stack",
           "probability_bps": 1096,
           "is_top_tier": false
         },
@@ -2823,10 +2823,10 @@
       "pool_type": "sticker_only",
       "season_id": "spring",
       "event_tag": null,
-      "price_cents": 12856,
-      "reference_ev_cents": 11570,
+      "price_cents": 12860,
+      "reference_ev_cents": 11574,
       "target_rtp_bps": 9000,
-      "computed_rtp_bps": 8999,
+      "computed_rtp_bps": 9000,
       "top_chance_bps": 300,
       "theme": {
         "palette": "spring_mint",
@@ -2835,7 +2835,7 @@
         "hero_skus": [
           "sticker-61_stack",
           "sticker-11453_stack",
-          "sticker-306_stack"
+          "sticker-1391_stack"
         ]
       },
       "tags": [
@@ -2880,7 +2880,7 @@
           "is_top_tier": false
         },
         {
-          "sku": "sticker-306_stack",
+          "sku": "sticker-1391_stack",
           "probability_bps": 560,
           "is_top_tier": false
         },
@@ -6124,7 +6124,7 @@
           "is_top_tier": false
         },
         {
-          "sku": "sticker-1790_stack",
+          "sku": "sticker-383_stack",
           "probability_bps": 604,
           "is_top_tier": false
         },
@@ -7142,8 +7142,8 @@
       "pool_type": "sticker_only",
       "season_id": null,
       "event_tag": null,
-      "price_cents": 3279,
-      "reference_ev_cents": 2951,
+      "price_cents": 3278,
+      "reference_ev_cents": 2950,
       "target_rtp_bps": 9000,
       "computed_rtp_bps": 8999,
       "top_chance_bps": 1000,
@@ -7203,7 +7203,7 @@
           "is_top_tier": false
         },
         {
-          "sku": "sticker-1325_stack",
+          "sku": "sticker-9420_stack",
           "probability_bps": 616,
           "is_top_tier": false
         },
@@ -7362,7 +7362,7 @@
           "is_top_tier": false
         },
         {
-          "sku": "sticker-3520_stack",
+          "sku": "sticker-2370_stack",
           "probability_bps": 857,
           "is_top_tier": false
         },
@@ -7940,8 +7940,8 @@
       "pool_type": "mixed",
       "season_id": null,
       "event_tag": null,
-      "price_cents": 9112,
-      "reference_ev_cents": 8337,
+      "price_cents": 9522,
+      "reference_ev_cents": 8712,
       "target_rtp_bps": 9150,
       "computed_rtp_bps": 9149,
       "top_chance_bps": 5000,
@@ -7950,7 +7950,7 @@
         "icon": "mixed",
         "accent": "#8b5cf6",
         "hero_skus": [
-          "sticker-227_stack",
+          "sticker-142_stack",
           "skin-e28d60c4ec94_ww_normal"
         ]
       },
@@ -7965,7 +7965,7 @@
           "is_top_tier": false
         },
         {
-          "sku": "sticker-227_stack",
+          "sku": "sticker-142_stack",
           "probability_bps": 5000,
           "is_top_tier": true
         }

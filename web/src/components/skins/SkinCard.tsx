@@ -4,6 +4,7 @@ import { Check, Lock, Maximize2, Star } from 'lucide-react'
 
 import type { StickerPreview } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { floatView } from '../../lib/floatView'
 import { formatUsd } from '../../lib/format'
 import type { SkinCardData } from '../../lib/skinCard'
 import { itemDisplayName } from '../../lib/skuDisplay'
@@ -164,13 +165,20 @@ export function SkinCard({
       : lockAriaFor(item, worldTimeMs) ?? `Status: ${lockLabel}`
     : undefined
   const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
+  const floats = floatView({
+    floatless: item.floatless,
+    float_micro: item.float_micro,
+    float_percentile_bps: item.float_percentile_bps,
+    float_tier: item.float_tier,
+    float_badges: item.float_badges,
+  })
   const variant =
     variantLineOverride ??
     tradeVariantLine({
       kind: item.kind,
       edition: item.edition,
       wear: item.wear,
-      float_micro: item.float_micro,
+      float_micro: floats.float_micro,
       qty: item.qty,
     })
   const discount = item.discount_vs_reference_bps ?? 0
@@ -285,11 +293,13 @@ export function SkinCard({
       <p className="num mt-1 truncate text-micro font-medium tracking-wide text-text3 uppercase">
         {variant}
         {variantExtra ? ` · ${variantExtra}` : ''}
-        {item.pattern_tier ? ` · ${patternTierLabel(item.pattern_tier) ?? item.pattern_tier}` : ''}
+        {!floats.floatless && item.pattern_tier
+          ? ` · ${patternTierLabel(item.pattern_tier) ?? item.pattern_tier}`
+          : ''}
       </p>
       <FloatBadges
-        badges={item.float_badges}
-        tier={item.float_tier}
+        badges={floats.float_badges}
+        tier={floats.float_tier}
         testId="skin-card-float-badges"
         className="mt-1"
       />

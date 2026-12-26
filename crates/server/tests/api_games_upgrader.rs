@@ -33,7 +33,7 @@ const STACK_PROMO: &str = "keychain-6_stack";
 const TARGET_WIN: &str = "keychain-5_stack";
 const TARGET_OTHER: &str = "agent-4619_stack";
 const TARGET_CHEAP: &str = "music_kit-29_stack";
-const TARGET_LOW: &str = "collectible-6130_stack";
+const TARGET_LOW: &str = "sticker-103_stack";
 const TARGET_VANILLA: &str = "skin-vanilla-weapon_bayonet_normal";
 const KEY: &str = "key-1385_stack";
 

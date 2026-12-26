@@ -4,7 +4,7 @@
 //! detection.
 
 use domain::enums::TradePlatform;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::error::WorldError;
@@ -18,6 +18,7 @@ use crate::vault::pricing::{
     instance_normal_sale_cents, instance_quote, sku_normal_sale_from_reference, sku_quote,
 };
 use crate::vault::state::{CheckoutChange, HOUSE_RETAIL_ACTOR, Promo};
+use crate::vault::unique::{sku_bulk_purchasable, sku_is_floatless_unique};
 use crate::vault::virtual_stock::{
     parse_virtual_instance_id, virtual_instance_id, virtual_offer_pool,
 };
@@ -341,6 +342,16 @@ fn unavailable_unique_line(
     })
 }
 
+fn instance_offer_is_available(
+    instance: &crate::inventory::ItemInstance,
+    world_time_ms: i64,
+) -> bool {
+    instance.owner_id == HOUSE_RETAIL_ACTOR
+        && !instance.is_escrowed()
+        && !instance.is_collateral()
+        && !instance.is_locked_for(world_time_ms, TradePlatform::NonMarket)
+}
+
 #[allow(clippy::too_many_lines)]
 fn plan_receive(
     world: &crate::world::World,
@@ -350,6 +361,15 @@ fn plan_receive(
     let mut lines = Vec::with_capacity(request.receive_items.len());
     let mut seen_instances = BTreeSet::new();
     let mut seen_stack_skus = BTreeSet::new();
+    let mut reserved_instance_by_sku: BTreeMap<String, u64> = BTreeMap::new();
+    for item in &request.receive_items {
+        if let Some(instance_id) = &item.instance_id
+            && let Some(instance) = world.vault_lookup_offer_instance(instance_id)
+            && instance_offer_is_available(&instance, world.world_time_ms)
+        {
+            *reserved_instance_by_sku.entry(instance.sku).or_insert(0) += 1;
+        }
+    }
     for (index, item) in request.receive_items.iter().enumerate() {
         let has_instance = item.instance_id.is_some();
         let has_sku = item.sku.is_some();
@@ -418,10 +438,7 @@ fn plan_receive(
                     instance.sku
                 )));
             }
-            let owned_by_house = instance.owner_id == HOUSE_RETAIL_ACTOR
-                && !instance.is_escrowed()
-                && !instance.is_collateral()
-                && !instance.is_locked_for(world.world_time_ms, TradePlatform::NonMarket);
+            let owned_by_house = instance_offer_is_available(&instance, world.world_time_ms);
             let available = u64::from(owned_by_house);
             let quote = instance_quote(world, &instance, Some(profile_id))?;
             let normal_unit = instance_normal_sale_cents(world, &instance, Some(profile_id))?;
@@ -475,11 +492,16 @@ fn plan_receive(
                 .catalog
                 .sku(&sku)
                 .ok_or_else(|| WorldError::InvalidSku(sku.clone()))?;
-            if !meta.stackable {
+            if !sku_bulk_purchasable(meta) {
                 return Err(WorldError::InvalidQty(format!(
                     "`{sku}` is a unique variant; use instance_id"
                 )));
             }
+            let kind = if sku_is_floatless_unique(meta) {
+                "bulk"
+            } else {
+                "stack"
+            };
             if !seen_stack_skus.insert(sku.clone()) {
                 return Err(WorldError::InvalidQty(format!(
                     "duplicate receive stack sku `{sku}`"
@@ -503,9 +525,19 @@ fn plan_receive(
                 .checked_mul(qty_i)
                 .ok_or_else(overflow_amount)?;
             let stock_units = world.vault_stock_units(&sku);
+            let reserved_instances = if sku_is_floatless_unique(meta) {
+                reserved_instance_by_sku.get(&sku).copied().unwrap_or(0)
+            } else {
+                0
+            };
             let available = quote
                 .promo_available_units
-                .unwrap_or_else(|| world.vault_purchasable_stock_units(&sku));
+                .unwrap_or_else(|| world.vault_purchasable_stock_units(&sku))
+                .saturating_sub(reserved_instances);
+            let promo_available_units = quote
+                .promo_available_units
+                .map(|units| units.saturating_sub(reserved_instances));
+            let stock_for_line = stock_units.saturating_sub(reserved_instances);
             let promo_remaining = quote.promo.as_ref().map(|promo| promo.remaining_qty);
             let valid = qty <= available;
             let reason = if valid {
@@ -513,7 +545,7 @@ fn plan_receive(
             } else {
                 Some(
                     if promo_remaining
-                        .is_some_and(|remaining| stock_units >= qty && remaining < qty)
+                        .is_some_and(|remaining| stock_for_line >= qty && remaining < qty)
                     {
                         "promo_changed".to_string()
                     } else {
@@ -523,7 +555,7 @@ fn plan_receive(
             };
             lines.push(ShopReceiveLineView {
                 index,
-                kind: "stack".to_string(),
+                kind: kind.to_string(),
                 instance_id: None,
                 sku,
                 qty,
@@ -541,7 +573,7 @@ fn plan_receive(
                 promo_end_at_ms: quote.promo.as_ref().map(|promo| promo.end_at_ms),
                 promo_remaining_qty: quote.promo.as_ref().map(|promo| promo.remaining_qty),
                 promo_qty_limit: quote.promo.as_ref().map(|promo| promo.qty_limit),
-                promo_available_units: quote.promo_available_units,
+                promo_available_units,
             });
         }
     }

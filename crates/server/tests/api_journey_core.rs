@@ -344,7 +344,7 @@ async fn journey_core_bootstrap_market_vault_inventory_items() {
     // Vault reads, checkout, promo and buyback after purchase lock expires.
     let vault_items = call(&app, Method::GET, "/api/vault/items?per_page=5", None, None).await;
     assert_eq!(vault_items.status, StatusCode::OK);
-    assert_eq!(vault_items.json["total"], 4108);
+    assert_eq!(vault_items.json["total"], 4100);
     let vdetail = call(
         &app,
         Method::GET,

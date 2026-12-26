@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -76,6 +76,8 @@ const vaultStack: VaultItemSummary = {
   edition: null,
   kind: 'stackable',
   stackable: true,
+  floatless: false,
+  bulk_purchasable: true,
   image: 'crate-4090.webp',
   liquidity_tier: 'high',
   tags: [],
@@ -131,9 +133,9 @@ const vaultKey: VaultItemSummary = {
   tradable: false,
 }
 
-function renderWithProviders(node: React.ReactNode) {
+function withProviders(node: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  return (
     <QueryClientProvider client={client}>
       <ToastProvider>
         <BasketProvider profileId="p_0001">
@@ -142,8 +144,12 @@ function renderWithProviders(node: React.ReactNode) {
           </VaultCartProvider>
         </BasketProvider>
       </ToastProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   )
+}
+
+function renderWithProviders(node: React.ReactNode) {
+  return render(withProviders(node))
 }
 
 describe('storefront shared SkinCards', () => {
@@ -261,7 +267,7 @@ describe('storefront shared SkinCards', () => {
     const row = screen.getByTestId('vault-list-row')
     expect(within(row).getByText('Not tradable')).toBeInTheDocument()
     expect(within(row).queryByText(/promo ends/)).not.toBeInTheDocument()
-    expect(within(row).getByText('Buy now')).toBeEnabled()
+    expect(within(row).getByRole('button', { name: /Buy now/ })).toBeEnabled()
     const off = within(row).getByText('Off')
     expect(off).toHaveClass('text-text3')
     expect(off).not.toHaveClass('text-loss')
@@ -436,4 +442,328 @@ describe('storefront shared SkinCards', () => {
     unmountSoldOutRow()
   })
 
+  it('bounds the VaultCard slider, passes selected qty to Buy now and adds qty to cart', async () => {
+    localStorage.removeItem('vault730_cart_p_0001')
+    const onQuickBuy = vi.fn()
+    const { unmount } = renderWithProviders(
+      <VaultCard
+        item={vaultStack}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+        onQuickBuy={onQuickBuy}
+      />,
+    )
+    const card = screen.getByTestId('vault-card')
+    const slider = within(card).getByTestId('vault-qty-slider')
+    expect(slider).toHaveAttribute('min', '1')
+    expect(slider).toHaveAttribute('max', '10')
+    expect(within(card).getByTestId('vault-qty-readout')).toHaveTextContent('×1')
+
+    fireEvent.change(slider, { target: { value: '4' } })
+    expect(within(card).getByTestId('vault-qty-readout')).toHaveTextContent('×4')
+    expect(within(card).getByRole('button', { name: /Buy now/ })).toHaveTextContent(
+      'Buy now · $9.60',
+    )
+
+    fireEvent.click(within(card).getByRole('button', { name: /Buy now/ }))
+    expect(onQuickBuy).toHaveBeenCalledWith(vaultStack, 4)
+
+    localStorage.removeItem('vault730_cart_p_0001')
+    const addButton = within(card).getByRole('button', {
+      name: /Add Enfu Sticker Capsule ×4 to VAULT730 cart/,
+    })
+    expect(addButton).toHaveAccessibleName(/×4/)
+    fireEvent.click(addButton)
+    await waitFor(() => {
+      const stored = JSON.parse(
+        localStorage.getItem('vault730_cart_p_0001') ?? '[]',
+      ) as Array<{ kind: string; sku: string; qty: number }>
+      expect(stored).toHaveLength(1)
+      expect(stored[0]).toMatchObject({ kind: 'stack', sku: 'crate-4090_stack', qty: 4 })
+    })
+    unmount()
+  })
+
+  it('clamps VaultCard qty when the server max changes and hides the slider at max 1/sold out', async () => {
+    localStorage.removeItem('vault730_cart_p_0001')
+    const onQuickBuy = vi.fn()
+    const { rerender, unmount } = render(
+      withProviders(
+        <VaultCard
+          item={vaultStack}
+          watched={false}
+          onToggleWatch={vi.fn()}
+          worldTimeMs={1_766_210_000_000}
+          onQuickBuy={onQuickBuy}
+        />,
+      ),
+    )
+    const slider = screen.getByTestId('vault-qty-slider')
+    fireEvent.change(slider, { target: { value: '8' } })
+    expect(screen.getByTestId('vault-qty-readout')).toHaveTextContent('×8')
+
+    // Simulate a refreshed server payload with a lower stock max.
+    rerender(
+      withProviders(
+        <VaultCard
+          item={{ ...vaultStack, stock_units: 2 }}
+          watched={false}
+          onToggleWatch={vi.fn()}
+          worldTimeMs={1_766_210_000_000}
+          onQuickBuy={onQuickBuy}
+        />,
+      ),
+    )
+    expect(screen.getByTestId('vault-qty-slider')).toHaveAttribute('max', '2')
+    expect(screen.getByTestId('vault-qty-readout')).toHaveTextContent('×2')
+    expect(screen.getByRole('button', { name: /Buy now/ })).toHaveTextContent('Buy now · $4.80')
+    unmount()
+
+    const { unmount: unmountSingle } = renderWithProviders(
+      <VaultCard
+        item={{ ...vaultStack, stock_units: 1 }}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+        onQuickBuy={onQuickBuy}
+      />,
+    )
+    expect(screen.queryByTestId('vault-qty-control')).not.toBeInTheDocument()
+    unmountSingle()
+
+    renderWithProviders(
+      <VaultCard
+        item={{ ...vaultStack, stock_units: 0 }}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+        onQuickBuy={onQuickBuy}
+      />,
+    )
+    expect(screen.queryByTestId('vault-qty-control')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Sold out/ })).toBeDisabled()
+  })
+
+  it('treats floatless VaultCard items as bulk quantity cards and suppresses false floats', async () => {
+    localStorage.removeItem('vault730_cart_p_0001')
+    const floatless: VaultItemSummary = {
+      ...vaultStack,
+      sku: 'knife-vanilla_fn_normal',
+      base_id: 'knife-vanilla',
+      name: '★ Knife',
+      base_name: '★ Knife',
+      category: 'knives',
+      category_name: 'Knives',
+      kind: 'unique_skin_variant',
+      stackable: false,
+      floatless: true,
+      bulk_purchasable: true,
+      wear: null,
+      wear_name: null,
+      edition: null,
+      stock_units: 5,
+      sale_cents: 10_000,
+      preview_float_micro: 0,
+      preview_float_percentile_bps: 0,
+      preview_float_tier: 'min_float',
+      preview_float_badges: ['min_float'],
+    }
+    const onQuickBuy = vi.fn()
+    renderWithProviders(
+      <VaultCard
+        item={floatless}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+        onQuickBuy={onQuickBuy}
+      />,
+    )
+    const card = screen.getByTestId('vault-card')
+    expect(within(card).queryByText('0.0000')).not.toBeInTheDocument()
+    expect(within(card).queryByText(/Min float/)).not.toBeInTheDocument()
+    expect(within(card).getByText('Bulk')).toBeInTheDocument()
+    expect(within(card).getByTestId('vault-qty-slider')).toHaveAttribute('max', '5')
+    expect(within(card).queryByRole('link', { name: /Choose instance/ })).not.toBeInTheDocument()
+
+    fireEvent.change(within(card).getByTestId('vault-qty-slider'), { target: { value: '3' } })
+    fireEvent.click(within(card).getByRole('button', { name: /Buy now/ }))
+    expect(onQuickBuy).toHaveBeenCalledWith(floatless, 3)
+
+    localStorage.removeItem('vault730_cart_p_0001')
+    fireEvent.click(
+      within(card).getByRole('button', { name: /Add ★ Knife ×3 to VAULT730 cart/ }),
+    )
+    await waitFor(() => {
+      const stored = JSON.parse(
+        localStorage.getItem('vault730_cart_p_0001') ?? '[]',
+      ) as Array<{ kind: string; sku: string; qty: number }>
+      expect(stored[0]).toMatchObject({
+        kind: 'bulk',
+        sku: 'knife-vanilla_fn_normal',
+        qty: 3,
+      })
+    })
+  })
+
+  it('labels floatless StatTrak cards as Bulk and suppresses false market floats', () => {
+    const floatlessStatTrak: VaultItemSummary = {
+      ...vaultStack,
+      sku: 'knife-vanilla-st_fn_stattrak',
+      base_id: 'knife-vanilla-st',
+      name: '★ StatTrak™ Knife',
+      base_name: '★ StatTrak™ Knife',
+      kind: 'unique_skin_variant',
+      stackable: false,
+      floatless: true,
+      bulk_purchasable: true,
+      edition: 'stattrak',
+      wear: null,
+      wear_name: null,
+      stock_units: 5,
+      sale_cents: 10_000,
+    }
+    const { unmount } = renderWithProviders(
+      <VaultCard
+        item={floatlessStatTrak}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+        onQuickBuy={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('vault-card')).toHaveTextContent('StatTrak™ · Bulk')
+    expect(screen.getByTestId('vault-card')).not.toHaveTextContent('0.0000')
+    unmount()
+
+    renderWithProviders(
+      <VaultListRow
+        item={floatlessStatTrak}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+        onQuickBuy={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('vault-list-row')).toHaveTextContent('StatTrak™ · Bulk')
+    expect(screen.queryByText('Instance')).not.toBeInTheDocument()
+
+    renderWithProviders(
+      <MarketCard
+        item={{
+          ...marketStack,
+          sku: 'knife-vanilla_fn_normal',
+          name: '★ Knife',
+          base_name: '★ Knife',
+          kind: 'unique_skin_variant',
+          stackable: false,
+          floatless: true,
+          preview_float_micro: 0,
+          preview_float_percentile_bps: 0,
+          preview_float_tier: 'min_float',
+          preview_float_badges: ['min_float'],
+          min_float_micro: null,
+          max_float_micro: null,
+        }}
+        watched={false}
+        onToggleWatch={vi.fn()}
+      />,
+    )
+    const marketCard = screen.getByTestId('market-card')
+    expect(within(marketCard).getByText('Floatless')).toBeInTheDocument()
+    expect(within(marketCard).queryByText('0.0000')).not.toBeInTheDocument()
+    expect(within(marketCard).queryByText(/Min float/)).not.toBeInTheDocument()
+  })
+
+  it('clamps VaultListRow quantity on stock changes and hides the slider when max is 1 or sold out', () => {
+    const onQuickBuy = vi.fn()
+    const { rerender } = renderWithProviders(
+      <VaultListRow
+        item={{ ...vaultStack, stock_units: 10 }}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+        onQuickBuy={onQuickBuy}
+      />,
+    )
+    const row = screen.getByTestId('vault-list-row')
+    fireEvent.change(within(row).getByTestId('vault-qty-slider'), { target: { value: '8' } })
+    expect(within(row).getByTestId('vault-qty-readout')).toHaveTextContent('×8')
+
+    rerender(
+      withProviders(
+        <VaultListRow
+          item={{ ...vaultStack, stock_units: 3 }}
+          watched={false}
+          onToggleWatch={vi.fn()}
+          worldTimeMs={1_766_210_000_000}
+          onQuickBuy={onQuickBuy}
+        />,
+      ),
+    )
+    expect(screen.getByTestId('vault-qty-slider')).toHaveAttribute('max', '3')
+    expect(screen.getByTestId('vault-qty-readout')).toHaveTextContent('×3')
+    fireEvent.click(screen.getByRole('button', { name: /Buy now/ }))
+    expect(onQuickBuy).toHaveBeenCalledWith({ ...vaultStack, stock_units: 3 }, 3)
+
+    rerender(
+      withProviders(
+        <VaultListRow
+          item={{ ...vaultStack, stock_units: 1 }}
+          watched={false}
+          onToggleWatch={vi.fn()}
+          worldTimeMs={1_766_210_000_000}
+          onQuickBuy={onQuickBuy}
+        />,
+      ),
+    )
+    expect(screen.queryByTestId('vault-qty-slider')).not.toBeInTheDocument()
+
+    rerender(
+      withProviders(
+        <VaultListRow
+          item={{ ...vaultStack, stock_units: 0 }}
+          watched={false}
+          onToggleWatch={vi.fn()}
+          worldTimeMs={1_766_210_000_000}
+          onQuickBuy={onQuickBuy}
+        />,
+      ),
+    )
+    expect(screen.queryByTestId('vault-qty-slider')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Sold out/ })).toBeDisabled()
+  })
+
+  it('renders the VaultListRow slider and passes selected qty to Buy now and cart', async () => {
+    localStorage.removeItem('vault730_cart_p_0001')
+    const onQuickBuy = vi.fn()
+    renderWithProviders(
+      <VaultListRow
+        item={vaultStack}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+        onQuickBuy={onQuickBuy}
+      />,
+    )
+    const row = screen.getByTestId('vault-list-row')
+    fireEvent.change(within(row).getByTestId('vault-qty-slider'), { target: { value: '6' } })
+    expect(within(row).getByTestId('vault-qty-readout')).toHaveTextContent('×6')
+    expect(within(row).getByRole('button', { name: /Buy now/ })).toHaveTextContent(
+      'Buy now · $14.40',
+    )
+    fireEvent.click(within(row).getByRole('button', { name: /Buy now/ }))
+    expect(onQuickBuy).toHaveBeenCalledWith(vaultStack, 6)
+
+    localStorage.removeItem('vault730_cart_p_0001')
+    fireEvent.click(
+      within(row).getByRole('button', { name: /Add Enfu Sticker Capsule ×6 to VAULT730 cart/ }),
+    )
+    await waitFor(() => {
+      const stored = JSON.parse(
+        localStorage.getItem('vault730_cart_p_0001') ?? '[]',
+      ) as Array<{ qty: number }>
+      expect(stored[0]?.qty).toBe(6)
+    })
+  })
 })

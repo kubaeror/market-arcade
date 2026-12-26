@@ -206,6 +206,9 @@ pub struct TradeInventoryItem {
     /// Float in micro-units for unique instances.
     #[serde(default)]
     pub float_micro: Option<i64>,
+    /// Whether the SKU is a floatless unique variant (suppress false floats).
+    #[serde(default)]
+    pub floatless: bool,
     /// Applied stickers (instances only, ordered by slot).
     #[serde(default)]
     pub stickers: Vec<TradeStickerPreview>,

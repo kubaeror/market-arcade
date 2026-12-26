@@ -675,6 +675,13 @@ fn margin_call_grace_cure_liquidation_public_prints_and_no_negative_wallet() {
     for entry in &liquidation_prints {
         assert_eq!(entry.buyer_id, HOUSE_LIQUIDATION_ACTOR);
         assert!(entry.unit_price_cents > 0);
+        assert_eq!(
+            world
+                .vault_effective_sku_state(&entry.sku)
+                .buyback_pressure_bps,
+            0,
+            "liquidation prints must not add buyback pressure"
+        );
     }
     let balance_after = world.venue_balance(&actor, Wallet::Vault);
     assert!(balance_after >= 0);

@@ -25,7 +25,8 @@ use crate::games::state::{
     GameOutcomeWire, GameRecord, GameValidationIssue,
 };
 use crate::games::value::{
-    intrinsic_instance_value_cents, unique_authored_bounds, world_usable_reference_price_cents,
+    intrinsic_instance_value_cents_for_meta, unique_authored_bounds,
+    world_usable_reference_price_cents,
 };
 use crate::ledger::LedgerKind;
 use crate::progression::time::week_index;
@@ -843,9 +844,10 @@ impl World {
                     let float_micro = rolled.float_micro.clamp(lo, hi);
                     let (pattern_tier, _) =
                         pattern_for_catalog(&trial.catalog, &entry.sku, rolled.pattern_seed);
-                    intrinsic_instance_value_cents(
+                    intrinsic_instance_value_cents_for_meta(
                         &trial.rules.crafting,
                         reference,
+                        meta,
                         float_micro,
                         pattern_tier.as_deref(),
                     )

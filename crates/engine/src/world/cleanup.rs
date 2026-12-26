@@ -5,7 +5,8 @@
 //! Before non-tradables were enforced, snapshots could contain open Market
 //! orders/icebergs/ladders, Vault promos, Exchange offers, Quiet deals and
 //! indications, Wanted ads and live Lot House lots referencing keys or the
-//! five collectible medal/trophy kinds. Hydration cancels/refunds that legacy
+//! extended non-tradable classification (keys, collectibles and souvenir-only
+//! stickers). Hydration cancels/refunds that legacy
 //! state through the standard escrow/refund helpers (never touching
 //! profile-owned items), restoring the persisted `revision` so loading a
 //! snapshot remains revision-neutral. The routine is idempotent: clean worlds
@@ -46,6 +47,8 @@ pub struct NonTradableCleanup {
     pub cancelled_wanted_ads: usize,
     /// Cancelled live Lot House lots containing non-tradables.
     pub cancelled_lots: usize,
+    /// Removed legacy game favorite target SKUs that are souvenir-only.
+    pub removed_game_favorite_targets: usize,
     /// Failed Market cancel attempts during cleanup (normally 0). Recorded
     /// instead of silently swallowing cancel errors; a post-cleanup
     /// validation/test can assert this stays zero for valid legacy state.
@@ -68,6 +71,7 @@ impl NonTradableCleanup {
             .saturating_add(self.cancelled_quiet_deals)
             .saturating_add(self.cancelled_wanted_ads)
             .saturating_add(self.cancelled_lots)
+            .saturating_add(self.removed_game_favorite_targets)
     }
 }
 
@@ -283,6 +287,21 @@ impl crate::world::World {
                 .promo_campaigns
                 .retain(|campaign| !campaigns_to_drop.contains(&campaign.id));
             stats.dropped_campaigns = campaigns_to_drop.len();
+        }
+
+        // 3b. Legacy game favorite targets on non-tradables (souvenir-only
+        // stickers, non-tradable collectibles, keys) are dropped so favorites
+        // stay consistent with Upgrader target eligibility.
+        for profile in self.games.profiles.values_mut() {
+            let before = profile.preferences.favorite_target_skus.len();
+            profile
+                .preferences
+                .favorite_target_skus
+                .retain(|sku| catalog.sku_is_tradable(sku));
+            stats.removed_game_favorite_targets =
+                stats.removed_game_favorite_targets.saturating_add(
+                    before.saturating_sub(profile.preferences.favorite_target_skus.len()),
+                );
         }
 
         // 4. Open Exchange offers referencing non-tradables (no escrow held).

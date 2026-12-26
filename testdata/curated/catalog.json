@@ -125223,10 +125223,10 @@
       "stat_trak_chance_bps": 0,
       "drop_table": [
         {
-          "target_base_id": "collectible-6108",
-          "target_sku": "collectible-6108_stack",
+          "target_base_id": "collectible-6114",
+          "target_sku": "collectible-6114_stack",
           "target_kind": "stackable",
-          "target_type": "collectible",
+          "target_type": "pin",
           "rarity": "rarity_rare",
           "group": "rarity_rare",
           "probability_bps": 2671,
@@ -125235,10 +125235,10 @@
           "stat_trak_sku": null
         },
         {
-          "target_base_id": "collectible-6110",
-          "target_sku": "collectible-6110_stack",
+          "target_base_id": "collectible-6113",
+          "target_sku": "collectible-6113_stack",
           "target_kind": "stackable",
-          "target_type": "collectible",
+          "target_type": "pin",
           "rarity": "rarity_rare",
           "group": "rarity_rare",
           "probability_bps": 2671,
@@ -125247,10 +125247,10 @@
           "stat_trak_sku": null
         },
         {
-          "target_base_id": "collectible-6111",
-          "target_sku": "collectible-6111_stack",
+          "target_base_id": "collectible-6124",
+          "target_sku": "collectible-6124_stack",
           "target_kind": "stackable",
-          "target_type": "collectible",
+          "target_type": "pin",
           "rarity": "rarity_rare",
           "group": "rarity_rare",
           "probability_bps": 2671,
@@ -125259,10 +125259,10 @@
           "stat_trak_sku": null
         },
         {
-          "target_base_id": "collectible-6105",
-          "target_sku": "collectible-6105_stack",
+          "target_base_id": "collectible-6117",
+          "target_sku": "collectible-6117_stack",
           "target_kind": "stackable",
-          "target_type": "collectible",
+          "target_type": "pin",
           "rarity": "rarity_mythical",
           "group": "rarity_mythical",
           "probability_bps": 1603,
@@ -125271,10 +125271,10 @@
           "stat_trak_sku": null
         },
         {
-          "target_base_id": "collectible-6104",
-          "target_sku": "collectible-6104_stack",
+          "target_base_id": "collectible-6130",
+          "target_sku": "collectible-6130_stack",
           "target_kind": "stackable",
-          "target_type": "collectible",
+          "target_type": "pin",
           "rarity": "rarity_legendary",
           "group": "rarity_legendary",
           "probability_bps": 320,
@@ -125283,10 +125283,10 @@
           "stat_trak_sku": null
         },
         {
-          "target_base_id": "collectible-6102",
-          "target_sku": "collectible-6102_stack",
+          "target_base_id": "collectible-6133",
+          "target_sku": "collectible-6133_stack",
           "target_kind": "stackable",
-          "target_type": "collectible",
+          "target_type": "pin",
           "rarity": "rarity_ancient",
           "group": "rarity_ancient",
           "probability_bps": 64,

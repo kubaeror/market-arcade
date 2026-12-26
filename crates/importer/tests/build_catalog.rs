@@ -3,8 +3,8 @@
 use importer::builder::build_catalog;
 use importer::selection::Selection;
 use importer::source::{
-    SourceBundle, SourceCollectible, SourceCollection, SourceCrate, SourceKey, SourceSkin,
-    SourceSticker, SourceVariant,
+    SourceBundle, SourceCollectible, SourceCollection, SourceCrate, SourceKey, SourceLooseNamed,
+    SourceNamed, SourceSkin, SourceSticker, SourceVariant,
 };
 
 const SELECTION: Selection = Selection {
@@ -275,6 +275,108 @@ fn builds_keyed_case_and_keyless_capsule_drop_tables() {
     assert_eq!(capsule.drop_table[0].target_sku, "sticker-test_stack");
     assert_eq!(capsule.drop_table[0].target_kind, "stackable");
     assert_eq!(capsule.drop_table[0].stat_trak_chance_bps, 0);
+}
+
+#[test]
+fn curated_sticker_souvenir_only_detection_and_tag() {
+    let tournament = || {
+        Some(SourceLooseNamed {
+            id: None,
+            name: "Katowice 2014".to_owned(),
+        })
+    };
+
+    // No crate + tournament => souvenir-only with additive tag.
+    let mut source = fixture();
+    source.stickers[0].crates.clear();
+    source.stickers[0].tournament = tournament();
+    let built = build_catalog(
+        &source,
+        &SELECTION,
+        "2026-12-20T00:00:00Z",
+        "https://example.invalid/api/en/",
+    )
+    .unwrap();
+    let base = built
+        .catalog
+        .base_items
+        .iter()
+        .find(|base| base.id == "sticker-test")
+        .unwrap();
+    assert!(base.souvenir_only);
+    let sku = built
+        .catalog
+        .skus
+        .iter()
+        .find(|sku| sku.id == "sticker-test_stack")
+        .unwrap();
+    assert!(sku.tags.iter().any(|tag| tag == "souvenir_only"));
+
+    // No crate + no tournament => regular sticker, not souvenir-only.
+    let source = fixture();
+    let built = build_catalog(
+        &source,
+        &SELECTION,
+        "2026-12-20T00:00:00Z",
+        "https://example.invalid/api/en/",
+    )
+    .unwrap();
+    let base = built
+        .catalog
+        .base_items
+        .iter()
+        .find(|base| base.id == "sticker-test")
+        .unwrap();
+    assert!(!base.souvenir_only);
+
+    // Crate source + tournament => regular capsule sticker.
+    let mut source = fixture();
+    source.stickers[0].tournament = tournament();
+    source.stickers[0].crates = vec![SourceNamed {
+        id: "crate-cap".to_owned(),
+        name: "Test Capsule".to_owned(),
+    }];
+    let built = build_catalog(
+        &source,
+        &SELECTION,
+        "2026-12-20T00:00:00Z",
+        "https://example.invalid/api/en/",
+    )
+    .unwrap();
+    let base = built
+        .catalog
+        .base_items
+        .iter()
+        .find(|base| base.id == "sticker-test")
+        .unwrap();
+    assert!(!base.souvenir_only);
+    let sku = built
+        .catalog
+        .skus
+        .iter()
+        .find(|sku| sku.id == "sticker-test_stack")
+        .unwrap();
+    assert!(!sku.tags.iter().any(|tag| tag == "souvenir_only"));
+}
+
+#[test]
+fn container_builder_passes_source_market_hash_name() {
+    let mut source = fixture();
+    source.crates[0].market_hash_name = Some("Test Case".to_owned());
+    let built = build_catalog(
+        &source,
+        &SELECTION,
+        "2026-12-20T00:00:00Z",
+        "https://example.invalid/api/en/",
+    )
+    .unwrap();
+    let sku = built
+        .catalog
+        .skus
+        .iter()
+        .find(|sku| sku.id == "crate-test_stack")
+        .unwrap();
+    assert_eq!(sku.market_hash_name.as_deref(), Some("Test Case"));
 }
 
 #[test]

@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
 import type { VaultItemSummary } from '../../api/types'
-import { maxOrderableQty, variantLineFor } from './vaultCardHelpers'
+import {
+  isBulkPurchasable,
+  isBulkUnique,
+  maxOrderableQty,
+  variantLineFor,
+  vaultCartLineKind,
+  vaultVariantLine,
+} from './vaultCardHelpers'
 
 describe('vaultCardHelpers', () => {
   it('builds stable variant lines for stackable and unique items', () => {
@@ -10,6 +17,26 @@ describe('vaultCardHelpers', () => {
       'Field-Tested · StatTrak™',
     )
     expect(variantLineFor({ stackable: false, wear_name: null, edition: null })).toBe('')
+    expect(vaultVariantLine({ stackable: true })).toBe('Stackable')
+    expect(
+      vaultVariantLine({ stackable: false, bulk_purchasable: true, wear_name: null, edition: null }),
+    ).toBe('Bulk')
+    expect(
+      vaultVariantLine({
+        stackable: false,
+        bulk_purchasable: true,
+        wear_name: null,
+        edition: 'stattrak',
+      }),
+    ).toBe('StatTrak™ · Bulk')
+    expect(
+      vaultVariantLine({
+        stackable: false,
+        bulk_purchasable: false,
+        wear_name: 'Field-Tested',
+        edition: 'normal',
+      }),
+    ).toBe('Field-Tested · Normal')
   })
 
   it('ignores promo remaining qty for non-tradable keys and returns stock units', () => {
@@ -64,4 +91,16 @@ describe('vaultCardHelpers', () => {
     ).toBe(0)
   })
 
+  it('mirrors the server bulk_purchasable predicate for stackables and floatless uniques', () => {
+    expect(isBulkPurchasable({ stackable: true, bulk_purchasable: true })).toBe(true)
+    expect(isBulkPurchasable({ stackable: false, bulk_purchasable: true })).toBe(true)
+    expect(isBulkPurchasable({ stackable: false, bulk_purchasable: false })).toBe(false)
+    // Legacy payloads without the additive flag fall back to stackable.
+    expect(isBulkPurchasable({ stackable: true })).toBe(true)
+    expect(isBulkPurchasable({ stackable: false })).toBe(false)
+    expect(isBulkUnique({ stackable: false, bulk_purchasable: true })).toBe(true)
+    expect(isBulkUnique({ stackable: true, bulk_purchasable: true })).toBe(false)
+    expect(vaultCartLineKind({ stackable: false, bulk_purchasable: true })).toBe('bulk')
+    expect(vaultCartLineKind({ stackable: true, bulk_purchasable: true })).toBe('stack')
+  })
 })

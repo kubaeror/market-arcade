@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use domain::catalog::{Catalog, parse_catalog};
 use domain::content::ContentBundle;
-use domain::enums::Difficulty;
+use domain::enums::{Difficulty, LockKind};
 use domain::games::{
     ELIGIBLE_GAME_CATEGORIES, GAME_FEED_LIMIT, GAME_HISTORY_LIMIT, GAME_HISTORY_RECORD_MAX_BYTES,
     GAME_SEASON_DAYS, GamesArtifact, parse_games_artifact,
@@ -38,7 +38,7 @@ const STAKE_STACK: &str = "sticker-34_stack";
 const TARGET_STACK_A: &str = "keychain-5_stack";
 const TARGET_STACK_B: &str = "agent-4619_stack";
 const TARGET_STACK_C: &str = "music_kit-29_stack";
-const TARGET_STACK_D: &str = "collectible-6130_stack";
+const TARGET_STACK_D: &str = "sticker-103_stack";
 const TARGET_STACK_E: &str = "patch-4562_stack";
 const UNIQUE_SKU: &str = "skin-24736fc09703_fn_normal";
 
@@ -782,58 +782,85 @@ fn stack_lots_filter_sort_half_up_basis_and_preserve_remaining() {
         .expect("other profile")
         .id;
 
+    let locked_until = world.world_time_ms + 5_000;
+    let spec = |owner: &str,
+                qty: u64,
+                basis: i64,
+                source: &str,
+                acquired_at_ms: i64,
+                promo: bool,
+                unlock: Option<i64>,
+                collateral: Option<&str>| engine::StackMintSpec {
+        owner_id: owner.to_string(),
+        sku: STAKE_STACK.to_string(),
+        qty,
+        cost_basis_total_cents: basis,
+        source: source.to_string(),
+        origin_source: "market".to_string(),
+        unlock_at_ms: unlock,
+        lock_kind: unlock.map(|_| LockKind::Purchase),
+        promo_purchase: promo,
+        collateral_id: collateral.map(str::to_string),
+        acquired_at_ms: Some(acquired_at_ms),
+        ..engine::StackMintSpec::default()
+    };
     let lot_a = world
-        .mint_stack(&profile, STAKE_STACK, 3, 1_000, "market", None, None)
+        .mint_stack_with_metadata(spec(&profile, 3, 1_000, "market", 100, false, None, None))
         .expect("lot a");
     let lot_b = world
-        .mint_stack(&profile, STAKE_STACK, 5, 9_999, "promo", None, None)
+        .mint_stack_with_metadata(spec(&profile, 5, 9_999, "promo", 50, true, None, None))
         .expect("lot b");
     let lot_c = world
-        .mint_stack(&profile, STAKE_STACK, 5, 9_999, "market", None, None)
+        .mint_stack_with_metadata(spec(
+            &profile,
+            5,
+            9_999,
+            "market",
+            60,
+            false,
+            Some(locked_until),
+            None,
+        ))
         .expect("lot c");
     let lot_d = world
-        .mint_stack(&profile, STAKE_STACK, 5, 9_999, "market", None, None)
+        .mint_stack_with_metadata(spec(
+            &profile,
+            5,
+            9_999,
+            "market",
+            70,
+            false,
+            None,
+            Some("credit_1"),
+        ))
         .expect("lot d");
     let lot_e = world
-        .mint_stack(&profile, STAKE_STACK, 3, 1_000, "market", None, None)
+        .mint_stack_with_metadata(spec(
+            &profile,
+            3,
+            1_000,
+            "market_alt",
+            200,
+            false,
+            None,
+            None,
+        ))
         .expect("lot e");
     let lot_f = world
-        .mint_stack(&profile, STAKE_STACK, 2, 500, "market", None, None)
+        .mint_stack_with_metadata(spec(&profile, 2, 500, "market_f", 200, false, None, None))
         .expect("lot f");
     let other_lot = world
-        .mint_stack(&other_profile, STAKE_STACK, 9, 9_000, "market", None, None)
+        .mint_stack_with_metadata(spec(
+            &other_profile,
+            9,
+            9_000,
+            "market",
+            10,
+            false,
+            None,
+            None,
+        ))
         .expect("other lot");
-    {
-        let stack = world.inventory.stacks.get_mut(&lot_a).expect("a");
-        stack.acquired_at_ms = 100;
-    }
-    {
-        let stack = world.inventory.stacks.get_mut(&lot_b).expect("b");
-        stack.acquired_at_ms = 50;
-        stack.promo_purchase = true;
-    }
-    {
-        let stack = world.inventory.stacks.get_mut(&lot_c).expect("c");
-        stack.acquired_at_ms = 60;
-        stack.unlock_at_ms = Some(world.world_time_ms + 5_000);
-    }
-    {
-        let stack = world.inventory.stacks.get_mut(&lot_d).expect("d");
-        stack.acquired_at_ms = 70;
-        stack.collateral_id = Some("credit_1".to_string());
-    }
-    {
-        let stack = world.inventory.stacks.get_mut(&lot_e).expect("e");
-        stack.acquired_at_ms = 200;
-    }
-    {
-        let stack = world.inventory.stacks.get_mut(&lot_f).expect("f");
-        stack.acquired_at_ms = 200;
-    }
-    {
-        let stack = world.inventory.stacks.get_mut(&other_lot).expect("o");
-        stack.acquired_at_ms = 10;
-    }
 
     let snapshot_before = serde_json::to_vec(&world).expect("snapshot");
     let request = UpgradeRequest {
@@ -1047,6 +1074,11 @@ fn target_allowlist_usable_price_non_vanilla_and_strictly_higher() {
         let preview = world
             .preview_upgrade(&profile, &single_request(1, &sku))
             .expect("preview");
+        if category == "collectibles" {
+            assert!(!preview.valid, "collectibles are non-tradable targets");
+            assert_eq!(error_codes(&preview), vec!["item_not_tradable"]);
+            continue;
+        }
         assert!(preview.valid, "category {category}: {:?}", preview.errors);
         assert_eq!(
             preview.preview.expect("data").steps[0].target_category,
@@ -2922,15 +2954,15 @@ fn notifications_and_feed_bounded_on_wins() {
         105
     );
     assert!(profile_data.journal.len() <= MAX_JOURNAL_ENTRIES);
-    assert_eq!(
-        world
-            .inventory
-            .stacks
-            .values()
-            .filter(|stack| stack.owner_id == profile)
-            .count(),
-        105
-    );
+    let delivered: Vec<_> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == profile)
+        .collect();
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(delivered[0].sku, TARGET_STACK_A);
+    assert_eq!(delivered[0].qty, 105);
 }
 
 #[test]
@@ -2942,7 +2974,7 @@ fn non_tradable_items_are_rejected_as_stakes_targets_and_search_rows() {
     set_price(&mut world, target, 100_000);
     world
         .mint_stack(&profile, hidden, 1, 1_000, "market", None, None)
-        .expect("mint hidden collectible");
+        .expect("mint collectible");
     world
         .mint_stack(&profile, key, 1, 1_000, "market", None, None)
         .expect("mint key");

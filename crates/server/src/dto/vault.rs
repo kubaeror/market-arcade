@@ -60,6 +60,12 @@ pub struct VaultItemSummary {
     pub kind: String,
     /// Whether quantity-based.
     pub stackable: bool,
+    /// Whether the SKU is a floatless unique variant (no float/pattern
+    /// attributes; no fake `0.0000` float should be rendered).
+    pub floatless: bool,
+    /// Whether SKU + quantity purchase lines are accepted (stackables and
+    /// floatless uniques).
+    pub bulk_purchasable: bool,
     /// Image filename.
     pub image: String,
     /// Liquidity tier.
@@ -129,9 +135,10 @@ pub struct VaultItemSummary {
     /// True when the current price is an active promo price (purchase carries
     /// the promo-purchase buyback guard).
     pub promo_purchase: bool,
-    /// Whether the SKU is tradable at player venues (false for keys and the
-    /// five hidden collectible medal/trophy kinds). Keys remain purchasable
-    /// here at normal price without promos or buyback.
+    /// Whether the SKU is tradable at player venues (`false` for keys,
+    /// collectibles and souvenir-only stickers). Collectibles and souvenir-only
+    /// stickers are hidden from Vault retail; keys remain purchasable here at
+    /// normal price without promos or buyback.
     pub tradable: bool,
 }
 
@@ -159,8 +166,11 @@ pub struct VaultItemsResponse {
 pub struct VaultInstanceSummary {
     /// Instance id.
     pub id: String,
-    /// Float in micro-units.
-    pub float_micro: i64,
+    /// Float in micro-units (`None` for floatless instances; never render a
+    /// fake `0.0000`).
+    pub float_micro: Option<i64>,
+    /// Whether the SKU is a floatless unique variant.
+    pub floatless: bool,
     /// Variant minimum float in micro-units.
     pub min_float_micro: Option<i64>,
     /// Variant maximum float in micro-units.
@@ -175,11 +185,11 @@ pub struct VaultInstanceSummary {
     pub wear: Option<String>,
     /// Edition.
     pub edition: Option<String>,
-    /// Pattern seed.
+    /// Pattern seed (`None` for floatless instances).
     pub pattern_seed: Option<u32>,
-    /// Pattern label.
+    /// Pattern label (`None` for floatless instances).
     pub pattern_label: Option<String>,
-    /// Pattern tier.
+    /// Pattern tier (`None` for floatless instances).
     pub pattern_tier: Option<String>,
     /// Applied stickers.
     pub stickers: Vec<AppliedSticker>,

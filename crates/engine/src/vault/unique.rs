@@ -5,10 +5,59 @@
 use domain::content::config::CraftingConfig;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog_index::SkuMeta;
 use crate::inventory::ItemInstance;
 use crate::items::stickers::{sticker_cashout_uplift_cents, sticker_uplift_cents};
 use crate::valuation::mul_div_sat;
 use crate::vault::pricing::round_bps;
+
+/// Whether `meta` is a floatless unique SKU: a non-stackable variant with
+/// neither float bound authored (for example vanilla knives).
+#[must_use]
+pub fn sku_is_floatless_unique(meta: &SkuMeta) -> bool {
+    !meta.stackable && meta.min_float_micro.is_none() && meta.max_float_micro.is_none()
+}
+
+/// Whether `meta` supports SKU + quantity purchase lines (stackables and
+/// floatless uniques).
+#[must_use]
+pub fn sku_bulk_purchasable(meta: &SkuMeta) -> bool {
+    meta.stackable || sku_is_floatless_unique(meta)
+}
+
+/// Normalizes generated `(float_micro, pattern_seed)` attributes for a SKU.
+///
+/// Floatless unique SKUs have no authored float/pattern attributes, so every
+/// mint path stores `(0, 0)` instead of random generated values. Other SKUs
+/// keep their drawn attributes unchanged.
+#[must_use]
+pub fn normalize_unique_attributes(
+    meta: &SkuMeta,
+    float_micro: i64,
+    pattern_seed: u32,
+) -> (i64, u32) {
+    if sku_is_floatless_unique(meta) {
+        (0, 0)
+    } else {
+        (float_micro, pattern_seed)
+    }
+}
+
+/// Deterministic pattern `(tier, label)` for a SKU/seed, suppressed to
+/// `(None, None)` for floatless unique SKUs.
+#[must_use]
+pub fn unique_pattern_attributes(
+    catalog: &crate::catalog_index::CatalogIndex,
+    meta: &SkuMeta,
+    sku: &str,
+    pattern_seed: u32,
+) -> (Option<String>, Option<String>) {
+    if sku_is_floatless_unique(meta) {
+        (None, None)
+    } else {
+        pattern_for_catalog(catalog, sku, pattern_seed)
+    }
+}
 
 /// Attribute premium breakdown for one unique instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -186,6 +235,36 @@ pub fn pattern_premium_bps(tier: Option<&str>, cfg: &CraftingConfig) -> i64 {
     }
 }
 
+fn is_floatless_instance(world: &crate::world::World, instance: &ItemInstance) -> bool {
+    world
+        .catalog
+        .sku(&instance.sku)
+        .is_some_and(sku_is_floatless_unique)
+}
+
+/// Float and pattern premiums for an instance in bps, each already zeroed for
+/// floatless unique SKUs.
+fn float_pattern_premium_bps(world: &crate::world::World, instance: &ItemInstance) -> (i64, i64) {
+    if is_floatless_instance(world, instance) {
+        return (0, 0);
+    }
+    let crafting = &world.rules.crafting;
+    (
+        float_premium_bps(instance.float_micro, crafting),
+        pattern_premium_bps(instance.pattern_tier.as_deref(), crafting),
+    )
+}
+
+/// Capped float + pattern attribute premium in bps for an instance (zero for
+/// floatless unique SKUs), shared by display valuation callers.
+#[must_use]
+pub fn core_attribute_premium_bps(world: &crate::world::World, instance: &ItemInstance) -> i64 {
+    let crafting = &world.rules.crafting;
+    let attr_cap = i64::try_from(crafting.unique_pricing.total_premium_cap_bps).unwrap_or(8_000);
+    let (float_bps, pattern_bps) = float_pattern_premium_bps(world, instance);
+    float_bps.saturating_add(pattern_bps).clamp(0, attr_cap)
+}
+
 fn premiums_from_sticker_cents(
     world: &crate::world::World,
     instance: &ItemInstance,
@@ -193,8 +272,7 @@ fn premiums_from_sticker_cents(
     sticker_cents: i64,
 ) -> UniquePremiums {
     let crafting = &world.rules.crafting;
-    let float_bps = float_premium_bps(instance.float_micro, crafting);
-    let pattern_bps = pattern_premium_bps(instance.pattern_tier.as_deref(), crafting);
+    let (float_bps, pattern_bps) = float_pattern_premium_bps(world, instance);
     let sticker_bps = if base_reference_cents > 0 {
         mul_div_sat(sticker_cents, 10_000, base_reference_cents)
     } else {

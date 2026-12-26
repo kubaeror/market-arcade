@@ -44,8 +44,8 @@ async fn screener_rows_match_market_consensus_and_intake_contracts() {
     assert_eq!(first.status, StatusCode::OK);
     assert_eq!(first.json["page"], 1);
     assert_eq!(first.json["per_page"], 50);
-    assert_eq!(first.json["total"], 4089);
-    assert_eq!(first.json["market_count"], 4089);
+    assert_eq!(first.json["total"], 4081);
+    assert_eq!(first.json["market_count"], 4081);
     assert_eq!(first.json["total_pages"], 82);
     assert_eq!(first.json["items"].as_array().map(Vec::len), Some(50));
     assert_eq!(first.json["screens"], json!([]));
@@ -56,7 +56,7 @@ async fn screener_rows_match_market_consensus_and_intake_contracts() {
         "screener consensus_count must match the filtered analyst consensus endpoint"
     );
     assert_eq!(first.json["consensus_count"], first.json["total"]);
-    assert_eq!(consensus_count.json["total"], 4089);
+    assert_eq!(consensus_count.json["total"], 4081);
 
     for sku in ["sticker-34_stack", "skin-24736fc09703_fn_normal"] {
         let market = get(&app, &format!("/api/market/items?search={sku}&per_page=10")).await;
@@ -342,7 +342,7 @@ async fn screener_conditions_search_saved_screens_and_alerts_summary() {
     );
     assert!(skus.iter().all(|sku| sku.as_str().is_some()));
     assert_eq!(screen_rows[1]["id"], "all_screen");
-    assert_eq!(screen_rows[1]["total"], 4089);
+    assert_eq!(screen_rows[1]["total"], 4081);
     assert!(screen_rows[1].get("skus").is_none());
 
     // Screen SKU order follows canonical top_volume row order.
@@ -391,14 +391,14 @@ async fn screener_saved_screen_sku_budget_and_evaluation_work_are_bounded() {
     assert_eq!(results.len(), 8);
     let mut returned_skus = 0usize;
     for (index, result) in results.iter().enumerate() {
-        assert_eq!(result["total"], 4089);
+        assert_eq!(result["total"], 4081);
         let skus = result["skus"].as_array().expect("skus");
         returned_skus += skus.len();
         if index == 0 {
-            assert_eq!(skus.len(), 4089);
+            assert_eq!(skus.len(), 4081);
             assert!(result.get("skus_truncated").is_none());
         } else if index == 1 {
-            assert_eq!(skus.len(), 911);
+            assert_eq!(skus.len(), 919);
             assert_eq!(result["skus_truncated"], true);
         } else {
             assert_eq!(skus.len(), 0);

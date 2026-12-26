@@ -15,6 +15,7 @@ import { Modal } from '../../ui/Modal'
 import { Table, TBody, TD, TH, THead, TR } from '../../ui/Table'
 import { useSkuLookup } from '../../../hooks/useSkuLookup'
 import { itemDisplayName } from '../../../lib/skuDisplay'
+import { PrintTags } from '../../market/PrintTags'
 
 export function ProfilePreviewModal({
   selected,
@@ -163,7 +164,12 @@ export function ProfilePreviewModal({
                       >
                         {itemDisplayName({ name: printLookup.get(print.sku)?.name, sku: print.sku })}
                       </TD>
-                      <TD className="text-[11px]">{venueLabel(print.venue)}</TD>
+                      <TD className="text-[11px]">
+                        <span className="flex flex-wrap items-center gap-1">
+                          {venueLabel(print.venue)}
+                          <PrintTags side={print.side} relatedIds={print.related_ids} />
+                        </span>
+                      </TD>
                       <TD className="num text-right">{print.qty}</TD>
                       <TD className="num text-right">{formatUsd(print.unit_price_cents)}</TD>
                     </TR>

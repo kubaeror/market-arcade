@@ -2,7 +2,8 @@
 
 import type { BuybackLineRequest, InventoryItem } from '../api/types'
 import { editionLabel } from './catalogFacets'
-import { formatFloatMicro, formatUsd, pluralize } from './format'
+import { floatDisplayText } from './floatView'
+import { formatUsd, pluralize } from './format'
 import {
   isAvailableForNonMarket,
   isListedOrEscrowed,
@@ -34,7 +35,7 @@ export interface SellCandidate {
   lockKind?: string | null
   status: string
   unitValueCents: number
-  /** Explicit false for keys and hidden collectible kinds; missing = tradable. */
+  /** Explicit false for keys, collectibles and souvenir-only stickers; missing = tradable. */
   tradable?: boolean
 }
 
@@ -44,7 +45,11 @@ export function sellCandidateFromInventory(item: InventoryItem): SellCandidate {
     if (item.wear_name) variantParts.push(item.wear_name)
     const edition = editionLabel(item.edition)
     if (edition) variantParts.push(edition)
-    if (item.float_micro != null) variantParts.push(`float ${formatFloatMicro(item.float_micro)}`)
+    const floatText = floatDisplayText({
+      floatless: item.floatless,
+      float_micro: item.float_micro,
+    })
+    if (floatText) variantParts.push(`float ${floatText}`)
   } else {
     variantParts.push('Stack')
   }

@@ -2,7 +2,7 @@
 
 import type { ContainerOutcome } from '../api/types'
 import { rarityColor } from './catalogFacets'
-import { formatFloatMicro } from './format'
+import { floatDisplayText } from './floatView'
 import { itemDisplayName } from './skuDisplay'
 import type { SellCandidate } from './sell'
 
@@ -34,10 +34,17 @@ export interface OutcomeMoveSource {
 }
 
 function outcomeVariant(outcome: ContainerOutcome): string {
+  const floatText = floatDisplayText({
+    floatless:
+      outcome.instance_id != null &&
+      outcome.min_float_micro == null &&
+      outcome.max_float_micro == null,
+    float_micro: outcome.float_micro,
+  })
   return [
     outcome.wear,
     outcome.edition && outcome.edition !== 'normal' ? outcome.edition : null,
-    outcome.float_micro != null ? `float ${formatFloatMicro(outcome.float_micro)}` : null,
+    floatText ? `float ${floatText}` : null,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -130,8 +137,15 @@ export function marketLinksFromOutcomes(
   outcomes: ContainerOutcome[],
   lookup: ReadonlyMap<string, OutcomeLookup>,
 ): Array<{ sku: string; name: string }> {
-  return outcomes.map((outcome) => ({
-    sku: outcome.sku,
-    name: outcomeDisplayName(outcome, lookup),
-  }))
+  const bySku = new Map<string, { sku: string; name: string }>()
+  for (const outcome of outcomes) {
+    if (bySku.has(outcome.sku)) {
+      continue
+    }
+    bySku.set(outcome.sku, {
+      sku: outcome.sku,
+      name: outcomeDisplayName(outcome, lookup),
+    })
+  }
+  return [...bySku.values()]
 }

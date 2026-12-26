@@ -52,6 +52,14 @@ pub(super) fn validate_skus<'a>(
         if sku.tags.is_empty() || sku.tags.iter().any(|tag| tag.trim().is_empty()) {
             bail!("SKU `{}` must have non-empty tags", sku.id);
         }
+        let has_souvenir_only_tag = sku.tags.iter().any(|tag| tag == "souvenir_only");
+        if base.souvenir_only != has_souvenir_only_tag {
+            bail!(
+                "SKU `{}` souvenir_only tag disagrees with base `{}`",
+                sku.id,
+                base.id
+            );
+        }
         if sku.provenance_class != base.provenance_class
             || sku.provenance_eligible != base.provenance_eligible
         {

@@ -1,7 +1,7 @@
 //! Atomic deterministic container opening: consume containers/keys, roll
 //! outcomes, mint locked instances/stacks, inherit basis and emit MIB signals.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +18,10 @@ use crate::mib::MibSignal;
 use crate::vault::floats::{
     draw_unique_float_attributes, float_rarity_for_bounds, resolve_float_bounds,
 };
-use crate::vault::pricing::{pattern_for, wear_from_float};
+use crate::vault::pricing::wear_from_float;
+use crate::vault::unique::{
+    normalize_unique_attributes, sku_is_floatless_unique, unique_pattern_attributes,
+};
 
 /// One opened outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,6 +207,7 @@ impl crate::world::World {
         let mut best_value = 0i64;
         let mut big_pulls = 0u64;
         let mut opened_attrs: BTreeSet<(String, i64, u32)> = BTreeSet::new();
+        let mut auto_file_lockers: BTreeMap<String, Option<String>> = BTreeMap::new();
         for index in 0..opened_qty {
             let raw_roll = rng.below(10_000);
             let mut roll = i64::try_from(raw_roll).unwrap_or(0);
@@ -285,17 +289,27 @@ impl crate::world::World {
                 big_pull: false,
             };
             if meta.stackable || row.target_kind == "stackable" {
-                let stack_id = self.mint_stack_scoped(
-                    profile_id,
-                    &output_sku,
-                    1,
-                    basis,
-                    "container",
-                    Some(lock_until_ms),
-                    Some(LockKind::Container),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
-                )?;
-                self.auto_file_stack(profile_id, &stack_id);
+                let locker_id = if let Some(cached) = auto_file_lockers.get(&output_sku) {
+                    cached.clone()
+                } else {
+                    let resolved =
+                        self.resolve_auto_file_stack_locker(profile_id, &output_sku, "container");
+                    auto_file_lockers.insert(output_sku.clone(), resolved.clone());
+                    resolved
+                };
+                let stack_id = self.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+                    owner_id: profile_id.to_string(),
+                    sku: output_sku.clone(),
+                    qty: 1,
+                    cost_basis_total_cents: basis,
+                    source: "container".to_string(),
+                    origin_source: "container".to_string(),
+                    unlock_at_ms: Some(lock_until_ms),
+                    lock_kind: Some(LockKind::Container),
+                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                    locker_id,
+                    ..crate::inventory::StackMintSpec::default()
+                })?;
                 outcome.stack_id = Some(stack_id.clone());
                 outcome.estimated_value_cents = self.sku_fvm_cents(&output_sku).max(1);
                 let big_pull = outcome.estimated_value_cents >= big_pull_threshold;
@@ -333,7 +347,8 @@ impl crate::world::World {
                             .map_or_else(|| output_sku.clone(), str::to_string)
                     }
                 };
-                let (float_micro, pattern_seed) = draw_unique_float_attributes(
+                let floatless = sku_is_floatless_unique(&meta);
+                let (drawn_float, drawn_seed) = draw_unique_float_attributes(
                     &mut rng,
                     meta.min_float_micro,
                     meta.max_float_micro,
@@ -351,10 +366,21 @@ impl crate::world::World {
                             })
                     },
                 );
-                let derived_wear = wear_from_float(float_micro);
-                let resolved_sku = resolve_sku_for_float(float_micro);
+                let (float_micro, pattern_seed) =
+                    normalize_unique_attributes(&meta, drawn_float, drawn_seed);
+                let resolved_sku = if floatless {
+                    output_sku.clone()
+                } else {
+                    resolve_sku_for_float(float_micro)
+                };
                 opened_attrs.insert((resolved_sku.clone(), float_micro, pattern_seed));
                 let resolved_meta = self.catalog.sku(&resolved_sku).cloned().unwrap_or(meta);
+                let resolved_floatless = floatless || sku_is_floatless_unique(&resolved_meta);
+                let wear_out = if resolved_floatless {
+                    None
+                } else {
+                    Some(wear_from_float(float_micro).to_string())
+                };
                 let (resolved_min, resolved_max) = resolve_float_bounds(
                     resolved_meta.min_float_micro,
                     resolved_meta.max_float_micro,
@@ -365,12 +391,17 @@ impl crate::world::World {
                     resolved_meta.min_float_micro,
                     resolved_meta.max_float_micro,
                 );
-                let (tier, label) = pattern_for(self, &resolved_sku, pattern_seed);
+                let (tier, label) = unique_pattern_attributes(
+                    &self.catalog,
+                    &resolved_meta,
+                    &resolved_sku,
+                    pattern_seed,
+                );
                 let instance_id = self.mint_instance_scoped(
                     profile_id,
                     &resolved_sku,
                     float_micro,
-                    Some(derived_wear.to_string()),
+                    wear_out.clone(),
                     resolved_meta.edition.clone().or(Some(edition.clone())),
                     basis,
                     "container",
@@ -378,13 +409,12 @@ impl crate::world::World {
                     Some(LockKind::Container),
                     TradePlatform::NonMarket.acquisition_lock_scope(),
                 )?;
-                {
-                    if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
-                        instance.pattern_seed = Some(pattern_seed);
-                        instance.pattern_tier = tier;
-                        instance.pattern_label.clone_from(&label);
-                    }
-                }
+                self.apply_instance_attributes(
+                    &instance_id,
+                    pattern_seed,
+                    tier.clone(),
+                    label.clone(),
+                );
                 let value = self.inventory.instances.get(&instance_id).map_or(
                     1,
                     |instance: &ItemInstance| {
@@ -432,16 +462,28 @@ impl crate::world::World {
                     resolved_meta.image.clone()
                 };
                 outcome.instance_id = Some(instance_id);
-                outcome.float_micro = Some(float_micro);
-                outcome.min_float_micro = Some(resolved_min);
-                outcome.max_float_micro = Some(resolved_max);
-                outcome.float_percentile_bps = Some(rarity.percentile_bps);
-                outcome.float_tier = rarity.tier;
-                outcome.float_badges = rarity.badges;
-                outcome.wear = Some(derived_wear.to_string());
+                outcome.float_micro = if resolved_floatless {
+                    None
+                } else {
+                    Some(float_micro)
+                };
+                if resolved_floatless {
+                    outcome.min_float_micro = None;
+                    outcome.max_float_micro = None;
+                    outcome.float_percentile_bps = None;
+                    outcome.float_tier = None;
+                    outcome.float_badges = Vec::new();
+                } else {
+                    outcome.min_float_micro = Some(resolved_min);
+                    outcome.max_float_micro = Some(resolved_max);
+                    outcome.float_percentile_bps = Some(rarity.percentile_bps);
+                    outcome.float_tier = rarity.tier;
+                    outcome.float_badges = rarity.badges;
+                }
+                outcome.wear = wear_out;
                 outcome.edition = resolved_meta.edition.clone().or(Some(edition.clone()));
                 outcome.pattern_seed = Some(pattern_seed);
-                outcome.pattern_label = label;
+                outcome.pattern_label = if resolved_floatless { None } else { label };
                 outcome.estimated_value_cents = value;
                 outcome.big_pull = big_pull;
             }

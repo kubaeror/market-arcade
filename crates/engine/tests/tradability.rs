@@ -39,6 +39,8 @@ const KEY_BASE: &str = "key-1385";
 const STICKER: &str = "sticker-34_stack";
 const UNIQUE: &str = "skin-24736fc09703_fn_normal";
 const HIDDEN_SKU: &str = "collectible-medal-test_stack";
+const SOUVENIR_BASE: &str = "sticker-souvenir-test";
+const SOUVENIR_SKU: &str = "sticker-souvenir-test_stack";
 
 fn setup(name: &str) -> (World, String) {
     let (mut world, _) = common::market_world(T0);
@@ -83,6 +85,28 @@ fn hidden_collectible_world() -> World {
     sku.id = HIDDEN_SKU.to_string();
     sku.base_id = "collectible-medal-test".to_string();
     sku.display_name = "Service Medal Test".to_string();
+    catalog.base_items.push(base);
+    catalog.skus.push(sku);
+    let content: ContentBundle = content;
+    initialize_new_world(&catalog, &content, &content.config, 730, T0).expect("world")
+}
+
+fn souvenir_only_world() -> World {
+    let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let mut catalog: Catalog = catalog;
+    let mut base = catalog
+        .sku(STICKER)
+        .and_then(|sku| catalog.base_item(&sku.base_id))
+        .expect("sticker base")
+        .clone();
+    base.id = SOUVENIR_BASE.to_string();
+    base.name = "Sticker | Souvenir Test".to_string();
+    base.souvenir_only = true;
+    let mut sku = catalog.sku(STICKER).expect("sticker sku").clone();
+    sku.id = SOUVENIR_SKU.to_string();
+    sku.base_id = SOUVENIR_BASE.to_string();
+    sku.display_name = "Sticker | Souvenir Test".to_string();
+    sku.tags.push("souvenir_only".to_string());
     catalog.base_items.push(base);
     catalog.skus.push(sku);
     let content: ContentBundle = content;
@@ -196,20 +220,34 @@ fn helpers_classify_tradability_retail_and_promo_eligibility() {
     assert!(world.is_sku_tradable(STICKER));
     assert!(world.is_sku_retail_sellable(STICKER));
     assert!(world.is_sku_promo_eligible(STICKER));
-    // Pins and other collectible kinds remain tradable.
+    // Pins remain tradable; all collectibles and souvenir-only stickers are
+    // non-tradable and hidden from Vault retail.
+    for (sku, meta) in &world.catalog.skus {
+        if meta.category == "collectibles" {
+            assert!(
+                !world.is_sku_tradable(sku),
+                "collectible {sku} must be non-tradable"
+            );
+            assert!(
+                !world.is_sku_retail_sellable(sku),
+                "collectible {sku} must be hidden from Vault retail"
+            );
+            assert!(!world.is_sku_promo_eligible(sku));
+        }
+        if meta.category == "pins" {
+            assert!(world.is_sku_tradable(sku), "pin {sku} must stay tradable");
+            assert!(world.is_sku_retail_sellable(sku));
+        }
+    }
     let pin = world
         .catalog
         .skus
         .iter()
-        .find(|(_, meta)| {
-            world
-                .catalog
-                .base(&meta.base_id)
-                .is_some_and(|base| base.kind.as_deref() == Some("pin"))
-        })
+        .find(|(_, meta)| meta.category == "pins")
         .map(|(sku, _)| sku.clone())
         .expect("pin sku");
     assert!(world.is_sku_tradable(&pin));
+    assert!(world.is_sku_retail_sellable(&pin));
 }
 
 #[test]
@@ -291,8 +329,8 @@ fn vault_retail_allows_keys_at_normal_price_and_rejects_hidden_collectibles() {
         Err(WorldError::ItemNotTradable { .. })
     ));
 
-    // Hidden collectible kinds are not retail-sellable, not in Vault stock,
-    // and rejected by checkout/promo creation.
+    // Collectibles are not retail-sellable, not in Vault stock, and rejected
+    // by checkout/promo creation.
     let mut hidden = hidden_collectible_world();
     let hidden_profile = hidden
         .create_profile("Hidden", Difficulty::Casual, None, T0)
@@ -321,6 +359,105 @@ fn vault_retail_allows_keys_at_normal_price_and_rejects_hidden_collectibles() {
         hidden.create_vault_promo(HIDDEN_SKU, "scheduled", 1_000, 1, T0, T0 + DAY),
         Err(WorldError::ItemNotTradable { .. })
     ));
+}
+
+#[test]
+fn souvenir_only_stickers_are_hidden_from_trading_retail_and_inventory_flags() {
+    let mut world = souvenir_only_world();
+    let alice = world
+        .create_profile("Alice", Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    fund_profile(&mut world, &alice, 10_000_000, 1_000_000);
+    assert!(world.catalog.sku(SOUVENIR_SKU).is_some());
+    assert!(!world.is_base_tradable(SOUVENIR_BASE));
+    assert!(!world.is_sku_tradable(SOUVENIR_SKU));
+    assert!(!world.is_sku_retail_sellable(SOUVENIR_SKU));
+    assert!(!world.is_sku_promo_eligible(SOUVENIR_SKU));
+    assert_eq!(world.vault_stock_units(SOUVENIR_SKU), 0);
+    assert!(world.vault_virtual_base_stock_for(SOUVENIR_SKU).is_none());
+    assert!(matches!(
+        world.create_vault_promo(SOUVENIR_SKU, "scheduled", 1_000, 1, T0, T0 + DAY),
+        Err(WorldError::ItemNotTradable { .. })
+    ));
+    let checkout = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(SOUVENIR_SKU.to_string()),
+            qty: Some(1),
+            expected_unit_price_cents: None,
+        }],
+        expected_total_cents: None,
+        accept_changed: true,
+    };
+    assert!(matches!(
+        world.preview_checkout(&alice, &checkout),
+        Err(WorldError::ItemNotTradable { .. })
+    ));
+    world
+        .mint_stack(&alice, SOUVENIR_SKU, 2, 100, "test", None, None)
+        .expect("legacy souvenir stack");
+    let buyback = BuybackRequest {
+        items: vec![BuybackLineRequest {
+            instance_id: None,
+            sku: Some(SOUVENIR_SKU.to_string()),
+            qty: Some(1),
+            stack_id: None,
+        }],
+    };
+    assert!(matches!(
+        world.preview_buyback(&alice, &buyback),
+        Err(WorldError::ItemNotTradable { .. })
+    ));
+    let snapshot = world.inventory_snapshot(&alice);
+    let stack = snapshot
+        .stacks
+        .iter()
+        .find(|stack| stack.sku == SOUVENIR_SKU)
+        .expect("souvenir stack view");
+    assert!(!stack.tradable);
+}
+
+#[test]
+fn category_cap_accounting_excludes_hidden_stock_but_counts_keys() {
+    let mut world = hidden_collectible_world();
+    world.vault.stock_units.insert(HIDDEN_SKU.to_string(), 50);
+    let statuses = world.vault_all_category_statuses();
+    let collectibles = &statuses["collectibles"];
+    assert_eq!(collectibles.units, 0);
+    assert_eq!(collectibles.fvm_cents, 0);
+    assert_eq!(collectibles.state, engine::vault::IntakeState::Open);
+    let collectible_cap = world.vault_category_cap_status("collectibles");
+    assert_eq!(collectible_cap.units, 0);
+    assert_eq!(collectible_cap.fvm_cents, 0);
+
+    let key_before = statuses["keys"].units;
+    let key_fvm_before = statuses["keys"].fvm_cents;
+    let key_stock_before = world.vault_stock_units(KEY);
+    world
+        .vault
+        .stock_units
+        .insert(KEY.to_string(), key_stock_before.saturating_add(7));
+    let after = world.vault_all_category_statuses();
+    assert_eq!(after["keys"].units, key_before.saturating_add(7));
+    assert!(after["keys"].fvm_cents > key_fvm_before);
+    let keys_cap = world.vault_category_cap_status("keys");
+    assert_eq!(keys_cap.units, key_before.saturating_add(7));
+
+    let mut souvenir = souvenir_only_world();
+    let before = souvenir.vault_all_category_statuses();
+    let sticker_units_before = before["stickers"].units;
+    let sticker_fvm_before = before["stickers"].fvm_cents;
+    souvenir
+        .vault
+        .stock_units
+        .insert(SOUVENIR_SKU.to_string(), 999);
+    let after = souvenir.vault_all_category_statuses();
+    assert_eq!(after["stickers"].units, sticker_units_before);
+    assert_eq!(after["stickers"].fvm_cents, sticker_fvm_before);
+    let stickers_cap = souvenir.vault_category_cap_status("stickers");
+    assert_eq!(stickers_cap.units, sticker_units_before);
+    assert_eq!(stickers_cap.fvm_cents, sticker_fvm_before);
 }
 
 #[test]
@@ -1254,13 +1391,13 @@ fn fresh_world_seeding_excludes_non_tradables_from_venue_books_and_promos() {
 }
 
 #[test]
-fn five_collectible_kinds_cannot_be_acquired_by_armory_quests_or_seeds() {
+fn all_collectibles_cannot_be_acquired_by_armory_quests_or_seeds() {
     let mut hidden = hidden_collectible_world();
     let alice = hidden
         .create_profile("Alice", Difficulty::Standard, None, T0)
         .expect("profile")
         .id;
-    // Armory rotation offers over many rotations never list the five kinds,
+    // Armory rotation offers over many rotations never list collectibles,
     // while keys remain allowed as Armory rewards.
     let mut saw_key_offer = false;
     for rotation in 0..64u32 {
@@ -1270,16 +1407,18 @@ fn five_collectible_kinds_cannot_be_acquired_by_armory_quests_or_seeds() {
             assert_ne!(offer.sku, HIDDEN_SKU);
             assert!(
                 hidden.is_sku_retail_sellable(&offer.sku),
-                "armory offer {} must not be a hidden collectible kind",
+                "armory offer {} must not be a hidden non-retail item",
                 offer.sku
             );
+            assert_ne!(offer.category, "collectibles");
             if offer.category == "keys" {
                 saw_key_offer = true;
             }
         }
     }
     assert!(saw_key_offer, "keys may still appear in Armory rewards");
-    // Non-Armory reward pools never grant keys or the five collectible kinds.
+    // Non-Armory reward pools never grant keys, collectibles or souvenir-only
+    // stickers.
     let hidden_loot = domain::content::LootSpec {
         sku: Some(HIDDEN_SKU.to_string()),
         quantity: 1,
@@ -1319,19 +1458,19 @@ fn five_collectible_kinds_cannot_be_acquired_by_armory_quests_or_seeds() {
         quantity: 1,
         ..Default::default()
     };
-    for salt in 0..32u64 {
-        let grant = engine::progression::quests::rewards::mint_loot(
-            &mut hidden,
-            &alice,
-            &collectible_loot,
-            "collectible_pool",
-            salt,
-            "quest_reward",
-            T0,
-        )
-        .expect("eligible collectible loot");
-        assert_ne!(grant.sku, HIDDEN_SKU);
-        assert!(hidden.is_sku_tradable(&grant.sku));
+    for salt in 0..8u64 {
+        assert!(matches!(
+            engine::progression::quests::rewards::mint_loot(
+                &mut hidden,
+                &alice,
+                &collectible_loot,
+                "collectible_pool",
+                salt,
+                "quest_reward",
+                T0,
+            ),
+            Err(WorldError::QuestNotAvailable(_))
+        ));
     }
     let tradable_loot = domain::content::LootSpec {
         sku: Some(STICKER.to_string()),
@@ -1349,8 +1488,8 @@ fn five_collectible_kinds_cannot_be_acquired_by_armory_quests_or_seeds() {
     )
     .expect("tradable quest loot works");
 
-    // Fresh hidden-world seeds (Vault, venues, bots, booms) never mint the
-    // hidden collectible kind.
+    // Fresh hidden-world seeds (Vault, venues, bots, booms) never mint
+    // collectibles.
     hidden.ensure_bots_initialized(T0);
     assert_eq!(hidden.vault_stock_units(HIDDEN_SKU), 0);
     assert!(hidden.vault_virtual_base_stock_for(HIDDEN_SKU).is_none());
@@ -1405,16 +1544,18 @@ fn mint_promo_stack(
     qty: u64,
     total_basis_cents: i64,
 ) -> String {
-    let id = world
-        .mint_stack(owner, sku, qty, total_basis_cents, "test", None, None)
-        .expect("mint stack");
     world
-        .inventory
-        .stacks
-        .get_mut(&id)
-        .expect("stack")
-        .promo_purchase = true;
-    id
+        .mint_stack_with_metadata(engine::StackMintSpec {
+            owner_id: owner.to_string(),
+            sku: sku.to_string(),
+            qty,
+            cost_basis_total_cents: total_basis_cents,
+            source: "test".to_string(),
+            origin_source: "test".to_string(),
+            promo_purchase: true,
+            ..engine::StackMintSpec::default()
+        })
+        .expect("mint promo stack")
 }
 
 fn unlock_otc_liquidity(world: &mut World, profile: &str) -> (String, Wallet, i64) {
@@ -2580,6 +2721,26 @@ fn inventory_flags_mark_hidden_collectible_non_tradable() {
         .find(|stack| stack.sku == STICKER)
         .expect("sticker view");
     assert!(sticker.tradable);
+}
+
+#[test]
+fn hydration_preserves_persisted_category_states_on_clean_world() {
+    let (world, _alice) = setup("Clean");
+    let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let snapshot = world.to_snapshot_value().expect("snapshot");
+    let mut decoded = World::from_snapshot_value(snapshot).expect("decoded snapshot");
+    let persisted_states = decoded.vault.category_states.clone();
+    assert!(
+        !persisted_states.is_empty(),
+        "clean world seeds category states"
+    );
+    decoded
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("snapshot hydrates");
+    assert_eq!(
+        decoded.vault.category_states, persisted_states,
+        "snapshot hydration must preserve persisted category states"
+    );
 }
 
 #[test]

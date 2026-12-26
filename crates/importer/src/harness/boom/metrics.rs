@@ -88,7 +88,7 @@ pub(super) fn avg_demand(world: &World, targets: &[String]) -> i64 {
     }
     let sum: i64 = targets
         .iter()
-        .filter_map(|sku| world.vault.skus.get(sku).map(|s| s.demand_bps))
+        .map(|sku| world.vault_effective_sku_state(sku).demand_bps)
         .sum();
     sum / i64::try_from(targets.len()).unwrap_or(1)
 }

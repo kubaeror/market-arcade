@@ -4,6 +4,7 @@ import type { ShopCatalogItem, VaultInstanceSummary } from '../../api/types'
 import { useVaultItemDetail } from '../../hooks/vaultQueries'
 import { cn } from '../../lib/cn'
 import { wearLabel } from '../../lib/enumLabels'
+import { floatView } from '../../lib/floatView'
 import { formatFloatMicro, formatUsd } from '../../lib/format'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
@@ -98,6 +99,13 @@ export function ShopInstancePicker({
                 .filter(Boolean)
                 .join(' · ')
               const cert = instance.provenance.certificate
+              const floats = floatView({
+                floatless: instance.floatless,
+                float_micro: instance.float_micro,
+                float_percentile_bps: instance.float_percentile_bps,
+                float_tier: instance.float_tier,
+                float_badges: instance.float_badges,
+              })
               return (
                 <article
                   key={instance.id}
@@ -120,9 +128,11 @@ export function ShopInstancePicker({
                       className="size-full p-1.5"
                       glowColor={item?.rarity_color}
                     />
-                    <span className="num absolute bottom-1 left-1 rounded border border-line bg-black/65 px-1 text-micro text-text2">
-                      {formatFloatMicro(instance.float_micro)}
-                    </span>
+                    {floats.float_micro != null && (
+                      <span className="num absolute bottom-1 left-1 rounded border border-line bg-black/65 px-1 text-micro text-text2">
+                        {formatFloatMicro(floats.float_micro)}
+                      </span>
+                    )}
                   </div>
 
                   <div className="min-w-0 flex-1 space-y-1.5">
@@ -145,10 +155,12 @@ export function ShopInstancePicker({
                       {selected && <Badge tone="profit">Selected</Badge>}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-text3">
-                      <span className="num">
-                        Float{' '}
-                        <span className="text-text2">{formatFloatMicro(instance.float_micro)}</span>
-                      </span>
+                      {floats.float_micro != null && (
+                        <span className="num">
+                          Float{' '}
+                          <span className="text-text2">{formatFloatMicro(floats.float_micro)}</span>
+                        </span>
+                      )}
                       <span>
                         Wear <span className="text-text2">{wearLabel(instance.wear) ?? '—'}</span>
                       </span>
@@ -158,8 +170,8 @@ export function ShopInstancePicker({
                       </span>
                     </div>
                     <FloatBadges
-                      badges={instance.float_badges}
-                      tier={instance.float_tier}
+                      badges={floats.float_badges}
+                      tier={floats.float_tier}
                       testId="shop-instance-float-badges"
                     />
                   </div>

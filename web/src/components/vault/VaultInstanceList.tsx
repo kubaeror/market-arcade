@@ -3,6 +3,7 @@ import { ShieldCheck, ShoppingCart, Sparkles, Tag } from 'lucide-react'
 
 import type { VaultInstanceSummary, VaultItemDetail } from '../../api/types'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
+import { floatView } from '../../lib/floatView'
 import { formatFloatMicro, formatPercentBps, formatUsd } from '../../lib/format'
 import { certificateTierLabel } from '../../lib/vault'
 import { effectivePromoAvailableUnits } from '../../lib/availability'
@@ -54,6 +55,14 @@ export function VaultInstanceList({
         const variant = [wearLabel(instance.wear), editionLabel(instance.edition)]
           .filter(Boolean)
           .join(' · ')
+        const floats = floatView({
+          floatless: instance.floatless,
+          float_micro: instance.float_micro,
+          float_percentile_bps: instance.float_percentile_bps,
+          float_tier: instance.float_tier,
+          float_badges: instance.float_badges,
+        })
+        const showPattern = !floats.floatless
         const buyDisabled = promoExhausted
         return (
           <article
@@ -74,9 +83,11 @@ export function VaultInstanceList({
                 className="size-full p-1.5"
                 glowColor={detail.rarity_color}
               />
-              <span className="num absolute bottom-1 left-1 rounded border border-line bg-black/65 px-1 text-micro text-text2">
-                {formatFloatMicro(instance.float_micro)}
-              </span>
+              {floats.float_micro != null && (
+                <span className="num absolute bottom-1 left-1 rounded border border-line bg-black/65 px-1 text-micro text-text2">
+                  {formatFloatMicro(floats.float_micro)}
+                </span>
+              )}
             </div>
 
             <div className="min-w-0 flex-1 space-y-1.5">
@@ -84,12 +95,12 @@ export function VaultInstanceList({
                 <span className="text-xs font-semibold text-text">
                   {variant || detail.base_name}
                 </span>
-                {instance.pattern_label && (
+                {showPattern && instance.pattern_label && (
                   <Badge tone={instance.pattern_tier ? 'lavender' : 'neutral'}>
                     <Sparkles className="size-2.5" aria-hidden /> {instance.pattern_label}
                   </Badge>
                 )}
-                {instance.pattern_seed != null && (
+                {showPattern && instance.pattern_seed != null && (
                   <span className="num text-micro text-text3">seed {instance.pattern_seed}</span>
                 )}
                 {instance.provenance.eligible && (
@@ -99,8 +110,8 @@ export function VaultInstanceList({
                 )}
                 {instance.provenance.featured && <Badge tone="lavender">Featured</Badge>}
                 <FloatBadges
-                  badges={instance.float_badges}
-                  tier={instance.float_tier}
+                  badges={floats.float_badges}
+                  tier={floats.float_tier}
                   testId="vault-instance-float-badges"
                 />
                 {cert && (
@@ -110,16 +121,20 @@ export function VaultInstanceList({
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-text3">
-                <span className="num">
-                  Float <span className="text-text2">{formatFloatMicro(instance.float_micro)}</span>
-                </span>
+                {floats.float_micro != null && (
+                  <span className="num">
+                    Float <span className="text-text2">{formatFloatMicro(floats.float_micro)}</span>
+                  </span>
+                )}
                 <span>
                   Wear <span className="text-text2">{wearLabel(instance.wear) ?? '—'}</span>
                 </span>
-                <span>
-                  Pattern seed{' '}
-                  <span className="num text-text2">{instance.pattern_seed ?? '—'}</span>
-                </span>
+                {showPattern && (
+                  <span>
+                    Pattern seed{' '}
+                    <span className="num text-text2">{instance.pattern_seed ?? '—'}</span>
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1">
                   <Tag className="size-3" aria-hidden />
                   {stickers.length === 0 ? (

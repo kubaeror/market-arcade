@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use crate::error::WorldError;
 use crate::vault::PromoView;
 use crate::vault::pricing::{VaultListKey, sku_normal_sale_from_reference, vault_list_key};
+use crate::vault::unique::{sku_bulk_purchasable, sku_is_floatless_unique};
 
 use super::types::{
     ShopCatalogFacets, ShopCatalogItem, ShopCatalogPage, ShopCatalogQuery, ShopCatalogSort,
@@ -280,6 +281,8 @@ fn catalog_item_from_key(
     let fvm_cents = world
         .quote(sku, viewer)
         .map_or_else(|_| world.sku_fvm_cents(sku), |quote| quote.fvm_cents);
+    let floatless = sku_is_floatless_unique(meta);
+    let bulk_purchasable = sku_bulk_purchasable(meta);
     Ok(ShopCatalogItem {
         sku: sku.to_string(),
         base_id: meta.base_id.clone(),
@@ -298,6 +301,8 @@ fn catalog_item_from_key(
         edition: meta.edition.clone(),
         edition_name: meta.edition.as_deref().map(edition_name),
         stackable: meta.stackable,
+        floatless,
+        bulk_purchasable,
         kind: meta.kind.clone(),
         reference_price_cents: reference,
         fvm_cents,

@@ -467,6 +467,12 @@ impl World {
                         meta.wear.as_deref(),
                         |float, seed| seen_attrs.contains(&(float, seed)),
                     );
+                    let (float_micro, pattern_seed) =
+                        crate::vault::unique::normalize_unique_attributes(
+                            &meta,
+                            float_micro,
+                            pattern_seed,
+                        );
                     seen_attrs.insert((float_micro, pattern_seed));
                     let id = self.mint_instance(
                         actor,
@@ -479,12 +485,13 @@ impl World {
                         None,
                         None,
                     )?;
-                    let (tier, label) = crate::vault::pricing::pattern_for(self, sku, pattern_seed);
-                    if let Some(instance) = self.inventory.instances.get_mut(&id) {
-                        instance.pattern_seed = Some(pattern_seed);
-                        instance.pattern_tier = tier;
-                        instance.pattern_label = label;
-                    }
+                    let (tier, label) = crate::vault::unique::unique_pattern_attributes(
+                        &self.catalog,
+                        &meta,
+                        sku,
+                        pattern_seed,
+                    );
+                    self.apply_instance_attributes(&id, pattern_seed, tier, label);
                 }
             }
             total_basis = total_basis.saturating_add(estimated);

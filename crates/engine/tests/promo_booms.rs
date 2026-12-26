@@ -474,6 +474,12 @@ fn sticker_boom_lifecycle_rises_promotes_and_reverts() {
         .expect("runtime");
     let targets = runtime.targets.clone();
     assert!(targets.len() >= 10, "sticker boom should cover stickers");
+    // Deep sticker stock starts at the fallback target ceiling (baseline + 1)
+    // and warmup demand smoothing can lower the target to match stock; clear
+    // one unit of room per target so the boom-end supply wave can inject.
+    for sku in &targets {
+        world.vault_adjust_stock(sku, -1);
+    }
     assert!(
         world
             .active_event_kinds()

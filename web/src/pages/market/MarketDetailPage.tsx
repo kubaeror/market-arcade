@@ -18,6 +18,7 @@ import {
   useWatchlist,
 } from '../../hooks/queries'
 import { useBasket } from '../../context/basket'
+import { floatView } from '../../lib/floatView'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { cn } from '../../lib/cn'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
@@ -136,7 +137,7 @@ export function MarketDetailPage() {
             title={notTradable ? 'This item is not tradable on the Market' : 'SKU not found'}
             description={
               notTradable
-                ? 'Keys and collectible medals/trophies are not listed on the Market. Keys remain purchasable in VAULT730 at normal price.'
+                ? 'Keys, collectibles and souvenir-only stickers are not listed on the Market. Keys remain purchasable in VAULT730 at normal price.'
                 : "That market SKU does not exist in this world's catalog. It may have been mistyped or belong to a newer catalog version."
             }
             action={
@@ -168,7 +169,13 @@ export function MarketDetailPage() {
   const liveAsk = bestAsk ?? reference
   const previewWear = detail.preview_wear ?? detail.wear
   const previewEdition = detail.preview_edition ?? detail.edition
-  const previewFloat = detail.preview_float_micro ?? null
+  const floats = floatView({
+    floatless: detail.floatless,
+    preview_float_micro: detail.preview_float_micro,
+    preview_float_percentile_bps: detail.preview_float_percentile_bps,
+    preview_float_tier: detail.preview_float_tier,
+    preview_float_badges: detail.preview_float_badges,
+  })
   const previewStickers = detail.preview_stickers ?? []
 
   const handleToggleWatch = (targetSku: string, next: boolean) => {
@@ -396,7 +403,11 @@ export function MarketDetailPage() {
               </DetailStat>
               <DetailStat label="Float">
                 <span className="text-text">
-                  {previewFloat != null ? formatFloatMicro(previewFloat) : 'Range'}
+                  {floats.floatless
+                    ? 'Floatless'
+                    : floats.float_micro != null
+                      ? formatFloatMicro(floats.float_micro)
+                      : 'Range'}
                 </span>
               </DetailStat>
               <DetailStat label="Stickers">
@@ -405,8 +416,8 @@ export function MarketDetailPage() {
             </div>
 
             <FloatBadges
-              badges={detail.preview_float_badges}
-              tier={detail.preview_float_tier}
+              badges={floats.float_badges}
+              tier={floats.float_tier}
               testId="market-detail-float-badges"
               className="mt-2"
             />

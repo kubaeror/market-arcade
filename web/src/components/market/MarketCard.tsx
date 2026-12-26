@@ -49,13 +49,15 @@ export const MarketCard = memo(function MarketCard({
   const discountBps = item.discount_vs_reference_bps
   const variant = item.stackable
     ? 'Stackable'
-    : tradeVariantLine({
-        kind: data.kind,
-        edition: data.edition,
-        wear: data.wear,
-        float_micro: data.float_micro,
-        qty: data.qty,
-      })
+    : item.floatless
+      ? 'Floatless'
+      : tradeVariantLine({
+          kind: data.kind,
+          edition: data.edition,
+          wear: data.wear,
+          float_micro: data.float_micro,
+          qty: data.qty,
+        })
   const askQtyLabel = marketBestAskQtyLabel(item)
   const hasDiscountBadge = item.best_ask_cents != null && discountBps != null && discountBps > 0
   const showBadges = hasDiscountBadge || item.provenance_eligible
@@ -152,7 +154,12 @@ export const MarketListRow = memo(function MarketListRow({
   const data = cardFromMarketItem(item)
   const price = priceLabel(item)
   const displayName = itemDisplayName({ name: item.name, base_name: item.base_name, sku: item.sku })
-  const variantLine = [wearLabel(item.wear), editionLabel(item.edition), item.category_name]
+  const variantLine = [
+    ...(item.floatless ? ['Floatless'] : []),
+    wearLabel(item.wear),
+    editionLabel(item.edition),
+    item.category_name,
+  ]
     .filter(Boolean)
     .join(' · ')
   const detailPath = `/market/${encodeURIComponent(item.sku)}`

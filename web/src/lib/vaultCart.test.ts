@@ -11,6 +11,7 @@ import {
   checkoutLinesSignature,
   clampCartQty,
   matchCartLinesToPreview,
+  normalizeStoredCart,
   previewNeedsConflictReview,
   remainingAfterCents,
   removeCartLine,
@@ -284,5 +285,100 @@ describe('preview freshness and stable line matching', () => {
     expect(matches.get('line_b')?.change?.message).toBe('AK price changed')
     expect(matches.has('line_a')).toBe(false)
     expect(matchCartLinesToPreview([lineA, lineB], null).get('line_b')?.line).toBeUndefined()
+  })
+
+  it('supports bulk quantity cart lines, stored-cart normalization and requests', () => {
+    const bulk = addStackLine([], {
+      sku: 'knife-vanilla_fn_normal',
+      kind: 'bulk',
+      name: '★ Knife',
+      image: 'knife.png',
+      rarityColor: '#eb4b4b',
+      variantLine: 'Bulk',
+      unitPriceCents: 10_000,
+      stockLimit: 5,
+      promoId: 'promo_1',
+      qty: 3,
+    })
+    expect(bulk).toHaveLength(1)
+    expect(bulk[0]).toMatchObject({
+      kind: 'bulk',
+      instanceId: null,
+      qty: 3,
+      stockLimit: 5,
+      promoId: 'promo_1',
+    })
+    const merged = addStackLine(bulk, {
+      sku: 'knife-vanilla_fn_normal',
+      kind: 'bulk',
+      name: '★ Knife',
+      image: 'knife.png',
+      rarityColor: '#eb4b4b',
+      unitPriceCents: 10_000,
+      stockLimit: 5,
+      qty: 4,
+    })
+    expect(merged).toHaveLength(1)
+    expect(merged[0].qty).toBe(5)
+
+    expect(buildCheckoutRequest(bulk)).toEqual({
+      items: [
+        {
+          sku: 'knife-vanilla_fn_normal',
+          qty: 3,
+          expected_unit_price_cents: 10_000,
+        },
+      ],
+      expected_total_cents: 30_000,
+      accept_changed: false,
+    })
+
+    const stored = normalizeStoredCart([
+      ...bulk,
+      { ...stackLine({ id: 'vc_legacy' }) },
+      { id: 'bad', kind: 'unknown', sku: 'x', name: 'X', unitPriceCents: 1 },
+      null,
+    ])
+    expect(stored.map((line) => line.kind)).toEqual(['bulk', 'stack'])
+    expect(stored[0]).toMatchObject({ qty: 3, stockLimit: 5 })
+
+    const previewFixture = preview({
+      lines: [
+        {
+          index: 0,
+          kind: 'bulk',
+          instance_id: null,
+          sku: 'knife-vanilla_fn_normal',
+          qty: 3,
+          unit_price_cents: 10_500,
+          promo_id: null,
+          promo_discount_bps: null,
+          available: 4,
+          valid: true,
+          line_total_cents: 31_500,
+          reason: null,
+        },
+      ],
+      changed_lines: [
+        {
+          index: 0,
+          sku: 'knife-vanilla_fn_normal',
+          instance_id: null,
+          expected_unit_price_cents: 10_000,
+          current_unit_price_cents: 10_500,
+          available: 4,
+          reason: 'price_changed',
+          message: 'Knife price changed',
+        },
+      ],
+    })
+    // A legacy stored `stack` line for the same SKU still matches the bulk preview.
+    const matches = matchCartLinesToPreview(
+      [bulk[0], { ...bulk[0], id: 'legacy', kind: 'stack', qty: 3 }],
+      previewFixture,
+    )
+    expect(matches.get(bulk[0].id)?.line?.unit_price_cents).toBe(10_500)
+    expect(matches.get(bulk[0].id)?.change?.message).toBe('Knife price changed')
+    expect(matches.get('legacy')?.line?.kind).toBe('bulk')
   })
 })

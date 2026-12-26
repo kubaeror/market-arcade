@@ -51,6 +51,7 @@ pub use state::{
     VaultPricePoint, VaultState,
 };
 pub use supply::{SUPPLY_TIER_COUNT, SUPPLY_TIER_FORMAT_VERSION, SupplyTier};
+pub use unique::{core_attribute_premium_bps, sku_bulk_purchasable, sku_is_floatless_unique};
 pub use virtual_stock::{
     VIRTUAL_INSTANCE_PREFIX, VIRTUAL_STOCK_SKU_THRESHOLD, parse_virtual_instance_id,
     virtual_base_stock, virtual_instance_id, virtual_offer_pool,

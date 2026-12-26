@@ -173,7 +173,7 @@ not pollute game-result history.
   iff `roll_bps < chance_bps`.
 - Targets allow the 15 catalog categories above; only `cases_capsules` and `keys` are
   excluded, along with usable-price and non-vanilla requirements. Non-tradable SKUs
-  (keys and the five collectible medal/trophy kinds) are excluded from target search
+  (keys, collectibles and souvenir-only stickers) are excluded from target search
   and rejected as targets/stakes with `item_not_tradable`. Target expected value
   must be strictly greater than stake.
 - Stakes must be owned, unlocked, non-escrowed/non-collateral/non-reserved, tradable

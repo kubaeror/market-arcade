@@ -82,8 +82,10 @@ pub(super) fn build_entries(
             "available".to_string()
         };
         let effective_locker_id = item.locker_id.clone().or_else(|| main_locker_id.clone());
-        let float_view = FloatViewFields::optional(
+        let meta = world.catalog.sku(&item.sku);
+        let float_view = FloatViewFields::for_sku(
             Some(item.float_micro),
+            meta,
             sku.min_float_micro,
             sku.max_float_micro,
         );
@@ -105,7 +107,8 @@ pub(super) fn build_entries(
             collection: item.collection.clone(),
             collection_name,
             qty: 1,
-            float_micro: Some(item.float_micro),
+            floatless: float_view.floatless,
+            float_micro: float_view.display_float_micro(Some(item.float_micro)),
             min_float_micro: sku.min_float_micro,
             max_float_micro: sku.max_float_micro,
             float_percentile_bps: float_view.percentile_bps,
@@ -213,6 +216,7 @@ pub(super) fn build_entries(
             collection: stack.collection.clone(),
             collection_name,
             qty: stack.qty,
+            floatless: false,
             float_micro: None,
             min_float_micro: None,
             max_float_micro: None,

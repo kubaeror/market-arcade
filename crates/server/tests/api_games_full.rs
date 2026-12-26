@@ -994,8 +994,40 @@ async fn full_catalog_games_smoke_cases_upgrader_battles_results_progression_and
 
     // 4. Result action batch preview/execute with exact stack-lot identity.
     let outcome = outcome_slot(&bulk_outcomes, 0);
+    let outcome_kind = outcome["kind"].clone();
     let outcome_id = outcome["item_id"].as_str().expect("outcome id").to_string();
     let outcome_sku = outcome["sku"].as_str().expect("outcome sku").to_string();
+    // Bulk openings merge identical stackable prizes into one canonical stack
+    // lot; the result-action request must aggregate repeated outcome refs into
+    // one `(kind, item_id)` ref carrying the full lot quantity (matching the
+    // frontend GameResultActions request builder).
+    let outcome_qty = u32::try_from(
+        bulk_outcomes
+            .iter()
+            .filter(|candidate| {
+                candidate["kind"] == outcome_kind
+                    && candidate["item_id"].as_str() == Some(outcome_id.as_str())
+            })
+            .count(),
+    )
+    .expect("aggregated outcome qty fits u32");
+    assert!(
+        outcome_qty > 1,
+        "bulk 100 opening must merge selected outcome into a shared canonical stack lot"
+    );
+    {
+        let world = state.world.lock().await;
+        assert_eq!(
+            world
+                .inventory
+                .stacks
+                .get(&outcome_id)
+                .expect("merged outcome stack exists")
+                .qty,
+            u64::from(outcome_qty),
+            "canonical outcome stack holds every matching bulk outcome"
+        );
+    }
     let older_stack = {
         let mut world = state.world.lock().await;
         world
@@ -1020,7 +1052,7 @@ async fn full_catalog_games_smoke_cases_upgrader_battles_results_progression_and
         (stack.qty, stack.cost_basis_total_cents)
     };
     let sell_line = json!({
-        "items": [{ "kind": outcome["kind"], "item_id": outcome_id }],
+        "items": [{ "kind": outcome_kind, "item_id": outcome_id, "qty": outcome_qty }],
         "threshold_cents": 1_000_000_000_i64
     });
     let preview = send_json(
@@ -1037,6 +1069,7 @@ async fn full_catalog_games_smoke_cases_upgrader_battles_results_progression_and
     let preview_lines = preview.json["lines"].as_array().expect("lines");
     assert_eq!(preview_lines.len(), 1);
     assert_eq!(preview_lines[0]["item_id"], json!(outcome_id));
+    assert_eq!(preview_lines[0]["qty"], json!(outcome_qty));
     assert_eq!(preview_lines[0]["selected"], json!(true));
     let expected_proceeds = preview.json["total_proceeds_cents"]
         .as_i64()
@@ -1061,6 +1094,7 @@ async fn full_catalog_games_smoke_cases_upgrader_battles_results_progression_and
     let sold = sale.json["sold"].as_array().expect("sold");
     assert_eq!(sold.len(), 1);
     assert_eq!(sold[0]["item_id"], json!(outcome_id));
+    assert_eq!(sold[0]["qty"], json!(outcome_qty));
     assert_eq!(sale.json["total_proceeds_cents"], json!(expected_proceeds));
     let wallet_after_sell = {
         let world = state.world.lock().await;

@@ -17,7 +17,7 @@ test.describe('VAULT730, inventory and item systems', () => {
     const card = page.locator(`[data-testid="vault-card"][data-sku="${BANANA_SKU}"]`)
     await expect(card).toBeVisible()
 
-    await card.getByRole('button', { name: /Add Sticker \| Banana to VAULT730 cart/i }).click()
+    await card.getByRole('button', { name: /Add Sticker \| Banana ×1 to VAULT730 cart/i }).click()
     await waitForToast(page, /added to your VAULT730 cart/i)
     const cartButton = page.getByRole('button', { name: /Open VAULT730 cart/ })
     await expect(cartButton).toBeVisible()

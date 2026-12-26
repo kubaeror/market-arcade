@@ -45,7 +45,6 @@ function TradeMobileActions({
         size="xs"
         onClick={onOpenInventory}
         leftIcon={<Wallet className="size-3.5" aria-hidden />}
-        className="xl:hidden"
       >
         Your inventory ({inventoryCount})
       </Button>
@@ -54,7 +53,6 @@ function TradeMobileActions({
         size="xs"
         onClick={onOpenFilters}
         leftIcon={<SlidersHorizontal className="size-3.5" aria-hidden />}
-        className="lg:hidden"
       >
         Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
       </Button>
@@ -130,22 +128,17 @@ export function TradeWorkspaceFrame({
       {banner}
 
       <div
-        className="grid gap-3 lg:grid-cols-[248px_minmax(0,1fr)] xl:grid-cols-[260px_248px_minmax(0,1fr)]"
+        className="grid gap-3 lg:grid-cols-2"
         data-testid="trade-workspace-grid"
       >
-        <aside className="hidden xl:block" aria-label="Your inventory">
-          <div className="sticky top-[calc(var(--shell-sticky-top)+var(--trade-offer-bar-height)+12px)] max-h-[calc(100vh-var(--shell-sticky-top)-var(--trade-offer-bar-height)-24px)] overflow-y-auto rounded-panel border border-line bg-surface p-3">
-            {inventoryPanel}
-          </div>
-        </aside>
+        <section
+          className="hidden min-w-0 rounded-panel border border-line bg-surface p-3 lg:sticky lg:top-[calc(var(--shell-sticky-top)+var(--trade-offer-bar-height)+12px)] lg:block lg:max-h-[calc(100vh-var(--shell-sticky-top)-var(--trade-offer-bar-height)-24px)] lg:overflow-y-auto"
+          aria-label="Your inventory"
+        >
+          {inventoryPanel}
+        </section>
 
-        <aside className="hidden lg:block" aria-label="Trade filters">
-          <div className="sticky top-[calc(var(--shell-sticky-top)+var(--trade-offer-bar-height)+12px)] max-h-[calc(100vh-var(--shell-sticky-top)-var(--trade-offer-bar-height)-24px)] overflow-y-auto rounded-panel border border-line bg-surface p-3.5">
-            {filterPanel}
-          </div>
-        </aside>
-
-        <div className="min-w-0 space-y-2.5">
+        <div className="min-w-0 space-y-2.5 rounded-panel border border-line bg-surface p-3.5 lg:sticky lg:top-[calc(var(--shell-sticky-top)+var(--trade-offer-bar-height)+12px)] lg:max-h-[calc(100vh-var(--shell-sticky-top)-var(--trade-offer-bar-height)-24px)] lg:overflow-y-auto">
           {toolbar}
           {chips}
           {extra}

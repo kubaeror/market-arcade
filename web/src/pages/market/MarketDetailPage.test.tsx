@@ -288,7 +288,7 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     expect(screen.getAllByText('4 available at best ask $95.00').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('2 bid')).toBeInTheDocument()
     expect(screen.getByText('0.0420')).toBeInTheDocument()
-    expect(screen.getByTestId('market-detail-float-badges')).toHaveTextContent('Top 1% float')
+    expect(screen.getByTestId('market-detail-float-badges')).toHaveTextContent('Top 1% of range')
     expect(screen.getByText('Sticker | Banana')).toBeInTheDocument()
     expect(screen.getAllByText('Test Collection').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole('link', { name: /Trade/ })).toHaveAttribute(
@@ -301,6 +301,32 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     expect(await screen.findByRole('heading', { name: 'Similar items' })).toBeInTheDocument()
     expect(await screen.findByRole('link', { name: /View.*AK-47 \| Similar Skin/ })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Order ticket' })).toBeInTheDocument()
+  })
+
+  it('suppresses false float, percentile and range badges for floatless market detail', async () => {
+    const floatlessDetail: MarketItemDetail = {
+      ...detail,
+      sku: 'knife-vanilla_fn_normal',
+      name: '★ Knife',
+      base_name: '★ Knife',
+      stackable: false,
+      floatless: true,
+      preview_float_micro: 0,
+      preview_float_percentile_bps: 0,
+      preview_float_tier: 'min_float',
+      preview_float_badges: ['min_float'],
+      min_float_micro: null,
+      max_float_micro: null,
+    }
+    stubApi(floatlessDetail)
+    renderPage()
+    expect(await screen.findByRole('heading', { name: '★ Knife' })).toBeInTheDocument()
+    expect(screen.getByText('Floatless')).toBeInTheDocument()
+    expect(screen.queryByText('Range')).not.toBeInTheDocument()
+    expect(screen.queryByText('0.0000')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Min float/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Top .* of range/)).not.toBeInTheDocument()
+    expect(screen.queryByTestId('market-detail-float-badges')).not.toBeInTheDocument()
   })
 
   it('renders a clean empty state for direct non-tradable or missing SKU errors', async () => {
@@ -347,7 +373,7 @@ describe('MarketDetailPage CS.MONEY layout', () => {
       await screen.findByRole('heading', { name: 'This item is not tradable on the Market' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(/Keys and collectible medals\/trophies are not listed on the Market/),
+      screen.getByText(/Keys, collectibles and souvenir-only stickers are not listed on the Market/),
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Add to basket' })).not.toBeInTheDocument()
     expect(screen.queryByTestId('order-ticket')).not.toBeInTheDocument()

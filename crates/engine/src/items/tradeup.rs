@@ -121,10 +121,24 @@ impl crate::world::World {
             .ok_or_else(|| WorldError::InvalidTradeUp("no eligible output".to_string()))?;
         let output_base = output.base.clone();
         let output_sku = output.sku.clone();
+        let output_meta = self.catalog.sku(&output_sku).cloned();
         let float_micro = output.float_micro;
-        let wear = output.wear.clone();
         let edition = plan.edition.clone();
         let pattern_seed = rng.next_u32();
+        let floatless = output_meta
+            .as_ref()
+            .is_some_and(crate::vault::unique::sku_is_floatless_unique);
+        let wear = if floatless {
+            String::new()
+        } else {
+            output.wear.clone()
+        };
+        let (float_micro, pattern_seed) = match output_meta.as_ref() {
+            Some(meta) => {
+                crate::vault::unique::normalize_unique_attributes(meta, float_micro, pattern_seed)
+            }
+            None => (float_micro, pattern_seed),
+        };
         let lock_until_ms = reward_lock_until_ms(self);
         let cost_basis_cents = plan.input_cost_basis_cents;
         // Consume inputs and mint output.
@@ -146,12 +160,16 @@ impl crate::world::World {
             Some(LockKind::TradeUp),
             TradePlatform::NonMarket.acquisition_lock_scope(),
         )?;
-        let (tier, label) = pattern_for(self, &output_sku, pattern_seed);
-        if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
-            instance.pattern_seed = Some(pattern_seed);
-            instance.pattern_tier = tier;
-            instance.pattern_label.clone_from(&label);
-        }
+        let (tier, label) = match output_meta.as_ref() {
+            Some(meta) => crate::vault::unique::unique_pattern_attributes(
+                &self.catalog,
+                meta,
+                &output_sku,
+                pattern_seed,
+            ),
+            None => pattern_for(self, &output_sku, pattern_seed),
+        };
+        self.apply_instance_attributes(&instance_id, pattern_seed, tier, label.clone());
         let owner_handle = crate::items::provenance::actor_handle(self, profile_id);
         let _ = self.record_creation_provenance(
             &instance_id,

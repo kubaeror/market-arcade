@@ -93,6 +93,7 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
   `vault.pricing` summarizes Vault quote
   pressure terms: `supply_pressure_max_bps` 3000,
   `demand_pressure_max_bps` 4000, `volatility_premium_max_bps` 2500,
+  `buyback_pressure_per_unit_bps` 300, `buyback_pressure_max_bps` 3000,
   `min_sale_cents` 1 and `min_buyback_cents` 1.
 - `valuation.reference`: `min_price_cents` 1; `daily_drift_max_bps` 150,
   `daily_mean_reversion_bps` 100 (anchor pulled toward catalog seed per game
@@ -103,8 +104,10 @@ Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
   non-zero effect unless clamped at the minimum price), `max_print_impact_bps`
   250 (per-print cap relative to reference), `max_size_ratio_bps` 50000
   (notional/liquidity-proxy ratio cap), `size_reference_units` by liquidity
-  tier (high 200, medium 80, low 25), `venue_weights_bps` for all ten venues
-  (Market 10000, Vault Retail 8000, Vault Buyback 6000, Exchange/Wanted/Auction
+  tier (high 200, medium 80, low 25), `vault_buyback_size_reference_units` by
+  liquidity tier (high 8, medium 4, low 2; replaces `size_reference_units` for
+  `vault_buyback` prints), `venue_weights_bps` for all ten venues (Market
+  10000, Vault Retail 8000, Vault Buyback 10000, Exchange/Wanted/Auction
   5000, OTC/Bundle 4000, Liquidation 6000, Quiet 0 — Quiet never prints).
 - `valuation.fvm`: `min_cents` 1; `liquidity_weights_bps` max market weight by
   tier (high 4000, medium 2500, low 1000), `liquidity_confidence_bps` base
@@ -202,7 +205,9 @@ default 10000 bps that macro events temporarily change.
   `category_caps` (`max_units`, `max_fvm_cents`, `max_share_house_bps`; the
   committed unit caps are calibrated to the curated catalog variant counts (scaled proportionally in virtual/full-catalog mode, with FVM caps also tracking the category reference price level) so
   seeded initial stock starts open rather than immediately FULL: knives 800,
-  gloves 400, rifles 6200, pistols 5100, smgs 3700, heavy 2600, stickers 4000,
+  gloves 400, rifles 6200, pistols 5100, smgs 3700, heavy 2600, stickers 100000
+  (with a 80,000,000-cent FVM cap and an intentionally relaxed 15000-bps
+  house-share cap for deep sticker stock),
   cases_capsules 1400, keys 950, collectibles 400, charms 1000, agents 800,
   music_kits 1000, pins 1100, patches 900, graffiti 850),
   per-profile rolling 24 h `quota` (units, value, per-SKU, Mina Park bonus
@@ -283,10 +288,12 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   `pattern_premium_max_bps` 2000, `total_premium_cap_bps` 8000; provenance
   premiums add on top using the `provenance` caps (total 1500 bps and
   valuation attribute premium cap).
-- `vault`: `min_buyback_margin_bps` 300 hard guard, pricing pressure caps,
-  intake target/caps/quota/states/step-down/initial stock anchors and house
-  reserve/recap cadence are consumed by the Task 6 engine. The category cap
-  unit values above are the committed calibrated values.
+- `vault`: `min_buyback_margin_bps` 300 hard guard, pricing pressure caps
+  (including per-buyback decaying `buyback_pressure_per_unit_bps` 300 /
+  `buyback_pressure_max_bps` 3000), intake target/caps/quota/states/step-down/
+  initial stock anchors and house reserve/recap cadence are consumed by the
+  Task 6 engine. The category cap unit values above are the committed
+  calibrated values.
 - `provenance`: eligibility rarities/classes + `min_fvm_cents` 5000, premium
   caps, certification flat/percent/min fee and 3/day cap. Curator certificate
   fee is `max(flat, max(round(FVM × percent), min))`.

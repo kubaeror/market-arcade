@@ -8,12 +8,15 @@ import {
   craftComboLabels,
   floatBadgeLabels,
   floatPercentileLabel,
+  formatMuseumFloatMicro,
   hallBoardCounts,
   isHallEmpty,
   marketItemPath,
+  museumFloatDisplay,
   ownerInitials,
   ownerProfilePath,
   ownerRoleLabel,
+  shortInstanceRef,
 } from './hallOfFame'
 import { PRIMARY_PREFETCH_PATHS, pageKeyForPath } from './routePrefetch'
 
@@ -65,21 +68,68 @@ describe('hallOfFame helpers', () => {
   it('maps float badges, percentile labels and craft combo labels', () => {
     expect(floatBadgeLabels(['min_float', 'top_0_01_pct', 'top_0_1_pct', 'custom_badge'])).toEqual([
       'Min float',
-      'Top 0.01% float',
-      'Top 0.1% float',
+      'Top 0.01% of range',
+      'Top 0.1% of range',
       'Custom badge',
     ])
-    expect(floatPercentileLabel(0)).toBe('Top 0%')
-    expect(floatPercentileLabel(10)).toBe('Top 0.1%')
-    expect(floatPercentileLabel(77)).toBe('Top 0.77%')
-    expect(floatPercentileLabel(12_345)).toBe('Top 100%')
-    expect(floatPercentileLabel(Number.NaN)).toBe('Top 0%')
+    expect(floatPercentileLabel(0)).toBe('Top 0% of range')
+    expect(floatPercentileLabel(10)).toBe('Top 0.1% of range')
+    expect(floatPercentileLabel(77)).toBe('Top 0.77% of range')
+    expect(floatPercentileLabel(12_345)).toBe('Top 100% of range')
+    expect(floatPercentileLabel(Number.NaN)).toBe('Top 0% of range')
     expect(craftComboLabels({ four_sticker_combo: true, full_set_bonus: true })).toEqual([
       '4-sticker combo',
       'Full-set bonus',
     ])
     expect(craftComboLabels({ four_sticker_combo: false, full_set_bonus: false })).toEqual([])
     expect(collectorTitleNames([{ id: 't1', name: 'Whale', kind: 'achievement' }])).toEqual(['Whale'])
+  })
+
+  it('formats museum floats with 6 decimals and short instance refs', () => {
+    expect(formatMuseumFloatMicro(60_009)).toBe('0.060009')
+    expect(formatMuseumFloatMicro(43)).toBe('0.000043')
+    expect(formatMuseumFloatMicro(null)).toBe('—')
+    expect(formatMuseumFloatMicro(Number.NaN)).toBe('—')
+    expect(shortInstanceRef('inst_1')).toBe('inst_1')
+    expect(shortInstanceRef('inst_000000000043')).toBe('…00000043')
+    expect(shortInstanceRef('inst_000000000044')).toBe('…00000044')
+    expect(shortInstanceRef('  ')).toBe('—')
+  })
+
+  it('project museum float display and suppresses floatless/absent-bound rows', () => {
+    const entry = {
+      float_micro: 60_009,
+      min_float_micro: 60_000,
+      max_float_micro: 200_000,
+      float_percentile_bps: 1,
+      float_tier: 'top_0_01_pct',
+      badges: ['top_0_01_pct'],
+    }
+    expect(museumFloatDisplay(entry)).toEqual({
+      hasFloat: true,
+      floatLabel: '0.060009',
+      rangeLabel: '0.060000 – 0.200000',
+      percentileBps: 1,
+      percentileLabel: 'Top 0.01% of range',
+      badges: ['top_0_01_pct'],
+      tier: 'top_0_01_pct',
+    })
+    for (const floatless of [
+      { ...entry, floatless: true },
+      { ...entry, float_micro: null },
+      { ...entry, min_float_micro: null },
+      { ...entry, max_float_micro: null },
+    ]) {
+      expect(museumFloatDisplay(floatless)).toEqual({
+        hasFloat: false,
+        floatLabel: '—',
+        rangeLabel: '—',
+        percentileBps: null,
+        percentileLabel: null,
+        badges: [],
+        tier: null,
+      })
+    }
   })
 
   it('detects empty boards and counts cards', () => {

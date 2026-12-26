@@ -25,7 +25,7 @@ test.describe('Exchange, Quiet Desk, Lot House and progression', () => {
     const { page } = ctx
     await expect(page.getByRole('heading', { name: /Exchange/ }).first()).toBeVisible()
 
-    // CS.MONEY trade builder: give 1 sticker, ask $0.10 partner top-up.
+    // CS.MONEY trade builder: select the whole stack, reduce it to 1 sticker, ask $0.10 partner top-up.
     await waitForRouteReady(page)
     await expect(page.getByLabel('Trade partner')).toHaveValue('trade_desk')
     const inventoryCard = page
@@ -34,6 +34,11 @@ test.describe('Exchange, Quiet Desk, Lot House and progression', () => {
       .filter({ hasText: 'Sticker | Banana' })
       .first()
     await inventoryCard.locator('button[aria-pressed]').first().click()
+    await expect(inventoryCard.getByTestId('trade-selected-qty')).toHaveText('Selected 5 of 5')
+    const qtyInput = inventoryCard.getByRole('textbox', { name: /Sticker \| Banana quantity/ })
+    await qtyInput.fill('1')
+    await qtyInput.blur()
+    await expect(inventoryCard.getByTestId('trade-selected-qty')).toHaveText('Selected 1 of 5')
     await page.getByLabel('Partner top-up').fill('0.10')
     const offerBar = page.getByTestId('trade-offer-bar')
     const requestTrade = offerBar.getByRole('button', { name: 'Request trade', exact: true })
@@ -82,7 +87,9 @@ test.describe('Exchange, Quiet Desk, Lot House and progression', () => {
   })
 
   test('Quiet Desk is locked until Cipher is met, then unlocks and settles a private indication', async ({ ctx }) => {
-    const trader = await ctx.createTrader({ vaultCents: 200_000 })
+    // Hardcore starts well below Cipher's $2,000 net-worth auto-unlock threshold
+    // so the locked-state assertion is independent of world tick timing.
+    const trader = await ctx.createTrader({ difficulty: 'hardcore' })
     const { page } = ctx
     await page.goto('/exchange?tab=quiet')
     await expect(page.getByText('Invite-only desk')).toBeVisible()

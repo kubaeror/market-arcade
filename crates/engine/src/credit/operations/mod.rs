@@ -312,23 +312,24 @@ impl World {
                 };
                 // Each take/lot carries its own source stack lock record; never
                 // copy one stack's lock metadata across a mixed multi-stack line.
-                let id = self.mint_stack_with_origin_scoped(
-                    actor_id,
-                    &lot.sku,
-                    lot.qty,
-                    lot.cost_basis_cents,
-                    "credit_collateral",
-                    &origin,
-                    lot.unlock_at_ms,
-                    lot.lock_kind,
-                    lot.lock_scope,
-                )?;
-                if let Some(stack) = self.inventory.stacks.get_mut(&id) {
-                    stack.collateral_id = Some(COLLATERAL_MARKER.to_string());
-                    stack.acquired_at_ms = self.world_time_ms;
-                    stack.promo_purchase = lot.promo_purchase;
+                let id = self.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+                    owner_id: actor_id.to_string(),
+                    sku: lot.sku.clone(),
+                    qty: lot.qty,
+                    cost_basis_total_cents: lot.cost_basis_cents,
+                    source: "credit_collateral".to_string(),
+                    origin_source: origin.clone(),
+                    unlock_at_ms: lot.unlock_at_ms,
+                    lock_kind: lot.lock_kind,
+                    lock_scope: lot.lock_scope,
+                    locker_id: lot.locker_id.clone(),
+                    promo_purchase: lot.promo_purchase,
+                    collateral_id: Some(COLLATERAL_MARKER.to_string()),
+                    acquired_at_ms: lot.acquired_at_ms,
+                })?;
+                if !new_stacks.iter().any(|item| item == &id) {
+                    new_stacks.push(id);
                 }
-                new_stacks.push(id);
             }
         }
         let account = self.credit_account_mut(actor_id);
@@ -338,7 +339,9 @@ impl World {
             }
         }
         for id in &new_stacks {
-            account.collateral_stacks.push(id.clone());
+            if !account.collateral_stacks.iter().any(|item| item == id) {
+                account.collateral_stacks.push(id.clone());
+            }
         }
         Ok((new_instances, new_stacks))
     }

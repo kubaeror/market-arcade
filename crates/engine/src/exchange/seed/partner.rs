@@ -207,6 +207,8 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
                 wear.as_deref(),
                 |float, seed| seen_attrs.contains(&(sku.clone(), float, seed)),
             );
+            let (float_micro, pattern_seed) =
+                crate::vault::unique::normalize_unique_attributes(&meta, float_micro, pattern_seed);
             seen_attrs.insert((sku.clone(), float_micro, pattern_seed));
             let locked = index >= unique_count.saturating_sub(lock_count);
             let unlock_at_ms =
@@ -239,12 +241,13 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
                     unlock_at_ms,
                     locked.then_some(LockKind::Purchase),
                 )?;
-                let (tier, label) = crate::vault::pricing::pattern_for(world, &sku, pattern_seed);
-                if let Some(instance) = world.inventory.instances.get_mut(&id) {
-                    instance.pattern_seed = Some(pattern_seed);
-                    instance.pattern_tier = tier;
-                    instance.pattern_label = label;
-                }
+                let (tier, label) = crate::vault::unique::unique_pattern_attributes(
+                    &world.catalog,
+                    &meta,
+                    &sku,
+                    pattern_seed,
+                );
+                world.apply_instance_attributes(&id, pattern_seed, tier, label);
                 id
             };
             instance_ids.push(id);

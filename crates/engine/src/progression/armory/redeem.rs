@@ -41,19 +41,24 @@ fn mint_offer_reward(
     if offer.stackable {
         let unit_fvm = world.sku_fvm_cents(&offer.sku).max(1);
         let basis = unit_fvm.saturating_mul(i64::try_from(minted_qty).unwrap_or(i64::MAX));
-        let stack_id = world.mint_stack_scoped(
-            actor_id,
-            &offer.sku,
-            minted_qty,
-            basis,
-            "armory",
-            Some(unlock_at_ms),
-            Some(LockKind::Armory),
-            TradePlatform::NonMarket.acquisition_lock_scope(),
-        )?;
-        if is_profile {
-            let _ = world.auto_file_stack(actor_id, &stack_id);
-        }
+        let locker_id = if is_profile {
+            world.resolve_auto_file_stack_locker(actor_id, &offer.sku, "armory")
+        } else {
+            None
+        };
+        let stack_id = world.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+            owner_id: actor_id.to_string(),
+            sku: offer.sku.clone(),
+            qty: minted_qty,
+            cost_basis_total_cents: basis,
+            source: "armory".to_string(),
+            origin_source: "armory".to_string(),
+            unlock_at_ms: Some(unlock_at_ms),
+            lock_kind: Some(LockKind::Armory),
+            lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+            locker_id,
+            ..crate::inventory::StackMintSpec::default()
+        })?;
         Ok((None, Some(stack_id), basis, unlock_at_ms))
     } else {
         let meta = world
@@ -81,6 +86,8 @@ fn mint_offer_reward(
             meta.wear.as_deref(),
             |float, seed| seen_attrs.contains(&(float, seed)),
         );
+        let (float_micro, pattern_seed) =
+            crate::vault::unique::normalize_unique_attributes(&meta, float_micro, pattern_seed);
         seen_attrs.insert((float_micro, pattern_seed));
         let instance_id = world.mint_instance_scoped(
             actor_id,
@@ -94,12 +101,13 @@ fn mint_offer_reward(
             Some(LockKind::Armory),
             TradePlatform::NonMarket.acquisition_lock_scope(),
         )?;
-        let (tier, label) = crate::vault::pricing::pattern_for(world, &offer.sku, pattern_seed);
-        if let Some(instance) = world.inventory.instances.get_mut(&instance_id) {
-            instance.pattern_seed = Some(pattern_seed);
-            instance.pattern_tier = tier;
-            instance.pattern_label = label;
-        }
+        let (tier, label) = crate::vault::unique::unique_pattern_attributes(
+            &world.catalog,
+            &meta,
+            &offer.sku,
+            pattern_seed,
+        );
+        world.apply_instance_attributes(&instance_id, pattern_seed, tier, label);
         let basis = world
             .inventory
             .instances

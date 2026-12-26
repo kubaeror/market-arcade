@@ -539,4 +539,71 @@ describe('VaultCartDrawer preview freshness', () => {
     expect(within(row).queryByText('Promo sold out')).not.toBeInTheDocument()
   })
 
+  it('treats bulk cart lines like stack quantity lines with promo fallback and sku+qty checkout', async () => {
+    const bulkLine = cartLine({
+      id: 'vc_bulk',
+      kind: 'bulk',
+      sku: 'knife-vanilla_fn_normal',
+      name: '★ Knife',
+      variantLine: 'Bulk',
+      qty: 3,
+      unitPriceCents: 10_000,
+      stockLimit: 5,
+      promoId: 'promo_1',
+    })
+    previewMock.mockResolvedValueOnce(
+      previewResponse({
+        lines: [
+          {
+            index: 0,
+            kind: 'bulk',
+            instance_id: null,
+            sku: 'knife-vanilla_fn_normal',
+            qty: 3,
+            unit_price_cents: 10_000,
+            promo_id: 'promo_1',
+            promo_discount_bps: 1_000,
+            promo_available_units: null,
+            promo_qty_limit: 10,
+            available: 4,
+            valid: true,
+            line_total_cents: 30_000,
+            reason: null,
+          },
+        ],
+        total_cents: 30_000,
+        expected_total_cents: 30_000,
+        item_count: 3,
+      }),
+    )
+    checkoutMock.mockResolvedValueOnce({
+      ...checkoutSuccess(30_000),
+      purchased_instances: ['inst_new_1', 'inst_new_2', 'inst_new_3'],
+      purchased_stacks: [],
+      item_count: 3,
+    })
+    renderDrawer([bulkLine])
+
+    const row = await screen.findByTestId('vault-cart-line')
+    expect(await within(row).findByText('4 of 10 left at promo price')).toBeInTheDocument()
+    expect(within(row).getByLabelText('Quantity for ★ Knife')).toHaveValue('3')
+    expect(within(row).getByText('Promo applied')).toBeInTheDocument()
+
+    const checkoutButton = await screen.findByRole('button', { name: /Checkout · \$300\.00/ })
+    await waitFor(() => expect(checkoutButton).toBeEnabled())
+    fireEvent.click(checkoutButton)
+    await waitFor(() => expect(checkoutMock).toHaveBeenCalledTimes(1))
+    expect(checkoutMock).toHaveBeenCalledWith({
+      items: [
+        {
+          sku: 'knife-vanilla_fn_normal',
+          qty: 3,
+          expected_unit_price_cents: 10_000,
+        },
+      ],
+      expected_total_cents: 30_000,
+      accept_changed: false,
+    })
+    expect(await screen.findByTestId('checkout-success')).toBeInTheDocument()
+  })
 })

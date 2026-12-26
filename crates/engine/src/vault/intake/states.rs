@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use super::{CategoryCapStatus, DAY_MS, IntakeState, IntakeTransition};
 use crate::mib::MibSignal;
 use crate::valuation::mul_div_sat;
-use crate::vault::virtual_stock::{intake_state_for_target, target_units_micro_for_supply_tier};
+use crate::vault::virtual_stock::{intake_state_for_target, target_units_micro_for_sku};
 
 impl crate::world::World {
     /// Recomputes the smoothed target stock from base target × demand score.
@@ -30,23 +30,17 @@ impl crate::world::World {
     #[must_use]
     pub fn desired_vault_target_micro(&self, sku: &str) -> i64 {
         let meta = self.catalog.sku(sku);
-        let base_micro = if let (Some(meta), Some(tier)) = (meta, self.vault_supply_tier(sku)) {
-            target_units_micro_for_supply_tier(tier, meta.stackable)
-        } else {
-            let base = meta
-                .and_then(|meta| {
-                    self.rules
-                        .vault
-                        .intake
-                        .base_target_units
-                        .get(&meta.liquidity_tier)
-                        .copied()
-                })
-                .unwrap_or(6);
-            i64::try_from(base)
-                .unwrap_or(6)
-                .max(1)
-                .saturating_mul(1_000_000)
+        let base_micro = match meta {
+            Some(meta) => target_units_micro_for_sku(
+                &self.rules.vault,
+                self.seed,
+                sku,
+                meta.stackable,
+                &meta.category,
+                &meta.liquidity_tier,
+                self.vault_supply_tier(sku),
+            ),
+            None => 6_000_000,
         };
         let demand = self
             .vault

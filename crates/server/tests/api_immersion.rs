@@ -163,6 +163,24 @@ async fn price_alert_targets_validate_persist_and_notify_on_tick() {
 async fn public_profile_showcase_and_calendar_recaps() {
     let (app, state) = test_app(9402).await;
     let alice = create_profile(&app, "Showcase Alice", "casual").await;
+    {
+        let mut world = state.world.lock().await;
+        world.record_tape_print(engine::tape::TapePrintInput {
+            sku: "sticker-34_stack".to_string(),
+            qty: 1,
+            unit_price_cents: 120,
+            gross_cents: 120,
+            venue: domain::enums::Venue::VaultRetail,
+            buyer_id: alice.clone(),
+            seller_id: "house".to_string(),
+            side: None,
+            trade_id: None,
+            order_id: None,
+            maker_order_id: None,
+            related_ids: vec!["promo_7".to_string()],
+            fee_cents: 0,
+        });
+    }
     let public = call(
         &app,
         Method::GET,
@@ -180,6 +198,9 @@ async fn public_profile_showcase_and_calendar_recaps() {
     assert!(data["titles"].as_array().is_some());
     assert!(data["showcase"].as_array().is_some());
     assert!(data["recent_prints"].as_array().is_some());
+    let first_print = &data["recent_prints"][0];
+    assert_eq!(first_print["sku"], "sticker-34_stack");
+    assert_eq!(first_print["related_ids"], json!(["promo_7"]));
     assert_eq!(data["login_streak_days"], 0);
     assert!(data.get("balances").is_none());
     assert!(data.get("notifications").is_none());

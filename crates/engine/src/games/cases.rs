@@ -100,6 +100,16 @@ impl World {
             .case(case_id)
             .cloned()
             .ok_or_else(|| WorldError::GameCaseNotFound(case_id.to_string()))?;
+        if let Some(entry) = case
+            .drop_table
+            .iter()
+            .find(|entry| self.catalog.sku_is_souvenir_only(&entry.sku))
+        {
+            return Err(WorldError::InvalidGameRequest(format!(
+                "game case `{}` drop table contains souvenir-only SKU `{}`",
+                case.id, entry.sku
+            )));
+        }
         let availability = self.games_catalog.case_availability(self, &case);
         match availability.reason {
             Some(CaseUnavailableReason::Season) => {

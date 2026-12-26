@@ -278,7 +278,7 @@ pub fn render_games_doc(artifact: &GamesArtifact, summary: &GamesValidationSumma
            iff `roll_bps < chance_bps`.\n\
          - Targets allow the 15 catalog categories above; only `cases_capsules` and `keys` are\n  \
            excluded, along with usable-price and non-vanilla requirements. Non-tradable SKUs\n  \
-           (keys and the five collectible medal/trophy kinds) are excluded from target search\n  \
+           (keys, collectibles and souvenir-only stickers) are excluded from target search\n  \
            and rejected as targets/stakes with `item_not_tradable`. Target expected value\n  \
            must be strictly greater than stake.\n\
          - Stakes must be owned, unlocked, non-escrowed/non-collateral/non-reserved, tradable\n  \
