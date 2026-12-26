@@ -45,7 +45,7 @@ import { RarityBar } from '../ui/RarityBar'
 import { PriceFlash } from '../ui/PriceFlash'
 import { WatchlistButton } from '../market/WatchlistButton'
 import { IntakeStateBadge, StockCapsMeter } from './IntakeParts'
-import { isBulkPurchasable } from './vaultCardHelpers'
+import { isBulkPurchasable, vaultOfferPricing } from './vaultCardHelpers'
 
 export function VaultDetailHero({
   detail,
@@ -105,6 +105,7 @@ export function VaultDetailHero({
   const promoHasUnits = effectivePromoUnits != null && effectivePromoUnits > 0
   const limited = tradable && !blocked && (detail.intake_state !== 'open' || detail.category_state !== 'open')
   const bulkPurchasable = isBulkPurchasable(detail)
+  const offerPricing = vaultOfferPricing(detail)
   const floats = floatView({
     floatless: detail.floatless,
     preview_float_micro: detail.preview_float_micro,
@@ -258,12 +259,22 @@ export function VaultDetailHero({
               <p className={cn('num mt-0.5 text-lg font-bold', soldOut ? 'text-text3' : 'text-white')}>
                 {soldOut ? (
                   'Sold out'
+                ) : offerPricing ? (
+                  offerPricing.rangeLabel
                 ) : (
                   <PriceFlash valueCents={detail.sale_cents}>
                     {formatUsd(detail.sale_cents)}
                   </PriceFlash>
                 )}
               </p>
+              {offerPricing && (
+                <p className="num mt-0.5 text-micro text-text3" data-testid="vault-detail-offer-summary">
+                  {offerPricing.offerCount} offers
+                  {offerPricing.depthUnits != null
+                    ? ` · ${formatQty(offerPricing.depthUnits)} units depth`
+                    : ''}
+                </p>
+              )}
             </div>
             <div className="rounded-lg border border-line bg-raised/50 px-3 py-2">
               <p className="text-micro tracking-wide text-text3 uppercase">Steam reference</p>

@@ -141,63 +141,118 @@ function jsonResponse(body: unknown, status = 200) {
   return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) } as Response
 }
 
-function stubApi(options: { detail?: VaultItemDetail; inventoryItems?: InventoryItem[] } = {}) {
+function stubApi(
+  options: {
+    detail?: VaultItemDetail
+    inventoryItems?: InventoryItem[]
+    capturePreviewBody?: (body: { items?: Array<Record<string, unknown>> }) => void
+  } = {},
+) {
   const activeDetail = options.detail ?? detail
   const similarItems = activeDetail.sku === other.sku ? [] : [other]
-  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
-    const url = String(input)
-    if (url.startsWith(`/api/vault/items/${activeDetail.sku}`)) {
-      return jsonResponse(activeDetail)
-    }
-    if (url.startsWith('/api/vault/items')) {
-      return jsonResponse({
-        items: similarItems,
-        total: similarItems.length,
-        page: 1,
-        per_page: 9,
-        total_pages: 1,
-        revision: 3,
-        world_time_ms: 1_766_210_000_000,
-      })
-    }
-    if (url.startsWith('/api/vault/intake')) {
-      return jsonResponse({
-        categories: [],
-        items: [],
-        total: 0,
-        user_quota: null,
-        quota_reset_at_ms: null,
-        window_ms: 86_400_000,
-        revision: 3,
-        world_time_ms: 1_766_210_000_000,
-      })
-    }
-    if (url.startsWith('/api/inventory')) {
-      const items = options.inventoryItems ?? []
-      return jsonResponse({
-        items,
-        groups: [],
-        total: items.length,
-        instance_count: 0,
-        stack_count: items.length,
-        total_units: items.reduce((sum, item) => sum + item.qty, 0),
-        total_value_cents: items.reduce((sum, item) => sum + item.value_cents, 0),
-        total_cost_basis_cents: 0,
-        total_pnl_cents: 0,
-        lockers: [],
-        main_locker_id: null,
-        group_by: 'none',
-        sort: 'name',
-        sort_dir: 'asc',
-        auto_file_rules: [],
-        revision: 3,
-        world_time_ms: 1_766_210_000_000,
-      })
-    }
-    if (url.startsWith('/api/watchlist')) {
-      return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
-    }
-    if (url.startsWith('/api/world/status')) {
+  return vi
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/vault/checkout/preview')) {
+        const body = (init?.body ? JSON.parse(String(init.body)) : {}) as {
+          items?: Array<Record<string, unknown>>
+        }
+        options.capturePreviewBody?.(body)
+        const items = Array.isArray(body.items) ? body.items : []
+        let total = 0
+        const lines = items.map((item, index) => {
+          const instanceId = typeof item.instance_id === 'string' ? item.instance_id : null
+          const instance = instanceId
+            ? activeDetail.instances.find((entry) => entry.id === instanceId)
+            : undefined
+          const price = instance?.sale_cents ?? activeDetail.sale_cents
+          total += price
+          return {
+            index,
+            kind: instanceId ? 'instance' : 'stack',
+            instance_id: instanceId,
+            sku: activeDetail.sku,
+            qty: 1,
+            unit_price_cents: price,
+            promo_id: null,
+            promo_discount_bps: null,
+            promo_available_units: null,
+            promo_qty_limit: null,
+            available: 1,
+            valid: true,
+            line_total_cents: price,
+            reason: null,
+          }
+        })
+        return jsonResponse({
+          revision: 3,
+          world_time_ms: 1_766_210_000_000,
+          lines,
+          changed_lines: [],
+          total_cents: total,
+          expected_total_cents: total,
+          total_changed: false,
+          all_available: true,
+          balance_cents: 1_000_000,
+          sufficient: true,
+          shortfall_cents: 0,
+          item_count: lines.length,
+          requires_confirmation: false,
+        })
+      }
+      if (url.startsWith(`/api/vault/items/${activeDetail.sku}`)) {
+        return jsonResponse(activeDetail)
+      }
+      if (url.startsWith('/api/vault/items')) {
+        return jsonResponse({
+          items: similarItems,
+          total: similarItems.length,
+          page: 1,
+          per_page: 9,
+          total_pages: 1,
+          revision: 3,
+          world_time_ms: 1_766_210_000_000,
+        })
+      }
+      if (url.startsWith('/api/vault/intake')) {
+        return jsonResponse({
+          categories: [],
+          items: [],
+          total: 0,
+          user_quota: null,
+          quota_reset_at_ms: null,
+          window_ms: 86_400_000,
+          revision: 3,
+          world_time_ms: 1_766_210_000_000,
+        })
+      }
+      if (url.startsWith('/api/inventory')) {
+        const items = options.inventoryItems ?? []
+        return jsonResponse({
+          items,
+          groups: [],
+          total: items.length,
+          instance_count: 0,
+          stack_count: items.length,
+          total_units: items.reduce((sum, item) => sum + item.qty, 0),
+          total_value_cents: items.reduce((sum, item) => sum + item.value_cents, 0),
+          total_cost_basis_cents: 0,
+          total_pnl_cents: 0,
+          lockers: [],
+          main_locker_id: null,
+          group_by: 'none',
+          sort: 'name',
+          sort_dir: 'asc',
+          auto_file_rules: [],
+          revision: 3,
+          world_time_ms: 1_766_210_000_000,
+        })
+      }
+      if (url.startsWith('/api/watchlist')) {
+        return jsonResponse({ items: [], total: 0, revision: 3, world_time_ms: 1_766_210_000_000 })
+      }
+      if (url.startsWith('/api/world/status')) {
       return jsonResponse({
         world_time_ms: 1_766_210_000_000,
         revision: 3,
@@ -609,5 +664,101 @@ describe('VaultDetailPage CS.MONEY layout', () => {
       expect(stored).toHaveLength(1)
       expect(stored[0]).toMatchObject({ kind: 'bulk', sku: floatlessSku, qty: 3 })
     })
+  })
+
+  it('shows offer range, count and depth on the detail hero when offer data is present', async () => {
+    const offerDetail: VaultItemDetail = {
+      ...detail,
+      sale_cents: 100,
+      offer_count: 3,
+      ask_min_cents: 100,
+      ask_max_cents: 300,
+      offer_depth_units: 12,
+    }
+    stubApi({ detail: offerDetail })
+    renderPage()
+    expect(await screen.findByRole('heading', { name: 'AK-47 | Test Skin' })).toBeInTheDocument()
+    expect(screen.getAllByText(/\$1\.00 – \$3\.00/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/3 offers · 12 units depth/i)).toBeInTheDocument()
+  })
+
+  it('opens a multi-line Buy now modal for Buy all 3 unique offers with exact instance ids and summed total', async () => {
+    const user = userEvent.setup()
+    const baseInstance = {
+      id: 'inst_base',
+      float_micro: 150_000,
+      floatless: false,
+      wear: 'fn',
+      edition: 'normal',
+      pattern_seed: 1,
+      pattern_label: null,
+      pattern_tier: null,
+      stickers: [],
+      sticker_slots: 5,
+      sticker_slots_free: 5,
+      sticker_previews: [],
+      provenance: { eligible: false, featured: false, certificate: null },
+      sale_cents: 100,
+      buyback_cents: 80,
+      promo_id: null,
+    } as unknown as VaultItemDetail['instances'][number]
+    const uniques = [
+      {
+        ...baseInstance,
+        id: 'inst_exp',
+        sale_cents: 300,
+        float_micro: 300_000,
+        promo_id: null,
+      },
+      {
+        ...baseInstance,
+        id: 'inst_cheap',
+        sale_cents: 100,
+        float_micro: 100_000,
+        promo_id: null,
+      },
+      {
+        ...baseInstance,
+        id: 'inst_mid',
+        sale_cents: 200,
+        float_micro: 200_000,
+        promo_id: null,
+      },
+    ]
+    const uniqueSku = 'skin-x_fn_normal'
+    const uniqueDetail: VaultItemDetail = {
+      ...detail,
+      sku: uniqueSku,
+      kind: 'unique_skin_variant',
+      stackable: false,
+      floatless: false,
+      bulk_purchasable: false,
+      promo: null,
+      promo_available_units: null,
+      promo_purchase: false,
+      stock_units: 3,
+      sale_cents: 100,
+      variants: [],
+      instances: uniques,
+      quote: { ...detail.quote, sku: uniqueSku, stackable: false, stock_units: 3, promo: null, promo_available_units: null },
+    }
+    const previewBodies: Array<{ items?: Array<Record<string, unknown>> }> = []
+    stubApi({
+      detail: uniqueDetail,
+      capturePreviewBody: (body) => previewBodies.push(body),
+    })
+    renderPage(uniqueSku)
+
+    expect(await screen.findByRole('heading', { name: 'AK-47 | Test Skin' })).toBeInTheDocument()
+    expect(screen.queryByText(/inst_exp|inst_cheap|inst_mid/)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Buy all 3 · $6.00' }))
+    expect(await screen.findByRole('button', { name: 'Confirm purchase · $6.00' })).toBeEnabled()
+    expect(screen.getByText('3 offers selected')).toBeInTheDocument()
+    expect(previewBodies[0]?.items).toEqual([
+      { instance_id: 'inst_exp', qty: 1, expected_unit_price_cents: 300 },
+      { instance_id: 'inst_cheap', qty: 1, expected_unit_price_cents: 100 },
+      { instance_id: 'inst_mid', qty: 1, expected_unit_price_cents: 200 },
+    ])
+    expect(screen.queryByText(/inst_exp|skin-x_fn_normal/)).not.toBeInTheDocument()
   })
 })

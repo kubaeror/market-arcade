@@ -7,6 +7,7 @@ import {
   maxOrderableQty,
   variantLineFor,
   vaultCartLineKind,
+  vaultOfferPricing,
   vaultVariantLine,
 } from './vaultCardHelpers'
 
@@ -102,5 +103,36 @@ describe('vaultCardHelpers', () => {
     expect(isBulkUnique({ stackable: true, bulk_purchasable: true })).toBe(false)
     expect(vaultCartLineKind({ stackable: false, bulk_purchasable: true })).toBe('bulk')
     expect(vaultCartLineKind({ stackable: true, bulk_purchasable: true })).toBe('stack')
+  })
+
+  it('describes multi-offer ask ranges, offer counts and depth while falling back when absent', () => {
+    expect(
+      vaultOfferPricing({
+        sale_cents: 100,
+        offer_count: 3,
+        ask_min_cents: 100,
+        ask_max_cents: 300,
+        offer_depth_units: 12,
+      } as VaultItemSummary),
+    ).toEqual({
+      fromCents: 100,
+      toCents: 300,
+      offerCount: 3,
+      depthUnits: 12,
+      rangeLabel: '$1.00 – $3.00',
+    })
+    expect(
+      vaultOfferPricing({
+        sale_cents: 100,
+        offer_count: 2,
+        ask_min_cents: 100,
+        ask_max_cents: 100,
+        offer_depth_units: null,
+      } as VaultItemSummary),
+    ).toMatchObject({ rangeLabel: 'From $1.00', offerCount: 2, depthUnits: null })
+    expect(vaultOfferPricing({ sale_cents: 100 } as VaultItemSummary)).toBeNull()
+    expect(
+      vaultOfferPricing({ sale_cents: 100, offer_count: 1, ask_min_cents: 100 } as VaultItemSummary),
+    ).toBeNull()
   })
 })

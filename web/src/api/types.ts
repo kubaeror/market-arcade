@@ -2222,6 +2222,11 @@ export interface VaultItemSummary {
   demand_label: string
   promo: PromoView | null
   promo_available_units?: number | null
+  /** Additive offer-book summary (multi-offer ask range/count/depth; future T36). */
+  offer_count?: number | null
+  ask_min_cents?: number | null
+  ask_max_cents?: number | null
+  offer_depth_units?: number | null
   discount_vs_reference_bps: number
   preview_float_micro?: number | null
   preview_float_percentile_bps?: number | null

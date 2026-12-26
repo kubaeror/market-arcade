@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -7,12 +7,15 @@ import type { CheckoutPreviewResponse } from '../../api/types'
 import { ToastProvider } from '../ui/ToastProvider'
 import { VaultBuyNowModal, type BuyNowTarget } from './VaultBuyNowModal'
 
-const { previewMock } = vi.hoisted(() => ({ previewMock: vi.fn() }))
+const { previewMock, checkoutMock } = vi.hoisted(() => ({
+  previewMock: vi.fn(),
+  checkoutMock: vi.fn(),
+}))
 
 vi.mock('../../api/endpoints', () => ({
   vaultApi: {
     checkoutPreview: previewMock,
-    checkout: vi.fn(),
+    checkout: checkoutMock,
   },
 }))
 
@@ -78,6 +81,7 @@ function renderModal(overrides: Partial<BuyNowTarget> = {}) {
 describe('VaultBuyNowModal promo stock', () => {
   beforeEach(() => {
     previewMock.mockReset()
+    checkoutMock.mockReset()
   })
 
   it('shows effective promo stock in the checkout preview', async () => {
@@ -232,5 +236,206 @@ describe('VaultBuyNowModal promo stock', () => {
       expected_total_cents: 30_000,
       accept_changed: false,
     })
+  })
+})
+
+describe('VaultBuyNowModal multi-line offers', () => {
+  const offerLines = [
+    {
+      sku: 'skin-x_fn_normal',
+      instanceId: 'inst_a',
+      qty: 1,
+      unitPriceCents: 150,
+      variantLine: 'FN · float 0.0111',
+    },
+    {
+      sku: 'skin-x_fn_normal',
+      instanceId: 'inst_b',
+      qty: 1,
+      unitPriceCents: 200,
+      variantLine: 'FN · float 0.0222',
+    },
+    {
+      sku: 'skin-x_fn_normal',
+      instanceId: 'inst_c',
+      qty: 1,
+      unitPriceCents: 250,
+      variantLine: 'FN · float 0.0333',
+    },
+  ]
+  const expectedItems = [
+    { instance_id: 'inst_a', qty: 1, expected_unit_price_cents: 150 },
+    { instance_id: 'inst_b', qty: 1, expected_unit_price_cents: 200 },
+    { instance_id: 'inst_c', qty: 1, expected_unit_price_cents: 250 },
+  ]
+
+  function multiPreview(overrides: Partial<CheckoutPreviewResponse> = {}) {
+    return preview({
+      lines: offerLines.map((line, index) => ({
+        index,
+        kind: 'instance',
+        instance_id: line.instanceId,
+        sku: line.sku,
+        qty: 1,
+        unit_price_cents: line.unitPriceCents,
+        promo_id: null,
+        promo_discount_bps: null,
+        promo_available_units: null,
+        promo_qty_limit: null,
+        available: 1,
+        valid: true,
+        line_total_cents: line.unitPriceCents,
+        reason: null,
+      })),
+      total_cents: 600,
+      expected_total_cents: 600,
+      item_count: 3,
+      ...overrides,
+    })
+  }
+
+  function renderMulti() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    return render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter>
+            <VaultBuyNowModal
+              open
+              target={{
+                sku: 'skin-x_fn_normal',
+                qty: 3,
+                unitPriceCents: 200,
+                name: 'AK-47 | Test Skin',
+                variantLine: 'FN',
+                lines: offerLines,
+              }}
+              onClose={() => undefined}
+            />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('previews the exact instance ids and executes one atomic checkout with the summed total', async () => {
+    previewMock.mockResolvedValue(multiPreview())
+    checkoutMock.mockResolvedValue({
+      revision: 6,
+      world_time_ms: 1_766_210_000_000,
+      purchased_instances: ['inst_a', 'inst_b', 'inst_c'],
+      purchased_stacks: [],
+      total_cents: 600,
+      balance_after_cents: 99_400,
+      ledger_entry_id: 1,
+      lock_until_ms: 0,
+      item_count: 3,
+      message: 'Purchased 3 offers for $6.00.',
+    })
+    renderMulti()
+    expect(await screen.findByText('3 offers selected')).toBeInTheDocument()
+    expect(screen.getAllByText('$6.00').length).toBeGreaterThan(0)
+    expect(screen.getByTestId('buy-now-multi-lines')).toHaveTextContent('float 0.0111')
+    expect(previewMock).toHaveBeenCalledWith({
+      items: expectedItems,
+      expected_total_cents: 600,
+      accept_changed: false,
+    })
+    expect(screen.queryByText(/inst_a|skin-x_fn_normal/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm purchase · $6.00' }))
+    await waitFor(() => {
+      expect(checkoutMock).toHaveBeenCalledTimes(1)
+    })
+    expect(checkoutMock).toHaveBeenCalledWith({
+      items: expectedItems,
+      expected_total_cents: 600,
+      accept_changed: false,
+    })
+  })
+
+  it('confirms changed multi-line totals with accept_changed and keeps every selected id', async () => {
+    previewMock.mockResolvedValue(
+      multiPreview({
+        lines: offerLines.map((line, index) => ({
+          index,
+          kind: 'instance',
+          instance_id: line.instanceId,
+          sku: line.sku,
+          qty: 1,
+          unit_price_cents: index === 2 ? 260 : line.unitPriceCents,
+          promo_id: null,
+          promo_discount_bps: null,
+          promo_available_units: null,
+          promo_qty_limit: null,
+          available: 1,
+          valid: true,
+          line_total_cents: index === 2 ? 260 : line.unitPriceCents,
+          reason: null,
+        })),
+        changed_lines: [
+          {
+            index: 2,
+            sku: 'skin-x_fn_normal',
+            display_name: 'AK-47 | Test Skin',
+            instance_id: 'inst_c',
+            expected_unit_price_cents: 250,
+            current_unit_price_cents: 260,
+            available: 1,
+            reason: 'price_changed',
+            message: 'Price changed',
+          },
+        ],
+        total_cents: 610,
+        expected_total_cents: 600,
+        total_changed: true,
+        requires_confirmation: true,
+      }),
+    )
+    checkoutMock.mockResolvedValue({
+      revision: 6,
+      world_time_ms: 1_766_210_000_000,
+      purchased_instances: ['inst_a', 'inst_b', 'inst_c'],
+      purchased_stacks: [],
+      total_cents: 610,
+      balance_after_cents: 99_390,
+      ledger_entry_id: 1,
+      lock_until_ms: 0,
+      item_count: 3,
+      message: 'Purchased 3 offers for $6.10.',
+    })
+    renderMulti()
+    expect(await screen.findByText(/Price or stock changed/)).toBeInTheDocument()
+    expect(screen.getAllByText(/AK-47 \| Test Skin/).length).toBeGreaterThan(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm new total · $6.10' }))
+    await waitFor(() => {
+      expect(checkoutMock).toHaveBeenCalledTimes(1)
+    })
+    expect(checkoutMock).toHaveBeenCalledWith({
+      items: expectedItems,
+      expected_total_cents: 610,
+      accept_changed: true,
+    })
+  })
+
+  it('revalidates the same multi-line request after a checkout failure', async () => {
+    previewMock.mockResolvedValue(multiPreview())
+    checkoutMock.mockRejectedValue(new Error('quote_expired'))
+    renderMulti()
+    expect(await screen.findByText('3 offers selected')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm purchase · $6.00' }))
+    await waitFor(() => {
+      expect(previewMock).toHaveBeenCalledTimes(2)
+    })
+    expect(previewMock).toHaveBeenNthCalledWith(1, {
+      items: expectedItems,
+      expected_total_cents: 600,
+      accept_changed: false,
+    })
+    expect(previewMock).toHaveBeenNthCalledWith(2, {
+      items: expectedItems,
+      expected_total_cents: 600,
+      accept_changed: false,
+    })
+    expect(screen.getByText(/3 offers selected/)).toBeInTheDocument()
   })
 })

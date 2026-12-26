@@ -278,33 +278,44 @@ export interface BuyNowLineInput {
   unitPriceCents: number
 }
 
+/** Builds an atomic one- or multi-line buy-now checkout request. */
+export function buildBuyNowLinesRequest(
+  lines: BuyNowLineInput[],
+  options: { acceptChanged?: boolean; expectedTotalCents?: number | null } = {},
+): CheckoutRequest {
+  const items = lines.map((line) => {
+    const lineQty = line.instanceId ? 1 : Math.max(1, line.qty)
+    return line.instanceId
+      ? {
+          instance_id: line.instanceId,
+          qty: 1,
+          expected_unit_price_cents: line.unitPriceCents,
+        }
+      : {
+          sku: line.sku,
+          qty: lineQty,
+          expected_unit_price_cents: line.unitPriceCents,
+        }
+  })
+  const defaultTotal = lines.reduce(
+    (sum, line) => sum + line.unitPriceCents * (line.instanceId ? 1 : Math.max(1, line.qty)),
+    0,
+  )
+  const expectedTotal =
+    options.expectedTotalCents === undefined ? defaultTotal : options.expectedTotalCents
+  return {
+    items,
+    expected_total_cents: expectedTotal,
+    accept_changed: options.acceptChanged ?? false,
+  }
+}
+
 /** Builds the single-line checkout request used by quick-buy and Buy now. */
 export function buildBuyNowRequest(
   line: BuyNowLineInput,
   options: { acceptChanged?: boolean; expectedTotalCents?: number | null } = {},
 ): CheckoutRequest {
-  const lineQty = line.instanceId ? 1 : Math.max(1, line.qty)
-  const expectedTotal =
-    options.expectedTotalCents === undefined
-      ? line.unitPriceCents * lineQty
-      : options.expectedTotalCents
-  return {
-    items: [
-      line.instanceId
-        ? {
-            instance_id: line.instanceId,
-            qty: 1,
-            expected_unit_price_cents: line.unitPriceCents,
-          }
-        : {
-            sku: line.sku,
-            qty: lineQty,
-            expected_unit_price_cents: line.unitPriceCents,
-          },
-    ],
-    expected_total_cents: expectedTotal,
-    accept_changed: options.acceptChanged ?? false,
-  }
+  return buildBuyNowLinesRequest([line], options)
 }
 
 /**

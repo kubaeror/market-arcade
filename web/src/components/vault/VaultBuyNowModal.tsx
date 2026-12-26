@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AlertTriangle, CheckCircle2, Gift } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -18,7 +18,7 @@ import {
 } from '../../lib/availability'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
-  buildBuyNowRequest,
+  buildBuyNowLinesRequest,
   isQuantityLineKind,
   previewNeedsConflictReview,
   remainingAfterCents,
@@ -31,6 +31,12 @@ import { InlineError } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
 import { conflictConfirmable } from './cartConflict'
 
+export interface BuyNowTargetLine extends BuyNowLineInput {
+  variantLine?: string
+  name?: string
+  bulk?: boolean
+}
+
 export interface BuyNowTarget extends BuyNowLineInput {
   name: string
   image?: string
@@ -38,6 +44,8 @@ export interface BuyNowTarget extends BuyNowLineInput {
   variantLine?: string
   /** Floatless bulk unique (quantity line); stackables keep the default label. */
   bulk?: boolean
+  /** Multi-line atomic checkout (selected unique offers/stacks); when omitted the target itself is the single line. */
+  lines?: BuyNowTargetLine[]
 }
 
 /**
@@ -61,6 +69,12 @@ export function VaultBuyNowModal({
   const [checkoutError, setCheckoutError] = useState<unknown>(null)
   const [success, setSuccess] = useState<CheckoutResultResponse | null>(null)
   const targetKey = target ? JSON.stringify(target) : ''
+  const lines = useMemo<BuyNowTargetLine[]>(
+    () =>
+      target ? (target.lines && target.lines.length > 0 ? target.lines : [target]) : [],
+    [target],
+  )
+  const multi = lines.length > 1
   useResetOnChange(`${open}:${targetKey}:${reloadNonce}`, () => {
     setCheckoutError(null)
     setSuccess(null)
@@ -71,7 +85,7 @@ export function VaultBuyNowModal({
     error: previewError,
     loading: previewLoading,
   } = useKeyedAsync<CheckoutPreviewResponse>(previewKey, () =>
-    vaultApi.checkoutPreview(buildBuyNowRequest(target as BuyNowTarget)),
+    vaultApi.checkoutPreview(buildBuyNowLinesRequest(lines)),
   )
 
   const conflict = previewNeedsConflictReview(preview)
@@ -85,7 +99,7 @@ export function VaultBuyNowModal({
     setCheckoutError(null)
     try {
       const result = await vaultApi.checkout(
-        buildBuyNowRequest(target, {
+        buildBuyNowLinesRequest(lines, {
           acceptChanged: conflict,
           expectedTotalCents: conflict ? preview.total_cents : undefined,
         }),
@@ -106,7 +120,7 @@ export function VaultBuyNowModal({
     } finally {
       setSubmitting(false)
     }
-  }, [confirmable, conflict, preview, queryClient, submitting, target, toast])
+  }, [confirmable, conflict, lines, preview, queryClient, submitting, target, toast])
 
   if (!target) {
     return null
@@ -114,22 +128,29 @@ export function VaultBuyNowModal({
   const displayName = itemDisplayName({ name: target.name, sku: target.sku })
   const previewLine = preview?.lines[0]
   const unitPrice = previewLine?.unit_price_cents ?? target.unitPriceCents
-  const total = preview?.total_cents ?? target.unitPriceCents * Math.max(1, target.qty)
+  const fallbackTotal = lines.reduce(
+    (sum, line) => sum + line.unitPriceCents * (line.instanceId ? 1 : Math.max(1, line.qty)),
+    0,
+  )
+  const total = preview?.total_cents ?? fallbackTotal
   const balance = preview?.balance_cents ?? 0
   const remaining = remainingAfterCents(balance, total)
-  const outOfStock = Boolean(previewLine && !previewLine.valid)
-  const promoText = previewLine?.promo_id
+  const outOfStock = Boolean(preview && preview.lines.some((line) => !line.valid))
+  const promoLine = multi
+    ? preview?.lines.find((line) => line.promo_id) ?? previewLine
+    : previewLine
+  const promoText = promoLine?.promo_id
     ? promoAvailabilityText(
-        previewLine.promo_available_units ??
-          (isQuantityLineKind(previewLine.kind) ? previewLine.available : null),
-        previewLine.promo_qty_limit,
+        promoLine.promo_available_units ??
+          (isQuantityLineKind(promoLine.kind) ? promoLine.available : null),
+        promoLine.promo_qty_limit,
       )
     : null
   const promoLabel = promoAvailabilityLabel(promoText, unitPrice)
   const promoHasUnits =
-    previewLine?.promo_id != null &&
-    (previewLine.promo_available_units ??
-      (isQuantityLineKind(previewLine.kind) ? previewLine.available : 0)) > 0
+    promoLine?.promo_id != null &&
+    (promoLine.promo_available_units ??
+      (isQuantityLineKind(promoLine.kind) ? promoLine.available : 0)) > 0
   const openRedeem = () => window.dispatchEvent(new CustomEvent('vault:open-redeem'))
 
   return (
@@ -249,12 +270,21 @@ export function VaultBuyNowModal({
                 {displayName}
               </p>
               <p className="mt-0.5 text-micro text-text3">
-                {target.variantLine ? `${target.variantLine} · ` : ''}
-                {target.qty} unit{target.qty === 1 ? '' : 's'}
+                {multi
+                  ? `${lines.length} offers selected`
+                  : `${target.variantLine ? `${target.variantLine} · ` : ''}${target.qty} unit${
+                      target.qty === 1 ? '' : 's'
+                    }`}
               </p>
             </div>
             <Badge tone="lavender">
-              {target.instanceId ? 'Unique' : target.bulk ? 'Bulk' : 'Stackable'}
+              {multi
+                ? `${lines.length} offers`
+                : target.instanceId
+                  ? 'Unique'
+                  : target.bulk
+                    ? 'Bulk'
+                    : 'Stackable'}
             </Badge>
           </div>
 
@@ -274,12 +304,39 @@ export function VaultBuyNowModal({
           ) : preview ? (
             <>
               <div className="space-y-1.5 rounded-card border border-line bg-bg/50 p-3 text-xs">
-                <div className="flex justify-between">
-                  <span className="text-text3">
-                    Unit price {previewLine?.promo_id ? '(promo applied)' : ''}
-                  </span>
-                  <span className="num text-text">{formatUsd(unitPrice)}</span>
-                </div>
+                {multi ? (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="text-text3">Offers</span>
+                      <span className="num text-text">{lines.length} selected</span>
+                    </div>
+                    <div
+                      data-testid="buy-now-multi-lines"
+                      className="space-y-1 border-y border-line/70 py-1.5 text-micro"
+                    >
+                      {lines.map((line, index) => (
+                        <p
+                          key={`${line.instanceId ?? line.sku}:${index}`}
+                          className="flex justify-between gap-2"
+                        >
+                          <span className="min-w-0 truncate text-text2">
+                            {line.variantLine || line.name || displayName}
+                          </span>
+                          <span className="num shrink-0 text-text">
+                            {formatUsd(line.unitPriceCents)}
+                          </span>
+                        </p>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-between">
+                    <span className="text-text3">
+                      Unit price {previewLine?.promo_id ? '(promo applied)' : ''}
+                    </span>
+                    <span className="num text-text">{formatUsd(unitPrice)}</span>
+                  </div>
+                )}
                 {promoText && (
                   <div className="flex justify-between gap-2">
                     <span className="text-text3">Promo stock</span>
@@ -319,12 +376,15 @@ export function VaultBuyNowModal({
                   {preview.changed_lines.length > 0 ? (
                     <ul className="space-y-1 text-micro">
                       {preview.changed_lines.map((change) => {
+                        const matchingLine = change.instance_id
+                          ? lines.find((line) => line.instanceId === change.instance_id)
+                          : undefined
                         const changeName =
                           change.sku === 'total' || !change.sku
                             ? 'Order total'
                             : itemDisplayName({
                                 display_name: change.display_name,
-                                name: target.name,
+                                name: matchingLine?.name ?? target.name,
                                 sku: change.sku,
                               })
                         return (

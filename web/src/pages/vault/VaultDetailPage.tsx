@@ -273,6 +273,31 @@ export function VaultDetailPage() {
     })
   }
 
+  const buyInstancesNow = (selected: VaultInstanceSummary[]) => {
+    if (selected.length === 0) {
+      return
+    }
+    const lines = selected.map((instance) => ({
+      sku: detail.sku,
+      instanceId: instance.id,
+      qty: 1,
+      unitPriceCents: instance.sale_cents,
+      variantLine: instanceVariantLine(instance),
+      name: displayName,
+    }))
+    setBuyTarget({
+      sku: detail.sku,
+      instanceId: selected.length === 1 ? selected[0]!.id : null,
+      qty: selected.length,
+      unitPriceCents: selected[0]?.sale_cents ?? detail.sale_cents,
+      name: displayName,
+      image: detail.image,
+      rarityColor: detail.rarity_color,
+      variantLine: lines[0]?.variantLine ?? variantLine,
+      lines,
+    })
+  }
+
   const notifyWatch = () => {
     if (toggleWatch.isPending || watched) {
       return
@@ -360,6 +385,7 @@ export function VaultDetailPage() {
                 instances={detail.instances}
                 onAdd={addInstanceToCart}
                 onBuy={buyInstanceNow}
+                onBuyMany={buyInstancesNow}
               />
             </Panel>
           )}

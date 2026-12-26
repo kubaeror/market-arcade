@@ -442,6 +442,32 @@ describe('storefront shared SkinCards', () => {
     unmountSoldOutRow()
   })
 
+  it('shows offer range, count and depth on VaultCard when offer data is present', () => {
+    const offerStack: VaultItemSummary = {
+      ...vaultStack,
+      sale_cents: 300,
+      offer_count: 3,
+      ask_min_cents: 300,
+      ask_max_cents: 400,
+      offer_depth_units: 12,
+    }
+    const { unmount } = renderWithProviders(
+      <VaultCard
+        item={offerStack}
+        watched={false}
+        onToggleWatch={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+        onQuickBuy={vi.fn()}
+      />,
+    )
+    const card = screen.getByTestId('vault-card')
+    expect(card).toHaveTextContent('$3.00 – $4.00')
+    expect(card).toHaveTextContent('3 offers · 12 units')
+    expect(within(card).getByTestId('vault-offer-summary')).toBeInTheDocument()
+    expect(screen.queryByText(/crate-4090|Skin #/)).not.toBeInTheDocument()
+    unmount()
+  })
+
   it('bounds the VaultCard slider, passes selected qty to Buy now and adds qty to cart', async () => {
     localStorage.removeItem('vault730_cart_p_0001')
     const onQuickBuy = vi.fn()

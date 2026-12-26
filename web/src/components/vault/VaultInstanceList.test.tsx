@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -254,5 +255,118 @@ describe('VaultInstanceList promo availability', () => {
     expect(screen.getByRole('button', { name: 'Promo sold out' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Add AK-47 | Test to cart' })).toBeDisabled()
     expect(screen.getByText(/promo allocation is exhausted/i)).toBeInTheDocument()
+  })
+})
+
+describe('VaultInstanceList multi-offer selection', () => {
+  const offers = [
+    instance({ id: 'inst_exp', sale_cents: 300, float_micro: 300_000, promo_id: null }),
+    instance({ id: 'inst_cheap', sale_cents: 100, float_micro: 100_000, promo_id: null }),
+    instance({ id: 'inst_mid', sale_cents: 200, float_micro: 200_000, promo_id: null }),
+  ]
+
+  function renderList({
+    instances = offers,
+    onBuyMany = vi.fn(),
+    onBuy = vi.fn(),
+  }: {
+    instances?: VaultInstanceSummary[]
+    onBuyMany?: (instances: VaultInstanceSummary[]) => void
+    onBuy?: (instance: VaultInstanceSummary) => void
+  } = {}) {
+    const result = render(
+      <MemoryRouter>
+        <VaultInstanceList
+          detail={detail({ promo: null, promo_available_units: null, instances })}
+          instances={instances}
+          onAdd={vi.fn()}
+          onBuy={onBuy}
+          onBuyMany={onBuyMany}
+        />
+      </MemoryRouter>,
+    )
+    return { ...result, onBuyMany, onBuy }
+  }
+
+  it('shows per-offer checkboxes and Buy all 3 with the summed total', async () => {
+    const user = userEvent.setup()
+    const onBuyMany = vi.fn()
+    renderList({ onBuyMany })
+    const rows = screen.getAllByTestId('vault-instance-row')
+    expect(rows).toHaveLength(3)
+    for (const row of rows) {
+      expect(within(row).getByRole('checkbox')).toBeInTheDocument()
+      expect(within(row).getByRole('button', { name: /Buy · \$/ })).toBeInTheDocument()
+    }
+    expect(screen.queryByText(/inst_exp|inst_cheap|inst_mid/)).not.toBeInTheDocument()
+    const buyAll = screen.getByRole('button', { name: 'Buy all 3 · $6.00' })
+    expect(buyAll).toBeEnabled()
+    await user.click(buyAll)
+    expect(onBuyMany).toHaveBeenCalledTimes(1)
+    expect(onBuyMany).toHaveBeenCalledWith(offers)
+  })
+
+  it('selects the cheapest N offers by quantity and sends exact ids', async () => {
+    const user = userEvent.setup()
+    const onBuyMany = vi.fn()
+    renderList({ onBuyMany })
+    const qty = screen.getByRole('textbox', { name: 'Offers to buy (cheapest first)' })
+    await user.clear(qty)
+    await user.type(qty, '2')
+    const buySelected = screen.getByRole('button', { name: 'Buy 2 of 3 · $3.00' })
+    expect(buySelected).toBeEnabled()
+    await user.click(buySelected)
+    expect(onBuyMany).toHaveBeenCalledWith([offers[1], offers[2]])
+  })
+
+  it('supports manual checkboxes, select all and preserves selection across refresh', async () => {
+    const user = userEvent.setup()
+    const onBuyMany = vi.fn()
+    const { rerender } = renderList({ onBuyMany })
+    await user.click(screen.getByRole('checkbox', { name: 'Select all 3 offers' }))
+    expect(screen.getByRole('button', { name: 'Buy 3 of 3 · $6.00' })).toBeEnabled()
+
+    // Refresh drops inst_mid; selection keeps the still-present inst_exp/inst_cheap.
+    const refreshed = [offers[0]!, offers[1]!]
+    rerender(
+      <MemoryRouter>
+        <VaultInstanceList
+          detail={detail({ promo: null, promo_available_units: null, instances: refreshed })}
+          instances={refreshed}
+          onAdd={vi.fn()}
+          onBuy={vi.fn()}
+          onBuyMany={onBuyMany}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('button', { name: 'Buy 2 of 2 · $4.00' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Clear offer selection' }))
+    expect(screen.getByRole('button', { name: 'Buy 0 of 2 · $0.00' })).toBeDisabled()
+    await user.click(screen.getByRole('checkbox', { name: 'Select all 2 offers' }))
+    expect(screen.getByRole('button', { name: 'Buy all 2 · $4.00' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Buy all 2 · $4.00' }))
+    expect(onBuyMany).toHaveBeenLastCalledWith(refreshed)
+  })
+
+  it('disables multi-offer selection when promo allocation is exhausted', () => {
+    const exhausted = detail({
+      promo_available_units: 0,
+      promo: { ...detail().promo!, promo_available_units: 0 },
+      stock_units: 0,
+      instances: offers,
+    })
+    render(
+      <MemoryRouter>
+        <VaultInstanceList
+          detail={exhausted}
+          instances={offers}
+          onAdd={vi.fn()}
+          onBuy={vi.fn()}
+          onBuyMany={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('button', { name: 'Buy all 3 · $6.00' })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: 'Select all 3 offers' })).toBeDisabled()
   })
 })
