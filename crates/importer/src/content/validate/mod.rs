@@ -1,9 +1,10 @@
-//! Content validation: loads all six `data/content/*.json` files plus the
+//! Content validation: loads all seven `data/content/*.json` files plus the
 //! catalog and enforces schema, references, vocabulary and count minimums.
 //!
 //! Used by `vault730-importer validate-content`, by `gen-content` before
 //! writing, and by the negative tests in `tests/content_validation.rs`.
 
+mod agent_identities;
 mod common;
 mod config;
 mod contacts;
@@ -99,7 +100,7 @@ pub struct QuestCounts {
     pub legacy: usize,
 }
 
-/// Deserializes all six content files from `content_dir`.
+/// Deserializes all seven content files from `content_dir`.
 ///
 /// # Errors
 ///
@@ -112,6 +113,7 @@ pub fn load_content(content_dir: &Path) -> Result<ContentBundle> {
         events: load_one(content_dir, "events.json")?,
         office: load_one(content_dir, "office.json")?,
         firms: load_one(content_dir, "firms.json")?,
+        agent_identities: load_one(content_dir, "agent_identities.json")?,
     })
 }
 
@@ -141,6 +143,8 @@ pub fn validate_content_dir(data_dir: &Path) -> Result<ContentSummary> {
 ///
 /// Returns the first violated invariant with a descriptive message.
 pub fn validate_bundle(catalog: &Catalog, bundle: &ContentBundle) -> Result<ContentSummary> {
+    crate::validate::ensure_catalog_quality(catalog)?;
+    agent_identities::validate(&bundle.agent_identities)?;
     config::validate(catalog, &bundle.config)?;
     let contact_ids = contacts::validate(&bundle.contacts)?;
     let events_ctx = events::validate(

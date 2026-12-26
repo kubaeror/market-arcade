@@ -43,6 +43,11 @@ pub use world_config::{
     ClockConfig, FeeRules, LockerRules, LockerTemplate, LocksConfig, RiskCapsConfig, SessionConfig,
 };
 
+pub use super::agent::{
+    AGENT_ARCHETYPES, AGENT_TEMPLATE_PLACEHOLDERS, AgentIdentityConfig, BANNED_IDENTITY_TOKENS,
+    MIN_ARCHETYPE_LABELS, MIN_BIO_TEMPLATES, MIN_FIRST_NAME_PARTS, MIN_NAME_PREFIXES,
+    MIN_NAME_SUFFIXES, MIN_SECOND_NAME_PARTS, MIN_TAGLINE_TEMPLATES, MIN_TRAIT_VOCABULARY,
+};
 pub use super::special_config::{CreditConfig, PredictionsConfig};
 pub use super::vault_config::{
     BoomsConfig, CraftingConfig, PromoConfig, ProvenanceConfig, VaultConfig,

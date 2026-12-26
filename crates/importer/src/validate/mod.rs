@@ -3,13 +3,18 @@
 //! Every invariant is checked against the committed `data/catalog.json` and
 //! `data/images/`. The negative tests in `tests/catalog_validation.rs` mutate
 //! a valid catalog and assert structural/reference failures are rejected.
+//! Expanded quality checks (container availability/odds, names/images,
+//! non-tradable policy) live in [`lint::validate_catalog_quality`].
 
 mod commerce;
 mod drop_tables;
 mod items;
+mod lint;
 mod media;
 mod pricebook;
 
+pub(crate) use lint::ensure_catalog_quality;
+pub use lint::{LintIssue, NON_TRADABLE_CATEGORY_POLICIES, validate_catalog_quality};
 pub use pricebook::{
     PriceBookValidationSummary, load_pricebook_file, validate_pricebook, validate_pricebook_dir,
     validate_pricebook_file,
@@ -142,6 +147,7 @@ pub fn validate_catalog(catalog: &Catalog, images_dir: &Path) -> Result<Validati
     items::validate_category_minimums(catalog)?;
     commerce::validate_skus(catalog, &bases)?;
     let container_stats = commerce::validate_containers(catalog, &bases)?;
+    lint::ensure_catalog_quality(catalog)?;
     let images_referenced = media::validate_images(catalog, images_dir)?;
 
     let mut category_counts = BTreeMap::new();

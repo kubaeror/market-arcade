@@ -7,12 +7,13 @@ The content pack is the data-driven half of the game: global rules and economy
 anchors (`config.json`), the twelve contacts (`contacts.json`), the campaign /
 quest system (`quests.json`), the world calendar, newsroom, titles, predictions
 and rival templates (`events.json`), the cosmetic office catalog (`office.json`)
-and the named bot ecosystem (`firms.json`). Tasks 8–11 adapt the engine to this
+the named bot ecosystem (`firms.json`), and the procedural generated-agent
+identity pools (`agent_identities.json`). Tasks 8–11 adapt the engine to this
 data; nothing here is prose to be hardcoded.
 
-All files share the envelope `schema_version` (currently `1`), `content_version`
-(`1.0.0`) and `generated_at` (UTC RFC 3339). The content is generated
-deterministically by the importer and validated in CI.
+All seven files share the envelope `schema_version` (currently `1`),
+`content_version` (`1.0.0`) and `generated_at` (UTC RFC 3339). The content is
+generated deterministically by the importer and validated in CI.
 
 ## Commands
 
@@ -23,9 +24,11 @@ cargo run -p importer -- gen-content --data-dir data
 cargo run -p importer -- validate-content --data-dir data
 ```
 
-`gen-content` builds the six documents, validates them against `data/catalog.json`
+`gen-content` builds the seven documents, validates them against `data/catalog.json`
 and refuses to write anything when an invariant fails. For the fixed committed
 timestamp the output is byte-for-byte reproducible (asserted by a test).
+`validate-content` also runs the expanded catalog quality lint (container
+obtainability/odds, names/images, non-tradable policy allowlist).
 
 Runtime validation is layered: the API image build runs `validate` and
 `validate-content` before baking `data/` (and CI runs the same commands plus
@@ -619,6 +622,30 @@ the office emits zero economic signals by contract, design §22.3).
   casual drops, house recapitalization, external demand) with cadence and
   amount ranges; all are external inflows tracked by the house ledger.
 
+## `agent_identities.json`
+
+Deterministic pools consumed by the procedural firm identity generator (T28 and
+later agent-realism tasks):
+
+- `first_name_parts` (≥16) and `second_name_parts` (≥16): given/surname parts
+  composed into unique founder names.
+- `name_prefixes` (≥4) and `name_suffixes` (≥4): brand name parts.
+- `archetype_labels`: map keyed by safe archetype id with ≥3 human-readable
+  labels for each of the seven firm archetypes (an optional `analyst` pool is
+  also shipped).
+- `bio_templates` (≥4) and `tagline_templates` (≥4): ASCII templates using
+  `{name}`, `{archetype}`, `{label}`, `{category}`, `{trait}`, `{prefix}` and
+  `{suffix}` placeholders.
+- `trait_vocabulary` (≥8): lowercase `snake_case` strategy trait identifiers.
+
+Validation rejects undersized pools, empty/untrimmed or non-ASCII tokens,
+HTML/placeholder-marker text, case-insensitive duplicates, malformed braces,
+template placeholders outside `AGENT_TEMPLATE_PLACEHOLDERS` (`name`,
+`archetype`, `label`, `category`, `trait`, `prefix`, `suffix`) and the
+documented banned substring list (`BANNED_IDENTITY_TOKENS`) across tokens,
+labels and templates. Every field is serde-defaulted so older/partial configs
+still deserialize before validation reports the missing pool.
+
 ## Validation and CI
 
 `validate-content` (and the Rust tests) enforce:
@@ -633,6 +660,10 @@ the office emits zero economic signals by contract, design §22.3).
   kinds, venues, event kinds, news channels/triggers/sections, resolver
   kinds, unlock kinds, perk feature tags, firm archetypes, risk profiles,
   flow kinds…);
+- generated-agent identity pools (`agent_identities.json`): minimum pool
+  sizes, safe archetype-label keys covering all seven archetypes, ASCII-safe
+  trimmed display text, no banned substrings, case-insensitive duplicate
+  rejection and the declared template placeholder vocabulary;
 - catalog references: categories, rarities, base items and SKUs used in
   quest loot/filters, config caps/haircuts/provenance and firm home
   categories must exist in `data/catalog.json`;
@@ -673,9 +704,10 @@ the office emits zero economic signals by contract, design §22.3).
   Armory pass price/credits/XP, credit LTV ladder/grace, prediction fees,
   league divisions, lot house fees, anti-snipe.
 
-Negative tests (`crates/importer/tests/content_validation.rs`) mutate a valid
-bundle and assert each corruption is rejected; a determinism test regenerates
-the six files and compares them byte-for-byte with the committed JSON.
+Negative tests (`crates/importer/tests/content_validation.rs` and
+`crates/domain/tests/agent_content.rs`) mutate a valid bundle and assert each
+corruption is rejected; a determinism test regenerates the seven files and
+compares them byte-for-byte with the committed JSON.
 
 ## Engine requirements (Tasks 8–10)
 

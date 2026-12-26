@@ -6,6 +6,7 @@
 //! The committed JSON under `data/content/` is the source of truth for the
 //! engine; `gen-content` reproduces it byte-for-byte for a fixed timestamp.
 
+pub mod agent_identities;
 pub mod config;
 pub mod contacts;
 pub mod events;
@@ -15,7 +16,7 @@ pub mod office;
 pub mod quests;
 pub mod validate;
 
-/// Schema version shared by all six content files.
+/// Schema version shared by all seven content files.
 pub const CONTENT_SCHEMA_VERSION: u32 = 1;
 /// Semantic content version, bumped on manual content edits.
 pub const CONTENT_VERSION: &str = "1.0.0";

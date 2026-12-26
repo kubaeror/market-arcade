@@ -165,7 +165,7 @@ pub fn load_catalog_data(data_dir: &Path) -> Result<Catalog, DomainError> {
     })
 }
 
-/// Loads and parses the six content JSON files beneath `content_dir`.
+/// Loads and parses the seven content JSON files beneath `content_dir`.
 ///
 /// # Errors
 ///

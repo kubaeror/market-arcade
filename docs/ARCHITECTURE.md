@@ -35,7 +35,7 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 1. The server binary parses optional CLI subcommand (`serve` default, `migrate`,
    `reset`). Data is loaded from `DATA_DIR` (`data/` locally, `/data` in
    compose): `catalog.json` through `domain::catalog::parse_catalog` and the
-   six `content/*.json` files through `domain::content::parse_content`.
+   seven `content/*.json` files through `domain::content::parse_content`.
    `GameConfig` is embedded in the content bundle. Optional
    `DATA_DIR/pricebook.json` is loaded (`server::pricebook`) and fully
    validated via `domain::pricebook::validate_pricebook`: absent is valid,
@@ -445,7 +445,7 @@ derived catalog/seeds and legacy market anchors/content definitions.
   containers without key fields), non-positive drop probabilities / invalid
   StatTrak chances rejected and drop probability sums = 10 000 bps. Full
   text/image/curated-count validation remains in the importer validators.
-- `domain::content::parse_content` validates all six content envelopes share
+- `domain::content::parse_content` validates all seven content envelopes share
   `schema_version`/`content_version`, config validates, runtime-consumed raw
   sections exist with the expected shapes (quests/paths/flags/campaign, events
   arrays/news channels, office themes/slots/guestbook, firms arrays/voices/
