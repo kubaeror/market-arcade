@@ -1575,8 +1575,8 @@ milliseconds):
   float, e.g. top 1% ≤ 100), `pattern_tier` (`ruby|sapphire|black_pearl|
   emerald|blue_gem|fade|crimson_web|gold`), `phase` (case-insensitive exact
   pattern label e.g. `Ruby` or `Phase 2`), `min_stickers` / `max_stickers`
-  (`0..=4`, min ≤ max), `required_sticker_sku` (validated existing sticker
-  SKU), optional `required_sticker_slot` (`0..=3`), `certified_only`, `featured_only`, `crafted_only`. Unique-only
+  (`0..=5`, min ≤ max), `required_sticker_sku` (validated existing sticker
+  SKU), optional `required_sticker_slot` (`0..=4`), `certified_only`, `featured_only`, `crafted_only`. Unique-only
   predicates never match stackable SKUs; stackable rules match by SKU.
 - Limits: `max_unit_price_cents` (1..=100000000000), optional
   `min_discount_bps` (1..=9000 versus the effective SKU reference price),
@@ -2415,6 +2415,8 @@ souvenir-only stickers are non-tradable and excluded from `items`, `total`,
       "preview_wear": null,
       "preview_edition": null,
       "preview_stickers": [],
+      "sticker_slots": 0,
+      "sticker_slots_free": 0,
       "delivery_lock_ms": 1800000,
       "promo_purchase": false
     }
@@ -2445,7 +2447,11 @@ enrichment is resolved from one per-request cheapest-ask pass.
 Card enrichment fields: `preview_float_micro`, `preview_wear`,
 `preview_edition` and `preview_stickers[]` come from the cheapest open ask's
 escrowed instance (falling back to SKU wear/edition when no instance is
-attached); `preview_float_percentile_bps` is the half-up normalized position
+attached); `sticker_slots` is 5 for eligible weapon skins (including default
+equipment) and 0 for knives, gloves, agents and stacks, while
+`sticker_slots_free` is the remaining legal slot count for the preview
+instance (or the SKU maximum when no instance is attached);
+`preview_float_percentile_bps` is the half-up normalized position
 within the SKU variant `[min_float_micro, max_float_micro]` range
 (`0..=10_000`), `preview_float_tier` is the best rare-float tier key and
 `preview_float_badges[]` carries the deterministic achievement badge ids
@@ -3682,6 +3688,8 @@ sibling `variants` (hidden collectibles and souvenir-only stickers excluded; key
 `instances` (`id`, `float_micro`, `floatless`, `min_float_micro`,
 `max_float_micro`, `float_percentile_bps`, `float_tier`, `float_badges`, `wear`,
 `edition`, `pattern_seed`, `pattern_label`, `pattern_tier`, `stickers`,
+`sticker_previews` (resolved legal sticker names/images), `sticker_slots` (5 on
+eligible weapon skins, 0 on knives/gloves/agents), `sticker_slots_free`,
 `provenance`, `sale_cents`, `buyback_cents`, `promo_id`; floatless instances
 carry `floatless: true` and `float_micro: null` with suppressed
 percentile/tier/badges), full `quote` (`VaultSkuQuote` fields: caps,
@@ -4092,6 +4100,8 @@ excluded when set).
     "pattern_tier": null,
     "stickers": [],
     "sticker_previews": [],
+    "sticker_slots": 0,
+    "sticker_slots_free": 0,
     "locked": false,
     "lock_scope": "both",
     "locked_market": false,
@@ -4149,11 +4159,13 @@ certificate fields, plus variant range bounds and deterministic
 shared engine float helper (stack entries carry `null`/`[]`; floatless unique
 instances carry `floatless: true`, `float_micro: null` and suppressed
 percentile/tier/badges). `stickers` keeps the raw `AppliedSticker[]` contract
-(`slot`, `sticker_sku`, `applied_at_ms`, `cost_basis_cents`) and
-`sticker_previews` adds display previews
+(`slot`, `sticker_sku`, `applied_at_ms`, `cost_basis_cents`; legal entries only)
+and `sticker_previews` adds resolved display previews
 `[{ "slot": 0, "sticker_sku": "sticker-34_stack", "name": "Sticker | Banana", "image": "sticker-34.webp" }]`
 (empty for stacks) so Trade/Inventory cards render sticker thumbnails without
-N+1 lookups. Container stacks include key SKU, owned matching keys, available
+N+1 lookups. `sticker_slots` is 5 for eligible weapon skins (including default
+equipment) and 0 for knives, gloves, agents, stacks and other ineligible items;
+`sticker_slots_free` is the remaining legal slot count. Container stacks include key SKU, owned matching keys, available
 opens and EV per open. Lockers are not restrictions: moving items never
 changes ownership, locks/escrow or valuation. Every entry (instance or stack)
 carries `tradable`: `false` for non-tradable legacy keys, collectibles and
@@ -4354,10 +4366,11 @@ Requires active session cookie. Body:
 { "stickers": [{ "sku": "sticker-34_stack", "qty": 2 }] }
 ```
 
-Applies 1–4 total unapplied stickers from owned stacks into empty slots
-(4 slots max) of an unlocked, unescrowed unique skin instance; stickers are
-consumed from stacks and applying never removes existing stickers (use
-`/stickers/scrape` for removal). Preview returns `instance_id`,
+Applies 1–5 total unapplied stickers from owned stacks into empty slots
+(5 slots max) of an unlocked, unescrowed unique eligible weapon skin instance
+(weapon skins accept up to 5; knives, gloves and agents have 0 slots and reject
+craft/apply); stickers are consumed from stacks and applying never removes
+existing stickers (use `/stickers/scrape` for removal). Preview returns `instance_id`,
 `sku`, `slots_total`, `slots_used`, `slots_free`, `requested_qty`, `planned`
 (`slot`, `sticker_sku`, `cost_basis_cents`), `sticker_cost_basis_cents`,
 `current_basis_cents`, `new_basis_cents`, `current_value_cents`,
@@ -4367,10 +4380,11 @@ include server-resolved `display_name`/`image` fields, and preview odds include
 `instance_id`, `sku`, `applied` (`slot`, `sticker_sku`, `applied_at_ms`,
 `cost_basis_cents`), `applied_qty`, `sticker_cost_basis_cents`,
 `cost_basis_cents`, `slots_used`, `value_cents`, `sticker_uplift_cents`,
-`message` (plus revision/time). Uplift formula: slots 0–3 use weights 100/85/70/55% multiplied by an
-authored tier rate (elite Holo/Foil/Gold 75–90%, ordinary stickers 25–50%),
-plus a 10% full-set bonus for four identical stickers, capped strictly at 90%
-of the stickers' current reference sum. Display FVM includes this capped
+`message` (plus revision/time). Uplift formula: legal stickers only on eligible
+targets; slots 0–4 use weights 100/85/70/55/40% multiplied by an authored tier
+rate (elite Holo/Foil/Gold 75–90%, ordinary stickers 25–50%), plus a 10%
+full-set bonus for five identical stickers filling all five slots, capped
+strictly at 90% of the legal stickers' current reference sum. Display FVM includes this capped
 collector uplift; Vault buyback, credit collateral, liquidation and venue/bot
 valuations use a separate cash-out uplift capped at 90% of the recorded
 sticker cost basis, preventing buy-apply-cash-out loops.
@@ -5400,7 +5414,8 @@ collectibles and souvenir-only stickers are excluded; see
 - `GET /api/exchange/partners/{partnerId}` — public `{ partner, inventory,
   revision, world_time_ms }`. Inventory rows: `kind` (`instance`/`stack`),
   `instance_id?`, `sku`, `qty`, `float_micro?`, `wear?`, `edition?`,
-  `pattern_tier?`, `sticker_count`, `fvm_cents`, `partner_value_cents`
+  `pattern_tier?`, `sticker_count`, `sticker_slots`, `sticker_slots_free`,
+  `fvm_cents`, `partner_value_cents`
   (existing fields; stack totals unchanged), plus enrichment fields `name`,
   `base_name`, `image`, `category`, `category_name`, `rarity`, `rarity_name`,
   `rarity_color`, `collection?`, `collection_name?`, `wear_name?`,
@@ -5433,7 +5448,7 @@ collectibles and souvenir-only stickers are excluded; see
   `float_micro?` (with additive `floatless: bool`; floatless uniques expose
   `float_micro: null` and null pattern metadata),
   `stickers[{slot, sticker_sku, name, image, value_cents}]`,
-  `sticker_count`, `fvm_cents`, `reference_price_cents`,
+  `sticker_count`, `sticker_slots`, `sticker_slots_free`, `fvm_cents`, `reference_price_cents`,
   `partner_value_cents` (unit `PartnerGives` price), `discount_vs_reference_bps`,
   `below_steam`, `unlock_at_ms?`, `locked`, `lock_scope` (`market`,
   `non_market`, `both`; `both` is also the neutral default for unlocked
@@ -5454,7 +5469,7 @@ collectibles and souvenir-only stickers are excluded; see
   tradable current catalog categories after excluding non-tradable keys,
   collectibles and souvenir-only stickers: stackables (stickers, cases/capsules,
   charms, agents, music kits, pins, patches, graffiti) +
-  56 unique variants (52 unlocked + 4 locked showcase instances; some with 1–4 applied
+  56 unique variants (52 unlocked + 4 locked showcase instances; some with 1–5 applied
   stickers and cost-basis-accounted seed stickers), i.e. **284 available + 4
   locked** (counts grow with new tradable stackable catalog SKUs). Legacy worlds are backfilled idempotently without
   resetting state, duplicating items, or minting to profiles; hydration

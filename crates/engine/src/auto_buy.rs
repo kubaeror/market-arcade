@@ -187,7 +187,7 @@ pub struct AutoBuyRule {
     /// Require at least one applied sticker with this sticker SKU.
     #[serde(default)]
     pub required_sticker_sku: Option<String>,
-    /// Require an applied sticker in this slot (`0..=3`).
+    /// Require an applied sticker in this slot (`0..=4`).
     #[serde(default)]
     pub required_sticker_slot: Option<u8>,
     /// Require a Curator certificate.
@@ -287,7 +287,7 @@ pub struct AutoBuyRuleRequest {
     /// Required sticker SKU.
     #[serde(default)]
     pub required_sticker_sku: Option<String>,
-    /// Required sticker slot (`0..=3`).
+    /// Required sticker slot (`0..=4`).
     #[serde(default)]
     pub required_sticker_slot: Option<u8>,
     /// Require Curator certificate.

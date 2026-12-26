@@ -515,14 +515,14 @@ fn mira_rows() -> Vec<Row> {
         (
             Some(3),
             "Four of a Kind",
-            "Craft a four-of-a-kind: the same sticker in all four slots.",
+            "Craft a four-of-a-kind: the same sticker in four slots (weapon skins hold up to five).",
             vec![obj_filter("apply_sticker", 4, filter_sticker_count(4))],
             vec![
                 trust_reward("mira_okafor", 250),
                 cash("market", 500),
                 xp(250),
             ],
-            "Four matching slots. Mira called it 'a real craft'.",
+            "Four matching stickers. Mira called it 'a real craft'.",
         ),
         (
             Some(4),

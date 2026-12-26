@@ -78,6 +78,22 @@ function makeInstance(overrides: Partial<InventoryItem> = {}): InventoryItem {
         cost_basis_cents: 100,
       },
     ],
+    sticker_previews: [
+      {
+        slot: 0,
+        sticker_sku: 'sticker-banana_stack',
+        name: 'Sticker | Banana',
+        image: 'sticker-banana.png',
+        value_cents: 250,
+      },
+      {
+        slot: 2,
+        sticker_sku: 'sticker-34_stack',
+        name: 'Sticker | Crown (Foil)',
+        image: 'sticker-34.png',
+        value_cents: 100,
+      },
+    ],
     sticker_slots: 5,
     sticker_slots_free: 3,
     locked: false,
@@ -258,8 +274,14 @@ describe('InstanceOverviewTab sticker scraping', () => {
       screen.getByRole('button', { name: 'Scrape Sticker | Banana from slot 1' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Scrape Sticker #34 from slot 3' }),
+      screen.getByRole('button', { name: 'Scrape Sticker | Crown (Foil) from slot 3' }),
     ).toBeInTheDocument()
+    expect(screen.getByText('Sticker | Crown (Foil)')).toHaveAttribute(
+      'title',
+      'Sticker | Crown (Foil)',
+    )
+    expect(screen.queryByText('Sticker #34')).not.toBeInTheDocument()
+    expect(screen.queryByTitle('sticker-34_stack')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /from slot 2/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /from slot 4/ })).not.toBeInTheDocument()
     expect(screen.getByText('Slot 5')).toBeInTheDocument()

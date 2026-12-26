@@ -981,6 +981,10 @@ export interface MarketItemSummary {
   preview_wear?: string | null
   preview_edition?: string | null
   preview_stickers?: StickerPreview[]
+  /** Sticker slots allowed on this SKU (5 for eligible weapon skins, including equipment; 0 for knives/gloves/agents and stacks). */
+  sticker_slots?: number
+  /** Remaining legal sticker slots. */
+  sticker_slots_free?: number
   delivery_lock_ms?: number
   promo_purchase?: boolean
 }
@@ -2268,6 +2272,8 @@ export interface VaultInstanceSummary {
   sticker_slots?: number
   /** Remaining legal sticker slots. */
   sticker_slots_free?: number
+  /** Display previews of applied stickers on this instance (server-resolved names/images). */
+  sticker_previews?: StickerPreview[]
   provenance: InstanceProvenance
   sale_cents: number
   buyback_cents: number | null
@@ -2924,6 +2930,8 @@ export interface PartnerInventoryItem {
   edition: string | null
   pattern_tier: string | null
   sticker_count: number
+  sticker_slots?: number
+  sticker_slots_free?: number
   fvm_cents: number
   partner_value_cents: number
   name?: string

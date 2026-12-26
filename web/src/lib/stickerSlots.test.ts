@@ -14,6 +14,7 @@ describe('sticker slot eligibility helpers', () => {
     expect(stickerSlotsAllowed({ category: 'pistols' })).toBe(5)
     expect(stickerSlotsAllowed({ category: 'smgs' })).toBe(5)
     expect(stickerSlotsAllowed({ category: 'heavy' })).toBe(5)
+    expect(stickerSlotsAllowed({ category: 'equipment' })).toBe(5)
     expect(stickerSlotsAllowed({ category: 'knives' })).toBe(0)
     expect(stickerSlotsAllowed({ category: 'gloves' })).toBe(0)
     expect(stickerSlotsAllowed({ category: 'agents' })).toBe(0)
@@ -28,6 +29,7 @@ describe('sticker slot eligibility helpers', () => {
 
   it('returns the ineligible reason only for zero-slot targets', () => {
     expect(stickerIneligibleReason({ sticker_slots: 5, category: 'rifles' })).toBeNull()
+    expect(stickerIneligibleReason({ category: 'equipment' })).toBeNull()
     expect(stickerIneligibleReason({ sticker_slots: 0, category: 'knives' })).toBe(
       INELIGIBLE_STICKER_REASON,
     )

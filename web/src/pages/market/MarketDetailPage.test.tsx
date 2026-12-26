@@ -62,6 +62,8 @@ const summary: MarketItemSummary = {
   preview_stickers: [
     { slot: 0, sticker_sku: 'sticker-34_stack', name: 'Sticker | Banana', image: 'sticker-34.png', value_cents: 33 },
   ],
+  sticker_slots: 5,
+  sticker_slots_free: 4,
   delivery_lock_ms: 1_800_000,
   promo_purchase: false,
 }
@@ -303,6 +305,27 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     expect(await screen.findByRole('heading', { name: 'Similar items' })).toBeInTheDocument()
     expect(await screen.findByRole('link', { name: /View.*AK-47 \| Similar Skin/ })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Order ticket' })).toBeInTheDocument()
+  })
+
+  it('shows five sticker slots for default equipment weapon skins (Zeus x27)', async () => {
+    const equipmentDetail: MarketItemDetail = {
+      ...detail,
+      sku: 'skin-9446ef74272b_fn_normal',
+      name: 'Zeus x27 | Charged Up',
+      base_name: 'Zeus x27 | Charged Up',
+      category: 'equipment',
+      category_name: 'Equipment',
+      preview_stickers: [],
+    }
+    delete equipmentDetail.sticker_slots
+    delete equipmentDetail.sticker_slots_free
+    stubApi(equipmentDetail)
+    renderPage()
+    expect(
+      await screen.findByRole('heading', { name: 'Zeus x27 | Charged Up' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('0/5')).toBeInTheDocument()
+    expect(screen.queryByText('0/0')).not.toBeInTheDocument()
   })
 
   it('suppresses false float, percentile and range badges for floatless market detail', async () => {

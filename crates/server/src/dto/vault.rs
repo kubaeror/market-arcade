@@ -191,8 +191,10 @@ pub struct VaultInstanceSummary {
     pub pattern_label: Option<String>,
     /// Pattern tier (`None` for floatless instances).
     pub pattern_tier: Option<String>,
-    /// Applied stickers (legal entries only).
+    /// Applied stickers (legal entries only, ordered by slot).
     pub stickers: Vec<AppliedSticker>,
+    /// Resolved display previews of applied legal stickers (server names/images).
+    pub sticker_previews: Vec<StickerPreview>,
     /// Sticker slots allowed on this SKU (5 for eligible weapon skins; 0 for
     /// knives, gloves, agents and other ineligible items).
     pub sticker_slots: u8,

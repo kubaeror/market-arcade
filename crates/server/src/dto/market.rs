@@ -120,6 +120,12 @@ pub struct MarketItemSummary {
     pub preview_edition: Option<String>,
     /// Applied sticker previews on the representative cheapest-ask instance.
     pub preview_stickers: Vec<StickerPreview>,
+    /// Sticker slots allowed on this SKU (5 for eligible weapon skins; 0 for
+    /// knives, gloves and agents).
+    pub sticker_slots: u8,
+    /// Remaining legal sticker slots for the representative instance (or SKU
+    /// maximum when no preview instance exists).
+    pub sticker_slots_free: u8,
     /// Purchase/delivery lock applied to fills at the current world time.
     pub delivery_lock_ms: i64,
     /// Whether the current price carries the Vault promo-purchase guard.

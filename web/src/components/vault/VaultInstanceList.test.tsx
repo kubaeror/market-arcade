@@ -113,6 +113,44 @@ describe('VaultInstanceList promo availability', () => {
     expect(screen.getByText('5 free sticker slots')).toBeInTheDocument()
   })
 
+  it('resolves applied sticker titles from server sticker previews', () => {
+    render(
+      <MemoryRouter>
+        <VaultInstanceList
+          detail={detail()}
+          instances={[
+            instance({
+              stickers: [
+                {
+                  slot: 0,
+                  sticker_sku: 'sticker-34_stack',
+                  applied_at_ms: 1_766_210_000_000,
+                  cost_basis_cents: 33,
+                },
+              ],
+              sticker_previews: [
+                {
+                  slot: 0,
+                  sticker_sku: 'sticker-34_stack',
+                  name: 'Sticker | Crown (Foil)',
+                  image: 'sticker-34.png',
+                  value_cents: 33,
+                },
+              ],
+              sticker_slots: 5,
+              sticker_slots_free: 4,
+            }),
+          ]}
+          onAdd={vi.fn()}
+          onBuy={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByTitle('Slot 1: Sticker | Crown (Foil)')).toBeInTheDocument()
+    expect(screen.queryByTitle(/sticker-34/)).not.toBeInTheDocument()
+    expect(screen.queryByText('1/4')).not.toBeInTheDocument()
+  })
+
   it('omits free sticker slot advertising on knives, gloves and agents', () => {
     for (const category of ['knives', 'gloves', 'agents']) {
       const { unmount } = render(

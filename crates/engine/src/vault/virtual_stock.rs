@@ -44,7 +44,7 @@ struct VirtualReconcilePlan {
 
 /// Cascades to virtual stock when the loaded catalog has at least this many
 /// SKUs. Small curated fixtures stay on the eager concrete path; the full
-/// catalog (38,346 SKUs) uses virtual stock.
+/// catalog (38,330 SKUs) uses virtual stock.
 pub const VIRTUAL_STOCK_SKU_THRESHOLD: usize = 6_000;
 
 /// Prefix of deterministic virtual unique offer ids (`vinst_<slot>_<sku>`).

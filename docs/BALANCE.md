@@ -31,7 +31,7 @@ values are integer cents/bps/micros.
   music kits/pins/patches/graffiti; non-tradable keys, collectibles and
   souvenir-only stickers excluded) + **56 unique skin variants**
   (knives/gloves/pistols/rifles/SMGs/heavy; varied floats/editions/patterns,
-  some with 1–4 real applied stickers whose seed cost is added to cost basis,
+  some with 1–5 real applied stickers whose seed cost is added to cost basis,
   4 trade-locked showcase instances) = **284 available + 4 locked** (expanded
   from the old 12 starter stacks; stackable count follows tradable catalog expansion). Fresh
   worlds seed it directly; legacy worlds backfill idempotently via

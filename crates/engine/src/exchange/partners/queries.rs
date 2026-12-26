@@ -94,6 +94,9 @@ pub fn partner_inventory(
             edition: instance.edition.clone(),
             pattern_tier: instance.pattern_tier.clone(),
             sticker_count: crate::items::stickers::sticker_slots_used(world, instance).into(),
+            sticker_slots: crate::items::stickers::sticker_slots_for_instance(world, instance),
+            sticker_slots_free: crate::items::stickers::sticker_slots_for_instance(world, instance)
+                .saturating_sub(crate::items::stickers::sticker_slots_used(world, instance)),
             fvm_cents: fvm,
             partner_value_cents: partner_line_value_cents(
                 world,
@@ -164,6 +167,8 @@ pub fn partner_inventory(
             edition: None,
             pattern_tier: None,
             sticker_count: 0,
+            sticker_slots: 0,
+            sticker_slots_free: 0,
             fvm_cents: fvm,
             partner_value_cents: partner_line_value_cents(
                 world,

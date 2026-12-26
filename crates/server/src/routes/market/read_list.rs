@@ -106,6 +106,10 @@ pub(crate) fn summary_for(
     let preview_stickers = preview_instance
         .map(|instance| sticker_previews_for_legal_instance(world, instance))
         .unwrap_or_default();
+    let sticker_slots = engine::items::stickers::sticker_slots_for_sku(&world.catalog, &sku.id);
+    let sticker_slots_used = preview_instance.map_or(0, |instance| {
+        engine::items::stickers::sticker_slots_used(world, instance)
+    });
     Ok(MarketItemSummary {
         sku: sku.id.clone(),
         base_id: sku.base_id.clone(),
@@ -166,6 +170,8 @@ pub(crate) fn summary_for(
         preview_wear,
         preview_edition,
         preview_stickers,
+        sticker_slots,
+        sticker_slots_free: sticker_slots.saturating_sub(sticker_slots_used),
         delivery_lock_ms: world.purchase_lock_ms(),
         promo_purchase: false,
     })

@@ -7,8 +7,12 @@ import { floatView } from '../../lib/floatView'
 import { formatFloatMicro, formatPercentBps, formatUsd } from '../../lib/format'
 import { certificateTierLabel } from '../../lib/vault'
 import { effectivePromoAvailableUnits } from '../../lib/availability'
-import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
-import { stickerSlotsAllowed, stickerSlotsFree } from '../../lib/stickerSlots'
+import { itemDisplayName } from '../../lib/skuDisplay'
+import {
+  resolvedStickerName,
+  stickerSlotsAllowed,
+  stickerSlotsFree,
+} from '../../lib/stickerSlots'
 import { isItemTradable } from '../../lib/tradability'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -158,7 +162,7 @@ export function VaultInstanceList({
                         {stickers.map((sticker) => (
                           <span
                             key={`${sticker.slot}-${sticker.sticker_sku}`}
-                            title={`Slot ${sticker.slot + 1}: ${skuDisplayName(sticker.sticker_sku)}`}
+                            title={`Slot ${sticker.slot + 1}: ${resolvedStickerName(sticker.sticker_sku, instance.sticker_previews)}`}
                             className="flex size-5 items-center justify-center rounded border border-line bg-raised text-micro font-semibold text-text2"
                           >
                             {sticker.slot + 1}

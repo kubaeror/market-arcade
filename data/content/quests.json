@@ -2966,7 +2966,7 @@
       "category": "campaign",
       "path": null,
       "title": "Four of a Kind",
-      "description": "Craft a four-of-a-kind: the same sticker in all four slots. Mira grades composition, not luck.",
+      "description": "Craft a four-of-a-kind: the same sticker in four slots (weapon skins hold up to five). Mira grades composition, not luck.",
       "giver": "mira_okafor",
       "chapter": 10,
       "act": 3,
@@ -3022,7 +3022,7 @@
       "requires_active_path": false,
       "contact_questline": null,
       "milestone": null,
-      "journal": "Four matching slots. The studio calls it a story.",
+      "journal": "Four matching stickers. The studio calls it a story.",
       "tags": [
         "act-3"
       ]
@@ -13056,7 +13056,7 @@
       "category": "contact",
       "path": null,
       "title": "Four of a Kind",
-      "description": "Craft a four-of-a-kind: the same sticker in all four slots.",
+      "description": "Craft a four-of-a-kind: the same sticker in four slots (weapon skins hold up to five).",
       "giver": "mira_okafor",
       "chapter": null,
       "act": null,
@@ -13128,7 +13128,7 @@
       "requires_active_path": false,
       "contact_questline": "mira_okafor",
       "milestone": 3,
-      "journal": "Four matching slots. Mira called it 'a real craft'.",
+      "journal": "Four matching stickers. Mira called it 'a real craft'.",
       "tags": [
         "contact-mira_okafor"
       ]

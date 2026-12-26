@@ -9,7 +9,7 @@ export const INELIGIBLE_STICKER_REASON =
   'Knives, gloves and agents cannot hold stickers'
 
 /** Weapon skin categories eligible for up to five sticker slots. */
-const ELIGIBLE_CATEGORIES = new Set(['rifles', 'pistols', 'smgs', 'heavy'])
+const ELIGIBLE_CATEGORIES = new Set(['rifles', 'pistols', 'smgs', 'heavy', 'equipment'])
 const EXCLUDED_CATEGORIES = new Set(['knives', 'gloves', 'agents'])
 
 export interface StickerSlotInfo {

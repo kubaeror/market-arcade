@@ -29,7 +29,11 @@ import {
   isStaleStickerScrapeError,
   stickerScrapeErrorMessage,
 } from '../../lib/stickerScrapeErrors'
-import { stickerIneligibleReason, stickerSlotsAllowed } from '../../lib/stickerSlots'
+import {
+  resolvedStickerName,
+  stickerIneligibleReason,
+  stickerSlotsAllowed,
+} from '../../lib/stickerSlots'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -124,12 +128,14 @@ export function InstanceOverviewTab({
     setScrapeError(null)
   }
 
+  const resolveStickerName = (sku: string) =>
+    resolvedStickerName(sku, entry.sticker_previews)
   const confirmScrape = async () => {
     if (!scrapeTarget || scrapeBlockedReason != null || scraping) {
       return
     }
     const { slot } = scrapeTarget
-    const stickerName = skuDisplayName(scrapeTarget.sticker.sticker_sku)
+    const stickerName = resolveStickerName(scrapeTarget.sticker.sticker_sku)
     setScraping(true)
     setScrapeError(null)
     try {
@@ -160,7 +166,7 @@ export function InstanceOverviewTab({
   }
 
   const targetStickerName = scrapeTarget
-    ? skuDisplayName(scrapeTarget.sticker.sticker_sku)
+    ? resolveStickerName(scrapeTarget.sticker.sticker_sku)
     : 'sticker'
   const floats = floatView({
     floatless: entry.floatless,
@@ -357,7 +363,7 @@ export function InstanceOverviewTab({
                     const sticker = removedSlots.has(slot)
                       ? undefined
                       : entry.stickers.find((item) => item.slot === slot)
-                    const stickerName = sticker ? skuDisplayName(sticker.sticker_sku) : null
+                    const stickerName = sticker ? resolveStickerName(sticker.sticker_sku) : null
                     return (
                       <div
                         key={slot}
@@ -371,7 +377,7 @@ export function InstanceOverviewTab({
                         <span className="micro-label text-micro text-text3">Slot {slot + 1}</span>
                         <span
                           className="mt-1 line-clamp-2 break-all"
-                          title={sticker ? sticker.sticker_sku : undefined}
+                          title={stickerName ?? undefined}
                         >
                           {stickerName ?? 'Empty'}
                         </span>

@@ -553,6 +553,7 @@ pub async fn item_detail(
                 instance.pattern_tier.clone()
             },
             stickers: legal_stickers,
+            sticker_previews: sticker_previews_for_legal_instance(&world, instance),
             sticker_slots,
             sticker_slots_free: sticker_slots.saturating_sub(sticker_slots_used),
             provenance: instance.provenance.clone(),

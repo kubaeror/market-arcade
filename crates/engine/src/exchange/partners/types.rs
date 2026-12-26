@@ -47,6 +47,13 @@ pub struct PartnerInventoryItem {
     /// Number of applied stickers.
     #[serde(default)]
     pub sticker_count: usize,
+    /// Sticker slots allowed on this SKU (5 for eligible weapon skins; 0 for
+    /// knives, gloves, agents and stacks).
+    #[serde(default)]
+    pub sticker_slots: u8,
+    /// Remaining legal sticker slots.
+    #[serde(default)]
+    pub sticker_slots_free: u8,
     /// Fair value per unit (instance FVM for unique, SKU FVM for stacks).
     pub fvm_cents: i64,
     /// What the partner values this item at when giving it to the profile.

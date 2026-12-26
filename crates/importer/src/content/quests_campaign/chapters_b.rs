@@ -169,13 +169,13 @@ pub(super) fn chapter10() -> Vec<Quest> {
         10,
         3,
         "Four of a Kind",
-        "Craft a four-of-a-kind: the same sticker in all four slots. Mira grades composition, not luck.",
+        "Craft a four-of-a-kind: the same sticker in four slots (weapon skins hold up to five). Mira grades composition, not luck.",
         "mira_okafor",
         vec![obj_filter("apply_sticker", 4, filter_sticker_count(4))],
         vec![xp(400), cash("market", 400)],
     );
     q2.journal
-        .push_str("Four matching slots. The studio calls it a story.");
+        .push_str("Four matching stickers. The studio calls it a story.");
     v.push(q2);
     let mut q3 = campaign_quest(
         "camp_10_3",

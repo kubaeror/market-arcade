@@ -167,3 +167,114 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use domain::catalog::parse_catalog;
+    use domain::content::{CONTENT_FILES, parse_content};
+    use domain::enums::Difficulty;
+
+    use super::*;
+    use crate::sim::bots::BotFirm;
+    use crate::world::initialize_new_world;
+
+    const T0: i64 = 1_700_006_400_000;
+    const SKIN: &str = "skin-24736fc09703_fn_normal";
+    const KNIFE: &str = "skin-41061f8a5cc4_fn_normal";
+    const GLOVE: &str = "skin-82516a2fa315_fn_normal";
+    const AGENT: &str = "agent-4619_stack";
+    const STICKER: &str = "sticker-34_stack";
+
+    fn load_world() -> World {
+        let data_dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
+        let catalog_text =
+            std::fs::read_to_string(data_dir.join("catalog.json")).expect("read curated catalog");
+        let catalog = parse_catalog(&catalog_text).expect("catalog parses");
+        let documents = CONTENT_FILES
+            .into_iter()
+            .map(|stem| {
+                let path = data_dir.join("content").join(format!("{stem}.json"));
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+                (stem.to_string(), text)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let content = parse_content(&documents).expect("content parses");
+        initialize_new_world(&catalog, &content, &content.config, 730, T0).expect("world")
+    }
+
+    fn mint_unique(world: &mut World, owner: &str, sku: &str) -> String {
+        world
+            .mint_instance(
+                owner,
+                sku,
+                100_000,
+                Some("fn".into()),
+                Some("normal".into()),
+                100,
+                "test",
+                None,
+                None,
+            )
+            .expect("instance")
+    }
+
+    #[test]
+    fn bot_sticker_craft_ignores_ineligible_and_caps_at_five_slots() {
+        let mut world = load_world();
+        let owner = world
+            .create_profile("Bot Craft Target", Difficulty::Standard, None, T0)
+            .expect("profile")
+            .id;
+        let firm = BotFirm {
+            id: "test_unboxer".to_string(),
+            actor_id: owner.clone(),
+            status: "active".to_string(),
+            ..BotFirm::default()
+        };
+        world
+            .mint_stack(&owner, STICKER, 10, 10, "test", None, None)
+            .expect("sticker stack");
+        let mut ineligible_ids = Vec::new();
+        for sku in [KNIFE, GLOVE, AGENT] {
+            ineligible_ids.push((sku, mint_unique(&mut world, &owner, sku)));
+        }
+        let skin_id = mint_unique(&mut world, &owner, SKIN);
+
+        for _ in 0..6 {
+            world.bot_sticker_craft(&firm, T0);
+        }
+
+        for (sku, id) in ineligible_ids {
+            let instance = world
+                .inventory
+                .instances
+                .get(&id)
+                .unwrap_or_else(|| panic!("{sku} instance"));
+            assert!(
+                instance.stickers.is_empty(),
+                "bot crafted illegal sticker(s) on {sku}: {:?}",
+                instance.stickers
+            );
+        }
+        let skin = world
+            .inventory
+            .instances
+            .get(&skin_id)
+            .expect("eligible skin");
+        assert_eq!(skin.stickers.len(), 5);
+        let slots: Vec<u8> = skin.stickers.iter().map(|sticker| sticker.slot).collect();
+        assert_eq!(slots, vec![0, 1, 2, 3, 4]);
+        let remaining: u64 = world
+            .inventory
+            .stacks
+            .values()
+            .filter(|stack| stack.owner_id == owner && stack.sku == STICKER)
+            .map(|stack| stack.qty)
+            .sum();
+        assert_eq!(remaining, 5, "bot must stop at five applied stickers");
+    }
+}
