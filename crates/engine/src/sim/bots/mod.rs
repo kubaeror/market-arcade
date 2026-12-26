@@ -10,10 +10,13 @@ use crate::world::World;
 mod accounts;
 mod actions;
 mod archetypes;
+mod identity;
 mod init;
 mod venues;
 
 pub use accounts::{AgentAccount, AgentStatus};
+pub use identity::{GeneratedIdentity, generate_agent_identity};
+pub use init::{population_targets, try_population_targets};
 
 /// Maximum bot regime/index history points.
 pub const MAX_REGIME_HISTORY: usize = 600;
@@ -86,6 +89,18 @@ pub struct BotFirm {
     pub initials: String,
     #[serde(default)]
     pub avatar_color: String,
+    /// Compact generated/curated identity slug (omitted when empty for legacy).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub slug: String,
+    /// Compact identity tagline (omitted when empty for legacy).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tagline: String,
+    /// Compact identity bio (omitted when empty for legacy).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bio: String,
+    /// Bounded strategy traits from the T03 vocabulary (omitted when empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strategy_traits: Vec<String>,
     #[serde(default)]
     pub home_categories: Vec<String>,
     #[serde(default)]

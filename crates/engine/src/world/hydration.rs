@@ -182,6 +182,9 @@ impl World {
         if self.rules.bots == BotsConfig::default() {
             self.rules.bots = config.bots.clone();
         }
+        if self.rules.simulation == domain::content::config::SimulationConfig::default() {
+            self.rules.simulation = config.simulation.clone();
+        }
         if self.rules.credit == CreditConfig::default() {
             self.rules.credit = config.credit.clone();
         }

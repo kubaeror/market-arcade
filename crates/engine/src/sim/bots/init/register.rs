@@ -3,13 +3,24 @@
 use super::*;
 
 impl World {
-    #[allow(clippy::too_many_lines)]
     pub(super) fn bot_register(
         &mut self,
         seed: &SeedFirm,
         difficulty: &str,
         serial: u64,
         now_ms: i64,
+    ) -> String {
+        self.bot_register_with_pool(seed, difficulty, serial, now_ms, None)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn bot_register_with_pool(
+        &mut self,
+        seed: &SeedFirm,
+        difficulty: &str,
+        serial: u64,
+        now_ms: i64,
+        focus_pool: Option<&BotFocusPool>,
     ) -> String {
         let seed_id = seed.id.trim();
         if seed_id.is_empty() {
@@ -40,9 +51,26 @@ impl World {
             _ => 0,
         };
         let goods_budget = mul_div_sat(total_capital, goods_pct, 10_000).max(0);
-        let focus = self.bot_focus_skus(&actor_id, &seed.home_categories, &seed.archetype);
-        let (market_basis, vault_basis) =
-            self.bot_seed_inventory(&actor_id, &seed.archetype, &focus, goods_budget);
+        let compact_inventory = seed.id.starts_with("firm_");
+        let focus = if let Some(pool) = focus_pool {
+            self.bot_focus_skus_from_pool(
+                &actor_id,
+                &seed.home_categories,
+                &seed.archetype,
+                pool,
+                compact_inventory,
+            )
+        } else {
+            self.bot_focus_skus(&actor_id, &seed.home_categories, &seed.archetype)
+        };
+        let (market_basis, vault_basis) = self.bot_seed_inventory_with_containers(
+            &actor_id,
+            &seed.archetype,
+            &focus,
+            goods_budget,
+            focus_pool.map(|pool| pool.containers.as_slice()),
+            compact_inventory,
+        );
         let goods_basis = market_basis.saturating_add(vault_basis);
         let cash = total_capital.saturating_sub(goods_basis).max(0);
         let (market_pct, _vault_pct) = match seed.archetype.as_str() {
@@ -164,15 +192,6 @@ impl World {
         self.market
             .actor_cash
             .insert(actor_id.clone(), market_balance);
-        if self
-            .bots
-            .bots
-            .values()
-            .any(|existing| existing.actor_id.trim() == actor_id)
-        {
-            // Keep the wallet/account unique: never bind two firms to one actor.
-            return String::new();
-        }
         let week = crate::progression::time::week_index(now_ms);
         let weekly_budget = mul_div_sat(total_capital.max(1), 3_000, 10_000).max(1_000);
         let bias_bps = hash_range(
@@ -190,6 +209,10 @@ impl World {
             archetype: seed.archetype.clone(),
             initials: seed.initials.clone(),
             avatar_color: seed.color.clone(),
+            slug: seed.slug.clone(),
+            tagline: seed.tagline.clone(),
+            bio: seed.bio.clone(),
+            strategy_traits: seed.strategy_traits.clone(),
             home_categories: seed.home_categories.clone(),
             risk_profile: seed.risk_profile.clone(),
             capital_tier: seed.capital_tier.max(1),
@@ -234,7 +257,27 @@ impl World {
 
     /// Initializes the full bot ecosystem deterministically for the current
     /// difficulty (active profile's difficulty, fallback standard).
+    ///
+    /// When `simulation.population.enabled` is true this seeds the configured
+    /// population bands; otherwise it keeps the legacy static `bots.counts`
+    /// roster unchanged.
     pub fn ensure_bots_initialized(&mut self, now_ms: i64) {
+        self.ensure_bots_initialized_internal(now_ms, false);
+    }
+
+    /// Explicitly initializes the enabled agent population (optionally with
+    /// `stress_multiplier_bps`-scaled bands) when bots are not initialized yet.
+    /// Returns `true` when initialization ran. Used by world init, tests and
+    /// future scenario/operator controls; the staged default remains disabled.
+    pub fn initialize_agent_population(&mut self, now_ms: i64, stress: bool) -> bool {
+        if self.bots.initialized || !self.rules.simulation.population.enabled {
+            return false;
+        }
+        self.ensure_bots_initialized_internal(now_ms, stress);
+        true
+    }
+
+    fn ensure_bots_initialized_internal(&mut self, now_ms: i64, stress: bool) {
         if self.bots.initialized {
             return;
         }
@@ -252,11 +295,15 @@ impl World {
             })
             .unwrap_or_else(|| "standard".to_string());
         self.bots.difficulty.clone_from(&difficulty);
-        let firms = self.bots_seed_firms_for_difficulty(&difficulty);
-        let mut serial = 0u64;
-        for firm in &firms {
-            serial = serial.saturating_add(1);
-            let _ = self.bot_register(firm, &difficulty, serial, now_ms);
+        if self.rules.simulation.population.enabled {
+            self.bots_seed_population_firms(&difficulty, now_ms, stress);
+        } else {
+            let firms = self.bots_seed_firms_for_difficulty(&difficulty);
+            let mut serial = 0u64;
+            for firm in &firms {
+                serial = serial.saturating_add(1);
+                let _ = self.bot_register(firm, &difficulty, serial, now_ms);
+            }
         }
         self.bots.regime.current = self.market_regime_label().to_string();
         self.bots.regime.metrics = crate::sim::bots::RegimeMetrics {
@@ -296,6 +343,10 @@ impl World {
             archetype: archetype.to_string(),
             initials: label.chars().take(2).collect::<String>().to_uppercase(),
             color: "#4a6fa5".to_string(),
+            slug: String::new(),
+            tagline: String::new(),
+            bio: String::new(),
+            strategy_traits: Vec::new(),
             home_categories: categories,
             risk_profile: "balanced".to_string(),
             capital_tier: tier,

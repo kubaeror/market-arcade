@@ -12,7 +12,7 @@ use domain::content::config::{
     ArmoryConfig, BoomsConfig, BotsConfig, CraftingConfig, CreditConfig, DifficultyProfile,
     FeeTier, GameConfig, LeaguesConfig, LockerRules, LotHouseConfig, MarketConfig,
     MarketMakerConfig, PredictionsConfig, PromoConfig, ProvenanceConfig, QuietDeskConfig,
-    ValuationConfig, VaultConfig, VenueFeesConfig,
+    SimulationConfig, ValuationConfig, VaultConfig, VenueFeesConfig,
 };
 use domain::enums::Difficulty;
 use domain::rng::RngState;
@@ -120,6 +120,9 @@ pub struct WorldRules {
     /// Bot ecosystem capital tiers and counts.
     #[serde(default)]
     pub bots: BotsConfig,
+    /// Staged full-simulation configuration (T28a), including population bands.
+    #[serde(default)]
+    pub simulation: SimulationConfig,
     /// Credit / Inventory Lombard anchors (Task 10).
     #[serde(default)]
     pub credit: CreditConfig,
@@ -402,6 +405,7 @@ pub fn initialize_new_world_with_pricebook(
         armory: config.armory.clone(),
         leagues: config.leagues.clone(),
         bots: config.bots.clone(),
+        simulation: config.simulation.clone(),
         credit: config.credit.clone(),
         predictions: config.predictions.clone(),
     };
@@ -433,6 +437,7 @@ pub fn initialize_new_world_with_pricebook(
         contacts,
         ticks_processed: 0,
         bots: BotsState::default(),
+        agent_identities: content.agent_identities.clone(),
         market: MarketState::from_catalog(catalog),
         market_maker: crate::market::MarketMakerVenueState::default(),
         applied_pricebook: None,
@@ -482,6 +487,10 @@ pub fn initialize_new_world_with_pricebook(
         None => None,
     };
     world.hydrate_market_maker()?;
+    if world.rules.simulation.population.enabled {
+        // Enabled population seeding is profile-independent (T28).
+        world.initialize_agent_population(now_ms, false);
+    }
     world.reconcile_supply_ledger_from_world()?;
     world.validate_invariants()?;
     Ok((world, pricebook_outcome))

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use domain::content::AgentIdentityConfig;
 use domain::enums::ContactId;
 use domain::rng::RngState;
 
@@ -122,6 +123,10 @@ pub struct World {
     /// Bot subsystem placeholder.
     #[serde(default)]
     pub bots: BotsState,
+    /// Transient T03 identity pools hydrated from content for procedural
+    /// identity generation (never persisted; rebuilt on load).
+    #[serde(skip, default)]
+    pub agent_identities: AgentIdentityConfig,
     /// Market subsystem placeholder.
     #[serde(default)]
     pub market: MarketState,

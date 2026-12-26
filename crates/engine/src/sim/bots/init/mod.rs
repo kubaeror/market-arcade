@@ -38,6 +38,10 @@ struct SeedFirm {
     archetype: String,
     initials: String,
     color: String,
+    slug: String,
+    tagline: String,
+    bio: String,
+    strategy_traits: Vec<String>,
     home_categories: Vec<String>,
     risk_profile: String,
     capital_tier: u8,
@@ -46,7 +50,11 @@ struct SeedFirm {
 mod budget;
 mod firms;
 mod inventory;
+mod population;
 mod register;
+
+use firms::BotFocusPool;
+pub use population::{population_targets, try_population_targets};
 
 fn seed_firm_from_profile(firm: &crate::world_events::content::FirmProfile) -> SeedFirm {
     SeedFirm {
@@ -55,6 +63,10 @@ fn seed_firm_from_profile(firm: &crate::world_events::content::FirmProfile) -> S
         archetype: firm.archetype.clone(),
         initials: firm.initials.clone(),
         color: firm.avatar_color.clone(),
+        slug: String::new(),
+        tagline: String::new(),
+        bio: String::new(),
+        strategy_traits: Vec::new(),
         home_categories: firm.home_categories.clone(),
         risk_profile: firm.risk_profile.clone(),
         capital_tier: firm.capital_tier.max(1),

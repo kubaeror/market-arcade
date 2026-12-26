@@ -194,7 +194,12 @@ impl Default for SimulationPopulationConfig {
 }
 
 impl SimulationPopulationConfig {
-    fn validate(&self) -> Result<(), DomainError> {
+    /// Validates band keys/counts, lifecycle caps and stress bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::InvalidConfig`] naming the first invalid bound.
+    pub fn validate(&self) -> Result<(), DomainError> {
         if self.max_active == 0 || self.max_active > 100_000 {
             return Err(invalid_config(
                 "simulation.population.max_active must be within 1..=100000",
