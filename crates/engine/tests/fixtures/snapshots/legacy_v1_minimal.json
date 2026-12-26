@@ -1668,7 +1668,7 @@
       "stickers": {
         "apply_rate_bps": 3000,
         "combo_bonus_bps": 1000,
-        "max_slots": 4,
+        "max_slots": 5,
         "uplift_cap_bps": 5000
       },
       "trade_up": {

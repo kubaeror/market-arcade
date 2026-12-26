@@ -8,7 +8,7 @@ use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
-use engine::items::stickers::sticker_previews_for_instance;
+use engine::items::stickers::sticker_previews_for_legal_instance;
 use engine::market::{Order, OrderSide};
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
 use engine::vault::sku_is_floatless_unique;
@@ -104,7 +104,7 @@ pub(crate) fn summary_for(
         .and_then(|instance| instance.edition.clone())
         .or_else(|| sku.edition.clone());
     let preview_stickers = preview_instance
-        .map(|instance| sticker_previews_for_instance(world, &instance.stickers))
+        .map(|instance| sticker_previews_for_legal_instance(world, instance))
         .unwrap_or_default();
     Ok(MarketItemSummary {
         sku: sku.id.clone(),

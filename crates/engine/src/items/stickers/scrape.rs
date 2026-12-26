@@ -8,6 +8,7 @@ use crate::inventory::ItemInstance;
 use crate::items::provenance::actor_handle;
 use crate::vault::pricing::instance_value_cents;
 
+use super::eligibility::{sticker_slots_for_instance, sticker_slots_used};
 use super::types::{StickerScrapePreview, StickerScrapeRequest, StickerScrapeResult};
 use super::validation::validate_instance;
 use super::valuation::sticker_uplift_cents;
@@ -27,19 +28,24 @@ fn sticker_position(
     instance: &ItemInstance,
     slot: u8,
 ) -> Result<usize, WorldError> {
-    let max_slots = world.rules.crafting.stickers.max_slots.max(1);
+    // Search applied stickers first so legacy illegal entries (on knives/gloves/
+    // agents or in out-of-range slots) remain scrapeable for cleanup.
+    if let Some(index) = instance
+        .stickers
+        .iter()
+        .position(|sticker| sticker.slot == slot)
+    {
+        return Ok(index);
+    }
+    let max_slots = sticker_slots_for_instance(world, instance);
     if slot >= max_slots {
         return Err(WorldError::InvalidStickerScrape(format!(
             "slot {slot} is out of range (0..{max_slots})"
         )));
     }
-    instance
-        .stickers
-        .iter()
-        .position(|sticker| sticker.slot == slot)
-        .ok_or_else(|| {
-            WorldError::InvalidStickerScrape(format!("no applied sticker in slot {slot}"))
-        })
+    Err(WorldError::InvalidStickerScrape(format!(
+        "no applied sticker in slot {slot}"
+    )))
 }
 
 impl crate::world::World {
@@ -61,8 +67,8 @@ impl crate::world::World {
         let removed = instance.stickers[index].clone();
         let mut remaining = instance.clone();
         remaining.stickers.remove(index);
-        let max_slots = self.rules.crafting.stickers.max_slots.max(1);
-        let slots_used = u8::try_from(remaining.stickers.len()).unwrap_or(max_slots);
+        let max_slots = sticker_slots_for_instance(self, &instance);
+        let slots_used = sticker_slots_used(self, &remaining);
         let base_ref = self
             .quote(&instance.sku, Some(profile_id))?
             .reference_price_cents
@@ -104,7 +110,7 @@ impl crate::world::World {
         now_ms: i64,
     ) -> Result<StickerScrapeResult, WorldError> {
         let preview = self.preview_sticker_scrape(profile_id, instance_id, request)?;
-        let (removed, sku, slots_used, cost_basis_cents) = {
+        let (removed, sku, cost_basis_cents) = {
             let target = self
                 .inventory
                 .instances
@@ -123,14 +129,13 @@ impl crate::world::World {
                     ))
                 })?;
             let removed = target.stickers.remove(index);
-            let slots_used = u8::try_from(target.stickers.len()).unwrap_or(preview.slots_total);
-            (
-                removed,
-                target.sku.clone(),
-                slots_used,
-                target.cost_basis_cents,
-            )
+            (removed, target.sku.clone(), target.cost_basis_cents)
         };
+        let slots_used = self
+            .inventory
+            .instances
+            .get(instance_id)
+            .map_or(0, |target| sticker_slots_used(self, target));
         let owner_handle = actor_handle(self, profile_id);
         let note = format!(
             "Scraped {} from slot {} by {}",

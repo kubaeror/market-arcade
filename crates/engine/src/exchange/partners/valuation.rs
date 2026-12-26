@@ -30,7 +30,8 @@ fn attribute_bonus_bps(
         if instance.pattern_tier.is_some() {
             bonus += 600;
         }
-        let sticker_bonus = i64::try_from(instance.stickers.len())
+        let legal_stickers_count = crate::items::stickers::legal_stickers(world, instance).len();
+        let sticker_bonus = i64::try_from(legal_stickers_count)
             .unwrap_or(0)
             .saturating_mul(250)
             .min(1_000);

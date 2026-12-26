@@ -7,6 +7,7 @@ use domain::enums::TradePlatform;
 use crate::error::WorldError;
 use crate::inventory::ItemInstance;
 
+use super::eligibility::{WEAPON_STICKER_SLOTS, sticker_slots_for_instance};
 use super::types::{StickerCraftRequest, StickerPlanItem};
 
 pub(super) fn validate_instance(
@@ -56,11 +57,26 @@ pub(super) fn validate_instance(
     Ok(instance.clone())
 }
 
+pub(super) fn validate_craft_instance(
+    world: &crate::world::World,
+    profile_id: &str,
+    instance_id: &str,
+) -> Result<(ItemInstance, u8), WorldError> {
+    let instance = validate_instance(world, profile_id, instance_id)?;
+    let slots = sticker_slots_for_instance(world, &instance);
+    if slots == 0 {
+        return Err(WorldError::InvalidStickerCraft(
+            "knives, gloves and agents cannot hold stickers".to_string(),
+        ));
+    }
+    Ok((instance, slots))
+}
+
 pub(super) fn collect_requested(
     world: &crate::world::World,
     request: &StickerCraftRequest,
 ) -> Result<Vec<(String, u64)>, WorldError> {
-    let slots = world.rules.crafting.stickers.max_slots.max(1);
+    let slots = WEAPON_STICKER_SLOTS;
     let mut total = 0u64;
     let mut aggregated: BTreeMap<String, u64> = BTreeMap::new();
     let mut order = Vec::new();
@@ -109,6 +125,7 @@ pub(super) fn plan_slots(
     let used: BTreeSet<u8> = instance
         .stickers
         .iter()
+        .filter(|sticker| sticker.slot < max_slots)
         .map(|sticker| sticker.slot)
         .collect();
     let free: Vec<u8> = (0..max_slots).filter(|slot| !used.contains(slot)).collect();

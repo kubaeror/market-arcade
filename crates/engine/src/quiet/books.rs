@@ -445,7 +445,8 @@ impl crate::world::World {
                     } else {
                         instance.pattern_tier.clone()
                     },
-                    sticker_count: instance.stickers.len(),
+                    sticker_count: crate::items::stickers::sticker_slots_used(self, instance)
+                        .into(),
                     fvm_cents: fvm,
                 });
             }

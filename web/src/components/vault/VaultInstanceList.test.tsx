@@ -15,6 +15,8 @@ function instance(overrides: Partial<VaultInstanceSummary> = {}): VaultInstanceS
     pattern_label: null,
     pattern_tier: null,
     stickers: [],
+    sticker_slots: 5,
+    sticker_slots_free: 5,
     provenance: {
       eligible: false,
       featured: false,
@@ -97,6 +99,51 @@ function detail(overrides: Partial<VaultItemDetail> = {}): VaultItemDetail {
 }
 
 describe('VaultInstanceList promo availability', () => {
+  it('advertises five free sticker slots on eligible weapon skins', () => {
+    render(
+      <MemoryRouter>
+        <VaultInstanceList
+          detail={detail()}
+          instances={[instance()]}
+          onAdd={vi.fn()}
+          onBuy={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('5 free sticker slots')).toBeInTheDocument()
+  })
+
+  it('omits free sticker slot advertising on knives, gloves and agents', () => {
+    for (const category of ['knives', 'gloves', 'agents']) {
+      const { unmount } = render(
+        <MemoryRouter>
+          <VaultInstanceList
+            detail={{
+              ...detail({ promo: null, promo_available_units: null }),
+              category,
+              category_name: category,
+            }}
+            instances={[
+              instance({
+                stickers: [],
+                sticker_slots: 0,
+                sticker_slots_free: 0,
+                promo_id: null,
+              }),
+            ]}
+            onAdd={vi.fn()}
+            onBuy={vi.fn()}
+          />
+        </MemoryRouter>,
+      )
+      const row = screen.getByTestId('vault-instance-row')
+      expect(row).not.toHaveTextContent(/free sticker slots/i)
+      expect(row).not.toHaveTextContent(/0\/0/)
+      expect(row).not.toHaveTextContent(/\/0\b/)
+      unmount()
+    }
+  })
+
   it('keeps instance buy actions enabled while effective promo units remain', () => {
     const onAdd = vi.fn()
     const onBuy = vi.fn()

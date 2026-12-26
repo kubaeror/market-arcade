@@ -278,9 +278,9 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   50000 ($500 estimated outcome value flags BIG PULL and emits Attention).
 - `crafting.trade_up`: `standard_inputs` 10 (Consumer..Classified) and
   `covert_inputs` 5 (Covert knife/glove contracts).
-- `crafting.stickers`: `max_slots` 4, `apply_rate_bps` 3000 (fraction of
+- `crafting.stickers`: `max_slots` 5, `apply_rate_bps` 3000 (fraction of
   current sticker reference value added as collector uplift), `combo_bonus_bps`
-  1000 (four identical stickers bonus), `uplift_cap_bps` 5000 (legacy cap; the
+  1000 (five identical stickers filling all slots bonus), `uplift_cap_bps` 5000 (legacy cap; the
   current formula caps display uplift at 90% of sticker reference/cost and
   cash-out uplift at 90% of sticker cost basis
   relative to base skin reference).
@@ -382,7 +382,7 @@ implement them — see "Engine requirements").
   witnessed kind for `witness_event`), `source` (quiet, container, armory,
   liquidation, trade_up, craft, wanted, lot, exchange, market; matches event
   source or preserved item provenance origin), `quest_category`,
-  `min_sticker_count` (≤4), `container_kind`, `article_channel`,
+  `min_sticker_count` (≤5), `container_kind`, `article_channel`,
   `min_float_micro`/`max_float_micro`.
 - `difficulty_scale_micro` optionally scales `count`/`min_value_cents` per
   difficulty (default 1.0).

@@ -220,7 +220,7 @@ export function VaultDetailHero({
                 )}
                 {(detail.preview_stickers?.length ?? 0) > 0 && (
                   <span className="inline-flex items-center gap-1 rounded-md border border-line bg-canvas/60 px-1.5 py-0.5">
-                    {(detail.preview_stickers ?? []).slice(0, 4).map((sticker) => (
+                    {(detail.preview_stickers ?? []).slice(0, 5).map((sticker) => (
                       <span
                         key={`${sticker.slot}:${sticker.sticker_sku}`}
                         title={itemDisplayName({ name: sticker.name, sku: sticker.sticker_sku })}

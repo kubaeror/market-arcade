@@ -131,7 +131,14 @@ impl World {
             .filter(|instance| {
                 !instance.is_escrowed()
                     && !instance.is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
-                    && instance.stickers.len() < 4
+                    && {
+                        let slots = crate::items::stickers::sticker_slots_for_sku(
+                            &self.catalog,
+                            &instance.sku,
+                        );
+                        slots > 0
+                            && crate::items::stickers::sticker_slots_used(self, instance) < slots
+                    }
             })
             .min_by(|a, b| a.id.cmp(&b.id))
             .map(|instance| instance.id.clone());

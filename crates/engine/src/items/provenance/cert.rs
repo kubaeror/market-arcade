@@ -6,6 +6,7 @@ use super::{
     PedigreeEntry, REQUIRED_TRUST_LEVEL, actor_handle, push_entry,
 };
 use crate::error::WorldError;
+use crate::items::stickers::legal_stickers;
 use crate::ledger::LedgerKind;
 use crate::mib::MibSignal;
 use domain::enums::Wallet;
@@ -44,9 +45,10 @@ impl crate::world::World {
         if instance.pattern_tier.is_some() {
             score += 15;
         }
-        let stickers = i64::try_from(instance.stickers.len()).unwrap_or(0);
+        let sticker_count = legal_stickers(self, instance).len();
+        let stickers = i64::try_from(sticker_count).unwrap_or(0);
         score += stickers.saturating_mul(4);
-        if instance.stickers.len() >= 4 {
+        if sticker_count >= 4 {
             score += 10;
         }
         let crafted = instance

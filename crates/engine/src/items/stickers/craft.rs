@@ -6,14 +6,17 @@ use crate::inventory::AppliedSticker;
 use crate::mib::MibSignal;
 use domain::enums::TradePlatform;
 
+use super::eligibility::{sticker_slots_for_instance, sticker_slots_used};
 use super::types::{StickerCraftPreview, StickerCraftRequest, StickerCraftResult};
-use super::validation::{collect_requested, plan_slots, validate_instance};
+use super::validation::{collect_requested, plan_slots, validate_craft_instance};
 use super::valuation::sticker_uplift_cents;
 
 /// Deterministically applies seed stickers to an instance through the shared
 /// slot/cost-basis rules (used by deterministic partner/desk seeding, not by
-/// player crafting). Skips invalid sticker SKUs after validation and caps at
-/// the configured max slots; adds each sticker's seed price to cost basis.
+/// player crafting). Validates sticker SKUs, skips ineligible targets (knives,
+/// gloves, agents and unknown SKUs), and caps at the target SKU's eligible
+/// slot count using the first free legal slots; adds each sticker's seed price
+/// to cost basis.
 ///
 /// # Errors
 ///
@@ -24,19 +27,13 @@ pub fn apply_seed_stickers(
     sticker_skus: &[String],
     applied_at_ms: i64,
 ) -> Result<usize, WorldError> {
-    let max_slots = usize::from(world.rules.crafting.stickers.max_slots.clamp(1, 4));
     let Some(instance) = world.inventory.instances.get(instance_id) else {
         return Err(WorldError::InstanceNotFound {
             instance_id: instance_id.to_string(),
         });
     };
-    let mut used_slots: std::collections::BTreeSet<u8> = instance
-        .stickers
-        .iter()
-        .map(|sticker| sticker.slot)
-        .collect();
-    let mut applied = Vec::new();
-    let mut total_cost = 0i64;
+    let max_slots = sticker_slots_for_instance(world, instance);
+    let mut validated = Vec::with_capacity(sticker_skus.len());
     for sticker_sku in sticker_skus {
         let Some(meta) = world.catalog.sku(sticker_sku).cloned() else {
             return Err(WorldError::InvalidSku(sticker_sku.clone()));
@@ -49,17 +46,34 @@ pub fn apply_seed_stickers(
                 "`{sticker_sku}` is not a sticker SKU"
             )));
         }
-        let Some(slot) =
-            (0..u8::try_from(max_slots).unwrap_or(4)).find(|slot| !used_slots.contains(slot))
-        else {
+        validated.push((sticker_sku.clone(), meta.seed_price_cents.max(1)));
+    }
+    if max_slots == 0 {
+        return Ok(0);
+    }
+    let mut used_slots: std::collections::BTreeSet<u8> = instance
+        .stickers
+        .iter()
+        .filter(|sticker| sticker.slot < max_slots)
+        .map(|sticker| sticker.slot)
+        .collect();
+    let mut next_slot = 0u8;
+    let mut applied = Vec::new();
+    let mut total_cost = 0i64;
+    for (sticker_sku, cost) in validated {
+        while next_slot < max_slots && used_slots.contains(&next_slot) {
+            next_slot = next_slot.saturating_add(1);
+        }
+        if next_slot >= max_slots {
             break;
-        };
+        }
+        let slot = next_slot;
+        next_slot = next_slot.saturating_add(1);
         used_slots.insert(slot);
-        let cost = meta.seed_price_cents.max(1);
         total_cost = total_cost.saturating_add(cost);
         applied.push(AppliedSticker {
             slot,
-            sticker_sku: sticker_sku.clone(),
+            sticker_sku,
             applied_at_ms,
             cost_basis_cents: cost,
         });
@@ -84,11 +98,10 @@ impl crate::world::World {
         instance_id: &str,
         request: &StickerCraftRequest,
     ) -> Result<StickerCraftPreview, WorldError> {
-        let instance = validate_instance(self, profile_id, instance_id)?;
-        let max_slots = self.rules.crafting.stickers.max_slots.max(1);
+        let (instance, max_slots) = validate_craft_instance(self, profile_id, instance_id)?;
         let requested = collect_requested(self, request)?;
         let planned = plan_slots(&instance, max_slots, &requested, self, profile_id)?;
-        let slots_used = u8::try_from(instance.stickers.len()).unwrap_or(max_slots);
+        let slots_used = sticker_slots_used(self, &instance);
         let slots_free = max_slots.saturating_sub(slots_used);
         let sticker_cost_basis: i64 = planned
             .iter()
@@ -131,8 +144,9 @@ impl crate::world::World {
         })
     }
 
-    /// Applies 1–4 stickers from owned stacks into empty slots of an unlocked
-    /// unique instance, consuming the stickers and updating cost basis.
+    /// Applies 1–5 stickers from owned stacks into empty slots of an unlocked
+    /// eligible weapon skin, consuming the stickers and updating cost basis.
+    /// Knives, gloves and agents are rejected.
     ///
     /// # Errors
     ///
@@ -148,15 +162,7 @@ impl crate::world::World {
     ) -> Result<StickerCraftResult, WorldError> {
         let preview = self.preview_sticker_craft(profile_id, instance_id, request)?;
         let requested = collect_requested(self, request)?;
-        let max_slots = self.rules.crafting.stickers.max_slots.max(1);
-        let instance = self
-            .inventory
-            .instances
-            .get(instance_id)
-            .cloned()
-            .ok_or_else(|| WorldError::InstanceNotFound {
-                instance_id: instance_id.to_string(),
-            })?;
+        let (instance, max_slots) = validate_craft_instance(self, profile_id, instance_id)?;
         let planned = plan_slots(&instance, max_slots, &requested, self, profile_id)?;
         // Consume sticker stacks using the standard sell plan, then attribute
         // the consumed proportional basis to each planned sticker.
@@ -201,13 +207,11 @@ impl crate::world::World {
                 .saturating_add(preview.sticker_cost_basis_cents);
             target.cost_basis_cents
         };
-        let slots_used = u8::try_from(
-            self.inventory
-                .instances
-                .get(instance_id)
-                .map_or(0, |target| target.stickers.len()),
-        )
-        .unwrap_or(max_slots);
+        let slots_used = self
+            .inventory
+            .instances
+            .get(instance_id)
+            .map_or(0, |target| sticker_slots_used(self, target));
         let value_cents = self
             .inventory
             .instances
@@ -249,16 +253,20 @@ impl crate::world::World {
         {
             use crate::progression::events::ProgressEvent;
             use domain::enums::ObjectiveKind;
-            let four_of_kind =
-                self.inventory
-                    .instances
-                    .get(instance_id)
-                    .is_some_and(|target| {
-                        target.stickers.len() >= 4
-                            && target.stickers.iter().all(|sticker| {
-                                sticker.sticker_sku == target.stickers[0].sticker_sku
-                            })
-                    });
+            let four_of_kind = self
+                .inventory
+                .instances
+                .get(instance_id)
+                .is_some_and(|target| {
+                    let legal = super::eligibility::legal_stickers(self, target);
+                    legal.iter().any(|first| {
+                        legal
+                            .iter()
+                            .filter(|sticker| sticker.sticker_sku == first.sticker_sku)
+                            .count()
+                            >= 4
+                    })
+                });
             let mut event = ProgressEvent::new(ObjectiveKind::ApplySticker, applied.len() as u64);
             event.sku = Some(sku.clone());
             event.source = Some("craft".to_string());

@@ -8,6 +8,7 @@ import { formatFloatMicro, formatPercentBps, formatUsd } from '../../lib/format'
 import { certificateTierLabel } from '../../lib/vault'
 import { effectivePromoAvailableUnits } from '../../lib/availability'
 import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { stickerSlotsAllowed, stickerSlotsFree } from '../../lib/stickerSlots'
 import { isItemTradable } from '../../lib/tradability'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -52,6 +53,14 @@ export function VaultInstanceList({
       {instances.map((instance) => {
         const cert = instance.provenance.certificate
         const stickers = [...instance.stickers].sort((a, b) => a.slot - b.slot)
+        const slotInfo = {
+          category: detail.category,
+          sticker_slots: instance.sticker_slots,
+          sticker_slots_free: instance.sticker_slots_free,
+          stickers: instance.stickers,
+        }
+        const stickerSlots = stickerSlotsAllowed(slotInfo)
+        const freeStickerSlots = stickerSlotsFree(slotInfo)
         const variant = [wearLabel(instance.wear), editionLabel(instance.edition)]
           .filter(Boolean)
           .join(' · ')
@@ -135,25 +144,33 @@ export function VaultInstanceList({
                     <span className="num text-text2">{instance.pattern_seed ?? '—'}</span>
                   </span>
                 )}
-                <span className="inline-flex items-center gap-1">
-                  <Tag className="size-3" aria-hidden />
-                  {stickers.length === 0 ? (
-                    <span>4 free sticker slots</span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1">
-                      {stickers.map((sticker) => (
-                        <span
-                          key={`${sticker.slot}-${sticker.sticker_sku}`}
-                          title={`Slot ${sticker.slot + 1}: ${skuDisplayName(sticker.sticker_sku)}`}
-                          className="flex size-5 items-center justify-center rounded border border-line bg-raised text-micro font-semibold text-text2"
-                        >
-                          {sticker.slot + 1}
+                {stickerSlots > 0 && (
+                  <span className="inline-flex items-center gap-1">
+                    <Tag className="size-3" aria-hidden />
+                    {stickers.length === 0 ? (
+                      <span>
+                        {freeStickerSlots === 1
+                          ? '1 free sticker slot'
+                          : `${freeStickerSlots} free sticker slots`}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1">
+                        {stickers.map((sticker) => (
+                          <span
+                            key={`${sticker.slot}-${sticker.sticker_sku}`}
+                            title={`Slot ${sticker.slot + 1}: ${skuDisplayName(sticker.sticker_sku)}`}
+                            className="flex size-5 items-center justify-center rounded border border-line bg-raised text-micro font-semibold text-text2"
+                          >
+                            {sticker.slot + 1}
+                          </span>
+                        ))}
+                        <span className="text-text3">
+                          {stickers.length}/{stickerSlots}
                         </span>
-                      ))}
-                      <span className="text-text3">{stickers.length}/4</span>
-                    </span>
-                  )}
-                </span>
+                      </span>
+                    )}
+                  </span>
+                )}
               </div>
             </div>
 

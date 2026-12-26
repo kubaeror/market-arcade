@@ -33,11 +33,12 @@ import {
 import { instanceDisplayName, itemDisplayName, stackDisplayName } from '../../lib/skuDisplay'
 import { shortRef } from '../../lib/actorLabels'
 import { certificateTierLabel } from '../../lib/vault'
+import { NON_TRADABLE_REASON, NOT_TRADABLE_LABEL, isItemNonTradable } from '../../lib/tradability'
 import {
-  NON_TRADABLE_REASON,
-  NOT_TRADABLE_LABEL,
-  isItemNonTradable,
-} from '../../lib/tradability'
+  stickerIneligibleReason,
+  stickerSlotsAllowed,
+  stickerSlotsFree,
+} from '../../lib/stickerSlots'
 import { Badge, RarityPill } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/buttonClasses'
@@ -114,7 +115,13 @@ export function InstanceDetailDrawer({
         ? lockBlockedReason(entry, 'non_market', worldTimeMs)
         : null
   const stickerCount = entry?.stickers?.length ?? 0
-  const freeSlots = Math.max(0, 4 - stickerCount)
+  const stickerSlots = entry ? stickerSlotsAllowed(entry) : 0
+  const stickerEligible = isInstance && stickerSlots > 0
+  const freeSlots = entry ? stickerSlotsFree(entry) : 0
+  const ineligibleStickerReason =
+    isInstance && entry && stickerSlots <= 0
+      ? stickerIneligibleReason(entry) ?? 'Only weapon skins can hold stickers'
+      : null
   const needsCreditCheck = Boolean(open && isInstance && stickerCount > 0)
   const creditQuery = useCreditSummary(needsCreditCheck)
   const collateralStatus: CollateralStatus = !needsCreditCheck || creditQuery.data
@@ -168,11 +175,13 @@ export function InstanceDetailDrawer({
   const cert = entry.certificate ?? null
   const stickerDisabledReason = !isInstance
     ? 'Stickers can only be applied to unique skin instances.'
-    : stickerLockReason
-      ? `Cannot apply stickers while ${stickerLockReason.toLowerCase()}.`
-      : freeSlots <= 0
-        ? 'All 4 sticker slots are already filled. Scrape an applied sticker from Overview to free a slot (destroyed with no refund).'
-        : null
+    : ineligibleStickerReason
+      ? ineligibleStickerReason
+      : stickerLockReason
+        ? `Cannot apply stickers while ${stickerLockReason.toLowerCase()}.`
+        : freeSlots <= 0
+          ? `All ${stickerSlots} sticker slots are already filled. Scrape an applied sticker from Overview to free a slot (destroyed with no refund).`
+          : null
   const certifyDisabledReason = !isInstance
     ? 'Curator Certification applies to unique skin instances only.'
     : !entry.provenance_eligible
@@ -467,7 +476,7 @@ export function InstanceDetailDrawer({
                   <Tooltip content={stickerDisabledReason}>
                     <span>
                       <Button variant="secondary" size="sm" disabled leftIcon={<Tag className="size-3.5" />}>
-                        Apply sticker{isInstance ? ` (${freeSlots} free)` : ''}
+                        Apply sticker{stickerEligible ? ` (${freeSlots} free)` : ''}
                       </Button>
                     </span>
                   </Tooltip>

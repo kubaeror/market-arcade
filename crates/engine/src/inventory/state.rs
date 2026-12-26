@@ -13,7 +13,7 @@ use super::owner_index::OwnerIndex;
 /// One sticker applied to a unique instance slot (removed by scraping).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppliedSticker {
-    /// Slot index (`0..=3`, empty slots are absent entries).
+    /// Slot index (`0..=4` on eligible weapon skins; empty slots are absent entries).
     pub slot: u8,
     /// Sticker SKU applied.
     pub sticker_sku: String,

@@ -83,6 +83,19 @@ pub(super) fn build_entries(
         };
         let effective_locker_id = item.locker_id.clone().or_else(|| main_locker_id.clone());
         let meta = world.catalog.sku(&item.sku);
+        let sticker_slots =
+            engine::items::stickers::sticker_slots_for_sku(&world.catalog, &item.sku);
+        let sticker_slots_used =
+            engine::items::stickers::sticker_slots_used_for(sticker_slots, &item.stickers);
+        let sticker_slots_free = sticker_slots.saturating_sub(sticker_slots_used);
+        let legal_stickers: Vec<engine::inventory::AppliedSticker> = {
+            let mut seen = std::collections::BTreeSet::new();
+            item.stickers
+                .iter()
+                .filter(|sticker| sticker.slot < sticker_slots && seen.insert(sticker.slot))
+                .cloned()
+                .collect()
+        };
         let float_view = FloatViewFields::for_sku(
             Some(item.float_micro),
             meta,
@@ -119,11 +132,13 @@ pub(super) fn build_entries(
             edition: item.edition.clone(),
             pattern_label: item.pattern_label.clone(),
             pattern_tier: item.pattern_tier.clone(),
-            stickers: item.stickers.clone(),
+            stickers: legal_stickers.clone(),
             sticker_previews: engine::items::stickers::sticker_previews_for_instance(
                 world,
-                &item.stickers,
+                &legal_stickers,
             ),
+            sticker_slots,
+            sticker_slots_free,
             locked: item.locked,
             lock_scope: item.lock_scope.as_str().to_string(),
             locked_market: item.locked_market,
@@ -230,6 +245,8 @@ pub(super) fn build_entries(
             pattern_tier: None,
             stickers: Vec::new(),
             sticker_previews: Vec::new(),
+            sticker_slots: 0,
+            sticker_slots_free: 0,
             locked: stack.locked,
             lock_scope: stack.lock_scope.as_str().to_string(),
             locked_market: stack.locked_market,

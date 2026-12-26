@@ -50,6 +50,8 @@ async fn trade_items_endpoint_filters_sorts_facets_and_errors() {
         "rarity_color",
         "stickers",
         "sticker_count",
+        "sticker_slots",
+        "sticker_slots_free",
         "fvm_cents",
         "reference_price_cents",
         "partner_value_cents",
@@ -121,6 +123,8 @@ async fn trade_items_endpoint_filters_sorts_facets_and_errors() {
                 (row["category"] == "knives" || row["category"] == "gloves")
                     && row["wear"] == "fn"
                     && (row["edition"] == "normal" || row["edition"] == "stattrak")
+                    && row["sticker_slots"] == 0
+                    && row["sticker_slots_free"] == 0
             })
     );
     let stickered = get(
@@ -231,6 +235,8 @@ async fn enriched_partner_detail_inventory_previews_and_trade_settlement() {
     let entry = &inventory.json["items"][0];
     assert!(entry["sticker_previews"].is_array());
     assert!(entry["stickers"].is_array());
+    assert_eq!(entry["sticker_slots"], 0);
+    assert_eq!(entry["sticker_slots_free"], 0);
 
     // Fund the profile and settle a real below-Steam stack trade via HTTP.
     let funds = post(

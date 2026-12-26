@@ -1703,7 +1703,7 @@
       "stickers": {
         "apply_rate_bps": 3000,
         "combo_bonus_bps": 1000,
-        "max_slots": 4,
+        "max_slots": 5,
         "uplift_cap_bps": 5000
       },
       "trade_up": {
@@ -2351,8 +2351,8 @@
     "catalog_fingerprint": "3488e1e5372a2d40",
     "catalog_structure_fingerprint": "d7e32dcc165fc709",
     "catalog_version": "1.0.0",
-    "config_fingerprint": "50d96a48775abcb0",
-    "content_fingerprint": "1ff804de457aaf05",
+    "config_fingerprint": "3e6e5395cdad8e5d",
+    "content_fingerprint": "63275fb06894c8a8",
     "content_version": "1.0.0"
   },
   "speed": 1,

@@ -1578,6 +1578,10 @@ export interface InventoryItem {
   pattern_tier: string | null
   stickers: AppliedSticker[]
   sticker_previews?: StickerPreview[]
+  /** Sticker slots allowed on this SKU (5 for eligible weapon skins; 0 for knives/gloves/agents and stacks). */
+  sticker_slots?: number
+  /** Remaining legal sticker slots. */
+  sticker_slots_free?: number
   locked: boolean
   /** Stored lock platform scope (`market` | `non_market` | `both`; `both` is the neutral default). */
   lock_scope?: string | null
@@ -2260,6 +2264,10 @@ export interface VaultInstanceSummary {
   pattern_label: string | null
   pattern_tier: string | null
   stickers: AppliedSticker[]
+  /** Sticker slots allowed on this SKU (5 for eligible weapon skins; 0 for knives/gloves/agents). */
+  sticker_slots?: number
+  /** Remaining legal sticker slots. */
+  sticker_slots_free?: number
   provenance: InstanceProvenance
   sale_cents: number
   buyback_cents: number | null
@@ -2977,6 +2985,10 @@ export interface TradeInventoryItem {
   floatless?: boolean
   stickers: StickerPreview[]
   sticker_count: number
+  /** Sticker slots allowed on this SKU (5 for eligible weapon skins; 0 for knives/gloves/agents and stacks). */
+  sticker_slots?: number
+  /** Remaining legal sticker slots. */
+  sticker_slots_free?: number
   fvm_cents: number
   reference_price_cents: number
   partner_value_cents: number

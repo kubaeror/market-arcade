@@ -778,7 +778,7 @@
       "covert_inputs": 5
     },
     "stickers": {
-      "max_slots": 4,
+      "max_slots": 5,
       "apply_rate_bps": 3000,
       "combo_bonus_bps": 1000,
       "uplift_cap_bps": 5000

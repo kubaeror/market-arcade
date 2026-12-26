@@ -78,6 +78,8 @@ function makeInstance(overrides: Partial<InventoryItem> = {}): InventoryItem {
         cost_basis_cents: 100,
       },
     ],
+    sticker_slots: 5,
+    sticker_slots_free: 3,
     locked: false,
     lock_kind: null,
     unlock_at_ms: null,
@@ -260,7 +262,42 @@ describe('InstanceOverviewTab sticker scraping', () => {
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /from slot 2/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /from slot 4/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Slot 5')).toBeInTheDocument()
   })
+
+  it('shows five sticker slots on eligible weapon skins and enables Apply', () => {
+    renderDrawer(makeInstance())
+    expect(screen.getByText('Slot 5')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: 'Actions' }))
+    expect(screen.getByRole('button', { name: 'Apply sticker (3 free)' })).toBeEnabled()
+  })
+
+  it.each(['knives', 'gloves', 'agents'])(
+    'shows zero sticker slots and disables Apply with a clear reason for %s',
+    (category) => {
+      renderDrawer(
+        makeInstance({
+          sku: 'skin-karambit-doppler_fn_normal',
+          base_id: 'skin-karambit-doppler',
+          name: '★ Karambit | Doppler',
+          base_name: '★ Karambit | Doppler',
+          category,
+          category_name: category,
+          stickers: [],
+          sticker_previews: [],
+          sticker_slots: 0,
+          sticker_slots_free: 0,
+        }),
+      )
+      expect(
+        screen.getAllByText('Knives, gloves and agents cannot hold stickers').length,
+      ).toBeGreaterThanOrEqual(1)
+      expect(screen.queryByText(/Slot \d+/)).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('tab', { name: 'Actions' }))
+      expect(screen.getByRole('button', { name: 'Apply sticker' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: /Apply sticker \(/ })).not.toBeInTheDocument()
+    },
+  )
 
   it('suppresses raw float, badges and pattern for floatless instances', () => {
     renderTab({

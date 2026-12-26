@@ -16,14 +16,14 @@ pub struct StickerLineRequest {
 /// Request body for sticker craft preview/apply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StickerCraftRequest {
-    /// Sticker stack lines to apply (1–4 total stickers).
+    /// Sticker stack lines to apply (1–5 total stickers on eligible weapon skins).
     pub stickers: Vec<StickerLineRequest>,
 }
 
 /// Display preview of one applied sticker (name/image from the catalog index).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StickerPreview {
-    /// Sticker slot (`0..=3`).
+    /// Sticker slot (`0..=4` on eligible weapon skins).
     pub slot: u8,
     /// Sticker SKU id.
     pub sticker_sku: String,
@@ -108,7 +108,7 @@ pub struct StickerCraftResult {
 /// Request body for scraping one applied sticker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StickerScrapeRequest {
-    /// Applied sticker slot to scrape (`0..=3`).
+    /// Applied sticker slot to scrape (`0..=4` on eligible weapon skins).
     pub slot: u8,
 }
 

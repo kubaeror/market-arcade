@@ -20,6 +20,7 @@ import {
 import { useBasket } from '../../context/basket'
 import { floatView } from '../../lib/floatView'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { stickerSlotsAllowed } from '../../lib/stickerSlots'
 import { cn } from '../../lib/cn'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import {
@@ -177,6 +178,7 @@ export function MarketDetailPage() {
     preview_float_badges: detail.preview_float_badges,
   })
   const previewStickers = detail.preview_stickers ?? []
+  const stickerSlots = stickerSlotsAllowed(detail)
 
   const handleToggleWatch = (targetSku: string, next: boolean) => {
     if (toggleWatch.isPending) {
@@ -411,7 +413,9 @@ export function MarketDetailPage() {
                 </span>
               </DetailStat>
               <DetailStat label="Stickers">
-                <span className="text-text">{previewStickers.length}/4</span>
+                <span className="text-text">
+                  {stickerSlots > 0 ? `${previewStickers.length}/${stickerSlots}` : '—'}
+                </span>
               </DetailStat>
             </div>
 

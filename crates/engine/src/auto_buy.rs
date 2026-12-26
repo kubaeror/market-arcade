@@ -44,7 +44,7 @@ pub const MAX_AUTO_BUY_COOLDOWN_MS: i64 = 7 * 86_400_000;
 /// Maximum expiry horizon from the current world time (30 game days).
 pub const MAX_AUTO_BUY_EXPIRY_HORIZON_MS: i64 = 30 * 86_400_000;
 /// Maximum sticker slots accepted by sticker count predicates.
-pub const MAX_AUTO_BUY_STICKERS: u8 = 4;
+pub const MAX_AUTO_BUY_STICKERS: u8 = 5;
 /// Recognized deterministic pattern tier keys for predicate validation.
 pub const PATTERN_TIER_CODES: [&str; 8] = [
     "ruby",
@@ -1666,6 +1666,7 @@ fn apply_auto_buy_update(rule: &mut AutoBuyRule, update: &AutoBuyRuleUpdate) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn auto_buy_instance_matches(
     world: &crate::world::World,
     meta: &crate::catalog_index::SkuMeta,
@@ -1732,7 +1733,8 @@ fn auto_buy_instance_matches(
     {
         return false;
     }
-    let sticker_count = instance.stickers.len();
+    let legal_stickers = crate::items::stickers::legal_stickers(world, instance);
+    let sticker_count = legal_stickers.len();
     if let Some(min) = rule.min_stickers
         && sticker_count < usize::from(min)
     {
@@ -1744,7 +1746,7 @@ fn auto_buy_instance_matches(
         return false;
     }
     if rule.required_sticker_sku.is_some() || rule.required_sticker_slot.is_some() {
-        let matches = instance.stickers.iter().any(|sticker| {
+        let matches = legal_stickers.iter().any(|sticker| {
             rule.required_sticker_sku
                 .as_deref()
                 .is_none_or(|required| sticker.sticker_sku == required)

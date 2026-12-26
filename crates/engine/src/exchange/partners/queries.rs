@@ -93,7 +93,7 @@ pub fn partner_inventory(
             wear: instance.wear.clone(),
             edition: instance.edition.clone(),
             pattern_tier: instance.pattern_tier.clone(),
-            sticker_count: instance.stickers.len(),
+            sticker_count: crate::items::stickers::sticker_slots_used(world, instance).into(),
             fvm_cents: fvm,
             partner_value_cents: partner_line_value_cents(
                 world,
@@ -114,10 +114,7 @@ pub fn partner_inventory(
             collection: meta.collection.clone(),
             collection_name: meta.collection_name.clone(),
             wear_name: meta.wear_name.clone(),
-            stickers: crate::items::stickers::sticker_previews_for_instance(
-                world,
-                &instance.stickers,
-            ),
+            stickers: crate::items::stickers::sticker_previews_for_legal_instance(world, instance),
             reference_price_cents: meta.reference_price_cents,
             discount_vs_reference_bps: meta.discount_vs_reference_bps,
             unlock_at_ms: instance.unlock_at_ms,

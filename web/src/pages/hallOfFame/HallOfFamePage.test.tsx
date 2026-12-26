@@ -118,8 +118,8 @@ const fixture: HallOfFameResponse = {
       float_micro: 12_345,
       pattern_label: 'Phase 2',
       pattern_tier: 'phase_2',
-      sticker_count: 4,
-      sticker_slots_total: 4,
+      sticker_count: 5,
+      sticker_slots_total: 5,
       full_set_bonus: true,
       four_sticker_combo: true,
       sticker_total_value_cents: 45_000,
@@ -328,6 +328,7 @@ describe('HallOfFamePage', () => {
     )
     expect(craft.getByText('4-sticker combo')).toBeInTheDocument()
     expect(craft.getByText('Full-set bonus')).toBeInTheDocument()
+    expect(craft.getByText('5 / 5')).toBeInTheDocument()
     expect(craft.getByText('$360.00')).toBeInTheDocument()
     expect(craft.getAllByText('Sticker | Aces High (Holo)').length).toBeGreaterThan(0)
     expect(craft.getByRole('link', { name: 'Alice' })).toHaveAttribute('href', '/office/public/p_1')

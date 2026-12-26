@@ -39,6 +39,9 @@ export function stickerScrapeErrorMessage(
       case 'invalid_sticker_scrape':
         return `${stickerName} is no longer in slot ${slotNumber} of ${instanceName}. The item may have changed — refresh and try again.`
       case 'invalid_sticker_craft':
+        if (/cannot hold stickers/i.test(error.message)) {
+          return 'Knives, gloves and agents cannot hold stickers.'
+        }
         return `${instanceName} cannot have stickers changed right now. Refresh the item and try again.`
       case 'item_locked':
         return `${instanceName} is locked on Vault/Trade, so its stickers cannot be scraped. Refresh the item to see its current status.`

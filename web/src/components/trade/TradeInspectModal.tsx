@@ -11,6 +11,7 @@ import { floatView } from '../../lib/floatView'
 import { formatFloatMicro, formatPercentBps, formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
 import { certificateTierLabel } from '../../lib/vault'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { stickerIneligibleReason, stickerSlotsAllowed } from '../../lib/stickerSlots'
 import type { TradeCardData } from '../../lib/trade'
 import { lockAriaLabel, lockFullLabel } from '../../lib/locks'
 import { ItemImage } from '../ui/ItemImage'
@@ -88,11 +89,26 @@ function FloatBar({
   )
 }
 
-function StickerSlots({ stickers }: { stickers: StickerPreview[] }) {
+function StickerSlots({
+  stickers,
+  slots,
+  ineligibleReason,
+}: {
+  stickers: StickerPreview[]
+  slots: number
+  ineligibleReason: string | null
+}) {
+  if (slots <= 0) {
+    return (
+      <p className="text-body-lg text-text3" data-testid="trade-inspect-stickers">
+        {ineligibleReason ?? 'Only weapon skins can hold stickers'}
+      </p>
+    )
+  }
   const bySlot = new Map(stickers.map((sticker) => [sticker.slot, sticker]))
   return (
     <div className="grid grid-cols-2 gap-2" data-testid="trade-inspect-stickers">
-      {[0, 1, 2, 3].map((slot) => {
+      {Array.from({ length: slots }, (_, slot) => slot).map((slot) => {
         const sticker = bySlot.get(slot)
         return (
           <div
@@ -376,7 +392,11 @@ export function TradeInspectModal({
             <h3 className="mb-1.5 flex items-center gap-1 text-micro font-semibold tracking-wide text-text3 uppercase">
               <Star className="size-3" aria-hidden /> Stickers
             </h3>
-            <StickerSlots stickers={item.stickers} />
+            <StickerSlots
+              stickers={item.stickers}
+              slots={stickerSlotsAllowed(item)}
+              ineligibleReason={stickerIneligibleReason(item)}
+            />
           </section>
 
           <section className="rounded-panel border border-line bg-bg/35 p-3">

@@ -465,7 +465,7 @@ pub fn build() -> ContentEnvelope<Config> {
                     covert_inputs: 5,
                 },
                 stickers: StickerCraftRules {
-                    max_slots: 4,
+                    max_slots: 5,
                     apply_rate_bps: 3_000,
                     combo_bonus_bps: 1_000,
                     uplift_cap_bps: 5_000,

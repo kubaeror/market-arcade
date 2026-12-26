@@ -19,7 +19,8 @@ use axum::routing::get;
 use domain::money::mul_div_half_up;
 use engine::inventory::AppliedSticker;
 use engine::items::stickers::{
-    StickerPreview, sticker_previews_for_instance, sticker_uplift_cents,
+    StickerPreview, legal_stickers, sticker_previews_for_legal_instance, sticker_slots_for_sku,
+    sticker_uplift_cents,
 };
 use engine::vault::HOUSE_TRADE_DESK_ACTOR;
 use engine::vault::unique::{apply_premium, core_attribute_premium_bps, sku_is_floatless_unique};
@@ -172,15 +173,17 @@ fn public_actors(world: &World) -> BTreeMap<String, PublicActor> {
     actors
 }
 
-fn full_set_layout(stickers: &[AppliedSticker], cfg_slots: usize) -> (bool, bool) {
-    let slots = cfg_slots.clamp(1, 4);
+fn full_set_layout(stickers: &[&AppliedSticker], slots: usize) -> (bool, bool) {
     let four_sticker_combo = stickers.len() >= 4;
     let all_same = stickers.first().is_some_and(|first| {
         stickers
             .iter()
             .all(|sticker| sticker.sticker_sku == first.sticker_sku)
     });
-    (four_sticker_combo, stickers.len() >= slots && all_same)
+    (
+        four_sticker_combo,
+        slots > 0 && stickers.len() >= slots && all_same,
+    )
 }
 
 fn collector_score(distinct_skus: usize, owned_instances: usize, completed: usize) -> i64 {
@@ -314,6 +317,7 @@ struct FloatRank<'a> {
 struct CraftRank<'a> {
     instance: &'a engine::ItemInstance,
     owner: &'a PublicActor,
+    sticker_count: usize,
     sticker_total_value_cents: i64,
     uplift_cents: i64,
     display_value_cents: i64,
@@ -394,7 +398,7 @@ fn compare_craft_rank(a: &CraftRank<'_>, b: &CraftRank<'_>) -> std::cmp::Orderin
             b.sticker_total_value_cents
                 .cmp(&a.sticker_total_value_cents)
         })
-        .then_with(|| b.instance.stickers.len().cmp(&a.instance.stickers.len()))
+        .then_with(|| b.sticker_count.cmp(&a.sticker_count))
         .then_with(|| b.display_value_cents.cmp(&a.display_value_cents))
         .then_with(|| a.instance.id.cmp(&b.instance.id))
 }
@@ -529,14 +533,15 @@ fn collect_snapshot(
         };
         public_instances = public_instances.saturating_add(1);
         public_owners.insert(instance.owner_id.clone());
-        if !instance.stickers.is_empty() {
+        let legal = legal_stickers(world, instance);
+        if !legal.is_empty() {
             sticker_instances = sticker_instances.saturating_add(1);
         }
         let Some(meta) = index.sku(&instance.sku) else {
             continue;
         };
         let base_fvm = world.sku_fvm_cents(&instance.sku).max(1);
-        let sticker_uplift = if instance.stickers.is_empty() {
+        let sticker_uplift = if legal.is_empty() {
             0
         } else {
             sticker_uplift_cents(world, instance, base_fvm).max(0)
@@ -587,15 +592,15 @@ fn collect_snapshot(
                 value_cents,
             });
         }
-        if !instance.stickers.is_empty() {
-            let sticker_total_value_cents = instance
-                .stickers
+        if !legal.is_empty() {
+            let sticker_total_value_cents = legal
                 .iter()
                 .map(|sticker| world.sku_fvm_cents(&sticker.sticker_sku).max(1))
                 .fold(0i64, i64::saturating_add);
             craft_ranks.push(CraftRank {
                 instance,
                 owner: actor,
+                sticker_count: legal.len(),
                 sticker_total_value_cents,
                 uplift_cents: sticker_uplift,
                 display_value_cents: value_cents,
@@ -624,11 +629,8 @@ fn collect_snapshot(
     let float_museum: Vec<FloatSnapshot> = float_ranks
         .into_iter()
         .map(|rank| {
-            let previews = if rank.instance.stickers.is_empty() {
-                Vec::new()
-            } else {
-                sticker_previews_for_instance(world, &rank.instance.stickers)
-            };
+            let previews = sticker_previews_for_legal_instance(world, rank.instance);
+            let sticker_count = legal_stickers(world, rank.instance).len();
             FloatSnapshot {
                 instance_id: rank.instance.id.clone(),
                 sku: rank.instance.sku.clone(),
@@ -637,7 +639,7 @@ fn collect_snapshot(
                 edition: rank.instance.edition.clone(),
                 pattern_label: rank.instance.pattern_label.clone(),
                 pattern_tier: rank.instance.pattern_tier.clone(),
-                sticker_count: rank.instance.stickers.len(),
+                sticker_count,
                 stickers: previews,
                 value_cents: rank.value_cents,
                 percentile_bps: rank.percentile_bps,
@@ -656,12 +658,12 @@ fn collect_snapshot(
         .collect();
 
     select_top(&mut craft_ranks, limit, compare_craft_rank);
-    let cfg_slots = usize::from(world.rules.crafting.stickers.max_slots.clamp(1, 4));
     let top_crafts: Vec<CraftSnapshot> = craft_ranks
         .into_iter()
         .map(|rank| {
-            let (four_sticker_combo, full_set_bonus) =
-                full_set_layout(&rank.instance.stickers, cfg_slots);
+            let legal = legal_stickers(world, rank.instance);
+            let slots = usize::from(sticker_slots_for_sku(&world.catalog, &rank.instance.sku));
+            let (four_sticker_combo, full_set_bonus) = full_set_layout(&legal, slots);
             let base_fvm = world.sku_fvm_cents(&rank.instance.sku).max(1);
             let sticker_premium_bps = mul_div_half_up(rank.uplift_cents, 10_000, base_fvm)
                 .unwrap_or(0)
@@ -683,14 +685,14 @@ fn collect_snapshot(
                 pattern_tier: (!floatless)
                     .then(|| rank.instance.pattern_tier.clone())
                     .flatten(),
-                sticker_count: rank.instance.stickers.len(),
-                sticker_slots_total: u8::try_from(cfg_slots).unwrap_or(4),
+                sticker_count: rank.sticker_count,
+                sticker_slots_total: u8::try_from(slots).unwrap_or(0),
                 full_set_bonus,
                 four_sticker_combo,
                 sticker_total_value_cents: rank.sticker_total_value_cents,
                 sticker_uplift_cents: rank.uplift_cents,
                 sticker_premium_bps,
-                stickers: sticker_previews_for_instance(world, &rank.instance.stickers),
+                stickers: sticker_previews_for_legal_instance(world, rank.instance),
                 value_cents: rank.display_value_cents,
                 owner: rank.owner.to_owner(),
             }

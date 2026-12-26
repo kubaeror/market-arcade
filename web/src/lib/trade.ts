@@ -35,6 +35,8 @@ export interface TradeCardData {
   pattern_seed?: number | null
   stickers: StickerPreview[]
   sticker_count: number
+  sticker_slots?: number
+  sticker_slots_free?: number
   price_cents: number
   fvm_cents?: number | null
   reference_price_cents?: number | null
@@ -106,6 +108,8 @@ export function cardFromTradeItem(item: TradeInventoryItem): TradeCardData {
     pattern_seed: item.pattern_seed ?? null,
     stickers: item.stickers ?? [],
     sticker_count: item.sticker_count ?? 0,
+    sticker_slots: item.sticker_slots,
+    sticker_slots_free: item.sticker_slots_free,
     price_cents: item.partner_value_cents,
     fvm_cents: item.fvm_cents,
     reference_price_cents: item.reference_price_cents,
@@ -152,6 +156,8 @@ export function cardFromInventoryItem(item: InventoryItem): TradeCardData {
     pattern_label: item.pattern_label ?? null,
     stickers,
     sticker_count: stickers.length,
+    sticker_slots: item.sticker_slots,
+    sticker_slots_free: item.sticker_slots_free,
     price_cents: item.unit_value_cents,
     fvm_cents: item.unit_value_cents,
     locked: item.locked,

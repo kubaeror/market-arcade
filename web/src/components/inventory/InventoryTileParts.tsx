@@ -4,6 +4,7 @@ import { Package, ShieldCheck, Tag } from 'lucide-react'
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { sourceLabel } from '../../lib/inventory'
+import { stickerSlotsAllowed } from '../../lib/stickerSlots'
 import {
   NON_TRADABLE_REASON,
   NOT_TRADABLE_LABEL,
@@ -68,6 +69,10 @@ export function SelectCheckbox({
 
 export function StickerDots({ entry }: { entry: InventoryItem }) {
   const stickers = entry.stickers ?? []
+  const slotsTotal = stickerSlotsAllowed(entry)
+  if (slotsTotal <= 0) {
+    return null
+  }
   if (stickers.length === 0) {
     return <span className="text-micro text-text3">No stickers</span>
   }
@@ -84,7 +89,9 @@ export function StickerDots({ entry }: { entry: InventoryItem }) {
             {sticker.slot + 1}
           </span>
         ))}
-      <span className="num text-micro text-text3">{stickers.length}/4</span>
+      <span className="num text-micro text-text3">
+        {stickers.length}/{slotsTotal}
+      </span>
     </span>
   )
 }

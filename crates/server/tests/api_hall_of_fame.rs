@@ -184,7 +184,13 @@ async fn hall_of_fame_public_boards_privacy_ordering_cache_and_viewer() {
         attach_stickers(
             &mut world,
             &alice_b,
-            &[STICKER_HOLO, STICKER_HOLO, STICKER_HOLO, STICKER_HOLO],
+            &[
+                STICKER_HOLO,
+                STICKER_HOLO,
+                STICKER_HOLO,
+                STICKER_HOLO,
+                STICKER_HOLO,
+            ],
         );
         attach_stickers(
             &mut world,
@@ -352,16 +358,16 @@ async fn hall_of_fame_public_boards_privacy_ordering_cache_and_viewer() {
     assert_eq!(alice_b_float["float_percentile_bps"], 77);
     assert_eq!(alice_b_float["float_tier"], "top_1_pct");
     assert_eq!(alice_b_float["badges"], json!(["top_1_pct"]));
-    assert_eq!(alice_b_float["sticker_count"], 4);
-    assert_eq!(alice_b_float["stickers"].as_array().map(Vec::len), Some(4));
+    assert_eq!(alice_b_float["sticker_count"], 5);
+    assert_eq!(alice_b_float["stickers"].as_array().map(Vec::len), Some(5));
 
-    // Top crafts: Alice has a 4-sticker full set; Bob has a mixed 2-sticker combo.
+    // Top crafts: Alice has a 5-sticker full set; Bob has a mixed 2-sticker combo.
     let alice_craft = crafts
         .iter()
         .find(|row| row["instance_id"] == alice_b.as_str())
         .expect("alice craft entry");
-    assert_eq!(alice_craft["sticker_count"], 4);
-    assert_eq!(alice_craft["sticker_slots_total"], 4);
+    assert_eq!(alice_craft["sticker_count"], 5);
+    assert_eq!(alice_craft["sticker_slots_total"], 5);
     assert_eq!(alice_craft["four_sticker_combo"], true);
     assert_eq!(alice_craft["full_set_bonus"], true);
     assert!(alice_craft["sticker_uplift_cents"].as_i64().unwrap_or(0) > 0);

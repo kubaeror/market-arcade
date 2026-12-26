@@ -149,9 +149,9 @@ function stickerPreview(
     world_time_ms: 1_766_210_000_000,
     instance_id: 'inst_1',
     sku: 'skin-ak-redline_ft_normal',
-    slots_total: 4,
+    slots_total: 5,
     slots_used: 0,
-    slots_free: 4,
+    slots_free: 5,
     requested_qty: requestedQty,
     planned: Array.from({ length: requestedQty }, (_, slot) => ({
       slot,
@@ -191,12 +191,12 @@ function result(qty: number): StickerCraftResultResponse {
   }
 }
 
-function renderModal() {
+function renderModal(instanceOverride: InventoryItem = instance) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
-        <StickerCraftModal open onClose={() => undefined} instance={instance} />
+        <StickerCraftModal open onClose={() => undefined} instance={instanceOverride} />
       </ToastProvider>
     </QueryClientProvider>,
   )
@@ -259,4 +259,84 @@ describe('StickerCraftModal preview freshness', () => {
     })
     expect(await screen.findByTestId('sticker-success')).toBeInTheDocument()
   })
+
+  it('shows five slots, accepts five stickers and rejects a sixth pick', async () => {
+    stickerPreviewMock.mockImplementation(async (_instanceId: string, body: { stickers: Array<{ qty: number }> }) =>
+      stickerPreview(body.stickers[0]?.qty ?? 0),
+    )
+    stickerApplyMock.mockResolvedValueOnce(result(5))
+    renderModal()
+
+    const addButton = screen.getByRole('button', { name: 'Add Sticker A to next slot' })
+    for (let index = 0; index < 5; index += 1) {
+      fireEvent.click(addButton)
+    }
+    expect(screen.getByText('Slot 5')).toBeInTheDocument()
+    expect(screen.queryByText('Slot 6')).not.toBeInTheDocument()
+    expect(addButton).toBeDisabled()
+    expect(stickerPreviewMock).toHaveBeenLastCalledWith('inst_1', {
+      stickers: [{ sku: 'sticker-a_stack', qty: 5 }],
+    })
+
+    const apply = await screen.findByRole('button', { name: 'Apply 5 stickers' })
+    await waitFor(() => expect(apply).toBeEnabled())
+    fireEvent.click(apply)
+
+    await waitFor(() =>
+      expect(stickerApplyMock).toHaveBeenCalledWith('inst_1', {
+        stickers: [{ sku: 'sticker-a_stack', qty: 5 }],
+      }),
+    )
+    expect(await screen.findByTestId('sticker-success')).toHaveTextContent('5 / 5')
+  })
+
+  it('resolves applied sticker preview names from server previews', () => {
+    renderModal({
+      ...instance,
+      stickers: [
+        {
+          slot: 0,
+          sticker_sku: 'sticker-a_stack',
+          applied_at_ms: 1_766_210_000_000,
+          cost_basis_cents: 20,
+        },
+      ],
+      sticker_previews: [
+        {
+          slot: 0,
+          sticker_sku: 'sticker-a_stack',
+          name: 'Sticker | Resolved Server Name',
+          image: 'sticker-a.png',
+          value_cents: 20,
+        },
+      ],
+      sticker_slots: 5,
+      sticker_slots_free: 4,
+    })
+    expect(screen.getByText('Sticker | Resolved Server Name')).toBeInTheDocument()
+    expect(screen.getAllByText(/1\/5 slots used/).length).toBeGreaterThanOrEqual(1)
+  })
+
+  it.each(['knives', 'gloves', 'agents'])(
+    'disables sticker craft with a clear reason for %s and hides stack picker',
+    (category) => {
+      renderModal({
+        ...instance,
+        sku: 'skin-karambit-doppler_fn_normal',
+        base_id: 'skin-karambit-doppler',
+        name: '★ Karambit | Doppler',
+        base_name: '★ Karambit | Doppler',
+        category,
+        category_name: category,
+        stickers: [],
+        sticker_previews: [],
+        sticker_slots: 0,
+        sticker_slots_free: 0,
+      })
+      expect(screen.getAllByText('Knives, gloves and agents cannot hold stickers').length).toBeGreaterThanOrEqual(1)
+      expect(screen.getByRole('button', { name: 'Pick stickers to apply' })).toBeDisabled()
+      expect(screen.queryByRole('button', { name: /to next slot/ })).not.toBeInTheDocument()
+      expect(screen.queryByText(/free slot/i)).not.toBeInTheDocument()
+    },
+  )
 })

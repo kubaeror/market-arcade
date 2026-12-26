@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
 use domain::enums::TradePlatform;
 use engine::inventory::ItemInstance;
-use engine::items::stickers::sticker_previews_for_instance;
+use engine::items::stickers::sticker_previews_for_legal_instance;
 use engine::tape::TapeFilter;
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
 use engine::vault::{
@@ -192,7 +192,7 @@ fn summary_for(
             .and_then(|instance| instance.edition.clone())
             .or_else(|| sku.edition.clone()),
         preview_stickers: preview_instance
-            .map(|instance| sticker_previews_for_instance(world, &instance.stickers))
+            .map(|instance| sticker_previews_for_legal_instance(world, instance))
             .unwrap_or_default(),
         delivery_lock_ms: world.purchase_lock_ms(),
         tradable: world.is_sku_tradable(&sku.id),
@@ -519,6 +519,13 @@ pub async fn item_detail(
         let raw_float = Some(instance.float_micro);
         let float_view =
             FloatViewFields::for_sku(raw_float, meta, sku.min_float_micro, sku.max_float_micro);
+        let sticker_slots = engine::items::stickers::sticker_slots_for_instance(&world, instance);
+        let sticker_slots_used = engine::items::stickers::sticker_slots_used(&world, instance);
+        let legal_stickers: Vec<engine::inventory::AppliedSticker> =
+            engine::items::stickers::legal_stickers(&world, instance)
+                .into_iter()
+                .cloned()
+                .collect();
         instances.push(VaultInstanceSummary {
             id: instance.id.clone(),
             float_micro: float_view.display_float_micro(raw_float),
@@ -545,7 +552,9 @@ pub async fn item_detail(
             } else {
                 instance.pattern_tier.clone()
             },
-            stickers: instance.stickers.clone(),
+            stickers: legal_stickers,
+            sticker_slots,
+            sticker_slots_free: sticker_slots.saturating_sub(sticker_slots_used),
             provenance: instance.provenance.clone(),
             sale_cents: iq.sale_cents,
             buyback_cents: iq.buyback_cents,

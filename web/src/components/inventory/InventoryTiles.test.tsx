@@ -41,6 +41,8 @@ function item(overrides: Partial<InventoryItem> = {}): InventoryItem {
         value_cents: 33,
       },
     ],
+    sticker_slots: 5,
+    sticker_slots_free: 5,
     locked: false,
     lock_kind: null,
     unlock_at_ms: null,
@@ -72,6 +74,63 @@ function item(overrides: Partial<InventoryItem> = {}): InventoryItem {
 }
 
 describe('InventoryTileGrid shared SkinCard', () => {
+  it('shows five-slot sticker dots on eligible skins and omits slot summaries on knives', () => {
+    const skinned = item({
+      stickers: [
+        {
+          slot: 0,
+          sticker_sku: 'sticker-34_stack',
+          applied_at_ms: 1_766_210_000_000,
+          cost_basis_cents: 33,
+        },
+      ],
+      sticker_slots: 5,
+      sticker_slots_free: 4,
+    })
+    const { unmount } = render(
+      <InventoryTileGrid
+        tiles={buildInventoryTiles([skinned], false)}
+        layout="grid"
+        selectMode={false}
+        selectedIds={new Set()}
+        onToggleEntry={vi.fn()}
+        onToggleTile={vi.fn()}
+        onOpenEntry={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+      />,
+    )
+    expect(screen.getByText('1/5')).toBeInTheDocument()
+    expect(screen.queryByText(/\/4/)).not.toBeInTheDocument()
+    unmount()
+
+    const knife = item({
+      sku: 'skin-karambit-doppler_fn_normal',
+      base_id: 'skin-karambit-doppler',
+      name: '★ Karambit | Doppler',
+      base_name: '★ Karambit | Doppler',
+      category: 'knives',
+      category_name: 'Knives',
+      stickers: [],
+      sticker_previews: [],
+      sticker_slots: 0,
+      sticker_slots_free: 0,
+    })
+    render(
+      <InventoryTileGrid
+        tiles={buildInventoryTiles([knife], false)}
+        layout="grid"
+        selectMode={false}
+        selectedIds={new Set()}
+        onToggleEntry={vi.fn()}
+        onToggleTile={vi.fn()}
+        onOpenEntry={vi.fn()}
+        worldTimeMs={1_766_210_000_000}
+      />,
+    )
+    expect(screen.queryByText('No stickers')).not.toBeInTheDocument()
+    expect(screen.queryByText(/0\/0|free sticker/i)).not.toBeInTheDocument()
+  })
+
   it('renders stackables without float/wear and shows bold ×N, promo marker and category line', async () => {
     const user = userEvent.setup()
     const onToggleEntry = vi.fn()

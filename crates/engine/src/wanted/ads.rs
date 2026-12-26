@@ -63,7 +63,7 @@ pub fn instance_matches_criteria(
         return false;
     }
     if let Some(min_stickers) = criteria.min_stickers
-        && instance.stickers.len() < usize::from(min_stickers)
+        && crate::items::stickers::legal_stickers(world, instance).len() < usize::from(min_stickers)
     {
         return false;
     }

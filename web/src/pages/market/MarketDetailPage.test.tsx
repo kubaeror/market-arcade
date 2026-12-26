@@ -290,6 +290,8 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     expect(screen.getByText('0.0420')).toBeInTheDocument()
     expect(screen.getByTestId('market-detail-float-badges')).toHaveTextContent('Top 1% of range')
     expect(screen.getByText('Sticker | Banana')).toBeInTheDocument()
+    expect(screen.getByText('1/5')).toBeInTheDocument()
+    expect(screen.queryByText('1/4')).not.toBeInTheDocument()
     expect(screen.getAllByText('Test Collection').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole('link', { name: /Trade/ })).toHaveAttribute(
       'href',

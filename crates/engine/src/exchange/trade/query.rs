@@ -4,7 +4,7 @@
 use domain::enums::{LockKind, LockScope, TradePlatform};
 use std::cmp::Ordering;
 
-use crate::items::stickers::sticker_previews_for_instance;
+use crate::items::stickers::sticker_previews_for_legal_instance;
 use crate::valuation::mul_div_sat;
 
 use super::facets::{build_facets, wear_name};
@@ -71,6 +71,7 @@ pub(crate) fn trade_item_base(
         PartnerItemSide::PartnerGives,
     )
     .max(1);
+    let sticker_slots = crate::items::stickers::sticker_slots_for_sku(&world.catalog, sku);
     let discount_vs_reference_bps = mul_div_sat(
         reference.saturating_sub(partner_value_cents),
         10_000,
@@ -102,6 +103,8 @@ pub(crate) fn trade_item_base(
         floatless,
         stickers: Vec::new(),
         sticker_count: 0,
+        sticker_slots,
+        sticker_slots_free: sticker_slots,
         fvm_cents: world.venue_unit_fvm_cents(sku, instance_id).max(1),
         reference_price_cents: reference,
         partner_value_cents,
@@ -116,6 +119,7 @@ pub(crate) fn trade_item_base(
     })
 }
 
+#[allow(clippy::too_many_lines)]
 fn collect_trade_items(
     world: &crate::world::World,
     partner: &PartnerRef,
@@ -166,8 +170,11 @@ fn collect_trade_items(
         item.wear = instance.wear.clone().or(item.wear);
         item.wear_name = item.wear.as_deref().map(wear_name).map(str::to_string);
         item.edition = instance.edition.clone().or(item.edition);
-        item.stickers = sticker_previews_for_instance(world, &instance.stickers);
-        item.sticker_count = instance.stickers.len();
+        item.stickers = sticker_previews_for_legal_instance(world, instance);
+        item.sticker_slots = crate::items::stickers::sticker_slots_for_instance(world, instance);
+        let used = crate::items::stickers::sticker_slots_used(world, instance);
+        item.sticker_count = usize::from(used);
+        item.sticker_slots_free = item.sticker_slots.saturating_sub(used);
         item.locked = locked;
         item.unlock_at_ms = instance.unlock_at_ms;
         item.lock_scope = instance.lock_scope;
@@ -211,6 +218,8 @@ fn collect_trade_items(
         item.qty = qty;
         item.stickers.clear();
         item.sticker_count = 0;
+        item.sticker_slots = 0;
+        item.sticker_slots_free = 0;
         item.locked_market = locked_market;
         item.lock_scope = lock_scope;
         item.lock_kind = lock_kind;

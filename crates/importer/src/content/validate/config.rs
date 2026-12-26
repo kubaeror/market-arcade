@@ -570,13 +570,13 @@ fn check_crafting(config: &Config) -> Result<()> {
     if crafting.trade_up.standard_inputs != 10 || crafting.trade_up.covert_inputs != 5 {
         bail!("trade-up inputs must be 10 standard and 5 covert");
     }
-    if crafting.stickers.max_slots != 4
+    if crafting.stickers.max_slots != 5
         || crafting.stickers.apply_rate_bps == 0
         || crafting.stickers.apply_rate_bps >= 10_000
         || crafting.stickers.uplift_cap_bps >= 10_000
     {
         bail!(
-            "sticker craft config must use 4 slots, apply_rate < 10000 and uplift cap < 10000 bps"
+            "sticker craft config must use 5 slots, apply_rate < 10000 and uplift cap < 10000 bps"
         );
     }
     if crafting.unique_pricing.total_premium_cap_bps >= 10_000

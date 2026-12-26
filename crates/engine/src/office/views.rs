@@ -148,9 +148,10 @@ impl World {
             let Some(item) = slot else { continue };
             let (sku, stickers) = match item.kind.as_str() {
                 "instance" => match self.inventory.instances.get(&item.id) {
-                    Some(instance) if instance.owner_id == profile_id => {
-                        (instance.sku.clone(), instance.stickers.len())
-                    }
+                    Some(instance) if instance.owner_id == profile_id => (
+                        instance.sku.clone(),
+                        usize::from(crate::items::stickers::sticker_slots_used(self, instance)),
+                    ),
                     _ => continue,
                 },
                 "stack" => match self.inventory.stacks.get(&item.id) {
