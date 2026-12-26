@@ -1,9 +1,11 @@
-import { render, screen } from '@testing-library/react'
+import { useState } from 'react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { InventoryItem } from '../../api/types'
+import type { ItemSelection } from '../../lib/items'
 import { TradeInventoryPanel } from './TradeInventoryPanel'
 
 function item(overrides: Partial<InventoryItem> = {}): InventoryItem {
@@ -354,5 +356,101 @@ describe('TradeInventoryPanel platform lock matrix', () => {
     expect(screen.getAllByTestId('trade-item-card')).toHaveLength(1)
     expect(screen.getByText('Locked on Market · 42 min')).toBeInTheDocument()
     expect(screen.getByTestId('trade-item-card')).toHaveTextContent('×5')
+  })
+})
+
+describe('TradeInventoryPanel grouped unique instances', () => {
+  const now = 1_766_210_000_000
+  const uniques = Array.from({ length: 40 }, (_, index) =>
+    item({
+      id: `inst_${index}`,
+      instance_id: `inst_${index}`,
+      sku: 'skin-ak-redline_ft_normal',
+      name: 'AK-47 | Redline (Field-Tested)',
+      float_micro: 100_000 + index,
+      unit_value_cents: 1_000 + index,
+      value_cents: 1_000 + index,
+    }),
+  )
+
+  function Harness({
+    items,
+    initial = { instances: [], stacks: [] },
+    onSelection,
+  }: {
+    items: InventoryItem[]
+    initial?: ItemSelection
+    onSelection?: (selection: ItemSelection) => void
+  }) {
+    const [selection, setSelection] = useState<ItemSelection>(initial)
+    return (
+      <MemoryRouter>
+        <TradeInventoryPanel
+          items={items}
+          selection={selection}
+          onChange={(next) => {
+            setSelection(next)
+            onSelection?.(next)
+          }}
+          worldTimeMs={now}
+        />
+      </MemoryRouter>
+    )
+  }
+
+  it('renders 40 identical unique instances as one group card with ×40 and expanded checkboxes', async () => {
+    const user = userEvent.setup()
+    render(<Harness items={uniques} />)
+    expect(screen.getAllByTestId('trade-item-card')).toHaveLength(1)
+    expect(screen.getAllByTestId('trade-group-card')).toHaveLength(1)
+    expect(screen.getByTestId('trade-item-card')).toHaveTextContent('AK-47 | Redline (Field-Tested)')
+    expect(screen.getByTestId('trade-item-card')).toHaveTextContent('×40')
+    expect(screen.queryByText(/skin-ak-redline|inst_0/)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Show 40 instances/i }))
+    expect(screen.getAllByTestId('trade-group-instance-row')).toHaveLength(40)
+    expect(screen.getAllByRole('checkbox')).toHaveLength(40)
+    expect(screen.getByRole('button', { name: /Hide 40 instances/i })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+  })
+
+  it('selects the whole group on card click and partial stepper sends exact cheapest ids', async () => {
+    const user = userEvent.setup()
+    const selections: ItemSelection[] = []
+    render(<Harness items={uniques} onSelection={(selection) => selections.push(selection)} />)
+
+    await user.click(screen.getByRole('button', { name: /Add.*AK-47 \| Redline/ }))
+    expect(selections[selections.length - 1]?.instances).toHaveLength(40)
+    expect(screen.getByTestId('trade-selected-qty')).toHaveTextContent('Selected 40 of 40')
+
+    const qtyInput = screen.getByLabelText('AK-47 | Redline (Field-Tested) quantity')
+    await user.clear(qtyInput)
+    await user.type(qtyInput, '2')
+    const last = selections[selections.length - 1]
+    expect(last?.instances.slice().sort()).toEqual(['inst_0', 'inst_1'])
+    expect(screen.getByTestId('trade-selected-qty')).toHaveTextContent('Selected 2 of 40')
+
+    // Expanded manual override toggles a concrete instance while preserving the rest.
+    await user.click(screen.getByRole('button', { name: /Show 40 instances/i }))
+    const row = screen
+      .getAllByTestId('trade-group-instance-row')
+      .find((entry) => entry.getAttribute('data-instance-id') === 'inst_5')
+    await user.click(within(row as HTMLElement).getByRole('checkbox'))
+    const afterManual = selections[selections.length - 1]
+    expect(afterManual?.instances.slice().sort()).toEqual(['inst_0', 'inst_1', 'inst_5'])
+  })
+
+  it('sends exact instance ids for select all and clears grouped selections', async () => {
+    const user = userEvent.setup()
+    const selections: ItemSelection[] = []
+    render(<Harness items={uniques} onSelection={(selection) => selections.push(selection)} />)
+    await user.click(screen.getByRole('button', { name: 'Select all visible' }))
+    expect(selections[selections.length - 1]?.instances).toHaveLength(40)
+    expect(screen.getByTestId('trade-selected-qty')).toHaveTextContent('Selected 40 of 40')
+
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(selections[selections.length - 1]).toEqual({ instances: [], stacks: [] })
   })
 })
