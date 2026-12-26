@@ -140,6 +140,16 @@ fn consume_stack_units(
             available,
         });
     }
+    let mut next_ledger = world.supply_ledger.clone();
+    next_ledger
+        .record_burn(
+            sku,
+            qty,
+            world.supply_owner_bucket(owner),
+            None,
+            "container_open",
+        )
+        .map_err(WorldError::from)?;
     let mut left = qty;
     let mut consumed_basis = 0i64;
     for id in stack_ids {
@@ -176,9 +186,7 @@ fn consume_stack_units(
         consumed_basis = consumed_basis.saturating_add(basis);
         left -= take;
     }
-    if qty > 0 {
-        world.record_supply_burn(sku, qty, owner, None, "container_open")?;
-    }
+    world.supply_ledger = next_ledger;
     Ok(consumed_basis)
 }
 

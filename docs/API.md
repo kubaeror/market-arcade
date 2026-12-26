@@ -7388,9 +7388,14 @@ weights/discounts and newsroom editorial `tone`/daily pulse copy.
   whale_alerts, bots: {initialized, difficulty, active_count, total_actions,
   total_bankruptcies}}`.
 - `GET /api/float/{sku}` — public; `{revision, world_time_ms, float:
-  FloatEstimate}` (`estimated_float_units`, `vault_stock_units`,
-  `recent_buy_units`, `recent_sell_units`, `volume_24h_cents`, `updated_at_ms`);
-  unknown SKU → `404 sku_not_found`.
+  FloatEstimate}`. `estimated_float_units` and `float_units` are ledger-derived
+  live non-house circulating units (`live_units - house_units`); additive
+  ledger/supply fields are `minted_units`, `burned_units`, `live_units`,
+  `player_units`, `agent_units`, `house_units`, `venue_units`, `unique_units`,
+  `escrowed_units`, `locked_units`, `collateral_units` and
+  `lazy_baseline_units`, alongside `vault_stock_units`, `recent_buy_units`,
+  `recent_sell_units`, `volume_24h_cents`, `updated_at_ms`; unknown SKU →
+  `404 sku_not_found`.
 - SSE `/api/events` carries at most ~4 updates/second (`tick`, `session`,
   `revision`, `catchup_progress`, `offline_report` ready flag) with
   epoch-qualified monotonic `<boot-epoch>-<seq>` `id:` frames, bounded

@@ -383,10 +383,9 @@ fn virtual_unique_offer_checkout_mints_one_deterministic_concrete_instance() {
     let result = world
         .execute_checkout(&profile, &request, world.world_time_ms)
         .expect("checkout");
-    assert_eq!(result.purchased_instances.len(), 1);
+    assert_eq!(result.purchased_instances, vec![offer.id.clone()]);
     let purchased_id = result.purchased_instances[0].clone();
-    assert_ne!(purchased_id, offer.id);
-    assert!(!purchased_id.starts_with("vinst_"));
+    assert!(purchased_id.starts_with("vinst_"));
     let instance = world.instance(&purchased_id).expect("minted instance");
     assert_eq!(instance.owner_id, profile);
     assert_eq!(instance.sku, fixture.unique_sku);
@@ -1251,7 +1250,10 @@ fn virtual_stack_checkout_buyback_and_unique_buyback_update_supply() {
         .stacks
         .values()
         .filter(|stack| {
-            stack.owner_id == HOUSE_RETAIL_ACTOR && stack.sku == stack_sku && stack.qty > 0
+            stack.owner_id == HOUSE_RETAIL_ACTOR
+                && stack.sku == stack_sku
+                && stack.qty > 0
+                && stack.source == "vault_buyback"
         })
         .map(|stack| stack.qty)
         .sum();
@@ -3248,7 +3250,7 @@ fn virtual_floatless_bulk_checkout_mints_distinct_concrete_instances() {
     let unique_ids: BTreeSet<&String> = result.purchased_instances.iter().collect();
     assert_eq!(unique_ids.len(), 2);
     for id in &result.purchased_instances {
-        assert!(!id.starts_with("vinst_"));
+        assert!(id.starts_with("vinst_"));
         let instance = world.instance(id).expect("minted instance");
         assert_eq!(instance.owner_id, profile);
         assert_eq!(instance.sku, sku);
@@ -3268,4 +3270,132 @@ fn virtual_floatless_bulk_checkout_mints_distinct_concrete_instances() {
     assert!(remaining.iter().all(|offer| {
         parse_virtual_instance_id(&offer.id).is_some_and(|(_, slot)| !sold.contains(&slot))
     }));
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn virtual_lazy_materialization_supports_u32_offers_above_255_and_ledger_conservation() {
+    let mut fixture = synthetic_virtual_fixture_with_config(760, |content| {
+        content.config.vault.intake.initial.unique_skin_stock_range = vec![300, 300];
+        for cap in content.config.vault.intake.category_caps.values_mut() {
+            cap.max_units = u64::MAX / 4;
+            cap.max_fvm_cents = i64::MAX / 4;
+            cap.max_share_house_bps = 20_000;
+        }
+    });
+    let profile = funded_profile(&mut fixture.world, "Virtual Ledger");
+    let stack_sku = fixture.stack_sku.clone();
+    let unique_sku = fixture.unique_sku.clone();
+    let world = &mut fixture.world;
+    let snapshot_bytes_before = serde_json::to_vec(&world.to_snapshot_value().expect("snapshot"))
+        .expect("encode snapshot")
+        .len();
+
+    // Stackable lazy materialization records house allocation in the ledger.
+    let stack_before = world.supply_float_view(&stack_sku);
+    let stack_stock = world.vault_stock_units(&stack_sku);
+    let baseline = world
+        .ensure_vault_house_supply(&stack_sku)
+        .expect("materialize stack baseline");
+    assert_eq!(baseline, stack_stock);
+    world
+        .validate_supply_ledger()
+        .expect("stack materialization valid");
+    let stack_after = world.supply_float_view(&stack_sku);
+    assert_eq!(
+        stack_after.minted_units,
+        stack_before.minted_units + baseline
+    );
+    assert_eq!(stack_after.house_units, stack_before.house_units + baseline);
+    assert_eq!(stack_after.live_units, stack_before.live_units + baseline);
+
+    // Phantom oversell is rejected before any mutation/materialization.
+    let quote = sku_quote(world, &stack_sku, Some(&profile)).expect("stack quote");
+    let oversell = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: None,
+            sku: Some(stack_sku.clone()),
+            qty: Some(stack_stock + 1),
+            expected_unit_price_cents: Some(quote.sale_cents),
+        }],
+        expected_total_cents: None,
+        accept_changed: true,
+    };
+    let before_failed = world.clone();
+    let err = world
+        .execute_checkout(&profile, &oversell, world.world_time_ms)
+        .expect_err("phantom oversell rejected");
+    assert!(
+        matches!(err, engine::WorldError::VaultOutOfStock { .. }),
+        "{err:?}"
+    );
+    assert_eq!(*world, before_failed);
+
+    // Unique baseline materializes 300 concrete house offers including slots
+    // above 255; checkout transfers the exact offer instance to the player.
+    let unique_before = world.supply_float_view(&unique_sku);
+    let unique_baseline = world
+        .ensure_vault_house_supply(&unique_sku)
+        .expect("materialize unique baseline");
+    assert_eq!(unique_baseline, 300);
+    world
+        .validate_supply_ledger()
+        .expect("unique materialization valid");
+    let unique_after = world.supply_float_view(&unique_sku);
+    assert_eq!(unique_after.minted_units, unique_before.minted_units + 300);
+    assert_eq!(unique_after.unique_units, unique_before.unique_units + 300);
+    assert_eq!(unique_after.house_units, unique_before.house_units + 300);
+    let offers = world.vault_available_offer_instances(&unique_sku);
+    assert_eq!(offers.len(), 300);
+    let high_offer = offers
+        .iter()
+        .find(|offer| parse_virtual_instance_id(&offer.id).is_some_and(|(_, slot)| slot == 299))
+        .expect("slot 299 offer materialized")
+        .clone();
+    let high_quote = instance_quote(world, &high_offer, Some(&profile)).expect("high quote");
+    let request = CheckoutRequest {
+        items: vec![CheckoutLineRequest {
+            instance_id: Some(high_offer.id.clone()),
+            sku: None,
+            qty: Some(1),
+            expected_unit_price_cents: Some(high_quote.sale_cents),
+        }],
+        expected_total_cents: Some(high_quote.sale_cents),
+        accept_changed: false,
+    };
+    let result = world
+        .execute_checkout(&profile, &request, world.world_time_ms)
+        .expect("slot 299 checkout");
+    assert_eq!(result.purchased_instances, vec![high_offer.id.clone()]);
+    assert_eq!(
+        world
+            .instance(&high_offer.id)
+            .expect("transferred instance")
+            .owner_id,
+        profile
+    );
+    assert!(world.vault_virtual_sold_slots(&unique_sku).contains(&299));
+    assert_eq!(world.vault_stock_units(&unique_sku), 299);
+    world
+        .validate_supply_ledger()
+        .expect("ledger valid after slot 299 transfer");
+    let unique_final = world.supply_float_view(&unique_sku);
+    assert_eq!(
+        unique_final.minted_units, unique_after.minted_units,
+        "sale is a transfer, not a mint"
+    );
+    assert_eq!(unique_final.house_units, unique_after.house_units - 1);
+    assert_eq!(unique_final.player_units, unique_after.player_units + 1);
+    let snapshot_bytes_after = serde_json::to_vec(&world.to_snapshot_value().expect("snapshot"))
+        .expect("encode snapshot")
+        .len();
+    assert!(
+        snapshot_bytes_after >= snapshot_bytes_before
+            && snapshot_bytes_after - snapshot_bytes_before < 4 * 1024 * 1024,
+        "lazy materialization adds bounded state: before={snapshot_bytes_before} after={snapshot_bytes_after}"
+    );
+    assert!(
+        snapshot_bytes_after < 8 * 1024 * 1024,
+        "materialized virtual snapshot stays bounded: {snapshot_bytes_after} bytes"
+    );
 }

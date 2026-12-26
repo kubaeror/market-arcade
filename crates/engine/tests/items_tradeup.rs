@@ -148,6 +148,9 @@ fn execute_consumes_inputs_mints_locked_output_and_is_deterministic() {
             T0,
         )
         .expect("execute");
+    world
+        .validate_supply_ledger()
+        .expect("ledger valid after trade-up");
     assert_eq!(result.consumed_instance_ids.len(), 10);
     for id in &ids {
         assert!(!world.inventory.instances.contains_key(id));

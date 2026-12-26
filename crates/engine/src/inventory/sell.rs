@@ -307,8 +307,9 @@ impl crate::world::World {
                 .collect()
         };
         stacks.sort_by(|a, b| {
-            a.promo_purchase
-                .cmp(&b.promo_purchase)
+            self.vault_is_lazy_baseline_stack(a)
+                .cmp(&self.vault_is_lazy_baseline_stack(b))
+                .then_with(|| a.promo_purchase.cmp(&b.promo_purchase))
                 .then_with(|| a.acquired_at_ms.cmp(&b.acquired_at_ms))
                 .then_with(|| a.id.cmp(&b.id))
         });

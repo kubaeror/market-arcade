@@ -86,6 +86,9 @@ fn apply_stickers_consumes_stacks_updates_basis_and_enforces_slots() {
     let result = world
         .apply_sticker_craft(&profile, &skin_id, &request, T0)
         .expect("apply");
+    world
+        .validate_supply_ledger()
+        .expect("ledger valid after sticker craft");
     assert_eq!(result.applied_qty, 3);
     assert_eq!(result.slots_used, 3);
     assert_eq!(

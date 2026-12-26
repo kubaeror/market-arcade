@@ -703,13 +703,6 @@ impl World {
             .filter(|(_, instance)| instance.owner_id == profile_id)
             .map(|(id, _)| id.clone())
             .collect();
-        for id in instance_ids {
-            removed_item_ids.insert(id.clone());
-            if let Some(removed) = self.inventory.instances.remove(&id) {
-                self.inventory
-                    .on_instance_removed(&removed.id, &removed.owner_id, &removed.sku);
-            }
-        }
         let stack_ids: Vec<String> = self
             .inventory
             .stacks
@@ -717,6 +710,34 @@ impl World {
             .filter(|(_, stack)| stack.owner_id == profile_id)
             .map(|(id, _)| id.clone())
             .collect();
+        // Validate and commit the complete burn ledger before removing items.
+        let bucket = self.supply_owner_bucket(profile_id);
+        let mut next_ledger = self.supply_ledger.clone();
+        for id in &instance_ids {
+            if let Some(instance) = self.inventory.instances.get(id)
+                && let Err(_err) =
+                    next_ledger.record_burn(&instance.sku, 1, bucket, Some(id), "profile_purge")
+            {
+                return;
+            }
+        }
+        for id in &stack_ids {
+            if let Some(stack) = self.inventory.stacks.get(id)
+                && stack.qty > 0
+                && let Err(_err) =
+                    next_ledger.record_burn(&stack.sku, stack.qty, bucket, None, "profile_purge")
+            {
+                return;
+            }
+        }
+        self.supply_ledger = next_ledger;
+        for id in instance_ids {
+            removed_item_ids.insert(id.clone());
+            if let Some(removed) = self.inventory.instances.remove(&id) {
+                self.inventory
+                    .on_instance_removed(&removed.id, &removed.owner_id, &removed.sku);
+            }
+        }
         for id in stack_ids {
             removed_item_ids.insert(id.clone());
             if let Some(removed) = self.inventory.stacks.remove(&id) {

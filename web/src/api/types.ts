@@ -5605,6 +5605,19 @@ export interface FloatEstimate {
   sku: string
   estimated_float_units: number
   vault_stock_units: number
+  minted_units?: number
+  burned_units?: number
+  live_units?: number
+  player_units?: number
+  agent_units?: number
+  house_units?: number
+  venue_units?: number
+  unique_units?: number
+  escrowed_units?: number
+  locked_units?: number
+  collateral_units?: number
+  float_units?: number
+  lazy_baseline_units?: number
   recent_buy_units: number
   recent_sell_units: number
   volume_24h_cents: number

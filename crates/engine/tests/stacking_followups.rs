@@ -507,6 +507,9 @@ fn hydration_consolidates_duplicates_revision_neutrally_and_is_idempotent() {
             ..CreditAccount::default()
         },
     );
+    world
+        .reconcile_supply_ledger_from_world()
+        .expect("reconcile manual fixture stacks before snapshot");
     let snapshot = world.to_snapshot_value().expect("snapshot");
     let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
     let mut decoded = World::from_snapshot_value(snapshot).expect("decode");
@@ -572,6 +575,9 @@ fn hydration_merges_cleanup_returned_lot_into_existing_stack() {
         .expect("bundle lot");
     // Simulate a legacy lot holding a now non-tradable key.
     world.lots.lots.get_mut(&lot.id).expect("lot").items[0].sku = KEY.to_string();
+    world
+        .reconcile_supply_ledger_from_world()
+        .expect("reconcile manually mutated legacy lot fixture");
     let snapshot = world.to_snapshot_value().expect("snapshot");
     let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
     let mut decoded = World::from_snapshot_value(snapshot).expect("decode");

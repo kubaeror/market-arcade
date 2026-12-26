@@ -177,6 +177,9 @@ fn bundle_lot_escrow_buy_tape_sum_basis_and_cancel() {
         .expect("bundle2");
     let tape_before = world.tape.entries.len();
     let cancelled = world.cancel_lot(&alice, &bundle2.id, T0).expect("cancel");
+    world
+        .validate_supply_ledger()
+        .expect("ledger valid after bundle lot flows");
     assert_eq!(cancelled.status, LotStatus::Cancelled);
     assert_eq!(world.available_units(&alice, &stack_sku, true), 3);
     assert_eq!(world.tape.entries.len(), tape_before);

@@ -21,8 +21,9 @@ pub mod watchlist;
 
 pub use mint::StackMintSpec;
 pub use supply_ledger::{
-    LazyHouseIssuance, SUPPLY_LEDGER_VERSION, SkuSupply, SupplyLedger, SupplyLedgerError,
-    SupplyOwnerBucket, SupplyReconcileReport, UniqueInstanceRecord, UniqueInstanceStatus,
+    LazyHouseIssuance, SUPPLY_LEDGER_VERSION, SkuSupply, SkuSupplyFloatView, SupplyLedger,
+    SupplyLedgerError, SupplyLedgerSummary, SupplyOwnerBucket, SupplyReconcileReport,
+    UniqueInstanceRecord, UniqueInstanceStatus,
 };
 
 pub use lockers::{

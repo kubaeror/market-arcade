@@ -15,10 +15,9 @@
 //! tombstones) and are a subset (`unique_units`) of live units.
 //!
 //! T41a establishes the ledger core, central mint hooks and hydration
-//! reconciliation. Full venue mint/burn/transfer wiring (Vault, lots,
-//! Exchange, Market settlements, quests, games, promos, armory, codes, float
-//! API) is completed by T41b; until then escaped direct inventory mutations
-//! are repaired deterministically by startup/hydration reconciliation.
+//! reconciliation. Task T41b completes Vault/house lazy materialization,
+//! venue/item mint/burn/transfer wiring, storage coverage and real float/
+//! supply read models derived from this ledger.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -833,6 +832,109 @@ impl SupplyLedger {
         Ok(())
     }
 
+    /// Retracts previously materialized lazy-baseline house supply (capacity
+    /// plan reduction, e.g. `PriceBook` supply-tier shrink) by reducing
+    /// cumulative `minted_units` and the house bucket (and removing the lazy
+    /// unique registry record when `unique_id` is supplied) instead of creating
+    /// permanent burn tombstones. Only valid for `House` bucket live units;
+    /// concrete/user burns must use [`Self::record_burn`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SupplyLedgerError`] without mutating on invalid input,
+    /// underflow, missing/mismatched unique record or overflow.
+    pub fn retract_lazy_house_mint(
+        &mut self,
+        sku: &str,
+        qty: u64,
+        unique_id: Option<&str>,
+        source: &str,
+    ) -> Result<(), SupplyLedgerError> {
+        if sku.trim().is_empty() {
+            return Err(SupplyLedgerError::InvalidInput(
+                "SKU id must not be empty".to_string(),
+            ));
+        }
+        if qty == 0 {
+            return Err(SupplyLedgerError::ZeroQuantity);
+        }
+        if source.trim().is_empty() {
+            return Err(SupplyLedgerError::InvalidInput(
+                "retract source must not be empty".to_string(),
+            ));
+        }
+        if let Some(id) = unique_id {
+            if id.trim().is_empty() {
+                return Err(SupplyLedgerError::InvalidInput(
+                    "unique instance id must not be empty".to_string(),
+                ));
+            }
+            if qty != 1 {
+                return Err(SupplyLedgerError::UniqueQuantityMismatch {
+                    id: id.to_string(),
+                    qty,
+                });
+            }
+            let Some(record) = self.unique_instances.get(id) else {
+                return Err(SupplyLedgerError::UniqueNotFound { id: id.to_string() });
+            };
+            if record.status != UniqueInstanceStatus::Live {
+                return Err(SupplyLedgerError::UniqueNotLive { id: id.to_string() });
+            }
+            if record.sku != sku || record.owner_bucket != SupplyOwnerBucket::House {
+                return Err(SupplyLedgerError::UniqueOwnershipMismatch {
+                    id: id.to_string(),
+                    detail: format!(
+                        "record (`{}`, {:?}) is not live House supply for `{sku}`",
+                        record.sku, record.owner_bucket
+                    ),
+                });
+            }
+        }
+        let mut next = self.skus.get(sku).cloned().ok_or_else(|| {
+            SupplyLedgerError::InsufficientBucketUnits {
+                sku: sku.to_string(),
+                bucket: SupplyOwnerBucket::House,
+                requested: qty,
+                available: 0,
+            }
+        })?;
+        let available = next.house_units;
+        if available < qty || next.minted_units < qty {
+            return Err(SupplyLedgerError::InsufficientBucketUnits {
+                sku: sku.to_string(),
+                bucket: SupplyOwnerBucket::House,
+                requested: qty,
+                available,
+            });
+        }
+        let next_minted = next.minted_units - qty;
+        if next.burned_units > next_minted {
+            return Err(SupplyLedgerError::Underflow {
+                sku: sku.to_string(),
+                minted_units: next_minted,
+                burned_units: next.burned_units,
+            });
+        }
+        if unique_id.is_some() && next.unique_units == 0 {
+            return Err(SupplyLedgerError::UniqueSubsetExceeded {
+                sku: sku.to_string(),
+                unique_units: 0,
+                live_units: next.live_units(),
+            });
+        }
+        next.minted_units = next_minted;
+        next.house_units = available - qty;
+        if unique_id.is_some() {
+            next.unique_units -= 1;
+        }
+        self.skus.insert(sku.to_string(), next);
+        if let Some(id) = unique_id {
+            self.unique_instances.remove(id);
+        }
+        Ok(())
+    }
+
     /// Moves live units between owner buckets without changing supply totals.
     ///
     /// # Errors
@@ -1530,6 +1632,337 @@ impl World {
         self.supply_ledger = next;
         report.live_units_after = self.supply_ledger.total_live_units();
         Ok(report)
+    }
+}
+
+/// Per-SKU real supply/float read model derived from the supply ledger plus
+/// storage location flags (escrow/lock/collateral subsets).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SkuSupplyFloatView {
+    /// SKU id.
+    pub sku: String,
+    /// Cumulative minted units.
+    pub minted_units: u64,
+    /// Cumulative burned units.
+    pub burned_units: u64,
+    /// Live units (`minted - burned`).
+    pub live_units: u64,
+    /// Live player-owned units.
+    pub player_units: u64,
+    /// Live agent/bot-owned units.
+    pub agent_units: u64,
+    /// Live house-owned units (including Vault Retail Book stock).
+    pub house_units: u64,
+    /// Live other-venue-owned units.
+    pub venue_units: u64,
+    /// Live concrete unique instances (subset of `live_units`).
+    pub unique_units: u64,
+    /// Live units currently held in venue escrow (order/iceberg/lot/Quiet).
+    pub escrowed_units: u64,
+    /// Live units with an active time lock (subset; may overlap escrow).
+    pub locked_units: u64,
+    /// Live units pledged as credit collateral (subset).
+    pub collateral_units: u64,
+    /// Live non-house circulating units (`live - house`).
+    pub float_units: u64,
+    /// Recorded deterministic lazy house baseline capacity plan.
+    pub lazy_baseline_units: u64,
+}
+
+/// World-wide aggregate supply ledger read model for metrics/dashboards.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SupplyLedgerSummary {
+    /// Number of SKUs with recorded ledger counters.
+    pub skus: usize,
+    /// Cumulative minted units across all SKUs.
+    pub minted_units: u64,
+    /// Cumulative burned units across all SKUs.
+    pub burned_units: u64,
+    /// Live units across all SKUs.
+    pub live_units: u64,
+    /// Live player-owned units.
+    pub player_units: u64,
+    /// Live agent/bot-owned units.
+    pub agent_units: u64,
+    /// Live house-owned units.
+    pub house_units: u64,
+    /// Live other-venue-owned units.
+    pub venue_units: u64,
+    /// Live concrete unique instances.
+    pub unique_units: u64,
+    /// Live units held in venue escrow.
+    pub escrowed_units: u64,
+    /// Live units with an active time lock.
+    pub locked_units: u64,
+    /// Live units pledged as credit collateral.
+    pub collateral_units: u64,
+    /// Live non-house circulating units (`live - house`).
+    pub float_units: u64,
+}
+
+impl World {
+    /// Computes `(escrowed, locked, collateral)` live-unit subset counts for
+    /// one SKU across all item storage locations: inventory, Market order/
+    /// iceberg escrow lots, live Lot House positions and Quiet deal escrow
+    /// lots. Unique instances in venue escrow remain in inventory with an
+    /// escrow marker so they are counted once.
+    #[allow(clippy::too_many_lines)]
+    fn supply_storage_unit_flags(&self, sku: &str) -> (u64, u64, u64) {
+        let now = self.world_time_ms;
+        let mut escrowed = 0u64;
+        let mut locked = 0u64;
+        let mut collateral = 0u64;
+        for instance in self.inventory.instances.values() {
+            if instance.sku != sku {
+                continue;
+            }
+            if instance.escrow_order_id.is_some() {
+                escrowed = escrowed.saturating_add(1);
+            }
+            if instance.collateral_id.is_some() {
+                collateral = collateral.saturating_add(1);
+            }
+            if instance.is_locked_for_optional(now, None) {
+                locked = locked.saturating_add(1);
+            }
+        }
+        for stack in self.inventory.stacks.values() {
+            if stack.sku != sku || stack.qty == 0 {
+                continue;
+            }
+            if stack.collateral_id.is_some() {
+                collateral = collateral.saturating_add(stack.qty);
+            }
+            if stack.is_locked_for_optional(now, None) {
+                locked = locked.saturating_add(stack.qty);
+            }
+        }
+        for order in self.market.orders.values() {
+            for lot in &order.escrow.stack_lots {
+                if lot.sku != sku || lot.qty == 0 {
+                    continue;
+                }
+                escrowed = escrowed.saturating_add(lot.qty);
+                if lot.unlock_at_ms.is_some_and(|until| until > now) {
+                    locked = locked.saturating_add(lot.qty);
+                }
+            }
+        }
+        for iceberg in self.market.icebergs.values() {
+            for lot in &iceberg.hidden_escrow.stack_lots {
+                if lot.sku != sku || lot.qty == 0 {
+                    continue;
+                }
+                escrowed = escrowed.saturating_add(lot.qty);
+                if lot.unlock_at_ms.is_some_and(|until| until > now) {
+                    locked = locked.saturating_add(lot.qty);
+                }
+            }
+        }
+        for lot in self.lots.lots.values() {
+            if !lot.is_live() {
+                continue;
+            }
+            for item in &lot.items {
+                if item.kind != "stack" || item.sku != sku || item.qty == 0 {
+                    continue;
+                }
+                escrowed = escrowed.saturating_add(item.qty);
+                if item.collateral_id.is_some() {
+                    collateral = collateral.saturating_add(item.qty);
+                }
+                if item.unlock_at_ms.is_some_and(|until| until > now) {
+                    locked = locked.saturating_add(item.qty);
+                }
+            }
+        }
+        for deal in self.quiet.deals.values() {
+            let Some(escrow) = &deal.escrow else {
+                continue;
+            };
+            for lot in &escrow.stack_lots {
+                if lot.sku != sku || lot.qty == 0 {
+                    continue;
+                }
+                escrowed = escrowed.saturating_add(lot.qty);
+                if lot.collateral_id.is_some() {
+                    collateral = collateral.saturating_add(lot.qty);
+                }
+                if lot.unlock_at_ms.is_some_and(|until| until > now) {
+                    locked = locked.saturating_add(lot.qty);
+                }
+            }
+        }
+        (escrowed, locked, collateral)
+    }
+
+    /// Real ledger-derived supply/float view for one SKU.
+    #[must_use]
+    pub fn supply_float_view(&self, sku: &str) -> SkuSupplyFloatView {
+        let (escrowed_units, locked_units, collateral_units) = self.supply_storage_unit_flags(sku);
+        self.supply_float_view_with_flags(sku, escrowed_units, locked_units, collateral_units)
+    }
+
+    /// Builds a compact per-SKU storage subset flag map with one pass over
+    /// all item storage (used by bulk/read-model/tick callers).
+    #[must_use]
+    pub fn supply_storage_flag_map(&self) -> BTreeMap<String, (u64, u64, u64)> {
+        let now = self.world_time_ms;
+        let mut out: BTreeMap<String, (u64, u64, u64)> = BTreeMap::new();
+        let mut add = |sku: &str, escrow: u64, lock: u64, coll: u64| {
+            let entry = out.entry(sku.to_string()).or_insert((0, 0, 0));
+            entry.0 = entry.0.saturating_add(escrow);
+            entry.1 = entry.1.saturating_add(lock);
+            entry.2 = entry.2.saturating_add(coll);
+        };
+        for instance in self.inventory.instances.values() {
+            let escrow = u64::from(instance.escrow_order_id.is_some());
+            let coll = u64::from(instance.collateral_id.is_some());
+            let lock = u64::from(instance.is_locked_for_optional(now, None));
+            if escrow > 0 || coll > 0 || lock > 0 {
+                add(&instance.sku, escrow, lock, coll);
+            }
+        }
+        for stack in self.inventory.stacks.values() {
+            if stack.qty == 0 {
+                continue;
+            }
+            let coll = u64::from(stack.collateral_id.is_some()).saturating_mul(stack.qty);
+            let lock = u64::from(stack.is_locked_for_optional(now, None)).saturating_mul(stack.qty);
+            if coll > 0 || lock > 0 {
+                add(&stack.sku, 0, lock, coll);
+            }
+        }
+        for order in self.market.orders.values() {
+            for lot in &order.escrow.stack_lots {
+                if lot.qty == 0 {
+                    continue;
+                }
+                let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
+                    .saturating_mul(lot.qty);
+                add(&lot.sku, lot.qty, lock, 0);
+            }
+        }
+        for iceberg in self.market.icebergs.values() {
+            for lot in &iceberg.hidden_escrow.stack_lots {
+                if lot.qty == 0 {
+                    continue;
+                }
+                let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
+                    .saturating_mul(lot.qty);
+                add(&lot.sku, lot.qty, lock, 0);
+            }
+        }
+        for lot in self.lots.lots.values() {
+            if !lot.is_live() {
+                continue;
+            }
+            for item in &lot.items {
+                if item.kind != "stack" || item.qty == 0 {
+                    continue;
+                }
+                let coll = u64::from(item.collateral_id.is_some()).saturating_mul(item.qty);
+                let lock = u64::from(item.unlock_at_ms.is_some_and(|until| until > now))
+                    .saturating_mul(item.qty);
+                add(&item.sku, item.qty, lock, coll);
+            }
+        }
+        for deal in self.quiet.deals.values() {
+            let Some(escrow) = &deal.escrow else {
+                continue;
+            };
+            for lot in &escrow.stack_lots {
+                if lot.qty == 0 {
+                    continue;
+                }
+                let coll = u64::from(lot.collateral_id.is_some()).saturating_mul(lot.qty);
+                let lock = u64::from(lot.unlock_at_ms.is_some_and(|until| until > now))
+                    .saturating_mul(lot.qty);
+                add(&lot.sku, lot.qty, lock, coll);
+            }
+        }
+        out
+    }
+
+    /// Real ledger-derived supply/float view for one SKU using explicit
+    /// storage subset flags (from [`Self::supply_storage_flag_map`]).
+    #[must_use]
+    pub fn supply_float_view_with_flags(
+        &self,
+        sku: &str,
+        escrowed_units: u64,
+        locked_units: u64,
+        collateral_units: u64,
+    ) -> SkuSupplyFloatView {
+        let supply = self
+            .supply_ledger
+            .sku_supply(sku)
+            .cloned()
+            .unwrap_or_default();
+        let live_units = supply.live_units();
+        SkuSupplyFloatView {
+            sku: sku.to_string(),
+            minted_units: supply.minted_units,
+            burned_units: supply.burned_units,
+            live_units,
+            player_units: supply.player_units,
+            agent_units: supply.agent_units,
+            house_units: supply.house_units,
+            venue_units: supply.venue_units,
+            unique_units: supply.unique_units,
+            escrowed_units,
+            locked_units,
+            collateral_units,
+            float_units: live_units.saturating_sub(supply.house_units),
+            lazy_baseline_units: supply.lazy_house_issued_units,
+        }
+    }
+
+    /// Real ledger-derived supply/float views for a bounded set of SKUs using
+    /// one storage scan shared across all entries.
+    #[must_use]
+    pub fn supply_float_views_for_skus(
+        &self,
+        skus: &[String],
+    ) -> BTreeMap<String, SkuSupplyFloatView> {
+        let flags = self.supply_storage_flag_map();
+        let mut out = BTreeMap::new();
+        for sku in skus {
+            let (escrow, lock, coll) = flags.get(sku).copied().unwrap_or((0, 0, 0));
+            out.insert(
+                sku.clone(),
+                self.supply_float_view_with_flags(sku, escrow, lock, coll),
+            );
+        }
+        out
+    }
+
+    /// World-wide aggregate supply/float ledger view.
+    #[must_use]
+    pub fn supply_ledger_summary(&self) -> SupplyLedgerSummary {
+        let flags = self.supply_storage_flag_map();
+        let mut out = SupplyLedgerSummary {
+            skus: self.supply_ledger.skus.len(),
+            ..SupplyLedgerSummary::default()
+        };
+        for (sku, supply) in &self.supply_ledger.skus {
+            let (escrowed, locked, collateral) = flags.get(sku).copied().unwrap_or((0, 0, 0));
+            out.minted_units = out.minted_units.saturating_add(supply.minted_units);
+            out.burned_units = out.burned_units.saturating_add(supply.burned_units);
+            out.live_units = out.live_units.saturating_add(supply.live_units());
+            out.player_units = out.player_units.saturating_add(supply.player_units);
+            out.agent_units = out.agent_units.saturating_add(supply.agent_units);
+            out.house_units = out.house_units.saturating_add(supply.house_units);
+            out.venue_units = out.venue_units.saturating_add(supply.venue_units);
+            out.unique_units = out.unique_units.saturating_add(supply.unique_units);
+            out.escrowed_units = out.escrowed_units.saturating_add(escrowed);
+            out.locked_units = out.locked_units.saturating_add(locked);
+            out.collateral_units = out.collateral_units.saturating_add(collateral);
+            out.float_units = out
+                .float_units
+                .saturating_add(supply.live_units().saturating_sub(supply.house_units));
+        }
+        out
     }
 }
 

@@ -280,12 +280,53 @@ pub struct WhaleAlert {
     pub note: String,
 }
 
-/// Public Supply/Float estimate per SKU.
+/// Public Supply/Float estimate per SKU (ledger-derived supply counters plus
+/// public 24h tape flow).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct FloatEstimate {
     pub sku: String,
+    /// Live non-house circulating units (`live_units - house_units`).
     pub estimated_float_units: u64,
     pub vault_stock_units: u64,
+    /// Cumulative minted units (ledger).
+    #[serde(default)]
+    pub minted_units: u64,
+    /// Cumulative burned units (ledger).
+    #[serde(default)]
+    pub burned_units: u64,
+    /// Live units (`minted - burned`).
+    #[serde(default)]
+    pub live_units: u64,
+    /// Live player-owned units.
+    #[serde(default)]
+    pub player_units: u64,
+    /// Live agent/bot-owned units.
+    #[serde(default)]
+    pub agent_units: u64,
+    /// Live house-owned units.
+    #[serde(default)]
+    pub house_units: u64,
+    /// Live other-venue-owned units.
+    #[serde(default)]
+    pub venue_units: u64,
+    /// Live concrete unique instances.
+    #[serde(default)]
+    pub unique_units: u64,
+    /// Live units held in venue escrow.
+    #[serde(default)]
+    pub escrowed_units: u64,
+    /// Live units with an active time lock.
+    #[serde(default)]
+    pub locked_units: u64,
+    /// Live units pledged as credit collateral.
+    #[serde(default)]
+    pub collateral_units: u64,
+    /// Live non-house circulating units (same as `estimated_float_units`).
+    #[serde(default)]
+    pub float_units: u64,
+    /// Recorded lazy house baseline capacity plan.
+    #[serde(default)]
+    pub lazy_baseline_units: u64,
     pub recent_buy_units: u64,
     pub recent_sell_units: u64,
     pub volume_24h_cents: i64,

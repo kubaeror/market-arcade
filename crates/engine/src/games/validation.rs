@@ -317,9 +317,32 @@ pub(crate) fn plan_upgrade_stake(
 #[allow(clippy::unnecessary_wraps)]
 pub(crate) fn apply_upgrade_stake_consumption(
     world: &mut World,
-    _profile_id: &str,
+    profile_id: &str,
     plan: &UpgradeStakePlan,
 ) -> Result<(), WorldError> {
+    let bucket = world.supply_owner_bucket(profile_id);
+    let mut next_ledger = world.supply_ledger.clone();
+    for instance_id in &plan.instance_ids {
+        if let Some(instance) = world.inventory.instances.get(instance_id) {
+            next_ledger
+                .record_burn(
+                    &instance.sku,
+                    1,
+                    bucket,
+                    Some(&instance.id),
+                    "game_upgrade_consume",
+                )
+                .map_err(WorldError::from)?;
+        }
+    }
+    for take in &plan.stack_takes {
+        if let Some(stack) = world.inventory.stacks.get(&take.stack_id) {
+            next_ledger
+                .record_burn(&stack.sku, take.qty, bucket, None, "game_upgrade_consume")
+                .map_err(WorldError::from)?;
+        }
+    }
+    world.supply_ledger = next_ledger;
     for instance_id in &plan.instance_ids {
         if let Some(instance) = world.inventory.instances.remove(instance_id) {
             world

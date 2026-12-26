@@ -228,6 +228,21 @@ impl crate::world::World {
         if total > reserve_before {
             return Err(WorldError::VaultReserveLow);
         }
+        {
+            let mut skus = std::collections::BTreeSet::new();
+            for line in &request.items {
+                if let Some(sku) = &line.sku {
+                    skus.insert(sku.clone());
+                } else if let Some(instance_id) = &line.instance_id
+                    && let Some(instance) = self.inventory.instances.get(instance_id)
+                {
+                    skus.insert(instance.sku.clone());
+                }
+            }
+            for sku in skus {
+                self.ensure_vault_house_supply(&sku)?;
+            }
+        }
         crate::economy::post_transfer(
             self,
             crate::vault::state::HOUSE_TREASURY_ACTOR,

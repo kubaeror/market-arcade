@@ -165,15 +165,34 @@ impl crate::world::World {
         let (instance, max_slots) = validate_craft_instance(self, profile_id, instance_id)?;
         let planned = plan_slots(&instance, max_slots, &requested, self, profile_id)?;
         // Consume sticker stacks using the standard sell plan, then attribute
-        // the consumed proportional basis to each planned sticker.
+        // the consumed proportional basis to each planned sticker. Validate
+        // every burn on a ledger clone before mutating inventory.
+        let mut planned_stacks = Vec::with_capacity(requested.len());
         for (sku, qty) in &requested {
             let plan =
                 self.plan_sell_for(TradePlatform::NonMarket, profile_id, sku, true, *qty, None)?;
-            if let crate::inventory::SellPlan::Stacks(takes) = &plan {
-                self.apply_stack_plan(profile_id, sku, takes)?;
-            }
-            self.record_supply_burn(sku, *qty, profile_id, None, "sticker_craft")?;
+            let takes = match plan {
+                crate::inventory::SellPlan::Stacks(takes) => takes,
+                crate::inventory::SellPlan::Instances(_) => Vec::new(),
+            };
+            planned_stacks.push((sku.clone(), *qty, takes));
         }
+        let mut next_ledger = self.supply_ledger.clone();
+        for (sku, qty, _) in &planned_stacks {
+            next_ledger
+                .record_burn(
+                    sku,
+                    *qty,
+                    self.supply_owner_bucket(profile_id),
+                    None,
+                    "sticker_craft",
+                )
+                .map_err(WorldError::from)?;
+        }
+        for (sku, _, takes) in &planned_stacks {
+            self.apply_stack_plan(profile_id, sku, takes)?;
+        }
+        self.supply_ledger = next_ledger;
         let mut applied = Vec::with_capacity(planned.len());
         for item in &planned {
             applied.push(AppliedSticker {

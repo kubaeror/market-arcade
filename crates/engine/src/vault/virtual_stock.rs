@@ -14,11 +14,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use domain::content::config::VaultConfig;
-use domain::enums::{LockKind, TradePlatform};
+use domain::enums::TradePlatform;
 use domain::rng::StreamRng;
 
 use crate::error::WorldError;
-use crate::inventory::{ItemInstance, StackTake};
+use crate::inventory::{ItemInstance, SellPlan, StackMintSpec, StackTake};
 use crate::items::provenance::InstanceProvenance;
 use crate::util::fnv1a;
 use crate::vault::floats::draw_unique_float_attributes;
@@ -335,6 +335,23 @@ fn construct_offer(
 /// the same RNG sequence as the curated seeder.
 #[must_use]
 pub fn virtual_offer_pool(world: &World, sku: &str) -> Vec<ItemInstance> {
+    virtual_offer_pool_inner(world, sku, None)
+}
+
+/// Generates at least `count` deterministic unique offers for a non-stackable
+/// SKU slot sequence `0..` using the same per-slot RNG sequence as
+/// [`virtual_offer_pool`] (extra slots support lazy materialization past
+/// burned tombstones without a 255-slot cap).
+#[must_use]
+pub fn virtual_offer_pool_with_count(world: &World, sku: &str, count: u64) -> Vec<ItemInstance> {
+    virtual_offer_pool_inner(world, sku, Some(count))
+}
+
+fn virtual_offer_pool_inner(
+    world: &World,
+    sku: &str,
+    requested_count: Option<u64>,
+) -> Vec<ItemInstance> {
     if !world.is_sku_retail_sellable(sku) {
         return Vec::new();
     }
@@ -347,11 +364,12 @@ pub fn virtual_offer_pool(world: &World, sku: &str) -> Vec<ItemInstance> {
     let supply_tier = world.vault_supply_tier(sku);
     let (unique_range, _) = initial_ranges(&world.rules.vault);
     let mut rng = virtual_rng(world.seed, sku);
-    let count = if let Some(tier) = supply_tier {
+    let baseline_count = if let Some(tier) = supply_tier {
         tier.base_units_for_category(false, &meta.category)
     } else {
         range_pick(unique_range.0, unique_range.1, &mut rng).max(1)
     };
+    let count = requested_count.unwrap_or(baseline_count);
     let cost = meta.seed_price_cents.max(1);
     let take = usize::try_from(count.min(u64::from(u32::MAX))).unwrap_or(usize::MAX);
     let mut offers = Vec::with_capacity(take);
@@ -433,6 +451,41 @@ impl World {
     pub fn vault_finite_supply(&self, sku: &str) -> bool {
         self.vault_supply_tier(sku)
             .is_some_and(SupplyTier::is_finite)
+    }
+
+    /// Whether `instance` is an unmaterialized-plan Vault house offer still in
+    /// the Retail Book's lazy baseline allocation.
+    #[must_use]
+    pub(crate) fn vault_is_lazy_baseline_instance(&self, instance: &ItemInstance) -> bool {
+        self.vault_virtual_stock_enabled()
+            && instance.owner_id == HOUSE_RETAIL_ACTOR
+            && instance.source == "vault_initial"
+            && parse_virtual_instance_id(&instance.id).is_some()
+    }
+
+    /// Whether `stack` is part of the Retail Book's lazy baseline allocation.
+    #[must_use]
+    pub(crate) fn vault_is_lazy_baseline_stack(&self, stack: &crate::inventory::ItemStack) -> bool {
+        self.vault_virtual_stock_enabled()
+            && stack.owner_id == HOUSE_RETAIL_ACTOR
+            && stack.source == "vault_initial"
+    }
+
+    /// Total live house-owned units for one SKU (lazy baseline + concrete).
+    #[must_use]
+    fn vault_total_house_qty(&self, sku: &str) -> u64 {
+        let mut total = 0u64;
+        for instance in self.inventory.instances.values() {
+            if instance.owner_id == HOUSE_RETAIL_ACTOR && instance.sku == sku {
+                total = total.saturating_add(1);
+            }
+        }
+        for stack in self.inventory.stacks.values() {
+            if stack.owner_id == HOUSE_RETAIL_ACTOR && stack.sku == sku && stack.qty > 0 {
+                total = total.saturating_add(stack.qty);
+            }
+        }
+        total
     }
 
     fn vault_derived_sku_state(&self, sku: &str) -> SkuVaultState {
@@ -610,6 +663,19 @@ impl World {
                 }
             }
         }
+        for plan in &plans {
+            if !plan.affected {
+                continue;
+            }
+            let materialized = self.vault_total_house_qty(&plan.sku) > 0
+                || self
+                    .supply_ledger
+                    .sku_supply(&plan.sku)
+                    .is_some_and(|supply| supply.minted_units > 0);
+            if materialized {
+                let _ = self.ensure_vault_house_supply(&plan.sku);
+            }
+        }
         let category_statuses = self.vault_all_category_statuses();
         for plan in plans {
             if !plan.affected || !self.vault.skus.contains_key(&plan.sku) {
@@ -743,22 +809,30 @@ impl World {
         virtual_offer_pool(self, sku)
             .into_iter()
             .filter(|offer| {
-                parse_virtual_instance_id(&offer.id)
-                    .is_some_and(|(_, offer_slot)| !sold.contains(&offer_slot))
+                parse_virtual_instance_id(&offer.id).is_some_and(|(_, offer_slot)| {
+                    !sold.contains(&offer_slot)
+                        && !self.inventory.instances.contains_key(&offer.id)
+                        && !self.supply_ledger.contains_unique_instance(&offer.id)
+                })
             })
             .take(usize::try_from(virtual_available).unwrap_or(usize::MAX))
             .find(|offer| offer.id == target_id)
     }
 
     /// Resolves either a concrete house offer instance or an available virtual
-    /// unique offer by id.
+    /// unique offer by id. Concrete inventory and registered unique ids are
+    /// authoritative; only untouched lazy baseline SKUs synthesize read-only
+    /// preview offers.
     #[must_use]
     pub fn vault_lookup_offer_instance(&self, instance_id: &str) -> Option<ItemInstance> {
         if let Some(instance) = self.inventory.instances.get(instance_id) {
             return Some(instance.clone());
         }
         let (sku, slot) = parse_virtual_instance_id(instance_id)?;
-        if !self.vault_virtual_stock_enabled() || instance_id != virtual_instance_id(sku, slot) {
+        if !self.vault_virtual_stock_enabled()
+            || instance_id != virtual_instance_id(sku, slot)
+            || self.supply_ledger.contains_unique_instance(instance_id)
+        {
             return None;
         }
         self.vault_offer_instance(sku, slot)
@@ -766,7 +840,7 @@ impl World {
 
     /// Lists currently available house retail unique offers for a SKU at the
     /// stored world time: concrete owned instances plus unsold deterministic
-    /// virtual offers.
+    /// lazy baseline offers for untouched SKUs.
     #[must_use]
     pub fn vault_available_offer_instances(&self, sku: &str) -> Vec<ItemInstance> {
         self.vault_available_offer_instances_at(sku, self.world_time_ms)
@@ -774,7 +848,8 @@ impl World {
 
     /// Lists currently available house retail unique offers for a SKU
     /// evaluated at an explicit time: concrete owned instances unlocked and
-    /// unescrowed at `now_ms`, plus unsold deterministic virtual offers.
+    /// unescrowed at `now_ms`, plus unsold deterministic lazy baseline offers
+    /// that have not been materialized into inventory or the unique registry.
     #[must_use]
     pub fn vault_available_offer_instances_at(&self, sku: &str, now_ms: i64) -> Vec<ItemInstance> {
         let mut out: Vec<ItemInstance> = self
@@ -797,8 +872,11 @@ impl World {
                 virtual_offer_pool(self, sku)
                     .into_iter()
                     .filter(|offer| {
-                        parse_virtual_instance_id(&offer.id)
-                            .is_some_and(|(_, slot)| !sold.contains(&slot))
+                        parse_virtual_instance_id(&offer.id).is_some_and(|(_, slot)| {
+                            !sold.contains(&slot)
+                                && !self.inventory.instances.contains_key(&offer.id)
+                                && !self.supply_ledger.contains_unique_instance(&offer.id)
+                        })
                     })
                     .take(usize::try_from(virtual_available).unwrap_or(usize::MAX)),
             );
@@ -807,7 +885,7 @@ impl World {
         out
     }
 
-    /// Records cumulative virtual stackable units sold by a virtual checkout.
+    /// Records cumulative lazy-baseline stackable units sold by checkout.
     pub(crate) fn vault_record_virtual_stack_sale(&mut self, sku: &str, qty: u64) {
         if qty == 0 {
             return;
@@ -817,126 +895,348 @@ impl World {
         state.virtual_sold_units = Some(current.saturating_add(qty));
     }
 
-    /// Marks one virtual unique slot sold and decrements tracked stock.
-    pub(crate) fn vault_sell_virtual_slot(&mut self, sku: &str, slot: u32) {
+    /// Marks one lazy-baseline unique slot sold (without changing stock; stock
+    /// is adjusted separately by the concrete inventory transfer).
+    pub(crate) fn vault_mark_offer_slot_sold(&mut self, sku: &str, slot: u32) {
         let state = self.vault_ensure_sku_state(sku);
         insert_sold_slot(&mut state.virtual_sold_slots, slot);
-        self.vault_adjust_stock(sku, -1);
     }
 
-    /// Sum of concrete house-owned units per SKU (inventory actually owned by
-    /// the Retail Book, excluding virtual baseline supply).
+    /// Sum of concrete house-owned units per SKU (house inventory excluding the
+    /// unmaterialized/baseline virtual allocation).
     #[must_use]
     pub fn vault_concrete_house_stock(&self) -> BTreeMap<String, u64> {
         let mut out = BTreeMap::new();
         for instance in self.inventory.instances.values() {
-            if instance.owner_id == HOUSE_RETAIL_ACTOR {
+            if instance.owner_id == HOUSE_RETAIL_ACTOR
+                && !self.vault_is_lazy_baseline_instance(instance)
+            {
                 *out.entry(instance.sku.clone()).or_insert(0) += 1;
             }
         }
         for stack in self.inventory.stacks.values() {
-            if stack.owner_id == HOUSE_RETAIL_ACTOR && stack.qty > 0 {
+            if stack.owner_id == HOUSE_RETAIL_ACTOR
+                && stack.qty > 0
+                && !self.vault_is_lazy_baseline_stack(stack)
+            {
                 *out.entry(stack.sku.clone()).or_insert(0) += stack.qty;
             }
         }
         out
     }
 
-    /// Concrete house-owned quantity for one SKU.
+    /// Concrete house-owned quantity for one SKU (excluding lazy baseline).
     #[must_use]
     pub fn vault_concrete_house_qty(&self, sku: &str) -> u64 {
         let mut total = 0u64;
         for instance in self.inventory.instances.values() {
-            if instance.owner_id == HOUSE_RETAIL_ACTOR && instance.sku == sku {
+            if instance.owner_id == HOUSE_RETAIL_ACTOR
+                && instance.sku == sku
+                && !self.vault_is_lazy_baseline_instance(instance)
+            {
                 total = total.saturating_add(1);
             }
         }
         for stack in self.inventory.stacks.values() {
-            if stack.owner_id == HOUSE_RETAIL_ACTOR && stack.sku == sku && stack.qty > 0 {
+            if stack.owner_id == HOUSE_RETAIL_ACTOR
+                && stack.sku == sku
+                && stack.qty > 0
+                && !self.vault_is_lazy_baseline_stack(stack)
+            {
                 total = total.saturating_add(stack.qty);
             }
         }
         total
     }
 
-    /// Plans a virtual-eligible stack sale from the house: consumes concrete
-    /// house stacks first and returns the remaining quantity sourced from
-    /// virtual baseline supply.
+    /// Materializes/records the deterministic house allocation for one SKU
+    /// into concrete house inventory and the supply ledger, or reconciles an
+    /// already-materialized house allocation to the current tracked stock
+    /// after tier/campaign/buyback changes. O(delta) and sparse: only touched
+    /// SKUs receive materialized stock. Returns the deterministic baseline
+    /// capacity units recorded in the ledger plan.
     ///
     /// # Errors
     ///
-    /// Returns structured ownership/lock/insufficient errors for concrete
-    /// stacks.
+    /// Returns [`WorldError::InvalidSku`] for unknown SKUs or ledger/validation
+    /// errors; nothing is mutated on ledger failure.
+    #[allow(clippy::too_many_lines)]
+    pub fn ensure_vault_house_supply(&mut self, sku: &str) -> Result<u64, WorldError> {
+        if !self.vault_virtual_stock_enabled() || !self.is_sku_retail_sellable(sku) {
+            return Ok(0);
+        }
+        let Some(meta) = self.catalog.sku(sku).cloned() else {
+            return Err(WorldError::InvalidSku(sku.to_string()));
+        };
+        let baseline = self.ensure_lazy_house_supply_baseline(sku)?;
+        let desired = self.vault_stock_units(sku);
+        let current = self.vault_total_house_qty(sku);
+        if desired > current {
+            let mut delta = desired.saturating_sub(current);
+            // Never lazily issue more than the deterministic baseline plan;
+            // extra concrete supply must come from real transfers/events.
+            delta = delta.min(baseline);
+            if delta > 0 {
+                if meta.stackable {
+                    let unit = meta.seed_price_cents.max(1);
+                    let basis = unit.saturating_mul(i64::try_from(delta).unwrap_or(i64::MAX));
+                    let _ = self.mint_stack_with_metadata(StackMintSpec {
+                        owner_id: HOUSE_RETAIL_ACTOR.to_string(),
+                        sku: sku.to_string(),
+                        qty: delta,
+                        cost_basis_total_cents: basis,
+                        source: "vault_initial".to_string(),
+                        origin_source: "vault_initial".to_string(),
+                        ..StackMintSpec::default()
+                    })?;
+                } else {
+                    let sold = self.vault_virtual_sold_slots(sku);
+                    let mut requested = delta
+                        .saturating_add(u64::try_from(sold.len()).unwrap_or(0))
+                        .saturating_add(16);
+                    let mut selected: Vec<ItemInstance> = Vec::new();
+                    for _ in 0..8 {
+                        selected.clear();
+                        for offer in virtual_offer_pool_with_count(self, sku, requested) {
+                            let Some((_, slot)) = parse_virtual_instance_id(&offer.id) else {
+                                continue;
+                            };
+                            if sold.contains(&slot)
+                                || self.inventory.instances.contains_key(&offer.id)
+                                || self.supply_ledger.contains_unique_instance(&offer.id)
+                            {
+                                continue;
+                            }
+                            selected.push(offer);
+                            if u64::try_from(selected.len()).unwrap_or(0) >= delta {
+                                break;
+                            }
+                        }
+                        if u64::try_from(selected.len()).unwrap_or(0) >= delta {
+                            break;
+                        }
+                        requested = requested.saturating_add(delta.saturating_add(16));
+                    }
+                    if u64::try_from(selected.len()).unwrap_or(0) < delta {
+                        return Err(WorldError::InvalidQty(format!(
+                            "unable to materialize {delta} unique house offers for `{sku}`"
+                        )));
+                    }
+                    selected.truncate(usize::try_from(delta).unwrap_or(usize::MAX));
+                    let mut next_ledger = self.supply_ledger.clone();
+                    for offer in &selected {
+                        next_ledger
+                            .record_mint_with_stackable(
+                                sku,
+                                1,
+                                crate::inventory::SupplyOwnerBucket::House,
+                                Some(&offer.id),
+                                "vault_initial",
+                                Some(false),
+                            )
+                            .map_err(WorldError::from)?;
+                    }
+                    self.supply_ledger = next_ledger;
+                    for offer in selected {
+                        let id = offer.id.clone();
+                        self.inventory.instances.insert(id.clone(), offer);
+                        self.inventory
+                            .on_instance_inserted(&id, HOUSE_RETAIL_ACTOR, sku);
+                    }
+                }
+            }
+        } else if desired < current {
+            self.burn_vault_house_units(sku, current - desired, "vault_supply_reconcile")?;
+        }
+        Ok(baseline)
+    }
+
+    /// Deterministically burns `qty` house-owned units for `sku`, preferring
+    /// lazy baseline units (so concrete buyback/event stock is preserved) and
+    /// validating the complete ledger burn on a clone before mutating storage.
+    #[allow(clippy::too_many_lines)]
+    fn burn_vault_house_units(
+        &mut self,
+        sku: &str,
+        qty: u64,
+        sink: &str,
+    ) -> Result<(), WorldError> {
+        if qty == 0 {
+            return Ok(());
+        }
+        let Some(meta) = self.catalog.sku(sku) else {
+            return Err(WorldError::InvalidSku(sku.to_string()));
+        };
+        let mut next_ledger = self.supply_ledger.clone();
+        if meta.stackable {
+            let mut candidates: Vec<(String, u64, bool)> = self
+                .inventory
+                .stacks
+                .values()
+                .filter(|stack| {
+                    stack.owner_id == HOUSE_RETAIL_ACTOR && stack.sku == sku && stack.qty > 0
+                })
+                .map(|stack| {
+                    (
+                        stack.id.clone(),
+                        stack.qty,
+                        self.vault_is_lazy_baseline_stack(stack),
+                    )
+                })
+                .collect();
+            // Prefer lazy-baseline stacks first (true before false) so
+            // concrete buyback/event stock is preserved.
+            candidates.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+            let mut left = qty;
+            let mut takes: Vec<(String, u64, bool)> = Vec::new();
+            for (id, available, lazy) in candidates {
+                if left == 0 {
+                    break;
+                }
+                let take = left.min(available);
+                takes.push((id, take, lazy));
+                left -= take;
+            }
+            if left > 0 {
+                return Err(WorldError::InvalidQty(format!(
+                    "cannot burn {qty} house stack units of `{sku}`: missing {left}"
+                )));
+            }
+            for (_, take, lazy) in &takes {
+                if *lazy {
+                    next_ledger
+                        .retract_lazy_house_mint(sku, *take, None, sink)
+                        .map_err(WorldError::from)?;
+                } else {
+                    next_ledger
+                        .record_burn(
+                            sku,
+                            *take,
+                            crate::inventory::SupplyOwnerBucket::House,
+                            None,
+                            sink,
+                        )
+                        .map_err(WorldError::from)?;
+                }
+            }
+            self.supply_ledger = next_ledger;
+            for (id, take, _) in takes {
+                if let Some(stack) = self.inventory.stacks.get_mut(&id) {
+                    let basis_take = crate::valuation::mul_div_sat(
+                        stack.cost_basis_total_cents,
+                        i64::try_from(take).unwrap_or(i64::MAX),
+                        i64::try_from(stack.qty).unwrap_or(1),
+                    );
+                    stack.qty = stack.qty.saturating_sub(take);
+                    stack.cost_basis_total_cents = stack
+                        .cost_basis_total_cents
+                        .saturating_sub(basis_take)
+                        .max(0);
+                    if stack.qty == 0 {
+                        let owner = stack.owner_id.clone();
+                        let stack_sku = stack.sku.clone();
+                        self.inventory.stacks.remove(&id);
+                        self.inventory.on_stack_removed(&id, &owner, &stack_sku);
+                    }
+                }
+            }
+        } else {
+            let mut candidates: Vec<(String, u32, bool)> = self
+                .inventory
+                .instances
+                .values()
+                .filter(|instance| instance.owner_id == HOUSE_RETAIL_ACTOR && instance.sku == sku)
+                .map(|instance| {
+                    let slot = parse_virtual_instance_id(&instance.id).map_or(0, |(_, slot)| slot);
+                    (
+                        instance.id.clone(),
+                        slot,
+                        self.vault_is_lazy_baseline_instance(instance),
+                    )
+                })
+                .collect();
+            // Prefer lazy-baseline offers first (true before false), highest
+            // slots first so concrete buyback instances and low slots stay.
+            candidates.sort_by(|a, b| {
+                b.2.cmp(&a.2)
+                    .then_with(|| b.1.cmp(&a.1))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            if u64::try_from(candidates.len()).unwrap_or(0) < qty {
+                return Err(WorldError::InvalidQty(format!(
+                    "cannot burn {qty} house instances of `{sku}`"
+                )));
+            }
+            let selected: Vec<(String, bool)> = candidates
+                .into_iter()
+                .take(usize::try_from(qty).unwrap_or(usize::MAX))
+                .map(|(id, _, lazy)| (id, lazy))
+                .collect();
+            for (id, lazy) in &selected {
+                if *lazy {
+                    next_ledger
+                        .retract_lazy_house_mint(sku, 1, Some(id), sink)
+                        .map_err(WorldError::from)?;
+                } else {
+                    next_ledger
+                        .record_burn(
+                            sku,
+                            1,
+                            crate::inventory::SupplyOwnerBucket::House,
+                            Some(id),
+                            sink,
+                        )
+                        .map_err(WorldError::from)?;
+                }
+            }
+            self.supply_ledger = next_ledger;
+            for (id, _) in selected {
+                if let Some(removed) = self.inventory.instances.remove(&id) {
+                    self.inventory.on_instance_removed(
+                        &removed.id,
+                        &removed.owner_id,
+                        &removed.sku,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Plans a stack sale from the materialized house inventory. Callers
+    /// materialize lazy baseline supply first; no phantom virtual units are
+    /// ever sold or minted on checkout.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured ownership/lock/insufficient errors for house stacks.
     pub(crate) fn vault_stack_supply_plan(
         &self,
         sku: &str,
         qty: u64,
     ) -> Result<(Vec<StackTake>, u64), WorldError> {
-        let concrete_total = self.vault_concrete_house_qty(sku);
-        let total_stock = self.vault_stock_units(sku);
-        let virtual_remaining = total_stock.saturating_sub(concrete_total);
-        let unlocked_concrete =
+        let unlocked =
             self.available_units_for(TradePlatform::NonMarket, HOUSE_RETAIL_ACTOR, sku, true);
-        let take_concrete = qty.min(unlocked_concrete);
-        let takes = if take_concrete > 0 {
-            match self.plan_sell_house(HOUSE_RETAIL_ACTOR, sku, true, take_concrete, None)? {
-                crate::inventory::SellPlan::Stacks(takes) => takes,
-                crate::inventory::SellPlan::Instances(_) => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
-        let virtual_qty = qty.saturating_sub(take_concrete);
-        if virtual_qty > virtual_remaining {
+        let available = self.vault_total_house_qty(sku).min(unlocked);
+        if available < qty {
             return Err(WorldError::VaultOutOfStock {
                 sku: sku.to_string(),
                 requested: qty,
-                available: total_stock,
+                available,
             });
         }
-        Ok((takes, virtual_qty))
-    }
-
-    /// Materializes a concrete buyer-owned unique instance from a virtual
-    /// unique offer, preserving deterministic attributes and checkout metadata.
-    ///
-    /// # Errors
-    ///
-    /// Returns inventory validation errors for malformed parameters.
-    #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
-    pub(crate) fn mint_virtual_purchase_instance(
-        &mut self,
-        buyer_id: &str,
-        offer: &ItemInstance,
-        price_cents: i64,
-        unlock_at_ms: i64,
-        promo_purchase: bool,
-    ) -> Result<String, WorldError> {
-        let id = self.mint_instance_scoped(
-            buyer_id,
-            &offer.sku,
-            offer.float_micro,
-            offer.wear.clone(),
-            offer.edition.clone(),
-            price_cents,
-            "vault_initial",
-            Some(unlock_at_ms),
-            Some(LockKind::Purchase),
-            TradePlatform::NonMarket.acquisition_lock_scope(),
-        )?;
-        self.apply_instance_attributes(
-            &id,
-            offer.pattern_seed.unwrap_or(0),
-            offer.pattern_tier.clone(),
-            offer.pattern_label.clone(),
-        );
-        if let Some(instance) = self.inventory.instances.get_mut(&id) {
-            instance.origin_source = "vault_initial".to_string();
-            instance.source = "vault".to_string();
-            instance.acquired_at_ms = self.world_time_ms;
-            instance.promo_purchase = promo_purchase;
+        let takes = match self.plan_sell_house(HOUSE_RETAIL_ACTOR, sku, true, qty, None)? {
+            SellPlan::Stacks(takes) => takes,
+            SellPlan::Instances(_) => Vec::new(),
+        };
+        if takes.iter().map(|take| take.qty).sum::<u64>() != qty {
+            return Err(WorldError::VaultOutOfStock {
+                sku: sku.to_string(),
+                requested: qty,
+                available,
+            });
         }
-        Ok(id)
+        Ok((takes, 0))
     }
 
     /// Deterministic virtual baseline stock for `sku` if it exists.

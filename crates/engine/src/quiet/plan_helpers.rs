@@ -146,10 +146,7 @@ pub(super) fn trust_slot_u64(values: &[u64], trust_level: u8, fallback: u64) -> 
 }
 
 pub(super) fn estimated_float_units(world: &crate::world::World, sku: &str) -> u64 {
-    world
-        .catalog
-        .sku(sku)
-        .map_or(25, |meta| if meta.stackable { 500 } else { 25 })
+    world.supply_float_view(sku).live_units.max(1)
 }
 
 /// Daily depth and single-ticket limits per trust level.

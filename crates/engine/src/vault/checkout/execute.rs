@@ -8,6 +8,7 @@ use crate::ledger::LedgerKind;
 use crate::market::OrderSide;
 use crate::mib::MibSignal;
 use crate::vault::state::HOUSE_RETAIL_ACTOR;
+use crate::vault::virtual_stock::parse_virtual_instance_id;
 use domain::enums::{LockKind, TradePlatform, Venue, Wallet};
 use domain::format_usd_cents;
 
@@ -65,6 +66,23 @@ impl crate::world::World {
                 required_cents: preview.total_cents,
                 available_cents: balance_before,
             });
+        }
+        {
+            let mut skus = std::collections::BTreeSet::new();
+            for line in &request.items {
+                if let Some(sku) = &line.sku {
+                    skus.insert(sku.clone());
+                } else if let Some(instance_id) = &line.instance_id {
+                    if let Some(instance) = self.inventory.instances.get(instance_id) {
+                        skus.insert(instance.sku.clone());
+                    } else if let Some((sku, _)) = parse_virtual_instance_id(instance_id) {
+                        skus.insert(sku.to_string());
+                    }
+                }
+            }
+            for sku in skus {
+                self.ensure_vault_house_supply(&sku)?;
+            }
         }
         let reserved_instance_ids: std::collections::BTreeSet<String> = preview
             .lines
@@ -157,84 +175,69 @@ impl crate::world::World {
                     .instance_id
                     .clone()
                     .ok_or_else(|| WorldError::InvalidQty("missing instance id".to_string()))?;
-                let virtual_offer = if self.inventory.instances.contains_key(&instance_id) {
-                    None
-                } else {
-                    Some(
-                        self.vault_lookup_offer_instance(&instance_id)
-                            .ok_or_else(|| WorldError::InstanceNotFound {
-                                instance_id: instance_id.clone(),
-                            })?,
-                    )
-                };
-                let (purchased_id, house_basis) = if let Some(offer) = virtual_offer {
-                    let slot = crate::vault::virtual_stock::parse_virtual_instance_id(&instance_id)
-                        .map(|(_, slot)| slot)
-                        .ok_or_else(|| WorldError::InstanceNotFound {
-                            instance_id: instance_id.clone(),
-                        })?;
-                    let new_id = self.mint_virtual_purchase_instance(
-                        profile_id,
-                        &offer,
-                        line.unit_price_cents,
-                        lock_until_ms,
-                        line.promo_id.is_some(),
-                    )?;
-                    self.vault_sell_virtual_slot(&sku, slot);
-                    (new_id, offer.cost_basis_cents)
-                } else {
-                    let house_basis = {
-                        let instance =
-                            self.inventory.instances.get(&instance_id).ok_or_else(|| {
-                                WorldError::InstanceNotFound {
-                                    instance_id: instance_id.clone(),
-                                }
-                            })?;
-                        if instance.owner_id != HOUSE_RETAIL_ACTOR {
-                            return Err(WorldError::VaultOutOfStock {
-                                sku: sku.clone(),
-                                requested: 1,
-                                available: 0,
-                            });
+                let house_basis = {
+                    let instance = self.inventory.instances.get(&instance_id).ok_or_else(|| {
+                        WorldError::VaultOutOfStock {
+                            sku: sku.clone(),
+                            requested: 1,
+                            available: 0,
                         }
-                        instance.cost_basis_cents
-                    };
-                    let old_owner = self
-                        .inventory
-                        .instances
-                        .get(&instance_id)
-                        .map(|instance| instance.owner_id.clone());
-                    if let Some(old_owner_id) = old_owner.as_deref() {
-                        self.record_supply_transfer(
-                            &sku,
-                            1,
-                            old_owner_id,
-                            profile_id,
-                            Some(&instance_id),
-                        )?;
+                    })?;
+                    if instance.owner_id != HOUSE_RETAIL_ACTOR {
+                        return Err(WorldError::VaultOutOfStock {
+                            sku: sku.clone(),
+                            requested: 1,
+                            available: 0,
+                        });
                     }
-                    if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
-                        instance.owner_id = profile_id.to_string();
-                        instance.escrow_order_id = None;
-                        instance.acquired_at_ms = self.world_time_ms;
-                        instance.apply_trade_lock(
-                            Some(lock_until_ms),
-                            Some(LockKind::Purchase),
-                            TradePlatform::NonMarket.acquisition_lock_scope(),
-                        );
-                        instance.cost_basis_cents = line.unit_price_cents;
-                        instance.preserve_origin_before_transfer();
-                        instance.source = "vault".to_string();
-                        instance.locker_id = None;
-                        instance.promo_purchase = line.promo_id.is_some();
-                    }
-                    if let Some(old_owner) = old_owner {
-                        self.inventory
-                            .on_instance_owner_changed(&instance_id, &old_owner);
-                    }
-                    self.vault_adjust_stock(&sku, -1);
-                    (instance_id, house_basis)
+                    instance.cost_basis_cents
                 };
+                let baseline_slot = self
+                    .inventory
+                    .instances
+                    .get(&instance_id)
+                    .filter(|instance| self.vault_is_lazy_baseline_instance(instance))
+                    .and_then(|_| parse_virtual_instance_id(&instance_id))
+                    .map(|(_, slot)| slot);
+                let old_owner = self
+                    .inventory
+                    .instances
+                    .get(&instance_id)
+                    .map(|instance| instance.owner_id.clone());
+                if let Some(old_owner_id) = old_owner.as_deref() {
+                    self.record_supply_transfer(
+                        &sku,
+                        1,
+                        old_owner_id,
+                        profile_id,
+                        Some(&instance_id),
+                    )?;
+                }
+                if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
+                    instance.owner_id = profile_id.to_string();
+                    instance.escrow_order_id = None;
+                    instance.collateral_id = None;
+                    instance.acquired_at_ms = self.world_time_ms;
+                    instance.apply_trade_lock(
+                        Some(lock_until_ms),
+                        Some(LockKind::Purchase),
+                        TradePlatform::NonMarket.acquisition_lock_scope(),
+                    );
+                    instance.cost_basis_cents = line.unit_price_cents;
+                    instance.preserve_origin_before_transfer();
+                    instance.source = "vault".to_string();
+                    instance.locker_id = None;
+                    instance.promo_purchase = line.promo_id.is_some();
+                }
+                if let Some(old_owner) = old_owner {
+                    self.inventory
+                        .on_instance_owner_changed(&instance_id, &old_owner);
+                }
+                self.vault_adjust_stock(&sku, -1);
+                if let Some(slot) = baseline_slot {
+                    self.vault_mark_offer_slot_sold(&sku, slot);
+                }
+                let purchased_id = instance_id;
                 let _ = self.record_public_trade_pedigree(
                     &purchased_id,
                     Venue::VaultRetail,
@@ -288,82 +291,82 @@ impl crate::world::World {
                 let mut house_basis = 0i64;
                 let mut first_purchased_id: Option<String> = None;
                 for offer in plan.offers {
-                    let purchased_id = if self.inventory.instances.contains_key(&offer.id) {
-                        let instance_id = offer.id.clone();
-                        let basis = {
-                            let instance =
-                                self.inventory.instances.get(&instance_id).ok_or_else(|| {
-                                    WorldError::InstanceNotFound {
-                                        instance_id: instance_id.clone(),
-                                    }
-                                })?;
-                            if instance.owner_id != HOUSE_RETAIL_ACTOR
-                                || instance.is_escrowed()
-                                || instance
+                    let instance_id = offer.id.clone();
+                    let baseline_slot = self
+                        .inventory
+                        .instances
+                        .get(&instance_id)
+                        .filter(|instance| {
+                            instance.owner_id == HOUSE_RETAIL_ACTOR
+                                && !instance.is_escrowed()
+                                && !instance
                                     .is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
-                            {
-                                return Err(WorldError::VaultOutOfStock {
-                                    sku: sku.clone(),
-                                    requested: qty,
-                                    available: 0,
-                                });
+                        })
+                        .ok_or_else(|| WorldError::VaultOutOfStock {
+                            sku: sku.clone(),
+                            requested: qty,
+                            available: 0,
+                        })
+                        .and_then(|instance| {
+                            if self.vault_is_lazy_baseline_instance(instance) {
+                                parse_virtual_instance_id(&instance_id)
+                                    .map(|(_, slot)| Some(slot))
+                                    .ok_or_else(|| WorldError::InstanceNotFound {
+                                        instance_id: instance_id.clone(),
+                                    })
+                            } else {
+                                Ok(None)
                             }
-                            instance.cost_basis_cents
-                        };
-                        let old_owner = self
-                            .inventory
-                            .instances
-                            .get(&instance_id)
-                            .map(|instance| instance.owner_id.clone());
-                        if let Some(old_owner_id) = old_owner.as_deref() {
-                            self.record_supply_transfer(
-                                &sku,
-                                1,
-                                old_owner_id,
-                                profile_id,
-                                Some(&instance_id),
-                            )?;
-                        }
-                        if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
-                            instance.owner_id = profile_id.to_string();
-                            instance.escrow_order_id = None;
-                            instance.collateral_id = None;
-                            instance.acquired_at_ms = self.world_time_ms;
-                            instance.apply_trade_lock(
-                                Some(lock_until_ms),
-                                Some(LockKind::Purchase),
-                                TradePlatform::NonMarket.acquisition_lock_scope(),
-                            );
-                            instance.cost_basis_cents = line.unit_price_cents;
-                            instance.preserve_origin_before_transfer();
-                            instance.source = "vault".to_string();
-                            instance.locker_id = None;
-                            instance.promo_purchase = promo_purchase;
-                        }
-                        if let Some(old_owner) = old_owner {
-                            self.inventory
-                                .on_instance_owner_changed(&instance_id, &old_owner);
-                        }
-                        self.vault_adjust_stock(&sku, -1);
-                        house_basis = house_basis.saturating_add(basis.max(0));
-                        instance_id
-                    } else {
-                        let (_, slot) =
-                            crate::vault::virtual_stock::parse_virtual_instance_id(&offer.id)
-                                .ok_or_else(|| WorldError::InstanceNotFound {
-                                    instance_id: offer.id.clone(),
-                                })?;
-                        let new_id = self.mint_virtual_purchase_instance(
-                            profile_id,
-                            &offer,
-                            line.unit_price_cents,
-                            lock_until_ms,
-                            promo_purchase,
-                        )?;
-                        self.vault_sell_virtual_slot(&sku, slot);
-                        house_basis = house_basis.saturating_add(offer.cost_basis_cents.max(0));
-                        new_id
+                        })?;
+                    let basis = {
+                        let instance =
+                            self.inventory.instances.get(&instance_id).ok_or_else(|| {
+                                WorldError::InstanceNotFound {
+                                    instance_id: instance_id.clone(),
+                                }
+                            })?;
+                        instance.cost_basis_cents
                     };
+                    let old_owner = self
+                        .inventory
+                        .instances
+                        .get(&instance_id)
+                        .map(|instance| instance.owner_id.clone());
+                    if let Some(old_owner_id) = old_owner.as_deref() {
+                        self.record_supply_transfer(
+                            &sku,
+                            1,
+                            old_owner_id,
+                            profile_id,
+                            Some(&instance_id),
+                        )?;
+                    }
+                    if let Some(instance) = self.inventory.instances.get_mut(&instance_id) {
+                        instance.owner_id = profile_id.to_string();
+                        instance.escrow_order_id = None;
+                        instance.collateral_id = None;
+                        instance.acquired_at_ms = self.world_time_ms;
+                        instance.apply_trade_lock(
+                            Some(lock_until_ms),
+                            Some(LockKind::Purchase),
+                            TradePlatform::NonMarket.acquisition_lock_scope(),
+                        );
+                        instance.cost_basis_cents = line.unit_price_cents;
+                        instance.preserve_origin_before_transfer();
+                        instance.source = "vault".to_string();
+                        instance.locker_id = None;
+                        instance.promo_purchase = promo_purchase;
+                    }
+                    if let Some(old_owner) = old_owner {
+                        self.inventory
+                            .on_instance_owner_changed(&instance_id, &old_owner);
+                    }
+                    self.vault_adjust_stock(&sku, -1);
+                    if let Some(slot) = baseline_slot {
+                        self.vault_mark_offer_slot_sold(&sku, slot);
+                    }
+                    house_basis = house_basis.saturating_add(basis.max(0));
+                    let purchased_id = instance_id;
                     let _ = self.record_public_trade_pedigree(
                         &purchased_id,
                         Venue::VaultRetail,
@@ -422,6 +425,17 @@ impl crate::world::World {
                     .iter()
                     .map(|take| take.qty)
                     .fold(0u64, u64::saturating_add);
+                let baseline_qty = takes
+                    .iter()
+                    .filter_map(|take| {
+                        self.inventory
+                            .stacks
+                            .get(&take.stack_id)
+                            .map(|stack| (stack, take.qty))
+                    })
+                    .filter(|(stack, _)| self.vault_is_lazy_baseline_stack(stack))
+                    .map(|(_, qty)| qty)
+                    .fold(0u64, u64::saturating_add);
                 let seed_price = self
                     .catalog
                     .sku(&sku)
@@ -473,7 +487,7 @@ impl crate::world::World {
                     },
                     concrete_qty,
                 )?;
-                self.vault_record_virtual_stack_sale(&sku, virtual_qty);
+                self.vault_record_virtual_stack_sale(&sku, baseline_qty);
                 self.vault_adjust_stock(&sku, -i64::try_from(qty).unwrap_or(i64::MAX));
                 if let Some(promo_id) = &line.promo_id {
                     self.consume_vault_promo(promo_id, qty);

@@ -208,7 +208,7 @@ they are kept in memory only and never serialized. Snapshots use serde
 defaults so newer fields hydrate older snapshots; server bootstrap hydrates
 derived catalog/seeds and legacy market anchors/content definitions.
 
-### Conserved supply ledger (T41a)
+### Conserved supply ledger (T41a/T41b)
 
 `World.supply_ledger` (`inventory/supply_ledger.rs`, sparse
 `BTreeMap<String, SkuSupply>` + global unique-instance registry) records
@@ -221,22 +221,28 @@ attempts that would abandon live unique records. Central inventory mint helpers
 (`mint_stack_with_metadata`/`mint_instance_scoped`) record true issuance
 atomically; internal moves/splits/collateral/escrow construction use the
 non-minting `construct_stack_with_metadata` path, and owner-changing stack or
-instance sales/buybacks record explicit ledger transfers (virtual stack sale
-remainder materializes as minted until T41b). Deterministic
-`ensure_lazy_house_supply_baseline` reuses virtual stock tier/config helpers once
-per SKU/seed/version and records a plan/baseline capacity only: it never
-increments minted/live owner buckets or creates live unique registry entries
-until T41b materializes via `record_mint`. The field is omitted from snapshots
-while empty so existing golden fixtures stay byte-identical. Hydration captures
-ledger absence before venue seeding/backfill: absent/empty ledgers rebuild via
-reconciliation after seeding, while persisted non-empty ledgers are validated
-against storage with `validate_supply_ledger` and fail closed with a structured
-`Snapshot` error on mismatch (no silent drift); explicit
-`reconcile_supply_ledger_from_world` remains available for deterministic repair
-(fresh-world init reconciles once). T41b wires all remaining venue flows and
-extends validation; T41a does not. Virtual unique offer ids use
-`vinst_<u32>_<sku>` and `SkuVaultState.virtual_sold_slots: Vec<u32>` (no 255
-slot cap; legacy JSON arrays remain compatible).
+instance sales/buybacks record explicit ledger transfers. Burn paths (container
+open/key consume, trade-up inputs, sticker craft, upgrader stake consume,
+profile purge) validate/commit the ledger burn atomically with storage removal.
+Deterministic `ensure_lazy_house_supply_baseline` reuses virtual stock
+tier/config helpers once per SKU/seed/version and records a plan/baseline
+capacity only; T41b `ensure_vault_house_supply` materializes the touched SKU's
+deterministic house allocation into concrete house stacks/unique offers (u32
+slot ids `vinst_<u32>_<sku>`, no 255-slot cap) via ledger mints, keeping all
+other SKUs sparse. Vault checkout/buyback, Shop trade, campaigns/booms and
+profiles move existing concrete units via ledger transfers (no phantom sale or
+re-mint); `PriceBook` tier reconciliation retracts/extends only lazy baseline
+mints (concrete buyback/event stock preserved; previously sold slots never
+reissued). Hydration captures ledger absence before venue seeding/backfill:
+absent/empty ledgers rebuild via reconciliation after seeding, while persisted
+non-empty ledgers are validated against all storage (inventory/stacks, Market
+order/iceberg escrow, live lot items, Quiet escrow, unique registry) with
+`validate_supply_ledger` and fail closed with a structured `Snapshot` error on
+mismatch; `reconcile_supply_ledger_from_world` remains available for
+deterministic repair. Real ledger-derived supply/float views are exposed by
+`World::supply_float_view`/`supply_float_views_for_skus` and
+`supply_ledger_summary` (with escrow/locked/collateral storage subsets) and
+served additively through the public float estimate endpoint.
 
 ### VAULT730 Games Arcade
 

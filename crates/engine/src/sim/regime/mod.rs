@@ -33,14 +33,11 @@ impl World {
         }
     }
 
-    /// Public Supply/Float estimate for one SKU (deterministic proxy plus
-    /// public vault stock and recent 24h tape flow).
+    /// Public Supply/Float estimate for one SKU: real ledger-derived supply
+    /// counters/floats plus public 24h tape flow.
     #[must_use]
     pub fn sim_float_estimate(&self, sku: &str) -> FloatEstimate {
-        let estimated_float = self
-            .catalog
-            .sku(sku)
-            .map_or(25, |meta| if meta.stackable { 500 } else { 25 });
+        let supply = self.supply_float_view(sku);
         let cutoff = self.world_time_ms.saturating_sub(86_400_000);
         let mut buy = 0u64;
         let mut sold = 0u64;
@@ -60,8 +57,21 @@ impl World {
         }
         FloatEstimate {
             sku: sku.to_string(),
-            estimated_float_units: estimated_float,
+            estimated_float_units: supply.float_units,
             vault_stock_units: self.vault_stock_units(sku),
+            minted_units: supply.minted_units,
+            burned_units: supply.burned_units,
+            live_units: supply.live_units,
+            player_units: supply.player_units,
+            agent_units: supply.agent_units,
+            house_units: supply.house_units,
+            venue_units: supply.venue_units,
+            unique_units: supply.unique_units,
+            escrowed_units: supply.escrowed_units,
+            locked_units: supply.locked_units,
+            collateral_units: supply.collateral_units,
+            float_units: supply.float_units,
+            lazy_baseline_units: supply.lazy_baseline_units,
             recent_buy_units: buy,
             recent_sell_units: sold,
             volume_24h_cents: volume,
