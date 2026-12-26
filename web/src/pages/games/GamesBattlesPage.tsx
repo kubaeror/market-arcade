@@ -40,6 +40,7 @@ function resultOutcomeRefs(result: BattleResultResponse): GameOutcomeRef[] {
       kind: entry.outcome.kind,
       item_id: entry.outcome.item_id,
       sku: entry.outcome.sku,
+      display_name: entry.outcome.display_name,
       estimated_value_cents: entry.outcome.estimated_value_cents,
     })),
   )
@@ -505,6 +506,7 @@ export function GamesBattlesPage() {
                       preferencesQuery.data?.auto_sell_threshold_cents ?? null
                     }
                     worldTimeMs={result.world_time_ms}
+                    nameForSku={(sku) => lookup.get(sku)?.name}
                   />
                 </div>
               )}

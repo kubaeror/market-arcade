@@ -19,6 +19,7 @@ const preview: ExchangePreview = {
       side: 'give',
       instance_id: 'inst_1',
       sku: 'skin-ak47-redline_ft_normal',
+      display_name: 'AK-47 | Redline (Field-Tested)',
       qty: 3,
       fvm_cents: 33,
       partner_value_cents: 32,
@@ -29,6 +30,7 @@ const preview: ExchangePreview = {
       side: 'receive',
       instance_id: null,
       sku: 'sticker-34_stack',
+      display_name: 'Sticker | Banana',
       qty: 5,
       fvm_cents: 33,
       partner_value_cents: 33,
@@ -70,6 +72,41 @@ describe('TradeConfirmDialog', () => {
     expect(screen.getByTestId('trade-confirm-give-lines')).toHaveTextContent(
       'AK-47 | Redline (Field-Tested) ×3',
     )
-    expect(screen.getByTestId('trade-confirm-receive-lines')).toHaveTextContent('Sticker #34 ×5')
+    expect(screen.getByTestId('trade-confirm-receive-lines')).toHaveTextContent(
+      'Sticker | Banana ×5',
+    )
+    expect(screen.queryByText(/sticker-34_stack/)).not.toBeInTheDocument()
+  })
+
+  it('resolves give and receive line names from a caller name map when payload names are absent', () => {
+    const previewWithoutNames: ExchangePreview = {
+      ...preview,
+      give_lines: [{ ...preview.give_lines[0]!, display_name: null }],
+      receive_lines: [{ ...preview.receive_lines[0]!, display_name: null }],
+    }
+    render(
+      <TradeConfirmDialog
+        open
+        partnerName="Trade Desk"
+        preview={previewWithoutNames}
+        submitError={null}
+        loading={false}
+        canSubmit
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+        nameForSku={(sku) =>
+          sku === 'skin-ak47-redline_ft_normal'
+            ? 'AK-47 | Redline (Field-Tested)'
+            : 'Sticker | Banana'
+        }
+      />,
+    )
+    expect(screen.getByTestId('trade-confirm-give-lines')).toHaveTextContent(
+      'AK-47 | Redline (Field-Tested) ×3',
+    )
+    expect(screen.getByTestId('trade-confirm-receive-lines')).toHaveTextContent(
+      'Sticker | Banana ×5',
+    )
+    expect(screen.queryByText(/Sticker #34/)).not.toBeInTheDocument()
   })
 })

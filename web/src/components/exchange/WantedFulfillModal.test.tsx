@@ -93,6 +93,35 @@ function renderModal() {
 }
 
 describe('WantedFulfillModal tradability guard', () => {
+  it('renders resolved catalog names in the modal title and criteria chips', () => {
+    hoisted.matches = [{ kind: 'stack', sku: 'sticker-34_stack', instance_id: null, qty: 2 }]
+    hoisted.inventory = [stickerItem]
+    hoisted.inventoryLoading = false
+    hoisted.inventoryError = null
+    const adWithNames = {
+      ...ad,
+      title: '',
+      criteria: { sku: 'crate-4669_stack', required_sticker_sku: 'sticker-34_stack' },
+      sku_display_name: 'CS20 Case',
+      required_sticker_display_name: 'Sticker | Banana',
+    } as unknown as WantedAdView
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <WantedFulfillModal ad={adWithNames} open onClose={vi.fn()} />
+        </ToastProvider>
+      </QueryClientProvider>,
+    )
+    expect(screen.getByRole('heading', { name: /CS20 Case/ })).toBeInTheDocument()
+    expect(screen.getByText('SKU: CS20 Case')).toBeInTheDocument()
+    expect(screen.getByText('Sticker: Sticker | Banana')).toBeInTheDocument()
+    expect(screen.queryByText(/Container #4669/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Sticker #34/)).not.toBeInTheDocument()
+  })
+
   it('does not preselect or display non-tradable matching inventory', () => {
     hoisted.matches = [{ kind: 'stack', sku: 'key-cs20_stack', instance_id: null, qty: 3 }]
     hoisted.inventory = [keyItem]

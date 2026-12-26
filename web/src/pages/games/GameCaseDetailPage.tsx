@@ -444,10 +444,12 @@ export function GameCaseDetailPage() {
                     kind: outcome.kind,
                     item_id: outcome.item_id,
                     sku: outcome.sku,
+                    display_name: outcome.display_name,
                     estimated_value_cents: outcome.estimated_value_cents,
                   }))}
                   thresholdDefault={preferencesQuery.data?.auto_sell_threshold_cents ?? null}
                   worldTimeMs={result.world_time_ms}
+                  nameForSku={(sku) => outcomeLookup.get(sku)?.name}
                 />
                 <div className="flex flex-wrap items-center gap-2">
                   <Link

@@ -44,7 +44,11 @@ export function GameOutcomeGrid({
       >
         {visible.map((outcome, index) => {
           const resolved = lookup?.get(outcome.sku)
-          const name = itemDisplayName({ name: resolved?.name, sku: outcome.sku })
+          const name = itemDisplayName({
+            display_name: outcome.display_name,
+            name: resolved?.name,
+            sku: outcome.sku,
+          })
           const variant = [
             outcome.kind === 'instance' ? 'Unique' : 'Stack ×1',
             outcome.float_micro != null ? `float ${formatFloatMicro(outcome.float_micro)}` : null,
@@ -73,9 +77,6 @@ export function GameOutcomeGrid({
               <div className="min-w-0 flex-1">
                 <p className="line-clamp-1 text-xs font-semibold text-text" title={name}>
                   {name}
-                </p>
-                <p className="num mt-0.5 truncate text-[10px] text-text3" title={outcome.sku}>
-                  {outcome.sku}
                 </p>
                 <p className="mt-1 truncate text-[10px] text-text3">{variant}</p>
                 <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1">

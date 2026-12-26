@@ -29,12 +29,13 @@ function conflictPreview(overrides: Partial<CheckoutPreviewResponse> = {}): Chec
       {
         index: 0,
         sku: 'sticker-34_stack',
+        display_name: 'Sticker | Banana',
         instance_id: null,
         expected_unit_price_cents: 36,
         current_unit_price_cents: 40,
         available: 24,
         reason: 'price_changed',
-        message: 'Price for sticker-34_stack changed to $0.40',
+        message: 'Price for sticker-34_stack changed to 40 cents',
       },
     ],
     total_cents: 80,
@@ -64,7 +65,10 @@ describe('CartConflictModal', () => {
     )
 
     expect(screen.getByText('Prices or stock changed')).toBeInTheDocument()
-    expect(screen.getByText('Price for sticker-34_stack changed to $0.40')).toBeInTheDocument()
+    expect(screen.getByText('Sticker | Banana')).toBeInTheDocument()
+    expect(screen.queryByText(/sticker-34_stack/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/40 cents/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Price for/)).not.toBeInTheDocument()
     expect(screen.getByText('Price changed')).toBeInTheDocument()
     expect(screen.queryByText('price changed')).not.toBeInTheDocument()
     expect(screen.getByText('$0.72')).toBeInTheDocument()
@@ -120,7 +124,36 @@ describe('CartConflictModal', () => {
       />,
     )
     expect(screen.getByText(/no longer available in the requested quantity/i)).toBeInTheDocument()
+    expect(screen.queryByText(/sticker-34_stack|Only 1 left in stock/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Confirm new total/ })).toBeDisabled()
+  })
+
+  it('resolves conflict rows through a caller name map when payload names are missing', () => {
+    render(
+      <CartConflictModal
+        open
+        preview={conflictPreview({
+          changed_lines: [
+            {
+              index: 0,
+              sku: 'crate-4669_stack',
+              instance_id: null,
+              expected_unit_price_cents: 100,
+              current_unit_price_cents: 120,
+              available: 2,
+              reason: 'price_changed',
+              message: 'Price for crate-4669_stack changed to 120 cents',
+            },
+          ],
+        })}
+        nameForSku={(sku) => (sku === 'crate-4669_stack' ? 'CS20 Case' : undefined)}
+        onConfirm={vi.fn()}
+        onReturn={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('CS20 Case')).toBeInTheDocument()
+    expect(screen.queryByText(/crate-4669_stack/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/120 cents/)).not.toBeInTheDocument()
   })
 
   it('shows the balance shortfall and blocks confirm when insufficient', () => {
@@ -163,6 +196,7 @@ describe('CartConflictModal', () => {
         {
           index: 0,
           sku: 'knife-vanilla_fn_normal',
+          display_name: '★ Nomad Knife | Vanilla',
           instance_id: null,
           expected_unit_price_cents: 9_000,
           current_unit_price_cents: 10_000,
@@ -183,7 +217,10 @@ describe('CartConflictModal', () => {
         onReturn={vi.fn()}
       />,
     )
-    expect(screen.getByText('Knife price changed')).toBeInTheDocument()
+    expect(screen.getByText('★ Nomad Knife | Vanilla')).toBeInTheDocument()
+    expect(screen.queryByText('Knife price changed')).not.toBeInTheDocument()
+    expect(screen.getByText('$90.00')).toBeInTheDocument()
+    expect(screen.getByText('$100.00')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Confirm new total · \$200\.00/ })).toBeEnabled()
   })
 })

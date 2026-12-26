@@ -40,4 +40,21 @@ describe('GameOutcomeGrid', () => {
       'skin-mystery_fn_normal',
     )
   })
+
+  it('prefers the payload catalog display_name over SKU fallback', () => {
+    render(
+      <GameOutcomeGrid
+        outcomes={[
+          makeOutcome({
+            sku: 'crate-4669_stack',
+            display_name: 'CS20 Case',
+            estimated_value_cents: 1_900,
+          }),
+        ]}
+      />,
+    )
+    expect(screen.getByText('CS20 Case')).toBeInTheDocument()
+    expect(screen.queryByText(/Container #4669/)).not.toBeInTheDocument()
+    expect(screen.queryByText('crate-4669_stack')).not.toBeInTheDocument()
+  })
 })

@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import type { ExchangeOffer } from '../../api/types'
+import type { ExchangeOffer, WantedAdView } from '../../api/types'
 import { HistoryPanel } from './HistoryPanel'
 
 const incomingLocalClosed: ExchangeOffer = {
@@ -31,6 +31,37 @@ const incomingLocalClosed: ExchangeOffer = {
   settlement: null,
 }
 
+const wantedAd: WantedAdView = {
+  id: 'wanted_000010',
+  poster_id: 'p_me',
+  poster_kind: 'profile',
+  poster_profile_id: 'p_me',
+  title: '',
+  criteria: { sku: 'crate-4669_stack', required_sticker_sku: 'sticker-34_stack' },
+  sku_display_name: 'CS20 Case',
+  required_sticker_display_name: 'Sticker | Banana',
+  quantity: 2,
+  remaining: 2,
+  filled_units: 0,
+  price_per_unit_cents: 100,
+  partial_fill: true,
+  escrow_remaining_cents: 200,
+  status: 'open',
+  created_at_ms: 1_000,
+  expires_at_ms: 50_000,
+  fills: [],
+  match_units: 0,
+  for_you: false,
+}
+
+vi.mock('../../hooks/useCatalogNames', () => ({
+  useCatalogNames: () =>
+    new Map([
+      ['crate-4669_stack', 'CS20 Case'],
+      ['sticker-34_stack', 'Sticker | Banana'],
+    ]),
+}))
+
 vi.mock('../../hooks/venueQueries', () => ({
   useExchangeOffers: () => ({
     data: { items: [incomingLocalClosed] },
@@ -45,7 +76,7 @@ vi.mock('../../hooks/venueQueries', () => ({
     refetch: vi.fn(),
   }),
   useMyWantedAds: () => ({
-    data: { items: [] },
+    data: { items: [wantedAd] },
     isLoading: false,
     isError: false,
     refetch: vi.fn(),
@@ -67,5 +98,10 @@ describe('HistoryPanel closed offers', () => {
     expect(within(table).queryByText('$11.11 → $22.22')).not.toBeInTheDocument()
     expect(within(table).queryByText('You')).not.toBeInTheDocument()
     expect(within(table).getByText(/Local profile/)).toBeInTheDocument()
+    expect(screen.getByText('CS20 Case wanted')).toBeInTheDocument()
+    expect(screen.getByText('SKU: CS20 Case')).toBeInTheDocument()
+    expect(screen.getByText('Sticker: Sticker | Banana')).toBeInTheDocument()
+    expect(screen.queryByText(/Container #4669/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Sticker #34/)).not.toBeInTheDocument()
   })
 })

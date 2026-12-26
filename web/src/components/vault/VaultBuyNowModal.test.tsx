@@ -87,6 +87,44 @@ describe('VaultBuyNowModal promo stock', () => {
     expect(screen.queryByText(/remaining/)).not.toBeInTheDocument()
   })
 
+  it('shows structured checkout conflict rows with catalog names, not raw server messages', async () => {
+    previewMock.mockResolvedValueOnce(
+      preview({
+        lines: [
+          {
+            ...preview().lines[0]!,
+            unit_price_cents: 50,
+            line_total_cents: 50,
+          },
+        ],
+        changed_lines: [
+          {
+            index: 0,
+            sku: 'sticker-34_stack',
+            display_name: 'Sticker | Banana',
+            instance_id: null,
+            expected_unit_price_cents: 48,
+            current_unit_price_cents: 50,
+            available: 2,
+            reason: 'price_changed',
+            message: 'Price for sticker-34_stack changed to 50 cents',
+          },
+        ],
+        total_cents: 50,
+        expected_total_cents: 48,
+        total_changed: true,
+        requires_confirmation: true,
+      }),
+    )
+    renderModal()
+    expect(await screen.findByText(/Price or stock changed/)).toBeInTheDocument()
+    expect(screen.getAllByText(/Sticker \| Banana/).length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText(/\$0\.48/)).toBeInTheDocument()
+    expect(screen.getAllByText(/\$0\.50/).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/sticker-34_stack/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/50 cents/)).not.toBeInTheDocument()
+  })
+
   it('shows Promo sold out when the preview effective units hit zero', async () => {
     previewMock.mockResolvedValueOnce(
       preview({

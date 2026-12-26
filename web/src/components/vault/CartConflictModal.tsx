@@ -4,7 +4,7 @@ import type { CheckoutPreviewResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { checkoutReasonLabel } from '../../lib/enumLabels'
 import { formatUsd } from '../../lib/format'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
@@ -21,12 +21,14 @@ export function CartConflictModal({
   onReturn,
   onConfirm,
   loading = false,
+  nameForSku,
 }: {
   open: boolean
   preview: CheckoutPreviewResponse | null
   onReturn: () => void
   onConfirm: () => void
   loading?: boolean
+  nameForSku?: (sku: string) => string | undefined
 }) {
   if (!preview) {
     return null
@@ -63,13 +65,24 @@ export function CartConflictModal({
       <div className="space-y-3">
         {preview.changed_lines.length > 0 ? (
           <ul className="space-y-2" data-testid="conflict-lines">
-            {preview.changed_lines.map((change) => (
+            {preview.changed_lines.map((change) => {
+              const displayName =
+                change.sku === 'total' || !change.sku
+                  ? change.sku === 'total'
+                    ? 'Order total'
+                    : itemDisplayName({ display_name: change.display_name })
+                  : itemDisplayName({
+                      display_name: change.display_name,
+                      name: nameForSku?.(change.sku),
+                      sku: change.sku,
+                    })
+              return (
               <li
                 key={`${change.index}-${change.reason}-${change.sku}`}
                 className="rounded-card border border-warn/25 bg-warn/[0.04] p-3 text-xs"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-text">{change.message}</span>
+                  <span className="font-medium text-text">{displayName}</span>
                   <Badge tone={change.reason === 'price_changed' ? 'warn' : 'loss'}>
                     {checkoutReasonLabel(change.reason)}
                   </Badge>
@@ -91,12 +104,10 @@ export function CartConflictModal({
                   <span className="num">
                     Available now: <span className="text-text2">{change.available}</span>
                   </span>
-                  <span className="num text-text3" title={change.sku}>
-                    {skuDisplayName(change.sku)}
-                  </span>
                 </div>
               </li>
-            ))}
+              )
+            })}
           </ul>
         ) : (
           <p className="rounded-card border border-warn/25 bg-warn/[0.04] p-3 text-xs text-warn">

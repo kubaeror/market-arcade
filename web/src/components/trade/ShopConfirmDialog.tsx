@@ -1,6 +1,7 @@
 import type { ShopTradePreview } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import {
   isShopRevalidatable,
   shopCardIssueReason,
@@ -53,6 +54,7 @@ export interface ShopConfirmDialogProps {
   onConfirm: () => void
   onRevalidate: () => void
   nameForLine?: (line: { sku: string; instance_id?: string | null }) => string
+  nameForSku?: (sku: string) => string | undefined
 }
 
 export function ShopConfirmDialog({
@@ -67,6 +69,7 @@ export function ShopConfirmDialog({
   onConfirm,
   onRevalidate,
   nameForLine,
+  nameForSku,
 }: ShopConfirmDialogProps) {
   const errorDetails = submitError != null ? shopErrorDetails(submitError) : null
   const errorChanges = shopConflictChanges(submitError)
@@ -77,6 +80,15 @@ export function ShopConfirmDialog({
   const warnings = shopPreviewWarnings(preview).filter(
     (warning) => warning !== noPayout && warning !== insufficientFunds && !isShopRevalidateWarning(warning),
   )
+  const resolvedLineName = (
+    line: { sku: string; instance_id?: string | null },
+    fallback: () => string,
+  ) =>
+    nameForLine?.(line) ??
+    (() => {
+      const mapped = nameForSku?.(line.sku)
+      return mapped ? itemDisplayName({ name: mapped, sku: line.sku }) : fallback()
+    })()
 
   return (
     <ConfirmDialog
@@ -123,7 +135,7 @@ export function ShopConfirmDialog({
             <ul className="list-disc space-y-0.5 pl-4">
               {changedLines.map((change, index) => (
                 <li key={`${change.reason}:${change.index}:${change.sku}:${index}`}>
-                  {shopChangeText(change)}
+                  {shopChangeText(change, nameForSku)}
                 </li>
               ))}
             </ul>
@@ -184,7 +196,7 @@ export function ShopConfirmDialog({
                     <div className="flex items-start justify-between gap-2">
                       <span className="min-w-0">
                         <span className="block truncate font-medium text-text">
-                          {nameForLine?.(line) ?? shopGiveLineLabel(line)}
+                          {resolvedLineName(line, () => shopGiveLineLabel(line))}
                         </span>
                         <span className="num text-micro text-text3">
                           ×{formatQty(line.qty)} · {formatUsd(line.unit_value_cents)} each ·
@@ -224,7 +236,7 @@ export function ShopConfirmDialog({
                     <div className="flex items-start justify-between gap-2">
                       <span className="min-w-0">
                         <span className="block truncate font-medium text-text">
-                          {nameForLine?.(line) ?? shopReceiveLineLabel(line)}
+                          {resolvedLineName(line, () => shopReceiveLineLabel(line))}
                         </span>
                         <span className="num text-micro text-text3">
                           ×{formatQty(line.qty)} · {formatUsd(line.unit_price_cents)} each

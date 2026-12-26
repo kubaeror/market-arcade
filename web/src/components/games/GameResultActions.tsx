@@ -42,14 +42,23 @@ export interface GameResultActionsProps {
   onDone?: () => void
   /** World time used to treat expired cached locks as inert. */
   worldTimeMs?: number
+  /** Optional screen-level catalog name resolver for SKU fallbacks. */
+  nameForSku?: (sku: string) => string | undefined
 }
 
 type DialogState =
   | { kind: 'single' }
   | { kind: 'batch'; mode: 'all' | 'below' }
 
-function outcomeName(outcome: GameOutcomeRef): string {
-  return itemDisplayName({ sku: outcome.sku })
+function outcomeName(
+  outcome: GameOutcomeRef,
+  nameForSku?: (sku: string) => string | undefined,
+): string {
+  return itemDisplayName({
+    display_name: outcome.display_name,
+    name: nameForSku?.(outcome.sku),
+    sku: outcome.sku,
+  })
 }
 
 function canonicalOutcomeKey(outcome: Pick<GameOutcomeRef, 'kind' | 'item_id'>): string {
@@ -96,6 +105,7 @@ export function GameResultActions({
   thresholdDefault = null,
   onDone,
   worldTimeMs = 0,
+  nameForSku,
 }: GameResultActionsProps) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -129,9 +139,32 @@ export function GameResultActions({
     return counts
   }, [outcomes])
   const outcomeLabel = (outcome: GameOutcomeRef): string => {
-    const name = outcomeName(outcome)
+    const name = outcomeName(outcome, nameForSku)
     const qty = outcomeCounts.get(canonicalOutcomeKey(outcome)) ?? 1
     return qty > 1 ? `${name} ×${qty}` : name
+  }
+  const lineName = (line: {
+    kind: string
+    item_id: string
+    sku: string
+    display_name?: string | null
+  }): string => {
+    if (line.display_name) {
+      return itemDisplayName({ display_name: line.display_name, sku: line.sku })
+    }
+    if (line.sku) {
+      const mapped = nameForSku?.(line.sku)
+      if (mapped) {
+        return itemDisplayName({ name: mapped, sku: line.sku })
+      }
+    }
+    const matching = outcomes.find(
+      (outcome) => outcome.item_id === line.item_id && outcome.kind === line.kind,
+    )
+    if (matching) {
+      return outcomeName(matching, nameForSku)
+    }
+    return itemDisplayName({ sku: line.sku })
   }
   const sellBlocked = useMemo(
     () =>
@@ -372,14 +405,23 @@ export function GameResultActions({
   const batchNeedsRetry =
     batchExecuteError != null && shouldRetryWithSameKey(batchExecuteError)
 
+  const failedItemLabel = (() => {
+    if (!isApiError(batchExecuteError)) {
+      return null
+    }
+    const itemId = batchExecuteError.extra<string>('item_id')
+    const failedOutcome = itemId
+      ? outcomes.find((outcome) => outcome.item_id === itemId)
+      : undefined
+    return failedOutcome ? outcomeLabel(failedOutcome) : itemId ? 'Item' : null
+  })()
   const executeErrorAlert = batchExecuteError != null && (
     <div role="alert" className="space-y-1 rounded-card border border-loss/30 bg-loss/8 px-3 py-2 text-xs text-loss">
       <p>{errorMessage(batchExecuteError)}</p>
       {isApiError(batchExecuteError) &&
-        (batchExecuteError.extra<string>('item_id') || batchExecuteError.extra<string>('item_code')) && (
+        (failedItemLabel || batchExecuteError.extra<string>('item_code')) && (
           <p className="num text-[11px]">
-            Item {batchExecuteError.extra<string>('item_id') ?? '—'} ·{' '}
-            {batchExecuteError.extra<string>('item_code') ?? '—'}
+            {failedItemLabel ?? 'Item'} · {batchExecuteError.extra<string>('item_code') ?? '—'}
           </p>
         )}
     </div>
@@ -483,8 +525,8 @@ export function GameResultActions({
       >
         <div className="space-y-3 text-xs">
           {singleOutcome && (
-            <p className="text-text2">
-              {outcomeLabel(singleOutcome)} · <span className="num text-text3">{singleOutcome.sku}</span>
+            <p className="text-text2" data-sku={singleOutcome.sku}>
+              {outcomeLabel(singleOutcome)}
             </p>
           )}
           {singleResult ? (
@@ -511,8 +553,18 @@ export function GameResultActions({
                 {singleTotal != null ? formatUsd(singleTotal) : '—'}
               </p>
               {singlePreview.data.lines.map((line) => (
-                <p key={`${line.instance_id ?? line.sku}:${line.index}`} className="text-[11px] text-text2">
-                  {itemDisplayName({ sku: line.sku })} · qty {line.qty} · {line.intake_state}
+                <p
+                  key={`${line.instance_id ?? line.sku}:${line.index}`}
+                  className="text-[11px] text-text2"
+                  data-line-sku={line.sku}
+                >
+                  {lineName({
+                    kind: line.kind,
+                    item_id: line.instance_id ?? line.sku,
+                    sku: line.sku,
+                    display_name: line.display_name,
+                  })}{' '}
+                  · qty {line.qty} · {line.intake_state}
                 </p>
               ))}
             </div>
@@ -633,10 +685,10 @@ export function GameResultActions({
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="truncate font-semibold text-text">
-                              {itemDisplayName({ sku: line.sku })}
+                              {lineName(line)}
                             </p>
                             <p className="num truncate text-[10px] text-text3">
-                              {line.item_id} · {line.sku} · qty ×{line.qty}
+                              qty ×{line.qty}
                             </p>
                           </div>
                           <div className="shrink-0 text-right">
@@ -664,7 +716,7 @@ export function GameResultActions({
                         )}
                         {line.error && (
                           <p className="mt-1 text-[10px] text-loss">
-                            {line.error.item_id} · {line.error.code} — {line.error.message}
+                            {lineName(line)} · {line.error.code} — {line.error.message}
                           </p>
                         )}
                       </li>

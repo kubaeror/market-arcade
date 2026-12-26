@@ -155,7 +155,15 @@ export function VaultCartLineRow({
           {changed && (
             <p className="mt-1.5 flex items-start gap-1.5 text-micro text-warn">
               <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden />
-              {changed.message}
+              <span>
+                {checkoutReasonLabel(changed.reason)}
+                {changed.expected_unit_price_cents != null &&
+                changed.expected_unit_price_cents !== changed.current_unit_price_cents
+                  ? `: ${formatUsd(changed.expected_unit_price_cents)} → ${formatUsd(changed.current_unit_price_cents)}`
+                  : changed.reason === 'out_of_stock'
+                    ? ` (${changed.available} available)`
+                    : ''}
+              </span>
             </p>
           )}
           {previewLine && !previewLine.valid && !changed && (

@@ -6,6 +6,7 @@ import { cn } from '../../lib/cn'
 import { formatCountdown, formatUsd, pluralWord } from '../../lib/format'
 import {
   formatWantedCriteria,
+  wantedAdNameContext,
   wantedAdTitle,
   wantedKindLabel,
   wantedMatchesLabel,
@@ -33,6 +34,7 @@ export interface WantedAdCardProps {
   contacts: Contact[]
   nowMs: number
   busy?: boolean
+  nameForSku?: (sku: string) => string | undefined
   onFulfill: (ad: WantedAdView) => void
   onCancel: (ad: WantedAdView) => void
 }
@@ -43,6 +45,7 @@ export function WantedAdCard({
   contacts,
   nowMs,
   busy = false,
+  nameForSku,
   onFulfill,
   onCancel,
 }: WantedAdCardProps) {
@@ -58,7 +61,7 @@ export function WantedAdCard({
         directory.label(ad.poster_profile_id ?? ad.poster_id, 'Trader')
   const initials = contact?.avatar.initials ?? posterName.slice(0, 2).toUpperCase()
   const open = ad.status === 'open' && ad.expires_at_ms > nowMs
-  const chips = formatWantedCriteria(ad.criteria)
+  const chips = formatWantedCriteria(ad.criteria, wantedAdNameContext(ad, nameForSku))
   const progress = wantedProgressPct(ad)
   const canFulfill = ad.for_you || ad.match_units > 0
 
@@ -78,7 +81,7 @@ export function WantedAdCard({
               <Badge tone="outline">{wantedKindLabel(ad.poster_kind)}</Badge>
             </div>
             <p className="mt-0.5 truncate text-body-lg text-text2">
-              {wantedAdTitle(ad)}
+              {wantedAdTitle(ad, nameForSku)}
             </p>
           </div>
         </div>

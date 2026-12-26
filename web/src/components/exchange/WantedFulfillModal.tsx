@@ -15,7 +15,7 @@ import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } fro
 import { isItemTradable } from '../../lib/tradability'
 import { lockAriaLabel, lockShortLabel } from '../../lib/locks'
 import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
-import { formatWantedCriteria } from '../../lib/wanted'
+import { formatWantedCriteria, wantedAdNameContext, wantedAdTitle } from '../../lib/wanted'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -33,9 +33,10 @@ export interface WantedFulfillModalProps {
   ad: WantedAdView | null
   open: boolean
   onClose: () => void
+  nameForSku?: (sku: string) => string | undefined
 }
 
-export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProps) {
+export function WantedFulfillModal({ ad, open, onClose, nameForSku }: WantedFulfillModalProps) {
   const queryClient = useQueryClient()
   const toast = useToast()
   const matchesQuery = useWantedMatches(open && ad ? ad.id : null)
@@ -234,7 +235,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
     !mutation.isPending &&
     !result
   const estimatedPayoutCents = selectedUnits * ad.price_per_unit_cents
-  const criteriaChips = formatWantedCriteria(ad.criteria)
+  const criteriaChips = formatWantedCriteria(ad.criteria, wantedAdNameContext(ad, nameForSku))
 
   const resetAndClose = () => {
     if (mutation.isPending) {
@@ -249,7 +250,11 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
       <Modal
         open={open}
         onClose={resetAndClose}
-        title={result ? 'Fulfillment complete' : `Fulfill wanted ad${ad.title ? ` · ${ad.title}` : ''}`}
+        title={
+          result
+            ? 'Fulfillment complete'
+            : `Fulfill wanted ad · ${wantedAdTitle(ad, nameForSku)}`
+        }
         description={
           result
             ? 'Items were delivered atomically and escrow paid to your Vault Balance.'

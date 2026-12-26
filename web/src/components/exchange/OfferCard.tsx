@@ -1,6 +1,12 @@
 import { ArrowDownLeft, ArrowUpRight, Clock3, MessageSquare, ShieldCheck } from 'lucide-react'
 
-import type { ExchangeOffer, InventoryItem, MarketItemSummary, PartnerInfo } from '../../api/types'
+import type {
+  ExchangeOffer,
+  InventoryItem,
+  MarketItemSummary,
+  OfferInstanceSummary,
+  PartnerInfo,
+} from '../../api/types'
 import { useActorDirectory } from '../../hooks/useActorDirectory'
 import { shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
@@ -96,6 +102,7 @@ export function OfferLinesGrid({
   stacks,
   inventoryNames,
   lookups,
+  instanceDetails,
   emptyLabel,
   worldTimeMs = 0,
 }: {
@@ -103,6 +110,7 @@ export function OfferLinesGrid({
   stacks: Array<{ sku: string; qty: number }>
   inventoryNames?: Map<string, string>
   lookups?: OfferItemLookups
+  instanceDetails?: Map<string, OfferInstanceSummary>
   emptyLabel: string
   worldTimeMs?: number
 }) {
@@ -113,6 +121,7 @@ export function OfferLinesGrid({
   const tiles: OfferItemTileProps[] = []
   for (const id of instances) {
     const inventoryItem = lookups?.inventoryById?.get(id)
+    const detail = instanceDetails?.get(id)
     const knownName = names.get(id)
     const label =
       inventoryItem != null
@@ -121,24 +130,27 @@ export function OfferLinesGrid({
             base_name: inventoryItem.base_name,
             sku: inventoryItem.sku,
           })
-        : knownName && !isRawItemId(knownName)
-          ? knownName
-          : instanceDisplayName(id)
-    const variant = inventoryItem
+        : detail != null
+          ? itemDisplayName({ display_name: detail.display_name, sku: detail.sku })
+          : knownName && !isRawItemId(knownName)
+            ? knownName
+            : instanceDisplayName(id)
+    const variantSource = inventoryItem ?? detail
+    const variant = variantSource
       ? tradeVariantLine({
-          kind: inventoryItem.kind,
-          edition: inventoryItem.edition,
-          wear: inventoryItem.wear,
-          float_micro: inventoryItem.float_micro,
+          kind: inventoryItem?.kind ?? 'instance',
+          edition: variantSource.edition,
+          wear: variantSource.wear,
+          float_micro: variantSource.float_micro,
           qty: 1,
         })
       : null
     tiles.push({
       label,
       qty: 1,
-      image: inventoryItem?.image,
-      rarityColor: inventoryItem?.rarity_color,
-      rarityName: inventoryItem?.rarity_name,
+      image: inventoryItem?.image ?? detail?.image,
+      rarityColor: inventoryItem?.rarity_color ?? detail?.rarity_color,
+      rarityName: inventoryItem?.rarity_name ?? detail?.rarity_name,
       variant: variant && !variant.startsWith('×') ? variant : null,
       lockLabel: inventoryItem ? lockShortLabel(inventoryItem, worldTimeMs) : null,
       lockTitle: inventoryItem ? lockAriaLabel(inventoryItem, worldTimeMs) : null,
@@ -240,6 +252,9 @@ export function OfferCard({
       ? offer.counter_profile_topup_cents ?? offer.profile_topup_cents
       : myTopup
   const names = inventoryNames ?? new Map<string, string>()
+  const instanceDetails = new Map(
+    (offer.instance_details ?? []).map((detail) => [detail.instance_id, detail]),
+  )
 
   return (
     <Card
@@ -321,6 +336,7 @@ export function OfferCard({
             stacks={giveStacks}
             inventoryNames={names}
             lookups={lookups}
+            instanceDetails={instanceDetails}
             emptyLabel="No items — Vault top-up only"
             worldTimeMs={worldTimeMs}
           />
@@ -340,6 +356,7 @@ export function OfferCard({
             stacks={receiveStacks}
             inventoryNames={names}
             lookups={lookups}
+            instanceDetails={instanceDetails}
             emptyLabel="No items — partner top-up only"
             worldTimeMs={worldTimeMs}
           />

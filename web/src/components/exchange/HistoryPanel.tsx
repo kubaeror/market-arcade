@@ -3,13 +3,19 @@ import { ArrowLeftRight, EyeOff, Gavel, History, Target } from 'lucide-react'
 
 import type { ExchangeOffer } from '../../api/types'
 import { useActorDirectory } from '../../hooks/useActorDirectory'
+import { useCatalogNames } from '../../hooks/useCatalogNames'
 import { shortRef } from '../../lib/actorLabels'
 import { useMyWantedAds, useExchangeOffers, useExchangePartners } from '../../hooks/venueQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import { offerStatusMeta, isIncomingOffer, partnerKindLabel } from '../../lib/exchange'
 import { formatQty, formatSignedUsd, formatUsd, formatWorldTime } from '../../lib/format'
-import { formatWantedCriteria, wantedAdTitle, wantedStatusLabel } from '../../lib/wanted'
+import {
+  formatWantedCriteria,
+  wantedAdNameContext,
+  wantedAdTitle,
+  wantedStatusLabel,
+} from '../../lib/wanted'
 import { Button } from '../ui/Button'
 import { Panel } from '../ui/Card'
 import { SkeletonRows } from '../ui/Skeleton'
@@ -38,6 +44,17 @@ export function HistoryPanel({
   )
   const myAds = useMemo(() => myAdsQuery.data?.items ?? [], [myAdsQuery.data?.items])
   const adsWithFills = useMemo(() => myAds.filter((ad) => ad.fills.length > 0), [myAds])
+  const adSkus = useMemo(
+    () =>
+      myAds.flatMap((ad) =>
+        [ad.criteria.sku, ad.criteria.base_id, ad.criteria.required_sticker_sku].filter(
+          (sku): sku is string => Boolean(sku),
+        ),
+      ),
+    [myAds],
+  )
+  const catalogNames = useCatalogNames(adSkus)
+  const nameForSku = (sku: string) => catalogNames.get(sku)
   const partners = useMemo(
     () => new Map((partnersQuery.data?.items ?? []).map((partner) => [partner.id, partner])),
     [partnersQuery.data?.items],
@@ -203,14 +220,19 @@ export function HistoryPanel({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="font-display text-xs font-semibold text-text">{wantedAdTitle(ad)}</p>
+                      <p className="font-display text-xs font-semibold text-text">
+                        {wantedAdTitle(ad, nameForSku)}
+                      </p>
                       <WantedStatusBadge status={ad.status} />
                       <span className="text-micro text-text3">
                         {ad.filled_units}/{ad.quantity} filled · {formatUsd(ad.price_per_unit_cents)}/unit
                       </span>
                     </div>
                     <div className="mt-1 flex flex-wrap gap-1">
-                      {formatWantedCriteria(ad.criteria).map((chip) => (
+                      {formatWantedCriteria(
+                        ad.criteria,
+                        wantedAdNameContext(ad, nameForSku),
+                      ).map((chip) => (
                         <span key={chip} className="rounded-full border border-line px-1.5 py-0.5 text-micro text-text3">
                           {chip}
                         </span>

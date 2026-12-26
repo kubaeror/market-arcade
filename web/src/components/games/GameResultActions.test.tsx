@@ -83,6 +83,7 @@ function renderActions(
     fetchImpl: (url: URL, init?: RequestInit) => Promise<Response> | Response
     onDone?: () => void
     worldTimeMs?: number
+    nameForSku?: (sku: string) => string | undefined
   },
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -108,6 +109,7 @@ function renderActions(
                     thresholdDefault={options.thresholdDefault}
                     worldTimeMs={options.worldTimeMs}
                     onDone={options.onDone}
+                    nameForSku={options.nameForSku}
                   />
                   <Probe />
                 </>
@@ -304,6 +306,7 @@ describe('GameResultActions', () => {
   it('shows per-item item_id and item_code errors and keeps positions on atomic failure', async () => {
     renderActions(multiple, {
       thresholdDefault: 5_000,
+      nameForSku: (sku) => (sku === 'skin-target' ? 'AK-47 | Target' : undefined),
       fetchImpl: (url) => {
         if (url.pathname === '/api/games/result-actions/sell-to-vault/preview') {
           return jsonResponse({ revision: 3, world_time_ms: 1_766_210_000_000, ...makeSellPreview() })
@@ -324,9 +327,120 @@ describe('GameResultActions', () => {
     })
     await user.click(screen.getByRole('button', { name: /Confirm sell/i }))
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('inst_2')
+    expect(alert).toHaveTextContent('AK-47 | Target')
+    expect(alert).not.toHaveTextContent('inst_2')
     expect(alert).toHaveTextContent('vault_buyback_suspended')
     expect(screen.getAllByTestId('game-sell-line')).toHaveLength(2)
+  })
+
+  it('resolves catalog names for outcome and sell preview labels without raw SKUs', async () => {
+    const named: GameOutcomeRef[] = [
+      {
+        kind: 'instance',
+        item_id: 'inst_1',
+        sku: 'crate-4669_stack',
+        display_name: 'CS20 Case',
+        estimated_value_cents: 1_900,
+      },
+    ]
+    renderActions(named, {
+      nameForSku: (sku) => (sku === 'crate-4669_stack' ? 'CS20 Case' : undefined),
+      fetchImpl: (url) => {
+        if (url.pathname === '/api/vault/buyback/preview') {
+          return jsonResponse({
+            ...buybackPreview(),
+            lines: [
+              {
+                ...buybackPreview().lines[0],
+                sku: 'crate-4669_stack',
+                display_name: 'CS20 Case',
+              },
+            ],
+          })
+        }
+        return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+      },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Sell to VAULT' }))
+    const dialog = await screen.findByRole('dialog', { name: /Sell to VAULT/i })
+    expect(within(dialog).getAllByText(/CS20 Case/).length).toBeGreaterThan(0)
+    expect(within(dialog).queryByText(/crate-4669_stack/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/Container #4669/)).not.toBeInTheDocument()
+  })
+
+  it('shows catalog names for batch sell preview lines and hide raw item ids/skus', async () => {
+    const named: GameOutcomeRef[] = [
+      {
+        kind: 'instance',
+        item_id: 'inst_container',
+        sku: 'crate-4669_stack',
+        display_name: 'CS20 Case',
+        estimated_value_cents: 1_900,
+      },
+      {
+        kind: 'stack',
+        item_id: 'stk_sticker',
+        sku: 'sticker-34_stack',
+        display_name: 'Sticker | Banana',
+        estimated_value_cents: 600,
+      },
+    ]
+    const previewLines = [
+      {
+        kind: 'instance',
+        item_id: 'inst_container',
+        sku: 'crate-4669_stack',
+        display_name: 'CS20 Case',
+        qty: 1,
+        current_intrinsic_value_cents: 1_900,
+        selected: true,
+        skip_reason: null,
+        buyback_unit_cents: 1_500,
+        buyback_total_cents: 1_500,
+        error: null,
+      },
+      {
+        kind: 'stack',
+        item_id: 'stk_sticker',
+        sku: 'sticker-34_stack',
+        display_name: null,
+        qty: 1,
+        current_intrinsic_value_cents: 600,
+        selected: false,
+        skip_reason: 'threshold_not_met',
+        buyback_unit_cents: null,
+        buyback_total_cents: null,
+        error: null,
+      },
+    ]
+    renderActions(named, {
+      nameForSku: (sku) => (sku === 'sticker-34_stack' ? 'Sticker | Banana' : undefined),
+      fetchImpl: (url) => {
+        if (url.pathname === '/api/games/result-actions/sell-to-vault/preview') {
+          return jsonResponse({
+            revision: 3,
+            world_time_ms: 1_766_210_000_000,
+            lines: previewLines,
+            selected_count: 1,
+            total_proceeds_cents: 1_500,
+            wallet_vault_cents: 100_000,
+            can_execute: true,
+          })
+        }
+        return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+      },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Sell to VAULT' }))
+    await waitFor(() => expect(screen.getAllByTestId('game-sell-line')).toHaveLength(2))
+    const lines = screen.getAllByTestId('game-sell-line')
+    expect(lines[0]).toHaveTextContent('CS20 Case')
+    expect(lines[0]).not.toHaveTextContent('crate-4669_stack')
+    expect(lines[0]).not.toHaveTextContent('inst_container')
+    expect(lines[1]).toHaveTextContent('Sticker | Banana')
+    expect(lines[1]).not.toHaveTextContent('sticker-34_stack')
+    expect(lines[1]).not.toHaveTextContent('stk_sticker')
   })
 
   it('reuses Market listing flow for single and multiple outcomes; disables blocked items', async () => {

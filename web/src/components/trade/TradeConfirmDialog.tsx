@@ -33,6 +33,8 @@ export interface TradeConfirmDialogProps {
   /** Explicit warning when the partner is predicted to decline. */
   declineWarning?: boolean
   message?: string
+  /** Optional screen-level name resolver when preview lines lack names. */
+  nameForSku?: (sku: string) => string | undefined
 }
 
 export function TradeConfirmDialog({
@@ -50,9 +52,16 @@ export function TradeConfirmDialog({
   decision,
   declineWarning = false,
   message,
+  nameForSku,
 }: TradeConfirmDialogProps) {
   const decisionMeta = decision ? exchangePreviewDecisionMeta(decision) : null
   const previewBlockers = offerPreviewBlockers(preview)
+  const lineName = (line: { sku: string; display_name?: string | null }) =>
+    itemDisplayName({
+      display_name: line.display_name,
+      name: nameForSku?.(line.sku),
+      sku: line.sku,
+    })
   return (
     <ConfirmDialog
       open={open && preview != null}
@@ -91,7 +100,7 @@ export function TradeConfirmDialog({
               <p className="micro-label text-text3">You give</p>
               {preview.give_lines.map((line, index) => (
                 <p key={`give:${index}:${line.instance_id ?? line.sku}`}>
-                  {itemDisplayName({ sku: line.sku })} ×{line.qty}
+                  {lineName(line)} ×{line.qty}
                 </p>
               ))}
             </div>
@@ -101,7 +110,7 @@ export function TradeConfirmDialog({
               <p className="micro-label text-text3">You receive</p>
               {preview.receive_lines.map((line, index) => (
                 <p key={`receive:${index}:${line.instance_id ?? line.sku}`}>
-                  {itemDisplayName({ sku: line.sku })} ×{line.qty}
+                  {lineName(line)} ×{line.qty}
                 </p>
               ))}
             </div>

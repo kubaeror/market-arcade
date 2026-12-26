@@ -9,6 +9,7 @@ import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import type { CheckoutPreviewResponse, CheckoutResultResponse } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { checkoutReasonLabel } from '../../lib/enumLabels'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { formatUsd, formatWorldTime } from '../../lib/format'
 import {
@@ -303,9 +304,27 @@ export function VaultBuyNowModal({
                   </p>
                   {preview.changed_lines.length > 0 ? (
                     <ul className="space-y-1 text-micro">
-                      {preview.changed_lines.map((change) => (
-                        <li key={`${change.index}-${change.reason}`}>{change.message}</li>
-                      ))}
+                      {preview.changed_lines.map((change) => {
+                        const changeName =
+                          change.sku === 'total' || !change.sku
+                            ? 'Order total'
+                            : itemDisplayName({
+                                display_name: change.display_name,
+                                name: target.name,
+                                sku: change.sku,
+                              })
+                        return (
+                          <li key={`${change.index}-${change.reason}`}>
+                            <span className="font-medium">{changeName}</span> ·{' '}
+                            {checkoutReasonLabel(change.reason)}
+                            {change.expected_unit_price_cents != null &&
+                            change.expected_unit_price_cents !==
+                              change.current_unit_price_cents
+                              ? ` · ${formatUsd(change.expected_unit_price_cents)} → ${formatUsd(change.current_unit_price_cents)}`
+                              : ''}
+                          </li>
+                        )
+                      })}
                     </ul>
                   ) : (
                     <p className="text-micro">

@@ -107,6 +107,55 @@ describe('WantedAdCard', () => {
     expect(screen.getByText(/No matching inventory/i)).toBeInTheDocument()
   })
 
+  it('uses resolved catalog names for generated titles and criteria chips', () => {
+    render(
+      <WantedAdCard
+        ad={{
+          ...ad,
+          title: '',
+          criteria: {
+            sku: 'crate-4669_stack',
+            required_sticker_sku: 'sticker-34_stack',
+          },
+          sku_display_name: 'CS20 Case',
+          required_sticker_display_name: 'Sticker | Banana',
+        }}
+        profileId="p_me"
+        contacts={[contact]}
+        nowMs={1_000}
+        onFulfill={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('CS20 Case wanted')).toBeInTheDocument()
+    expect(screen.getByText('SKU: CS20 Case')).toBeInTheDocument()
+    expect(screen.getByText('Sticker: Sticker | Banana')).toBeInTheDocument()
+    expect(screen.queryByText(/Container #4669/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Sticker #34/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/crate-4669_stack/)).not.toBeInTheDocument()
+  })
+
+  it('resolves criteria names from a caller name map when payload names are absent', () => {
+    render(
+      <WantedAdCard
+        ad={{
+          ...ad,
+          title: '',
+          criteria: { sku: 'crate-4669_stack' },
+        }}
+        profileId="p_me"
+        contacts={[contact]}
+        nowMs={1_000}
+        nameForSku={(sku) => (sku === 'crate-4669_stack' ? 'CS20 Case' : undefined)}
+        onFulfill={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('CS20 Case wanted')).toBeInTheDocument()
+    expect(screen.getByText('SKU: CS20 Case')).toBeInTheDocument()
+    expect(screen.queryByText(/Container #4669/)).not.toBeInTheDocument()
+  })
+
   it('uses safe role fallbacks instead of raw profile ids when names are unavailable', () => {
     render(
       <WantedAdCard

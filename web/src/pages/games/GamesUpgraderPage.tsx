@@ -433,11 +433,13 @@ export function GamesUpgraderPage() {
                         kind: result.delivered.kind,
                         item_id: result.delivered.item_id,
                         sku: result.delivered.sku,
+                        display_name: result.delivered.display_name,
                         estimated_value_cents: result.delivered.estimated_value_cents,
                       },
                     ]}
                     thresholdDefault={preferencesQuery.data?.auto_sell_threshold_cents ?? null}
                     worldTimeMs={result.world_time_ms}
+                    nameForSku={(sku) => deliveredLookup.get(sku)?.name}
                   />
                 </div>
               ) : (

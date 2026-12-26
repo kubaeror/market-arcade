@@ -258,6 +258,17 @@ export function SellToVaultModal({
     setSelection(next)
   }
 
+  const candidateNames = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const candidate of candidates) {
+      if (candidate.name) {
+        map.set(candidate.sku, candidate.name)
+        map.set(candidate.id, candidate.name)
+      }
+    }
+    return map
+  }, [candidates])
+
   const primaryCandidate = selectedLines[0]?.candidate ?? null
   const primaryName = primaryCandidate
     ? itemDisplayName({ name: primaryCandidate.name, sku: primaryCandidate.sku })
@@ -421,6 +432,10 @@ export function SellToVaultModal({
             shownReserveMultiplierBps={shownReserveMultiplierBps}
             now={now}
             onRetryPreview={() => setReloadNonce((value) => value + 1)}
+            nameForSku={(sku, instanceId) =>
+              (instanceId ? candidateNames.get(instanceId) : undefined) ??
+              candidateNames.get(sku)
+            }
           />
         </div>
       )}

@@ -137,6 +137,44 @@ const preview: ShopTradePreview = {
   receive_item_count: 1,
 }
 
+describe('shop naming helpers', () => {
+  it('resolves change and issue labels from payload names or the caller map without raw SKUs', () => {
+    const change = {
+      index: 0,
+      sku: 'sticker-34_stack',
+      display_name: 'Sticker | Banana',
+      instance_id: null,
+      expected_unit_price_cents: 100,
+      current_unit_price_cents: 120,
+      available: 2,
+      reason: 'price_changed',
+      message: 'Price for sticker-34_stack changed to 120 cents',
+    }
+    expect(shopChangeText(change)).toBe('Sticker | Banana: price changed from $1.00 to $1.20')
+    expect(
+      shopChangeText(
+        { ...change, display_name: null } as never,
+        (sku: string) => (sku === 'sticker-34_stack' ? 'Sticker | Banana' : undefined),
+      ),
+    ).toBe('Sticker | Banana: price changed from $1.00 to $1.20')
+    expect(
+      shopIssueLabel(
+        { code: 'out_of_stock', message: 'raw', sku: 'sticker-34_stack', display_name: null },
+        (sku: string) => (sku === 'sticker-34_stack' ? 'Sticker | Banana' : undefined),
+      ),
+    ).toBe('Sticker | Banana is out of stock.')
+    expect(
+      shopIssueLabel(
+        {
+          code: 'shop_trade_conflict',
+          message: 'Price for sticker-34_stack changed to 1300 cents',
+        },
+        () => undefined,
+      ),
+    ).toBe('Prices, totals, promo or stock changed. Review the updated quote before confirming.')
+  })
+})
+
 describe('shop helpers', () => {
   it('adapts shop catalog items to CS.MONEY cards with promo/stock fields', () => {
     const card = cardFromShopItem(promoItem)

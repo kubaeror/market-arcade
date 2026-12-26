@@ -5,7 +5,7 @@ import { editionLabel, wearLabel } from './catalogFacets'
 import { actorDisplayName, type ActorLabelOptions } from './actorLabels'
 import { formatFloatMicro, pluralWord } from './format'
 import { patternTierLabel } from './enumLabels'
-import { skuDisplayName } from './skuDisplay'
+import { itemDisplayName } from './skuDisplay'
 
 const FEATURE_CHIPS: Array<keyof WantedCriteria> = [
   'certified_only',
@@ -13,13 +13,46 @@ const FEATURE_CHIPS: Array<keyof WantedCriteria> = [
   'crafted_only',
 ]
 
+export interface WantedNameContext {
+  nameForSku?: (sku: string) => string | undefined
+  skuName?: string | null
+  baseName?: string | null
+  stickerName?: string | null
+}
+
+function wantedCriteriaNames(ad: Pick<
+  WantedAdView,
+  'sku_display_name' | 'base_display_name' | 'required_sticker_display_name'
+>): WantedNameContext {
+  return {
+    skuName: ad.sku_display_name,
+    baseName: ad.base_display_name,
+    stickerName: ad.required_sticker_display_name,
+  }
+}
+
 /** Turns Wanted criteria into concise chip labels for cards and modals. */
-export function formatWantedCriteria(criteria: WantedCriteria): string[] {
+export function formatWantedCriteria(
+  criteria: WantedCriteria,
+  context: WantedNameContext = {},
+): string[] {
   const chips: string[] = []
   if (criteria.sku) {
-    chips.push(`SKU: ${skuDisplayName(criteria.sku)}`)
+    chips.push(
+      `SKU: ${itemDisplayName({
+        display_name: context.skuName,
+        name: context.nameForSku?.(criteria.sku),
+        sku: criteria.sku,
+      })}`,
+    )
   } else if (criteria.base_id) {
-    chips.push(`Base: ${skuDisplayName(criteria.base_id)}`)
+    chips.push(
+      `Base: ${itemDisplayName({
+        display_name: context.baseName,
+        name: context.nameForSku?.(criteria.base_id),
+        sku: criteria.base_id,
+      })}`,
+    )
   }
   if (criteria.wear) {
     chips.push(`Wear: ${wearLabel(criteria.wear) ?? criteria.wear}`)
@@ -39,7 +72,13 @@ export function formatWantedCriteria(criteria: WantedCriteria): string[] {
     chips.push(`≥ ${criteria.min_stickers} ${pluralWord(criteria.min_stickers, 'sticker')}`)
   }
   if (criteria.required_sticker_sku) {
-    chips.push(`Sticker: ${skuDisplayName(criteria.required_sticker_sku)}`)
+    chips.push(
+      `Sticker: ${itemDisplayName({
+        display_name: context.stickerName,
+        name: context.nameForSku?.(criteria.required_sticker_sku),
+        sku: criteria.required_sticker_sku,
+      })}`,
+    )
   }
   for (const key of FEATURE_CHIPS) {
     if (criteria[key]) {
@@ -116,17 +155,39 @@ export function wantedPosterLabel(
 }
 
 export function wantedAdTitle(
-  ad: Pick<WantedAdView, 'title' | 'criteria'>,
+  ad: Pick<WantedAdView, 'title' | 'criteria'> &
+    Partial<Pick<WantedAdView, 'sku_display_name' | 'base_display_name'>>,
+  nameForSku?: (sku: string) => string | undefined,
 ): string {
   const title = ad.title?.trim()
   if (title) {
     return title
   }
-  const target = ad.criteria.sku ?? ad.criteria.base_id
-  if (target) {
-    return `${skuDisplayName(target)} wanted`
+  if (ad.criteria.sku) {
+    return `${itemDisplayName({
+      display_name: ad.sku_display_name,
+      name: nameForSku?.(ad.criteria.sku),
+      sku: ad.criteria.sku,
+    })} wanted`
+  }
+  if (ad.criteria.base_id) {
+    return `${itemDisplayName({
+      display_name: ad.base_display_name,
+      name: nameForSku?.(ad.criteria.base_id),
+      sku: ad.criteria.base_id,
+    })} wanted`
   }
   return 'Wanted ad'
+}
+
+export function wantedAdNameContext(
+  ad: Pick<
+    WantedAdView,
+    'sku_display_name' | 'base_display_name' | 'required_sticker_display_name'
+  >,
+  nameForSku?: (sku: string) => string | undefined,
+): WantedNameContext {
+  return { ...wantedCriteriaNames(ad), nameForSku }
 }
 
 export function wantedMatchesLabel(ad: Pick<WantedAdView, 'match_units' | 'remaining'>): string {

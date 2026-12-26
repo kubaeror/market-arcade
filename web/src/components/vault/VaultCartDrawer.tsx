@@ -284,6 +284,7 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
       <CartConflictModal
         open={conflictOpen && previewFresh && conflictReview}
         preview={activePreview}
+        nameForSku={(sku) => cart.lines.find((line) => line.sku === sku)?.name}
         loading={submitting}
         onReturn={() => {
           setConflictOpen(false)
