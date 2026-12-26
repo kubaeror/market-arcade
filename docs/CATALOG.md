@@ -735,6 +735,21 @@ Negative tests mutate a valid catalog to prove each corruption fails
 
 Minimum per-category counts enforced: `knives` ≥ 10, `gloves` ≥ 6, `rifles` ≥ 20, `pistols` ≥ 12, `smgs` ≥ 10, `heavy` ≥ 8, `stickers` ≥ 15, `cases_capsules` ≥ 8, `keys` ≥ 5, `collectibles` ≥ 5, `charms` ≥ 12, `agents` ≥ 10, `music_kits` ≥ 10, `pins` ≥ 12, `patches` ≥ 10, `graffiti` ≥ 10.
 
+## Offline audit and drift report
+
+```sh
+cargo run -p importer -- audit-catalog --data-dir data
+cargo run -p importer -- audit-catalog --data-dir data --json
+```
+
+`audit-catalog` is an offline, read-only audit of `data/catalog.json` (no images,
+pricebook, database or network access). It emits deterministic per-category counts,
+container availability and odds coverage, the documented excluded base ids, the
+non-tradable policy summary and the sorted catalog quality lint issues. `--json` prints
+stable pretty JSON suitable for CI diffs; any issue (missing names/images/odds,
+unobtainable container, undocumented non-tradable category, excluded id present) exits
+nonzero.
+
 ## Regenerating
 
 ```sh

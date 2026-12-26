@@ -34,6 +34,8 @@ enum Command {
     ImportCatalog(ImportCatalogArgs),
     /// Validate data/catalog.json and data/images against all catalog invariants
     Validate(ValidateArgs),
+    /// Run the offline deterministic catalog audit and drift report
+    AuditCatalog(AuditCatalogArgs),
     /// Generate the deterministic content data pack into data/content/
     GenContent(GenContentArgs),
     /// Validate data/catalog.json and data/content/*.json against all content invariants
@@ -89,11 +91,21 @@ struct ValidateArgs {
 }
 
 #[derive(Debug, Args)]
+struct AuditCatalogArgs {
+    /// Data directory containing catalog.json
+    #[arg(long, default_value = "data")]
+    data_dir: PathBuf,
+    /// Emit the deterministic audit report as pretty JSON
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Args)]
 struct GenContentArgs {
     /// Data directory containing catalog.json (used to cross-check references)
     #[arg(long, default_value = "data")]
     data_dir: PathBuf,
-    /// Content directory receiving the six JSON files (default: <data-dir>/content)
+    /// Content directory receiving the seven JSON files (default: <data-dir>/content)
     #[arg(long)]
     content_dir: Option<PathBuf>,
 }
@@ -185,6 +197,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
         Command::ImportCatalog(args) => run_import_command(args),
         Command::Validate(args) => run_validate_command(&args),
+        Command::AuditCatalog(args) => run_audit_catalog_command(&args),
         Command::GenContent(args) => run_gen_content_command(&args),
         Command::ValidateContent(args) => run_validate_content_command(&args),
         Command::ImportPricebook(args) => run_import_pricebook_command(&args),
@@ -364,6 +377,81 @@ fn run_validate_command(args: &ValidateArgs) -> anyhow::Result<()> {
     if pricebook_path.is_file() {
         let summary = validate_pricebook_file(&pricebook_path)?;
         print_pricebook_summary("pricebook valid", &summary);
+    }
+    Ok(())
+}
+
+fn print_catalog_audit(report: &importer::audit::CatalogAudit) {
+    let state = if report.is_clean() {
+        "clean".to_owned()
+    } else {
+        format!("{} issue(s)", report.issues.len())
+    };
+    println!("catalog audit: {state}");
+    println!(
+        "base items: {} (tradable {}, non-tradable {})",
+        report.summary.base_items,
+        report.summary.tradable_base_items,
+        report.summary.non_tradable_base_items
+    );
+    println!(
+        "skus: {}; categories: {}",
+        report.summary.skus, report.summary.categories
+    );
+    println!(
+        "containers: {} total ({} openable, {} missing odds, {} key-required, {} keyless)",
+        report.containers.total,
+        report.containers.openable,
+        report.containers.missing_odds,
+        report.containers.key_required,
+        report.containers.keyless
+    );
+    println!("excluded ids: {}", report.excluded_ids.len());
+    let kinds = report
+        .containers
+        .by_kind
+        .iter()
+        .map(|(kind, count)| format!("{kind}: {count}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!("container kinds: {kinds}");
+    println!("categories:");
+    for (id, category) in &report.categories {
+        println!(
+            "  {id} ({}) base={} tradable={} non-tradable={} skus={} containers={}",
+            category.name,
+            category.base_items,
+            category.tradable_base_items,
+            category.non_tradable_base_items,
+            category.skus,
+            category.containers
+        );
+    }
+    println!("non-tradable categories:");
+    for (category, entry) in &report.non_tradable.categories {
+        println!(
+            "  {category}: base={} non-tradable={} skus={} policy={}",
+            entry.base_items,
+            entry.non_tradable_base_items,
+            entry.skus,
+            entry.policy.as_deref().unwrap_or("UNDOCUMENTED")
+        );
+    }
+    println!("issues: {}", report.issues.len());
+    for issue in &report.issues {
+        println!("  {issue}");
+    }
+}
+
+fn run_audit_catalog_command(args: &AuditCatalogArgs) -> anyhow::Result<()> {
+    let report = importer::audit::audit_data_dir(&args.data_dir)?;
+    if args.json {
+        println!("{}", report.to_json_pretty()?);
+    } else {
+        print_catalog_audit(&report);
+    }
+    if !report.is_clean() {
+        anyhow::bail!("catalog audit found {} issue(s)", report.issues.len());
     }
     Ok(())
 }

@@ -370,6 +370,18 @@ fn push_images_and_validation(out: &mut String) {
          (`crates/importer/tests/catalog_validation.rs`). CI runs the validator as a dedicated step;\n\
          `cargo test --workspace` also validates the committed catalog.\n\n\
          Minimum per-category counts enforced: {}.\n\n\
+         ## Offline audit and drift report\n\n\
+         ```sh\n\
+         cargo run -p importer -- audit-catalog --data-dir data\n\
+         cargo run -p importer -- audit-catalog --data-dir data --json\n\
+         ```\n\n\
+         `audit-catalog` is an offline, read-only audit of `data/catalog.json` (no images,\n\
+         pricebook, database or network access). It emits deterministic per-category counts,\n\
+         container availability and odds coverage, the documented excluded base ids, the\n\
+         non-tradable policy summary and the sorted catalog quality lint issues. `--json` prints\n\
+         stable pretty JSON suitable for CI diffs; any issue (missing names/images/odds,\n\
+         unobtainable container, undocumented non-tradable category, excluded id present) exits\n\
+         nonzero.\n\n\
          ## Regenerating\n\n\
          ```sh\n\
          # Use cached downloads when present; pass --refresh to fetch the latest upstream data\n\
