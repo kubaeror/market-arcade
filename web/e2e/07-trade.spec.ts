@@ -9,9 +9,72 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
     })
     const { page } = ctx
     await waitForRouteReady(page)
+    const siteBook = await ctx.get<{
+      items: Array<{
+        sku: string
+        name: string
+        kind: string
+        partner_value_cents: number
+        locked: boolean
+        locked_non_market?: boolean
+      }>
+    }>(
+      '/api/exchange/trade/items?partner=trade_desk&max_price_cents=500&only_below_steam=true&per_page=60',
+    )
+    const giveSku = 'sticker-10498_stack'
+    const stackCandidates = siteBook.items.filter(
+      (item) => item.kind === 'stack' && !item.locked && !item.locked_non_market,
+    )
+    let siteTarget = stackCandidates[0]
+    let giveQty = 1
+    let foundCounterCandidate = false
+    for (const candidate of stackCandidates) {
+      const quote = await ctx.post<{ give_lines: Array<{ partner_value_cents: number }> }>(
+        '/api/exchange/preview',
+        {
+          partner_id: 'trade_desk',
+          give_instances: [],
+          give_stacks: [{ sku: giveSku, qty: 1 }],
+          receive_instances: [],
+          receive_stacks: [{ sku: candidate.sku, qty: 1 }],
+          profile_topup_cents: 0,
+          partner_topup_cents: 0,
+          message: '',
+        },
+      )
+      const giveUnit = quote.give_lines[0]?.partner_value_cents ?? 0
+      const required = Math.floor((candidate.partner_value_cents * 10100) / 10000)
+      const maxShortfall = Math.floor((candidate.partner_value_cents * 2500) / 10000)
+      for (let qty = 1; qty <= 3; qty++) {
+        const receives = giveUnit * qty
+        if (receives < required && required - receives <= maxShortfall) {
+          siteTarget = candidate
+          giveQty = qty
+          foundCounterCandidate = true
+          break
+        }
+      }
+      if (foundCounterCandidate) {
+        break
+      }
+    }
+    expect(
+      foundCounterCandidate,
+      'expected a below-Steam stack whose counter falls within Auto-cover range',
+    ).toBeTruthy()
+    if (!siteTarget || !foundCounterCandidate) {
+      return
+    }
     await expect(page.getByRole('heading', { name: 'Trade', level: 1 })).toBeVisible()
     await expect(page.getByTestId('trade-workspace-grid')).toBeVisible()
     await expect(page.getByTestId('trade-grid').getByTestId('trade-item-card').first()).toBeVisible()
+
+    // Sort lives in the results toolbar; URL sync works before opening filters.
+    await expect(page.getByLabel('Sort trade items')).toBeVisible()
+    await page.getByLabel('Sort trade items').selectOption('below_steam')
+    await expect(page).toHaveURL(/sort=below_steam/)
+    await page.getByLabel('Sort trade items').selectOption('price_asc')
+    await expect(page).toHaveURL(/sort=price_asc/)
 
     // Filters live in the accessible drawer opened from the header trigger.
     const filtersTrigger = page.getByRole('button', { name: /^Filters/ })
@@ -19,31 +82,26 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
     const filtersDrawer = page.getByRole('dialog', { name: 'Trade filters' })
     await expect(filtersDrawer).toBeVisible()
     await expect(filtersDrawer.getByTestId('trade-filter-sidebar')).toBeVisible()
-    await expect(page.getByLabel('Sort trade items')).toBeVisible()
 
-    // Only below Steam + sort + URL sync.
-    await page.getByRole('button', { name: 'Only below Steam' }).click()
+    // Only below Steam + price cap + URL sync.
+    await filtersDrawer.getByRole('checkbox', { name: /Only below Steam/ }).click()
     await expect(page).toHaveURL(/only_below_steam=1/)
-    await page.getByLabel('Sort trade items').selectOption('below_steam')
-    await expect(page).toHaveURL(/sort=below_steam/)
-    await page.getByLabel('Sort trade items').selectOption('price_asc')
-    await expect(page).toHaveURL(/sort=price_asc/)
-    await page.getByRole('button', { name: 'Under $5' }).click()
+    await filtersDrawer.getByRole('button', { name: 'Under $5' }).click()
     await expect(page).toHaveURL(/max_price_cents=500/)
 
     // Saved filter save/apply/reset.
-    await page.getByLabel('Saved filter name').fill('E2E below steam')
-    await page.getByRole('button', { name: 'Save current' }).click()
-    await expect(page.getByLabel('Saved filters')).toContainText('E2E below steam')
-    await page.getByLabel('Saved filters').selectOption('preset_knives')
-    await page.getByRole('button', { name: 'Apply' }).click()
+    await filtersDrawer.getByLabel('Saved filter name').fill('E2E below steam')
+    await filtersDrawer.getByRole('button', { name: 'Save current' }).click()
+    await expect(filtersDrawer.getByLabel('Saved filters')).toContainText('E2E below steam')
+    await filtersDrawer.getByLabel('Saved filters').selectOption('preset_knives')
+    await filtersDrawer.getByRole('button', { name: 'Apply' }).click()
     await expect(page).toHaveURL(/category=knives/)
 
     // Reset filters to under $5 below-Steam and select a card + your item.
-    await page.getByRole('button', { name: 'Reset', exact: true }).first().click()
+    await filtersDrawer.getByRole('button', { name: 'Reset', exact: true }).first().click()
     await expect(page).not.toHaveURL(/category=knives/)
-    await page.getByRole('button', { name: 'Only below Steam' }).click()
-    await page.getByRole('button', { name: 'Under $5' }).click()
+    await filtersDrawer.getByRole('checkbox', { name: /Only below Steam/ }).click()
+    await filtersDrawer.getByRole('button', { name: 'Under $5' }).click()
     await expect(page).toHaveURL(/max_price_cents=500/)
     await page.keyboard.press('Escape')
     await expect(filtersDrawer).toBeHidden()
@@ -54,22 +112,38 @@ test.describe('Trade 1:1 CS.MONEY workspace', () => {
     await page.getByLabel('Trade partner').selectOption('trade_desk')
     await expect(page).not.toHaveURL(/partner=/)
 
-    await page.getByLabel('Search Trade inventory').fill('IEM (Foil)')
-    await expect(page).toHaveURL(/search=IEM/)
+    // Search lives in the filter drawer too; keep the URL sync assertions.
+    await filtersTrigger.click()
+    await expect(filtersDrawer).toBeVisible()
+    await filtersDrawer.getByLabel('Search Trade inventory').fill(siteTarget.sku)
+    await expect(page).toHaveURL(new RegExp(`search=${encodeURIComponent(siteTarget.sku)}`))
+    await page.keyboard.press('Escape')
+    await expect(filtersDrawer).toBeHidden()
     const siteCard = page
       .getByTestId('trade-grid')
-      .getByTestId('trade-item-card')
-      .filter({ hasText: 'Sticker | IEM (Foil) | Cologne 2026' })
+      .locator(`[data-testid="trade-item-card"][data-sku="${siteTarget.sku}"]`)
       .filter({ has: page.locator('button[aria-pressed]:not([disabled])') })
       .first()
     await expect(siteCard).toBeVisible()
+    await expect(siteCard).toContainText(siteTarget.name)
     await siteCard.locator('button[aria-pressed]').first().click()
+    const siteQty = siteCard.getByRole('textbox', { name: /quantity$/i })
+    await siteQty.fill('1')
+    await siteQty.blur()
+    await expect(siteCard.getByTestId('trade-selected-qty')).toContainText('Selected 1 of ')
     const inventoryCard = page
       .getByTestId('trade-inventory-panel')
       .getByTestId('trade-item-card')
       .first()
     if (await inventoryCard.isVisible().catch(() => false)) {
       await inventoryCard.locator('button[aria-pressed]').first().click()
+      await expect(inventoryCard.getByTestId('trade-selected-qty')).toContainText('Selected 3 of 3')
+      const giveQtyInput = inventoryCard.getByRole('textbox', { name: /quantity$/i })
+      await giveQtyInput.fill(String(giveQty))
+      await giveQtyInput.blur()
+      await expect(inventoryCard.getByTestId('trade-selected-qty')).toContainText(
+        `Selected ${giveQty} of 3`,
+      )
     }
     // Unequal trade counters, then Auto-cover uses the server top-up amount.
     await expect(page.getByText('Partner will counter')).toBeVisible()
@@ -123,15 +197,19 @@ test.describe('Trade+ extras', () => {
     const filtersDrawer = page.getByRole('dialog', { name: 'Trade filters' })
     await expect(filtersDrawer).toBeVisible()
     await expect(filtersDrawer.getByTestId('trade-filter-sidebar')).toBeVisible()
-    await page.getByRole('button', { name: 'Locked on Vault/Trade', exact: true }).click()
+    await filtersDrawer.getByRole('button', { name: 'Locked on Vault/Trade', exact: true }).click()
     await expect(page).toHaveURL(/lock=locked/)
-    await page.getByRole('button', { name: 'Ending soon', exact: true }).click()
+    await filtersDrawer.getByRole('button', { name: 'Ending soon', exact: true }).click()
     await expect(page).toHaveURL(/lock=ending_soon/)
-    await page.getByLabel('Ending soon window').selectOption('21600000')
+    await filtersDrawer.getByLabel('Ending soon window').selectOption('21600000')
     await expect(page).toHaveURL(/ending_within_ms=21600000/)
+    await page.keyboard.press('Escape')
+    await expect(filtersDrawer).toBeHidden()
     await page.getByLabel('Sort trade items').selectOption('ending_soon')
     await expect(page).toHaveURL(/sort=ending_soon/)
-    await page.getByRole('button', { name: 'Reset', exact: true }).first().click()
+    await filtersTrigger.click()
+    await expect(filtersDrawer).toBeVisible()
+    await filtersDrawer.getByRole('button', { name: 'Reset', exact: true }).first().click()
     await expect(page).not.toHaveURL(/lock=/)
     await page.keyboard.press('Escape')
     await expect(filtersDrawer).toBeHidden()
@@ -170,13 +248,13 @@ test.describe('Trade+ extras', () => {
     ).toBeVisible()
     await filtersTrigger.click()
     await expect(filtersDrawer).toBeVisible()
-    await page.getByRole('checkbox', { name: /Favorites only/ }).click()
+    await filtersDrawer.getByRole('checkbox', { name: /Favorites only/ }).click()
     await expect(page).toHaveURL(/favorites_only=1/)
     await page.keyboard.press('Escape')
     await expect(filtersDrawer).toBeHidden()
     await expect(page.getByTestId('trade-grid').getByTestId('trade-item-card').first()).toBeVisible()
     await filtersTrigger.click()
-    await page.getByRole('checkbox', { name: /Favorites only/ }).click()
+    await filtersDrawer.getByRole('checkbox', { name: /Favorites only/ }).click()
     await expect(page).not.toHaveURL(/favorites_only=1/)
     await page.keyboard.press('Escape')
     await expect(filtersDrawer).toBeHidden()
