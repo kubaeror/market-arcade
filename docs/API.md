@@ -3726,7 +3726,7 @@ Each line has exactly one of `instance_id` (unique skin, qty 1) or `sku`
 change detection. Response fields (top level plus `revision`, `world_time_ms`):
 `lines` (`index`, `kind`, `instance_id`, `sku`, `qty`, `unit_price_cents`,
 `promo_id`, `promo_discount_bps`, `promo_available_units`, `promo_qty_limit`,
-`available`, `valid`, `line_total_cents`, `reason`), `changed_lines` (`index`, `sku`, `instance_id`,
+`available`, `valid`, `line_total_cents`, `reason`), `changed_lines` (`index`, `sku`, `display_name?`, `instance_id`,
 `expected_unit_price_cents`, `current_unit_price_cents`, `available`, `reason`,
 `message`; reason codes `price_changed`, `out_of_stock`, `promo_changed`,
 `instance_unavailable`, `total_changed`), `total_cents`,
@@ -4943,10 +4943,11 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   strict comparator (`current_intrinsic_value_cents < threshold_cents`)
   when a threshold is provided (an absent threshold selects all valid items).
   HTTP 200 `RevisionEnvelope<GameResultSellPreview>` returns per-item `lines`
-  (`kind`, `item_id`, `sku`, `qty` = requested stack units / `1` for
+  (`kind`, `item_id`, `sku`, `display_name?`, `qty` = requested stack units / `1` for
   instances, per-unit `current_intrinsic_value_cents`, `selected`,
   `skip_reason` e.g. `threshold_not_met`, `buyback_unit_cents`,
-  `buyback_total_cents` = unit quote × `qty`, `error`), `selected_count`
+  `buyback_total_cents` = unit quote × `qty`, `error` with `code`, `message`,
+  optional `sku`/`display_name`), `selected_count`
   (selected lines), `total_proceeds_cents`, `wallet_vault_cents` and
   `can_execute`. Business-invalid/unpriced lines are reported inside the 200
   preview (`selected: false`, `error.code`, `can_execute: false`), including
@@ -5712,7 +5713,7 @@ or ETag/cache write).
     receive_lines.len()`, `+1`, `+2` and `sku` `"total"`, `"give_value"`,
     `"topup"` for expected total/give-value/top-up changes (`reason`
     `total_changed|give_value_changed|topup_changed`).
-  - `issues[]`: `{ code, message, sku?, instance_id? }` with codes `out_of_stock`,
+  - `issues[]`: `{ code, message, sku?, display_name?, instance_id? }` with codes `out_of_stock`,
     `promo_changed`, `instance_unavailable`, `shop_trade_conflict`,
     `insufficient_shop_value` (give > receive, no payout), `insufficient_funds`.
   - `required_topup_cents = max(0, receive_value_cents - give_value_cents)`;

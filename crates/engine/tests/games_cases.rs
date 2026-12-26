@@ -1163,7 +1163,11 @@ fn open_single_debits_vault_books_house_and_mints_exact_unlocked_sku_with_basis(
             assert_eq!(*price_per_open_cents, case.price_cents);
             assert_eq!(*total_cost_cents, case.price_cents);
             assert_eq!(outcomes.len(), 1);
-            assert_eq!(outcomes[0].to_wire(), *outcome);
+            // Compact persisted outcomes intentionally omit derived display_name.
+            assert_eq!(
+                outcomes[0],
+                engine::games::CompactOutcome::from_wire(outcome)
+            );
             assert_eq!(*total_estimated_value_cents, intrinsic);
             assert_eq!(*best_value_cents, intrinsic);
             assert_eq!(*big_pull_count, result.big_pull_count);

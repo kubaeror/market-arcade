@@ -83,10 +83,10 @@ impl World {
                         let direction = if change_bps > 0 { "up" } else { "down" };
                         alerts.push((
                             "watchlist_price_alert".to_string(),
-                            format!("Price alert: {}", self.item_display_name(sku)),
+                            format!("Price alert: {}", self.player_item_name(sku)),
                             format!(
                                 "{} moved {} bps ({direction}) to {} since your last alert.",
-                                self.item_display_name(sku),
+                                self.player_item_name(sku),
                                 change_bps.abs(),
                                 format_usd_cents(price)
                             ),
@@ -106,10 +106,10 @@ impl World {
                         .map_or(0, |promo| promo.discount_bps);
                     alerts.push((
                         "watchlist_promo_alert".to_string(),
-                        format!("Promo on watched item: {}", self.item_display_name(sku)),
+                        format!("Promo on watched item: {}", self.player_item_name(sku)),
                         format!(
                             "{} is on promo ({} bps off reference) limited to {} units.",
-                            self.item_display_name(sku),
+                            self.player_item_name(sku),
                             promo,
                             self.vault_active_promo(sku)
                                 .map_or(0, |promo| promo.remaining())
@@ -165,7 +165,7 @@ impl World {
                     price_cache.insert(sku.clone(), pair.clone());
                     pair
                 };
-                let name = self.item_display_name(sku);
+                let name = self.player_item_name(sku);
                 if let Some(above) = alert.above_cents {
                     if price >= above && !alert.above_triggered {
                         alert.above_triggered = true;

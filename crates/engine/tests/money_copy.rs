@@ -202,8 +202,7 @@ fn vault_checkout_buyback_and_conflict_copy_use_usd_and_catalog_names() {
     let category = world
         .catalog
         .sku(STICKER)
-        .map(|meta| meta.category.clone())
-        .unwrap_or_default();
+        .map_or_else(String::new, |meta| meta.category.clone());
     let _ = world.refresh_vault_category_state(&category);
     world.vault.house.treasury.reserve_cents = world.vault.house.treasury.target_cents;
     let request = BuybackRequest {
