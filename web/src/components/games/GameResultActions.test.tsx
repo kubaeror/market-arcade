@@ -455,16 +455,83 @@ describe('GameResultActions', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled()
   })
 
-  it('opens the shared multi-SKU Market links modal for multiple outcomes', async () => {
-    renderActions(multiple, {
-      fetchImpl: () => errorResponse('not_found', 'no api', 404),
+  it('opens the real shared bulk Market listing modal for multiple outcomes', async () => {
+    const { fetchMock } = renderActions(multiple, {
+      fetchImpl: (url, init) => {
+        if (url.pathname.startsWith('/api/market/items/')) {
+          const sku = decodeURIComponent(url.pathname.slice('/api/market/items/'.length))
+          return jsonResponse({
+            sku,
+            best_bid_cents: 100,
+            reference_price_cents: 100,
+            fvm_cents: 100,
+          })
+        }
+        if (url.pathname === '/api/market/baskets/preview') {
+          return jsonResponse({
+            revision: 2,
+            world_time_ms: 1_766_210_000_000,
+            stop_on_failure: false,
+            legs: [],
+            total_estimated_cost_cents: 0,
+            total_estimated_proceeds_cents: 0,
+            total_fees_cents: 0,
+            failure_count: 0,
+            all_ok: true,
+          })
+        }
+        void init
+        return errorResponse('not_found', 'no api', 404)
+      },
     })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'List on Market' }))
     const dialog = await screen.findByRole('dialog', { name: /List on Market/i })
-    expect(dialog).toHaveTextContent('skin-target')
-    expect(dialog).toHaveTextContent('sticker-mystery')
-    expect(globalThis.fetch).not.toHaveBeenCalled()
+    const rows = await within(dialog).findAllByTestId('bulk-list-row')
+    expect(rows).toHaveLength(3)
+    expect(dialog).toHaveTextContent('AK-47 | Redline (Field-Tested) ×1')
+    expect(dialog).toHaveTextContent('Target ×1')
+    expect(dialog).toHaveTextContent('Sticker | Mystery ×1')
+    expect(dialog).not.toHaveTextContent('skin-target')
+    expect(dialog).not.toHaveTextContent('sticker-mystery')
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/market/items/'),
+      expect.anything(),
+    )
+    await waitFor(() => {
+      const previewCall = fetchMock.mock.calls.find(
+        ([url]) => String(url) === '/api/market/baskets/preview',
+      )
+      expect(previewCall).toBeTruthy()
+      const body = JSON.parse(String((previewCall?.[1] as RequestInit | undefined)?.body)) as {
+        legs: Array<Record<string, unknown>>
+      }
+      expect(body.legs).toEqual([
+        {
+          kind: 'limit',
+          side: 'sell',
+          sku: 'skin-ak47-redline_ft_normal',
+          price_cents: 100,
+          qty: 1,
+          instance_ids: ['inst_1'],
+        },
+        {
+          kind: 'limit',
+          side: 'sell',
+          sku: 'skin-target',
+          price_cents: 100,
+          qty: 1,
+          instance_ids: ['inst_2'],
+        },
+        {
+          kind: 'limit',
+          side: 'sell',
+          sku: 'sticker-mystery',
+          price_cents: 100,
+          qty: 1,
+        },
+      ])
+    })
   })
 
   it('disables sell/list actions for locked or promo outcomes with a clear reason', () => {
@@ -611,8 +678,10 @@ describe('GameResultActions', () => {
     )
     await userEvent.setup().click(screen.getByRole('button', { name: 'List on Market' }))
     const dialog = await screen.findByRole('dialog', { name: /List on Market/i })
-    expect(within(dialog).getAllByText('Sticker | Mystery')).toHaveLength(1)
-    expect(within(dialog).getByText('Sticker | Other')).toBeInTheDocument()
+    const rows = await within(dialog).findAllByTestId('bulk-list-row')
+    expect(rows).toHaveLength(2)
+    expect(dialog).toHaveTextContent('Sticker | Mystery ×2')
+    expect(dialog).toHaveTextContent('Sticker | Other ×1')
   })
 })
 

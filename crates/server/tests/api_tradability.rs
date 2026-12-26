@@ -396,12 +396,27 @@ async fn vault_keys_are_visible_at_normal_price_without_promos_or_buyback_and_fl
         .expect("key entry present in inventory");
     assert_eq!(key_entry["tradable"], false);
     assert!(key_entry.get("sellable_to_vault").is_none());
+    assert!(
+        key_entry["buyback_cents"].is_null(),
+        "non-tradable inventory entries expose no buyback quote"
+    );
     let sticker_entry = rows
         .iter()
         .find(|row| row["sku"] == STICKER)
         .expect("sticker entry");
     assert_eq!(sticker_entry["tradable"], true);
     assert!(sticker_entry.get("sellable_to_vault").is_none());
+    let expected_sticker_buyback = {
+        let world = state.world.lock().await;
+        engine::vault::sku_quote(&world, STICKER, Some(&alice))
+            .expect("sticker quote")
+            .buyback_cents
+    };
+    assert_eq!(
+        sticker_entry["buyback_cents"].as_i64(),
+        expected_sticker_buyback,
+        "tradable inventory entries expose the effective server buyback quote"
+    );
 
     // Vault ETag conditional behavior unchanged.
     let keys_list = get(&app, "/api/vault/items?category=keys&per_page=50", None).await;

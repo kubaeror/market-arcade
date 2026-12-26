@@ -24,7 +24,6 @@ export interface BulkListingRow {
   qty: number
   count: number
   instanceIds: string[]
-  unitValueCents: number
   entries: InventoryItem[]
 }
 
@@ -119,7 +118,6 @@ export function buildBulkListingModel(
       qty,
       count,
       instanceIds,
-      unitValueCents: first.unit_value_cents,
       entries: groupEntries,
     })
   }
@@ -142,12 +140,17 @@ export function buildBulkListingLeg(row: BulkListingRow, priceCents: number): Ba
   return leg
 }
 
-/** Server-derived estimated net proceeds for one sell preview (immediate net + resting notional). */
+/**
+ * Server-derived net proceeds for immediate simulated fills after seller
+ * fees (mirrors engine `OrderPreview::net_proceeds_cents` and basket totals).
+ * Resting quantity notional is gross before future fill fees and is shown
+ * separately by the UI.
+ */
 export function bulkListingProceedsCents(preview: OrderPreview | null | undefined): number | null {
   if (!preview || preview.side !== 'sell') {
     return null
   }
-  return preview.net_proceeds_cents + preview.resting_notional_cents
+  return preview.net_proceeds_cents
 }
 
 /** Splits ordered rows into server basket batches (max 10 legs each). */

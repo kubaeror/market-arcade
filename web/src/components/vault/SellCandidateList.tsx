@@ -150,7 +150,7 @@ export function SellCandidateList({
                 const quote = previewQuoteBySku?.get(group.sku)
                 const single = group.candidates.length === 1
                 const first = group.candidates[0]
-                const listed = single ? isListedOrEscrowed(first!) : group.lockedCount > 0
+                const listed = single ? isListedOrEscrowed(first!) : group.listedCount > 0
                 const tradable = single ? isItemTradable(first!) : group.nonTradableCount === 0
                 const available = single ? isAvailableForNonMarket(first!, worldTimeMs) : availableQty > 0
                 const lockLabel = single && !isListedOrEscrowed(first!)
@@ -161,6 +161,11 @@ export function SellCandidateList({
                     ? 'Listed in open order'
                     : lockAriaLabel(first!, worldTimeMs) ?? undefined
                   : undefined
+                const partialBlockedNote =
+                  !fullyBlocked && group.blockedCount > 0
+                    ? `${group.blockedCount} of ${group.totalCount} entries unavailable for Vault sell (locked, listed, non-tradable or intake blocked) — expand for details.`
+                    : null
+                const groupNote = blockedReason ?? partialBlockedNote
                 const checkboxLabel = groupCheckboxLabel(group, worldTimeMs)
                 const rangeLabel =
                   group.minUnitValueCents === group.maxUnitValueCents
@@ -226,7 +231,12 @@ export function SellCandidateList({
                                 {group.nonTradableCount} {NOT_TRADABLE_LABEL.toLowerCase()}
                               </Badge>
                             ))}
-                          {listed && <Badge tone="warn">Listed{!single ? ` (${group.lockedCount})` : ''}</Badge>}
+                          {listed && (
+                            <Badge tone="warn">
+                              Listed
+                              {!single && group.listedCount > 1 ? ` (${group.listedCount})` : ''}
+                            </Badge>
+                          )}
                           {!listed && lockLabel && (
                             <Badge
                               tone={available ? 'outline' : 'warn'}
@@ -236,8 +246,14 @@ export function SellCandidateList({
                               {lockLabel}
                             </Badge>
                           )}
-                          {!single && !listed && group.lockedCount > 0 && (
-                            <Badge tone="warn">{group.lockedCount} locked/listed</Badge>
+                          {!single && group.lockedCount > 0 && (
+                            <Badge
+                              tone="warn"
+                              title={`${group.lockedCount} entr${group.lockedCount === 1 ? 'y' : 'ies'} locked on Market or Vault/Trade.`}
+                            >
+                              Locked
+                              {group.lockedCount > 1 ? ` (${group.lockedCount})` : ''}
+                            </Badge>
                           )}
                           {group.promoCount > 0 && (
                             <Badge
@@ -253,9 +269,9 @@ export function SellCandidateList({
                             ? `${first.variantLine} · ${formatUsd(first.unitValueCents)} FVM`
                             : `${group.totalCount} entries · ${rangeLabel} FVM`}
                         </p>
-                        {blockedReason && (
+                        {groupNote && (
                           <p role="note" className="mt-1 text-micro text-warn">
-                            {blockedReason}
+                            {groupNote}
                           </p>
                         )}
                         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">

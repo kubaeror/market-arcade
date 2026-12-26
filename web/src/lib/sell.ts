@@ -74,6 +74,10 @@ export function sellCandidateFromInventory(item: InventoryItem): SellCandidate {
     lockKind: item.lock_kind,
     status: isListedOrEscrowed(item) ? 'listed' : item.status,
     unitValueCents: item.unit_value_cents,
+    buybackCents:
+      typeof item.buyback_cents === 'number' && Number.isFinite(item.buyback_cents)
+        ? item.buyback_cents
+        : undefined,
     promoPurchase: item.promo_purchase === true,
     tradable: isItemTradable(item),
   }

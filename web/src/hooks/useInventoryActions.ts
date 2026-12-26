@@ -10,6 +10,7 @@ import { useBasket } from '../context/basket'
 import { formatUsd, pluralize } from '../lib/format'
 import { uniqueEscrowOrderIds } from '../lib/inventory'
 import { invalidateInventoryState } from '../lib/invalidation'
+import { MAX_BULK_LIST_LEGS } from '../lib/marketListing'
 import { sellCandidateFromInventory, type SellCandidate } from '../lib/sell'
 import { isAvailableForMarket, isListedOrEscrowed, lockBlockedReason } from '../lib/locks'
 import { NON_TRADABLE_REASON, isItemTradable } from '../lib/tradability'
@@ -174,8 +175,11 @@ export function useInventoryActions() {
       )
       return
     }
-    if (basket.count >= 10) {
-      toast.error('The Market basket already holds the maximum of 10 legs.', 'Basket full')
+    if (basket.count >= MAX_BULK_LIST_LEGS) {
+      toast.error(
+        `The Market basket already holds the maximum of ${MAX_BULK_LIST_LEGS} legs.`,
+        'Basket full',
+      )
       return
     }
     const groups: Array<{
@@ -198,7 +202,7 @@ export function useInventoryActions() {
         })
       }
     }
-    const remaining = Math.max(0, 10 - basket.count)
+    const remaining = Math.max(0, MAX_BULK_LIST_LEGS - basket.count)
     const toAdd = groups.slice(0, remaining)
     const skipped = groups.length - toAdd.length
     setBasketBusy(true)
@@ -230,7 +234,7 @@ export function useInventoryActions() {
       const addedLegs = toAdd.length
       if (skipped > 0) {
         toast.info(
-          `Added ${pluralize(addedLegs, 'sell leg')} — basket limit is 10 (${skipped} SKU${skipped === 1 ? '' : 's'} skipped).`,
+          `Added ${pluralize(addedLegs, 'sell leg')} — basket limit is ${MAX_BULK_LIST_LEGS} (${skipped} SKU${skipped === 1 ? '' : 's'} skipped).`,
           'Basket limit',
         )
       } else {

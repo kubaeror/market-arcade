@@ -12,6 +12,7 @@ import { groupBySku, selectGroupSubset } from './grouping'
 import {
   isAvailableForNonMarket,
   isListedOrEscrowed,
+  isLockedOnAnyPlatform,
   lockBlockedReason,
 } from './locks'
 import type { SellCandidate } from './sell'
@@ -39,7 +40,11 @@ export interface SellGroup {
   minUnitValueCents: number
   maxUnitValueCents: number
   totalValueCents: number
+  /** Non-listed entries with an active lock (any platform). */
   lockedCount: number
+  /** Entries listed in an open order or held in escrow. */
+  listedCount: number
+  /** Entries currently unselectable (locks, listings, intake or tradability). */
   nonTradableCount: number
   blockedCount: number
   promoCount: number
@@ -63,7 +68,10 @@ function toOwned(candidate: SellCandidate): CandidateOwnedItem {
     display_name: candidate.name,
     qty: candidate.kind === 'stack' ? Math.max(0, Math.floor(candidate.available)) : 1,
     unit_value_cents: candidate.unitValueCents,
-    buyback_cents: candidate.buybackCents ?? null,
+    // Promo units without a known capped quote are deprioritized rather than
+    // ranked by FVM. Valid server quotes (including capped ones) win.
+    buyback_cents:
+      candidate.buybackCents ?? (candidate.promoPurchase ? 0 : null),
     locked: candidate.locked,
     locked_market: candidate.lockedMarket ?? null,
     locked_non_market: candidate.lockedNonMarket ?? null,
@@ -126,6 +134,7 @@ export function groupSellCandidates(
     let minUnitValueCents: number | null = null
     let maxUnitValueCents: number | null = null
     let lockedCount = 0
+    let listedCount = 0
     let nonTradableCount = 0
     let blockedCount = 0
     let promoCount = 0
@@ -144,7 +153,9 @@ export function groupSellCandidates(
       if (!isItemTradable(candidate)) {
         nonTradableCount += 1
       }
-      if (!isAvailableForNonMarket(candidate, nowMs)) {
+      if (isListedOrEscrowed(candidate)) {
+        listedCount += 1
+      } else if (isLockedOnAnyPlatform(candidate, nowMs)) {
         lockedCount += 1
       }
       if (
@@ -166,6 +177,7 @@ export function groupSellCandidates(
       maxUnitValueCents: maxUnitValueCents ?? 0,
       totalValueCents,
       lockedCount,
+      listedCount,
       nonTradableCount,
       blockedCount,
       promoCount,

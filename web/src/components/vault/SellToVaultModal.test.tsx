@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { SellCandidate } from '../../lib/sell'
+import type { InventoryItem } from '../../api/types'
+import { sellCandidateFromInventory, type SellCandidate } from '../../lib/sell'
 import { ToastProvider } from '../ui/ToastProvider'
 import { SellToVaultModal } from './SellToVaultModal'
 
@@ -358,6 +359,7 @@ describe('SellToVaultModal picker scope', () => {
       </QueryClientProvider>,
     )
     expect(screen.getByRole('button', { name: 'Select all' })).toBeEnabled()
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveFocus())
     await user.type(screen.getByPlaceholderText('Search owned items…'), 'Alpha')
     expect(screen.getByRole('button', { name: 'Select all visible' })).toBeEnabled()
     await user.click(screen.getByRole('button', { name: 'Select all visible' }))
@@ -493,6 +495,82 @@ describe('SellToVaultModal execute guard', () => {
 })
 
 const NOW_GROUP = 1_766_210_000_000
+
+function inventorySellCandidate(overrides: {
+  id: string
+  sku: string
+  name: string
+  kind?: 'instance' | 'stack'
+  qty?: number
+  unitValueCents?: number
+  buyback_cents?: number | null
+  promoPurchase?: boolean
+  locked?: boolean
+  lockedMarket?: boolean
+  lockedNonMarket?: boolean
+  unlockAtMs?: number | null
+  lockKind?: string | null
+  status?: string
+  tradable?: boolean
+  variantLine?: string
+}): SellCandidate {
+  const kind = overrides.kind ?? 'instance'
+  const qty = kind === 'stack' ? (overrides.qty ?? 1) : 1
+  const unitValueCents = overrides.unitValueCents ?? 1_000
+  const inventoryItem: InventoryItem = {
+    kind,
+    id: overrides.id,
+    instance_id: kind === 'instance' ? overrides.id : null,
+    stack_id: kind === 'stack' ? overrides.id : null,
+    sku: overrides.sku,
+    base_id: overrides.sku,
+    name: overrides.name,
+    base_name: overrides.name,
+    image: 'item.png',
+    category: 'rifles',
+    category_name: 'Rifles',
+    rarity: 'rarity_mythical_weapon',
+    rarity_name: 'Restricted',
+    rarity_color: '#8847ff',
+    collection: null,
+    collection_name: null,
+    qty,
+    float_micro: kind === 'instance' ? 123_456 : null,
+    wear: kind === 'instance' ? 'ft' : null,
+    wear_name: kind === 'instance' ? 'Field-Tested' : null,
+    edition: 'normal',
+    pattern_label: null,
+    pattern_tier: null,
+    stickers: [],
+    locked: overrides.locked ?? false,
+    lock_scope: overrides.lockedNonMarket ? 'non_market' : overrides.lockedMarket ? 'market' : 'both',
+    locked_market: overrides.lockedMarket ?? false,
+    locked_non_market: overrides.lockedNonMarket ?? false,
+    lock_kind: overrides.lockKind ?? null,
+    unlock_at_ms: overrides.unlockAtMs ?? null,
+    escrow_order_id: null,
+    status: overrides.status ?? (overrides.locked ? 'locked' : 'available'),
+    cost_basis_cents: unitValueCents * qty,
+    unit_cost_cents: unitValueCents,
+    value_cents: unitValueCents * qty,
+    unit_value_cents: unitValueCents,
+    pnl_cents: 0,
+    acquired_at_ms: 0,
+    source: 'vault',
+    locker_id: null,
+    effective_locker_id: null,
+    tags: [],
+    provenance_eligible: false,
+    promo_purchase: overrides.promoPurchase ?? false,
+    buyback_cents: overrides.buyback_cents ?? null,
+    tradable: overrides.tradable ?? true,
+  }
+  const candidate = sellCandidateFromInventory(inventoryItem)
+  return {
+    ...candidate,
+    variantLine: overrides.variantLine ?? candidate.variantLine,
+  }
+}
 
 function groupCandidate(overrides: Partial<SellCandidate> = {}): SellCandidate {
   return {
@@ -713,22 +791,40 @@ describe('SellToVaultModal grouped buyback', () => {
     })
   })
 
-  it('defaults partial quantities to the highest buyback values first and allows stack qty selection', async () => {
+  it('defaults partial quantities to the highest server buyback values first via the production inventory mapping', async () => {
     const user = userEvent.setup()
     const unique = [
-      groupCandidate({ key: 'instance:inst_a', id: 'inst_a', unitValueCents: 1_000, buybackCents: 100 }),
-      groupCandidate({ key: 'instance:inst_b', id: 'inst_b', unitValueCents: 1_000, buybackCents: 300 }),
-      groupCandidate({ key: 'instance:inst_c', id: 'inst_c', unitValueCents: 1_000, buybackCents: 200 }),
+      inventorySellCandidate({
+        id: 'inst_a',
+        sku: 'skin-ak-redline_ft_normal',
+        name: 'AK-47 | Redline',
+        unitValueCents: 1_000,
+        buyback_cents: 100,
+      }),
+      inventorySellCandidate({
+        id: 'inst_b',
+        sku: 'skin-ak-redline_ft_normal',
+        name: 'AK-47 | Redline',
+        unitValueCents: 1_000,
+        buyback_cents: 300,
+      }),
+      inventorySellCandidate({
+        id: 'inst_c',
+        sku: 'skin-ak-redline_ft_normal',
+        name: 'AK-47 | Redline',
+        unitValueCents: 1_000,
+        buyback_cents: 200,
+      }),
     ]
-    const stack = groupCandidate({
-      key: 'stack:stk_case',
-      kind: 'stack',
+    expect(unique.map((candidate) => candidate.buybackCents)).toEqual([100, 300, 200])
+    const stack = inventorySellCandidate({
       id: 'stk_case',
+      kind: 'stack',
       sku: 'crate-4669_stack',
       name: 'CS20 Case',
-      variantLine: 'Stack',
-      available: 5,
+      qty: 5,
       unitValueCents: 100,
+      buyback_cents: 40,
     })
     const fetchMock = vaultFetchMock({})
     renderSellModal([...unique, stack], { fetchMock })
@@ -866,6 +962,92 @@ describe('SellToVaultModal grouped buyback', () => {
         { sku: 'crate-promo_stack', qty: 2 },
       ])
     })
+  })
+
+  it('separates locked and listed counts in grouped headers and explains partial blocks', () => {
+    const now = NOW_GROUP
+    const unlock = now + 60_000
+    const candidates = [
+      // Locked non-listed group (partial: one locked, one available).
+      inventorySellCandidate({
+        id: 'lock_a',
+        sku: 'skin-locked_ft_normal',
+        name: 'Locked Skin',
+        unitValueCents: 500,
+        locked: true,
+        lockedNonMarket: true,
+        lockedMarket: false,
+        unlockAtMs: unlock,
+        lockKind: 'purchase',
+      }),
+      inventorySellCandidate({
+        id: 'lock_b',
+        sku: 'skin-locked_ft_normal',
+        name: 'Locked Skin',
+        unitValueCents: 500,
+      }),
+      // Listed group (partial: one listed, one available).
+      inventorySellCandidate({
+        id: 'listed_a',
+        sku: 'skin-listed_ft_normal',
+        name: 'Listed Skin',
+        unitValueCents: 600,
+        status: 'listed',
+      }),
+      inventorySellCandidate({
+        id: 'listed_b',
+        sku: 'skin-listed_ft_normal',
+        name: 'Listed Skin',
+        unitValueCents: 600,
+      }),
+      // Mixed group: one listed, one locked, one available.
+      inventorySellCandidate({
+        id: 'mixed_a',
+        sku: 'skin-mixed_ft_normal',
+        name: 'Mixed Skin',
+        unitValueCents: 700,
+        status: 'listed',
+      }),
+      inventorySellCandidate({
+        id: 'mixed_b',
+        sku: 'skin-mixed_ft_normal',
+        name: 'Mixed Skin',
+        unitValueCents: 700,
+        locked: true,
+        lockedNonMarket: true,
+        lockedMarket: false,
+        unlockAtMs: unlock,
+        lockKind: 'purchase',
+      }),
+      inventorySellCandidate({
+        id: 'mixed_c',
+        sku: 'skin-mixed_ft_normal',
+        name: 'Mixed Skin',
+        unitValueCents: 700,
+      }),
+    ]
+    const fetchMock = vaultFetchMock({})
+    renderSellModal(candidates, { fetchMock })
+    const groups = screen.getAllByTestId('sell-group')
+    const lockedGroup = groups.find((node) => node.getAttribute('data-sku') === 'skin-locked_ft_normal')!
+    const listedGroup = groups.find((node) => node.getAttribute('data-sku') === 'skin-listed_ft_normal')!
+    const mixedGroup = groups.find((node) => node.getAttribute('data-sku') === 'skin-mixed_ft_normal')!
+
+    expect(lockedGroup).toHaveTextContent('Locked Skin ×2')
+    expect(within(lockedGroup).getByText('Locked')).toBeInTheDocument()
+    expect(within(lockedGroup).queryByText('Listed')).not.toBeInTheDocument()
+    expect(within(lockedGroup).getByRole('note')).toHaveTextContent(/unavailable/i)
+    expect(within(lockedGroup).getByRole('checkbox')).toBeEnabled()
+
+    expect(listedGroup).toHaveTextContent('Listed Skin ×2')
+    expect(within(listedGroup).getByText('Listed')).toBeInTheDocument()
+    expect(within(listedGroup).queryByText('Locked')).not.toBeInTheDocument()
+    expect(within(listedGroup).getByRole('note')).toHaveTextContent(/unavailable/i)
+
+    expect(mixedGroup).toHaveTextContent('Mixed Skin ×3')
+    expect(within(mixedGroup).getByText('Listed')).toBeInTheDocument()
+    expect(within(mixedGroup).getByText('Locked')).toBeInTheDocument()
+    expect(within(mixedGroup).getByRole('note')).toHaveTextContent(/unavailable/i)
   })
 
   it('previews totals, executes exact instance/stack items and renders a named USD receipt', async () => {

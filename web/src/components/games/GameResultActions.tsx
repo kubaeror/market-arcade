@@ -21,6 +21,7 @@ import {
   type PendingGameRequest,
 } from '../../lib/gameRequests'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
+import { listingEntriesFromGameOutcomes } from '../../lib/outcomes'
 import { buildBuybackItems } from '../../lib/sell'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import {
@@ -28,7 +29,7 @@ import {
   isLockedForNonMarket,
   lockBlockedReason,
 } from '../../lib/locks'
-import { BulkMarketLinksModal } from '../inventory/BulkMarketLinksModal'
+import { BulkListMarketModal } from '../market/BulkListMarketModal'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
@@ -127,9 +128,17 @@ export function GameResultActions({
   const [batchExecuteError, setBatchExecuteError] = useState<unknown>(null)
   const [batchResult, setBatchResult] = useState<GameResultSellResultResponse | null>(null)
   const [reloadNonce, setReloadNonce] = useState(0)
-  const [marketLinksOpen, setMarketLinksOpen] = useState(false)
+  const [marketListOpen, setMarketListOpen] = useState(false)
 
   const singleOutcome = outcomes.length === 1 ? outcomes[0] : null
+  const marketListEntries = useMemo(
+    () =>
+      listingEntriesFromGameOutcomes(outcomes, {
+        nameForSku,
+        nowMs: worldTimeMs,
+      }),
+    [nameForSku, outcomes, worldTimeMs],
+  )
   const outcomeCounts = useMemo(() => {
     const counts = new Map<string, number>()
     for (const outcome of outcomes) {
@@ -381,7 +390,7 @@ export function GameResultActions({
       navigate(`/market/${encodeURIComponent(uniqueSkus[0])}?intent=sell`)
       return
     }
-    setMarketLinksOpen(true)
+    setMarketListOpen(true)
   }
 
   if (kept) {
@@ -735,16 +744,14 @@ export function GameResultActions({
         </div>
       </Modal>
 
-      <BulkMarketLinksModal
-        open={marketLinksOpen}
-        onClose={() => setMarketLinksOpen(false)}
-        entries={[...new Map(outcomes.map((outcome) => [
-          outcome.sku,
-          { sku: outcome.sku, name: outcomeLabel(outcome) },
-        ])).values()]}
-        title="List on Market"
-        description="Market order tickets are per SKU. Open a ticket for each outcome SKU to choose Limit, Market, Ladder or Iceberg; entries remain normal unlocked inventory items until listed."
-      />
+      {marketListOpen && (
+        <BulkListMarketModal
+          open
+          onClose={() => setMarketListOpen(false)}
+          entries={marketListEntries}
+          worldTimeMs={worldTimeMs > 0 ? worldTimeMs : undefined}
+        />
+      )}
     </section>
   )
 }

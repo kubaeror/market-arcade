@@ -134,8 +134,23 @@ function detail(sku: string, name: string, bestBid: number | null, reference: nu
 function orderPreview(leg: BasketLeg, overrides: Record<string, unknown> = {}) {
   const price = leg.price_cents ?? 0
   const qty = leg.qty ?? 0
-  const gross = price * qty
-  const fee = 0
+  const immediateFillQty =
+    typeof overrides.immediate_fill_qty === 'number' ? overrides.immediate_fill_qty : 0
+  const immediateGross =
+    typeof overrides.immediate_gross_cents === 'number'
+      ? overrides.immediate_gross_cents
+      : price * immediateFillQty
+  const fee = typeof overrides.fee_cents === 'number' ? overrides.fee_cents : 0
+  const restingQty =
+    typeof overrides.resting_qty === 'number' ? overrides.resting_qty : qty - immediateFillQty
+  const restingNotional =
+    typeof overrides.resting_notional_cents === 'number'
+      ? overrides.resting_notional_cents
+      : price * Math.max(0, restingQty)
+  const net =
+    typeof overrides.net_proceeds_cents === 'number'
+      ? overrides.net_proceeds_cents
+      : immediateGross - fee
   return {
     kind: 'limit',
     side: 'sell',
@@ -145,16 +160,16 @@ function orderPreview(leg: BasketLeg, overrides: Record<string, unknown> = {}) {
     tip_qty: null,
     confirm_price_cents: price,
     best_price_cents: price,
-    average_fill_price_cents: null,
-    worst_fill_price_cents: null,
+    average_fill_price_cents: immediateFillQty > 0 ? price : null,
+    worst_fill_price_cents: immediateFillQty > 0 ? price : null,
     slippage_bps: 0,
-    immediate_fill_qty: 0,
-    immediate_gross_cents: 0,
+    immediate_fill_qty: immediateFillQty,
+    immediate_gross_cents: immediateGross,
     fee_cents: fee,
-    net_proceeds_cents: gross - fee,
-    resting_qty: qty,
-    resting_notional_cents: gross - fee,
-    estimated_gross_cents: gross,
+    net_proceeds_cents: net,
+    resting_qty: restingQty,
+    resting_notional_cents: restingNotional,
+    estimated_gross_cents: immediateGross + restingNotional,
     escrow_required_cents: 0,
     escrow_required_units: qty,
     lock_ms: 0,
@@ -190,7 +205,8 @@ function previewResponse(
       }
     }
     const order = orderPreview(leg, over)
-    proceeds += order.net_proceeds_cents + order.resting_notional_cents
+    // Mirror engine basket totals: only simulated immediate net proceeds count.
+    proceeds += order.net_proceeds_cents
     fees += order.fee_cents
     return {
       index,
@@ -336,8 +352,22 @@ describe('BulkListMarketModal grouped listing', () => {
       onPreview: (body) =>
         previewResponse(body, (leg) =>
           leg.sku === 'skin-ak-redline_ft_normal'
-            ? { fee_cents: 40, net_proceeds_cents: 2_360, resting_notional_cents: 0 }
-            : { fee_cents: 0, net_proceeds_cents: 0, resting_notional_cents: 600 },
+            ? {
+                immediate_fill_qty: 2,
+                immediate_gross_cents: 2_400,
+                fee_cents: 40,
+                net_proceeds_cents: 2_360,
+                resting_qty: 0,
+                resting_notional_cents: 0,
+              }
+            : {
+                immediate_fill_qty: 0,
+                immediate_gross_cents: 0,
+                fee_cents: 0,
+                net_proceeds_cents: 0,
+                resting_qty: 4,
+                resting_notional_cents: 600,
+              },
         ),
     })
 
@@ -381,12 +411,45 @@ describe('BulkListMarketModal grouped listing', () => {
     await waitFor(() => {
       expect(rows[0]).toHaveTextContent('$23.60')
       expect(rows[0]).toHaveTextContent('$0.40')
-      expect(rows[1]).toHaveTextContent('$6.00')
-      expect(screen.getByTestId('bulk-list-total')).toHaveTextContent('$29.60')
+      expect(within(rows[0]!).queryByTestId('bulk-list-resting')).not.toBeInTheDocument()
+      expect(rows[1]).toHaveTextContent('$0.00')
+      expect(within(rows[1]!).getByTestId('bulk-list-resting')).toHaveTextContent('$6.00')
+      expect(screen.getByTestId('bulk-list-total')).toHaveTextContent('$23.60')
       expect(screen.getByTestId('bulk-list-fees')).toHaveTextContent('$0.40')
     })
     expect(screen.queryByText('skin-ak-redline_ft_normal')).not.toBeInTheDocument()
     expect(screen.queryByText('crate-4669_stack')).not.toBeInTheDocument()
+  })
+
+  it('keeps net immediate proceeds separate from gross resting notional with future fees disclosed', async () => {
+    const entries = [stack()]
+    const { fetchMock } = renderModal(entries, {
+      details: { 'crate-4669_stack': detail('crate-4669_stack', 'CS20 Case', 150, 200, true) },
+      onPreview: (body) =>
+        previewResponse(body, () => ({
+          immediate_fill_qty: 1,
+          immediate_gross_cents: 150,
+          fee_cents: 5,
+          net_proceeds_cents: 145,
+          resting_qty: 3,
+          resting_notional_cents: 450,
+        })),
+    })
+    const row = await screen.findByTestId('bulk-list-row')
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/market/baskets/preview',
+        expect.anything(),
+      )
+      expect(row).toHaveTextContent('Est. net proceeds $1.45')
+      expect(within(row).getByTestId('bulk-list-resting')).toHaveTextContent('$4.50')
+      expect(within(row).getByTestId('bulk-list-resting')).toHaveTextContent(
+        'future seller fees apply',
+      )
+      expect(row).not.toHaveTextContent('$5.95')
+      expect(screen.getByTestId('bulk-list-total')).toHaveTextContent('$1.45')
+      expect(screen.getByTestId('bulk-list-fees')).toHaveTextContent('$0.05')
+    })
   })
 
   it('re-previews when a row limit price changes and reports invalid row prices', async () => {

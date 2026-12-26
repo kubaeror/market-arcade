@@ -63,6 +63,26 @@ describe('sellCandidateFromInventory', () => {
     } as unknown as InventoryItem)
     expect(candidate.promoPurchase).toBe(true)
   })
+
+  it('maps the server inventory buyback quote into buybackCents for sell ordering', () => {
+    const candidate = sellCandidateFromInventory({
+      kind: 'instance',
+      id: 'inst_buyback',
+      sku: 'skin-ak-redline_ft_normal',
+      name: 'AK-47 | Redline',
+      image: 'ak.png',
+      rarity_color: '#8847ff',
+      qty: 1,
+      unit_value_cents: 1_000,
+      buyback_cents: 321,
+      edition: 'normal',
+      wear_name: 'Field-Tested',
+      float_micro: 123_456,
+      locked: false,
+      status: 'available',
+    } as unknown as InventoryItem)
+    expect(candidate.buybackCents).toBe(321)
+  })
 })
 
 describe('sellToVaultCtaLabel', () => {

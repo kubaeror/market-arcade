@@ -356,13 +356,13 @@ export function BulkListMarketModal({
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-bg/40 px-3 py-2 text-micro">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 <span data-testid="bulk-list-total" className="num text-text2">
-                  Estimated proceeds{' '}
+                  Estimated net proceeds{' '}
                   <span className="text-sm font-semibold text-profit">
                     {formatUsd(activePreview?.totalProceedsCents ?? 0)}
                   </span>
                 </span>
                 <span data-testid="bulk-list-fees" className="num text-text3">
-                  Fees {formatUsd(activePreview?.totalFeesCents ?? 0)}
+                  Immediate fees {formatUsd(activePreview?.totalFeesCents ?? 0)}
                 </span>
                 {activePreview && activePreview.failureCount > 0 && (
                   <Badge tone="warn">
@@ -499,14 +499,19 @@ export function BulkListMarketModal({
                               />
                             </div>
                           </label>
-                          <div className="min-w-[130px] text-right text-micro">
+                          <div className="min-w-[150px] text-right text-micro">
                             {proceedsCents != null && previewOrder ? (
                               <>
-                                <p data-testid="bulk-list-proceeds" className="num font-semibold text-profit">
-                                  Est. proceeds {formatUsd(proceedsCents)}
+                                <p
+                                  data-testid="bulk-list-proceeds"
+                                  className="num font-semibold text-profit"
+                                >
+                                  Est. net proceeds {formatUsd(proceedsCents)}
                                 </p>
                                 <p className="num text-text3">
-                                  after {formatUsd(previewOrder.fee_cents)} fee
+                                  {previewOrder.immediate_fill_qty > 0
+                                    ? `immediate after ${formatUsd(previewOrder.fee_cents)} fee`
+                                    : `no immediate fill · ${formatUsd(previewOrder.fee_cents)} fee`}
                                 </p>
                               </>
                             ) : (
@@ -516,6 +521,16 @@ export function BulkListMarketModal({
                             )}
                           </div>
                         </div>
+                        {previewOrder && previewOrder.resting_qty > 0 && (
+                          <p
+                            data-testid="bulk-list-resting"
+                            className="num rounded-control border border-line/70 bg-bg/40 px-2 py-1 text-micro text-text2"
+                          >
+                            Resting {formatQty(previewOrder.resting_qty)} @ limit ·{' '}
+                            {formatUsd(previewOrder.resting_notional_cents)} gross notional
+                            (future seller fees apply)
+                          </p>
+                        )}
                         <p className="text-micro text-text3">
                           {entry.bestBidCents != null
                             ? `Best bid ${formatUsd(entry.bestBidCents)}`
@@ -572,8 +587,10 @@ export function BulkListMarketModal({
             </div>
 
             <p className="text-micro text-text3">
-              Locks, fees, escrow and non-tradable rules are revalidated by the server on preview
-              and execution. Filled trades are final.
+              Net proceeds reflect server-simulated immediate fills after fees; resting quantity is
+              shown as gross notional before future seller fees. Locks, escrow and non-tradable
+              rules are revalidated by the server on preview and execution. Filled trades are
+              final.
             </p>
           </>
         )}

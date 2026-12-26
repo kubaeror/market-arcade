@@ -1627,6 +1627,8 @@ export interface InventoryItem {
   container_opens_available?: number | null
   container_ev_per_open_cents?: number | null
   promo_purchase?: boolean
+  /** Effective server buyback quote in cents (`null` when Vault is not buying). */
+  buyback_cents?: number | null
   tradable?: boolean
 }
 

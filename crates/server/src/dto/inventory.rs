@@ -146,6 +146,10 @@ pub struct InventoryEntryDto {
     /// True when the entry was bought from VAULT730 at a promo price and
     /// still carries the capped-buyback promo-purchase marker.
     pub promo_purchase: bool,
+    /// Effective Vault buyback quote in cents for this entry (`None` when
+    /// Vault is not buying, the entry is non-tradable, or its promo-capped
+    /// quote is below the minimum).
+    pub buyback_cents: Option<i64>,
     /// Whether the SKU is tradable at player venues (false for keys,
     /// collectibles and souvenir-only stickers; legacy owned items are still
     /// returned in inventory).
