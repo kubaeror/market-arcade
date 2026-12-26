@@ -3,7 +3,7 @@
 mod common;
 
 use domain::content::config::SimulationVolatilityConfig;
-use engine::market::{CandleInterval, MAX_TOUCHED_SKU_STATES};
+use engine::market::{Candle, CandleInterval, MAX_TOUCHED_SKU_STATES};
 use engine::sim::SpeedSemantics;
 use engine::valuation::{DerivedMarketInputs, derived_market_state, scale_bps};
 use engine::vault::{sku_quote, vault_list_key};
@@ -193,27 +193,63 @@ fn pure_derived_state_is_deterministic_seed_sensitive_and_collar_bounded() {
     assert!(a1.volatility_bps > 0);
     assert!(a1.spread_hint_bps > 0);
 
-    let mut phase = 0i64;
-    let semantics = SpeedSemantics::from_config(&config);
-    let mut prev = derived_market_state(&inputs(730, phase, 1000)).reference_cents;
-    for _ in 0..(TICKS_PER_DAY * 4) {
-        phase = phase.saturating_add(
-            TICK_MS.saturating_mul(semantics.volatility_multiplier_bps(1000)) / 10_000,
-        );
-        let state = derived_market_state(&inputs(730, phase, 1000));
-        assert!(state.reference_cents >= state.collar_min_cents);
-        assert!(state.reference_cents <= state.collar_max_cents);
-        assert!(state.reference_cents > 0);
-        let cap = scale_bps(
-            prev.max(1),
-            i64::try_from(config.max_tick_move_bps).unwrap_or(500) + 50,
-        )
-        .max(1);
-        assert!(
-            (state.reference_cents - prev).abs() <= cap,
-            "x1000 per-tick move exceeded cap"
-        );
-        prev = state.reference_cents;
+    let mut tight = config.clone();
+    tight.max_tick_move_bps = 300;
+    for strict_config in [config.clone(), tight] {
+        let semantics = SpeedSemantics::from_config(&strict_config);
+        for tier in ["low", "medium", "high"] {
+            for seed_offset in 0..3u64 {
+                let sku = format!("skin-strict-{tier}-{seed_offset}");
+                for speed in [1u64, 1000] {
+                    let step_ms = engine::valuation::mul_div_sat(
+                        TICK_MS,
+                        semantics.volatility_multiplier_bps(speed),
+                        10_000,
+                    )
+                    .max(1);
+                    let make_inputs = |phase_ms: i64| DerivedMarketInputs {
+                        world_seed: 730 + seed_offset,
+                        sku: &sku,
+                        seed_price_cents: 10_000,
+                        liquidity_tier: tier,
+                        supply_tier: None,
+                        tick: u64::try_from(phase_ms / TICK_MS).unwrap_or(0),
+                        tick_ms: TICK_MS,
+                        world_time_ms: T0 + phase_ms,
+                        created_at_ms: T0,
+                        speed_phase_ms: phase_ms,
+                        active_speed: speed,
+                        config: &strict_config,
+                        min_price_cents: 1,
+                        touched: None,
+                        pressure_bps: 0,
+                        event_shock_bps: 0,
+                    };
+                    let mut phase = 0i64;
+                    let mut prev = derived_market_state(&make_inputs(phase)).reference_cents;
+                    assert_eq!(prev, 10_000);
+                    for _ in 0..TICKS_PER_DAY {
+                        phase = phase.saturating_add(step_ms);
+                        let state = derived_market_state(&make_inputs(phase));
+                        assert!(state.reference_cents > 0);
+                        assert!(state.reference_cents >= state.collar_min_cents);
+                        assert!(state.reference_cents <= state.collar_max_cents);
+                        let cap = scale_bps(
+                            prev.max(1),
+                            i64::try_from(strict_config.max_tick_move_bps).unwrap_or(500),
+                        )
+                        .max(1);
+                        assert!(
+                            (state.reference_cents - prev).abs() <= cap,
+                            "sku {sku} tier {tier} speed {speed} cap {} move {} > {cap}",
+                            strict_config.max_tick_move_bps,
+                            (state.reference_cents - prev).abs()
+                        );
+                        prev = state.reference_cents;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -328,6 +364,217 @@ fn speed_semantics_x1000_range_continuity_and_batch_catchup_equivalence() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
+fn derived_candles_are_bucket_aligned_and_match_touched_semantics() {
+    let (mut world, catalog) = common::market_world(T0);
+    let samples = sample_skus_by_tier(&world, &catalog);
+    let sku = samples[0].0.clone();
+    let touched_sku = samples[1].0.clone();
+    let elapsed_ticks = 290i64;
+    world.world_time_ms = T0 + elapsed_ticks * TICK_MS;
+    world.market.dynamics_speed_time_ms = elapsed_ticks * TICK_MS;
+    let current_tick = world.current_tick();
+    let tick_ms = world.rules.tick_ms.max(1);
+
+    let five = world
+        .candles(&sku, CandleInterval::FiveMinutes, 5)
+        .expect("5m");
+    assert_eq!(five.len(), 5);
+    assert_eq!(five.last().expect("last 5m").tick, current_tick);
+    for pair in five.windows(2) {
+        assert_eq!(pair[1].tick, pair[0].tick + 1);
+    }
+    for candle in &five {
+        assert_eq!(
+            candle.start_ms,
+            i64::try_from(candle.tick).unwrap() * tick_ms
+        );
+        assert!(candle.open_cents > 0);
+        assert!(candle.high_cents >= candle.open_cents.max(candle.close_cents));
+        assert!(candle.low_cents <= candle.open_cents.min(candle.close_cents));
+    }
+
+    let ticks_per_hour = u64::try_from((3_600_000i64 / tick_ms).max(1)).unwrap_or(12);
+    let hourly = world
+        .candles(&sku, CandleInterval::OneHour, 24)
+        .expect("1h");
+    assert!(!hourly.is_empty());
+    assert_eq!(hourly.len(), 24);
+    let expected_hour_bucket = (current_tick / ticks_per_hour) * ticks_per_hour;
+    assert_eq!(hourly.last().expect("last 1h").tick, expected_hour_bucket);
+    for pair in hourly.windows(2) {
+        assert_eq!(pair[1].tick, pair[0].tick + ticks_per_hour);
+    }
+    for candle in &hourly {
+        assert_eq!(candle.tick % ticks_per_hour, 0);
+        assert_eq!(
+            candle.start_ms,
+            i64::try_from(candle.tick).unwrap() * tick_ms
+        );
+        assert!(candle.high_cents >= candle.open_cents.max(candle.close_cents));
+        assert!(candle.low_cents <= candle.open_cents.min(candle.close_cents));
+    }
+
+    let day_ms = 86_400_000i64;
+    let expected_day = u64::try_from(world.world_time_ms.div_euclid(day_ms)).unwrap_or(0);
+    let daily = world.candles(&sku, CandleInterval::OneDay, 4).expect("1d");
+    assert_eq!(daily.len(), 2, "one completed day plus current partial day");
+    assert_eq!(daily.last().expect("last day").tick, expected_day);
+    assert_eq!(daily.last().expect("last day").tick, daily[0].tick + 1);
+    for candle in &daily {
+        assert_eq!(
+            candle.start_ms,
+            i64::try_from(candle.tick).unwrap() * day_ms
+        );
+        assert_eq!(
+            candle.start_ms.div_euclid(day_ms),
+            i64::try_from(candle.tick).unwrap()
+        );
+        assert!(candle.high_cents >= candle.open_cents.max(candle.close_cents));
+        assert!(candle.low_cents <= candle.open_cents.min(candle.close_cents));
+    }
+
+    // Touched aggregation labels/timestamps use the same aligned buckets.
+    let state = world.market.ensure_state(&touched_sku).expect("touch");
+    state.candles = vec![Candle {
+        tick: current_tick,
+        start_ms: i64::try_from(current_tick).unwrap() * tick_ms,
+        open_cents: 100,
+        high_cents: 110,
+        low_cents: 90,
+        close_cents: 105,
+        volume_qty: 1,
+        volume_gross_cents: 105,
+        trades: 1,
+    }];
+    state.daily_candles = vec![Candle {
+        tick: expected_day,
+        start_ms: i64::try_from(expected_day).unwrap() * day_ms,
+        open_cents: 100,
+        high_cents: 110,
+        low_cents: 90,
+        close_cents: 105,
+        volume_qty: 1,
+        volume_gross_cents: 105,
+        trades: 1,
+    }];
+    let touched_hourly = world
+        .candles(&touched_sku, CandleInterval::OneHour, 24)
+        .expect("touched hourly");
+    assert_eq!(
+        touched_hourly.last().expect("touched hour").tick,
+        hourly.last().expect("derived hour").tick
+    );
+    assert_eq!(
+        touched_hourly.last().expect("touched hour").start_ms,
+        hourly.last().expect("derived hour").start_ms
+    );
+    let touched_daily = world
+        .candles(&touched_sku, CandleInterval::OneDay, 4)
+        .expect("touched daily");
+    assert_eq!(
+        touched_daily.last().expect("touched day").tick,
+        daily.last().expect("derived day").tick
+    );
+    assert_eq!(
+        touched_daily.last().expect("touched day").start_ms,
+        daily.last().expect("derived day").start_ms
+    );
+    let touched_five = world
+        .candles(&touched_sku, CandleInterval::FiveMinutes, 5)
+        .expect("touched 5m");
+    assert_eq!(
+        touched_five.last().expect("touched 5m").tick,
+        five.last().expect("derived 5m").tick
+    );
+    assert_eq!(
+        touched_five.last().expect("touched 5m").start_ms,
+        five.last().expect("derived 5m").start_ms
+    );
+
+    // Untraded touched SKU falls back to derived candles coherently.
+    let untraded = samples[2].0.clone();
+    let _ = world
+        .market
+        .ensure_state(&untraded)
+        .expect("touch untraded");
+    let fallback = world
+        .candles(&untraded, CandleInterval::OneHour, 24)
+        .expect("fallback hourly");
+    assert_eq!(
+        fallback.last().expect("fallback").tick,
+        expected_hour_bucket
+    );
+    let untraded_quote = world.quote(&untraded, None).expect("untraded quote");
+    assert!(untraded_quote.high_24h_cents.is_some());
+    assert!(untraded_quote.low_24h_cents.is_some());
+    assert!(untraded_quote.change_24h_bps.is_some());
+}
+
+#[test]
+fn multi_tick_delta_uses_sqrt_diffusion_and_stays_bounded() {
+    let (base, catalog) = common::market_world(T0);
+    let samples = sample_skus_by_tier(&base, &catalog);
+    let tick_ms = base.rules.tick_ms.max(1);
+    let initial_phase = base.market.dynamics_speed_time_ms;
+    let initial_last = base.market.dynamics_last_tick;
+    assert_eq!(initial_phase, 0);
+    let delta_ticks = 24u64;
+    let end_ms = i64::try_from(initial_last.saturating_add(delta_ticks))
+        .unwrap_or(i64::MAX)
+        .saturating_mul(tick_ms);
+    let mut jump = base.clone();
+    jump.world_time_ms = end_ms;
+    jump.on_market_tick(end_ms);
+    let expected = engine::valuation::mul_div_sat(
+        tick_ms,
+        SpeedSemantics::diffusion_multiplier_bps(delta_ticks),
+        10_000,
+    )
+    .max(1);
+    assert_eq!(jump.market.dynamics_speed_time_ms, expected);
+    assert!(jump.market.dynamics_speed_time_ms < tick_ms.saturating_mul(24));
+    assert!(jump.market.dynamics_speed_time_ms > tick_ms);
+    let mut jump_again = base.clone();
+    jump_again.world_time_ms = end_ms;
+    jump_again.on_market_tick(end_ms);
+    assert_eq!(jump.market, jump_again.market);
+    let max_tick_move = base.rules.simulation.volatility.max_tick_move_bps;
+    for (sku, _) in &samples {
+        let before = base.derived_market_state(sku).expect("before");
+        let after = jump.derived_market_state(sku).expect("after");
+        assert!(after.reference_cents > 0);
+        assert!(after.reference_cents >= after.collar_min_cents);
+        assert!(after.reference_cents <= after.collar_max_cents);
+        let bound = scale_bps(
+            before.reference_cents.max(1),
+            i64::try_from(max_tick_move)
+                .unwrap_or(500)
+                .saturating_mul(6),
+        )
+        .max(1);
+        assert!((after.reference_cents - before.reference_cents).abs() <= bound);
+    }
+    // Tick-by-tick batch/chunking remains linear-time equivalent and bounded.
+    let mut batch = base.clone();
+    batch.advance_ticks(delta_ticks);
+    let mut chunked = base.clone();
+    for _ in 0..delta_ticks {
+        chunked.advance_ticks(1);
+    }
+    assert_eq!(batch.market, chunked.market);
+    for (sku, _) in &samples {
+        let state = batch.derived_market_state(sku).expect("batch derived");
+        assert!(state.reference_cents >= state.collar_min_cents);
+        assert!(state.reference_cents <= state.collar_max_cents);
+        assert_eq!(
+            state,
+            chunked.derived_market_state(sku).expect("chunk derived")
+        );
+    }
+}
+
+#[test]
 fn derived_read_paths_move_untouched_skus_without_materializing_catalog() {
     let (catalog, content) = common::load_catalog_and_content(&common::repository_data_dir());
     let mut world =
@@ -435,17 +682,29 @@ fn sparse_touched_state_stays_capped_and_snapshot_bounded() {
         .expect("encode")
         .len();
     let mut touched = 0usize;
+    let mut touched_ids = Vec::new();
     for sku in &catalog.skus {
         if world.market.seed(&sku.id).is_none() {
             continue;
         }
         world.market.ensure_state(&sku.id).expect("touch");
+        touched_ids.push(sku.id.clone());
         touched += 1;
         if touched > MAX_TOUCHED_SKU_STATES + 40 {
             break;
         }
     }
     assert!(touched > MAX_TOUCHED_SKU_STATES);
+    assert_eq!(world.market.skus.len(), MAX_TOUCHED_SKU_STATES);
+    if let Some(pruned) = touched_ids
+        .iter()
+        .find(|id| !world.market.skus.contains_key(*id))
+        .cloned()
+    {
+        world.market.ensure_state(&pruned).expect("re-touch");
+        assert!(world.market.skus.contains_key(&pruned));
+        assert_eq!(world.market.skus.len(), MAX_TOUCHED_SKU_STATES);
+    }
     world.on_market_tick(T0 + TICK_MS);
     assert!(
         world.market.skus.len() <= MAX_TOUCHED_SKU_STATES,
@@ -453,6 +712,46 @@ fn sparse_touched_state_stays_capped_and_snapshot_bounded() {
         world.market.skus.len(),
         MAX_TOUCHED_SKU_STATES
     );
+    let sample_candle = Candle {
+        tick: 1,
+        start_ms: T0,
+        open_cents: 100,
+        high_cents: 110,
+        low_cents: 90,
+        close_cents: 105,
+        volume_qty: 7,
+        volume_gross_cents: 735,
+        trades: 2,
+    };
+    let sample_daily = Candle {
+        tick: 1,
+        start_ms: DAY_MS,
+        open_cents: 100,
+        high_cents: 120,
+        low_cents: 80,
+        close_cents: 105,
+        volume_qty: 20,
+        volume_gross_cents: 2_100,
+        trades: 5,
+    };
+    let sample_trade = engine::market::RecentTrade {
+        trade_id: 1,
+        tape_id: 1,
+        world_time_ms: T0,
+        unit_price_cents: 100,
+        qty: 1,
+        gross_cents: 100,
+        buyer_id: "buyer".to_string(),
+        seller_id: "seller".to_string(),
+        side: engine::market::OrderSide::Buy,
+        order_id: Some("order".to_string()),
+        maker_order_id: Some("maker".to_string()),
+    };
+    for state in world.market.skus.values_mut() {
+        state.candles = vec![sample_candle.clone(); 500];
+        state.daily_candles = vec![sample_daily.clone(); 32];
+        state.recent_trades = vec![sample_trade.clone(); 100];
+    }
     let encoded =
         serde_json::to_vec(&world.to_snapshot_value().expect("snapshot")).expect("encode");
     assert!(

@@ -350,7 +350,10 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   Runtime `engine::valuation::dynamics::derived_market_state` consumes these
   anchors for pure O(1) derived mid/vol/spread on all untouched SKUs; the
   integrated speed-time phase keeps `set_speed` continuous and catch-up chunk
-  invariant (`engine::sim::SpeedSemantics`).
+  invariant (`engine::sim::SpeedSemantics`); pure waveform amplitude scales to
+  the analytic per-tick slope bound so `max_tick_move_bps` holds at x1/x1000,
+  and explicit multi-tick skipped-boundary jumps use `sqrt(delta_ticks)`
+  diffusion rather than linear phase amplification.
 - `agent_models` (T43): `enabled` true, `max_traits_per_agent` 6,
   `max_focus_skus_per_agent` 8, `attention_budget_per_tick` 16,
   `max_attention_candidates` 64, `memory_horizon_ticks` 2880,

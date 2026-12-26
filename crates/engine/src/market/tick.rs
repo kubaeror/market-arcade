@@ -37,12 +37,20 @@ impl crate::world::World {
             .volatility_multiplier_bps(self.market_active_speed());
         let per_tick = valuation::mul_div_sat(tick_ms, multiplier, 10_000).max(1);
         let capped_delta = delta.min(10_000);
-        let advance = per_tick.saturating_mul(i64::try_from(capped_delta).unwrap_or(10_000));
+        // Single ticks integrate full phase-time (x1/x1000/chunk invariant).
+        // Multi-tick skipped-boundary jumps use bounded sqrt(ticks) diffusion
+        // instead of linear amplification.
+        let batch_factor_bps = if capped_delta <= 1 {
+            10_000
+        } else {
+            SpeedSemantics::diffusion_multiplier_bps(capped_delta)
+        };
+        let advance = valuation::mul_div_sat(per_tick, batch_factor_bps, 10_000);
         self.market.dynamics_speed_time_ms = self
             .market
             .dynamics_speed_time_ms
             .max(0)
-            .saturating_add(advance);
+            .saturating_add(advance.max(1));
         self.market.dynamics_last_tick = current_tick;
     }
 
@@ -158,7 +166,13 @@ impl crate::world::World {
             let Some(seed) = self.market.seed(&sku).cloned() else {
                 continue;
             };
-            let Ok(baseline) = self.derived_market_baseline(&sku) else {
+            let seed_override = self
+                .market
+                .skus
+                .get(&sku)
+                .map(|state| state.seed_price_cents)
+                .filter(|value| *value > 0);
+            let Ok(baseline) = self.derived_market_baseline_with_seed(&sku, seed_override) else {
                 continue;
             };
             let (best_bid, best_ask) = best_books.get(&sku).copied().unwrap_or((None, None));

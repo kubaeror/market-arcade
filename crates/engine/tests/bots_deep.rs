@@ -1096,8 +1096,28 @@ fn deeper_bot_paths_respect_promo_caps_and_no_free_money_invariants() {
         .sum();
     let unboxer_vault_before = world.venue_balance(&unboxer.actor_id, Wallet::Vault);
     let collector_vault_before = world.venue_balance(&collector.actor_id, Wallet::Vault);
+    let mut max_cap = cap;
+    let mut whale_bid_observed = None;
+    // T40 derived prices move every tick, so the promo-aware cap based on the
+    // live reference moves too; track the maximum allowed cap across ticks and
+    // assert every observed bot bid/ad stayed within the cap active then.
     for _ in 0..60 {
         world.advance_ticks(1);
+        let current_cap = world.promo_aware_max_buy_price(&unique, i64::MAX / 4);
+        max_cap = max_cap.max(current_cap);
+        for order in world.market.orders.values().filter(|order| {
+            order.status.is_open()
+                && order.side == OrderSide::Buy
+                && order.owner_id == whale.actor_id
+                && order.sku == unique
+        }) {
+            let price = order.price_cents.unwrap_or(0);
+            assert!(
+                price <= current_cap,
+                "whale bid {price} above current promo cap {current_cap}"
+            );
+            whale_bid_observed.get_or_insert_with(|| order.clone());
+        }
     }
     for order in world.market.orders.values().filter(|order| {
         order.status.is_open()
@@ -1109,7 +1129,7 @@ fn deeper_bot_paths_respect_promo_caps_and_no_free_money_invariants() {
     }) {
         if order.sku == unique {
             assert!(
-                order.price_cents.unwrap_or(0) <= cap,
+                order.price_cents.unwrap_or(0) <= max_cap,
                 "bot buy order above promo cap"
             );
         }
@@ -1124,7 +1144,7 @@ fn deeper_bot_paths_respect_promo_caps_and_no_free_money_invariants() {
             collector_ad_seen = true;
         }
         assert!(
-            ad.price_per_unit_cents <= cap,
+            ad.price_per_unit_cents <= max_cap,
             "bot wanted ad above promo cap"
         );
     }
@@ -1132,23 +1152,25 @@ fn deeper_bot_paths_respect_promo_caps_and_no_free_money_invariants() {
         collector_ad_seen,
         "collector must post targeted promo wanted demand within cap"
     );
-    let whale_bid = world
-        .market
-        .orders
-        .values()
-        .find(|order| {
-            order.owner_id == whale.actor_id
-                && order.status.is_open()
-                && order.side == OrderSide::Buy
-                && order.sku == unique
-        })
-        .cloned();
+    let whale_bid = whale_bid_observed.or_else(|| {
+        world
+            .market
+            .orders
+            .values()
+            .find(|order| {
+                order.owner_id == whale.actor_id
+                    && order.status.is_open()
+                    && order.side == OrderSide::Buy
+                    && order.sku == unique
+            })
+            .cloned()
+    });
     assert!(
         whale_bid.is_some(),
         "whale must place targeted promo market bid"
     );
     if let Some(order) = whale_bid {
-        assert!(order.price_cents.unwrap_or(0) <= cap);
+        assert!(order.price_cents.unwrap_or(0) <= max_cap);
     }
     let promo_qty_after: u64 = world
         .vault

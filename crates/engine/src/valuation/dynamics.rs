@@ -151,7 +151,7 @@ fn lattice_value(world_seed: u64, sku_hash: u64, phase_ms: i64, bucket_ms: i64, 
     let index = phase_ms.div_euclid(bucket);
     let rem = phase_ms.rem_euclid(bucket);
     let mixed = |bucket_index: i64| {
-        let bucket_u64 = u64::from_ne_bytes(bucket_index.to_ne_bytes());
+        let bucket_u64 = u64::from_le_bytes(bucket_index.to_le_bytes());
         splitmix64(
             world_seed
                 ^ sku_hash
@@ -197,6 +197,86 @@ fn target_mid_bps(config: &SimulationVolatilityConfig, liquidity_tier: &str) -> 
     }
 }
 
+struct NoiseWaveParams {
+    world_seed: u64,
+    sku_hash: u64,
+    tick_ms: i64,
+    slow_amp: i64,
+    fast_amp: i64,
+    micro_amp: i64,
+    momentum_weight: i64,
+    clustering_weight: i64,
+}
+
+/// Evaluates the raw (unshifted, un-mean-reverted) multi-scale noise in bps at
+/// `phase_ms`. Returns `(slow, momentum, fast_tick, cluster_multiplier, total)`.
+fn raw_noise_at_phase(params: &NoiseWaveParams, phase_ms: i64) -> (i64, i64, i64, i64, i64) {
+    let cluster_noise = lattice_value(
+        params.world_seed,
+        params.sku_hash,
+        phase_ms,
+        CLUSTER_BUCKET_MS,
+        SALT_CLUSTER,
+    );
+    let cluster_unit = (cluster_noise.saturating_add(10_000)).clamp(0, 20_000) / 2;
+    let cluster_multiplier_bps =
+        10_000 + mul_div_sat(cluster_unit, params.clustering_weight, 10_000);
+    let slow_wave = lattice_value(
+        params.world_seed,
+        params.sku_hash,
+        phase_ms,
+        SLOW_BUCKET_MS,
+        SALT_SLOW,
+    );
+    let fast_wave = lattice_value(
+        params.world_seed,
+        params.sku_hash,
+        phase_ms,
+        FAST_BUCKET_MS,
+        SALT_FAST,
+    );
+    let micro_wave = lattice_value(
+        params.world_seed,
+        params.sku_hash,
+        phase_ms,
+        params.tick_ms,
+        SALT_MICRO,
+    );
+    let slow_bps = mul_div_sat(params.slow_amp, slow_wave, 10_000);
+    let slow_prev_wave = lattice_value(
+        params.world_seed,
+        params.sku_hash,
+        phase_ms.saturating_sub(SLOW_BUCKET_MS / 4),
+        SLOW_BUCKET_MS,
+        SALT_SLOW,
+    );
+    let slow_prev_bps = mul_div_sat(params.slow_amp, slow_prev_wave, 10_000);
+    let momentum_bps = mul_div_sat(
+        slow_bps.saturating_sub(slow_prev_bps),
+        params.momentum_weight,
+        10_000,
+    );
+    let fast_bps = scale_bps(
+        mul_div_sat(params.fast_amp, fast_wave, 10_000),
+        cluster_multiplier_bps,
+    );
+    let micro_bps = scale_bps(
+        mul_div_sat(params.micro_amp, micro_wave, 10_000),
+        cluster_multiplier_bps,
+    );
+    let fast_tick_bps = fast_bps.saturating_add(micro_bps);
+    let total = slow_bps
+        .saturating_add(momentum_bps)
+        .saturating_add(fast_tick_bps);
+    (
+        slow_bps,
+        momentum_bps,
+        fast_tick_bps,
+        cluster_multiplier_bps,
+        total,
+    )
+}
+
 /// Computes the deterministic derived market state in O(1) with no mutation.
 #[must_use]
 #[allow(clippy::too_many_lines)]
@@ -218,88 +298,19 @@ pub fn derived_market_state(inputs: &DerivedMarketInputs<'_>) -> DerivedMarketSt
     let sku_hash = fnv1a(inputs.sku.as_bytes());
 
     let target_mid = target_mid_bps(config, inputs.liquidity_tier);
-    let total_amp = mul_div_sat(target_mid, 8_900, 10_000);
-    let slow_amp = mul_div_sat(total_amp, 7_000, 10_000);
-    let fast_amp = mul_div_sat(total_amp, 2_500, 10_000);
-    let micro_amp = total_amp
-        .saturating_sub(slow_amp)
-        .saturating_sub(fast_amp)
-        .max(0);
-
-    let cluster_noise = lattice_value(
-        inputs.world_seed,
-        sku_hash,
-        phase_ms,
-        CLUSTER_BUCKET_MS,
-        SALT_CLUSTER,
-    );
-    let cluster_unit = (cluster_noise.saturating_add(10_000)).clamp(0, 20_000) / 2;
+    let base_total_amp = mul_div_sat(target_mid, 8_900, 10_000);
     let clustering_weight = i64::try_from(config.volatility_clustering_weight_bps)
         .unwrap_or(2_000)
         .clamp(0, 10_000);
-    let cluster_multiplier_bps = 10_000 + mul_div_sat(cluster_unit, clustering_weight, 10_000);
-
-    let slow_wave = lattice_value(
-        inputs.world_seed,
-        sku_hash,
-        phase_ms,
-        SLOW_BUCKET_MS,
-        SALT_SLOW,
-    );
-    let fast_wave = lattice_value(
-        inputs.world_seed,
-        sku_hash,
-        phase_ms,
-        FAST_BUCKET_MS,
-        SALT_FAST,
-    );
-    let micro_wave = lattice_value(inputs.world_seed, sku_hash, phase_ms, tick_ms, SALT_MICRO);
-    let slow_bps = mul_div_sat(slow_amp, slow_wave, 10_000);
-    let slow_prev_wave = lattice_value(
-        inputs.world_seed,
-        sku_hash,
-        phase_ms.saturating_sub(SLOW_BUCKET_MS / 4),
-        SLOW_BUCKET_MS,
-        SALT_SLOW,
-    );
-    let slow_prev_bps = mul_div_sat(slow_amp, slow_prev_wave, 10_000);
     let momentum_weight = i64::try_from(config.momentum_weight_bps)
         .unwrap_or(1_500)
         .clamp(0, 10_000);
-    let momentum_bps = mul_div_sat(
-        slow_bps.saturating_sub(slow_prev_bps),
-        momentum_weight,
-        10_000,
-    );
-    let fast_bps = scale_bps(
-        mul_div_sat(fast_amp, fast_wave, 10_000),
-        cluster_multiplier_bps,
-    );
-    let micro_bps = scale_bps(
-        mul_div_sat(micro_amp, micro_wave, 10_000),
-        cluster_multiplier_bps,
-    );
-    let fast_tick_bps = fast_bps.saturating_add(micro_bps);
-    let noise_raw = slow_bps
-        .saturating_add(momentum_bps)
-        .saturating_add(fast_tick_bps);
-
     let mean_reversion = i64::try_from(config.daily_mean_reversion_bps)
         .unwrap_or(800)
         .clamp(0, 10_000);
-    let noise_reverted = noise_raw.saturating_sub(scale_bps(noise_raw, mean_reversion));
     let drift_max = i64::try_from(config.daily_drift_max_bps)
         .unwrap_or(1_200)
         .clamp(1, 10_000);
-    let noise_capped = noise_reverted.clamp(-drift_max, drift_max);
-
-    let ramp = if phase_ms <= 0 {
-        0
-    } else {
-        mul_div_sat(phase_ms.min(FAST_BUCKET_MS), 10_000, FAST_BUCKET_MS).clamp(0, 10_000)
-    };
-    let noise_ramped = scale_bps(noise_capped, ramp);
-
     let supply_bias: i64 = match inputs.supply_tier {
         Some(tier) => match tier.number() {
             0 => 150,
@@ -314,12 +325,76 @@ pub fn derived_market_state(inputs: &DerivedMarketInputs<'_>) -> DerivedMarketSt
     let pressure = supply_bias
         .saturating_add(inputs.pressure_bps)
         .clamp(-drift_max, drift_max);
-    let pressure_ramped = scale_bps(pressure, ramp);
+
+    // Scale waveform + pressure by an analytic worst-case per-tick slope bound
+    // so the configured hard `max_tick_move_bps` cap holds for every seed,
+    // tier and active speed (including x1000) without needing state history.
+    let max_tick_move_bps = i64::try_from(config.max_tick_move_bps)
+        .unwrap_or(500)
+        .clamp(1, 5_000);
+    let step_ms = i128::from(mul_div_sat(tick_ms, speed_multiplier_bps, 10_000).max(1));
+    let slow_bucket = i128::from(SLOW_BUCKET_MS.max(1));
+    let fast_bucket = i128::from(FAST_BUCKET_MS.max(1));
+    let tick_i = i128::from(tick_ms.max(1));
+    let cluster_max = 10_000i128 + i128::from(clustering_weight);
+    let micro_scale = 1_000_000i128;
+    let slow_rate = 2i128 * 7_000 * step_ms * micro_scale / (10_000 * slow_bucket);
+    let fast_rate =
+        2i128 * 2_500 * cluster_max * step_ms * micro_scale / (10_000 * 10_000 * fast_bucket);
+    let micro_rate = 2i128 * 500 * cluster_max * step_ms * micro_scale / (10_000 * 10_000 * tick_i);
+    let momentum_rate = 2i128 * i128::from(momentum_weight) * slow_rate / 10_000;
+    let reversion_factor = i128::from(10_000i64.saturating_sub(mean_reversion));
+    let wave_rate =
+        (slow_rate + momentum_rate + fast_rate + micro_rate) * reversion_factor / 10_000;
+    let wave_bound_micro = i128::from(base_total_amp).saturating_mul(wave_rate) / micro_scale;
+    let pressure_bound_micro = i128::from(pressure.abs())
+        .saturating_mul(step_ms)
+        .saturating_mul(micro_scale)
+        / fast_bucket;
+    let desired_cap_micro = i128::from(max_tick_move_bps) * 98 / 100 * micro_scale;
+    let bound_micro = wave_bound_micro.saturating_add(pressure_bound_micro);
+    let move_scale_bps = if bound_micro > desired_cap_micro && bound_micro > 0 {
+        i64::try_from((desired_cap_micro * 10_000 / bound_micro).clamp(0, 10_000)).unwrap_or(1)
+    } else {
+        10_000
+    };
+    let total_amp = mul_div_sat(base_total_amp, move_scale_bps, 10_000);
+    let pressure_scaled = mul_div_sat(pressure, move_scale_bps, 10_000);
+    let slow_amp = mul_div_sat(total_amp, 7_000, 10_000);
+    let fast_amp = mul_div_sat(total_amp, 2_500, 10_000);
+    let micro_amp = total_amp
+        .saturating_sub(slow_amp)
+        .saturating_sub(fast_amp)
+        .max(0);
+
+    let params = NoiseWaveParams {
+        world_seed: inputs.world_seed,
+        sku_hash,
+        tick_ms,
+        slow_amp,
+        fast_amp,
+        micro_amp,
+        momentum_weight,
+        clustering_weight,
+    };
+    let (slow_bps, momentum_bps, fast_tick_bps, cluster_multiplier_bps, noise_raw) =
+        raw_noise_at_phase(&params, phase_ms);
+    let (_, _, _, _, noise_origin) = raw_noise_at_phase(&params, 0);
+    let noise_delta = noise_raw.saturating_sub(noise_origin);
+    let noise_reverted = noise_delta.saturating_sub(scale_bps(noise_delta, mean_reversion));
+    let noise_capped = noise_reverted.clamp(-drift_max, drift_max);
+
+    let ramp = if phase_ms <= 0 {
+        0
+    } else {
+        mul_div_sat(phase_ms.min(FAST_BUCKET_MS), 10_000, FAST_BUCKET_MS).clamp(0, 10_000)
+    };
+    let pressure_ramped = scale_bps(pressure_scaled, ramp);
     let shock_max = i64::try_from(config.event_shock_max_bps)
         .unwrap_or(5_000)
         .clamp(1, 50_000);
     let shock = inputs.event_shock_bps.clamp(-shock_max, shock_max);
-    let total_offset_bps = noise_ramped
+    let total_offset_bps = noise_capped
         .saturating_add(pressure_ramped)
         .saturating_add(shock);
 
@@ -370,7 +445,10 @@ pub fn derived_market_state(inputs: &DerivedMarketInputs<'_>) -> DerivedMarketSt
             .reference_price_cents
             .max(inputs.min_price_cents.max(1))
             .clamp(collar_min_cents, collar_max_cents);
-        let fvm = state.fvm_cents.max(inputs.min_price_cents.max(1));
+        let fvm = state
+            .fvm_cents
+            .max(inputs.min_price_cents.max(1))
+            .clamp(collar_min_cents, collar_max_cents);
         let offset = mul_div_sat(reference.saturating_sub(anchor), 10_000, anchor.max(1));
         (reference, fvm, offset)
     } else {
@@ -445,11 +523,17 @@ impl World {
         self.speed.max(1)
     }
 
-    /// Effective integrated speed-time phase in game milliseconds. Elapsed
-    /// game time is floored to tick boundaries so sub-tick clock alignment
-    /// never moves derived prices before a market tick.
+    /// Effective integrated speed-time phase in game milliseconds. Once a
+    /// tick has integrated `dynamics_speed_time_ms`, that persisted phase is
+    /// authoritative (multi-tick jumps use bounded sqrt diffusion); legacy /
+    /// fresh worlds fall back to tick-floored elapsed game time so sub-tick
+    /// clock alignment never moves derived prices before a market tick.
     #[must_use]
     pub fn effective_dynamics_phase_ms(&self) -> i64 {
+        let stored = self.market.dynamics_speed_time_ms.max(0);
+        if stored > 0 {
+            return stored;
+        }
         let tick_ms = self.rules.tick_ms.max(1);
         let elapsed = self
             .world_time_ms
@@ -457,7 +541,7 @@ impl World {
             .max(0)
             .div_euclid(tick_ms)
             .saturating_mul(tick_ms);
-        self.market.dynamics_speed_time_ms.max(elapsed).max(0)
+        elapsed.max(0)
     }
 
     fn supply_ledger_pressure_bps(&self, sku: &str) -> i64 {
@@ -480,14 +564,18 @@ impl World {
         world_time_ms: i64,
         phase_ms: i64,
         touched: Option<&SkuMarketState>,
+        seed_override: Option<i64>,
     ) -> Result<DerivedMarketState, WorldError> {
         let seed = self.market.require_seed(sku)?;
         let tick_ms = self.rules.tick_ms.max(1);
         let tick = u64::try_from(world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+        let seed_price_cents = seed_override
+            .filter(|value| *value > 0)
+            .unwrap_or(seed.seed_price_cents);
         let inputs = DerivedMarketInputs {
             world_seed: self.seed,
             sku,
-            seed_price_cents: seed.seed_price_cents,
+            seed_price_cents,
             liquidity_tier: seed.liquidity_tier.as_str(),
             supply_tier: self.market.supply_tiers.get(sku).copied(),
             tick,
@@ -514,21 +602,22 @@ impl World {
     pub fn derived_market_state(&self, sku: &str) -> Result<DerivedMarketState, WorldError> {
         let phase = self.effective_dynamics_phase_ms();
         let touched = self.market.skus.get(sku);
-        self.derived_state_at_phase(sku, self.world_time_ms, phase, touched)
+        let seed_override = touched
+            .map(|state| state.seed_price_cents)
+            .filter(|value| *value > 0);
+        self.derived_state_at_phase(sku, self.world_time_ms, phase, touched, seed_override)
     }
 
-    /// Pure baseline derived state (ignores touched `reference`/`fvm`
-    /// overrides) used for tick evolution and derived history.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
-    pub(crate) fn derived_market_baseline(
+    /// Baseline derived state with an optional touched seed-anchor override
+    /// (existing tests/legacy snapshots may carry a materialized state seed
+    /// distinct from the catalog seed map).
+    pub(crate) fn derived_market_baseline_with_seed(
         &self,
         sku: &str,
+        seed_override: Option<i64>,
     ) -> Result<DerivedMarketState, WorldError> {
         let phase = self.effective_dynamics_phase_ms();
-        self.derived_state_at_phase(sku, self.world_time_ms, phase, None)
+        self.derived_state_at_phase(sku, self.world_time_ms, phase, None, seed_override)
     }
 
     /// Pure baseline derived state at a historical game timestamp, assuming the
@@ -556,6 +645,6 @@ impl World {
         let phase = phase_now
             .saturating_sub(mul_div_sat(delta_ms, multiplier, 10_000))
             .max(0);
-        self.derived_state_at_phase(sku, at_world_time_ms, phase, None)
+        self.derived_state_at_phase(sku, at_world_time_ms, phase, None, None)
     }
 }

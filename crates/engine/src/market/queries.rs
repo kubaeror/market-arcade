@@ -215,7 +215,9 @@ impl crate::world::World {
         let tick_ms = self.rules.tick_ms.max(1);
         let current_tick = u64::try_from(self.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
         let ticks_per_day = u64::try_from((86_400_000i64 / tick_ms).max(1)).unwrap_or(288);
-        let quote_stats = if let Some(state) = state {
+        let quote_stats = if let Some(state) = state
+            && (!state.candles.is_empty() || !state.daily_candles.is_empty())
+        {
             compute_quote_stats(state, current_tick, ticks_per_day, include_sparkline)
         } else {
             self.derived_quote_stats(sku, include_sparkline)?
@@ -433,6 +435,14 @@ impl crate::world::World {
         let Some(state) = self.market.skus.get(sku) else {
             return self.derived_candles(sku, seed.seed_price_cents, interval, limit);
         };
+        if matches!(interval, CandleInterval::OneDay) && state.daily_candles.is_empty()
+            || matches!(
+                interval,
+                CandleInterval::FiveMinutes | CandleInterval::OneHour
+            ) && state.candles.is_empty()
+        {
+            return self.derived_candles(sku, seed.seed_price_cents, interval, limit);
+        }
         let tick_ms = self.rules.tick_ms.max(1);
         let aggregated = match interval {
             CandleInterval::FiveMinutes => state.candles.clone(),
@@ -446,8 +456,14 @@ impl crate::world::World {
         Ok(aggregated.into_iter().skip(skip).collect())
     }
 
-    /// Synthesizes bounded historical OHLCV buckets for an untouched SKU from
-    /// the pure derived process (no state materialization, no order scan).
+    /// Synthesizes bounded bucket-aligned historical OHLCV buckets for an
+    /// untouched SKU from the pure derived process (no state materialization,
+    /// no order scan). Intraday labels/timestamps match touched aggregation
+    /// (`hour bucket = floor(tick/ticks_per_hour)*ticks_per_hour`,
+    /// `start_ms = bucket_tick * tick_ms`); daily buckets use the touched
+    /// `tick = day_index`, `start_ms = day_index * day_ms` contract. Only
+    /// intervals that fit within elapsed game time are emitted.
+    #[allow(clippy::too_many_lines)]
     fn derived_candles(
         &self,
         sku: &str,
@@ -462,51 +478,36 @@ impl crate::world::World {
             return Ok(Vec::new());
         }
         let current_tick = self.current_tick();
-        let bucket_ticks = match interval {
-            CandleInterval::FiveMinutes => 1u64,
-            CandleInterval::OneHour => u64::try_from((3_600_000i64 / tick_ms).max(1)).unwrap_or(12),
-            CandleInterval::OneDay => {
-                u64::try_from((86_400_000i64 / tick_ms).max(1)).unwrap_or(288)
-            }
-        }
-        .max(1);
-        let available = (ticks_elapsed / bucket_ticks).max(1);
-        let count = usize::try_from(available.min(limit as u64).min(500)).unwrap_or(1);
-        let first_end = current_tick.saturating_sub(
-            u64::try_from(count.saturating_sub(1))
-                .unwrap_or(0)
-                .saturating_mul(bucket_ticks),
-        );
-        let price_at_ms = |at_ms: i64| -> Result<i64, WorldError> {
+        let history_start_tick = u64::try_from(self.created_at_ms.div_euclid(tick_ms))
+            .unwrap_or(0)
+            .min(current_tick);
+        let price_at_tick = |tick: u64| -> Result<i64, WorldError> {
+            let at_ms = i64::try_from(tick)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(tick_ms);
             Ok(self
                 .derived_market_state_at_world_time(sku, at_ms)?
                 .reference_cents)
         };
-        let mut out = Vec::with_capacity(count);
-        for index in 0..count {
-            let end_tick = first_end.saturating_add(
-                u64::try_from(index)
-                    .unwrap_or(0)
-                    .saturating_mul(bucket_ticks),
-            );
-            let start_tick = end_tick.saturating_sub(bucket_ticks);
-            let start_ms = i64::try_from(start_tick)
-                .unwrap_or(i64::MAX)
-                .saturating_mul(tick_ms);
-            let end_ms = i64::try_from(end_tick)
-                .unwrap_or(i64::MAX)
-                .saturating_mul(tick_ms);
-            let open = price_at_ms(start_ms)?;
-            let close = price_at_ms(end_ms)?;
-            let span = end_ms.saturating_sub(start_ms);
-            let quarter = price_at_ms(start_ms.saturating_add(span / 4))?;
-            let half = price_at_ms(start_ms.saturating_add(span / 2))?;
-            let three_quarter = price_at_ms(start_ms.saturating_add(span.saturating_mul(3) / 4))?;
+        let build_candle = |tick_label: u64,
+                            start_ms: i64,
+                            interval_start_tick: u64,
+                            interval_end_tick: u64|
+         -> Result<Candle, WorldError> {
+            let open = price_at_tick(interval_start_tick)?;
+            let close = price_at_tick(interval_end_tick)?;
+            let span = interval_end_tick.saturating_sub(interval_start_tick);
+            let quarter_tick = interval_start_tick.saturating_add(span / 4);
+            let half_tick = interval_start_tick.saturating_add(span / 2);
+            let three_quarter_tick = interval_start_tick.saturating_add(span * 3 / 4);
+            let quarter = price_at_tick(quarter_tick)?;
+            let half = price_at_tick(half_tick)?;
+            let three_quarter = price_at_tick(three_quarter_tick)?;
             let high = open.max(close).max(quarter).max(half).max(three_quarter);
             let low = open.min(close).min(quarter).min(half).min(three_quarter);
-            out.push(Candle {
-                tick: end_tick,
-                start_ms: end_ms,
+            Ok(Candle {
+                tick: tick_label,
+                start_ms,
                 open_cents: open,
                 high_cents: high,
                 low_cents: low,
@@ -514,7 +515,99 @@ impl crate::world::World {
                 volume_qty: 0,
                 volume_gross_cents: 0,
                 trades: 0,
-            });
+            })
+        };
+        let limit = limit.clamp(1, 500);
+        let mut out: Vec<Candle> = Vec::new();
+        match interval {
+            CandleInterval::FiveMinutes => {
+                let count = usize::try_from(ticks_elapsed.min(limit as u64).min(500))
+                    .unwrap_or(1)
+                    .max(1);
+                let first_label = current_tick
+                    .saturating_sub(u64::try_from(count.saturating_sub(1)).unwrap_or(0));
+                for index in 0..count {
+                    let label = first_label.saturating_add(u64::try_from(index).unwrap_or(0));
+                    let interval_start = label.saturating_sub(1);
+                    if label <= interval_start || label <= history_start_tick {
+                        continue;
+                    }
+                    let start_ms = i64::try_from(label)
+                        .unwrap_or(i64::MAX)
+                        .saturating_mul(tick_ms);
+                    out.push(build_candle(label, start_ms, interval_start, label)?);
+                }
+            }
+            CandleInterval::OneHour => {
+                let ticks_per_hour = u64::try_from((3_600_000i64 / tick_ms).max(1))
+                    .unwrap_or(12)
+                    .max(1);
+                let remainder = current_tick % ticks_per_hour;
+                let mut label = if remainder == 0 {
+                    current_tick.saturating_sub(ticks_per_hour)
+                } else {
+                    current_tick - remainder
+                };
+                let mut rev = Vec::new();
+                while rev.len() < limit {
+                    let bucket_end = label.saturating_add(ticks_per_hour);
+                    if bucket_end <= history_start_tick {
+                        break;
+                    }
+                    let interval_start = label.max(history_start_tick);
+                    let interval_end = bucket_end.min(current_tick);
+                    if interval_start < interval_end {
+                        let start_ms = i64::try_from(label)
+                            .unwrap_or(i64::MAX)
+                            .saturating_mul(tick_ms);
+                        rev.push(build_candle(label, start_ms, interval_start, interval_end)?);
+                    }
+                    if label < ticks_per_hour {
+                        break;
+                    }
+                    label -= ticks_per_hour;
+                }
+                rev.reverse();
+                out = rev;
+            }
+            CandleInterval::OneDay => {
+                let ticks_per_day = u64::try_from((86_400_000i64 / tick_ms).max(1))
+                    .unwrap_or(288)
+                    .max(1);
+                let day_ms = tick_ms.saturating_mul(i64::try_from(ticks_per_day).unwrap_or(288));
+                let day_index_from_time =
+                    u64::try_from(self.world_time_ms.div_euclid(day_ms)).unwrap_or(0);
+                let latest_day = if current_tick.is_multiple_of(ticks_per_day)
+                    && current_tick > history_start_tick
+                {
+                    day_index_from_time.saturating_sub(1)
+                } else {
+                    day_index_from_time
+                };
+                let mut day = latest_day;
+                let mut rev = Vec::new();
+                while rev.len() < limit {
+                    let bucket_start = day.saturating_mul(ticks_per_day);
+                    let bucket_end = bucket_start.saturating_add(ticks_per_day);
+                    if bucket_end <= history_start_tick {
+                        break;
+                    }
+                    let interval_start = bucket_start.max(history_start_tick);
+                    let interval_end = bucket_end.min(current_tick);
+                    if interval_start < interval_end {
+                        let start_ms = i64::try_from(day)
+                            .unwrap_or(i64::MAX)
+                            .saturating_mul(day_ms);
+                        rev.push(build_candle(day, start_ms, interval_start, interval_end)?);
+                    }
+                    if day == 0 || bucket_start <= history_start_tick {
+                        break;
+                    }
+                    day -= 1;
+                }
+                rev.reverse();
+                out = rev;
+            }
         }
         Ok(out)
     }

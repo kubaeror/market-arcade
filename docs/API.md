@@ -3168,7 +3168,13 @@ print.
   sparkline. Intraday history retains `market.tick_candle_history_ticks` (500)
   candles per active SKU; daily history retains 32 days. Untouched SKUs
   synthesize bounded derived candles/sparkline/stats from the same pure price
-  process on read (zero volume/trades, no state materialization).
+  process on read (zero volume/trades, no state materialization); intraday
+  buckets are aligned to touched aggregation labels/timestamps (hour bucket =
+  `floor(tick / ticks_per_hour) * ticks_per_hour`, `start_ms = bucket_tick *
+  tick_ms`) and daily buckets use touched `tick = day_index`, `start_ms =
+  day_index * day_ms`, emitting only intervals inside elapsed game time.
+  Untraded touched states with empty histories fall back to the same derived
+  stats/candles.
 - **Config additions:** `data/content/config.json` now carries
   `market.recent_trades_limit`, `market.tape_history_entries`,
   `market.iceberg_default_tip_bps`, `market.iceberg_min_tip_qty`, and the

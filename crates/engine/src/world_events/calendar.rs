@@ -217,7 +217,10 @@ impl World {
                         .find(|candle| candle.start_ms < now_ms.saturating_sub(DAY_MS))
                         .map(|candle| candle.close_cents.max(1))
                 })
-                .unwrap_or(seed);
+                .unwrap_or_else(|| {
+                    self.derived_market_state_at_world_time(sku, now_ms.saturating_sub(DAY_MS))
+                        .map_or(seed, |old| old.reference_cents.max(1))
+                });
             let change_bps =
                 crate::valuation::mul_div_sat(fvm.saturating_sub(previous), 10_000, previous);
             change_24h_weighted += i128::from(change_bps) * i128::from(seed);
@@ -255,7 +258,13 @@ impl World {
                             .find(|candle| candle.start_ms < now_ms.saturating_sub(7 * DAY_MS))
                             .map(|candle| candle.close_cents.max(1))
                     })
-                    .unwrap_or(seed);
+                    .unwrap_or_else(|| {
+                        self.derived_market_state_at_world_time(
+                            sku,
+                            now_ms.saturating_sub(7 * DAY_MS),
+                        )
+                        .map_or(seed, |old| old.reference_cents.max(1))
+                    });
                 let change = crate::valuation::mul_div_sat(
                     derived.fvm_cents.max(1).saturating_sub(previous),
                     10_000,

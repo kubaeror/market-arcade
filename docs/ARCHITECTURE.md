@@ -1001,8 +1001,12 @@ directly, and never broadcast SSE price data; deterministic QuietLeak records
   keep reference/FVM precedence and revert toward the derived baseline each tick.
   `SpeedSemantics::volatility_multiplier_bps` (bounded monotonic, 3.25x at x1000
   default) and `diffusion_multiplier_bps` (`sqrt(ticks)`) are shared with T48;
-  speed changes are continuous because phase is speed-integrated and catch-up is
-  chunk invariant.
+  speed changes are continuous because phase is speed-integrated. Single-tick
+  advancement is linear phase-time and chunk invariant, while explicit
+  multi-tick skipped-boundary jumps advance phase by bounded `sqrt(delta_ticks)`
+  diffusion and the pure waveform amplitude is scaled to an analytic worst-case
+  per-tick slope bound so `max_tick_move_bps` holds strictly for every
+  seed/tier/speed (x1 and x1000). Touched FVM is clamped to derived collars.
 - VAULT730 pricing derives retail sale and buyback quotes with a hard guard
   `buyback <= sale × (1 − min_buyback_margin)` including active promos
   (suspending buyback if rounding cannot satisfy it), dynamic intake caps/quota
