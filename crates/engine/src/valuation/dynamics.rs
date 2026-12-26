@@ -23,10 +23,11 @@
 //! 4. **Mean reversion / caps**: deviations are pulled toward the catalog
 //!    anchor by `daily_mean_reversion_bps`, bounded by `daily_drift_max_bps`,
 //!    and hard-clamped to `[collar_min_bps, collar_max_bps] × anchor`.
-//! 5. **Hooks**: bounded `pressure_bps` (supply-tier / ledger / future T42
-//!    fundamentals) and `event_shock_bps` (future T53 news; clamped to
+//! 5. **Hooks**: bounded `pressure_bps` (supply-tier / ledger / T42 sparse
+//!    supply-chain fundamentals) and `event_shock_bps` (T53 news; clamped to
 //!    `event_shock_max_bps`). Supply tier contributes a small deterministic
-//!    scarcity/abundance bias.
+//!    scarcity/abundance bias; fundamental pressure is zero until a tracked
+//!    supply-chain action touches the SKU.
 //! 6. **Speed**: reported volatility scales by the bounded monotonic
 //!    [`SpeedSemantics::volatility_multiplier_bps`] (3.25x at x1000 default),
 //!    spread hint scales by half that amplification, and the phase velocity
@@ -132,7 +133,8 @@ pub struct DerivedMarketInputs<'a> {
     pub min_price_cents: i64,
     /// Touched state override when materialized; `None` derives purely.
     pub touched: Option<&'a SkuMarketState>,
-    /// External pressure/fundamentals bias hook in bps (T42 extends).
+    /// External pressure/fundamentals bias hook in bps (T42 supplies sparse
+    /// supply-chain flow pressure via `World::fundamental_pressure_bps`).
     pub pressure_bps: i64,
     /// External event/news shock hook in bps (T53 extends).
     pub event_shock_bps: i64,
@@ -585,7 +587,9 @@ impl World {
             config: &self.rules.simulation.volatility,
             min_price_cents: self.rules.valuation.reference.min_price_cents,
             touched,
-            pressure_bps: self.supply_ledger_pressure_bps(sku),
+            pressure_bps: self
+                .supply_ledger_pressure_bps(sku)
+                .saturating_add(self.fundamental_pressure_bps(sku)),
             event_shock_bps: 0,
         };
         Ok(derived_market_state(&inputs))

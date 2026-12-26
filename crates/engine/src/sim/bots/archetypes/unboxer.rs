@@ -66,8 +66,21 @@ impl World {
                     instance_ids: input,
                 };
                 if let Ok(preview) = self.preview_trade_up(&firm.actor_id, &request) {
+                    let fundamental_ev = preview
+                        .possible_outputs
+                        .iter()
+                        .map(|output| {
+                            mul_div_sat(
+                                self.fundamental_anchor(&output.sku).anchor_cents.max(1),
+                                output.probability_bps.clamp(0, 10_000),
+                                10_000,
+                            )
+                        })
+                        .fold(0i64, i64::saturating_add);
                     if preview.ev_cents.saturating_mul(10_000)
                         >= preview.input_cost_basis_cents.saturating_mul(9_500)
+                        && fundamental_ev.saturating_mul(10_000)
+                            >= preview.input_cost_basis_cents.saturating_mul(9_000)
                         && self
                             .execute_trade_up(&firm.actor_id, &request, now_ms)
                             .is_ok()
@@ -144,6 +157,13 @@ impl World {
         let Some(instance_id) = target else {
             return;
         };
+        let sticker_anchor = self.fundamental_anchor(&sticker_sku);
+        let target_sku = self
+            .inventory
+            .instances
+            .get(&instance_id)
+            .map_or_else(String::new, |instance| instance.sku.clone());
+        let target_guard = self.bot_fundamental_pressure_guard_bps(&target_sku);
         let request = StickerCraftRequest {
             stickers: vec![StickerLineRequest {
                 sku: sticker_sku,
@@ -152,10 +172,12 @@ impl World {
         };
         if let Ok(preview) = self.preview_sticker_craft(&firm.actor_id, &instance_id, &request)
             && preview.sticker_uplift_cents > 0
+            && sticker_anchor.sticker_uplift_cents > 0
+            && preview.sticker_uplift_cents <= sticker_anchor.sticker_uplift_cents.saturating_mul(2)
             && preview.new_value_cents
                 >= preview.current_value_cents.saturating_add(mul_div_sat(
                     preview.sticker_cost_basis_cents,
-                    5_000,
+                    5_000 + target_guard,
                     10_000,
                 ))
         {
@@ -272,5 +294,50 @@ mod tests {
             .map(|stack| stack.qty)
             .sum();
         assert_eq!(remaining, 5, "bot must stop at five applied stickers");
+    }
+
+    #[test]
+    fn bot_unboxer_decisions_use_fundamentals_and_are_deterministic() {
+        let mut world = load_world();
+        let owner = world
+            .create_profile("Bot Fundamental Target", Difficulty::Standard, None, T0)
+            .expect("profile")
+            .id;
+        let firm = BotFirm {
+            id: "test_unboxer_fund".to_string(),
+            actor_id: owner.clone(),
+            status: "active".to_string(),
+            ..BotFirm::default()
+        };
+        world
+            .mint_stack(&owner, STICKER, 10, 10, "test", None, None)
+            .expect("sticker stack");
+        let skin_id = mint_unique(&mut world, &owner, SKIN);
+        assert_eq!(world.bot_fundamental_pressure_guard_bps(STICKER), 0);
+        let fair = world.bot_fundamental_fair_cents(STICKER);
+        let fvm = world.sku_fvm_cents(STICKER).max(1);
+        assert!(fair >= (fvm / 2).max(1) && fair <= fvm.saturating_mul(2));
+        assert_eq!(fair, world.bot_fundamental_fair_cents(STICKER));
+        let mut first = world.clone();
+        let mut second = world.clone();
+        first.bot_sticker_craft(&firm, T0);
+        second.bot_sticker_craft(&firm, T0);
+        assert_eq!(first.inventory, second.inventory);
+        assert_eq!(first.supply_ledger, second.supply_ledger);
+        assert_eq!(first.fundamentals, second.fundamentals);
+        let skin = first
+            .inventory
+            .instances
+            .get(&skin_id)
+            .expect("eligible skin");
+        assert_eq!(skin.stickers.len(), 1);
+        // Tracked supply-chain burns produce deterministic positive pressure
+        // and tighten the bot's fundamental guard.
+        world.record_fundamental_flow(STICKER, 0, 2, 0);
+        let pressure = world.fundamental_pressure_bps(STICKER);
+        assert!(pressure > 0);
+        assert!(world.bot_fundamental_pressure_guard_bps(STICKER) > 0);
+        assert_eq!(pressure, world.fundamental_pressure_bps(STICKER));
+        assert!(first.fundamental_pressure_bps(STICKER) > 0);
     }
 }

@@ -447,6 +447,7 @@ pub fn initialize_new_world_with_pricebook(
         tape: TapeState::default(),
         inventory: InventoryState::default(),
         supply_ledger: SupplyLedger::default(),
+        fundamentals: crate::valuation::FundamentalFlowState::default(),
         mib: MibState::default(),
         active_trade_lock_multiplier_bps: None,
         exchange: ExchangeState::default(),

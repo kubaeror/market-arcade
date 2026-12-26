@@ -189,399 +189,453 @@ impl crate::world::World {
         let big_pull_threshold = self.rules.crafting.containers.big_pull_threshold_cents;
         let base_name_owned = self.catalog.base(&container.id).map(|b| b.name.clone());
         let _ = base_name_owned;
-        // Consume the containers/keys first, then roll and mint outcomes in
-        // deterministic order (rolls happen after stock consumption).
-        let container_basis = consume_stack_units(self, profile_id, &container.sku, opened_qty)?;
-        let key_basis = if container.requires_key {
-            match container.key_sku.as_deref() {
-                Some(key_sku) => consume_stack_units(self, profile_id, key_sku, opened_qty)?,
-                None => 0,
-            }
-        } else {
-            0
-        };
-        let total_basis = container_basis.saturating_add(key_basis);
-        let base_share = total_basis / i64::try_from(opened_qty).unwrap_or(1).max(1);
-        let mut remainder = total_basis - base_share * i64::try_from(opened_qty).unwrap_or(1);
-        let mut results = Vec::with_capacity(usize::try_from(opened_qty).unwrap_or(1));
-        let mut total_value = 0i64;
-        let mut best_value = 0i64;
-        let mut big_pulls = 0u64;
-        let mut opened_attrs: BTreeSet<(String, i64, u32)> = BTreeSet::new();
-        let mut auto_file_lockers: BTreeMap<String, Option<String>> = BTreeMap::new();
-        for index in 0..opened_qty {
-            let raw_roll = rng.below(10_000);
-            let mut roll = i64::try_from(raw_roll).unwrap_or(0);
-            let row = container
-                .drop_table
-                .iter()
-                .find(|row| {
-                    let prob = row.probability_bps.max(0);
-                    if roll < prob {
-                        true
-                    } else {
-                        roll -= prob;
-                        false
-                    }
-                })
-                .or_else(|| container.drop_table.last())
-                .ok_or_else(|| WorldError::ContainerNotOpenable(container.id.clone()))?
-                .clone();
-            let mut output_sku = row.target_sku.clone();
-            let mut stat_trak = false;
-            if row.stat_trak_chance_bps > 0
-                && let Some(st_sku) = &row.stat_trak_sku
-                && rng.chance_bps(row.stat_trak_chance_bps)
-            {
-                output_sku.clone_from(st_sku);
-                stat_trak = true;
-            }
-            let mut basis = base_share;
-            if remainder > 0 {
-                basis += 1;
-                remainder -= 1;
-            }
-            let meta = self
-                .catalog
-                .sku(&output_sku)
-                .cloned()
-                .ok_or_else(|| WorldError::InvalidSku(output_sku.clone()))?;
-            let base_id = meta.base_id.clone();
-            let rarity = self
-                .catalog
-                .base(&base_id)
-                .map_or(meta.rarity.clone(), |base| base.rarity.clone());
-            let base_name = self
-                .catalog
-                .base(&base_id)
-                .map_or_else(|| meta.display_name.clone(), |base| base.name.clone());
-            let display_name = if meta.display_name.is_empty() {
-                base_name.clone()
-            } else {
-                meta.display_name.clone()
-            };
-            let mut outcome = ContainerOutcome {
-                sku: output_sku.clone(),
-                base_id: base_id.clone(),
-                display_name,
-                image: if meta.image.is_empty() {
-                    "placeholder-item.svg".to_string()
-                } else {
-                    meta.image.clone()
-                },
-                rarity,
-                group: row.group.clone(),
-                is_rare_special: row.is_rare_special,
-                instance_id: None,
-                stack_id: None,
-                float_micro: None,
-                min_float_micro: None,
-                max_float_micro: None,
-                float_percentile_bps: None,
-                float_tier: None,
-                float_badges: Vec::new(),
-                wear: None,
-                edition: None,
-                pattern_seed: None,
-                pattern_label: None,
-                stat_trak,
-                estimated_value_cents: 0,
-                cost_basis_cents: basis,
-                big_pull: false,
-            };
-            if meta.stackable || row.target_kind == "stackable" {
-                let locker_id = if let Some(cached) = auto_file_lockers.get(&output_sku) {
-                    cached.clone()
-                } else {
-                    let resolved =
-                        self.resolve_auto_file_stack_locker(profile_id, &output_sku, "container");
-                    auto_file_lockers.insert(output_sku.clone(), resolved.clone());
-                    resolved
-                };
-                let stack_id = self.mint_stack_with_metadata(crate::inventory::StackMintSpec {
-                    owner_id: profile_id.to_string(),
-                    sku: output_sku.clone(),
-                    qty: 1,
-                    cost_basis_total_cents: basis,
-                    source: "container".to_string(),
-                    origin_source: "container".to_string(),
-                    unlock_at_ms: Some(lock_until_ms),
-                    lock_kind: Some(LockKind::Container),
-                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
-                    locker_id,
-                    ..crate::inventory::StackMintSpec::default()
-                })?;
-                outcome.stack_id = Some(stack_id.clone());
-                outcome.estimated_value_cents = self.sku_fvm_cents(&output_sku).max(1);
-                let big_pull = outcome.estimated_value_cents >= big_pull_threshold;
-                if big_pull {
-                    big_pulls = big_pulls.saturating_add(1);
-                    self.emit_mib(MibSignal::AttentionSignal {
-                        sku: Some(output_sku.clone()),
-                        score_bps: 9_000,
-                        reason: "big_pull".to_string(),
-                        related_id: Some(stack_id),
-                    });
-                }
-                outcome.big_pull = big_pull;
-                self.emit_mib(MibSignal::SupplyChange {
-                    sku: output_sku.clone(),
-                    delta_qty: 1,
-                    source: "container_open".to_string(),
-                    related_id: Some(container.id.clone()),
-                });
-            } else {
-                let edition = meta.edition.clone().unwrap_or_else(|| {
-                    if stat_trak {
-                        "stattrak".into()
-                    } else {
-                        "normal".into()
-                    }
-                });
-                let resolve_sku_for_float = |float_micro: i64| -> String {
-                    let derived_wear = wear_from_float(float_micro);
-                    if meta.wear.as_deref() == Some(derived_wear) {
-                        output_sku.clone()
-                    } else {
-                        self.catalog
-                            .variant_sku(&base_id, derived_wear, &edition)
-                            .map_or_else(|| output_sku.clone(), str::to_string)
-                    }
-                };
-                let floatless = sku_is_floatless_unique(&meta);
-                let (drawn_float, drawn_seed) = draw_unique_float_attributes(
-                    &mut rng,
-                    meta.min_float_micro,
-                    meta.max_float_micro,
-                    // Container outcomes derive their wear/variant from the
-                    // drawn float across the target row's full variant range;
-                    // do not clamp to the representative row's wear band.
-                    None,
-                    |float, seed| {
-                        let candidate_sku = resolve_sku_for_float(float);
-                        opened_attrs.contains(&(candidate_sku.clone(), float, seed))
-                            || self.inventory.instances.values().any(|instance| {
-                                instance.sku == candidate_sku
-                                    && instance.float_micro == float
-                                    && instance.pattern_seed == Some(seed)
-                            })
-                    },
-                );
-                let (float_micro, pattern_seed) =
-                    normalize_unique_attributes(&meta, drawn_float, drawn_seed);
-                let resolved_sku = if floatless {
-                    output_sku.clone()
-                } else {
-                    resolve_sku_for_float(float_micro)
-                };
-                opened_attrs.insert((resolved_sku.clone(), float_micro, pattern_seed));
-                let resolved_meta = self.catalog.sku(&resolved_sku).cloned().unwrap_or(meta);
-                let resolved_floatless = floatless || sku_is_floatless_unique(&resolved_meta);
-                let wear_out = if resolved_floatless {
-                    None
-                } else {
-                    Some(wear_from_float(float_micro).to_string())
-                };
-                let (resolved_min, resolved_max) = resolve_float_bounds(
-                    resolved_meta.min_float_micro,
-                    resolved_meta.max_float_micro,
-                    None,
-                );
-                let rarity = float_rarity_for_bounds(
-                    float_micro,
-                    resolved_meta.min_float_micro,
-                    resolved_meta.max_float_micro,
-                );
-                let (tier, label) = unique_pattern_attributes(
-                    &self.catalog,
-                    &resolved_meta,
-                    &resolved_sku,
-                    pattern_seed,
-                );
-                let instance_id = self.mint_instance_scoped(
-                    profile_id,
-                    &resolved_sku,
-                    float_micro,
-                    wear_out.clone(),
-                    resolved_meta.edition.clone().or(Some(edition.clone())),
-                    basis,
-                    "container",
-                    Some(lock_until_ms),
-                    Some(LockKind::Container),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
-                )?;
-                self.apply_instance_attributes(
-                    &instance_id,
-                    pattern_seed,
-                    tier.clone(),
-                    label.clone(),
-                );
-                let value = self.inventory.instances.get(&instance_id).map_or(
-                    1,
-                    |instance: &ItemInstance| {
-                        crate::vault::pricing::instance_value_cents(self, instance)
-                    },
-                );
-                let big_pull = value >= big_pull_threshold;
-                if big_pull {
-                    big_pulls = big_pulls.saturating_add(1);
-                    self.emit_mib(MibSignal::AttentionSignal {
-                        sku: Some(resolved_sku.clone()),
-                        score_bps: 9_000,
-                        reason: "big_pull".to_string(),
-                        related_id: Some(instance_id.clone()),
-                    });
-                }
-                let _ = self.record_creation_provenance(
-                    &instance_id,
-                    "unboxed",
-                    Some(&container.sku),
-                    big_pull,
-                    &format!(
-                        "Unboxed by {} from {}",
-                        crate::items::provenance::actor_handle(self, profile_id),
-                        container.name
-                    ),
-                    profile_id,
-                );
-                self.auto_file_instance(profile_id, &instance_id);
-                self.emit_mib(MibSignal::SupplyChange {
-                    sku: resolved_sku.clone(),
-                    delta_qty: 1,
-                    source: "container_open".to_string(),
-                    related_id: Some(container.id.clone()),
-                });
-                outcome.sku = resolved_sku;
-                outcome.display_name = if resolved_meta.display_name.is_empty() {
-                    base_name
-                } else {
-                    resolved_meta.display_name.clone()
-                };
-                outcome.image = if resolved_meta.image.is_empty() {
-                    "placeholder-item.svg".to_string()
-                } else {
-                    resolved_meta.image.clone()
-                };
-                outcome.instance_id = Some(instance_id);
-                outcome.float_micro = if resolved_floatless {
-                    None
-                } else {
-                    Some(float_micro)
-                };
-                if resolved_floatless {
-                    outcome.min_float_micro = None;
-                    outcome.max_float_micro = None;
-                    outcome.float_percentile_bps = None;
-                    outcome.float_tier = None;
-                    outcome.float_badges = Vec::new();
-                } else {
-                    outcome.min_float_micro = Some(resolved_min);
-                    outcome.max_float_micro = Some(resolved_max);
-                    outcome.float_percentile_bps = Some(rarity.percentile_bps);
-                    outcome.float_tier = rarity.tier;
-                    outcome.float_badges = rarity.badges;
-                }
-                outcome.wear = wear_out;
-                outcome.edition = resolved_meta.edition.clone().or(Some(edition.clone()));
-                outcome.pattern_seed = Some(pattern_seed);
-                outcome.pattern_label = if resolved_floatless { None } else { label };
-                outcome.estimated_value_cents = value;
-                outcome.big_pull = big_pull;
-            }
-            total_value = total_value.saturating_add(outcome.estimated_value_cents);
-            best_value = best_value.max(outcome.estimated_value_cents);
-            results.push(outcome);
-            let _ = index;
-        }
-        self.emit_mib(MibSignal::SupplyChange {
-            sku: container.sku.clone(),
-            delta_qty: -i64::try_from(opened_qty).unwrap_or(i64::MAX),
-            source: "container_open_consume".to_string(),
-            related_id: Some(container.id.clone()),
-        });
+        // Validate every input burn on one ledger clone before mutating any
+        // inventory stack so a failing key burn cannot consume containers.
+        let bucket = self.supply_owner_bucket(profile_id);
+        let mut precheck_ledger = self.supply_ledger.clone();
+        precheck_ledger
+            .record_burn(&container.sku, opened_qty, bucket, None, "container_open")
+            .map_err(WorldError::from)?;
         if container.requires_key
-            && let Some(key_sku) = &container.key_sku
+            && let Some(key_sku) = container.key_sku.as_deref()
         {
-            self.emit_mib(MibSignal::SupplyChange {
-                sku: key_sku.clone(),
-                delta_qty: -i64::try_from(opened_qty).unwrap_or(i64::MAX),
-                source: "container_key_consume".to_string(),
-                related_id: Some(container.id.clone()),
-            });
+            precheck_ledger
+                .record_burn(key_sku, opened_qty, bucket, None, "container_open")
+                .map_err(WorldError::from)?;
         }
-        self.vault.next_open_serial = serial.saturating_add(1);
-        {
-            let world_time_ms = self.world_time_ms;
-            if let Some(profile) = self.profile_mut(profile_id) {
-                profile.push_notification(
-                    now_ms,
-                    world_time_ms,
-                    "container_open",
-                    "Container opened",
-                    &format!(
-                        "Opened {} x {} (estimated value {}).",
-                        opened_qty,
-                        container.name,
-                        format_usd_cents(total_value)
-                    ),
-                );
-                profile.push_journal(
-                    now_ms,
-                    world_time_ms,
-                    "container_open",
-                    &format!("Opened {} x {}", opened_qty, container.name),
-                );
-            }
-        }
-        {
-            use crate::progression::events::ProgressEvent;
-            use domain::enums::ObjectiveKind;
-            let capsule = container.kind.contains("capsule");
-            let mut event = ProgressEvent::new(ObjectiveKind::OpenContainers, opened_qty);
-            event.sku = Some(container.sku.clone());
-            event.source = Some("container".to_string());
-            event.container_kind = Some(container.kind.clone());
-            event.capsule = capsule;
-            event.value_cents = total_value;
-            event.at_ms = Some(now_ms);
-            self.record_progress_event(profile_id, event);
-            let xp =
-                crate::progression::armory::XP_CONTAINER_OPEN.saturating_mul(opened_qty.min(50));
-            let _ = crate::progression::armory::earn_profile_xp(
-                self, profile_id, "opening", xp, now_ms,
-            );
-        }
-        let _ = self.refresh_profile_inventory_fvm(profile_id);
-        let best_item_sku = results
-            .iter()
-            .max_by_key(|outcome| outcome.estimated_value_cents)
-            .map(|outcome| outcome.sku.clone());
-        self.record_unboxing_wire_event(
-            profile_id,
-            &container.sku,
-            opened_qty,
-            best_item_sku.as_deref(),
-            best_value,
-            big_pulls > 0,
-        );
-        self.revision = self.revision.saturating_add(1);
-        Ok(ContainerOpenResult {
-            sku: container.sku,
-            opened_qty,
-            consumed_containers: opened_qty,
-            consumed_keys: if container.requires_key {
-                opened_qty
+        // Atomic mutation block: if any inventory/ledger mint fails after
+        // consumption, restore the exact pre-open inventory, ledger, MIB buffer
+        // and provenance queue so no partial open survives.
+        let inventory_backup = self.inventory.clone();
+        let ledger_backup = self.supply_ledger.clone();
+        let mib_backup = self.mib.clone();
+        let fundamentals_backup = self.fundamentals.clone();
+        let provenance_pending_backup = self.vault.provenance_pending.clone();
+        let open_result = (|| -> Result<ContainerOpenResult, WorldError> {
+            // Consume the containers/keys first, then roll and mint outcomes in
+            // deterministic order (rolls happen after stock consumption).
+            let container_basis =
+                consume_stack_units(self, profile_id, &container.sku, opened_qty)?;
+            let key_basis = if container.requires_key {
+                match container.key_sku.as_deref() {
+                    Some(key_sku) => consume_stack_units(self, profile_id, key_sku, opened_qty)?,
+                    None => 0,
+                }
             } else {
                 0
-            },
-            key_sku: container.key_sku,
-            results,
-            total_estimated_value_cents: total_value,
-            best_value_cents: best_value,
-            big_pulls,
-            lock_until_ms,
-            lock_scope: domain::enums::LockScope::Market,
-            message: format!("Opened {opened_qty} container(s)"),
-        })
+            };
+            let mut outcome_flows: BTreeMap<String, (u64, i64)> = BTreeMap::new();
+            let total_basis = container_basis.saturating_add(key_basis);
+            let base_share = total_basis / i64::try_from(opened_qty).unwrap_or(1).max(1);
+            let mut remainder = total_basis - base_share * i64::try_from(opened_qty).unwrap_or(1);
+            let mut results = Vec::with_capacity(usize::try_from(opened_qty).unwrap_or(1));
+            let mut total_value = 0i64;
+            let mut best_value = 0i64;
+            let mut big_pulls = 0u64;
+            let mut opened_attrs: BTreeSet<(String, i64, u32)> = BTreeSet::new();
+            let mut auto_file_lockers: BTreeMap<String, Option<String>> = BTreeMap::new();
+            for index in 0..opened_qty {
+                let raw_roll = rng.below(10_000);
+                let mut roll = i64::try_from(raw_roll).unwrap_or(0);
+                let row = container
+                    .drop_table
+                    .iter()
+                    .find(|row| {
+                        let prob = row.probability_bps.max(0);
+                        if roll < prob {
+                            true
+                        } else {
+                            roll -= prob;
+                            false
+                        }
+                    })
+                    .or_else(|| container.drop_table.last())
+                    .ok_or_else(|| WorldError::ContainerNotOpenable(container.id.clone()))?
+                    .clone();
+                let mut output_sku = row.target_sku.clone();
+                let mut stat_trak = false;
+                if row.stat_trak_chance_bps > 0
+                    && let Some(st_sku) = &row.stat_trak_sku
+                    && rng.chance_bps(row.stat_trak_chance_bps)
+                {
+                    output_sku.clone_from(st_sku);
+                    stat_trak = true;
+                }
+                let mut basis = base_share;
+                if remainder > 0 {
+                    basis += 1;
+                    remainder -= 1;
+                }
+                let meta = self
+                    .catalog
+                    .sku(&output_sku)
+                    .cloned()
+                    .ok_or_else(|| WorldError::InvalidSku(output_sku.clone()))?;
+                let base_id = meta.base_id.clone();
+                let rarity = self
+                    .catalog
+                    .base(&base_id)
+                    .map_or(meta.rarity.clone(), |base| base.rarity.clone());
+                let base_name = self
+                    .catalog
+                    .base(&base_id)
+                    .map_or_else(|| meta.display_name.clone(), |base| base.name.clone());
+                let display_name = if meta.display_name.is_empty() {
+                    base_name.clone()
+                } else {
+                    meta.display_name.clone()
+                };
+                let mut outcome = ContainerOutcome {
+                    sku: output_sku.clone(),
+                    base_id: base_id.clone(),
+                    display_name,
+                    image: if meta.image.is_empty() {
+                        "placeholder-item.svg".to_string()
+                    } else {
+                        meta.image.clone()
+                    },
+                    rarity,
+                    group: row.group.clone(),
+                    is_rare_special: row.is_rare_special,
+                    instance_id: None,
+                    stack_id: None,
+                    float_micro: None,
+                    min_float_micro: None,
+                    max_float_micro: None,
+                    float_percentile_bps: None,
+                    float_tier: None,
+                    float_badges: Vec::new(),
+                    wear: None,
+                    edition: None,
+                    pattern_seed: None,
+                    pattern_label: None,
+                    stat_trak,
+                    estimated_value_cents: 0,
+                    cost_basis_cents: basis,
+                    big_pull: false,
+                };
+                if meta.stackable || row.target_kind == "stackable" {
+                    let locker_id = if let Some(cached) = auto_file_lockers.get(&output_sku) {
+                        cached.clone()
+                    } else {
+                        let resolved = self.resolve_auto_file_stack_locker(
+                            profile_id,
+                            &output_sku,
+                            "container",
+                        );
+                        auto_file_lockers.insert(output_sku.clone(), resolved.clone());
+                        resolved
+                    };
+                    let stack_id =
+                        self.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+                            owner_id: profile_id.to_string(),
+                            sku: output_sku.clone(),
+                            qty: 1,
+                            cost_basis_total_cents: basis,
+                            source: "container".to_string(),
+                            origin_source: "container".to_string(),
+                            unlock_at_ms: Some(lock_until_ms),
+                            lock_kind: Some(LockKind::Container),
+                            lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                            locker_id,
+                            ..crate::inventory::StackMintSpec::default()
+                        })?;
+                    outcome.stack_id = Some(stack_id.clone());
+                    outcome.estimated_value_cents = self.sku_fvm_cents(&output_sku).max(1);
+                    let big_pull = outcome.estimated_value_cents >= big_pull_threshold;
+                    if big_pull {
+                        big_pulls = big_pulls.saturating_add(1);
+                        self.emit_mib(MibSignal::AttentionSignal {
+                            sku: Some(output_sku.clone()),
+                            score_bps: 9_000,
+                            reason: "big_pull".to_string(),
+                            related_id: Some(stack_id),
+                        });
+                    }
+                    outcome.big_pull = big_pull;
+                    self.emit_mib(MibSignal::SupplyChange {
+                        sku: output_sku.clone(),
+                        delta_qty: 1,
+                        source: "container_open".to_string(),
+                        related_id: Some(container.id.clone()),
+                    });
+                } else {
+                    let edition = meta.edition.clone().unwrap_or_else(|| {
+                        if stat_trak {
+                            "stattrak".into()
+                        } else {
+                            "normal".into()
+                        }
+                    });
+                    let resolve_sku_for_float = |float_micro: i64| -> String {
+                        let derived_wear = wear_from_float(float_micro);
+                        if meta.wear.as_deref() == Some(derived_wear) {
+                            output_sku.clone()
+                        } else {
+                            self.catalog
+                                .variant_sku(&base_id, derived_wear, &edition)
+                                .map_or_else(|| output_sku.clone(), str::to_string)
+                        }
+                    };
+                    let floatless = sku_is_floatless_unique(&meta);
+                    let (drawn_float, drawn_seed) = draw_unique_float_attributes(
+                        &mut rng,
+                        meta.min_float_micro,
+                        meta.max_float_micro,
+                        // Container outcomes derive their wear/variant from the
+                        // drawn float across the target row's full variant range;
+                        // do not clamp to the representative row's wear band.
+                        None,
+                        |float, seed| {
+                            let candidate_sku = resolve_sku_for_float(float);
+                            opened_attrs.contains(&(candidate_sku.clone(), float, seed))
+                                || self.inventory.instances.values().any(|instance| {
+                                    instance.sku == candidate_sku
+                                        && instance.float_micro == float
+                                        && instance.pattern_seed == Some(seed)
+                                })
+                        },
+                    );
+                    let (float_micro, pattern_seed) =
+                        normalize_unique_attributes(&meta, drawn_float, drawn_seed);
+                    let resolved_sku = if floatless {
+                        output_sku.clone()
+                    } else {
+                        resolve_sku_for_float(float_micro)
+                    };
+                    opened_attrs.insert((resolved_sku.clone(), float_micro, pattern_seed));
+                    let resolved_meta = self.catalog.sku(&resolved_sku).cloned().unwrap_or(meta);
+                    let resolved_floatless = floatless || sku_is_floatless_unique(&resolved_meta);
+                    let wear_out = if resolved_floatless {
+                        None
+                    } else {
+                        Some(wear_from_float(float_micro).to_string())
+                    };
+                    let (resolved_min, resolved_max) = resolve_float_bounds(
+                        resolved_meta.min_float_micro,
+                        resolved_meta.max_float_micro,
+                        None,
+                    );
+                    let rarity = float_rarity_for_bounds(
+                        float_micro,
+                        resolved_meta.min_float_micro,
+                        resolved_meta.max_float_micro,
+                    );
+                    let (tier, label) = unique_pattern_attributes(
+                        &self.catalog,
+                        &resolved_meta,
+                        &resolved_sku,
+                        pattern_seed,
+                    );
+                    let instance_id = self.mint_instance_scoped(
+                        profile_id,
+                        &resolved_sku,
+                        float_micro,
+                        wear_out.clone(),
+                        resolved_meta.edition.clone().or(Some(edition.clone())),
+                        basis,
+                        "container",
+                        Some(lock_until_ms),
+                        Some(LockKind::Container),
+                        TradePlatform::NonMarket.acquisition_lock_scope(),
+                    )?;
+                    self.apply_instance_attributes(
+                        &instance_id,
+                        pattern_seed,
+                        tier.clone(),
+                        label.clone(),
+                    );
+                    let value = self.inventory.instances.get(&instance_id).map_or(
+                        1,
+                        |instance: &ItemInstance| {
+                            crate::vault::pricing::instance_value_cents(self, instance)
+                        },
+                    );
+                    let big_pull = value >= big_pull_threshold;
+                    if big_pull {
+                        big_pulls = big_pulls.saturating_add(1);
+                        self.emit_mib(MibSignal::AttentionSignal {
+                            sku: Some(resolved_sku.clone()),
+                            score_bps: 9_000,
+                            reason: "big_pull".to_string(),
+                            related_id: Some(instance_id.clone()),
+                        });
+                    }
+                    let _ = self.record_creation_provenance(
+                        &instance_id,
+                        "unboxed",
+                        Some(&container.sku),
+                        big_pull,
+                        &format!(
+                            "Unboxed by {} from {}",
+                            crate::items::provenance::actor_handle(self, profile_id),
+                            container.name
+                        ),
+                        profile_id,
+                    );
+                    self.auto_file_instance(profile_id, &instance_id);
+                    self.emit_mib(MibSignal::SupplyChange {
+                        sku: resolved_sku.clone(),
+                        delta_qty: 1,
+                        source: "container_open".to_string(),
+                        related_id: Some(container.id.clone()),
+                    });
+                    outcome.sku = resolved_sku;
+                    outcome.display_name = if resolved_meta.display_name.is_empty() {
+                        base_name
+                    } else {
+                        resolved_meta.display_name.clone()
+                    };
+                    outcome.image = if resolved_meta.image.is_empty() {
+                        "placeholder-item.svg".to_string()
+                    } else {
+                        resolved_meta.image.clone()
+                    };
+                    outcome.instance_id = Some(instance_id);
+                    outcome.float_micro = if resolved_floatless {
+                        None
+                    } else {
+                        Some(float_micro)
+                    };
+                    if resolved_floatless {
+                        outcome.min_float_micro = None;
+                        outcome.max_float_micro = None;
+                        outcome.float_percentile_bps = None;
+                        outcome.float_tier = None;
+                        outcome.float_badges = Vec::new();
+                    } else {
+                        outcome.min_float_micro = Some(resolved_min);
+                        outcome.max_float_micro = Some(resolved_max);
+                        outcome.float_percentile_bps = Some(rarity.percentile_bps);
+                        outcome.float_tier = rarity.tier;
+                        outcome.float_badges = rarity.badges;
+                    }
+                    outcome.wear = wear_out;
+                    outcome.edition = resolved_meta.edition.clone().or(Some(edition.clone()));
+                    outcome.pattern_seed = Some(pattern_seed);
+                    outcome.pattern_label = if resolved_floatless { None } else { label };
+                    outcome.estimated_value_cents = value;
+                    outcome.big_pull = big_pull;
+                }
+                let entry = outcome_flows.entry(outcome.sku.clone()).or_insert((0, 0));
+                entry.0 = entry.0.saturating_add(1);
+                entry.1 = entry.1.saturating_add(outcome.cost_basis_cents);
+                total_value = total_value.saturating_add(outcome.estimated_value_cents);
+                best_value = best_value.max(outcome.estimated_value_cents);
+                results.push(outcome);
+                let _ = index;
+            }
+            // Record sparse supply-chain flows after all mints/rolls succeeded.
+            self.record_fundamental_flow(&container.sku, 0, opened_qty, container_basis);
+            if container.requires_key
+                && let Some(key_sku) = container.key_sku.as_deref()
+            {
+                self.record_fundamental_flow(key_sku, 0, opened_qty, key_basis);
+            }
+            for (sku, (minted, notional)) in outcome_flows {
+                self.record_fundamental_flow(&sku, minted, 0, notional);
+            }
+            self.emit_mib(MibSignal::SupplyChange {
+                sku: container.sku.clone(),
+                delta_qty: -i64::try_from(opened_qty).unwrap_or(i64::MAX),
+                source: "container_open_consume".to_string(),
+                related_id: Some(container.id.clone()),
+            });
+            if container.requires_key
+                && let Some(key_sku) = &container.key_sku
+            {
+                self.emit_mib(MibSignal::SupplyChange {
+                    sku: key_sku.clone(),
+                    delta_qty: -i64::try_from(opened_qty).unwrap_or(i64::MAX),
+                    source: "container_key_consume".to_string(),
+                    related_id: Some(container.id.clone()),
+                });
+            }
+            self.vault.next_open_serial = serial.saturating_add(1);
+            {
+                let world_time_ms = self.world_time_ms;
+                if let Some(profile) = self.profile_mut(profile_id) {
+                    profile.push_notification(
+                        now_ms,
+                        world_time_ms,
+                        "container_open",
+                        "Container opened",
+                        &format!(
+                            "Opened {} x {} (estimated value {}).",
+                            opened_qty,
+                            container.name,
+                            format_usd_cents(total_value)
+                        ),
+                    );
+                    profile.push_journal(
+                        now_ms,
+                        world_time_ms,
+                        "container_open",
+                        &format!("Opened {} x {}", opened_qty, container.name),
+                    );
+                }
+            }
+            {
+                use crate::progression::events::ProgressEvent;
+                use domain::enums::ObjectiveKind;
+                let capsule = container.kind.contains("capsule");
+                let mut event = ProgressEvent::new(ObjectiveKind::OpenContainers, opened_qty);
+                event.sku = Some(container.sku.clone());
+                event.source = Some("container".to_string());
+                event.container_kind = Some(container.kind.clone());
+                event.capsule = capsule;
+                event.value_cents = total_value;
+                event.at_ms = Some(now_ms);
+                self.record_progress_event(profile_id, event);
+                let xp = crate::progression::armory::XP_CONTAINER_OPEN
+                    .saturating_mul(opened_qty.min(50));
+                let _ = crate::progression::armory::earn_profile_xp(
+                    self, profile_id, "opening", xp, now_ms,
+                );
+            }
+            let _ = self.refresh_profile_inventory_fvm(profile_id);
+            let best_item_sku = results
+                .iter()
+                .max_by_key(|outcome| outcome.estimated_value_cents)
+                .map(|outcome| outcome.sku.clone());
+            self.record_unboxing_wire_event(
+                profile_id,
+                &container.sku,
+                opened_qty,
+                best_item_sku.as_deref(),
+                best_value,
+                big_pulls > 0,
+            );
+            self.revision = self.revision.saturating_add(1);
+            Ok(ContainerOpenResult {
+                sku: container.sku,
+                opened_qty,
+                consumed_containers: opened_qty,
+                consumed_keys: if container.requires_key {
+                    opened_qty
+                } else {
+                    0
+                },
+                key_sku: container.key_sku,
+                results,
+                total_estimated_value_cents: total_value,
+                best_value_cents: best_value,
+                big_pulls,
+                lock_until_ms,
+                lock_scope: domain::enums::LockScope::Market,
+                message: format!("Opened {opened_qty} container(s)"),
+            })
+        })();
+        match open_result {
+            Ok(result) => Ok(result),
+            Err(err) => {
+                self.inventory = inventory_backup;
+                self.supply_ledger = ledger_backup;
+                self.mib = mib_backup;
+                self.fundamentals = fundamentals_backup;
+                self.vault.provenance_pending = provenance_pending_backup;
+                Err(err)
+            }
+        }
     }
 }

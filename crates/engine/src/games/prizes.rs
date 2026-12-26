@@ -210,6 +210,7 @@ pub fn mint_exact_sku_prize_prepared(
             ..crate::inventory::StackMintSpec::default()
         })?;
         let big_pull = big_pull_threshold_cents.is_some_and(|threshold| reference >= threshold);
+        world.record_fundamental_flow(sku, 1, 0, reference.max(0));
         world.emit_mib(MibSignal::SupplyChange {
             sku: sku.to_string(),
             delta_qty: 1,
@@ -284,6 +285,7 @@ pub fn mint_exact_sku_prize_prepared(
     if !bot_safe && world.profile(owner_id).is_some() {
         let _ = world.auto_file_instance(owner_id, &item_id);
     }
+    world.record_fundamental_flow(sku, 1, 0, value.max(0));
     world.emit_mib(MibSignal::SupplyChange {
         sku: sku.to_string(),
         delta_qty: 1,

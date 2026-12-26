@@ -3,6 +3,7 @@
 mod plan;
 mod types;
 
+pub(crate) use plan::expected_trade_up_output_with_price;
 pub use types::{CollectionShare, PossibleOutput, TradeUpPreview, TradeUpRequest, TradeUpResult};
 
 use crate::error::WorldError;
@@ -162,6 +163,11 @@ impl crate::world::World {
                 .record_burn(sku, 1, *bucket, Some(instance_id), "trade_up")
                 .map_err(WorldError::from)?;
         }
+        // Backup only the state mutated by input removal/output mint so a
+        // failing output mint rolls back ledger burns and consumed instances.
+        let inventory_backup = self.inventory.clone();
+        let ledger_backup = self.supply_ledger.clone();
+        let provenance_pending_backup = self.vault.provenance_pending.clone();
         self.supply_ledger = next_ledger;
         for (_, _, instance_id, _) in &burned_inputs {
             if let Some(removed) = self.inventory.instances.remove(instance_id) {
@@ -169,7 +175,7 @@ impl crate::world::World {
                     .on_instance_removed(&removed.id, &removed.owner_id, &removed.sku);
             }
         }
-        let instance_id = self.mint_instance_scoped(
+        let instance_id = match self.mint_instance_scoped(
             profile_id,
             &output_sku,
             float_micro,
@@ -180,7 +186,15 @@ impl crate::world::World {
             Some(lock_until_ms),
             Some(LockKind::TradeUp),
             TradePlatform::NonMarket.acquisition_lock_scope(),
-        )?;
+        ) {
+            Ok(instance_id) => instance_id,
+            Err(err) => {
+                self.inventory = inventory_backup;
+                self.supply_ledger = ledger_backup;
+                self.vault.provenance_pending = provenance_pending_backup;
+                return Err(err);
+            }
+        };
         let (tier, label) = match output_meta.as_ref() {
             Some(meta) => crate::vault::unique::unique_pattern_attributes(
                 &self.catalog,
@@ -229,6 +243,11 @@ impl crate::world::World {
             source: "trade_up".to_string(),
             strength_bps: 2_500,
         });
+        // Sparse fundamental flows for consumed inputs and minted output.
+        for input in &plan.inputs {
+            self.record_fundamental_flow(&input.sku, 0, 1, input.cost_basis_cents);
+        }
+        self.record_fundamental_flow(&output_sku, 1, 0, cost_basis_cents);
         self.vault.next_tradeup_serial = serial.saturating_add(1);
         let value_cents = self
             .inventory

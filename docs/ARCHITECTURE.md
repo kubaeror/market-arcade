@@ -1022,6 +1022,20 @@ directly, and never broadcast SSE price data; deterministic QuietLeak records
   per-tick slope bound so `max_tick_move_bps` holds strictly for every
   seed/tier/speed (x1 and x1000). Touched references are clamped to derived
   collars; touched FVM keeps its separate valuation bounds.
+- **Supply-chain fundamentals (T42):** `valuation::fundamental::{FundamentalInputs,
+  FundamentalAnchor}` and `World::{fundamental_inputs, fundamental_anchor}` combine
+  container/key drop EV (`container_ev_per_open_with_price`), trade-up output
+  parity (`expected_trade_up_output_with_price`), sticker single-slot uplift
+  (`sticker_single_slot_uplift_cents`), game intrinsic expected value
+  (`expected_intrinsic_sku_value_cents`), Armory pass/credit cost
+  (`armory_credit_cost_for_sku`/`armory_credit_value_cents`) and ledger
+  supply/floats into a bounded `[0.5x, 2x]` anchor; EV/odds helpers remain the
+  single source of truth. Container opens, trade-ups, sticker crafts, Armory
+  redemptions, game prizes and game upgrade stakes record sparse
+  `World.fundamentals` flow counters (omitted from snapshots while empty) that
+  drive `World::fundamental_pressure_bps` into T40's existing pressure hook and
+  agent decisions (unboxer/alchemist/collector/market targets). Sparse flow
+  state hydrates via serde defaults and stays O(active supply-chain SKUs).
 - VAULT730 pricing derives retail sale and buyback quotes with a hard guard
   `buyback <= sale × (1 − min_buyback_margin)` including active promos
   (suspending buyback if rounding cannot satisfy it), dynamic intake caps/quota

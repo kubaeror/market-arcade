@@ -29,5 +29,6 @@ pub use types::{
 };
 pub use valuation::{
     sticker_cashout_uplift_cents, sticker_preview_for, sticker_previews_for_instance,
-    sticker_previews_for_legal_instance, sticker_tier_rate_bps, sticker_uplift_cents,
+    sticker_previews_for_legal_instance, sticker_single_slot_uplift_cents, sticker_tier_rate_bps,
+    sticker_uplift_cents,
 };

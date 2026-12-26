@@ -74,7 +74,19 @@ fn theme_for(rotation_index: u32) -> &'static Theme {
     &THEMES[index.min(THEMES.len() - 1)]
 }
 
-fn credit_cost(world: &World, seed_price_cents: i64) -> u64 {
+/// Deterministic Armory credit cost for `sku` using the same seed-price tiers
+/// and configured range as rotation offers. `None` for unknown/non-sellable
+/// SKUs.
+#[must_use]
+pub fn armory_credit_cost_for_sku(world: &World, sku: &str) -> Option<u64> {
+    let meta = world.catalog.sku(sku)?;
+    if !world.is_sku_retail_sellable(sku) {
+        return None;
+    }
+    Some(credit_cost(world, meta.seed_price_cents))
+}
+
+pub(crate) fn credit_cost(world: &World, seed_price_cents: i64) -> u64 {
     let raw = if seed_price_cents <= 200 {
         5
     } else if seed_price_cents <= 1_000 {

@@ -212,8 +212,20 @@ pub fn redeem_armory_offer(
         .armory_state_for(actor_id)
         .map_or(1, |state| state.next_redemption_serial);
     let minted_qty = offer.qty.max(1);
+    let inventory_backup = world.inventory.clone();
+    let ledger_backup = world.supply_ledger.clone();
+    let provenance_pending_backup = world.vault.provenance_pending.clone();
     let (instance_id, stack_id, cost_basis_cents, unlock_at_ms) =
-        mint_offer_reward(world, actor_id, &offer, redemption_serial)?;
+        match mint_offer_reward(world, actor_id, &offer, redemption_serial) {
+            Ok(minted) => minted,
+            Err(err) => {
+                world.inventory = inventory_backup;
+                world.supply_ledger = ledger_backup;
+                world.vault.provenance_pending = provenance_pending_backup;
+                return Err(err);
+            }
+        };
+    world.record_fundamental_flow(&offer.sku, minted_qty, 0, cost_basis_cents);
     let world_time_ms = world.world_time_ms;
     let redemption = {
         let state = world.ensure_armory_state_mut(actor_id)?;

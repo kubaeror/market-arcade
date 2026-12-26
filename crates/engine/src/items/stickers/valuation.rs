@@ -109,6 +109,36 @@ pub fn sticker_tier_rate_bps(world: &crate::world::World, sticker_sku: &str) -> 
     }
 }
 
+/// Weighted contribution of one applied sticker for a slot index.
+fn sticker_slot_part(value_cents: i64, rate_bps: i64, slot: usize) -> i64 {
+    let slot_weight = SLOT_WEIGHTS_BPS
+        .get(slot)
+        .copied()
+        .unwrap_or(SLOT_WEIGHTS_BPS[SLOT_WEIGHTS_BPS.len() - 1]);
+    let weighted = crate::valuation::mul_div_sat(value_cents, rate_bps, 10_000);
+    crate::valuation::mul_div_sat(weighted, slot_weight, 10_000)
+}
+
+/// Deterministic single-slot sticker uplift in cents for a sticker SKU at a
+/// given sticker value, reusing the same tier rate, slot weight and display
+/// cap as [`sticker_uplift_cents`]. Used by the T42 fundamental anchor without
+/// constructing an inventory instance.
+#[must_use]
+pub fn sticker_single_slot_uplift_cents(
+    world: &crate::world::World,
+    sticker_sku: &str,
+    sticker_value_cents: i64,
+) -> i64 {
+    if world.catalog.sku(sticker_sku).is_none() {
+        return 0;
+    }
+    let value = sticker_value_cents.max(1);
+    let rate = sticker_tier_rate_bps(world, sticker_sku).clamp(2_500, 9_000);
+    let raw = sticker_slot_part(value, rate, 0);
+    let cap = crate::valuation::mul_div_sat(value, DISPLAY_UPLIFT_CAP_BPS, 10_000);
+    raw.clamp(0, cap)
+}
+
 /// Deterministic display uplift for one instance's applied stickers.
 ///
 /// Only legal stickers count: eligible weapon skins use slots `0..5`, knives,
@@ -141,15 +171,8 @@ pub fn sticker_uplift_cents(
         if Some(sticker.sticker_sku.as_str()) != first_sku {
             all_same = false;
         }
-        let slot = usize::from(sticker.slot);
-        let slot_weight = SLOT_WEIGHTS_BPS
-            .get(slot)
-            .copied()
-            .unwrap_or(SLOT_WEIGHTS_BPS[SLOT_WEIGHTS_BPS.len() - 1]);
         let rate = sticker_tier_rate_bps(world, &sticker.sticker_sku).clamp(2_500, 9_000);
-        let weighted = crate::valuation::mul_div_sat(value, rate, 10_000);
-        let slot_part = crate::valuation::mul_div_sat(weighted, slot_weight, 10_000);
-        raw = raw.saturating_add(slot_part);
+        raw = raw.saturating_add(sticker_slot_part(value, rate, usize::from(sticker.slot)));
     }
     if all_same && stickers.len() == max_slots {
         raw = raw.saturating_add(crate::valuation::mul_div_sat(

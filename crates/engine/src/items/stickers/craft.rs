@@ -249,6 +249,10 @@ impl crate::world::World {
             .map_or(0, |target| sticker_uplift_cents(self, target, base_ref));
         let _ =
             self.record_creation_provenance(instance_id, "crafted", None, false, &note, profile_id);
+        for (sticker_sku, qty) in &requested {
+            self.record_fundamental_flow(sticker_sku, 0, *qty, 0);
+        }
+        self.record_fundamental_flow(&sku, 0, 0, preview.sticker_cost_basis_cents);
         let serial = self.vault.next_craft_serial;
         self.vault.next_craft_serial = serial.saturating_add(1);
         self.emit_mib(MibSignal::DemandSignal {

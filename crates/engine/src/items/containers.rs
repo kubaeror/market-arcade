@@ -5,6 +5,7 @@ mod open;
 mod preview;
 
 pub use open::{ContainerOpenResult, ContainerOutcome};
+pub(crate) use preview::container_ev_per_open_with_price;
 pub use preview::{ContainerOddsEntry, ContainerPreview};
 
 use serde::{Deserialize, Serialize};
@@ -190,7 +191,7 @@ fn consume_stack_units(
     Ok(consumed_basis)
 }
 
-fn resolve_container<'a>(
+pub(crate) fn resolve_container<'a>(
     world: &'a crate::world::World,
     key: &str,
 ) -> Result<&'a ContainerMeta, WorldError> {

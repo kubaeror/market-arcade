@@ -344,6 +344,26 @@ pub(crate) fn apply_upgrade_stake_consumption(
     }
     world.supply_ledger = next_ledger;
     for instance_id in &plan.instance_ids {
+        if let Some(sku) = world
+            .inventory
+            .instances
+            .get(instance_id)
+            .map(|instance| instance.sku.clone())
+        {
+            world.record_fundamental_flow(&sku, 0, 1, 0);
+        }
+    }
+    for take in &plan.stack_takes {
+        if let Some(sku) = world
+            .inventory
+            .stacks
+            .get(&take.stack_id)
+            .map(|stack| stack.sku.clone())
+        {
+            world.record_fundamental_flow(&sku, 0, take.qty, take.cost_basis_cents);
+        }
+    }
+    for instance_id in &plan.instance_ids {
         if let Some(instance) = world.inventory.instances.remove(instance_id) {
             world
                 .inventory

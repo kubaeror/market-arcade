@@ -339,6 +339,27 @@ impl World {
         }
     }
 
+    /// Fundamental blend of current FVM and the T42 fundamental anchor
+    /// (`75% FVM + 25% anchor`), bounded to `[0.5x, 2x]` FVM so agent
+    /// valuations stay finite and never rely on FVM alone.
+    #[must_use]
+    pub(crate) fn bot_fundamental_fair_cents(&self, sku: &str) -> i64 {
+        let fvm = self.sku_fvm_cents(sku).max(1);
+        let anchor = self.fundamental_anchor(sku).anchor_cents.max(1);
+        let blended = mul_div_sat(fvm, 7_500, 10_000)
+            .saturating_add(mul_div_sat(anchor, 2_500, 10_000))
+            .max(1);
+        blended.clamp((fvm / 2).max(1), fvm.saturating_mul(2))
+    }
+
+    /// Extra edge guard in bps derived from absolute sparse supply-chain flow
+    /// pressure; zero on untouched SKUs so fresh-world agent behavior is
+    /// unchanged while tracked supply-chain actions tighten decisions.
+    #[must_use]
+    pub(crate) fn bot_fundamental_pressure_guard_bps(&self, sku: &str) -> i64 {
+        self.fundamental_pressure_bps(sku).abs().clamp(0, 300)
+    }
+
     /// Extra edge guard in bps for tighter `PriceBook` supply tiers on
     /// specialist market buys (tier 0 finite also demands a deeper discount).
     #[must_use]
@@ -1078,9 +1099,14 @@ impl World {
                     .as_deref()
                     .is_some_and(|key| self.bot_finite_supply(key));
             let confidence_guard = self.bot_confidence_guard_bps(&sku).clamp(0, 400);
+            let fundamental_guard = self.bot_fundamental_pressure_guard_bps(&sku);
+            if self.fundamental_anchor(&sku).anchor_cents <= 0 {
+                continue;
+            }
             let frenzy = self.boom_opening_frenzy_for(&sku) || frenzy_any;
             let threshold_bps: i64 = if frenzy { 9_800_i64 } else { 10_400_i64 }
                 .saturating_add(confidence_guard / 2)
+                .saturating_add(fundamental_guard / 2)
                 .saturating_add(if finite { 1_500 } else { 0 });
             let required_ev = mul_div_sat(replacement_cost, threshold_bps, 10_000).max(1);
             if preview.ev_per_open_cents < required_ev {
@@ -1212,10 +1238,11 @@ impl World {
             let Some(ask) = quote.best_ask_cents else {
                 continue;
             };
-            let fair = quote.fvm_cents.max(1);
+            let fair = self.bot_fundamental_fair_cents(&sku);
             let guard = self.bot_confidence_guard_bps(&sku);
             let tier_guard = self.bot_supply_tier_guard_bps(&sku);
-            let edge_bps = (600 + guard + tier_guard).clamp(300, 2_500);
+            let fundamental_guard = self.bot_fundamental_pressure_guard_bps(&sku);
+            let edge_bps = (600 + guard + tier_guard + fundamental_guard).clamp(300, 2_700);
             let max_buy = mul_div_sat(fair, (10_000 - edge_bps).max(1_000), 10_000).max(1);
             let max_buy = self.bot_promo_aware_max_buy_price(&sku, max_buy);
             if max_buy <= 0 || ask > max_buy {
@@ -1263,9 +1290,10 @@ impl World {
             let prorated_basis =
                 Self::bot_prorated_basis_cents(stack.cost_basis_total_cents, qty, stack.qty);
             let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, prorated_basis);
+            let fundamental_bias = self.fundamental_pressure_bps(&stack.sku).clamp(-200, 200);
             let target = self.bot_fee_aware_target(
                 &firm.actor_id,
-                mul_div_sat(fvm, 10_300, 10_000).max(fee_floor),
+                mul_div_sat(fvm, 10_300 + fundamental_bias, 10_000).max(fee_floor),
                 prorated_basis,
             );
             let request = OrderRequest {
@@ -1293,9 +1321,12 @@ impl World {
                 }
                 let fair = crate::vault::pricing::instance_value_cents(self, &instance).max(1);
                 let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, instance.cost_basis_cents);
+                let fundamental_bias = self
+                    .fundamental_pressure_bps(&instance.sku)
+                    .clamp(-200, 200);
                 let target = self.bot_fee_aware_target(
                     &firm.actor_id,
-                    mul_div_sat(fair, 10_300, 10_000).max(fee_floor),
+                    mul_div_sat(fair, 10_300 + fundamental_bias, 10_000).max(fee_floor),
                     instance.cost_basis_cents,
                 );
                 let request = OrderRequest {
@@ -1317,7 +1348,9 @@ impl World {
 
     fn bot_target_price_cents(&self, _firm: &BotFirm, sku: &str, premium_bps: i64) -> i64 {
         let fair = self.sku_fvm_cents(sku).max(1);
-        let scarce = self.bot_scarcity_premium_bps(sku);
+        let scarce = self
+            .bot_scarcity_premium_bps(sku)
+            .saturating_add(self.fundamental_pressure_bps(sku).clamp(-200, 200));
         let desired = mul_div_sat(fair, premium_bps.saturating_add(scarce), 10_000).max(1);
         self.bot_promo_aware_max_buy_price(sku, desired).max(0)
     }
@@ -1984,6 +2017,25 @@ mod tests {
             )
             .expect("ask");
         outcome.order.id
+    }
+
+    #[test]
+    fn bot_target_price_responds_to_fundamental_pressure_deterministically() {
+        let mut world = load_world();
+        let firm = BotFirm::default();
+        let sku = unique_sku(&world);
+        let before = world.bot_target_price_cents(&firm, &sku, 10_500);
+        assert!(before > 0);
+        assert_eq!(before, world.bot_target_price_cents(&firm, &sku, 10_500));
+        world.record_fundamental_flow(&sku, 0, 2, 0);
+        let pressure = world.fundamental_pressure_bps(&sku);
+        assert!(pressure > 0);
+        let after = world.bot_target_price_cents(&firm, &sku, 10_500);
+        assert!(
+            after >= before,
+            "scarcity pressure must not lower bot targets"
+        );
+        assert!(world.bot_fundamental_pressure_guard_bps(&sku) > 0);
     }
 
     #[test]

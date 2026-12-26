@@ -163,6 +163,13 @@ pub struct World {
     /// global unique-instance registry).
     #[serde(default, skip_serializing_if = "SupplyLedger::is_empty")]
     pub supply_ledger: SupplyLedger,
+    /// Sparse per-SKU supply-chain flow counters feeding T42 fundamental
+    /// anchors/pressure (omitted from snapshots while empty).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::valuation::FundamentalFlowState::is_empty"
+    )]
+    pub fundamentals: crate::valuation::FundamentalFlowState,
     /// Market Impact Bus buffers and collected signals.
     #[serde(default)]
     pub mib: MibState,
