@@ -229,6 +229,22 @@ validators, smoke).
 - On Vault cards/detail where a SKU has multiple offers, show from-price/range
   and offer count/depth instead of a single immutable unit price.
 
+### 6.5 Consistent Select all / Clear in every inventory picker
+
+- Every UI that lets the player pick owned inventory items gets a consistent
+  `Select all` (+ `Clear`) control, selection scope stated in the label
+  (`Select all` for unfiltered lists, `Select all visible`/`shown` when a
+  filter/search is active), disabled when there are no selectable items, and
+  respecting server/UI caps, groups, locks, non-tradable rules and trade-up
+  slot limits.
+- Cover all pickers: Trade/Shop give inventory (retain/standardize existing),
+  Upgrader item picker, Wanted ad fulfillment, Quiet Deal builder, Lot House
+  bundle/auction/consignment modals, Instant Sell/bulk Vault modal, container
+  open/bulk selectors, Market owned-instance pickers and new Vault offer
+  selection (`Select all offers` + `Buy all N`). Selecting all picks whole
+  groups by default (expandable to tune), reports count/value, and never
+  selects blocked/locked/non-tradable entries.
+
 ## 7. Mass listing, grouped selling & game drops
 
 ### 7.1 Inventory → Market bulk listing
@@ -422,7 +438,8 @@ Core pieces:
    and fix cents→dollars displays/inputs/server copy with round-trip tests.
 2. **Grouping & trade/Vault buy-all:** shared group helpers; Inventory bundle
    qty/actions; Trade grouped cards/selection/confirm aggregation; Vault offer
-   selection + Buy all; tests.
+   selection + Buy all; consistent Select all/Clear across all inventory
+   pickers; tests.
 3. **Bulk selling/listing + game drops:** Inventory bulk Market listing modal,
    grouped Vault buyback modal, game result grouping & explicit auto-sell;
    tests/E2E.
@@ -478,6 +495,9 @@ built/tested.
   server error copy.
 - Sticker slots exist only on eligible weapon skins, never knives/gloves/
   agents; engine, seeders, valuation and UI share one eligibility rule.
+- Every inventory picker gets a consistent Select all/Clear control with
+  explicit visible/all scope and group-aware selection (respecting caps and
+  exclusions); Vault unique offers get `Select all offers`/`Buy all N`.
 - Simulation approach: lazy venue-backed offer synthesis with sparse per-SKU
   state, not materialized all-SKU orders or full agent sim; executable offers
   for every tradable SKU on both Market and Vault; bounded snapshot/tick.
