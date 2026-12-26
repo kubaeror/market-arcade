@@ -123,15 +123,19 @@ impl crate::world::World {
             }
         }
         let lock_until_ms = self.purchase_unlock_at_ms();
-        self.debit_venue_wallet(
-            profile_id,
-            Wallet::Vault,
-            preview.total_cents,
-            LedgerKind::VaultPurchase,
-            Some("vault_checkout".to_string()),
-            "VAULT730 checkout",
-            now_ms,
-        )?;
+        if preview.total_cents > 0 {
+            crate::economy::post_transfer(
+                self,
+                profile_id,
+                crate::vault::state::HOUSE_TREASURY_ACTOR,
+                Wallet::Vault,
+                preview.total_cents,
+                LedgerKind::VaultPurchase,
+                Some("vault_checkout".to_string()),
+                "VAULT730 checkout",
+                now_ms,
+            )?;
+        }
         let balance_after = self.venue_balance(profile_id, Wallet::Vault);
         let ledger_entry_id = if self.profile(profile_id).is_some() {
             self.next_ledger_id.saturating_sub(1)
@@ -565,15 +569,21 @@ impl crate::world::World {
             }
         }
         self.revision = self.revision.saturating_add(1);
+        let counterparty_label =
+            crate::economy::public_actor_label(self, crate::vault::state::HOUSE_TREASURY_ACTOR);
         Ok(CheckoutResult {
             purchased_instances,
             purchased_stacks,
             total_cents: preview.total_cents,
+            balance_before_cents: balance_before,
             balance_after_cents: balance_after,
             ledger_entry_id,
             lock_until_ms,
             item_count: preview.item_count,
             message: format!("Purchased {} item(s)", preview.item_count),
+            counterparty_label: Some(counterparty_label),
+            profile_balance_delta_cents: Some(preview.total_cents.saturating_neg()),
+            counterparty_balance_delta_cents: Some(preview.total_cents),
         })
     }
 }

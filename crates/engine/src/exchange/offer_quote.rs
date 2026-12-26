@@ -381,6 +381,14 @@ fn validate_and_quote_inner(
     let expires_at_ms = world
         .world_time_ms
         .saturating_add(i64::try_from(world.rules.offer_expiry_ms).unwrap_or(43_200_000));
+    let counterparty_label = crate::economy::public_actor_label(world, &partner.actor_id);
+    let profile_balance_delta_cents = request
+        .partner_topup_cents
+        .saturating_sub(request.profile_topup_cents)
+        .saturating_sub(commission_cents);
+    let counterparty_balance_delta_cents = request
+        .profile_topup_cents
+        .saturating_sub(request.partner_topup_cents);
     let preview = ExchangePreview {
         partner,
         give_lines,
@@ -401,6 +409,9 @@ fn validate_and_quote_inner(
         decision,
         counter_profile_topup_cents,
         reason,
+        counterparty_label: Some(counterparty_label),
+        profile_balance_delta_cents: Some(profile_balance_delta_cents),
+        counterparty_balance_delta_cents: Some(counterparty_balance_delta_cents),
         expires_at_ms,
     };
     Ok(ValidatedRequest {

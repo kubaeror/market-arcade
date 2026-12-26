@@ -908,6 +908,9 @@ export interface TapeEntry {
   venue: string
   buyer_id: string
   seller_id: string
+  /** Resolved public buyer/seller labels (additive). */
+  buyer_label?: string | null
+  seller_label?: string | null
   side: OrderSide
   trade_id?: number
   order_id?: string
@@ -2462,11 +2465,15 @@ export interface CheckoutResultResponse {
   purchased_instances: string[]
   purchased_stacks: CheckoutStackResult[]
   total_cents: number
+  balance_before_cents?: number
   balance_after_cents: number
   ledger_entry_id: number
   lock_until_ms: number
   item_count: number
   message: string
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
 }
 
 export interface BuybackLineRequest {
@@ -2519,11 +2526,15 @@ export interface BuybackResultResponse {
   sold_instances: string[]
   sold_stacks: BuybackStackSold[]
   total_cents: number
+  balance_before_cents?: number
   balance_after_cents: number
   reserve_after_cents: number
   ledger_entry_id: number
   quota: QuotaSummary
   message: string
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
 }
 
 // ---------------------------------------------------------------------------
@@ -3220,6 +3231,10 @@ export interface ExchangePreview {
   decision: PartnerDecision
   counter_profile_topup_cents: number | null
   reason: string | null
+  /** Resolved public counterparty label and balance change if accepted (additive). */
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
   expires_at_ms: number
 }
 
@@ -3235,6 +3250,10 @@ export interface ExchangeSettlement {
   received_cost_basis_cents: number
   tape_ids: number[]
   ledger_ids: number[]
+  profile_label?: string | null
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
   settled_at_ms: number
 }
 
@@ -3526,6 +3545,9 @@ export interface ShopTradeResult {
   give_item_count: number
   receive_item_count: number
   message: string
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
 }
 
 export interface WantedCriteria {
@@ -3631,6 +3653,9 @@ export interface WantedFulfillResult {
   status: WantedStatus
   delivered_instance_ids: string[]
   message: string
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
 }
 
 export type QuietArchetype =
@@ -3755,6 +3780,9 @@ export interface QuietDealSettlement {
   received_cost_basis_cents: number
   exposure_after: number
   leak_id: string | null
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
   settled_at_ms: number
 }
 
@@ -3848,6 +3876,9 @@ export interface QuietLedgerEntry {
   leaked: boolean
   leak_tier: string | null
   leaked_at_ms: number | null
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
   at_ms: number
 }
 
@@ -3927,6 +3958,10 @@ export interface LotSettlement {
   listing_fee_cents: number
   allocations: LotAllocation[]
   tape_ids: number[]
+  buyer_label?: string | null
+  seller_label?: string | null
+  buyer_balance_delta_cents?: number | null
+  seller_balance_delta_cents?: number | null
   at_ms: number
 }
 

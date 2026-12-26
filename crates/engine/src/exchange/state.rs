@@ -261,6 +261,19 @@ pub struct ExchangeSettlement {
     pub tape_ids: Vec<u64>,
     /// Ledger entry ids produced.
     pub ledger_ids: Vec<u64>,
+    /// Resolved public label of the offer profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_label: Option<String>,
+    /// Resolved public label of the counterparty account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_label: Option<String>,
+    /// Signed Vault Balance change for the profile from settlement cash legs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_balance_delta_cents: Option<i64>,
+    /// Signed Vault Balance change for the counterparty from settlement cash
+    /// legs (items are not included).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_balance_delta_cents: Option<i64>,
     /// Settlement game time.
     pub settled_at_ms: i64,
 }
@@ -358,6 +371,17 @@ pub struct ExchangePreview {
     /// Human-readable reason/validation note.
     #[serde(default)]
     pub reason: Option<String>,
+    /// Resolved public label of the counterparty account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_label: Option<String>,
+    /// Signed Vault Balance change for the profile if accepted on these terms
+    /// (excludes item values).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_balance_delta_cents: Option<i64>,
+    /// Signed Vault Balance change for the counterparty if accepted on these
+    /// terms (excludes item values).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_balance_delta_cents: Option<i64>,
     /// Preview expiry timestamp.
     pub expires_at_ms: i64,
 }

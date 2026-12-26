@@ -7,7 +7,7 @@ import { useCatalogNames } from '../../hooks/useCatalogNames'
 import { useShopItems } from '../../hooks/shopQueries'
 import { useShopTrade } from '../../hooks/useShopTrade'
 import { useWorldNow } from '../../hooks/useWorldNow'
-import { formatQty, formatUsd } from '../../lib/format'
+import { formatQty, formatSignedUsd, formatUsd } from '../../lib/format'
 import {
   activeShopChips,
   activeShopFilterCount,
@@ -354,6 +354,9 @@ export function ShopTradeWorkspace({
                   {formatUsd(shop.lastResult.balance_after_cents)}
                   {shop.lastResult.promo_savings_cents > 0
                     ? ` · Promo savings ${formatUsd(shop.lastResult.promo_savings_cents)}`
+                    : ''}
+                  {shop.lastResult.counterparty_label && shop.lastResult.counterparty_balance_delta_cents != null
+                    ? ` · ${shop.lastResult.counterparty_label} ${formatSignedUsd(shop.lastResult.counterparty_balance_delta_cents)}`
                     : ''}
                 </p>
               </div>

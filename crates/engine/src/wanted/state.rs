@@ -215,6 +215,15 @@ pub struct WantedFulfillResult {
     pub delivered_instance_ids: Vec<String>,
     /// Human-readable message.
     pub message: String,
+    /// Resolved public label of the buyer (counterparty for the seller).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_label: Option<String>,
+    /// Signed Vault Balance change for the seller from this fill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_balance_delta_cents: Option<i64>,
+    /// Signed Vault Balance change for the buyer/escrow side from this fill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_balance_delta_cents: Option<i64>,
 }
 
 /// One matching inventory candidate for an ad.

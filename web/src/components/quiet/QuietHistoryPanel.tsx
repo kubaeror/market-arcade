@@ -147,6 +147,11 @@ export function QuietHistoryPanel({
                   <span className="block text-micro text-text3">
                     basis {formatUsd(entry.received_cost_basis_cents)}
                   </span>
+                  {entry.counterparty_label && entry.counterparty_balance_delta_cents != null && (
+                    <span className="block text-micro text-text3" data-testid="quiet-ledger-counterparty">
+                      {entry.counterparty_label} {formatSignedUsd(entry.counterparty_balance_delta_cents)}
+                    </span>
+                  )}
                 </TD>
                 <TD className={cn('num text-right font-semibold', entry.realized_pnl_cents >= 0 ? 'text-profit' : 'text-loss')}>
                   {formatSignedUsd(entry.realized_pnl_cents)}

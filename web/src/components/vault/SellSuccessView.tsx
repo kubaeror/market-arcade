@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { CheckCircle2 } from 'lucide-react'
 
 import type { BuybackResultResponse } from '../../api/types'
-import { formatUsd } from '../../lib/format'
+import { formatSignedUsd, formatUsd } from '../../lib/format'
 
 export function SellSuccessView({
   result,
@@ -40,6 +40,15 @@ export function SellSuccessView({
               <p className="text-[10px] tracking-wide text-text3 uppercase">House reserve after</p>
               <p className="num mt-0.5 text-text2">{formatUsd(success.reserve_after_cents)}</p>
             </div>
+            {success.counterparty_label && success.counterparty_balance_delta_cents != null && (
+              <div data-testid="buyback-counterparty-receipt">
+                <p className="text-[10px] tracking-wide text-text3 uppercase">Counterparty</p>
+                <p className="mt-0.5 text-text2">
+                  {success.counterparty_label}{' '}
+                  <span className="num">{formatSignedUsd(success.counterparty_balance_delta_cents)}</span>
+                </p>
+              </div>
+            )}
             <div>
               <p className="text-[10px] tracking-wide text-text3 uppercase">Units sold</p>
               <p className="num mt-0.5 text-text2">

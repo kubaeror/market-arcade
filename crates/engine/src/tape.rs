@@ -60,8 +60,15 @@ pub struct TapeEntry {
     pub venue: Venue,
     /// Buyer profile/actor id.
     pub buyer_id: String,
+    /// Resolved public buyer label (profile name, firm/contact alias or
+    /// house book label).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buyer_label: Option<String>,
     /// Seller profile/actor id.
     pub seller_id: String,
+    /// Resolved public seller label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seller_label: Option<String>,
     /// Aggressor side when known.
     #[serde(default)]
     pub side: Option<OrderSide>,
@@ -165,6 +172,8 @@ impl crate::world::World {
         let id = self.tape.next_id;
         self.tape.next_id = self.tape.next_id.saturating_add(1);
         let threshold = self.rules.market.big_print_threshold_cents.max(1);
+        let buyer_label = crate::economy::public_actor_label(self, &input.buyer_id);
+        let seller_label = crate::economy::public_actor_label(self, &input.seller_id);
         let entry = TapeEntry {
             id,
             world_time_ms: self.world_time_ms,
@@ -175,7 +184,9 @@ impl crate::world::World {
             gross_cents: input.gross_cents,
             venue: input.venue,
             buyer_id: input.buyer_id,
+            buyer_label: Some(buyer_label),
             seller_id: input.seller_id,
+            seller_label: Some(seller_label),
             side: input.side,
             trade_id: input.trade_id,
             order_id: input.order_id,

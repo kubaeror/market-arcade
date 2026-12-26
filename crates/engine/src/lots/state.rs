@@ -201,6 +201,18 @@ pub struct LotSettlement {
     pub allocations: Vec<LotAllocation>,
     /// Public tape print ids.
     pub tape_ids: Vec<u64>,
+    /// Resolved public buyer label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buyer_label: Option<String>,
+    /// Resolved public seller label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seller_label: Option<String>,
+    /// Signed Vault Balance change for the buyer (negative hammer paid).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buyer_balance_delta_cents: Option<i64>,
+    /// Signed Vault Balance change for the seller (positive net proceeds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seller_balance_delta_cents: Option<i64>,
     /// Settlement game time.
     pub at_ms: i64,
 }

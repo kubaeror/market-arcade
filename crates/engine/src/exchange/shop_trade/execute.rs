@@ -294,8 +294,10 @@ pub(super) fn execute_shop_trade_inner(
     let lock_until_ms = world.purchase_unlock_at_ms();
     let mut ledger_entry_id = 0u64;
     if preview.required_topup_cents > 0 {
-        world.debit_venue_wallet(
+        crate::economy::post_transfer(
+            world,
             profile_id,
+            crate::vault::state::HOUSE_TREASURY_ACTOR,
             Wallet::Vault,
             preview.required_topup_cents,
             LedgerKind::VaultPurchase,
@@ -904,6 +906,8 @@ pub(super) fn execute_shop_trade_inner(
         }
     }
     world.revision = world.revision.saturating_add(1);
+    let counterparty_label =
+        crate::economy::public_actor_label(world, crate::vault::state::HOUSE_TREASURY_ACTOR);
     Ok(ShopTradeResult {
         give_lines: preview.give_lines,
         receive_lines: receive_results,
@@ -926,6 +930,9 @@ pub(super) fn execute_shop_trade_inner(
             "Traded {} give item(s) for {} receive item(s)",
             preview.give_item_count, preview.receive_item_count
         ),
+        counterparty_label: Some(counterparty_label),
+        profile_balance_delta_cents: Some(preview.required_topup_cents.saturating_neg()),
+        counterparty_balance_delta_cents: Some(preview.required_topup_cents),
     })
 }
 

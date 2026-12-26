@@ -403,6 +403,22 @@ export function OfferCard({
             </span>
           </span>
           <span className="text-text3">Received basis {formatUsd(offer.settlement.received_cost_basis_cents)}</span>
+          {offer.settlement.profile_balance_delta_cents != null && (
+            <span className="text-text2" data-testid="exchange-settlement-profile-delta">
+              Your Vault{' '}
+              <span className={cn('num', offer.settlement.profile_balance_delta_cents >= 0 ? 'text-profit' : 'text-loss')}>
+                {formatSignedUsd(offer.settlement.profile_balance_delta_cents)}
+              </span>
+            </span>
+          )}
+          {offer.settlement.counterparty_label && offer.settlement.counterparty_balance_delta_cents != null && (
+            <span className="text-text2" data-testid="exchange-settlement-counterparty">
+              {offer.settlement.counterparty_label} Vault{' '}
+              <span className={cn('num', offer.settlement.counterparty_balance_delta_cents >= 0 ? 'text-profit' : 'text-loss')}>
+                {formatSignedUsd(offer.settlement.counterparty_balance_delta_cents)}
+              </span>
+            </span>
+          )}
           <span className="num text-text3">{offer.settlement.tape_ids.length} public {pluralWord(offer.settlement.tape_ids.length, 'print')}</span>
         </div>
       )}

@@ -135,6 +135,21 @@ async fn exchange_partners_offer_flow_and_auth_envelopes() {
     assert_eq!(tape.status, StatusCode::OK);
     assert_eq!(tape.json["total"], 1);
     assert_eq!(tape.json["items"][0]["sku"], sku);
+    assert_eq!(tape.json["items"][0]["buyer_label"], "Alice");
+    assert_eq!(tape.json["items"][0]["seller_label"], "VAULT730 Trade Desk");
+    let settlement = &created.json["settlement"];
+    assert_eq!(settlement["profile_label"], "Alice");
+    assert_eq!(settlement["counterparty_label"], "VAULT730 Trade Desk");
+    assert_eq!(
+        settlement["profile_balance_delta_cents"],
+        json!(-(topup + preview.json["commission_cents"].as_i64().unwrap_or(0)))
+    );
+    assert_eq!(settlement["counterparty_balance_delta_cents"], json!(topup));
+    assert_eq!(preview.json["counterparty_label"], "VAULT730 Trade Desk");
+    assert_eq!(
+        preview.json["counterparty_balance_delta_cents"],
+        json!(topup)
+    );
 
     // Inbox lists own offers.
     let inbox = get(

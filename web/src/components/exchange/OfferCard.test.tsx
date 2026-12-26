@@ -164,4 +164,44 @@ describe('OfferCard', () => {
     expect(screen.queryByText(/Instance #/)).not.toBeInTheDocument()
     expect(screen.queryByText(/inst_partner_9/)).not.toBeInTheDocument()
   })
+
+  it('shows counterparty balance change and recipient credit on a settled top-up receipt', () => {
+    const settledWithTopup: ExchangeOffer = {
+      ...incomingLocal,
+      status: 'accepted',
+      profile_topup_cents: 500,
+      commission_cents: 25,
+      settlement: {
+        offer_id: incomingLocal.id,
+        given_value_cents: 1_111,
+        partner_gives_value_cents: 2_222,
+        commission_cents: 25,
+        profile_topup_cents: 500,
+        partner_topup_cents: 0,
+        realized_pnl_cents: 1_011,
+        cash_income_cents: 0,
+        received_cost_basis_cents: 500,
+        tape_ids: [1],
+        ledger_ids: [2, 3],
+        profile_label: 'You',
+        counterparty_label: 'VAULT730 Trade Desk',
+        profile_balance_delta_cents: -525,
+        counterparty_balance_delta_cents: 500,
+        settled_at_ms: 2_000,
+      },
+    }
+    render(
+      <OfferCard
+        offer={settledWithTopup}
+        profileId="p_me"
+        partner={undefined}
+        incoming
+        worldTimeMs={2_000}
+      />,
+    )
+    expect(screen.getByTestId('exchange-settlement-profile-delta')).toHaveTextContent('Your Vault -$5.25')
+    const counterparty = screen.getByTestId('exchange-settlement-counterparty')
+    expect(counterparty).toHaveTextContent('VAULT730 Trade Desk Vault +$5.00')
+    expect(counterparty).not.toHaveTextContent(/cents/i)
+  })
 })

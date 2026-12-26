@@ -87,6 +87,16 @@ pub struct QuietDealSettlement {
     /// Leak id emitted after this settlement, if any.
     #[serde(default)]
     pub leak_id: Option<String>,
+    /// Public/anonymous counterparty label (Quiet Desk label).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_label: Option<String>,
+    /// Signed Vault Balance change for the profile from settlement cash legs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_balance_delta_cents: Option<i64>,
+    /// Signed Vault Balance change for the counterparty from settlement cash
+    /// legs (excluding the house cut).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_balance_delta_cents: Option<i64>,
     /// Settlement game time.
     pub settled_at_ms: i64,
 }
@@ -277,6 +287,16 @@ pub struct QuietLedgerEntry {
     /// Game time when the leak was recorded.
     #[serde(default)]
     pub leaked_at_ms: Option<i64>,
+    /// Public/anonymous counterparty label (Quiet Desk label).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_label: Option<String>,
+    /// Signed Vault Balance change for the profile from settlement cash legs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_balance_delta_cents: Option<i64>,
+    /// Signed Vault Balance change for the counterparty from settlement cash
+    /// legs (excluding the house cut).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_balance_delta_cents: Option<i64>,
     /// Settlement game time.
     pub at_ms: i64,
 }

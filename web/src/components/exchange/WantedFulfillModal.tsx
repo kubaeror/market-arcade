@@ -309,6 +309,18 @@ export function WantedFulfillModal({ ad, open, onClose, nameForSku }: WantedFulf
                   </span>{' '}
                   · {result.tape_ids.length} public {pluralWord(result.tape_ids.length, 'print')}
                 </p>
+                {result.counterparty_label && result.counterparty_balance_delta_cents != null && (
+                  <p className="text-text2" data-testid="wanted-fulfill-counterparty">
+                    {result.counterparty_label}{' '}
+                    <span className={cn('num', result.counterparty_balance_delta_cents >= 0 ? 'text-profit' : 'text-loss')}>
+                      {formatSignedUsd(result.counterparty_balance_delta_cents)}
+                    </span>{' '}
+                    · Your Vault{' '}
+                    <span className="num text-profit">
+                      {formatSignedUsd(result.profile_balance_delta_cents ?? result.payout_cents)}
+                    </span>
+                  </p>
+                )}
                 <p className="text-text3">
                   Remaining on ad: <span className="num">{result.remaining_units}</span> · status{' '}
                   {fulfillmentStatusLabel(result.status)}

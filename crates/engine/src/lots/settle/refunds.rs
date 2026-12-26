@@ -27,7 +27,8 @@ impl crate::world::World {
                 now_ms,
             );
         } else {
-            self.credit_venue_wallet(
+            let _ = crate::economy::credit_existing_account(
+                self,
                 bidder_id,
                 Wallet::Vault,
                 amount_cents,

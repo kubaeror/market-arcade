@@ -111,6 +111,9 @@ pub struct BuybackResult {
     pub sold_stacks: Vec<BuybackStackSold>,
     /// Total credited to Vault Balance in cents.
     pub total_cents: i64,
+    /// Vault Balance before payout.
+    #[serde(default)]
+    pub balance_before_cents: i64,
     /// Vault Balance after payout.
     pub balance_after_cents: i64,
     /// House reserve after payout.
@@ -121,6 +124,16 @@ pub struct BuybackResult {
     pub quota: QuotaSummary,
     /// Human-readable English message.
     pub message: String,
+    /// Resolved public label of the counterparty (VAULT730 house).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_label: Option<String>,
+    /// Signed Vault Balance change for the profile (positive payout).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_balance_delta_cents: Option<i64>,
+    /// Signed Vault Balance change for the house counterparty (negative
+    /// payout).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_balance_delta_cents: Option<i64>,
 }
 
 mod plan;
@@ -209,11 +222,14 @@ impl crate::world::World {
     ) -> Result<BuybackResult, WorldError> {
         let plan = plan_buyback(self, profile_id, request)?;
         let total = plan.total_cents;
+        let balance_before = self.venue_balance(profile_id, Wallet::Vault);
         let reserve_before = self.vault_reserve_cents();
         if total > reserve_before {
             return Err(WorldError::VaultReserveLow);
         }
-        self.credit_venue_wallet(
+        crate::economy::post_transfer(
+            self,
+            crate::vault::state::HOUSE_TREASURY_ACTOR,
             profile_id,
             Wallet::Vault,
             total,
@@ -221,9 +237,9 @@ impl crate::world::World {
             Some("vault_buyback".to_string()),
             "VAULT730 buyback",
             now_ms,
-        );
+        )?;
         let balance_after = self.venue_balance(profile_id, Wallet::Vault);
-        let ledger_entry_id = if self.profile(profile_id).is_some() {
+        let ledger_entry_id = if self.profile(profile_id).is_some() && total > 0 {
             self.next_ledger_id.saturating_sub(1)
         } else {
             0
@@ -514,16 +530,22 @@ impl crate::world::World {
             }
         }
         let quota = self.vault_quota_limits(profile_id);
+        let counterparty_label =
+            crate::economy::public_actor_label(self, crate::vault::state::HOUSE_TREASURY_ACTOR);
         self.revision = self.revision.saturating_add(1);
         Ok(BuybackResult {
             sold_instances,
             sold_stacks,
             total_cents: total,
+            balance_before_cents: balance_before,
             balance_after_cents: balance_after,
             reserve_after_cents: self.vault_reserve_cents(),
             ledger_entry_id,
             quota,
             message: format!("Sold {} item(s)", plan.item_count),
+            counterparty_label: Some(counterparty_label),
+            profile_balance_delta_cents: Some(total),
+            counterparty_balance_delta_cents: Some(total.saturating_neg()),
         })
     }
 }

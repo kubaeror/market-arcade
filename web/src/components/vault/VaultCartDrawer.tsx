@@ -10,7 +10,7 @@ import { useVaultCart } from '../../context/vaultCart'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useMe } from '../../hooks/queries'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
-import { formatUsd, formatWorldTime, pluralize } from '../../lib/format'
+import { formatSignedUsd, formatUsd, formatWorldTime, pluralize } from '../../lib/format'
 import { invalidateVaultCommerce } from '../../lib/invalidation'
 import {
   buildCheckoutRequest,
@@ -214,6 +214,20 @@ export function VaultCartDrawer({ open, onClose }: { open: boolean; onClose: () 
                     : 'Locked on Market'}
                 </p>
               </div>
+              {success.counterparty_label && success.counterparty_balance_delta_cents != null && (
+                <div className="col-span-2" data-testid="checkout-counterparty-receipt">
+                  <p className="text-[10px] tracking-wide text-text3 uppercase">Counterparty credit</p>
+                  <p className="mt-0.5 text-text2">
+                    {success.counterparty_label}{' '}
+                    <span className="num text-profit">
+                      {formatSignedUsd(success.counterparty_balance_delta_cents)}
+                    </span>
+                    {success.profile_balance_delta_cents != null && (
+                      <> · Your Vault <span className="num">{formatSignedUsd(success.profile_balance_delta_cents)}</span></>
+                    )}
+                  </p>
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap justify-center gap-2">
               <Link

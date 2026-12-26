@@ -290,6 +290,22 @@ export function QuietDealsPanel({
                   </span>
                 </span>
                 <span className="text-text3">Exposure after {deal.settlement.exposure_after}/100</span>
+                {deal.settlement.counterparty_label && deal.settlement.counterparty_balance_delta_cents != null && (
+                  <span className="text-text2" data-testid="quiet-settlement-counterparty">
+                    {deal.settlement.counterparty_label}{' '}
+                    <span className={cn('num', deal.settlement.counterparty_balance_delta_cents >= 0 ? 'text-profit' : 'text-loss')}>
+                      {formatSignedUsd(deal.settlement.counterparty_balance_delta_cents)}
+                    </span>
+                  </span>
+                )}
+                {deal.settlement.profile_balance_delta_cents != null && (
+                  <span className="text-text2" data-testid="quiet-settlement-profile-delta">
+                    Your Vault{' '}
+                    <span className={cn('num', deal.settlement.profile_balance_delta_cents >= 0 ? 'text-profit' : 'text-loss')}>
+                      {formatSignedUsd(deal.settlement.profile_balance_delta_cents)}
+                    </span>
+                  </span>
+                )}
                 {deal.settlement.leak_id && <Badge tone="warn">Leak emitted</Badge>}
               </div>
             )}

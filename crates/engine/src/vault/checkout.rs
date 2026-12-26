@@ -127,6 +127,9 @@ pub struct CheckoutResult {
     pub purchased_stacks: Vec<CheckoutStackResult>,
     /// Total charged in cents.
     pub total_cents: i64,
+    /// Vault Balance before the purchase.
+    #[serde(default)]
+    pub balance_before_cents: i64,
     /// Vault Balance after the purchase.
     pub balance_after_cents: i64,
     /// Ledger entry id.
@@ -137,4 +140,14 @@ pub struct CheckoutResult {
     pub item_count: u64,
     /// Human-readable English message.
     pub message: String,
+    /// Resolved public label of the counterparty (VAULT730 house).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_label: Option<String>,
+    /// Signed Vault Balance change for the profile (negative total paid).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_balance_delta_cents: Option<i64>,
+    /// Signed Vault Balance change for the house counterparty (positive total
+    /// received).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_balance_delta_cents: Option<i64>,
 }

@@ -20,17 +20,19 @@ impl crate::world::World {
     }
 
     /// Records a retail sale in the house books and treasury reserve.
+    ///
+    /// Cash itself is moved by settlement transfers (the canonical house cash
+    /// account is the Treasury reserve); this books revenue/cost/P&L stats
+    /// without duplicating cash.
     pub fn house_record_sale(&mut self, gross_cents: i64, cost_basis_cents: i64, units: u64) {
         let gross = gross_cents.max(0);
         let basis = cost_basis_cents.max(0);
         let retail = &mut self.vault.house.retail;
-        retail.cash_cents = retail.cash_cents.saturating_add(gross);
         retail.revenue_cents = retail.revenue_cents.saturating_add(gross);
         retail.cost_cents = retail.cost_cents.saturating_add(basis);
         retail.pnl_cents = retail.pnl_cents.saturating_add(gross.saturating_sub(basis));
         retail.units_sold = retail.units_sold.saturating_add(units);
         let treasury = &mut self.vault.house.treasury;
-        treasury.reserve_cents = treasury.reserve_cents.saturating_add(gross);
         treasury.sales_cents = treasury.sales_cents.saturating_add(gross);
         treasury.realized_pnl_cents = treasury
             .realized_pnl_cents
@@ -41,10 +43,8 @@ impl crate::world::World {
     pub fn house_record_buyback(&mut self, amount_cents: i64, units: u64) {
         let amount = amount_cents.max(0);
         let treasury = &mut self.vault.house.treasury;
-        treasury.reserve_cents = treasury.reserve_cents.saturating_sub(amount);
         treasury.buybacks_cents = treasury.buybacks_cents.saturating_add(amount);
         let retail = &mut self.vault.house.retail;
-        retail.cash_cents = retail.cash_cents.saturating_sub(amount);
         retail.cost_cents = retail.cost_cents.saturating_add(amount);
         retail.units_bought = retail.units_bought.saturating_add(units);
     }

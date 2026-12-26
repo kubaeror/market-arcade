@@ -231,81 +231,94 @@ impl crate::world::World {
         }
 
         // --- Cash ---------------------------------------------------------
+        // Release the consumed escrow back to the payer, then move every cash
+        // leg through explicit existing accounts so recipients are credited
+        // immediately and the house receives only its explicit cut.
         let consume_amount = escrow_required;
         if self.profile(&profile_id).is_some() {
-            let consumed = self.consume_profile_vault_escrow(&profile_id, consume_amount);
-            if consumed != consume_amount {
+            let escrow_balance = self
+                .profile(&profile_id)
+                .map_or(0, |profile| profile.escrow.vault_cents);
+            if escrow_balance < consume_amount {
                 return Err(WorldError::InvalidQuietDeal(
                     "escrow cash mismatch".to_string(),
                 ));
             }
+            self.release_profile_vault_escrow(
+                &profile_id,
+                consume_amount,
+                LedgerKind::QuietSettlement,
+                Some(deal.id.clone()),
+                "Quiet deal escrow release",
+                now_ms,
+            );
+        } else {
+            crate::economy::credit_existing_account(
+                self,
+                &profile_id,
+                Wallet::Vault,
+                consume_amount,
+                LedgerKind::QuietSettlement,
+                Some(deal.id.clone()),
+                "Quiet deal escrow release",
+                now_ms,
+            )?;
         }
+        let deal_ref = Some(deal.id.clone());
         if original_topup > 0 {
-            self.credit_venue_wallet(
+            crate::economy::post_transfer(
+                self,
+                &profile_id,
                 &counterparty_actor,
                 Wallet::Vault,
                 original_topup,
                 LedgerKind::QuietSettlement,
-                Some(deal.id.clone()),
-                "Quiet deal top-up received",
+                deal_ref.clone(),
+                "Quiet deal top-up",
                 now_ms,
-            );
+            )?;
         }
         if extra_topup > 0 {
-            self.debit_venue_wallet(
+            crate::economy::post_transfer(
+                self,
                 &profile_id,
+                &counterparty_actor,
                 Wallet::Vault,
                 extra_topup,
                 LedgerKind::QuietSettlement,
-                Some(deal.id.clone()),
+                deal_ref.clone(),
                 "Quiet deal counter top-up",
                 now_ms,
             )?;
-            self.credit_venue_wallet(
-                &counterparty_actor,
-                Wallet::Vault,
-                extra_topup,
-                LedgerKind::QuietSettlement,
-                Some(deal.id.clone()),
-                "Quiet deal counter top-up received",
-                now_ms,
-            );
         }
         if deal.cut_cents > 0 {
-            if cut_paid_by_profile {
-                self.house_record_fee(deal.cut_cents);
+            let cut_payer = if cut_paid_by_profile {
+                profile_id.as_str()
             } else {
-                self.debit_venue_wallet(
-                    &counterparty_actor,
-                    Wallet::Vault,
-                    deal.cut_cents,
-                    LedgerKind::Fee,
-                    Some(deal.id.clone()),
-                    "Quiet Desk cut",
-                    now_ms,
-                )?;
-                self.house_record_fee(deal.cut_cents);
-            }
-        }
-        if deal.counterparty_topup_cents > 0 {
-            self.debit_venue_wallet(
-                &counterparty_actor,
+                counterparty_actor.as_str()
+            };
+            crate::economy::post_fee_to_house(
+                self,
+                cut_payer,
                 Wallet::Vault,
-                deal.counterparty_topup_cents,
-                LedgerKind::QuietSettlement,
-                Some(deal.id.clone()),
-                "Quiet deal top-up paid",
+                deal.cut_cents,
+                deal_ref.clone(),
+                "Quiet Desk cut",
                 now_ms,
             )?;
-            self.credit_venue_wallet(
+        }
+        if deal.counterparty_topup_cents > 0 {
+            crate::economy::post_transfer(
+                self,
+                &counterparty_actor,
                 &profile_id,
                 Wallet::Vault,
                 deal.counterparty_topup_cents,
                 LedgerKind::QuietSettlement,
-                Some(deal.id.clone()),
-                "Quiet deal top-up received",
+                deal_ref,
+                "Quiet deal top-up",
                 now_ms,
-            );
+            )?;
         }
 
         // --- Cost basis pools --------------------------------------------
@@ -525,6 +538,20 @@ impl crate::world::World {
 
         let (exposure_before, exposure_after, leak_id, leak_tier_key) =
             self.resolve_quiet_leak(&profile_id, &counterparty, &deal);
+        let profile_cut = if cut_paid_by_profile {
+            deal.cut_cents
+        } else {
+            0
+        };
+        let counterparty_cut = deal.cut_cents.saturating_sub(profile_cut);
+        let profile_balance_delta_cents = deal
+            .counterparty_topup_cents
+            .saturating_sub(effective_topup)
+            .saturating_sub(profile_cut);
+        let counterparty_balance_delta_cents = effective_topup
+            .saturating_sub(deal.counterparty_topup_cents)
+            .saturating_sub(counterparty_cut);
+        let counterparty_label = deal.label.clone();
         let settlement = QuietDealSettlement {
             deal_id: deal.id.clone(),
             give_fvm_cents: deal.give_fvm_cents,
@@ -539,6 +566,9 @@ impl crate::world::World {
             received_cost_basis_cents: allocated_basis_total,
             exposure_after,
             leak_id: leak_id.clone(),
+            counterparty_label: Some(counterparty_label.clone()),
+            profile_balance_delta_cents: Some(profile_balance_delta_cents),
+            counterparty_balance_delta_cents: Some(counterparty_balance_delta_cents),
             settled_at_ms: self.world_time_ms,
         };
         let ledger_serial = self.quiet.next_ledger_serial;
@@ -581,6 +611,9 @@ impl crate::world::World {
             } else {
                 None
             },
+            counterparty_label: Some(counterparty_label),
+            profile_balance_delta_cents: Some(profile_balance_delta_cents),
+            counterparty_balance_delta_cents: Some(counterparty_balance_delta_cents),
             at_ms: self.world_time_ms,
         });
         if self.quiet.ledger.len() > 1_000 {

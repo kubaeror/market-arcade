@@ -80,7 +80,8 @@ impl crate::world::World {
             };
             let refund = ad.escrow_remaining_cents;
             if refund > 0 {
-                self.credit_venue_wallet(
+                let _ = crate::economy::credit_existing_account(
+                    self,
                     &ad.poster_id,
                     Wallet::Vault,
                     refund,
@@ -129,7 +130,8 @@ impl crate::world::World {
             };
             let refund = ad.escrow_remaining_cents;
             if refund > 0 {
-                self.credit_venue_wallet(
+                let _ = crate::economy::credit_existing_account(
+                    self,
                     &ad.poster_id,
                     Wallet::Vault,
                     refund,
@@ -182,7 +184,8 @@ impl crate::world::World {
                     );
                 }
             } else if refund > 0 {
-                self.credit_venue_wallet(
+                let _ = crate::economy::credit_existing_account(
+                    self,
                     &ad.poster_id,
                     Wallet::Vault,
                     refund,

@@ -2,7 +2,7 @@ import { AlertTriangle } from 'lucide-react'
 
 import { useActorDirectory } from '../../hooks/useActorDirectory'
 
-import { formatUsd, formatWorldTime, pluralize } from '../../lib/format'
+import { formatSignedUsd, formatUsd, formatWorldTime, pluralize } from '../../lib/format'
 import { lotStatusLabel } from '../../lib/lots'
 import type { LotView } from '../../api/types'
 import type { useSkuLookup } from '../../hooks/useSkuLookup'
@@ -103,9 +103,21 @@ export function LotDetailContent({
             </span>
             <span className="text-text3">
               Seller proceeds <span className="num text-text2">{formatUsd(lot.settlement.seller_proceeds_cents)}</span>
+              {lot.settlement.seller_balance_delta_cents != null && (
+                <span className="num text-profit" data-testid="lot-seller-delta">
+                  {' '}
+                  ({formatSignedUsd(lot.settlement.seller_balance_delta_cents)})
+                </span>
+              )}
             </span>
             <span className="text-text3">
               Buyer <span className="text-text2">{bidderLabel(lot.settlement.buyer_id, profileId, { names: directory.names })}</span>
+              {lot.settlement.buyer_balance_delta_cents != null && (
+                <span className="num text-loss" data-testid="lot-buyer-delta">
+                  {' '}
+                  ({formatSignedUsd(lot.settlement.buyer_balance_delta_cents)})
+                </span>
+              )}
             </span>
             <span className="text-text3">
               Prints <span className="num text-text2">{lot.settlement.tape_ids.length}</span>

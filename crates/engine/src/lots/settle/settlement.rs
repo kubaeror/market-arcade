@@ -44,24 +44,38 @@ impl crate::world::World {
             return Err(WorldError::LotSelfBid);
         }
         self.preflight_lot_settlement(&lot, buyer_id, hammer_cents, payment)?;
+        let lot_ref = Some(lot.id.clone());
         if payment == LotPayment::DirectDebit {
-            self.debit_venue_wallet(
+            // Buyer pays below through explicit post_transfer legs.
+        } else if self.profile(buyer_id).is_some() {
+            let escrow_balance = self
+                .profile(buyer_id)
+                .map_or(0, |profile| profile.escrow.vault_cents);
+            if escrow_balance < hammer_cents {
+                return Err(WorldError::InsufficientFunds {
+                    required_cents: hammer_cents,
+                    available_cents: escrow_balance,
+                });
+            }
+            self.release_profile_vault_escrow(
+                buyer_id,
+                hammer_cents,
+                LedgerKind::LotSettlement,
+                lot_ref.clone(),
+                "Lot bid escrow release",
+                now_ms,
+            );
+        } else {
+            crate::economy::credit_existing_account(
+                self,
                 buyer_id,
                 Wallet::Vault,
                 hammer_cents,
                 LedgerKind::LotSettlement,
-                Some(lot.id.clone()),
-                "Lot purchase",
+                lot_ref.clone(),
+                "Lot bid escrow release",
                 now_ms,
             )?;
-        } else if self.profile(buyer_id).is_some() {
-            let consumed = self.consume_profile_vault_escrow(buyer_id, hammer_cents);
-            if consumed != hammer_cents {
-                return Err(WorldError::InsufficientFunds {
-                    required_cents: hammer_cents,
-                    available_cents: consumed,
-                });
-            }
         }
         let config = &self.rules.lot_house;
         let commission_bps = match lot.kind {
@@ -73,18 +87,30 @@ impl crate::world::World {
         let commission_cents =
             crate::valuation::mul_div_sat(hammer_cents, commission_bps, 10_000).max(0);
         let seller_proceeds = hammer_cents.saturating_sub(commission_cents);
-        if commission_cents > 0 {
-            self.house_record_fee(commission_cents);
+        if seller_proceeds > 0 {
+            crate::economy::post_transfer(
+                self,
+                buyer_id,
+                &lot.owner_id,
+                Wallet::Vault,
+                seller_proceeds,
+                LedgerKind::LotSettlement,
+                lot_ref.clone(),
+                "Lot sale proceeds",
+                now_ms,
+            )?;
         }
-        self.credit_venue_wallet(
-            &lot.owner_id,
-            Wallet::Vault,
-            seller_proceeds,
-            LedgerKind::LotSettlement,
-            Some(lot.id.clone()),
-            "Lot sale proceeds",
-            now_ms,
-        );
+        if commission_cents > 0 {
+            crate::economy::post_fee_to_house(
+                self,
+                buyer_id,
+                Wallet::Vault,
+                commission_cents,
+                lot_ref,
+                "Lot commission",
+                now_ms,
+            )?;
+        }
 
         let weights: Vec<i64> = lot
             .items
@@ -239,6 +265,8 @@ impl crate::world::World {
                 });
             }
         }
+        let buyer_label = crate::economy::public_actor_label(self, buyer_id);
+        let seller_label = crate::economy::public_actor_label(self, &lot.owner_id);
         let settlement = LotSettlement {
             lot_id: lot.id.clone(),
             buyer_id: buyer_id.to_string(),
@@ -249,6 +277,10 @@ impl crate::world::World {
             listing_fee_cents: lot.listing_fee_cents,
             allocations: allocation_rows,
             tape_ids,
+            buyer_label: Some(buyer_label),
+            seller_label: Some(seller_label),
+            buyer_balance_delta_cents: Some(hammer_cents.saturating_neg()),
+            seller_balance_delta_cents: Some(seller_proceeds),
             at_ms: self.world_time_ms,
         };
         let stored = self

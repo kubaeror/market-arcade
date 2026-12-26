@@ -11,7 +11,7 @@ import type { CheckoutPreviewResponse, CheckoutResultResponse } from '../../api/
 import { cn } from '../../lib/cn'
 import { checkoutReasonLabel } from '../../lib/enumLabels'
 import { itemDisplayName } from '../../lib/skuDisplay'
-import { formatUsd, formatWorldTime } from '../../lib/format'
+import { formatSignedUsd, formatUsd, formatWorldTime } from '../../lib/format'
 import {
   promoAvailabilityLabel,
   promoAvailabilityText,
@@ -204,6 +204,20 @@ export function VaultBuyNowModal({
                   : 'Locked on Market — available on Vault/Trade immediately'}
               </p>
             </div>
+            {success.counterparty_label && success.counterparty_balance_delta_cents != null && (
+              <div className="col-span-2" data-testid="buy-now-counterparty-receipt">
+                <p className="text-micro tracking-wide text-text3 uppercase">Counterparty credit</p>
+                <p className="mt-0.5 text-text2">
+                  {success.counterparty_label}{' '}
+                  <span className="num text-profit">
+                    {formatSignedUsd(success.counterparty_balance_delta_cents)}
+                  </span>
+                  {success.profile_balance_delta_cents != null && (
+                    <> · Your Vault <span className="num">{formatSignedUsd(success.profile_balance_delta_cents)}</span></>
+                  )}
+                </p>
+              </div>
+            )}
           </div>
           <Link
             to="/inventory"

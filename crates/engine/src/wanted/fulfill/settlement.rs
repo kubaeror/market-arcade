@@ -46,30 +46,77 @@ impl crate::world::World {
             unlock_at_ms,
         } = validate_fulfill_request(self, seller_id, &ad, request, now)?;
         let buyer_id = ad.poster_id.clone();
+        // Preflight recipient accounts before any escrow/item mutation.
+        if !self.venue_account_exists(seller_id, Wallet::Vault)
+            || !self.venue_account_exists(crate::vault::state::HOUSE_TREASURY_ACTOR, Wallet::Vault)
+            || !self.venue_account_exists(&buyer_id, Wallet::Vault)
+        {
+            return Err(WorldError::ProfileNotFound);
+        }
         let mut tape_ids = Vec::new();
         let mut basis_given = 0i64;
         let fill_serial = self.wanted.next_fill_serial;
         self.wanted.next_fill_serial = fill_serial.saturating_add(1);
         let fill_id = format!("wfill_{fill_serial:06}");
 
-        // Pay the seller from the ad's escrow.
-        if let Some(poster_profile) = &ad.poster_profile_id
-            && poster_profile == &ad.poster_id
-        {
-            let _ = self.consume_profile_vault_escrow(poster_profile, payout);
+        // Pay the seller from the ad's escrow through explicit accounts:
+        // release the consumed escrow to the buyer, then transfer the net
+        // payout to the seller and the commission to the house Treasury.
+        let poster_is_profile = ad
+            .poster_profile_id
+            .as_deref()
+            .is_some_and(|poster| poster == ad.poster_id);
+        if poster_is_profile {
+            let escrow_balance = self
+                .profile(&buyer_id)
+                .map_or(0, |profile| profile.escrow.vault_cents);
+            if escrow_balance < payout {
+                return Err(WorldError::WantedAdClosed);
+            }
+            self.release_profile_vault_escrow(
+                &buyer_id,
+                payout,
+                LedgerKind::WantedSettlement,
+                Some(ad.id.clone()),
+                "Wanted ad fill escrow release",
+                now_ms,
+            );
+        } else {
+            crate::economy::credit_existing_account(
+                self,
+                &buyer_id,
+                Wallet::Vault,
+                payout,
+                LedgerKind::WantedSettlement,
+                Some(ad.id.clone()),
+                "Wanted ad fill escrow release",
+                now_ms,
+            )?;
+        }
+        if net_payout > 0 {
+            crate::economy::post_transfer(
+                self,
+                &buyer_id,
+                seller_id,
+                Wallet::Vault,
+                net_payout,
+                LedgerKind::WantedSettlement,
+                Some(ad.id.clone()),
+                "Wanted ad fill",
+                now_ms,
+            )?;
         }
         if commission_cents > 0 {
-            self.house_record_fee(commission_cents);
+            crate::economy::post_fee_to_house(
+                self,
+                &buyer_id,
+                Wallet::Vault,
+                commission_cents,
+                Some(ad.id.clone()),
+                "Wanted ad fill commission",
+                now_ms,
+            )?;
         }
-        self.credit_venue_wallet(
-            seller_id,
-            Wallet::Vault,
-            net_payout,
-            LedgerKind::WantedSettlement,
-            Some(ad.id.clone()),
-            "Wanted ad fill",
-            now_ms,
-        );
 
         let mut delivered_instance_ids = Vec::new();
         let mut sold_sources: Vec<String> = Vec::new();
@@ -238,6 +285,7 @@ impl crate::world::World {
             now_ms,
         );
         self.revision = self.revision.saturating_add(1);
+        let counterparty_label = crate::economy::public_actor_label(self, &buyer_id);
         Ok(WantedFulfillResult {
             ad_id: ad.id.clone(),
             qty: total_qty,
@@ -251,6 +299,9 @@ impl crate::world::World {
             status,
             delivered_instance_ids,
             message: "Wanted ad fulfilled".to_string(),
+            counterparty_label: Some(counterparty_label),
+            profile_balance_delta_cents: Some(net_payout),
+            counterparty_balance_delta_cents: Some(payout.saturating_neg()),
         })
     }
 }

@@ -142,23 +142,43 @@ impl crate::world::World {
         sold_units: SoldUnits,
     ) -> Result<TradeView, WorldError> {
         let fee_cents = self.seller_fee_cents(params.seller_id, params.gross_cents);
+        let order_ref = params.order_id.map(str::to_string);
         if params.maker_buy {
             self.consume_maker_buy_escrow(params.buyer_id, params.gross_cents);
-        } else {
-            self.debit_taker_cash(
-                params.buyer_id,
+            crate::economy::credit_existing_account(
+                self,
+                params.seller_id,
+                domain::enums::Wallet::Market,
                 params.gross_cents,
-                params.order_id.map(str::to_string),
+                crate::ledger::LedgerKind::MarketSettlement,
+                order_ref.clone(),
+                "Market sell fill",
+                params.now_ms,
+            )?;
+        } else {
+            crate::economy::post_transfer(
+                self,
+                params.buyer_id,
+                params.seller_id,
+                domain::enums::Wallet::Market,
+                params.gross_cents,
+                crate::ledger::LedgerKind::MarketSettlement,
+                order_ref.clone(),
+                "Market fill",
                 params.now_ms,
             )?;
         }
-        self.credit_seller(
-            params.seller_id,
-            params.gross_cents,
-            fee_cents,
-            params.order_id.map(str::to_string),
-            params.now_ms,
-        );
+        if fee_cents > 0 {
+            crate::economy::post_fee_to_house(
+                self,
+                params.seller_id,
+                domain::enums::Wallet::Market,
+                fee_cents,
+                order_ref,
+                "Market seller fee",
+                params.now_ms,
+            )?;
+        }
         let unlock_at_ms = self.purchase_unlock_at_ms();
         let sold_basis_cents = match &sold_units {
             SoldUnits::Instances(ids) => ids

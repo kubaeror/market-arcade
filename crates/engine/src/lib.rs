@@ -16,6 +16,7 @@ pub mod catalog_index;
 pub mod codes;
 pub mod contacts;
 pub mod credit;
+pub mod economy;
 pub mod error;
 pub mod exchange;
 pub mod games;

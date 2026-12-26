@@ -250,15 +250,47 @@ impl crate::world::World {
         account
     }
 
-    /// Balance of `actor_id` in `wallet` (profiles, Trade Desk sub-wallet or
-    /// finite non-profile account).
+    /// Whether `actor_id` already owns `wallet` (profiles, built-in house
+    /// accounts or a finite non-profile venue account). Transfer helpers use
+    /// this to refuse auto-creating/funding missing accounts.
+    #[must_use]
+    pub fn venue_account_exists(&self, actor_id: &str, wallet: Wallet) -> bool {
+        if self.profile(actor_id).is_some() {
+            return true;
+        }
+        if wallet == Wallet::Vault
+            && matches!(
+                actor_id,
+                crate::vault::state::HOUSE_RETAIL_ACTOR
+                    | crate::vault::state::HOUSE_TRADE_DESK_ACTOR
+                    | crate::vault::state::HOUSE_TREASURY_ACTOR
+            )
+        {
+            return true;
+        }
+        self.venue_accounts.accounts.contains_key(actor_id)
+    }
+
+    /// Balance of `actor_id` in `wallet` (profiles, house books or finite
+    /// non-profile account).
     #[must_use]
     pub fn venue_balance(&self, actor_id: &str, wallet: Wallet) -> i64 {
         if let Some(profile) = self.profile(actor_id) {
             return profile.balance(wallet);
         }
-        if actor_id == HOUSE_TRADE_DESK_ACTOR && wallet == Wallet::Vault {
-            return self.vault.house.trade_desk.cash_cents;
+        if wallet == Wallet::Vault {
+            match actor_id {
+                crate::vault::state::HOUSE_TRADE_DESK_ACTOR => {
+                    return self.vault.house.trade_desk.cash_cents;
+                }
+                crate::vault::state::HOUSE_RETAIL_ACTOR => {
+                    return self.vault.house.retail.cash_cents;
+                }
+                crate::vault::state::HOUSE_TREASURY_ACTOR => {
+                    return self.vault.house.treasury.reserve_cents;
+                }
+                _ => {}
+            }
         }
         self.venue_accounts
             .accounts
@@ -287,17 +319,39 @@ impl crate::world::World {
             *slot = next;
             return Ok(next);
         }
-        if actor_id == HOUSE_TRADE_DESK_ACTOR && wallet == Wallet::Vault {
-            let cash = self.vault.house.trade_desk.cash_cents;
-            let next = cash.saturating_add(delta);
-            if next < 0 {
-                return Err(WorldError::InsufficientFunds {
-                    required_cents: delta.saturating_abs(),
-                    available_cents: cash,
-                });
+        if wallet == Wallet::Vault {
+            let slot_balance = match actor_id {
+                crate::vault::state::HOUSE_TRADE_DESK_ACTOR => {
+                    Some(self.vault.house.trade_desk.cash_cents)
+                }
+                crate::vault::state::HOUSE_RETAIL_ACTOR => Some(self.vault.house.retail.cash_cents),
+                crate::vault::state::HOUSE_TREASURY_ACTOR => {
+                    Some(self.vault.house.treasury.reserve_cents)
+                }
+                _ => None,
+            };
+            if let Some(cash) = slot_balance {
+                let next = cash.saturating_add(delta);
+                if next < 0 {
+                    return Err(WorldError::InsufficientFunds {
+                        required_cents: delta.saturating_abs(),
+                        available_cents: cash,
+                    });
+                }
+                match actor_id {
+                    crate::vault::state::HOUSE_TRADE_DESK_ACTOR => {
+                        self.vault.house.trade_desk.cash_cents = next;
+                    }
+                    crate::vault::state::HOUSE_RETAIL_ACTOR => {
+                        self.vault.house.retail.cash_cents = next;
+                    }
+                    crate::vault::state::HOUSE_TREASURY_ACTOR => {
+                        self.vault.house.treasury.reserve_cents = next;
+                    }
+                    _ => {}
+                }
+                return Ok(next);
             }
-            self.vault.house.trade_desk.cash_cents = next;
-            return Ok(next);
         }
         let account = self
             .venue_accounts

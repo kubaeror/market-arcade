@@ -155,56 +155,41 @@ impl crate::world::World {
         // Cash movements: incoming partner top-up first (validated above),
         // then profile top-up and commission, never negative.
         if offer.partner_topup_cents > 0 {
-            self.debit_venue_wallet(
+            crate::economy::post_transfer(
+                self,
                 &partner.actor_id,
-                Wallet::Vault,
-                offer.partner_topup_cents,
-                LedgerKind::ExchangeSettlement,
-                settlement_ref.clone(),
-                "Exchange top-up paid",
-                now_ms,
-            )?;
-            self.credit_venue_wallet(
                 &profile_id,
                 Wallet::Vault,
                 offer.partner_topup_cents,
                 LedgerKind::ExchangeSettlement,
                 settlement_ref.clone(),
-                "Exchange top-up received",
+                "Exchange top-up",
                 now_ms,
-            );
+            )?;
         }
         if effective_topup > 0 {
-            self.debit_venue_wallet(
+            crate::economy::post_transfer(
+                self,
                 &profile_id,
-                Wallet::Vault,
-                effective_topup,
-                LedgerKind::ExchangeSettlement,
-                settlement_ref.clone(),
-                "Exchange top-up paid",
-                now_ms,
-            )?;
-            self.credit_venue_wallet(
                 &partner.actor_id,
                 Wallet::Vault,
                 effective_topup,
                 LedgerKind::ExchangeSettlement,
                 settlement_ref.clone(),
-                "Exchange top-up received",
+                "Exchange top-up",
                 now_ms,
-            );
+            )?;
         }
         if commission > 0 {
-            self.debit_venue_wallet(
+            crate::economy::post_fee_to_house(
+                self,
                 &profile_id,
                 Wallet::Vault,
                 commission,
-                LedgerKind::Fee,
                 settlement_ref.clone(),
                 "Exchange commission",
                 now_ms,
             )?;
-            self.house_record_fee(commission);
         }
 
         let unlock_at_ms = self.purchase_unlock_at_ms();
@@ -458,6 +443,14 @@ impl crate::world::World {
 
         let realized_pnl_cents = give_value_total.saturating_sub(basis_given_total);
         let ledger_ids: Vec<u64> = (start_ledger..self.next_ledger_id).collect();
+        let profile_label = crate::economy::public_actor_label(self, &profile_id);
+        let counterparty_label = crate::economy::public_actor_label(self, &partner.actor_id);
+        let profile_balance_delta_cents = offer
+            .partner_topup_cents
+            .saturating_sub(effective_topup)
+            .saturating_sub(commission);
+        let counterparty_balance_delta_cents =
+            effective_topup.saturating_sub(offer.partner_topup_cents);
         let settlement = ExchangeSettlement {
             offer_id: offer.id.clone(),
             given_value_cents: give_value_total,
@@ -470,6 +463,10 @@ impl crate::world::World {
             received_cost_basis_cents: allocated_basis_total,
             tape_ids,
             ledger_ids,
+            profile_label: Some(profile_label),
+            counterparty_label: Some(counterparty_label),
+            profile_balance_delta_cents: Some(profile_balance_delta_cents),
+            counterparty_balance_delta_cents: Some(counterparty_balance_delta_cents),
             settled_at_ms: self.world_time_ms,
         };
         let stored = self
