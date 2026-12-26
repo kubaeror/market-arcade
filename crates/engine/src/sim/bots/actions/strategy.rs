@@ -2065,9 +2065,11 @@ mod tests {
         let mut firm = sniper.clone();
         firm.focus_skus = vec![];
         firm.weekly_budget_cents = 500_000_000;
+        firm.weekly_budget_overridden = true;
         firm.weekly_spent_cents = 0;
         if let Some(bot) = world.bots.bots.get_mut(&sniper.id) {
             bot.weekly_budget_cents = firm.weekly_budget_cents;
+            bot.weekly_budget_overridden = true;
             bot.weekly_spent_cents = 0;
         }
         let _ = world.credit_venue_wallet(

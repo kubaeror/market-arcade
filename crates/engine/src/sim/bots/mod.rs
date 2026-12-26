@@ -137,6 +137,10 @@ pub struct BotFirm {
     /// High-water net worth used for drawdown throttling of risk budgets.
     #[serde(default)]
     pub high_water_net_worth_cents: i64,
+    /// Explicit manual-override flag for `weekly_budget_cents` (never inferred
+    /// from value comparisons or spend-floor adjustments).
+    #[serde(default)]
+    pub weekly_budget_overridden: bool,
 }
 
 impl BotFirm {

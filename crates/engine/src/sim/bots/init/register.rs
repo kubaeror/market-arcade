@@ -237,6 +237,7 @@ impl World {
             last_report_week: 0,
             computed_weekly_budget_cents: weekly_budget,
             high_water_net_worth_cents: total_capital,
+            weekly_budget_overridden: false,
         };
         let key = bot.id.clone();
         self.bots.bots.insert(key, bot);

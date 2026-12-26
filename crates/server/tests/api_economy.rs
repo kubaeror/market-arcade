@@ -13,7 +13,7 @@ use engine::economy::{
     ExternalFundingKind, fund_external_contribution, money_supply, post_transfer,
 };
 use engine::ledger::LedgerKind;
-use serde_json::json;
+use engine::predictions::PredictionTradeRequest;
 
 async fn get(app: &Router, uri: &str) -> TestResponse {
     send_json(app, Method::GET, uri, &[], None).await
@@ -86,6 +86,50 @@ async fn operator_economy_summary_requires_auth_and_reports_conservation() {
     assert!(!text.contains("Secret Trader Name"));
     assert!(!text.contains(common::OPERATOR_KEY));
     assert!(!text.contains("cookie"));
+    // An open prediction position funds pool cash; operator conservation must
+    // stay true while pool cash is held outside wallets.
+    {
+        let mut world = state.world.lock().await;
+        let wt = world.world_time_ms;
+        world.ensure_prediction_markets(wt);
+        let market_id = world
+            .predictions
+            .markets
+            .values()
+            .find(|market| {
+                market.status == engine::predictions::PredictionMarketStatus::Open
+                    && market.resolve_at_ms > wt
+            })
+            .expect("open prediction market")
+            .id
+            .clone();
+        world
+            .execute_prediction_trade(
+                &alice,
+                &PredictionTradeRequest {
+                    market_id,
+                    side: "yes".to_string(),
+                    action: "buy".to_string(),
+                    amount_cents: Some(2_500),
+                    ..PredictionTradeRequest::default()
+                },
+                wt,
+            )
+            .expect("prediction buy");
+    }
+    let after_prediction = op_get(&app, "/api/operator/economy/summary").await;
+    assert_eq!(after_prediction.status, StatusCode::OK);
+    assert_eq!(after_prediction.json["conservation_ok"], true);
+    assert_eq!(after_prediction.json["conservation_residual_cents"], 0);
+    assert_eq!(
+        after_prediction.json["total_cents"],
+        after_prediction.json["external_net_inflow_cents"]
+    );
+    assert!(
+        after_prediction.json["prediction_pools_cents"]
+            .as_i64()
+            .is_some_and(|pools| pools > 0)
+    );
 }
 
 #[tokio::test]
@@ -93,7 +137,7 @@ async fn public_profile_leaderboard_and_rival_stats_update_immediately() {
     let (app, state) = test_app(102).await;
     let alice = create_profile(&app, "Alice", "standard").await;
     let bob = create_profile(&app, "Bob", "standard").await;
-    let (cookie, _) = select_profile(&app, &alice, false).await;
+    let (_, _) = select_profile(&app, &alice, false).await;
     // Ensure bots exist and pick a founder firm.
     let (bot_firm_id, bot_actor) = {
         let mut world = state.world.lock().await;
@@ -183,7 +227,6 @@ async fn public_profile_leaderboard_and_rival_stats_update_immediately() {
                 .net_worth_cents,
         )
     };
-    let _ = cookie;
     let bob_public_after = get(&app, &format!("/api/profiles/{bob}/public")).await;
     assert_eq!(
         bob_public_after.json["net_worth_cents"].as_i64(),
@@ -217,12 +260,12 @@ async fn public_profile_leaderboard_and_rival_stats_update_immediately() {
             .unwrap_or(0)
             > bot_net_before
     );
-    assert!(
-        rival_after.json["firm"]["realized_pnl_cents"]
-            .as_i64()
-            .is_some()
+    assert_eq!(
+        rival_after.json["firm"]["realized_pnl_cents"].as_i64(),
+        Some(bot_pnl_before + 55_000),
+        "agent top-up must raise live realized PnL/net worth immediately"
     );
-    let _ = bot_pnl_before;
+    assert_eq!(bot_after.realized_pnl_cents, bot_pnl_before + 55_000);
     // Bot row on leaderboard agrees with live financials.
     let bots_leaderboard = get(&app, "/api/leaderboard?type=bots").await;
     let bot_row = bots_leaderboard.json["items"]
@@ -245,5 +288,4 @@ async fn public_profile_leaderboard_and_rival_stats_update_immediately() {
         alice_public.json["financials"]["net_worth_cents"].as_i64(),
         Some(alice_net_after)
     );
-    let _ = json!({});
 }

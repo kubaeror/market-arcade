@@ -132,28 +132,37 @@ fn inventory_totals(world: &World, actor_id: &str) -> (i64, i64) {
     }
     // Detached stack positions in live lots owned by the actor. Unique
     // instances remain in `inventory.instances` with an escrow marker and are
-    // already counted above.
+    // already counted above; only `kind == "stack"` lots are detached.
     for lot in world.lots.lots.values() {
         if lot.owner_id != actor_id || !lot.is_live() {
             continue;
         }
         for item in &lot.items {
-            if item.kind == "stack" {
-                if item.qty == 0 {
-                    continue;
-                }
-                let qty = i64::try_from(item.qty).unwrap_or(i64::MAX);
-                value =
-                    value.saturating_add(stack_value_cents(world, &item.sku).saturating_mul(qty));
-                basis = basis.saturating_add(item.cost_basis_cents.max(0));
-            } else {
-                basis = basis.saturating_add(item.cost_basis_cents.max(0));
-                if let Some(id) = &item.instance_id
-                    && let Some(instance) = world.inventory.instances.get(id)
-                {
-                    value = value.saturating_add(instance_value_cents(world, instance));
-                }
+            if item.kind != "stack" || item.qty == 0 {
+                continue;
             }
+            let qty = i64::try_from(item.qty).unwrap_or(i64::MAX);
+            value = value.saturating_add(stack_value_cents(world, &item.sku).saturating_mul(qty));
+            basis = basis.saturating_add(item.cost_basis_cents.max(0));
+        }
+    }
+    // Detached stack lots in open Quiet Desk deals for this actor. Escrowed
+    // unique instances remain in `inventory.instances` (owned + escrow marker)
+    // and are already counted above.
+    for deal in world.quiet.deals.values() {
+        if deal.profile_id != actor_id {
+            continue;
+        }
+        let Some(escrow) = &deal.escrow else {
+            continue;
+        };
+        for lot in &escrow.stack_lots {
+            if lot.qty == 0 {
+                continue;
+            }
+            let qty = i64::try_from(lot.qty).unwrap_or(i64::MAX);
+            value = value.saturating_add(stack_value_cents(world, &lot.sku).saturating_mul(qty));
+            basis = basis.saturating_add(lot.cost_basis_cents.max(0));
         }
     }
     (value, basis)
@@ -192,6 +201,13 @@ fn escrow_cash_cents(world: &World, actor_id: &str, is_profile: bool) -> i64 {
             if bid.status == crate::lots::LotBidStatus::Active && bid.bidder_id == actor_id {
                 escrow = escrow.saturating_add(bid.amount_cents.max(0));
             }
+        }
+    }
+    for deal in world.quiet.deals.values() {
+        if deal.profile_id == actor_id
+            && let Some(quiet_escrow) = &deal.escrow
+        {
+            escrow = escrow.saturating_add(quiet_escrow.locked_cash_cents.max(0));
         }
     }
     escrow
@@ -323,7 +339,7 @@ impl World {
             .max(0);
         budget = budget.min(liquid);
         if budget < 1_000 {
-            budget = 1_000.min(equity);
+            budget = budget.max(1_000.min(equity).min(liquid));
         }
         budget.max(0)
     }
@@ -343,10 +359,9 @@ impl World {
         };
         let mut fin = self.agent_financials(actor_id)?;
         let computed_budget = self.agent_risk_budget(&firm);
-        // `computed_weekly_budget_cents == 0` marks a legacy/test-inserted
-        // firm whose budget was set explicitly; preserve it.
-        let manual_override = firm.computed_weekly_budget_cents == 0
-            || firm.weekly_budget_cents != firm.computed_weekly_budget_cents;
+        // Explicit override flag only: never infer a manual override from
+        // comparing stored budget vs computed (the spend floor can differ).
+        let manual_override = firm.weekly_budget_overridden;
         let effective_budget = if manual_override {
             firm.weekly_budget_cents
         } else {
@@ -375,6 +390,7 @@ impl World {
             bot.weekly_budget_cents = effective_budget;
             bot.computed_weekly_budget_cents = computed_budget;
             bot.high_water_net_worth_cents = high_water;
+            bot.weekly_budget_overridden = manual_override;
         }
         let now_ms = self.world_time_ms;
         let liquidation_value = fin.net_worth_cents.max(0);

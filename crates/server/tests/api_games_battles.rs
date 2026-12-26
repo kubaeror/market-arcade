@@ -142,6 +142,7 @@ async fn seed_test_bots(state: &AppState, now_ms: i64) {
             for (firm_id, actor_id) in updates {
                 if let Some(bot) = world.bots.bots.get_mut(&firm_id) {
                     bot.weekly_budget_cents = bot.weekly_budget_cents.max(TEST_BOT_FUNDS_CENTS);
+                    bot.weekly_budget_overridden = true;
                     bot.weekly_spent_cents = 0;
                     bot.week_index = week;
                     bot.status = "active".to_string();
@@ -188,6 +189,7 @@ async fn install_single_budget_bot(
                     avatar_color: "#123456".to_string(),
                     status: "active".to_string(),
                     weekly_budget_cents,
+                    weekly_budget_overridden: true,
                     weekly_spent_cents: 0,
                     week_index: week,
                     is_analyst: false,

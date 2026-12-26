@@ -5,13 +5,15 @@
 
 mod common;
 
-use domain::enums::{Difficulty, Wallet};
+use domain::enums::{ContactId, Difficulty, Wallet};
 use engine::credit::{CreditBorrowRequest, CreditCollateralRequest};
 use engine::economy::{
     ExternalFundingKind, fund_external_contribution, money_supply, post_fee_to_house, post_transfer,
 };
 use engine::ledger::LedgerKind;
+use engine::lots::CreateBundleRequest;
 use engine::market::{OrderRequest, OrderSide};
+use engine::quiet::{QuietDealRequest, QuietDealStatus, QuietDecision};
 use engine::venues::StackLine;
 use engine::world::World;
 
@@ -360,18 +362,6 @@ fn leaderboard_rival_and_public_profile_reflect_topup_without_ticks() {
         T0,
     )
     .expect("bot topup");
-    post_transfer(
-        &mut world,
-        &alice,
-        &bot.actor_id,
-        Wallet::Vault,
-        0,
-        LedgerKind::ExternalFlow,
-        None,
-        "noop",
-        T0,
-    )
-    .expect("noop");
     // Top up a second profile so public profile/leaderboard profile stats move.
     let bob = world
         .create_profile("Bob", Difficulty::Standard, None, T0)
@@ -511,54 +501,358 @@ fn escrow_collateral_and_loan_accounting_stay_consistent() {
         })
         .map(|stack| (stack.sku.clone(), stack.qty.min(3)))
         .expect("bot stack to pledge");
-    let pledged = world.add_credit_collateral(
-        &bot.actor_id,
-        &CreditCollateralRequest {
-            instance_ids: Vec::new(),
-            stacks: vec![StackLine {
-                sku: stack_sku,
-                qty: stack_qty,
-            }],
-        },
-        T0,
+    let pledged = world
+        .add_credit_collateral(
+            &bot.actor_id,
+            &CreditCollateralRequest {
+                instance_ids: Vec::new(),
+                stacks: vec![StackLine {
+                    sku: stack_sku,
+                    qty: stack_qty,
+                }],
+            },
+            T0,
+        )
+        .expect("add collateral");
+    let collateral_value = pledged.collateral_value_cents;
+    assert!(collateral_value > 0);
+    let collateral_fin = world.agent_financials(&bot.actor_id).expect("collateral");
+    assert_eq!(
+        collateral_fin.inventory_value_cents, cancelled.inventory_value_cents,
+        "collateralized inventory must remain counted at live value"
     );
-    if pledged.is_ok() {
-        let collateral_fin = world.agent_financials(&bot.actor_id).expect("collateral");
-        assert_eq!(
-            collateral_fin.inventory_value_cents, cancelled.inventory_value_cents,
-            "collateralized inventory must remain counted at live value"
-        );
-        assert_eq!(collateral_fin.net_worth_cents, cancelled.net_worth_cents);
-        let summary = world.credit_summary(&bot.actor_id);
-        let principal = summary.credit_limit_cents.clamp(0, 500);
-        if principal > 0 {
-            let borrowed = world
-                .borrow_credit(
-                    &bot.actor_id,
-                    &CreditBorrowRequest {
-                        principal_cents: principal,
-                        ..Default::default()
-                    },
-                    T0,
-                )
-                .expect("borrow");
-            let after_loan = world.agent_financials(&bot.actor_id).expect("loan");
-            assert_eq!(
-                after_loan.vault_cents,
-                collateral_fin.vault_cents + principal - borrowed.origination_fee_cents
-            );
-            assert_eq!(
-                after_loan.fees_cents,
-                collateral_fin.fees_cents + borrowed.origination_fee_cents
-            );
-            assert_eq!(
-                after_loan.net_worth_cents,
-                collateral_fin.net_worth_cents - borrowed.origination_fee_cents,
-                "loan principal and debt cancel; only origination fee reduces net worth"
-            );
-            assert_pnl_identity(&world, &bot.actor_id);
-        }
+    assert_eq!(collateral_fin.net_worth_cents, cancelled.net_worth_cents);
+    let summary = world.credit_summary(&bot.actor_id);
+    assert!(summary.credit_limit_cents > 0);
+    let principal = summary.credit_limit_cents.clamp(1, 500);
+    let borrowed = world
+        .borrow_credit(
+            &bot.actor_id,
+            &CreditBorrowRequest {
+                principal_cents: principal,
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect("borrow");
+    let after_loan = world.agent_financials(&bot.actor_id).expect("loan");
+    assert_eq!(
+        after_loan.vault_cents,
+        collateral_fin.vault_cents + principal - borrowed.origination_fee_cents
+    );
+    assert_eq!(
+        after_loan.fees_cents,
+        collateral_fin.fees_cents + borrowed.origination_fee_cents
+    );
+    assert_eq!(
+        after_loan.net_worth_cents,
+        collateral_fin.net_worth_cents - borrowed.origination_fee_cents,
+        "loan principal and debt cancel; only origination fee reduces net worth"
+    );
+    assert_pnl_identity(&world, &bot.actor_id);
+}
+
+#[test]
+fn unique_lot_live_accounting_does_not_double_count_inventory() {
+    let (mut world, alice) = setup();
+    let unique = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(sku, meta)| !meta.stackable && world.is_sku_tradable(sku))
+        .map(|(sku, meta)| (sku.clone(), meta.clone()))
+        .min_by(|a, b| {
+            a.1.seed_price_cents
+                .cmp(&b.1.seed_price_cents)
+                .then_with(|| a.0.cmp(&b.0))
+        })
+        .map(|(sku, _)| sku)
+        .expect("tradable unique sku");
+    let meta = world.catalog.sku(&unique).cloned().expect("meta");
+    let instance_id = world
+        .mint_instance(
+            &alice,
+            &unique,
+            100_000,
+            meta.wear.clone(),
+            meta.edition.clone(),
+            1_000,
+            "test",
+            None,
+            None,
+        )
+        .expect("mint unique");
+    let before = world.agent_financials(&alice).expect("before lot");
+    let lot = world
+        .create_bundle_lot(
+            &alice,
+            &CreateBundleRequest {
+                instances: vec![instance_id.clone()],
+                stacks: Vec::new(),
+                price_cents: 5_000,
+                duration_days: 1,
+                title: "unique lot".to_string(),
+                description: "single unique".to_string(),
+            },
+            T0,
+        )
+        .expect("create unique bundle lot");
+    assert!(lot.is_live());
+    let after = world.agent_financials(&alice).expect("after lot");
+    assert_eq!(
+        after.inventory_value_cents, before.inventory_value_cents,
+        "live unique lot must keep single-counted inventory value"
+    );
+    assert_eq!(
+        after.cost_basis_cents, before.cost_basis_cents,
+        "live unique lot must keep single-counted cost basis"
+    );
+    assert_eq!(after.net_worth_cents, before.net_worth_cents);
+    assert_eq!(after.realized_pnl_cents, before.realized_pnl_cents);
+    assert_eq!(after.unrealized_pnl_cents, before.unrealized_pnl_cents);
+}
+
+#[test]
+fn quiet_pending_deal_stack_and_cash_escrow_are_counted_in_accounting() {
+    let (mut world, alice) = setup();
+    let cipher = world
+        .profile_mut(&alice)
+        .expect("alice")
+        .contacts
+        .get_mut(&ContactId::CipherNowak)
+        .expect("cipher");
+    cipher.unlocked = true;
+    cipher.level = 3;
+    let _ = world.quiet_indications(&alice).expect("indications");
+    let cp = world
+        .quiet
+        .counterparties
+        .values()
+        .next()
+        .expect("counterparty")
+        .clone();
+    let holdings = world.quiet_counterparty_holdings(&cp.id);
+    let receive_sku = holdings
+        .iter()
+        .filter(|(sku, qty)| **qty >= 2 && sku.ends_with("_stack"))
+        .max_by(|a, b| {
+            world
+                .venue_unit_fvm_cents(a.0, None)
+                .cmp(&world.venue_unit_fvm_cents(b.0, None))
+        })
+        .map(|(sku, _)| sku.clone())
+        .expect("counterparty stack");
+    let give_sku = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(sku, meta)| meta.stackable && **sku != receive_sku && world.is_sku_tradable(sku))
+        .min_by_key(|(sku, meta)| (meta.seed_price_cents, (*sku).clone()))
+        .map(|(sku, _)| sku.clone())
+        .expect("cheap stack");
+    world
+        .mint_stack(&alice, &give_sku, 3, 3_000, "test", None, None)
+        .expect("mint give stack");
+    let preview_base = QuietDealRequest {
+        counterparty_id: Some(cp.id.clone()),
+        give_stacks: vec![StackLine {
+            sku: give_sku.clone(),
+            qty: 1,
+        }],
+        receive_stacks: vec![StackLine {
+            sku: receive_sku.clone(),
+            qty: 1,
+        }],
+        profile_topup_cents: 0,
+        ..QuietDealRequest::default()
+    };
+    let preview0 = world
+        .preview_quiet_deal(&alice, &preview_base)
+        .expect("preview base");
+    let margin = cp.archetype.margin_bps();
+    let required = engine::valuation::mul_div_sat(
+        preview0.receive_value_cents.max(1),
+        10_000 + margin,
+        10_000,
+    );
+    let tolerance =
+        engine::valuation::mul_div_sat(preview0.receive_value_cents.max(1), 2_500, 10_000);
+    let give_value = preview0.give_value_cents.max(1);
+    let desired_receives = required.saturating_sub(tolerance / 2).max(give_value);
+    let topup = desired_receives.saturating_sub(give_value).max(1);
+    let request = QuietDealRequest {
+        profile_topup_cents: topup,
+        ..preview_base
+    };
+    let preview = world
+        .preview_quiet_deal(&alice, &request)
+        .expect("preview quiet");
+    assert_eq!(preview.decision, QuietDecision::Counter, "{preview:?}");
+    assert!(preview.cut_cents > 0);
+    let before = world.agent_financials(&alice).expect("before quiet deal");
+    let deal = world
+        .create_quiet_deal(&alice, &request, T0)
+        .expect("create quiet deal");
+    assert_eq!(deal.status, QuietDealStatus::Countered);
+    let escrow = deal.escrow.as_ref().expect("quiet escrow");
+    assert!(!escrow.stack_lots.is_empty());
+    assert!(escrow.locked_cash_cents > 0);
+    let after = world.agent_financials(&alice).expect("after quiet deal");
+    assert_eq!(
+        after.inventory_value_cents, before.inventory_value_cents,
+        "detached Quiet stack lots must remain in inventory value"
+    );
+    assert_eq!(
+        after.cost_basis_cents, before.cost_basis_cents,
+        "detached Quiet stack lot basis must remain in inventory cost basis"
+    );
+    assert_eq!(
+        after.escrowed_cents,
+        before.escrowed_cents + escrow.locked_cash_cents
+    );
+    assert_eq!(after.net_worth_cents, before.net_worth_cents);
+    assert_eq!(after.realized_pnl_cents, before.realized_pnl_cents);
+}
+
+#[test]
+fn risk_budget_recovers_after_spend_drawdown_and_week_rollover_and_is_liquid_bounded() {
+    let (mut world, alice) = setup();
+    let bot = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| {
+            bot.is_active()
+                && world.bot_balances_cents(&bot.actor_id).0 >= 50_000
+                && world.bot_balances_cents(&bot.actor_id).1 > 0
+        })
+        .cloned()
+        .expect("bot with cash");
+    let firm_before = world.bots.bots.get(&bot.id).cloned().expect("firm");
+    let budget_before = world.agent_risk_budget(&firm_before);
+    assert!(budget_before > 0);
+    // Simulate already-spent budget and refresh repeatedly; budget must not
+    // freeze as a pseudo-manual override.
+    {
+        let firm = world.bots.bots.get_mut(&bot.id).expect("firm");
+        firm.weekly_spent_cents = (budget_before / 2).max(1);
+        assert!(!firm.weekly_budget_overridden);
     }
+    let _ = world.refresh_agent_accounting(&bot.actor_id);
+    let after_spend = world.bots.bots.get(&bot.id).cloned().expect("firm");
+    assert!(!after_spend.weekly_budget_overridden);
+    assert!(after_spend.weekly_budget_cents >= after_spend.weekly_spent_cents);
+    // Drain liquid cash (drawdown) -> budget floor must stay within liquid.
+    let (_, vault) = world.bot_balances_cents(&bot.actor_id);
+    let drain_vault = vault.max(0);
+    if drain_vault > 0 {
+        post_transfer(
+            &mut world,
+            &bot.actor_id,
+            &alice,
+            Wallet::Vault,
+            drain_vault,
+            LedgerKind::ExternalFlow,
+            None,
+            "risk drain",
+            T0,
+        )
+        .expect("drain vault");
+    }
+    let firm_drained = world.bots.bots.get(&bot.id).cloned().expect("firm");
+    let drained_budget = world.agent_risk_budget(&firm_drained);
+    let fin_drained = world.agent_financials(&bot.actor_id).expect("drained");
+    let liquid_after_drain = fin_drained
+        .market_cents
+        .saturating_add(fin_drained.vault_cents)
+        .saturating_add(fin_drained.escrowed_cents)
+        .max(0);
+    assert!(drained_budget <= liquid_after_drain);
+    // Fund fresh external capital: budget must respond upward again (not frozen).
+    fund_external_contribution(
+        &mut world,
+        &bot.actor_id,
+        Wallet::Vault,
+        500_000,
+        ExternalFundingKind::ExternalTopUp,
+        None,
+        "risk refill",
+        T0,
+    )
+    .expect("refill");
+    let after_refill_firm = world.bots.bots.get(&bot.id).cloned().expect("firm");
+    let after_refill = world.agent_financials(&bot.actor_id).expect("refilled");
+    let expected_refill = world
+        .agent_risk_budget(&after_refill_firm)
+        .max(after_refill_firm.weekly_spent_cents);
+    assert_eq!(after_refill.weekly_budget_cents, expected_refill);
+    assert!(!after_refill_firm.weekly_budget_overridden);
+    assert!(after_refill.weekly_budget_cents > after_spend.weekly_spent_cents);
+    // Week rollover resets spend and recomputes live budget.
+    let next_week_ms = T0 + 7 * 86_400_000;
+    world.bot_roll_week(&bot.id, next_week_ms);
+    let rolled = world.bots.bots.get(&bot.id).cloned().expect("firm");
+    assert_eq!(rolled.weekly_spent_cents, 0);
+    let rolled_fin = world.agent_financials(&bot.actor_id).expect("rolled");
+    assert_eq!(rolled.weekly_budget_cents, world.agent_risk_budget(&rolled));
+    assert!(rolled_fin.weekly_budget_cents > 0);
+    assert!(!rolled.weekly_budget_overridden);
+    // All-inventory / zero-liquid bot gets zero budget (no floor beyond cash).
+    let open_orders: Vec<String> = world
+        .market
+        .orders
+        .values()
+        .filter(|order| order.owner_id == bot.actor_id && order.status.is_open())
+        .map(|order| order.id.clone())
+        .collect();
+    for order_id in open_orders {
+        let _ = world.cancel_order(&bot.actor_id, &order_id, T0);
+    }
+    let (remaining_market, remaining_vault) = world.bot_balances_cents(&bot.actor_id);
+    if remaining_market > 0 {
+        post_transfer(
+            &mut world,
+            &bot.actor_id,
+            &alice,
+            Wallet::Market,
+            remaining_market,
+            LedgerKind::ExternalFlow,
+            None,
+            "drain market",
+            T0,
+        )
+        .expect("drain market");
+    }
+    if remaining_vault > 0 {
+        post_transfer(
+            &mut world,
+            &bot.actor_id,
+            &alice,
+            Wallet::Vault,
+            remaining_vault,
+            LedgerKind::ExternalFlow,
+            None,
+            "drain remaining vault",
+            T0,
+        )
+        .expect("drain remaining vault");
+    }
+    let zero_liquid_firm = world.bots.bots.get(&bot.id).cloned().expect("firm");
+    let zero_liquid_fin = world.agent_financials(&bot.actor_id).expect("zero liquid");
+    let zero_liquid = zero_liquid_fin
+        .market_cents
+        .saturating_add(zero_liquid_fin.vault_cents)
+        .saturating_add(zero_liquid_fin.escrowed_cents)
+        .max(0);
+    assert!(
+        zero_liquid < 1_000,
+        "liquidity drain must leave < $10: {zero_liquid}"
+    );
+    assert_eq!(
+        world.agent_risk_budget(&zero_liquid_firm),
+        zero_liquid,
+        "risk budget must not floor above live liquid cash"
+    );
 }
 
 #[test]
@@ -634,7 +928,6 @@ fn market_settlement_updates_bot_financials_and_public_stats_immediately() {
         .expect("bot firm");
     let before = world.agent_financials(&seller).expect("before");
     let seller_market_before = world.bot_balances_cents(&seller).0;
-    let initial_budget = before.weekly_budget_cents;
     // Fund buyer profile and cross the resting ask at market.
     fund_external_contribution(
         &mut world,
@@ -675,7 +968,23 @@ fn market_settlement_updates_bot_financials_and_public_stats_immediately() {
     );
     assert_eq!(after.market_cents, before.market_cents + gross - fee);
     assert_eq!(after.fees_cents, before.fees_cents + fee);
-    assert_ne!(after.net_worth_cents, before.net_worth_cents);
+    let inventory_out = before
+        .inventory_value_cents
+        .saturating_sub(after.inventory_value_cents);
+    let cost_basis_out = before
+        .cost_basis_cents
+        .saturating_sub(after.cost_basis_cents);
+    assert!(inventory_out > 0 && cost_basis_out > 0);
+    assert_eq!(
+        after.net_worth_cents,
+        before.net_worth_cents + gross - fee - inventory_out,
+        "net worth delta must equal net proceeds minus sold inventory value"
+    );
+    assert_eq!(
+        after.realized_pnl_cents,
+        before.realized_pnl_cents + gross - fee - cost_basis_out,
+        "realized PnL delta must equal net proceeds minus sold cost basis"
+    );
     assert_eq!(
         world
             .bots
@@ -685,7 +994,14 @@ fn market_settlement_updates_bot_financials_and_public_stats_immediately() {
             .fees_cents,
         after.fees_cents
     );
-    assert!(after.weekly_budget_cents != 0 && after.weekly_budget_cents > initial_budget.min(0));
+    let firm_after = world.bots.bots.get(&seller_firm.id).cloned().expect("firm");
+    assert_eq!(
+        after.weekly_budget_cents,
+        world
+            .agent_risk_budget(&firm_after)
+            .max(firm_after.weekly_spent_cents)
+    );
+    assert!(after.weekly_budget_cents > 0);
     assert_pnl_identity(&world, &seller);
     // Money supply is conserved by the trade.
     let cash_after = money_supply(&world);

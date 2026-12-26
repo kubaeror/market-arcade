@@ -86,7 +86,8 @@ impl World {
         let serial = self.credit.next_loan_serial;
         self.credit.next_loan_serial = serial.saturating_add(1);
         let loan_id = format!("loan_{serial:06}");
-        self.credit_venue_wallet(
+        crate::economy::fund_external_credit_issuance(
+            self,
             actor_id,
             Wallet::Vault,
             request.principal_cents,
@@ -94,7 +95,7 @@ impl World {
             Some(loan_id.clone()),
             "Credit principal disbursement",
             now_ms,
-        );
+        )?;
         if fee > 0 {
             self.debit_venue_wallet(
                 actor_id,
@@ -248,8 +249,9 @@ impl World {
             "Credit repayment",
             now_ms,
         )?;
-        let interest_paid = amount.min(loan.accrued_interest_cents);
+        let interest_paid = amount.min(loan.accrued_interest_cents.max(0));
         let principal_paid = amount.saturating_sub(interest_paid);
+        crate::economy::repay_external_credit_principal(&mut trial, principal_paid);
         trial.credit.house_credit_outstanding_cents = trial
             .credit
             .house_credit_outstanding_cents

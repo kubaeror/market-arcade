@@ -601,6 +601,7 @@ fn outbidding_rival_past_budget_backs_off_then_returns_or_sells_assets() {
         world.credit.house_credit_outstanding_cents = 1;
         let bot = world.bots.bots.get_mut(&rival.firm_id).expect("bot");
         bot.weekly_budget_cents = 1;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
         bot.memory.war_intensity = 0;
     }
@@ -648,6 +649,7 @@ fn outbidding_rival_past_budget_backs_off_then_returns_or_sells_assets() {
         world.credit.house_credit_outstanding_cents = 0;
         let bot = world.bots.bots.get_mut(&rival.firm_id).expect("bot");
         bot.weekly_budget_cents = 50_000_000;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
         bot.memory.war_intensity = 0;
     }

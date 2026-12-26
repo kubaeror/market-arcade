@@ -15,6 +15,7 @@ pub use transfers::{
 };
 pub use treasury::{
     EXTERNAL_SECTOR_ACTOR, EconomyState, ExternalFundingKind, ensure_funded_venue_seed_account,
-    fund_external_contribution, fund_external_contribution_with_ledger, house_collect_fee,
-    open_venue_account, remit_to_external,
+    fund_external_contribution, fund_external_contribution_with_ledger,
+    fund_external_credit_issuance, house_collect_fee, open_venue_account, remit_to_external,
+    repay_external_credit_principal,
 };

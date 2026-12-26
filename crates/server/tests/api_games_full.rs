@@ -618,6 +618,7 @@ async fn seed_full_smoke_bots(state: &AppState) {
             for (firm_id, actor_id) in updates {
                 if let Some(bot) = world.bots.bots.get_mut(&firm_id) {
                     bot.weekly_budget_cents = bot.weekly_budget_cents.max(100_000_000);
+                    bot.weekly_budget_overridden = true;
                     bot.weekly_spent_cents = 0;
                     bot.week_index = week;
                     bot.status = "active".to_string();

@@ -7,14 +7,95 @@ mod common;
 
 use domain::enums::{Difficulty, Wallet};
 use engine::WorldError;
+use engine::credit::{CreditBorrowRequest, CreditCollateralRequest, CreditRepayRequest};
 use engine::economy::{
     EXTERNAL_SECTOR_ACTOR, ExternalFundingKind, fund_external_contribution, money_supply,
     open_venue_account, post_fee_to_house, post_transfer,
 };
 use engine::ledger::LedgerKind;
+use engine::predictions::PredictionTradeRequest;
+use engine::venues::StackLine;
 use engine::world::World;
 
 const T0: i64 = 1_700_006_400_000;
+
+fn cheap_unique(world: &World) -> String {
+    let mut list: Vec<(i64, String)> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| !meta.stackable && meta.seed_price_cents >= 2_000)
+        .map(|(sku, meta)| (meta.seed_price_cents, sku.clone()))
+        .collect();
+    list.sort();
+    list[0].1.clone()
+}
+
+fn cheap_stack(world: &World) -> String {
+    let mut list: Vec<(i64, String)> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| meta.stackable && meta.seed_price_cents >= 500)
+        .map(|(sku, meta)| (meta.seed_price_cents, sku.clone()))
+        .collect();
+    list.sort();
+    list[0].1.clone()
+}
+
+fn crash_fvm(world: &mut World, sku: &str, factor_bps: i64) {
+    if let Some(state) = world.market.skus.get_mut(sku) {
+        let new_ref =
+            engine::valuation::mul_div_sat(state.reference_price_cents, factor_bps, 10_000).max(1);
+        state.reference_price_cents = new_ref;
+        state.reference_anchor_cents = new_ref;
+        let new_fvm = engine::valuation::mul_div_sat(state.fvm_cents, factor_bps, 10_000).max(1);
+        state.fvm_cents = new_fvm;
+        state.fvm_tick_start_cents = new_fvm;
+    }
+}
+
+fn credit_actor_setup(world: &mut World, actor: &str) -> (String, String) {
+    open_venue_account(world, actor).expect("open credit actor");
+    fund_external_contribution(
+        world,
+        actor,
+        Wallet::Vault,
+        100_000,
+        ExternalFundingKind::ExternalTopUp,
+        None,
+        "credit test actor funding",
+        T0,
+    )
+    .expect("fund credit actor");
+    let unique = cheap_unique(world);
+    let stack_sku = cheap_stack(world);
+    let instance = world
+        .mint_instance(
+            actor, &unique, 100_000, None, None, 10_000, "test", None, None,
+        )
+        .expect("instance");
+    world
+        .mint_stack(actor, &stack_sku, 10, 20_000, "test", None, None)
+        .expect("stack");
+    (instance, stack_sku)
+}
+
+fn pledge_collateral(world: &mut World, actor: &str, instance: &str, stack_sku: &str) {
+    world
+        .add_credit_collateral(
+            actor,
+            &CreditCollateralRequest {
+                instance_ids: vec![instance.to_string()],
+                stacks: vec![StackLine {
+                    sku: stack_sku.to_string(),
+                    qty: 10,
+                }],
+            },
+            T0,
+        )
+        .expect("pledge collateral");
+}
 
 /// Independent wallet+escrow total used to cross-check the engine snapshot.
 fn manual_wallet_total(world: &World) -> i64 {
@@ -63,6 +144,9 @@ fn manual_wallet_total(world: &World) -> i64 {
                 total = total.saturating_add(bid.amount_cents);
             }
         }
+    }
+    for market in world.predictions.markets.values() {
+        total = total.saturating_add(market.pool_cash_cents.max(0));
     }
     total
 }
@@ -405,6 +489,170 @@ fn bankrupt_analyst_liquidation_conserves_cash_without_new_issuance() {
         before.external_net_inflow_cents
     );
     assert_eq!(after.conservation_residual_cents, 0);
+}
+
+#[test]
+fn prediction_pool_cash_buy_sell_and_resolve_conserve_money_supply() {
+    let mut world = fresh_world();
+    let alice = world
+        .create_profile("Alice", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    assert!(world.ensure_prediction_markets(T0) > 0);
+    assert_conserved(&world);
+    let market_id = world
+        .predictions
+        .markets
+        .values()
+        .find(|market| {
+            market.status == engine::predictions::PredictionMarketStatus::Open
+                && market.resolve_at_ms > T0
+        })
+        .expect("open prediction market")
+        .id
+        .clone();
+    fund_external_contribution(
+        &mut world,
+        &alice,
+        Wallet::Vault,
+        100_000,
+        ExternalFundingKind::ExternalTopUp,
+        None,
+        "prediction test funding",
+        T0,
+    )
+    .expect("fund alice");
+    assert_conserved(&world);
+    let _buy = world
+        .execute_prediction_trade(
+            &alice,
+            &PredictionTradeRequest {
+                market_id: market_id.clone(),
+                side: "yes".to_string(),
+                action: "buy".to_string(),
+                amount_cents: Some(5_000),
+                ..PredictionTradeRequest::default()
+            },
+            T0,
+        )
+        .expect("prediction buy");
+    let pool_after_buy = world.predictions.markets[&market_id].pool_cash_cents;
+    assert!(pool_after_buy > 0, "buy must fund pool cash");
+    let snapshot = money_supply(&world);
+    assert_eq!(snapshot.total_cents, manual_wallet_total(&world));
+    assert_eq!(snapshot.conservation_residual_cents, 0);
+    assert_conserved(&world);
+    let shares = world.predictions.markets[&market_id]
+        .positions
+        .get(&alice)
+        .map_or(0, |position| position.yes_micro);
+    assert!(shares > 0);
+    let sell = world
+        .execute_prediction_trade(
+            &alice,
+            &PredictionTradeRequest {
+                market_id: market_id.clone(),
+                side: "yes".to_string(),
+                action: "sell".to_string(),
+                shares_micro: Some(shares),
+                ..PredictionTradeRequest::default()
+            },
+            T0,
+        )
+        .expect("prediction sell");
+    assert!(sell.preview.net_credit_cents > 0);
+    assert_conserved(&world);
+    let resolve_at = world.predictions.markets[&market_id].resolve_at_ms;
+    world.world_time_ms = resolve_at;
+    world.settle_prediction_market(&market_id, resolve_at);
+    assert_eq!(
+        world.predictions.markets[&market_id].pool_cash_cents, 0,
+        "resolution must release/residual pool cash"
+    );
+    assert_conserved(&world);
+}
+
+#[test]
+fn credit_borrow_and_repay_conserve_money_supply() {
+    let mut world = fresh_world();
+    let actor = "credit_agent";
+    let (instance, stack_sku) = credit_actor_setup(&mut world, actor);
+    pledge_collateral(&mut world, actor, &instance, &stack_sku);
+    assert_conserved(&world);
+    let summary = world.credit_summary(actor);
+    assert!(summary.collateral_value_cents > 0);
+    let principal = (summary.collateral_value_cents / 2).max(100);
+    world
+        .borrow_credit(
+            actor,
+            &CreditBorrowRequest {
+                principal_cents: principal,
+                ..CreditBorrowRequest::default()
+            },
+            T0,
+        )
+        .expect("borrow");
+    let during_loan = money_supply(&world);
+    assert_eq!(
+        during_loan.conservation_residual_cents, 0,
+        "open loan principal must be tracked in money supply conservation"
+    );
+    assert_conserved(&world);
+    world
+        .repay_credit(actor, &CreditRepayRequest { amount_cents: None }, T0)
+        .expect("repay");
+    assert!(world.credit_summary(actor).loan.is_none());
+    let after_repay = money_supply(&world);
+    assert_eq!(after_repay.conservation_residual_cents, 0);
+    assert_conserved(&world);
+}
+
+#[test]
+fn credit_liquidation_conserves_money_supply() {
+    let mut world = fresh_world();
+    let actor = "credit_liq_agent";
+    let (instance, stack_sku) = credit_actor_setup(&mut world, actor);
+    let unique = world
+        .inventory
+        .instances
+        .get(&instance)
+        .expect("instance")
+        .sku
+        .clone();
+    pledge_collateral(&mut world, actor, &instance, &stack_sku);
+    let summary = world.credit_summary(actor);
+    let principal = (summary.collateral_value_cents / 2).max(100);
+    world
+        .borrow_credit(
+            actor,
+            &CreditBorrowRequest {
+                principal_cents: principal,
+                ..CreditBorrowRequest::default()
+            },
+            T0,
+        )
+        .expect("borrow");
+    assert_conserved(&world);
+    world.market.ensure_state(&unique).expect("unique state");
+    world.market.ensure_state(&stack_sku).expect("stack state");
+    let current_collateral = world.credit_account_collateral_values(actor).0;
+    let factor =
+        engine::valuation::mul_div_sat(principal * 10_000 / 9_000, 10_000, current_collateral)
+            .clamp(1, 9_999);
+    crash_fvm(&mut world, &unique, factor);
+    crash_fvm(&mut world, &stack_sku, factor);
+    world.on_credit_tick(T0 + 300_000);
+    assert!(
+        world.credit_summary(actor).loan.is_none(),
+        "90% LTV must trigger liquidation"
+    );
+    assert!(world.credit.total_liquidations >= 1);
+    let after = money_supply(&world);
+    assert_eq!(
+        after.conservation_residual_cents, 0,
+        "liquidation proceeds/repayment must conserve money supply"
+    );
+    assert_conserved(&world);
 }
 
 #[test]

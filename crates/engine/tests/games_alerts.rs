@@ -548,6 +548,7 @@ fn no_alerts_for_non_matching_bot_winner_or_traded_items_and_cap_respected() {
             avatar_color: "#123456".to_string(),
             status: "active".to_string(),
             weekly_budget_cents: 10_000_000,
+            weekly_budget_overridden: true,
             weekly_spent_cents: 0,
             week_index: week_index(world.world_time_ms),
             is_analyst: false,

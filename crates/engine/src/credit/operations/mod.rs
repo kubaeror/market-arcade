@@ -413,6 +413,7 @@ impl World {
                 }
                 let interest_paid = amount.min(loan.accrued_interest_cents.max(0));
                 let principal_paid = amount.saturating_sub(interest_paid).max(0);
+                crate::economy::repay_external_credit_principal(self, principal_paid);
                 let shortfall = debt.saturating_sub(amount).max(0);
                 self.credit.house_credit_outstanding_cents = self
                     .credit

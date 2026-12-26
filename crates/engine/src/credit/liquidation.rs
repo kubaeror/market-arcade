@@ -263,9 +263,12 @@ impl World {
                 proceeds = proceeds.saturating_add(value);
             }
         }
-        // Credit proceeds into the wallet (refund stays), then repay debt.
+        // Credit proceeds into the wallet (refund stays) from tracked external
+        // liquidation issuance, then repay debt; principal repayment returns
+        // the principal to external investors so money supply stays conserved.
         if proceeds > 0 {
-            self.credit_venue_wallet(
+            let _ = crate::economy::fund_external_credit_issuance(
+                self,
                 actor_id,
                 Wallet::Vault,
                 proceeds,
@@ -288,8 +291,9 @@ impl World {
             );
         }
         let shortfall = debt.saturating_sub(repaid).max(0);
-        let interest_paid = repaid.min(loan.accrued_interest_cents);
+        let interest_paid = repaid.min(loan.accrued_interest_cents.max(0));
         let principal_paid = repaid.saturating_sub(interest_paid);
+        crate::economy::repay_external_credit_principal(self, principal_paid);
         self.credit.house_credit_outstanding_cents = self
             .credit
             .house_credit_outstanding_cents

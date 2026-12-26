@@ -39,8 +39,6 @@ pub enum ExternalFundingKind {
     HouseSeed,
     /// External recapitalization of the House Treasury.
     HouseRecap,
-    /// Explicit promotion budget funding.
-    PromoBudget,
     /// Any other tracked external contribution.
     Other,
 }
@@ -80,9 +78,11 @@ pub struct EconomyState {
     /// Cumulative House Treasury/Retail/Trade Desk initial capital funding.
     #[serde(default)]
     pub minted_house_capital_cents: i64,
-    /// Cumulative explicit promotion budget funding.
+    /// Net outstanding credit/liquidation external issuance tracked against
+    /// investor capital (increased on disbursement/proceeds, reduced on
+    /// principal repayment).
     #[serde(default)]
-    pub minted_promo_budget_cents: i64,
+    pub credit_net_issuance_cents: i64,
 }
 
 fn default_external_sector_actor() -> String {
@@ -102,7 +102,7 @@ impl Default for EconomyState {
             minted_entrant_inventory_basis_cents: 0,
             minted_venue_seed_capital_cents: 0,
             minted_house_capital_cents: 0,
-            minted_promo_budget_cents: 0,
+            credit_net_issuance_cents: 0,
         }
     }
 }
@@ -120,7 +120,7 @@ impl EconomyState {
             && self.minted_entrant_inventory_basis_cents == 0
             && self.minted_venue_seed_capital_cents == 0
             && self.minted_house_capital_cents == 0
-            && self.minted_promo_budget_cents == 0
+            && self.credit_net_issuance_cents == 0
             && (self.external_sector_actor_id.is_empty()
                 || self.external_sector_actor_id == EXTERNAL_SECTOR_ACTOR)
     }
@@ -164,10 +164,6 @@ fn apply_funding_kind(economy: &mut EconomyState, kind: ExternalFundingKind, amo
         ExternalFundingKind::HouseSeed | ExternalFundingKind::HouseRecap => {
             economy.minted_house_capital_cents =
                 economy.minted_house_capital_cents.saturating_add(amount);
-        }
-        ExternalFundingKind::PromoBudget => {
-            economy.minted_promo_budget_cents =
-                economy.minted_promo_budget_cents.saturating_add(amount);
         }
     }
 }
@@ -276,6 +272,82 @@ pub fn fund_external_contribution_with_ledger(
         None
     };
     Ok(ledger_id)
+}
+
+/// Credits an existing wallet from tracked external investor/credit issuance
+/// (loan principal disbursement or House Liquidation Desk proceeds) without
+/// changing the actor's `external_inflow_cents` (credit is not trading
+/// external inflow). Must be reduced by
+/// [`repay_external_credit_principal`] when principal is repaid.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidAmount`] for negative amounts and
+/// [`WorldError::ProfileNotFound`] when the recipient does not exist.
+#[allow(clippy::too_many_arguments)]
+pub fn fund_external_credit_issuance(
+    world: &mut World,
+    actor_id: &str,
+    wallet: Wallet,
+    amount_cents: i64,
+    ledger_kind: LedgerKind,
+    reference: Option<String>,
+    note: &str,
+    now_ms: i64,
+) -> Result<(), WorldError> {
+    if amount_cents < 0 {
+        return Err(WorldError::InvalidAmount(
+            "credit issuance must not be negative".to_string(),
+        ));
+    }
+    if !world.venue_account_exists(actor_id, wallet) {
+        return Err(WorldError::ProfileNotFound);
+    }
+    if amount_cents == 0 {
+        return Ok(());
+    }
+    {
+        let economy = &mut world.economy;
+        economy.external_sector_balance_cents = economy
+            .external_sector_balance_cents
+            .saturating_sub(amount_cents);
+        economy.external_issuance_cents =
+            economy.external_issuance_cents.saturating_add(amount_cents);
+        economy.external_net_inflow_cents = economy
+            .external_net_inflow_cents
+            .saturating_add(amount_cents);
+        economy.credit_net_issuance_cents = economy
+            .credit_net_issuance_cents
+            .saturating_add(amount_cents);
+    }
+    world.credit_venue_wallet(
+        actor_id,
+        wallet,
+        amount_cents,
+        ledger_kind,
+        reference,
+        note,
+        now_ms,
+    );
+    Ok(())
+}
+
+/// Returns repaid credit principal to external investors, reducing tracked
+/// net external inflow/credit issuance without crediting any wallet.
+pub fn repay_external_credit_principal(world: &mut World, amount_cents: i64) {
+    if amount_cents <= 0 {
+        return;
+    }
+    let economy = &mut world.economy;
+    economy.external_sector_balance_cents = economy
+        .external_sector_balance_cents
+        .saturating_add(amount_cents);
+    economy.external_net_inflow_cents = economy
+        .external_net_inflow_cents
+        .saturating_sub(amount_cents);
+    economy.credit_net_issuance_cents = economy
+        .credit_net_issuance_cents
+        .saturating_sub(amount_cents);
 }
 
 /// Debits an existing wallet back to the external sector (tracked remittance,

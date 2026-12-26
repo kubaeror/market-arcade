@@ -2018,7 +2018,7 @@ Read-only operator money-supply and macro-ledger summary. Requires
 `Authorization: Bearer <OPERATOR_KEY>`. Reports the total cash in profile,
 agent/venue and house wallets (including escrow), wallet splits, tracked
 external-sector net inflow/issuance/remittance, house fees, minted capital
-categories, conservation residual (`total_cents - external_net_inflow_cents`,
+categories, prediction-pool and credit-issuance tracking, conservation residual (`total_cents - external_net_inflow_cents`,
 zero for a conserved fresh world), wallet/active-agent counts and macro-account
 mirrors. No secrets, profile names or PII are included.
 
@@ -2035,6 +2035,7 @@ mirrors. No secrets, profile names or PII are included.
   "by_wallet": { "market_cents": 74300000, "vault_cents": 57520000 },
   "profiles_cents": 0,
   "agents_cents": 104820000,
+  "prediction_pools_cents": 0,
   "house_cents": 27000000,
   "escrow_cents": 0,
   "external_net_inflow_cents": 131820000,
@@ -2047,7 +2048,7 @@ mirrors. No secrets, profile names or PII are included.
   "minted_player_capital_cents": 0,
   "minted_venue_seed_capital_cents": 104820000,
   "minted_house_capital_cents": 27000000,
-  "minted_promo_budget_cents": 0,
+  "credit_net_issuance_cents": 0,
   "conservation_residual_cents": 0,
   "wallet_count": 38,
   "active_agent_count": 0

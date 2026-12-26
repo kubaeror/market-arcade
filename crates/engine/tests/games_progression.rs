@@ -214,6 +214,7 @@ fn ensure_single_battle_bot(world: &mut World) {
             avatar_color: "#123456".to_string(),
             status: "active".to_string(),
             weekly_budget_cents: 10_000_000,
+            weekly_budget_overridden: true,
             weekly_spent_cents: 0,
             week_index: current_week,
             is_analyst: false,

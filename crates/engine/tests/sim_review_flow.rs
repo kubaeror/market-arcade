@@ -326,6 +326,7 @@ fn bot_credit_borrows_then_repays_and_budgets_stay_strict() {
     // Tiny weekly budgets never get overspent by any bot action.
     for bot in world.bots.bots.values_mut().filter(|bot| bot.is_active()) {
         bot.weekly_budget_cents = 100;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
     }
     world.advance_ticks(16);

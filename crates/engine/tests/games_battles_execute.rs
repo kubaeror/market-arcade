@@ -149,6 +149,7 @@ fn insert_bot(
             avatar_color: "#123456".to_string(),
             status: status.to_string(),
             weekly_budget_cents,
+            weekly_budget_overridden: true,
             weekly_spent_cents,
             week_index: week_index_value,
             is_analyst,

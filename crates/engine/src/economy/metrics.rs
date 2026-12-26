@@ -24,8 +24,11 @@ pub struct MoneySupplySnapshot {
     pub by_wallet: MoneyByWallet,
     /// Profile wallet + profile escrow cash.
     pub profiles_cents: i64,
-    /// Non-profile venue accounts + actor escrow (orders/wanted/lots).
+    /// Non-profile venue accounts + actor escrow (orders/wanted/lots) +
+    /// prediction AMM pool cash.
     pub agents_cents: i64,
+    /// Prediction market AMM pool cash held on behalf of open positions.
+    pub prediction_pools_cents: i64,
     /// House Treasury reserve + Retail Book + Trade Desk cash.
     pub house_cents: i64,
     /// Cash held in escrow (profile + actor escrow), informational subset of
@@ -51,8 +54,9 @@ pub struct MoneySupplySnapshot {
     pub minted_venue_seed_capital_cents: i64,
     /// Cumulative House Treasury/Retail/Trade Desk initial capital funding.
     pub minted_house_capital_cents: i64,
-    /// Cumulative explicit promotion budget funding.
-    pub minted_promo_budget_cents: i64,
+    /// Net outstanding credit/liquidation external issuance currently tracked
+    /// in the external-sector ledger (reduced on principal repayment).
+    pub credit_net_issuance_cents: i64,
     /// `total_cents - external_net_inflow_cents` (zero when conserved).
     pub conservation_residual_cents: i64,
     /// Number of wallets/books counted.
@@ -151,6 +155,17 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
         }
     }
 
+    let mut prediction_pools_cents = 0i64;
+    for market in world.predictions.markets.values() {
+        let pool = market.pool_cash_cents.max(0);
+        if pool > 0 {
+            prediction_pools_cents = prediction_pools_cents.saturating_add(pool);
+            vault_cents = vault_cents.saturating_add(pool);
+            agents_cents = agents_cents.saturating_add(pool);
+            escrow_cents = escrow_cents.saturating_add(pool);
+        }
+    }
+
     let treasury = world.vault.house.treasury.reserve_cents.max(0);
     let retail = world.vault.house.retail.cash_cents.max(0);
     let trade_desk = world.vault.house.trade_desk.cash_cents.max(0);
@@ -174,6 +189,7 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
         },
         profiles_cents,
         agents_cents,
+        prediction_pools_cents,
         house_cents,
         escrow_cents,
         external_net_inflow_cents,
@@ -186,7 +202,7 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
         minted_player_capital_cents: economy.minted_player_capital_cents,
         minted_venue_seed_capital_cents: economy.minted_venue_seed_capital_cents,
         minted_house_capital_cents: economy.minted_house_capital_cents,
-        minted_promo_budget_cents: economy.minted_promo_budget_cents,
+        credit_net_issuance_cents: economy.credit_net_issuance_cents,
         conservation_residual_cents,
         wallet_count,
         active_agent_count: world.bots.active_count(),
