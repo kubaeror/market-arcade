@@ -91,9 +91,9 @@ export function InventoryPage() {
     certifyOpen,
     setCertifyOpen,
     certifyEntry,
-    bulkLinksOpen,
-    setBulkLinksOpen,
-    bulkLinks,
+    bulkListOpen,
+    setBulkListOpen,
+    bulkListEntries,
     cancelOpen,
     setCancelOpen,
     cancelEntries,
@@ -101,6 +101,7 @@ export function InventoryPage() {
     basketBusy,
     openSell,
     openMove,
+    openBulkList,
     openSellFromDrawer,
     openMoveFromDrawer,
     openStickerFromDrawer,
@@ -276,7 +277,7 @@ export function InventoryPage() {
               onSellToVault={openSell}
               onMove={openMove}
               onSellToMarket={sellToMarket}
-              onList={sellToMarket}
+              onList={openBulkList}
               onOpenContainers={(entries) => {
                 const skus = new Set(entries.map((entry) => entry.sku))
                 navigate(
@@ -343,9 +344,9 @@ export function InventoryPage() {
         rulesOpen={rulesOpen}
         onCloseRules={() => setRulesOpen(false)}
         items={items}
-        bulkLinksOpen={bulkLinksOpen}
-        onCloseBulkLinks={() => setBulkLinksOpen(false)}
-        bulkLinks={bulkLinks}
+        bulkListOpen={bulkListOpen}
+        onCloseBulkList={() => setBulkListOpen(false)}
+        bulkListEntries={bulkListEntries}
         cancelOpen={cancelOpen}
         onCloseCancel={() => setCancelOpen(false)}
         onConfirmCancelOrders={() => void confirmCancelOrders()}

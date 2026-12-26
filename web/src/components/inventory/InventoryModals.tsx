@@ -11,7 +11,6 @@ import { lazyNamed } from '../../lib/lazyNamed'
 import { uniqueEscrowOrderIds } from '../../lib/inventory'
 import type { InventoryViewFilters } from '../../lib/inventoryFilters'
 import type { SellCandidate } from '../../lib/sell'
-import type { MarketLinkEntry } from './BulkMarketLinksModal'
 import type { MoveSourceItem } from './MoveToLockerModal'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
 import { pluralize } from '../../lib/format'
@@ -65,13 +64,12 @@ const AutoFileRulesPanel = lazyNamed<{
   lockers: InventoryLockerSummary[]
   inventoryItems: InventoryItem[]
 }>(() => import('./AutoFileRulesPanel'), 'AutoFileRulesPanel')
-const BulkMarketLinksModal = lazyNamed<{
+const BulkListMarketModal = lazyNamed<{
   open: boolean
   onClose: () => void
-  entries: MarketLinkEntry[]
-  title?: string
-  description?: string
-}>(() => import('./BulkMarketLinksModal'), 'BulkMarketLinksModal')
+  entries: InventoryItem[]
+  worldTimeMs?: number
+}>(() => import('../market/BulkListMarketModal'), 'BulkListMarketModal')
 
 export interface InventoryModalsProps {
   filtersOpen: boolean
@@ -104,9 +102,9 @@ export interface InventoryModalsProps {
   rulesOpen: boolean
   onCloseRules: () => void
   items: InventoryItem[]
-  bulkLinksOpen: boolean
-  onCloseBulkLinks: () => void
-  bulkLinks: { entries: MarketLinkEntry[]; title: string; description?: string }
+  bulkListOpen: boolean
+  onCloseBulkList: () => void
+  bulkListEntries: InventoryItem[]
   cancelOpen: boolean
   onCloseCancel: () => void
   onConfirmCancelOrders: () => void
@@ -146,9 +144,9 @@ export function InventoryModals({
   rulesOpen,
   onCloseRules,
   items,
-  bulkLinksOpen,
-  onCloseBulkLinks,
-  bulkLinks,
+  bulkListOpen,
+  onCloseBulkList,
+  bulkListEntries,
   cancelOpen,
   onCloseCancel,
   onConfirmCancelOrders,
@@ -241,14 +239,13 @@ export function InventoryModals({
         </Suspense>
       )}
 
-      {bulkLinksOpen && (
+      {bulkListOpen && (
         <Suspense fallback={null}>
-          <BulkMarketLinksModal
+          <BulkListMarketModal
             open
-            onClose={() => onCloseBulkLinks()}
-            entries={bulkLinks.entries}
-            title={bulkLinks.title}
-            description={bulkLinks.description}
+            onClose={() => onCloseBulkList()}
+            entries={bulkListEntries}
+            worldTimeMs={worldTimeMs}
           />
         </Suspense>
       )}

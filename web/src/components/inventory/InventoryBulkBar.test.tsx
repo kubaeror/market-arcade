@@ -129,9 +129,53 @@ describe('InventoryBulkBar non-tradable guards', () => {
       />,
     )
     expect(screen.getByRole('button', { name: 'Sell to Market' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'List on Market' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Exchange' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Add to basket' })).toBeEnabled()
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
+  })
+
+  it('enables List on Market and Add to basket for multi-SKU selections and calls the modal handlers', async () => {
+    const user = userEvent.setup()
+    const onList = vi.fn()
+    const onAddToBasket = vi.fn()
+    const onSellToMarket = vi.fn()
+    const selected = [
+      entry({ id: 'inst_ok', instance_id: 'inst_ok' }),
+      entry({
+        id: 'inst_second',
+        instance_id: 'inst_second',
+        sku: 'sticker-34_stack',
+        base_id: 'sticker-34',
+        name: 'Sticker | Banana',
+        qty: 2,
+      }),
+    ]
+    render(
+      <InventoryBulkBar
+        selectedEntries={selected}
+        displayedCount={2}
+        onSelectAllFiltered={vi.fn()}
+        onClear={vi.fn()}
+        onSellToMarket={onSellToMarket}
+        onSellToVault={vi.fn()}
+        onList={onList}
+        onMove={vi.fn()}
+        onOpenContainers={vi.fn()}
+        onExchange={vi.fn()}
+        onUseInTradeUp={vi.fn()}
+        onCancelOrders={vi.fn()}
+        onAddToBasket={onAddToBasket}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'List on Market' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Add to basket' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Sell to Market' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'List on Market' }))
+    expect(onList).toHaveBeenCalledWith(selected)
+    await user.click(screen.getByRole('button', { name: 'Add to basket' }))
+    expect(onAddToBasket).toHaveBeenCalledWith(selected)
+    expect(onSellToMarket).not.toHaveBeenCalled()
   })
 })
 

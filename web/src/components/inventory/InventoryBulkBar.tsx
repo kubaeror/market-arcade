@@ -120,7 +120,6 @@ export function InventoryBulkBar({
 
   const totalUnits = selectedEntries.reduce((sum, entry) => sum + entry.qty, 0)
   const totalValue = selectedEntries.reduce((sum, entry) => sum + entry.value_cents, 0)
-  const uniqueSkus = new Set(selectedEntries.map((entry) => entry.sku))
   const allMarketAvailable = selectedEntries.every((entry) =>
     isAvailableForMarket(entry, worldTimeMs),
   )
@@ -128,7 +127,6 @@ export function InventoryBulkBar({
     isAvailableForNonMarket(entry, worldTimeMs),
   )
   const allTradable = selectedEntries.every((entry) => isItemTradable(entry))
-  const singleSku = uniqueSkus.size === 1
   const allInstances = selectedEntries.every((entry) => entry.kind === 'instance')
   const allContainers = selectedEntries.every(
     (entry) =>
@@ -236,14 +234,8 @@ export function InventoryBulkBar({
         <BulkAction
           label="List on Market"
           icon={<ListChecks className="size-3.5" />}
-          disabled={!allMarketAvailable || !allTradable || !singleSku}
-          hint={
-            !allTradable
-              ? NON_TRADABLE_REASON
-              : !allMarketAvailable
-                ? marketBlockedReason ?? marketHint
-                : 'Select items of a single SKU to list together.'
-          }
+          disabled={!allMarketAvailable || !allTradable}
+          hint={!allTradable ? NON_TRADABLE_REASON : marketBlockedReason ?? marketHint}
           onClick={() => onList(selectedEntries)}
         />
         <BulkAction
@@ -285,14 +277,8 @@ export function InventoryBulkBar({
         <BulkAction
           label="Add to basket"
           icon={<ShoppingBasket className="size-3.5" />}
-          disabled={!allMarketAvailable || !allTradable || !singleSku}
-          hint={
-            !allTradable
-              ? NON_TRADABLE_REASON
-              : !allMarketAvailable
-                ? marketBlockedReason ?? marketHint
-                : 'Select items of a single SKU to add one Market sell leg to the basket.'
-          }
+          disabled={!allMarketAvailable || !allTradable}
+          hint={!allTradable ? NON_TRADABLE_REASON : marketBlockedReason ?? marketHint}
           onClick={() => onAddToBasket(selectedEntries)}
         />
       </div>

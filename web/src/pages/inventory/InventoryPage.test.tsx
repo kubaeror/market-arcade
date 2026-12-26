@@ -27,9 +27,9 @@ const hoisted = vi.hoisted(() => ({
     certifyOpen: false,
     setCertifyOpen: vi.fn(),
     certifyEntry: null,
-    bulkLinksOpen: false,
-    setBulkLinksOpen: vi.fn(),
-    bulkLinks: { entries: [], title: 'Sell on Market' },
+    bulkListOpen: false,
+    setBulkListOpen: vi.fn(),
+    bulkListEntries: [],
     cancelOpen: false,
     setCancelOpen: vi.fn(),
     cancelEntries: [],
@@ -44,6 +44,7 @@ const hoisted = vi.hoisted(() => ({
     applyStickerScrape: vi.fn(),
     sellToMarket: vi.fn(),
     addToBasket: vi.fn(),
+    openBulkList: vi.fn(),
     confirmCancelOrders: vi.fn(),
     openCancelOrders: vi.fn(),
   },
@@ -208,8 +209,8 @@ describe('InventoryPage group quantity selection and bulk actions', () => {
     expect(screen.getByTestId('inventory-bulk-bar')).toHaveTextContent('$27.00')
 
     await user.click(screen.getByRole('button', { name: 'List on Market' }))
-    expect(hoisted.actions.sellToMarket).toHaveBeenCalledTimes(1)
-    const selected = hoisted.actions.sellToMarket.mock.calls[0][0] as InventoryItem[]
+    expect(hoisted.actions.openBulkList).toHaveBeenCalledTimes(1)
+    const selected = hoisted.actions.openBulkList.mock.calls[0][0] as InventoryItem[]
     expect(selected.map((entry) => entry.id)).toEqual(['inst_b', 'inst_c'])
   })
 
