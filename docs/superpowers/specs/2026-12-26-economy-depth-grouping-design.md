@@ -26,6 +26,13 @@ and the KeyDrop games layer. The user reported:
    `50× skin B`.
 6. Deeper, better, more realistic Market simulation (offers, order selection,
    price discovery) for **every** item and the same depth on Vault.
+7. Bigger price fluctuations for every item, especially when the game tick /
+   world clock is accelerated.
+8. Public rival/firm profiles (e.g. Daybreak Flips, Tide Market) show 0 public
+   prints, $0 tape volume and 0 rivalry score although the firms are active —
+   find and fix the attribution/activity causes.
+9. Full database wipe ("zaorać całą bazę") is explicitly allowed for this
+   release.
 
 ## 2. Goals
 
@@ -46,6 +53,14 @@ and the KeyDrop games layer. The user reported:
   explosion.
 - Preserve determinism, single-writer lock, escrow/locks, fees, tape/candles,
   promos/intake/buyback guards and <32 MB snapshot budget.
+- Fix public rival attribution/activity: named bot firms never hide behind
+  shared legacy seed actors; active firms (including market makers) show real
+  prints/volume and shared-SKU ledgers populate.
+- Every item's price fluctuates visibly more, with deterministically amplified
+  volatility under accelerated world speed, bounded/mean-reverting and free of
+  arbitrage loops.
+- Deployment may fully wipe the database and reseed a fresh world; no legacy
+  data migration is required.
 
 ## 3. Non-goals
 
@@ -60,6 +75,9 @@ and the KeyDrop games layer. The user reported:
   stickers remain hidden; pins remain tradable unless a new data issue is found.
 - No new trade/checkout endpoints where existing atomic paths can be extended
   additively; keep existing API/test-id/copy semantics unless stated.
+- No requirement to migrate old saves/production data: a full DB wipe is
+  approved; legacy snapshot hydration stays panic-free/robust in tests but is
+  not a supported data-migration path for this release.
 
 ## 4. Data correctness cleanup
 
@@ -98,12 +116,18 @@ music kits have no market name and are not tradable in CS2.
 - Add a catalog lint/test that checks every `containers[]` entry is obtainable
   per source/known exclusions (no marketplace-name-less 2026 Major capsules).
 
-### 4.2 Fresh-world reset
+### 4.2 Fresh-world reset / full database wipe (approved)
 
-Catalog item removal changes counts/fingerprints. Deploy requires explicit
-confirmation, backup (if requested), API restart, reset endpoint with seed 730
-and post-deploy checks (excluded SKUs 404 from Vault/Market, `crates/importer`
-validators, smoke).
+- Catalog item removal, bot actor/capital changes and new simulation state
+  change counts/fingerprints. The user explicitly approved wiping the entire
+  database ("zaorać całą bazę") for this release; no legacy save/data
+  migration is required.
+- Deploy procedure: stop old API (single-writer advisory lock), back up only if
+  requested, wipe the database/schema (full reset equivalent) and run
+  migrations, deploy/restart API, seed a fresh world with seed 730, then verify
+  `/api/ready` + writer lock, zero stale profiles, excluded SKUs absent/404
+  from Vault/Market, `crates/importer` validators and smoke. This is an explicit
+  confirmed destructive step, never implicit on normal restarts.
 
 ### 4.3 Sticker eligibility: no stickers on knives or gloves
 
@@ -122,10 +146,64 @@ validators, smoke).
   a clear reason for knives/gloves; `VaultInstanceList` and inventory/trade
   cards do not advertise free sticker slots on ineligible items; hide/omit
   sticker slot summaries.
-- Legacy snapshots: fresh-world reset clears seeded illegal stickers; hydration
-  tolerates legacy shapes (no panic); tests cover rejection for knife/glove
-  SKUs, allowed gun skin apply/scrape, seed outputs contain no stickers on
-  knives/gloves and valuation ignores illegal slots.
+- Legacy snapshots: full DB wipe/fresh reset clears seeded illegal stickers;
+  since wiping is approved (§4.2), supporting old illegal stickers is not
+  required. Keep hydration panic-free and cover rejection for knife/glove SKUs,
+  allowed gun skin apply/scrape, seed outputs containing no stickers on
+  knives/gloves and valuation ignoring illegal slots.
+
+### 4.4 Public firm/rival attribution and empty-profile root cause
+
+Production diagnosis (fresh reset, world_time `1798325344363`, 409 tape prints):
+
+- **Daybreak Flips** is a tier-1 "thin" flipper yet shows a leaderboard net worth
+  of 32,194,851 cents, while `/api/rivals/daybreak_flips` returns 0 prints and
+  $0 volume. Root cause: `bot_seeded_partner_actor`
+  (`crates/engine/src/sim/bots/init/inventory.rs:159-173`) makes the first
+  registered flipper reuse the Task 7 legacy seed actor `bot_flipper`
+  (`register.rs:14-21`), inheriting its old seeded inventory/cash.
+  `rival_actor_aliases(firm_id)` (`world_events/rivals/mod.rs`) only checks
+  `daybreak_flips`, `bot_daybreak_flips`, `firm_daybreak_flips`, so the
+  `bot_flipper` prints (9 on tape) are invisible to `ledger.rs`, profiles and
+  challenges; `bot_daybreak_flips` itself has 0 tape entries. The same hazard
+  exists for generic seed actors `bot_collector`, `bot_whale`, `bot_sniper`
+  (the first firm of each archetype can inherit them, their stock and their
+  inflated net worth).
+- **Tide Market** (market maker) has actor `bot_tide_market` but 0 tape entries.
+  Root cause: `bot_market_maker` (`sim/bots/actions/market.rs:7-135`) only
+  cancels and posts resting quotes every cadence, never takes; asks sit above
+  FVM+spread while other bots' taker thresholds sit below FVM (unless a boom),
+  so nobody crosses. `/api/tape?venue=market` has total=0 since reset (Vault
+  retail/exchange/auction/bundle carry all 409 prints). Market-maker firms thus
+  never accumulate public prints despite quoting/liquidity work.
+- **Rivalry score / shared SKUs** stay 0 because the ledger is computed only
+  from public tape prints on shared SKUs (and Daybreak's prints are hidden by
+  the alias bug).
+
+Fix:
+
+- Named bot firms never reuse generic legacy venue seed accounts. Seed each
+  named firm under its own canonical actor `bot_<firm_id>` (analysts keep
+  `bot_analyst_*`) with finite tier-appropriate capital/inventory; legacy /
+  secondary-venue seed actors remain separate venue participants and must not
+  become an unnamed hidden owner of a rival's tape or wealth.
+- Add one canonical resolver `firm_actor_id` / `firm_actor_aliases` used by
+  rivals, ledger, profile, capital condition, challenges, league public stats
+  and notifications; resolve from the bot registry/seed mapping (plus legacy
+  aliases for old snapshots), never hand-build only `bot_<id>` strings. Any
+  shared/legacy actor must attribute explicitly 1:1, never to two firms.
+- Fix Market participation via §8 executable liquidity and bot behavior so
+  market makers/liquidity actors get real fills/prints (hit by bots/flow or
+  crossing at valid prices; no fake tape entries). After a short warm-up,
+  active firms across archetypes incl. market makers must show >0
+  prints/volume and shared-SKU ledgers/rivalry scores must populate; leftover
+  zeros only for genuinely inactive firms with explicit "no public activity
+  yet" copy.
+- Tests: unit test legacy/shared alias attribution (actor lookup/profile/
+  ledger/league), fresh-seed invariant that every named firm actor is unique
+  and owned capital matches tier, deterministic warm-up integration asserting
+  Market venue prints and non-empty Daybreak/Tide-style profiles, API/UI test
+  for non-zero profile card stats.
 
 ## 5. Real item names everywhere
 
@@ -151,6 +229,28 @@ validators, smoke).
     attributes.
   - Regression tests: render tests assert real names and no `#hash`/raw SKU in
     primary labels; an optional lint/test scans player-facing strings/templates.
+- Audit findings folded in (subagent report at `/tmp/opencode/name-audit.md`,
+  read-only; worktree base `93e4bdb1`):
+  - **P0 surfaces:** `GameResultActions`/game sell previews (fallback outcome
+    and line names, raw SKU in rows/errors); Exchange `TradeConfirmDialog`
+    lines; Vault `SellPreviewSection` buyback/title; Vault/Shop conflict lines
+    and messages; `MyOrdersDrawer`/order/ladder/iceberg labels; Shop
+    offer/issue helpers; Exchange partner unique instances (`OfferCard` has no
+    name in payload); Wanted cards/fulfillment/history criteria and titles.
+  - **P1 surfaces:** Replay labels/details, Quiet Desk/history/indications,
+    Lot House titles, prediction resolver params, Screener alerts, Rivals
+    shared-SKU chips, sticker names (prefer `sticker_previews`/`name`,
+    `container_key_name`, planned sticker names), quest reward loot, credit
+    collateral, auto-buy rules/presets, offline report/journal/wires/daily
+    recap/office/basket fallbacks.
+  - **P2 hygiene:** raw SKU/instance IDs only in explicit technical/details
+    drawers or tooltips; sanitize ARIA labels and secondary metadata; loading
+    states use neutral placeholders, never raw IDs.
+  - **Server fields:** add `display_name`/name maps to preview/history/offer/
+    lot/quiet/wanted/game-result DTOs where client lookup cannot resolve
+    (partner offer instances, Quiet Deal instance arrays, preview lines); use
+    catalog names in engine strings (games alerts, trade-up output, offer
+    notifications).
 
 ### 5.1 Cent ↔ dollar conversion and money formatting audit
 
@@ -171,6 +271,28 @@ validators, smoke).
 - Add boundary/round-trip tests (`0.01`, large balances, signed values, inputs
   with/without `$`/commas) and a list/format guard; new bulk/simulation UI must
   use the same helpers (no separate inline conversion logic).
+- Confirmed server raw-cents/raw-SKU player strings: Vault checkout/buyback
+  notifications+journal; Shop trade plan/execute/conflict messages; watchlist
+  alerts; Market settlement notifications; auto-buy notification/journal;
+  container open notification/journal; provenance notes; certification; credit
+  borrow/repay/liquidation/history; offline report margin/liquidation; quest
+  reward summary; `WorldError` Display variants (`InsufficientFunds`,
+  `InsufficientShopValue`, `LotBidTooLow`, `HouseCreditBudgetExceeded`, OTC
+  ticket band, `InsufficientItems`); game watchlist/trade-up strings. Fix at
+  source to format USD (shared formatter) and/or expose structured fields the
+  UI formats; raw cents stay only in numeric API fields/debug output.
+- Confirmed divergent dollar inputs: `ui/Filters.tsx PriceField`,
+  `market/PriceAlertControl.tsx`, `containers/ContainerResultsModal.tsx` use
+  local `Number(...)`/`Math.round(*100)` (extra decimals, scientific
+  notation, inconsistent zero) — replace with shared `parseUsdToCents`/
+  `centsToInput`. Also replace duplicate `(cents / 100).toFixed(2)` in Lot/
+  Credit/Trade/Quiet forms and CSV helper with shared cents helpers. Keep
+  prediction `¢` convention explicitly documented; replay `¢` either
+  documented or switched to `formatUsd`. `quests.ts` `hold_float_percent`
+  is an overloaded percent, not money. No raw `_cents` field is rendered
+  directly in JSX; charts use the correct formatters.
+- Add server message/notification tests asserting no "cents" wording or raw
+  SKU for catalog-known items, and web render tests for P0/P1 surfaces.
 
 ## 6. Grouping, quantities, Trade & Vault buy-all
 
@@ -429,37 +551,82 @@ Core pieces:
   existing previews preserve shape/responses for old clients with new additive
   offer summaries. Promo/pressure/intake updates flow through the same state.
 
+### 8.5 Bigger price fluctuations for every item (speed-aware)
+
+- Requirement: every tradable SKU must visibly fluctuate more than today (not
+  only the top-32 active SKUs or the index), and acceleration (world speed
+  x5…x1000) must amplify those fluctuations further while staying bounded and
+  deterministic.
+- Dynamics design:
+  - Stationary mean-reverting mid/reference process per SKU: FVM/reference
+    anchor from PriceBook/catalog + deterministic two-scale noise (slow drift +
+    fast tick noise), momentum, volatility clustering and bounded jump/pressure
+    from flow/events. Raise defaults vs current config
+    (`daily_drift_max_bps` 150, per-tick mean reversion 5, max tick move 300)
+    to target typical 24h ranges roughly 5–15% low-liquidity and 2–6%
+    high-liquidity (concrete tuned defaults in config; hard collars e.g.
+    0.35×–2.5× anchor and per-tick move cap ~300–500 bps).
+  - All-SKU lazy path: untouched SKUs derive current noise/mid/volatility in
+    O(1) from `(seed, sku, tick_index/bucket, active speed)` instead of a
+    38k-SKU tick scan or materialized state; touched SKUs update sparse
+    `SkuLiquidityState` each tick within the bounded active/touched cap.
+    Candles, offer/buyback/Vault retail quotes and Market ladders all read the
+    same derived mid + spread/impact state so every item's card/detail/chart
+    moves coherently.
+  - Accelerated tick: scale noise/momentum amplitude (and modestly spread
+    premium) by a monotonic bounded factor from active session speed /
+    ticks-per-clock-advance (e.g. up to ~3–4× at high speeds), with
+    sqrt(ticks) diffusion across catch-up batches so x1000 visibly swings
+    harder/faster without runaway inflation, negative prices or instant
+    spike-to-collar moves. Base x1 stays realistic/deterministic; bots,
+    promos/espionage guards use the same volatility state (wider spreads/limits
+    under high vol, no riskless loops).
+- Tests/harness: all sampled tiers/SKUs (incl. untouched) move over a day;
+  accelerated run has strictly larger realized ranges than x1 over a
+  comparable window; prices stay positive/bounded/deterministic; sparse
+  snapshot size intact; no arbitrage/promo/buyback/liquidation invariant break;
+  x1000 catch-up bounded in CPU and price/depth.
+
 ## 9. Phasing / deliverables (high level; detailed plan after approval)
 
-1. **Data correction + naming + money formatting:** importer exclusions (10
-   capsules, 6 music kits), regenerate catalog/validators/goldens/docs; sticker
-   eligibility fix (no stickers/slots on knives & gloves + seed cleanup); DTO
-   names + shared web name resolver; fix all audited raw-name surfaces; audit
-   and fix cents→dollars displays/inputs/server copy with round-trip tests.
-2. **Grouping & trade/Vault buy-all:** shared group helpers; Inventory bundle
+1. **Catalog cleanup + sticker eligibility + reset readiness:** importer
+   exclusions (10 capsules, 6 music kits), regenerate catalog/validators/
+   goldens/docs; full DB wipe + fresh seed 730 rollout checks; shared
+   sticker-slot eligibility helper (no stickers/slots on knives/gloves/agents),
+   engine validation, seed cleanup, valuation/UI.
+2. **Naming + money audit:** DTO display names/name resolver, fix all P0/P1
+   raw-name surfaces (§5); server USD copy/structured errors, shared input
+   parsers, replay/CSV consistency, round-trip tests (§5.1).
+3. **Rivals/public activity attribution:** canonical firm→actor resolver,
+   unique `bot_<firm_id>` seeding, remove shared legacy account reuse/wealth
+   leak; ledger/profile/league/notifications use it; Market-maker fills via
+   phase 6/7 liquidity; tests for Daybreak/Tide-style profiles (§4.4).
+4. **Grouping & trade/Vault buy-all:** shared group helpers; Inventory bundle
    qty/actions; Trade grouped cards/selection/confirm aggregation; Vault offer
    selection + Buy all; consistent Select all/Clear across all inventory
    pickers; tests.
-3. **Bulk selling/listing + game drops:** Inventory bulk Market listing modal,
+5. **Bulk selling/listing + game drops:** Inventory bulk Market listing modal,
    grouped Vault buyback modal, game result grouping & explicit auto-sell;
    tests/E2E.
-4. **Liquidity engine core:** sparse `SkuLiquidityState`, deterministic virtual
-   venues/offer synthesis for Market+Vault, execution/accounting integration,
-   sparse snapshot/hydration, invariants/harness, docs.
-5. **Market all-SKU offers/UI:** executable book for every tradable SKU,
+6. **Liquidity engine core + volatility dynamics:** sparse
+   `SkuLiquidityState`, deterministic virtual venues/offer synthesis for
+   Market+Vault, execution/accounting integration, sparse snapshot/hydration,
+   speed-aware all-SKU volatility (§8.5), bot/MM participation fills,
+   invariants/harness, docs.
+7. **Market all-SKU offers/UI:** executable book for every tradable SKU,
    offer/level selection, ticket/card integration, replace display-only
    indicative panel; tests.
-6. **Vault depth/offers parity:** ask/bid depth, concrete unique offer list with
+8. **Vault depth/offers parity:** ask/bid depth, concrete unique offer list with
    u32 slots/floats/prices, weighted previews, buy/sell selection/buy-all
    integration with deeper prices; tests.
-7. **Dynamics/polish/verification:** participant cohorts/flow/momentum/event
+9. **Polish/verification/deploy:** participant cohorts/flow/momentum/event
    realism, performance/snapshot checks, full harness long/short, web
-   typecheck/lint/tests/build/bundle/E2E, docs, final review, deploy with
-   fresh-world reset.
+   typecheck/lint/tests/build/bundle/E2E, docs, final review, confirmed full DB
+   wipe + fresh-world seed 730 deploy with post-deploy verification.
 
-Each phase can land as separate PR/branch once planned; phases 1–3 are
-independent of the simulation engine and can ship first while engine work is
-built/tested.
+Phases 1–5 are independent of the simulation engine and can ship first while
+engine work is built/tested; phase 6 feeds phases 7–9 and resolves Market Maker
+prints. Each phase can land as a separate PR/branch once planned.
 
 ## 10. Verification and rollout
 
@@ -470,10 +637,20 @@ built/tested.
 - Web: typecheck, lint, full Vitest, build, bundle:check (update budgets
   deliberately), Playwright games/E2E/axe/responsive where affected.
 - Data: validate excluded ids absent, real names, counts/goldens updated.
-- Deploy: production requires fresh-world reset (catalog/state changes); backup
-  if requested; stop old API or handle single-writer rollout; deploy api+web
-  parallel, reset after API healthy, verify health/ready/writer_lock, excluded
-  items absent, offer selection works for sample SKUs, smoke/harness.
+- Rivals: post-reset warm-up asserts `/api/rivals/daybreak_flips` and
+  `tide_market`-style profiles have non-zero prints/volume; every named firm
+  actor unique; Market venue tape prints >0; shared-SKU ledger/rivalry scores
+  populate; no hidden alias attribution.
+- Volatility: deterministic samples across tiers/all-SKU untouched + touched;
+  x1000 realized ranges > x1; bounds/positive prices/snapshot cap/no riskless
+  loop; charts/offers move coherently.
+- Naming/money: catalog-name renders on all P0/P1 surfaces; server player
+  strings have no raw cents or raw SKUs; input round-trips via shared helpers.
+- Deploy: production requires a confirmed full DB wipe / fresh seed 730
+  (catalog, bot and simulation state changed); stop old API (single-writer),
+  wipe schema/data, run migrations, deploy api+web, verify health/ready/
+  writer_lock, zero stale profiles, excluded items absent, sample offer
+  selection, rival profiles, volatility, smoke/harness.
 
 ## 11. Calls made by us (user said "co wolisz")
 
@@ -504,5 +681,19 @@ built/tested.
 - Excluded unreleased capsules and all 6 non-tradable default/exclusive music
   kits (not just 3 Valve kits) from catalog economy; stickers/graffiti/
   collectibles of those events stay (collectibles non-tradable).
-- Name audit subagent report findings will be folded into the naming phase
-  list before implementation.
+- Full database wipe is explicitly approved ("zaorać całą bazę"); deployment
+  wipes schema/data and seeds fresh world 730, no legacy data migration;
+  hydration stays panic-free but old illegal stickers/data need not migrate.
+- Rivals: active named firms own unique `bot_<firm_id>` actors and
+  tier-appropriate capital (no shared legacy venue-seed account hidden behind
+  a rival id); canonical actor resolver drives profile/ledger/league; market
+  makers must get real public fills via simulation (no fake prints);
+  Daybreak Flips / Tide Market empty cards are fixed and regression-tested.
+- Volatility: every tradable SKU gets larger deterministic mean-reverting price
+  swings; acceleration (up to x1000) amplifies noise/momentum with bounded
+  factor and collars; untouched SKUs derive O(1) lazily; target typical 24h
+  ranges ~5–15% low-liquidity / ~2–6% high-liquidity; spreads/depth/bot limits/
+  promo guards adapt; harness enforces bounds and no riskless loops.
+- Name/money audit findings (P0/P1/P2 surfaces, raw-cent server strings,
+  divergent dollar parsers; audit report at `/tmp/opencode/name-audit.md`) are
+  folded into phases 1–2 above.
