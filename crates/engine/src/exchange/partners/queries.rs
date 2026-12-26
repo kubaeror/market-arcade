@@ -4,7 +4,10 @@ use domain::enums::{ContactId, LockKind, LockScope, TradePlatform, Wallet};
 
 use super::super::state::PartnerRef;
 use super::resolve::{partner_name, resolve_partner};
-use super::types::{PartnerInfo, PartnerInventoryItem, PartnerItemSide};
+use super::types::{
+    PARTNER_INVENTORY_MAX_ITEMS, PARTNER_PAGE_DEFAULT_LIMIT, PARTNER_PAGE_MAX_LIMIT, PartnerInfo,
+    PartnerInventoryItem, PartnerItemSide, PartnerPage,
+};
 use super::valuation::partner_line_value_cents;
 use crate::venues::{PROFILE_PREFIX, TRADE_DESK_PARTNER_ID, contact_actor};
 
@@ -35,19 +38,43 @@ pub fn partner_info(
     }
 }
 
-/// Lists all partners visible to a viewer (Trade Desk, contacts, bot partners
-/// and other local profiles).
+/// Lists bounded partners visible to a viewer (Trade Desk, contacts, bot
+/// partners and other local profiles). Defaults to the bounded first page.
 #[must_use]
 pub fn list_partners(world: &crate::world::World, viewer: Option<&str>) -> Vec<PartnerInfo> {
-    let mut ids = vec![TRADE_DESK_PARTNER_ID.to_string()];
+    list_partners_page(world, viewer, None, Some(PARTNER_PAGE_DEFAULT_LIMIT), None).items
+}
+
+#[allow(clippy::too_many_lines)]
+fn partner_candidates(world: &crate::world::World, viewer: Option<&str>) -> Vec<(String, String)> {
+    let mut candidates: Vec<(String, String)> = Vec::new();
+    candidates.push((
+        TRADE_DESK_PARTNER_ID.to_string(),
+        "trade_desk vault730 trade desk".to_string(),
+    ));
     for contact in ContactId::ALL {
-        ids.push(contact_actor(contact));
+        let id = contact_actor(contact);
+        let mut haystack = id.clone();
+        if let Some(definition) = world.contacts.get(&contact) {
+            haystack.push(' ');
+            haystack.push_str(&definition.name);
+            haystack.push(' ');
+            haystack.push_str(&definition.nickname);
+        }
+        candidates.push((id, haystack));
     }
     for bot in crate::venues::LEGACY_VENUE_BOT_ACTORS {
-        ids.push(bot.to_string());
+        let label = match bot {
+            "bot_collector" => "Collector Fund Bot",
+            "bot_flipper" => "Flipper Bot",
+            "bot_whale" => "Whale Bot",
+            "bot_sniper" => "Sniper Bot",
+            _ => bot,
+        };
+        candidates.push((bot.to_string(), format!("{bot} {label}")));
     }
-    // Active named firms are first-class partners on their own canonical
-    // actor accounts; former/bankrupt firms are archived and not tradable.
+    // Active named/generated firms are first-class partners on their own
+    // canonical actor accounts; archived/inactive firms are not tradable.
     for bot in world.bots.bots.values() {
         if !bot.agent_status().is_active() {
             continue;
@@ -55,22 +82,82 @@ pub fn list_partners(world: &crate::world::World, viewer: Option<&str>) -> Vec<P
         if viewer.is_some_and(|viewer| viewer == bot.actor_id) {
             continue;
         }
-        if let Some(actor_id) = world.firm_actor_id(&bot.id) {
-            ids.push(actor_id);
-        }
+        let Some(actor_id) = world.firm_actor_id(&bot.id) else {
+            continue;
+        };
+        let haystack = [
+            actor_id.as_str(),
+            bot.id.as_str(),
+            bot.name.as_str(),
+            bot.slug.as_str(),
+            bot.archetype.as_str(),
+            bot.tagline.as_str(),
+        ]
+        .join(" ");
+        candidates.push((actor_id, haystack));
     }
     for profile in &world.profiles {
         if !profile.retired && viewer.is_none_or(|viewer| viewer != profile.id) {
-            ids.push(format!("{PROFILE_PREFIX}{}", profile.id));
+            let id = format!("{PROFILE_PREFIX}{}", profile.id);
+            candidates.push((id.clone(), format!("{id} {} {}", profile.id, profile.name)));
         }
     }
-    let mut seen = std::collections::BTreeSet::new();
-    ids.retain(|id| seen.insert(id.clone()));
-    ids.into_iter()
+    candidates.sort_by(|a, b| a.0.cmp(&b.0));
+    candidates.dedup_by(|a, b| a.0 == b.0);
+    candidates
+}
+
+/// Deterministic bounded partner page with optional case-insensitive search
+/// and exclusive id cursor (stable id tie-break).
+#[must_use]
+pub fn list_partners_page(
+    world: &crate::world::World,
+    viewer: Option<&str>,
+    query: Option<&str>,
+    limit: Option<usize>,
+    cursor: Option<&str>,
+) -> PartnerPage {
+    let limit = limit
+        .unwrap_or(PARTNER_PAGE_DEFAULT_LIMIT)
+        .clamp(1, PARTNER_PAGE_MAX_LIMIT);
+    let needle = query
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    let cursor = cursor.map(str::trim).filter(|value| !value.is_empty());
+    let mut filtered: Vec<String> = partner_candidates(world, viewer)
+        .into_iter()
+        .filter(|(_, haystack)| {
+            needle
+                .as_deref()
+                .is_none_or(|needle| haystack.to_ascii_lowercase().contains(needle))
+        })
+        .map(|(id, _)| id)
+        .collect();
+    filtered.sort();
+    let total = filtered.len();
+    let remaining: Vec<String> = filtered
+        .into_iter()
+        .filter(|id| cursor.is_none_or(|cursor| id.as_str() > cursor))
+        .collect();
+    let has_more = remaining.len() > limit;
+    let page_ids: Vec<String> = remaining.into_iter().take(limit).collect();
+    let next_cursor = if has_more {
+        page_ids.last().cloned()
+    } else {
+        None
+    };
+    let items = page_ids
+        .into_iter()
         .filter_map(|id| resolve_partner(world, &id, viewer).ok())
         .filter(|partner| partner.unlocked || partner.contact.is_some())
         .map(|partner| partner_info(world, partner, viewer))
-        .collect()
+        .collect();
+    PartnerPage {
+        items,
+        total,
+        limit,
+        next_cursor,
+    }
 }
 
 /// Current available partner inventory (unlocked, unescrowed).
@@ -82,11 +169,20 @@ pub fn partner_inventory(
 ) -> Vec<PartnerInventoryItem> {
     let now = world.world_time_ms;
     let mut items = Vec::new();
-    for instance in world.inventory.instances.values() {
-        if instance.owner_id != partner.actor_id
-            || instance.is_escrowed()
-            || instance.is_locked_for(now, TradePlatform::NonMarket)
-        {
+    let owned_instances: Vec<&crate::inventory::ItemInstance> =
+        if let Some(ids) = world.indexed_owned_instance_ids(&partner.actor_id) {
+            ids.filter_map(|id| world.inventory.instances.get(id))
+                .collect()
+        } else {
+            world
+                .inventory
+                .instances
+                .values()
+                .filter(|instance| instance.owner_id == partner.actor_id)
+                .collect()
+        };
+    for instance in owned_instances {
+        if instance.is_escrowed() || instance.is_locked_for(now, TradePlatform::NonMarket) {
             continue;
         }
         let fvm = world.venue_unit_fvm_cents(&instance.sku, Some(&instance.id));
@@ -146,9 +242,20 @@ pub fn partner_inventory(
         String,
         (u64, bool, LockScope, Option<LockKind>, Option<i64>),
     >::new();
-    for stack in world.inventory.stacks.values() {
-        if stack.owner_id == partner.actor_id
-            && stack.qty > 0
+    let owned_stacks: Vec<&crate::inventory::ItemStack> =
+        if let Some(ids) = world.indexed_owned_stack_ids(&partner.actor_id) {
+            ids.filter_map(|id| world.inventory.stacks.get(id))
+                .collect()
+        } else {
+            world
+                .inventory
+                .stacks
+                .values()
+                .filter(|stack| stack.owner_id == partner.actor_id)
+                .collect()
+        };
+    for stack in owned_stacks {
+        if stack.qty > 0
             && !stack.is_locked_for(now, TradePlatform::NonMarket)
             && !stack.is_collateral()
         {
@@ -215,5 +322,6 @@ pub fn partner_inventory(
         });
     }
     items.sort_by(|a, b| a.kind.cmp(&b.kind).then_with(|| a.sku.cmp(&b.sku)));
+    items.truncate(PARTNER_INVENTORY_MAX_ITEMS);
     items
 }

@@ -525,6 +525,7 @@ impl World {
         profile_id: &str,
         request: &BattleRequest,
     ) -> Result<BattleQuote, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let profile = self
             .profile(profile_id)
             .ok_or(WorldError::ProfileNotFound)?;
@@ -685,6 +686,7 @@ impl World {
         request: &BattleRequest,
         now_ms: i64,
     ) -> Result<BattleResult, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let profile = self
             .profile(profile_id)
             .ok_or(WorldError::ProfileNotFound)?;

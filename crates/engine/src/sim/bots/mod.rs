@@ -10,11 +10,17 @@ use crate::world::World;
 mod accounts;
 mod actions;
 mod archetypes;
+mod directory;
 mod identity;
 mod init;
+mod lifecycle;
 mod venues;
 
-pub use accounts::{AgentAccount, AgentStatus};
+pub use accounts::{AgentAccount, AgentStatus, FormerAgent, PendingReplenish};
+pub use directory::{
+    AgentDirectoryPage, AgentDirectoryQuery, AgentPublicPrintView, AgentPublicProfileView,
+    AgentPublicStats,
+};
 pub use identity::{GeneratedIdentity, generate_agent_identity};
 pub use init::{population_targets, try_population_targets};
 
@@ -159,6 +165,22 @@ pub struct BotFirm {
     /// from value comparisons or spend-floor adjustments).
     #[serde(default)]
     pub weekly_budget_overridden: bool,
+    /// Registration timestamp used for public tenure displays (0 when legacy).
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub joined_at_ms: i64,
+    /// Parent firm id for spin-off agents (ownership link; absent otherwise).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_firm_id: Option<String>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero_i64(value: &i64) -> bool {
+    *value == 0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 
 impl BotFirm {
@@ -309,6 +331,22 @@ pub struct BotsState {
     pub last_regime_news_ms: Option<i64>,
     #[serde(default)]
     pub hot_skus: Vec<String>,
+    /// Compact archived former/bankrupt/retired identities (bounded by
+    /// `simulation.population.max_archived`; omitted while empty for legacy).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub former_agents: BTreeMap<String, FormerAgent>,
+    /// Deterministic serial used by lifecycle births/splits (0 when unused).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub next_agent_serial: u64,
+    /// Deferred replenishment slots waiting for `replenish_delay_ticks`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_replenishes: Vec<PendingReplenish>,
+    /// Last tick index processed by lifecycle birth/replenish checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_lifecycle_birth_tick: Option<u64>,
+    /// Last tick index processed by lifecycle retirement checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_lifecycle_retire_tick: Option<u64>,
     /// Transient per-tick bot book cache (never persisted).
     #[serde(skip, default)]
     pub(crate) book_cache: Option<BotBookCache>,

@@ -3,7 +3,7 @@
 use super::*;
 
 impl World {
-    pub(super) fn bot_register(
+    pub(crate) fn bot_register(
         &mut self,
         seed: &SeedFirm,
         difficulty: &str,
@@ -14,7 +14,7 @@ impl World {
     }
 
     #[allow(clippy::too_many_lines)]
-    pub(super) fn bot_register_with_pool(
+    pub(crate) fn bot_register_with_pool(
         &mut self,
         seed: &SeedFirm,
         difficulty: &str,
@@ -26,17 +26,29 @@ impl World {
         if seed_id.is_empty() {
             return String::new();
         }
-        let actor_id = if seed.archetype == "analyst" {
-            format!("bot_analyst_{seed_id}")
-        } else {
-            format!("bot_{seed_id}")
-        };
-        if crate::venues::is_legacy_venue_seed_actor(&actor_id)
+        let actor_id =
+            super::super::accounts::canonical_actor_id(seed_id, seed.archetype == "analyst");
+        // Duplicate guard runs before any account/funding/inventory mutation
+        // (T27 deferred minor + T29 lifecycle safety).
+        if self.bots.bots.contains_key(seed_id)
+            || self.bots.former_agents.contains_key(seed_id)
+            || crate::venues::is_legacy_venue_seed_actor(&actor_id)
             || self
                 .bots
                 .bots
                 .values()
                 .any(|bot| bot.actor_id.trim() == actor_id)
+            || self
+                .bots
+                .former_agents
+                .values()
+                .any(|former| former.actor_id.trim() == actor_id)
+            || self.venue_accounts.accounts.contains_key(&actor_id)
+            || self.market.actor_cash.contains_key(&actor_id)
+            || self
+                .agent_alias_index
+                .get(seed_id)
+                .is_some_and(|owner| owner != seed_id)
         {
             return String::new();
         }
@@ -248,9 +260,13 @@ impl World {
             computed_weekly_budget_cents: weekly_budget,
             high_water_net_worth_cents: total_capital,
             weekly_budget_overridden: false,
+            joined_at_ms: now_ms,
+            parent_firm_id: None,
         };
         let key = bot.id.clone();
+        let is_analyst = bot.is_analyst;
         self.bots.bots.insert(key, bot);
+        self.index_bot_aliases(seed_id, &actor_id, is_analyst);
         let _ = self.refresh_agent_accounting(&actor_id);
         actor_id
     }
@@ -315,48 +331,7 @@ impl World {
             ..crate::sim::bots::RegimeMetrics::default()
         };
         self.bots_seed_initial_liquidity(now_ms);
+        self.rebuild_agent_alias_indexes();
         self.revision = self.revision.saturating_add(1);
-    }
-
-    /// Registers a deterministic replacement entrant after a bankruptcy.
-    pub(crate) fn spawn_bot_entrant(&mut self, archetype: &str, now_ms: i64) -> Option<String> {
-        let serial = self.bots.next_entrant_serial.saturating_add(1);
-        self.bots.next_entrant_serial = serial;
-        let existing = self
-            .bots
-            .bots
-            .values()
-            .find(|bot| bot.archetype == archetype && bot.is_active())
-            .cloned();
-        let tier = existing.as_ref().map_or(1, |bot| bot.capital_tier.min(2));
-        let categories = existing
-            .as_ref()
-            .map(|bot| bot.home_categories.clone())
-            .unwrap_or_default();
-        let names = [
-            "Phoenix", "Summit", "Cobalt", "Harbor", "Quartz", "Orbit", "Lantern", "Garnet",
-        ];
-        let label = names[usize::try_from(serial % names.len() as u64).unwrap_or(0)];
-        let seed = SeedFirm {
-            id: format!("entrant_{archetype}_{serial}"),
-            name: format!("{label} {}", archetype.replace('_', " ")),
-            archetype: archetype.to_string(),
-            initials: label.chars().take(2).collect::<String>().to_uppercase(),
-            color: "#4a6fa5".to_string(),
-            slug: String::new(),
-            tagline: String::new(),
-            bio: String::new(),
-            strategy_traits: Vec::new(),
-            home_categories: categories,
-            risk_profile: "balanced".to_string(),
-            capital_tier: tier,
-        };
-        let difficulty = self.bots.difficulty.clone();
-        let actor = self.bot_register(&seed, &difficulty, 10_000 + serial, now_ms);
-        if actor.is_empty() {
-            None
-        } else {
-            Some(seed.id)
-        }
     }
 }

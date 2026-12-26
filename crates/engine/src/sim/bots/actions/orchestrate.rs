@@ -65,7 +65,7 @@ impl World {
             let Some(firm) = self.bots.bots.get(&firm_id).cloned() else {
                 continue;
             };
-            if !firm.is_active() {
+            if !firm.is_active() || self.firm_actor_is_inactive(&firm.actor_id) {
                 continue;
             }
             self.bot_roll_week(&firm_id, tick_end_ms);

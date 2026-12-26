@@ -205,6 +205,7 @@ impl World {
         request: &CreditRepayRequest,
         now_ms: i64,
     ) -> Result<CreditRepayResult, WorldError> {
+        self.ensure_actor_can_act(actor_id)?;
         self.credit_validate_actor(actor_id)?;
         let exists = self
             .credit

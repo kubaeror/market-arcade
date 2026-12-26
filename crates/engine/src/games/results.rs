@@ -378,6 +378,7 @@ fn is_game_origin_source(source: &str) -> bool {
 }
 
 fn ensure_active_profile(world: &World, profile_id: &str) -> Result<(), WorldError> {
+    world.ensure_actor_can_act(profile_id)?;
     let profile = world
         .profile(profile_id)
         .ok_or(WorldError::ProfileNotFound)?;

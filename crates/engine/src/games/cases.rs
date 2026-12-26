@@ -87,6 +87,7 @@ impl World {
         request: &OpenGameCasesRequest,
         now_ms: i64,
     ) -> Result<OpenGameCasesResult, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let profile = self
             .profile(profile_id)
             .ok_or(WorldError::ProfileNotFound)?;

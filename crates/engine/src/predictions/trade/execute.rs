@@ -18,6 +18,7 @@ impl crate::world::World {
         request: &PredictionTradeRequest,
         now_ms: i64,
     ) -> Result<PredictionTradeResult, WorldError> {
+        self.ensure_actor_can_act(actor_id)?;
         if let Some(profile) = self.profile(actor_id)
             && profile.retired
         {

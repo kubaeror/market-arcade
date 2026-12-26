@@ -1,6 +1,5 @@
 //! League views and combined leaderboard.
 
-use super::super::content::FirmProfile;
 use super::{LEAGUE_WEEK_MS, league_score_cents};
 use super::{
     LeaderboardItem, LeaderboardResponse, LeagueLiveRow, LeagueMembershipView, LeagueView,
@@ -179,12 +178,8 @@ impl World {
             }
         }
         if participant_type != Some("profiles") {
-            let mut firms: Vec<&FirmProfile> = self.leagues.content.firms.iter().collect();
-            firms.sort_by(|a, b| a.id.cmp(&b.id));
-            for firm in firms {
-                if self.leagues.bankrupt_firms.contains(&firm.id) {
-                    continue;
-                }
+            let firms = self.active_firm_profiles();
+            for firm in &firms {
                 let live_bot = self
                     .bots
                     .bots

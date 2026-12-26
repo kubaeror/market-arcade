@@ -563,6 +563,9 @@ pub enum WorldError {
     /// Unknown world event template or kind.
     #[error("world event `{0}` not found")]
     EventNotFound(String),
+    /// Unknown autonomous agent firm id.
+    #[error("agent `{0}` not found")]
+    AgentNotFound(String),
     /// Unknown rival firm id.
     #[error("rival `{0}` not found")]
     RivalNotFound(String),
@@ -813,6 +816,7 @@ impl WorldError {
             Self::LotHasBids => "lot_has_bids",
             Self::LotLimit { .. } => "lot_limit",
             Self::EventNotFound(_) => "event_not_found",
+            Self::AgentNotFound(_) => "agent_not_found",
             Self::RivalNotFound(_) => "rival_not_found",
             Self::ChallengeNotFound(_) => "challenge_not_found",
             Self::ChallengeNotAvailable(_) => "challenge_not_available",

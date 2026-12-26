@@ -220,6 +220,7 @@ impl crate::world::World {
         request: &BuybackRequest,
         now_ms: i64,
     ) -> Result<BuybackResult, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let plan = plan_buyback(self, profile_id, request)?;
         let total = plan.total_cents;
         let balance_before = self.venue_balance(profile_id, Wallet::Vault);

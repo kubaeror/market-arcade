@@ -158,14 +158,14 @@ impl World {
             "whale_liquidation" => {
                 let dump_share = param_i64(&params, "dump_share_bps").unwrap_or(4_000);
                 targets = self.pick_skus(rng, &[], 3, None);
-                let firm_ids: Vec<String> = self
-                    .leagues
-                    .content
-                    .firms
-                    .iter()
-                    .filter(|firm| firm.archetype == "whale")
-                    .map(|firm| firm.id.clone())
-                    .collect();
+                let mut firm_ids: Vec<String> = self.active_agent_ids_by_archetypes(&["whale"]);
+                if firm_ids.is_empty() {
+                    firm_ids = self
+                        .active_firm_profiles()
+                        .into_iter()
+                        .map(|firm| firm.id)
+                        .collect();
+                }
                 let firm_id = firm_ids
                     .get(
                         usize::try_from(rng.below(firm_ids.len().max(1) as u64)).unwrap_or(0)
@@ -187,7 +187,9 @@ impl World {
                     serde_json::json!({ "firm_id": firm_id, "targets": targets, "dump_share_bps": dump_share }),
                 );
                 self.world_events.pending_bot_triggers.push(trigger);
-                summary = format!("{firm_id} began unloading a large portfolio into thin books.");
+                let firm_label = self.firm_display_name(&firm_id);
+                summary =
+                    format!("{firm_label} began unloading a large portfolio into thin books.");
             }
             "trade_up_craze" => {
                 let input_demand = param_i64(&params, "input_demand_bps").unwrap_or(2_000);

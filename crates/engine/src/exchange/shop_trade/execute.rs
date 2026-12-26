@@ -242,6 +242,7 @@ pub(super) fn execute_shop_trade_inner(
     request: &ShopTradeRequest,
     now_ms: i64,
 ) -> Result<ShopTradeResult, WorldError> {
+    world.ensure_actor_can_act(profile_id)?;
     let PlannedShopTrade { preview, give_exec } = plan_shop_trade(world, profile_id, request)?;
     if preview.give_exceeds_receive {
         return Err(WorldError::InsufficientShopValue {

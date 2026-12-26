@@ -150,9 +150,10 @@ pub fn partner_name(world: &crate::world::World, partner: &PartnerRef) -> String
     }
     if partner.kind == "bot"
         && let Some(firm_id) = world.firm_id_for_actor_alias(&partner.actor_id)
-        && let Some(firm) = world.bots.bots.get(&firm_id)
+        && let Some(firm) = world.firm_profile(&firm_id)
+        && !firm.name.trim().is_empty()
     {
-        return firm.name.clone();
+        return firm.name;
     }
     match partner.id.as_str() {
         "bot_collector" => "Collector Fund Bot".to_string(),

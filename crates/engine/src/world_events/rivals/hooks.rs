@@ -70,7 +70,7 @@ impl World {
         if self.leagues.bankrupt_firms.contains(firm_id) {
             return;
         }
-        let Some(firm) = self.leagues.content.firm(firm_id).cloned() else {
+        let Some(firm) = self.firm_profile(firm_id) else {
             return;
         };
         self.leagues.bankrupt_firms.insert(firm_id.to_string());

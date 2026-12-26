@@ -479,10 +479,11 @@ fn bankrupt_analyst_liquidation_conserves_cash_without_new_issuance() {
     world.on_sim_bots_maintenance(tick_end_ms);
     let after = money_supply(&world);
     assert_eq!(
-        world.bots.bots.get(&analyst.id).map(|b| b.status.as_str()),
-        Some("former"),
-        "drained analyst must be bankrupted"
+        world.former_agent(&analyst.id).map(|former| former.status),
+        Some(engine::sim::bots::AgentStatus::Bankrupt),
+        "drained analyst must be bankrupted and archived"
     );
+    assert!(world.firm_actor_is_inactive(&analyst.actor_id));
     assert_eq!(after.total_cents, before.total_cents);
     assert_eq!(
         after.external_net_inflow_cents,

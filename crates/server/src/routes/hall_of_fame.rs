@@ -123,6 +123,24 @@ fn public_actors(world: &World) -> BTreeMap<String, PublicActor> {
                 archetype: Some(firm.archetype.clone()),
             });
     }
+    for former in world.bots.former_agents.values() {
+        let handle = former.name.trim();
+        if former.actor_id.trim().is_empty() || handle.is_empty() {
+            continue;
+        }
+        actors
+            .entry(former.actor_id.clone())
+            .or_insert_with(|| PublicActor {
+                kind: "bot",
+                handle: handle.to_string(),
+                profile_id: None,
+                avatar_initials: (!former.initials.trim().is_empty())
+                    .then(|| former.initials.clone()),
+                avatar_color: (!former.avatar_color.trim().is_empty())
+                    .then(|| former.avatar_color.clone()),
+                archetype: Some(former.archetype.clone()),
+            });
+    }
     actors
         .entry(HOUSE_TRADE_DESK_ACTOR.to_string())
         .or_insert_with(|| PublicActor {

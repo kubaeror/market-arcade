@@ -99,6 +99,67 @@ impl World {
             .clamp(-ANALYST_TARGET_BOUND_BPS, ANALYST_TARGET_BOUND_BPS)
     }
 
+    /// Active analyst personas for consensus/sentiment views: active analyst
+    /// agents from the registry (preserving curated persona style metadata
+    /// when ids match), or content personas before population initialization.
+    #[must_use]
+    pub fn active_analyst_personas(&self) -> Vec<super::content::AnalystPersona> {
+        let mut personas: Vec<super::content::AnalystPersona> = self
+            .bots
+            .bots
+            .values()
+            .filter(|bot| {
+                bot.is_active()
+                    && (bot.is_analyst
+                        || bot.archetype == "analyst"
+                        || bot.id.starts_with("analyst_"))
+            })
+            .map(|bot| {
+                if let Some(content) = self
+                    .leagues
+                    .content
+                    .analysts
+                    .iter()
+                    .find(|analyst| analyst.id == bot.id)
+                {
+                    return content.clone();
+                }
+                let styles = ["bullish", "bearish", "value", "momentum"];
+                let hash =
+                    usize::try_from(crate::sim::bots::fnv1a_local(bot.id.as_bytes())).unwrap_or(0);
+                let style = bot
+                    .strategy_traits
+                    .iter()
+                    .find_map(|trait_name| {
+                        styles
+                            .iter()
+                            .find(|style| trait_name.to_ascii_lowercase().contains(**style))
+                            .map(|style| (*style).to_string())
+                    })
+                    .unwrap_or_else(|| styles[hash % styles.len()].to_string());
+                super::content::AnalystPersona {
+                    id: bot.id.clone(),
+                    name: bot.name.clone(),
+                    initials: bot.initials.clone(),
+                    avatar_color: bot.avatar_color.clone(),
+                    style,
+                    home_categories: bot.home_categories.clone(),
+                    tagline: bot.tagline.clone(),
+                }
+            })
+            .collect();
+        personas.sort_by(|a, b| a.id.cmp(&b.id));
+        if personas.is_empty()
+            && self.bots.bots.is_empty()
+            && self.bots.former_agents.is_empty()
+            && !self.bots.initialized
+        {
+            personas.clone_from(&self.leagues.content.analysts);
+            personas.sort_by(|a, b| a.id.cmp(&b.id));
+        }
+        personas
+    }
+
     /// Deterministic analyst expected 7-day return in bps for one analyst, SKU
     /// and day (public/past data only; used by tests and research hooks).
     #[must_use]
@@ -109,12 +170,8 @@ impl World {
         analyst_id: &str,
     ) -> Option<i64> {
         self.catalog.sku(sku)?;
-        let analyst = self
-            .leagues
-            .content
-            .analysts
-            .iter()
-            .find(|analyst| analyst.id == analyst_id)?;
+        let analysts = self.active_analyst_personas();
+        let analyst = analysts.iter().find(|analyst| analyst.id == analyst_id)?;
         Some(self.analyst_expected_bps(sku, day, analyst))
     }
 
@@ -136,7 +193,7 @@ impl World {
             || self.sku_fvm_cents(sku),
             |state| state.reference_price_cents.max(1),
         );
-        let analysts = &self.leagues.content.analysts;
+        let analysts = self.active_analyst_personas();
         if analysts.is_empty() {
             return None;
         }
@@ -172,7 +229,7 @@ impl World {
         let mut targets = Vec::with_capacity(analysts.len());
         let mut bullish = 0usize;
         let mut bearish = 0usize;
-        for analyst in analysts {
+        for analyst in &analysts {
             let home = analyst.home_categories.iter().any(|c| c == &meta.category);
             let home_bias = if home { 90 } else { 0 };
             let style_bias = match analyst.style.as_str() {
@@ -255,7 +312,7 @@ impl World {
         consensus: &BTreeMap<String, ConsensusSnapshot>,
         now_ms: i64,
     ) -> SentimentPoll {
-        let firms = &self.leagues.content.firms;
+        let firms = self.active_firm_profiles();
         if firms.is_empty() {
             return SentimentPoll {
                 day,
@@ -276,7 +333,7 @@ impl World {
                     .map(|meta| (meta.category.as_str(), snapshot.expected_change_bps))
             })
             .collect();
-        for firm in firms {
+        for firm in &firms {
             let mut sum = 0i64;
             let mut count = 0i64;
             for (category, expected) in &snapshots_by_category {

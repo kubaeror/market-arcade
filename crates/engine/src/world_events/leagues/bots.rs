@@ -61,24 +61,16 @@ impl World {
                 }
             }
         }
-        let mut firms: Vec<&FirmProfile> = self
-            .leagues
-            .content
-            .firms
-            .iter()
-            .filter(|firm| !self.leagues.bankrupt_firms.contains(&firm.id))
-            .collect();
-        firms.sort_by(|a, b| a.id.cmp(&b.id));
+        let firms = self.active_firm_profiles();
         let mut prioritized: Vec<&FirmProfile> = Vec::new();
         for firm in &firms {
             if rival_ids.contains(&firm.id) {
-                prioritized.push(*firm);
+                prioritized.push(firm);
             }
         }
         let mut rest: Vec<&FirmProfile> = firms
             .iter()
             .filter(|firm| !rival_ids.contains(&firm.id))
-            .copied()
             .collect();
         let mut by_tier: Vec<&FirmProfile> = rest
             .iter()

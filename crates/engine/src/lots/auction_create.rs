@@ -89,6 +89,7 @@ impl crate::world::World {
         request: &CreateAuctionRequest,
         now_ms: i64,
     ) -> Result<Lot, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let owner_is_profile = self.profile(profile_id).is_some();
         if owner_is_profile {
             self.require_consignment_access(profile_id)?;
@@ -200,6 +201,7 @@ impl crate::world::World {
         request: &CreateLiquidationRequest,
         _now_ms: i64,
     ) -> Result<Lot, WorldError> {
+        self.ensure_actor_can_act(owner_id)?;
         let title = if request.title.trim().is_empty() {
             "Liquidation Lot".to_string()
         } else {

@@ -18,6 +18,7 @@ impl crate::world::World {
         actor_id: &str,
         now_ms: i64,
     ) -> Result<WantedFulfillResult, WorldError> {
+        self.ensure_actor_can_act(actor_id)?;
         let ad = self
             .wanted
             .ads

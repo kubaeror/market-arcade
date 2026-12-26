@@ -90,7 +90,7 @@ async fn leave_league(
 async fn leaderboard(
     State(state): State<AppState>,
     Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<RevisionEnvelope<engine::world_events::leagues::LeaderboardResponse>>, ApiError> {
+) -> Result<Json<serde_json::Value>, ApiError> {
     let filter = query
         .get("type")
         .map(|value| value.trim().to_ascii_lowercase())
@@ -108,11 +108,81 @@ async fn leaderboard(
         .get("division")
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
+    let limit = match crate::routes::market::query_u64(&query, "limit")? {
+        Some(0) => {
+            return Err(ApiError::bad_request(
+                "invalid_request",
+                "limit must be within 1..=200",
+            ));
+        }
+        Some(value) => usize::try_from(value).unwrap_or(200).min(200),
+        None => 100,
+    };
+    let search = query
+        .get("query")
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    if search.as_deref().is_some_and(|value| value.len() > 100) {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "query must be at most 100 characters",
+        ));
+    }
+    let cursor = query
+        .get("cursor")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
     let world = state.world.lock().await;
     let response = world.leaderboard(participant_type, division.as_deref());
-    Ok(Json(RevisionEnvelope {
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-        data: response,
-    }))
+    let mut value = serde_json::to_value(&response).unwrap_or(serde_json::Value::Null);
+    let mut items: Vec<serde_json::Value> = value
+        .get("items")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    items.retain(|item| {
+        search.as_deref().is_none_or(|needle| {
+            item.get("participant_id")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|id| id.to_ascii_lowercase().contains(needle))
+                || item
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|name| name.to_ascii_lowercase().contains(needle))
+        })
+    });
+    let total = items.len();
+    if let Some(cursor) = cursor.as_deref() {
+        let position = items.iter().position(|item| {
+            item.get("participant_id")
+                .and_then(serde_json::Value::as_str)
+                == Some(cursor)
+        });
+        if let Some(position) = position {
+            items = items.into_iter().skip(position + 1).collect();
+        }
+    }
+    let has_more = items.len() > limit;
+    items.truncate(limit);
+    let next_cursor = if has_more {
+        items
+            .last()
+            .and_then(|item| item.get("participant_id"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    } else {
+        None
+    };
+    if let Some(object) = value.as_object_mut() {
+        object.insert("items".to_string(), serde_json::Value::Array(items));
+        object.insert("total".to_string(), serde_json::json!(total));
+        object.insert("limit".to_string(), serde_json::json!(limit));
+        object.insert("next_cursor".to_string(), serde_json::json!(next_cursor));
+        object.insert("revision".to_string(), serde_json::json!(world.revision));
+        object.insert(
+            "world_time_ms".to_string(),
+            serde_json::json!(world.world_time_ms),
+        );
+    }
+    Ok(Json(value))
 }

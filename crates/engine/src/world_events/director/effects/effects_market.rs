@@ -173,19 +173,13 @@ pub(super) fn bankruptcy_wave(
     let n = rng
         .range_i64(range.0.max(1), range.1.max(range.0).saturating_add(1))
         .clamp(1, 10);
-    let mut pool: Vec<String> = world
-        .leagues
-        .content
-        .firms
-        .iter()
-        .filter(|firm| {
-            matches!(
-                firm.archetype.as_str(),
-                "flipper" | "whale" | "sniper" | "collector_fund" | "unboxer_alchemist"
-            )
-        })
-        .map(|firm| firm.id.clone())
-        .collect();
+    let mut pool: Vec<String> = world.active_agent_ids_by_archetypes(&[
+        "flipper",
+        "whale",
+        "sniper",
+        "collector_fund",
+        "unboxer_alchemist",
+    ]);
     rng.shuffle(&mut pool);
     pool.truncate(usize::try_from(n).unwrap_or(2));
     effects.reference_shock_bps = -300;

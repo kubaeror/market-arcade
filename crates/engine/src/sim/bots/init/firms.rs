@@ -6,10 +6,10 @@ use super::*;
 
 /// Precomputed tradable-SKU focus pools used when seeding large populations so
 /// 1k/2k initialization never rescans/sorts the full catalog per agent.
-pub(super) struct BotFocusPool {
+pub(crate) struct BotFocusPool {
     by_category: BTreeMap<String, Vec<String>>,
     all: Vec<String>,
-    pub(super) containers: Vec<String>,
+    pub(crate) containers: Vec<String>,
 }
 
 impl BotFocusPool {
@@ -152,7 +152,7 @@ impl World {
         selected
     }
 
-    pub(super) fn bot_focus_pool(&self) -> BotFocusPool {
+    pub(crate) fn bot_focus_pool(&self) -> BotFocusPool {
         BotFocusPool::from_world(self)
     }
 

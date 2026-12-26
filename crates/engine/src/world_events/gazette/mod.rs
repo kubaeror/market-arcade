@@ -386,17 +386,18 @@ impl World {
                 outlook: report.outlook.clone(),
             })
             .collect();
-        if !stored.is_empty() || self.leagues.content.firms.is_empty() {
+        if !stored.is_empty() {
             return stored;
         }
-        let mut firms: Vec<&super::content::FirmProfile> =
-            self.leagues.content.firms.iter().collect();
-        firms.sort_by(|a, b| a.id.cmp(&b.id));
+        let firms = self.active_firm_profiles();
+        if firms.is_empty() {
+            return stored;
+        }
         let mut out = Vec::new();
         let start = usize::try_from(splitmix64(self.seed ^ reported_week) % firms.len() as u64)
             .unwrap_or(0);
         for idx in 0..firms.len().min(3) {
-            let firm = firms[(start + idx) % firms.len()];
+            let firm = &firms[(start + idx) % firms.len()];
             let category = firm
                 .home_categories
                 .first()

@@ -15,6 +15,7 @@ impl crate::world::World {
         lot_id: &str,
         now_ms: i64,
     ) -> Result<Lot, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let lot = self
             .lots
             .lots

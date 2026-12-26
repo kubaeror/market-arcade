@@ -66,6 +66,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::catalog::router())
         .merge(routes::games::router())
         .merge(routes::actors::router())
+        .merge(routes::directory::router())
         .merge(routes::collections::router())
         .merge(routes::market::router())
         .merge(routes::market_data::router())

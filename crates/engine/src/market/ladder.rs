@@ -178,15 +178,12 @@ impl crate::world::World {
         request: &LadderRequest,
         now_ms: i64,
     ) -> Result<PlaceLadderOutcome, WorldError> {
-        if let Some(profile) = self.profile(owner_id) {
-            if profile.retired {
-                return Err(WorldError::ProfileRetired);
-            }
-        } else if owner_id.trim().is_empty() {
+        if owner_id.trim().is_empty() {
             return Err(WorldError::InvalidQty(
                 "owner id must not be empty".to_string(),
             ));
         }
+        self.ensure_actor_can_act(owner_id)?;
         let parsed = parse_ladder_request(self, request)?;
         self.validate_ladder_resources(owner_id, &parsed)?;
         let preview = self.simulate_ladder_children(owner_id, &parsed)?;

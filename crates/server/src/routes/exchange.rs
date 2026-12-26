@@ -119,16 +119,48 @@ pub fn router() -> axum::Router<AppState> {
         .route("/otc/history", get(otc_history))
 }
 
-async fn list_partners(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
+async fn list_partners(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    let limit = match crate::routes::market::query_u64(&query, "limit")? {
+        Some(0) => {
+            return Err(ApiError::bad_request(
+                "invalid_request",
+                "limit must be at least 1",
+            ));
+        }
+        Some(value) => usize::try_from(value)
+            .unwrap_or(engine::exchange::PARTNER_PAGE_MAX_LIMIT)
+            .min(engine::exchange::PARTNER_PAGE_MAX_LIMIT),
+        None => engine::exchange::PARTNER_PAGE_DEFAULT_LIMIT,
+    };
+    let search = query
+        .get("query")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty() && value.len() <= 100);
+    let cursor = query
+        .get("cursor")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty() && value.len() <= 160);
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
-    let items = engine::exchange::list_partners(&world, viewer.as_deref());
-    Json(json!({
-        "items": items,
-        "total": items.len(),
+    let page = engine::exchange::list_partners_page(
+        &world,
+        viewer.as_deref(),
+        search.as_deref(),
+        Some(limit),
+        cursor.as_deref(),
+    );
+    Ok(Json(json!({
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
-    }))
+    })))
 }
 
 async fn partner_detail(

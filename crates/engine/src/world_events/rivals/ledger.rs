@@ -205,10 +205,10 @@ impl World {
         }
     }
 
-    /// Public rival profile view for any firm (no private profile data).
+    /// Public rival profile view for any resolvable active/archived firm.
     #[must_use]
     pub fn rival_profile_view(&self, firm_id: &str, now_ms: i64) -> Option<RivalProfileView> {
-        let firm = self.leagues.content.firm(firm_id)?.clone();
+        let firm = self.firm_profile(firm_id)?;
         let stats = self.rival_public_tape_stats(firm_id);
         let aliases = self.firm_actor_aliases(firm_id);
         let mut recent_public_prints: Vec<crate::tape::TapeEntry> = self
@@ -283,6 +283,10 @@ impl World {
             unrealized_pnl_cents: financials.map_or(0, |f| f.unrealized_pnl_cents),
             fees_cents: financials.map_or(0, |f| f.fees_cents),
             weekly_budget_cents: financials.map_or(0, |f| f.weekly_budget_cents),
+            status: self.firm_status(&firm.id).map_or_else(
+                || "active".to_string(),
+                |status| status.as_str().to_string(),
+            ),
             assigned_at_ms: 0,
             path: String::new(),
             ledger,

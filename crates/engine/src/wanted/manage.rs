@@ -18,6 +18,7 @@ impl crate::world::World {
         ad_id: &str,
         now_ms: i64,
     ) -> Result<WantedAd, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let ad = self
             .wanted
             .ads

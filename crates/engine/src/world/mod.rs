@@ -127,6 +127,12 @@ pub struct World {
     /// identity generation (never persisted; rebuilt on load).
     #[serde(skip, default)]
     pub agent_identities: AgentIdentityConfig,
+    /// Transient O(1) actor id → firm id index (never persisted).
+    #[serde(skip, default)]
+    pub(crate) agent_actor_index: BTreeMap<String, String>,
+    /// Transient O(1) alias/id → firm id index (never persisted).
+    #[serde(skip, default)]
+    pub(crate) agent_alias_index: BTreeMap<String, String>,
     /// Market subsystem placeholder.
     #[serde(default)]
     pub market: MarketState,

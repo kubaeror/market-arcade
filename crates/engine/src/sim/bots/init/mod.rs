@@ -32,19 +32,19 @@ fn hash_range(seed: u64, label: &str, a: u64, b: u64, low: i64, high: i64) -> i6
     low.saturating_add(i64::try_from(offset).unwrap_or(0))
 }
 
-struct SeedFirm {
-    id: String,
-    name: String,
-    archetype: String,
-    initials: String,
-    color: String,
-    slug: String,
-    tagline: String,
-    bio: String,
-    strategy_traits: Vec<String>,
-    home_categories: Vec<String>,
-    risk_profile: String,
-    capital_tier: u8,
+pub(crate) struct SeedFirm {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) archetype: String,
+    pub(crate) initials: String,
+    pub(crate) color: String,
+    pub(crate) slug: String,
+    pub(crate) tagline: String,
+    pub(crate) bio: String,
+    pub(crate) strategy_traits: Vec<String>,
+    pub(crate) home_categories: Vec<String>,
+    pub(crate) risk_profile: String,
+    pub(crate) capital_tier: u8,
 }
 
 mod budget;
@@ -53,7 +53,7 @@ mod inventory;
 mod population;
 mod register;
 
-use firms::BotFocusPool;
+pub(crate) use firms::BotFocusPool;
 pub use population::{population_targets, try_population_targets};
 
 fn seed_firm_from_profile(firm: &crate::world_events::content::FirmProfile) -> SeedFirm {

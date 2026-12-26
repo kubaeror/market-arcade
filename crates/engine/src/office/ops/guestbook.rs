@@ -62,11 +62,7 @@ impl World {
             .unwrap_or_default();
         rivals.sort();
         for firm_id in rivals.into_iter().take(2) {
-            let name = self
-                .leagues
-                .content
-                .firm(&firm_id)
-                .map_or_else(|| firm_id.clone(), |firm| firm.name.clone());
+            let name = self.firm_display_name(&firm_id);
             authors.push((firm_id, name, "rival".to_string()));
         }
         if authors.is_empty() {

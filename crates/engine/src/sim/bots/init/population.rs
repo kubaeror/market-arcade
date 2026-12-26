@@ -110,7 +110,7 @@ impl World {
         counts
     }
 
-    fn generated_capital_tier(&self, archetype: &str, serial: u64) -> u8 {
+    pub(crate) fn generated_capital_tier(&self, archetype: &str, serial: u64) -> u8 {
         let mut tiers: Vec<u8> = self
             .rules
             .bots

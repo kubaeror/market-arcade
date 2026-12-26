@@ -1,4 +1,5 @@
-//! Isolated per-firm agent accounts and the canonical firm actor resolver.
+//! Isolated per-firm agent accounts, canonical firm actor resolver, bounded
+//! alias indexes and compact former-agent archives.
 //!
 //! Every registered simulation firm owns a unique canonical actor id
 //! (`bot_<firm_id>`, analysts `bot_analyst_<firm_id>`) and its own venue
@@ -9,7 +10,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::BotFirm;
+use crate::error::WorldError;
 use crate::world::World;
+use crate::world_events::content::FirmProfile;
 
 /// Lifecycle status of one autonomous firm account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -43,6 +46,17 @@ impl AgentStatus {
     pub const fn is_active(self) -> bool {
         matches!(self, Self::Active)
     }
+
+    /// Stable lowercase status label used by public profiles/directory.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Former => "former",
+            Self::Bankrupt => "bankrupt",
+            Self::Retired => "retired",
+        }
+    }
 }
 
 /// Public identity/account projection for one firm.
@@ -56,6 +70,90 @@ pub struct AgentAccount {
     pub status: AgentStatus,
 }
 
+/// Compact tombstone/archive record for a retired or bankrupt firm.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormerAgent {
+    /// Firm id.
+    pub id: String,
+    /// Canonical actor id retained for old tape/ledger/league references.
+    pub actor_id: String,
+    /// Public display name.
+    pub name: String,
+    /// Archetype id.
+    pub archetype: String,
+    /// Identity slug.
+    #[serde(default)]
+    pub slug: String,
+    /// Initials.
+    #[serde(default)]
+    pub initials: String,
+    /// Avatar color.
+    #[serde(default)]
+    pub avatar_color: String,
+    /// Tagline.
+    #[serde(default)]
+    pub tagline: String,
+    /// Bio.
+    #[serde(default)]
+    pub bio: String,
+    /// Bounded strategy traits.
+    #[serde(default)]
+    pub strategy_traits: Vec<String>,
+    /// Bounded home categories.
+    #[serde(default)]
+    pub home_categories: Vec<String>,
+    /// Risk profile.
+    #[serde(default)]
+    pub risk_profile: String,
+    /// Capital tier.
+    #[serde(default)]
+    pub capital_tier: u8,
+    /// Immutable archived status (`former`, `bankrupt`, `retired`).
+    pub status: AgentStatus,
+    /// Whether this record is an analyst desk firm.
+    #[serde(default)]
+    pub is_analyst: bool,
+    /// Registration timestamp.
+    #[serde(default)]
+    pub joined_at_ms: i64,
+    /// Timestamp the firm became former.
+    pub became_former_at_ms: i64,
+    /// Timestamp the record entered the bounded archive.
+    pub archived_at_ms: i64,
+    /// Spin-off parent firm id when applicable.
+    #[serde(default)]
+    pub parent_firm_id: Option<String>,
+    /// Initial capital basis at registration.
+    #[serde(default)]
+    pub initial_capital_cents: i64,
+    /// Cumulative tracked external inflow.
+    #[serde(default)]
+    pub external_inflow_cents: i64,
+    /// Realized `PnL` at archive time.
+    #[serde(default)]
+    pub realized_pnl_cents: i64,
+    /// Cumulative fees paid.
+    #[serde(default)]
+    pub fees_cents: i64,
+    /// Bounded focus SKUs (never unbounded).
+    #[serde(default)]
+    pub focus_skus: Vec<String>,
+    /// Last action tick when known.
+    #[serde(default)]
+    pub last_action_tick: Option<u64>,
+}
+
+/// Deferred replenishment slot created when an agent retires/bankrupts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingReplenish {
+    /// Archetype slot to replenish.
+    pub archetype: String,
+    /// Tick index at which the slot becomes eligible for replenishment.
+    pub due_tick: u64,
+    /// Originating former firm id for deterministic ordering.
+    pub former_id: String,
+}
+
 impl BotFirm {
     /// Typed lifecycle status for this firm.
     #[must_use]
@@ -64,81 +162,214 @@ impl BotFirm {
     }
 }
 
+/// Canonical registered actor id for a firm (analyst desks use the analyst
+/// prefix; all other firms use `bot_<firm_id>`).
+pub(crate) fn canonical_actor_id(firm_id: &str, is_analyst: bool) -> String {
+    if is_analyst {
+        format!("bot_analyst_{firm_id}")
+    } else {
+        format!("bot_{firm_id}")
+    }
+}
+
+pub(super) fn firm_profile_from_bot(bot: &BotFirm) -> FirmProfile {
+    FirmProfile {
+        id: bot.id.clone(),
+        name: bot.name.clone(),
+        archetype: bot.archetype.clone(),
+        initials: bot.initials.clone(),
+        avatar_color: bot.avatar_color.clone(),
+        tagline: bot.tagline.clone(),
+        bio: bot.bio.clone(),
+        home_categories: bot.home_categories.clone(),
+        risk_profile: bot.risk_profile.clone(),
+        capital_tier: bot.capital_tier.max(1),
+        voice_tone: String::new(),
+    }
+}
+
+pub(super) fn firm_profile_from_former(former: &FormerAgent) -> FirmProfile {
+    FirmProfile {
+        id: former.id.clone(),
+        name: former.name.clone(),
+        archetype: former.archetype.clone(),
+        initials: former.initials.clone(),
+        avatar_color: former.avatar_color.clone(),
+        tagline: former.tagline.clone(),
+        bio: former.bio.clone(),
+        home_categories: former.home_categories.clone(),
+        risk_profile: former.risk_profile.clone(),
+        capital_tier: former.capital_tier.max(1),
+        voice_tone: String::new(),
+    }
+}
+
+impl FormerAgent {
+    /// Builds the compact archive record from one live bot firm.
+    #[must_use]
+    pub fn from_bot(bot: &BotFirm, status: AgentStatus, became_former_at_ms: i64) -> Self {
+        let mut focus = bot.focus_skus.clone();
+        focus.truncate(8);
+        Self {
+            id: bot.id.clone(),
+            actor_id: bot.actor_id.clone(),
+            name: bot.name.clone(),
+            archetype: bot.archetype.clone(),
+            slug: bot.slug.clone(),
+            initials: bot.initials.clone(),
+            avatar_color: bot.avatar_color.clone(),
+            tagline: bot.tagline.clone(),
+            bio: bot.bio.clone(),
+            strategy_traits: bot.strategy_traits.clone(),
+            home_categories: bot.home_categories.clone(),
+            risk_profile: bot.risk_profile.clone(),
+            capital_tier: bot.capital_tier.max(1),
+            status,
+            is_analyst: bot.is_analyst || bot.archetype == "analyst",
+            joined_at_ms: bot.joined_at_ms,
+            became_former_at_ms,
+            archived_at_ms: became_former_at_ms,
+            parent_firm_id: bot.parent_firm_id.clone(),
+            initial_capital_cents: bot.initial_capital_cents,
+            external_inflow_cents: bot.external_inflow_cents,
+            realized_pnl_cents: bot.realized_pnl_cents,
+            fees_cents: bot.fees_cents,
+            focus_skus: focus,
+            last_action_tick: bot.memory.last_action_tick,
+        }
+    }
+}
+
 impl World {
-    /// Public account projection for a registered firm.
+    /// Public account projection for a registered or archived firm.
     #[must_use]
     pub fn agent_account(&self, firm_id: &str) -> Option<AgentAccount> {
-        let bot = self.bots.bots.get(firm_id.trim())?;
-        let actor_id = self.firm_actor_id(firm_id)?;
-        Some(AgentAccount {
-            id: bot.id.clone(),
-            actor_id,
-            status: bot.agent_status(),
-        })
+        let firm_id = firm_id.trim();
+        if let Some(bot) = self.bots.bots.get(firm_id) {
+            let actor_id = self.firm_actor_id(firm_id)?;
+            return Some(AgentAccount {
+                id: bot.id.clone(),
+                actor_id,
+                status: bot.agent_status(),
+            });
+        }
+        if let Some(former) = self.bots.former_agents.get(firm_id) {
+            let actor_id = self
+                .firm_actor_id(firm_id)
+                .unwrap_or_else(|| former.actor_id.clone());
+            return Some(AgentAccount {
+                id: former.id.clone(),
+                actor_id,
+                status: former.status,
+            });
+        }
+        None
     }
 
-    /// All registered firm account projections in deterministic id order.
+    /// All registered and archived firm account projections in deterministic
+    /// id order.
     #[must_use]
     pub fn agent_accounts(&self) -> Vec<AgentAccount> {
-        self.bots
+        let mut ids: Vec<String> = self
+            .bots
             .bots
             .keys()
+            .chain(self.bots.former_agents.keys())
+            .cloned()
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids.iter()
             .filter_map(|firm_id| self.agent_account(firm_id))
             .collect()
+    }
+
+    /// Active agent count (founders + generated active accounts).
+    #[must_use]
+    pub fn active_agent_count(&self) -> usize {
+        self.bots
+            .bots
+            .values()
+            .filter(|bot| bot.is_active())
+            .count()
+    }
+
+    /// Archived former/bankrupt/retired agent count.
+    #[must_use]
+    pub fn former_agent_count(&self) -> usize {
+        self.bots.former_agents.len()
+    }
+
+    /// Active generated (`firm_*`) agent count.
+    #[must_use]
+    pub fn generated_active_agent_count(&self) -> usize {
+        self.bots
+            .bots
+            .values()
+            .filter(|bot| bot.is_active() && bot.id.starts_with("firm_"))
+            .count()
+    }
+
+    /// Archived generated (`firm_*`) agent count.
+    #[must_use]
+    pub fn generated_former_agent_count(&self) -> usize {
+        self.bots
+            .former_agents
+            .values()
+            .filter(|former| former.id.starts_with("firm_"))
+            .count()
+    }
+
+    /// Archived former-agent tombstone by firm id.
+    #[must_use]
+    pub fn former_agent(&self, firm_id: &str) -> Option<&FormerAgent> {
+        self.bots.former_agents.get(firm_id.trim())
     }
 
     fn firm_is_analyst(&self, firm_id: &str) -> bool {
         self.bots.bots.get(firm_id).is_some_and(|bot| {
             bot.is_analyst || bot.archetype == "analyst" || bot.id.starts_with("analyst_")
         }) || self
-            .leagues
-            .content
-            .analysts
-            .iter()
-            .any(|analyst| analyst.id == firm_id)
+            .bots
+            .former_agents
+            .get(firm_id)
+            .is_some_and(|former| former.is_analyst || former.archetype == "analyst")
+            || self
+                .leagues
+                .content
+                .analysts
+                .iter()
+                .any(|analyst| analyst.id == firm_id)
     }
 
     fn firm_legacy_aliases(&self, firm_id: &str) -> Vec<String> {
         let mut aliases = Vec::new();
         if self.firm_is_analyst(firm_id) {
-            aliases.push(format!("bot_analyst_{firm_id}"));
+            aliases.push(canonical_actor_id(firm_id, true));
         }
-        aliases.push(format!("bot_{firm_id}"));
+        aliases.push(canonical_actor_id(firm_id, false));
         aliases.push(format!("firm_{firm_id}"));
         aliases.push(firm_id.to_string());
         aliases
     }
 
-    fn alias_owner_claim(&self, alias: &str) -> Option<String> {
-        let mut owner: Option<String> = None;
-        if self.bots.bots.contains_key(alias) {
-            owner = Some(alias.to_string());
+    fn alias_claimed_by_other_firm(&self, alias: &str, firm_id: &str) -> bool {
+        if let Some(owner) = self.agent_alias_index.get(alias) {
+            return owner != firm_id;
         }
-        if let Some(actor_owner) = self
-            .bots
+        // Fallback for direct test/manual registry mutation outside normal
+        // register/hydration hooks: only checks registered ids/actors.
+        self.bots
             .bots
             .iter()
-            .filter(|(_, bot)| bot.actor_id.trim() == alias)
-            .map(|(id, _)| id)
-            .min()
-            .cloned()
-        {
-            owner = Some(match owner {
-                Some(old) => old.min(actor_owner),
-                None => actor_owner,
-            });
-        }
-        owner
+            .find(|(id, bot)| id.as_str() != firm_id && bot.actor_id.trim() == alias)
+            .is_some()
+            || self.bots.bots.contains_key(alias) && alias != firm_id
     }
 
-    fn alias_claimed_by_other_firm(&self, alias: &str, firm_id: &str) -> bool {
-        self.alias_owner_claim(alias)
-            .is_some_and(|owner| owner != firm_id)
-    }
-
-    /// Canonical actor aliases for `firm_id`, resolved from the bot/agent
-    /// registry plus safe firm-specific legacy aliases. Never includes another
-    /// firm's actor or generic legacy venue seed actors.
+    /// Canonical actor aliases for `firm_id`, resolved from the indexed
+    /// bot/archive registry plus safe firm-specific legacy aliases. Never
+    /// includes another firm's actor or generic legacy venue seed actors.
     #[must_use]
     pub fn firm_actor_aliases(&self, firm_id: &str) -> Vec<String> {
         let firm_id = firm_id.trim();
@@ -159,6 +390,8 @@ impl World {
         };
         if let Some(bot) = self.bots.bots.get(firm_id) {
             push(bot.actor_id.clone());
+        } else if let Some(former) = self.bots.former_agents.get(firm_id) {
+            push(former.actor_id.clone());
         }
         for alias in self.firm_legacy_aliases(firm_id) {
             push(alias);
@@ -167,9 +400,10 @@ impl World {
         aliases
     }
 
-    /// Canonical actor id for `firm_id`: the registered actor when present,
-    /// otherwise a safe firm-specific legacy alias (preferring an existing
-    /// venue account). Generic legacy venue actors never resolve to a firm.
+    /// Canonical actor id for `firm_id`: the registered/archived actor when
+    /// present, otherwise a safe firm-specific legacy alias (preferring an
+    /// existing venue account). Generic legacy venue actors never resolve to
+    /// a firm.
     #[must_use]
     pub fn firm_actor_id(&self, firm_id: &str) -> Option<String> {
         let firm_id = firm_id.trim();
@@ -185,12 +419,13 @@ impl World {
             if !actor.is_empty() && aliases.iter().any(|alias| alias == actor) {
                 return Some(actor.to_string());
             }
+        } else if let Some(former) = self.bots.former_agents.get(firm_id) {
+            let actor = former.actor_id.trim();
+            if !actor.is_empty() && aliases.iter().any(|alias| alias == actor) {
+                return Some(actor.to_string());
+            }
         }
-        let preferred = if self.firm_is_analyst(firm_id) {
-            format!("bot_analyst_{firm_id}")
-        } else {
-            format!("bot_{firm_id}")
-        };
+        let preferred = canonical_actor_id(firm_id, self.firm_is_analyst(firm_id));
         if aliases.iter().any(|alias| alias == &preferred) {
             return Some(preferred);
         }
@@ -203,13 +438,54 @@ impl World {
         aliases.into_iter().next()
     }
 
-    /// Reverse lookup from an actor id or safe firm alias to its owning firm.
+    /// Active firms matching one archetype, sorted by id.
+    #[must_use]
+    pub fn active_agent_profiles_by_archetype(&self, archetype: &str) -> Vec<FirmProfile> {
+        self.active_firm_profiles()
+            .into_iter()
+            .filter(|firm| firm.archetype == archetype)
+            .collect()
+    }
+
+    /// Active firms matching one capital tier (exact), sorted by id.
+    #[must_use]
+    pub fn active_agent_profiles_by_tier(&self, tier: u8) -> Vec<FirmProfile> {
+        self.active_firm_profiles()
+            .into_iter()
+            .filter(|firm| firm.capital_tier == tier)
+            .collect()
+    }
+
+    /// Archived former agents matching one archetype, sorted by id.
+    #[must_use]
+    pub fn former_agents_by_archetype(&self, archetype: &str) -> Vec<FormerAgent> {
+        let mut formers: Vec<FormerAgent> = self
+            .bots
+            .former_agents
+            .values()
+            .filter(|former| former.archetype == archetype)
+            .cloned()
+            .collect();
+        formers.sort_by(|a, b| a.id.cmp(&b.id));
+        formers
+    }
+
+    /// Reverse lookup from an actor id or safe firm alias to its owning firm
+    /// using the transient alias/actor index (with bounded fallback only for
+    /// manually mutated registries).
     #[must_use]
     pub fn firm_id_for_actor_alias(&self, actor_id: &str) -> Option<String> {
         let actor_id = actor_id.trim();
         if actor_id.is_empty() || crate::venues::is_legacy_venue_seed_actor(actor_id) {
             return None;
         }
+        if let Some(firm_id) = self.agent_actor_index.get(actor_id) {
+            return Some(firm_id.clone());
+        }
+        if let Some(firm_id) = self.agent_alias_index.get(actor_id) {
+            return Some(firm_id.clone());
+        }
+        // Fallback for direct registry mutation in tests/legacy tools.
         if let Some((firm_id, _)) = self
             .bots
             .bots
@@ -218,60 +494,206 @@ impl World {
         {
             return Some(firm_id.clone());
         }
+        if let Some((firm_id, _)) = self
+            .bots
+            .former_agents
+            .iter()
+            .find(|(_, former)| former.actor_id.trim() == actor_id)
+        {
+            return Some(firm_id.clone());
+        }
         self.bots
             .bots
             .keys()
+            .chain(self.bots.former_agents.keys())
             .find(|firm_id| {
-                self.firm_actor_aliases(firm_id)
-                    .iter()
-                    .any(|alias| alias == actor_id)
+                actor_id == firm_id.as_str()
+                    || actor_id == format!("bot_{firm_id}")
+                    || actor_id == format!("firm_{firm_id}")
+                    || (self.firm_is_analyst(firm_id)
+                        && actor_id == format!("bot_analyst_{firm_id}"))
             })
             .cloned()
     }
 
-    /// Whether an actor belongs to a registered firm that is no longer active.
+    /// Whether an actor belongs to a firm/archive account that is no longer
+    /// active. Resolves canonical actors and legacy aliases alike.
     #[must_use]
     pub fn firm_actor_is_inactive(&self, actor_id: &str) -> bool {
+        let actor_id = actor_id.trim();
+        if actor_id.is_empty() {
+            return false;
+        }
+        if let Some(firm_id) = self.firm_id_for_actor_alias(actor_id) {
+            if let Some(former) = self.bots.former_agents.get(&firm_id) {
+                return !former.status.is_active();
+            }
+            if let Some(bot) = self.bots.bots.get(&firm_id) {
+                return !bot.agent_status().is_active()
+                    || self.leagues.bankrupt_firms.contains(&firm_id);
+            }
+            return false;
+        }
+        // Direct actor matches (including inactive bots not yet indexed).
         self.bots
             .bots
             .values()
-            .any(|bot| bot.actor_id.trim() == actor_id.trim() && !bot.agent_status().is_active())
+            .any(|bot| bot.actor_id.trim() == actor_id && !bot.agent_status().is_active())
+            || self
+                .bots
+                .former_agents
+                .values()
+                .any(|former| former.actor_id.trim() == actor_id && !former.status.is_active())
     }
 
-    /// Public firm display name resolved from content or the bot registry.
+    /// Central venue/scheduler inactive-actor guard. Profiles must not be
+    /// retired and archived/bankrupt/retired agent actors are rejected.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::ProfileRetired`] when the actor cannot act.
+    pub fn ensure_actor_can_act(&self, actor_id: &str) -> Result<(), WorldError> {
+        if let Some(profile) = self.profile(actor_id) {
+            if profile.retired {
+                return Err(WorldError::ProfileRetired);
+            }
+            return Ok(());
+        }
+        if self.firm_actor_is_inactive(actor_id) {
+            return Err(WorldError::ProfileRetired);
+        }
+        Ok(())
+    }
+
+    /// Lifecycle status label for any resolvable firm (`active`, `former`,
+    /// `bankrupt`, `retired`) or `None` for unknown ids.
+    #[must_use]
+    pub fn firm_status(&self, firm_id: &str) -> Option<AgentStatus> {
+        let firm_id = firm_id.trim();
+        if let Some(bot) = self.bots.bots.get(firm_id) {
+            if self.leagues.bankrupt_firms.contains(firm_id) {
+                return Some(AgentStatus::Bankrupt);
+            }
+            return Some(bot.agent_status());
+        }
+        if let Some(former) = self.bots.former_agents.get(firm_id) {
+            return Some(former.status);
+        }
+        self.leagues.content.firm(firm_id).map(|_| {
+            if self.leagues.bankrupt_firms.contains(firm_id) {
+                AgentStatus::Bankrupt
+            } else {
+                AgentStatus::Active
+            }
+        })
+    }
+
+    /// Whether `firm_id` currently resolves to an active agent/content firm.
+    #[must_use]
+    pub fn firm_is_active(&self, firm_id: &str) -> bool {
+        self.firm_status(firm_id)
+            .is_some_and(AgentStatus::is_active)
+    }
+
+    /// Resolves a firm profile from active registry, archive or content.
+    /// Active/registered agents take precedence over static content.
+    #[must_use]
+    pub fn firm_profile(&self, firm_id: &str) -> Option<FirmProfile> {
+        let firm_id = firm_id.trim();
+        if let Some(bot) = self.bots.bots.get(firm_id) {
+            return Some(firm_profile_from_bot(bot));
+        }
+        if let Some(former) = self.bots.former_agents.get(firm_id) {
+            return Some(firm_profile_from_former(former));
+        }
+        self.leagues.content.firm(firm_id).cloned()
+    }
+
+    /// Active firm profiles for dynamic views. Falls back to static content
+    /// only when the agent ecosystem has never been initialized/seeded.
+    #[must_use]
+    pub fn active_firm_profiles(&self) -> Vec<FirmProfile> {
+        if self.bots.bots.is_empty() && self.bots.former_agents.is_empty() && !self.bots.initialized
+        {
+            let mut firms: Vec<FirmProfile> = self
+                .leagues
+                .content
+                .firms
+                .iter()
+                .filter(|firm| !self.leagues.bankrupt_firms.contains(&firm.id))
+                .cloned()
+                .collect();
+            firms.sort_by(|a, b| a.id.cmp(&b.id));
+            return firms;
+        }
+        let mut firms: Vec<FirmProfile> = self
+            .bots
+            .bots
+            .values()
+            .filter(|bot| {
+                bot.agent_status().is_active() && !self.leagues.bankrupt_firms.contains(&bot.id)
+            })
+            .map(firm_profile_from_bot)
+            .collect();
+        firms.sort_by(|a, b| a.id.cmp(&b.id));
+        firms
+    }
+
+    /// Active agent firm ids matching any archetype in `archetypes`, sorted.
+    #[must_use]
+    pub fn active_agent_ids_by_archetypes(&self, archetypes: &[&str]) -> Vec<String> {
+        if self.bots.bots.is_empty() && self.bots.former_agents.is_empty() && !self.bots.initialized
+        {
+            let mut ids: Vec<String> = self
+                .leagues
+                .content
+                .firms
+                .iter()
+                .filter(|firm| {
+                    archetypes.contains(&firm.archetype.as_str())
+                        && !self.leagues.bankrupt_firms.contains(&firm.id)
+                })
+                .map(|firm| firm.id.clone())
+                .collect();
+            ids.sort();
+            return ids;
+        }
+        let mut ids: Vec<String> = self
+            .bots
+            .bots
+            .values()
+            .filter(|bot| {
+                bot.agent_status().is_active()
+                    && archetypes.contains(&bot.archetype.as_str())
+                    && !self.leagues.bankrupt_firms.contains(&bot.id)
+            })
+            .map(|bot| bot.id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    /// Public firm display name resolved from registry/archive/content.
     #[must_use]
     pub fn firm_display_name(&self, firm_id: &str) -> String {
-        if let Some(firm) = self.leagues.content.firm(firm_id)
+        if let Some(firm) = self.firm_profile(firm_id)
             && !firm.name.trim().is_empty()
         {
-            return firm.name.clone();
-        }
-        if let Some(bot) = self.bots.bots.get(firm_id)
-            && !bot.name.trim().is_empty()
-        {
-            return bot.name.clone();
+            return firm.name;
         }
         firm_id.to_string()
     }
 
-    /// Home categories for a firm from content or the bot registry.
+    /// Home categories for a firm from registry/archive/content.
     #[must_use]
     pub fn firm_home_categories(&self, firm_id: &str) -> Vec<String> {
-        self.leagues
-            .content
-            .firm(firm_id)
-            .map(|firm| firm.home_categories.clone())
-            .or_else(|| {
-                self.bots
-                    .bots
-                    .get(firm_id)
-                    .map(|bot| bot.home_categories.clone())
-            })
-            .unwrap_or_default()
+        self.firm_profile(firm_id)
+            .map_or_else(Vec::new, |firm| firm.home_categories)
     }
 
-    /// Rebuilds derived runtime indexes after snapshot decode/hydration while
-    /// preserving the persisted bot registry and actor accounts.
+    /// Rebuilds derived runtime indexes after snapshot decode/hydration,
+    /// registry initialization and lifecycle transitions while preserving the
+    /// persisted bot registry and actor accounts.
     pub(crate) fn rebuild_agent_indexes(&mut self) {
         self.inventory.ensure_owner_index();
         let accounts: Vec<(String, i64)> = self
@@ -286,9 +708,106 @@ impl World {
                 .bots
                 .values()
                 .any(|bot| bot.actor_id.trim() == actor_id)
+                || self
+                    .bots
+                    .former_agents
+                    .values()
+                    .any(|former| former.actor_id.trim() == actor_id)
             {
                 self.market.actor_cash.insert(actor_id, market_cents);
             }
         }
+        self.rebuild_agent_alias_indexes();
+    }
+
+    /// Incrementally indexes one newly registered bot's actor and legacy
+    /// aliases without scanning the full registry.
+    pub(crate) fn index_bot_aliases(&mut self, firm_id: &str, actor_id: &str, is_analyst: bool) {
+        let actor = actor_id.trim();
+        if !actor.is_empty() && !crate::venues::is_legacy_venue_seed_actor(actor) {
+            self.agent_actor_index
+                .entry(actor.to_string())
+                .or_insert_with(|| firm_id.to_string());
+            self.agent_alias_index
+                .entry(actor.to_string())
+                .or_insert_with(|| firm_id.to_string());
+        }
+        self.agent_alias_index
+            .entry(firm_id.to_string())
+            .or_insert_with(|| firm_id.to_string());
+        if is_analyst {
+            let alias = format!("bot_analyst_{firm_id}");
+            if !crate::venues::is_legacy_venue_seed_actor(&alias) {
+                self.agent_alias_index
+                    .entry(alias)
+                    .or_insert_with(|| firm_id.to_string());
+            }
+        }
+        for alias in [format!("bot_{firm_id}"), format!("firm_{firm_id}")] {
+            if !crate::venues::is_legacy_venue_seed_actor(&alias) {
+                self.agent_alias_index
+                    .entry(alias)
+                    .or_insert_with(|| firm_id.to_string());
+            }
+        }
+    }
+
+    /// Rebuilds transient O(1) actor/alias → firm indexes without touching
+    /// accounts or world revision.
+    pub(crate) fn rebuild_agent_alias_indexes(&mut self) {
+        let mut actor_index = std::collections::BTreeMap::new();
+        let mut alias_index = std::collections::BTreeMap::new();
+        let mut entries: Vec<(&String, &BotFirm)> = self.bots.bots.iter().collect();
+        entries.sort_by(|a, b| a.0.cmp(b.0));
+        for (firm_id, bot) in &entries {
+            let actor = bot.actor_id.trim();
+            if !actor.is_empty() && !crate::venues::is_legacy_venue_seed_actor(actor) {
+                actor_index
+                    .entry(actor.to_string())
+                    .or_insert_with(|| (*firm_id).clone());
+                alias_index
+                    .entry(actor.to_string())
+                    .or_insert_with(|| (*firm_id).clone());
+            }
+        }
+        let mut formers: Vec<(&String, &FormerAgent)> = self.bots.former_agents.iter().collect();
+        formers.sort_by(|a, b| a.0.cmp(b.0));
+        for (firm_id, former) in &formers {
+            let actor = former.actor_id.trim();
+            if !actor.is_empty() && !crate::venues::is_legacy_venue_seed_actor(actor) {
+                actor_index
+                    .entry(actor.to_string())
+                    .or_insert_with(|| (*firm_id).clone());
+                alias_index
+                    .entry(actor.to_string())
+                    .or_insert_with(|| (*firm_id).clone());
+            }
+        }
+        for (firm_id, _) in &entries {
+            alias_index
+                .entry((*firm_id).clone())
+                .or_insert_with(|| (*firm_id).clone());
+            for alias in self.firm_legacy_aliases(firm_id) {
+                if !crate::venues::is_legacy_venue_seed_actor(&alias) {
+                    alias_index
+                        .entry(alias)
+                        .or_insert_with(|| (*firm_id).clone());
+                }
+            }
+        }
+        for (firm_id, _) in &formers {
+            alias_index
+                .entry((*firm_id).clone())
+                .or_insert_with(|| (*firm_id).clone());
+            for alias in self.firm_legacy_aliases(firm_id) {
+                if !crate::venues::is_legacy_venue_seed_actor(&alias) {
+                    alias_index
+                        .entry(alias)
+                        .or_insert_with(|| (*firm_id).clone());
+                }
+            }
+        }
+        self.agent_actor_index = actor_index;
+        self.agent_alias_index = alias_index;
     }
 }

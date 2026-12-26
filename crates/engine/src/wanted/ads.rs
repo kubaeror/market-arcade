@@ -213,6 +213,7 @@ impl crate::world::World {
         request: &WantedAdRequest,
         now_ms: i64,
     ) -> Result<WantedAd, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let profile = self
             .profile(profile_id)
             .ok_or(WorldError::ProfileNotFound)?;
@@ -290,6 +291,7 @@ impl crate::world::World {
         request: &WantedAdRequest,
         now_ms: i64,
     ) -> Result<WantedAd, WorldError> {
+        self.ensure_actor_can_act(poster_id)?;
         validate_ad_request(self, request)?;
         if self.profile(poster_id).is_some() {
             return self.create_wanted_ad(poster_id, request, now_ms);

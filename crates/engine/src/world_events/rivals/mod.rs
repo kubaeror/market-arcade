@@ -91,8 +91,37 @@ impl World {
         tier.clamp(1, 3)
     }
 
+    fn rival_path_archetypes(path: &str) -> &'static [&'static str] {
+        match path {
+            "curator" => &[
+                "collector_fund",
+                "unboxer_alchemist",
+                "flipper",
+                "casual_cohort",
+            ],
+            "syndicate" => &[
+                "whale",
+                "market_maker",
+                "flipper",
+                "collector_fund",
+                "sniper",
+            ],
+            "signal" => &["analyst", "whale", "flipper", "collector_fund"],
+            _ => &[
+                "market_maker",
+                "flipper",
+                "sniper",
+                "collector_fund",
+                "whale",
+                "casual_cohort",
+                "unboxer_alchemist",
+            ],
+        }
+    }
+
     /// Deterministic rival assignment computation (no mutation). 1–3 distinct
-    /// non-contact bot firms from the path/tier pool, excluding bankrupt firms.
+    /// active generated/founder agents (or content fallback before population
+    /// initialization) matching path/tier, excluding archived/bankrupt firms.
     #[must_use]
     pub fn compute_rival_assignment(
         &self,
@@ -101,35 +130,35 @@ impl World {
         tier: u8,
         now_ms: i64,
     ) -> Vec<RivalAssignment> {
-        let pool = self
-            .leagues
-            .content
-            .pool(path, tier)
-            .or_else(|| self.leagues.content.pool(path, 1));
-        let mut candidates: Vec<String> = pool
-            .map(|pool| pool.candidate_ids.clone())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|id| {
-                self.leagues.content.firm(id).is_some()
-                    && !self.leagues.bankrupt_firms.contains(id)
-                    && !id.starts_with("contact_")
+        let archetypes = Self::rival_path_archetypes(path);
+        let firms = self.active_firm_profiles();
+        let mut candidates: Vec<String> = firms
+            .iter()
+            .filter(|firm| {
+                !firm.id.starts_with("contact_")
+                    && archetypes.contains(&firm.archetype.as_str())
+                    && firm.capital_tier.abs_diff(tier) <= 1
             })
+            .map(|firm| firm.id.clone())
             .collect();
         if candidates.is_empty() {
-            candidates = self
-                .leagues
-                .content
-                .firms
+            candidates = firms
                 .iter()
                 .filter(|firm| {
-                    !self.leagues.bankrupt_firms.contains(&firm.id)
-                        && !firm.id.starts_with("contact_")
-                        && firm.capital_tier.abs_diff(tier) <= 1
+                    !firm.id.starts_with("contact_")
+                        && archetypes.contains(&firm.archetype.as_str())
                 })
                 .map(|firm| firm.id.clone())
                 .collect();
         }
+        if candidates.is_empty() {
+            candidates = firms
+                .iter()
+                .filter(|firm| !firm.id.starts_with("contact_"))
+                .map(|firm| firm.id.clone())
+                .collect();
+        }
+        candidates.retain(|id| self.firm_is_active(id));
         candidates.sort();
         candidates.dedup();
         if candidates.is_empty() {
@@ -172,10 +201,9 @@ impl World {
             .cloned()
             .unwrap_or_default();
         let needs_reassign = existing.is_empty()
-            || existing.iter().any(|assignment| {
-                self.leagues.content.firm(&assignment.firm_id).is_none()
-                    || self.leagues.bankrupt_firms.contains(&assignment.firm_id)
-            });
+            || existing
+                .iter()
+                .any(|assignment| !self.firm_is_active(&assignment.firm_id));
         if !needs_reassign {
             return existing;
         }
@@ -188,11 +216,7 @@ impl World {
         let had_existing = !existing.is_empty();
         for (index, assignment) in assignments.iter().enumerate() {
             if index == 0 || !had_existing {
-                let firm_name = self
-                    .leagues
-                    .content
-                    .firm(&assignment.firm_id)
-                    .map_or_else(|| assignment.firm_id.clone(), |firm| firm.name.clone());
+                let firm_name = self.firm_display_name(&assignment.firm_id);
                 let subject = if had_existing {
                     "A new rival enters the floor"
                 } else {
@@ -372,9 +396,7 @@ impl World {
             }
         }
         let tier = self
-            .leagues
-            .content
-            .firm(firm_id)
+            .firm_profile(firm_id)
             .map_or(2, |firm| firm.capital_tier);
         if !found {
             return match tier {

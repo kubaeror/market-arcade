@@ -47,6 +47,7 @@ impl World {
     }
 
     fn credit_validate_actor(&self, actor_id: &str) -> Result<(), WorldError> {
+        self.ensure_actor_can_act(actor_id)?;
         if let Some(profile) = self.profile(actor_id) {
             if profile.retired {
                 return Err(WorldError::ProfileRetired);

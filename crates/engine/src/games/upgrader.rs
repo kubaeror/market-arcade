@@ -394,6 +394,7 @@ fn parse_target_cursor(cursor: &str) -> Result<usize, WorldError> {
 
 impl World {
     fn ensure_active_games_profile(&self, profile_id: &str) -> Result<(), WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let profile = self
             .profile(profile_id)
             .ok_or(WorldError::ProfileNotFound)?;

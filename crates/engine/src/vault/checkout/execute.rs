@@ -37,6 +37,7 @@ impl crate::world::World {
         request: &CheckoutRequest,
         now_ms: i64,
     ) -> Result<CheckoutResult, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let preview = self.preview_checkout(profile_id, request)?;
         if !preview.changed_lines.is_empty() && !request.accept_changed {
             return Err(WorldError::VaultCheckoutConflict {

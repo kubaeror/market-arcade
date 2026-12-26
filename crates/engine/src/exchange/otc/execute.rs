@@ -21,6 +21,7 @@ impl crate::world::World {
         request: &OtcQuoteRequest,
         now_ms: i64,
     ) -> Result<OtcExecution, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         self.execute_otc_inner(profile_id, request, now_ms)
     }
 

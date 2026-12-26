@@ -115,6 +115,7 @@ impl From<WorldError> for ApiError {
                 | WorldError::OfferNotFound
                 | WorldError::WantedAdNotFound | WorldError::QuietDealNotFound
                 | WorldError::LotNotFound | WorldError::EventNotFound(_)
+                | WorldError::AgentNotFound(_)
                 | WorldError::RivalNotFound(_) | WorldError::ChallengeNotFound(_)
                 | WorldError::PredictionMarketNotFound(_)
                 | WorldError::GameCaseNotFound(_) => NOT_FOUND;

@@ -21,6 +21,7 @@ impl crate::world::World {
         amount_cents: i64,
         now_ms: i64,
     ) -> Result<Lot, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         if let Some(profile) = self.profile(profile_id) {
             if profile.retired {
                 return Err(WorldError::ProfileRetired);
@@ -206,6 +207,7 @@ impl crate::world::World {
         lot_id: &str,
         now_ms: i64,
     ) -> Result<Lot, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         if let Some(profile) = self.profile(profile_id) {
             if profile.retired {
                 return Err(WorldError::ProfileRetired);

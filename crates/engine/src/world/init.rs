@@ -438,6 +438,8 @@ pub fn initialize_new_world_with_pricebook(
         ticks_processed: 0,
         bots: BotsState::default(),
         agent_identities: content.agent_identities.clone(),
+        agent_actor_index: BTreeMap::new(),
+        agent_alias_index: BTreeMap::new(),
         market: MarketState::from_catalog(catalog),
         market_maker: crate::market::MarketMakerVenueState::default(),
         applied_pricebook: None,
@@ -491,6 +493,7 @@ pub fn initialize_new_world_with_pricebook(
         // Enabled population seeding is profile-independent (T28).
         world.initialize_agent_population(now_ms, false);
     }
+    world.rebuild_agent_indexes();
     world.reconcile_supply_ledger_from_world()?;
     world.validate_invariants()?;
     Ok((world, pricebook_outcome))

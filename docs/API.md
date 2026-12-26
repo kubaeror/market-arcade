@@ -474,6 +474,8 @@ variable (otherwise `404 not_found`).
 | Method | Path | Auth | Handler |
 | --- | --- | --- | --- |
 | `GET` | `/api/actors` | public | `routes::actors::list_actors` |
+| `GET` | `/api/agents` | public | `routes::directory::list_agents` |
+| `GET` | `/api/agents/{id}` | public | `routes::directory::agent_profile` |
 | `GET` | `/api/analyst/consensus` | public | `consensus` |
 | `GET` | `/api/analyst/sentiment` | public | `sentiment` |
 | `GET` | `/api/armory` | optional cookie | `status` |
@@ -753,7 +755,7 @@ server-side.
 | 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
-| 404 Not Found | `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
+| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
 | 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
@@ -1185,18 +1187,52 @@ target_real_ms}` (or `null` when idle). Task 11 also adds `regime`,
 
 ## Profiles
 
+### `GET /api/agents`
+
+Public generated/registered agent directory (no auth; no private account,
+order, balance or raw actor-id fields). Query parameters: `query` (optional
+case-insensitive search over id/slug/name/archetype/tagline/bio/initials, max
+100 chars), `archetype` (optional canonical archetype id), `status` (optional
+`active` | `former` | `bankrupt` | `retired` | `all`; `former` matches every
+archived non-active agent), `limit` (default 20, clamped to 100), and `cursor`
+(exclusive id cursor for stable id-ascending tie-break pagination). Invalid
+parameters return `400 invalid_request`.
+
+**200 OK** — `items` holds public agent profiles: `id, slug, name, archetype,
+archetype_label, initials, avatar_color, tagline, bio, strategy_traits,
+home_categories, risk_profile, capital_tier, status, is_former, is_analyst,
+joined_at_ms, became_former_at_ms, tenure_ms, public_stats {prints,
+volume_cents, buy_cents, sell_cents, last_print_ms, skus[<=12]}` and
+`recent_prints[<=8]` (`tape_id, world_time_ms, sku, item_name, qty,
+unit_price_cents, gross_cents, venue, role, counterparty_name`). Response
+envelope is `{items, total, limit, next_cursor, revision, world_time_ms}`.
+Archived former/bankrupt/retired agents remain listed and resolvable via
+bounded `FormerAgent` tombstones (capped by
+`simulation.population.max_archived`, deterministic oldest-first pruning).
+
+### `GET /api/agents/{id}`
+
+Public agent profile for any active or archived agent id (no auth; same
+non-private fields as the directory item, flattened under the response root
+with `revision` and `world_time_ms`). Unknown ids return
+`404 agent_not_found`; retired/bankrupt agents return their archived status,
+`is_former: true` and bounded public tape history.
+
 ### `GET /api/actors`
 
 Public actor display-name directory used by frontend feeds (Global Tape, Whale
 Watch, Prediction Tape, Pedigree, Wanted/Exchange history) so raw actor ids
 never need to be rendered as primary copy. No auth. Lists non-retired profiles,
-named bot firms, contacts (`contact_*`), house desks (`vault_trade_desk` /
-`trade_desk`, `vault_retail`, `vault_buyback`, `vault_treasury`,
-`vault_liquidation_desk`), the backed market maker (when seeded) and the legacy
-venue bots. Retired profiles and unknown actors are never included. Entries are
-sorted by id. Responses carry a strong `ETag` with
-`Cache-Control: public, no-cache, must-revalidate` and honor `If-None-Match`
-with `304 Not Modified` (no viewer-specific fields, no `Vary: Cookie`).
+active and archived bot/former firms, contacts (`contact_*`), house desks
+(`vault_trade_desk` / `trade_desk`, `vault_retail`, `vault_buyback`,
+`vault_treasury`, `vault_liquidation_desk`), the backed market maker (when
+seeded) and the legacy venue bots. Retired profiles and unknown actors are
+never included. Entries are sorted by id. Bounded query params: `limit`
+(default 100, clamped to 200), `cursor` (exclusive id), `query` (id/name
+search) and `kind` (`profile` | `bot` | `contact` | `venue`). Responses carry
+a strong `ETag` with `Cache-Control: public, no-cache, must-revalidate` and
+honor `If-None-Match` with `304 Not Modified` (no viewer-specific fields, no
+`Vary: Cookie`).
 
 **200 OK**
 
@@ -1208,6 +1244,8 @@ with `304 Not Modified` (no viewer-specific fields, no `Vary: Cookie`).
     { "id": "vault_retail", "name": "VAULT730 Store", "kind": "venue" }
   ],
   "total": 3,
+  "limit": 100,
+  "next_cursor": null,
   "revision": 2,
   "world_time_ms": 1766210000000
 }
@@ -5485,12 +5523,19 @@ stackables + 56 unique variants = 284 available + 4 locked; non-tradable keys,
 collectibles and souvenir-only stickers are excluded; see
 `/api/exchange/trade/items`).
 
-- `GET /api/exchange/partners` — public list `{ items: PartnerInfo[], total,
-  revision, world_time_ms }`; `PartnerInfo` includes `id`, `actor_id`, `kind`,
-  `model`, `contact?`, `profile_id?`, `unlocked`, `name`, `margin_bps`,
+- `GET /api/exchange/partners` — public bounded page `{ items: PartnerInfo[],
+  total, limit, next_cursor, revision, world_time_ms }`. Query parameters:
+  `query` (case-insensitive id/name/archetype search, max 100 chars), `limit`
+  (default 100, clamped to 200; `0`/malformed → `400 invalid_request`) and
+  `cursor` (exclusive id, max 160 chars). Active generated/founder agents are
+  first-class partners on their canonical actor accounts; archived/retired or
+  bankrupt agents are excluded. Deterministic id-ascending order/tie-break.
+  `PartnerInfo` includes `id`, `actor_id`, `kind`, `model`, `contact?`,
+  `profile_id?`, `unlocked`, `name`, `margin_bps`,
   `counter_max_shortfall_bps`, `vault_balance_cents`, `inventory_positions`.
 - `GET /api/exchange/partners/{partnerId}` — public `{ partner, inventory,
-  revision, world_time_ms }`. Inventory rows: `kind` (`instance`/`stack`),
+  revision, world_time_ms }`; inventory uses the transient owner index and is
+  capped to 500 deterministic rows. Inventory rows: `kind` (`instance`/`stack`),
   `instance_id?`, `sku`, `qty`, `float_micro?`, `wear?`, `edition?`,
   `pattern_tier?`, `sticker_count`, `sticker_slots`, `sticker_slots_free`,
   `fvm_cents`, `partner_value_cents`
@@ -6887,12 +6932,15 @@ Endpoints:
   `404 sku_not_found` when unknown or non-tradable), `category`, `page`,
   `per_page`/`limit` (1..=500, default 100). Returns non-tradable-excluded
   `{items: [ConsensusSnapshot], total, page, per_page, total_pages, day,
-  analysts, revision, world_time_ms}` sorted by SKU. `GET
+  analysts, revision, world_time_ms}` sorted by SKU. `analysts` is resolved
+  from active registered analyst agents (generated/founder) with content
+  persona fallback only before population initialization. `GET
   /api/market/items/{sku}` embeds `consensus: ConsensusSnapshot | null` for
   tradable SKUs.
 - `GET /api/analyst/sentiment` — public, read-only; flattened `{day,
   bullish_bps, bearish_bps, neutral_bps, sample_size, updated_at_ms,
-  analysts, revision, world_time_ms}`.
+  analysts, revision, world_time_ms}`; sentiment samples active registered
+  firms (content fallback before initialization).
 
 ### Trader leagues, seasons and leaderboard
 
@@ -6949,12 +6997,17 @@ Endpoints:
   unranked with no penalty; returns `{revision, world_time_ms, left:true,
   membership: LeagueMembership}`; `409 not_in_league` if absent.
 - `GET /api/leaderboard` — public, read-only; query `type` (`all`/`profiles`/
-  `bots`, invalid → `400 invalid_request`), optional `division`. Returns
+  `bots`, invalid → `400 invalid_request`), optional `division`, `query`
+  (case-insensitive participant id/name search, max 100 chars), `limit`
+  (default 100, clamped to 200; `0`/malformed → `400 invalid_request`) and
+  `cursor` (exclusive `participant_id` in the current sorted order). Returns
   flattened `{items: [{rank, participant_id, participant_type, name,
   initials, avatar_color, archetype, difficulty, division_id, titles,
   net_worth_cents, change_7d_cents, week_score_cents, external_inflow_cents}],
-  total, profiles_count, bots_count, revision, world_time_ms}` sorted by net
-  worth; bots use Task 11 snapshots or deterministic tier values.
+  total, limit, next_cursor, profiles_count, bots_count, revision,
+  world_time_ms}` sorted by net worth; generated/founder agents participate
+  via live agent accounts and archived former agents remain resolvable in
+  historical rows/obituaries.
 
 ### Task 9 error code additions
 

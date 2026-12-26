@@ -235,7 +235,7 @@ impl World {
             .collect();
         let mut rivals = Vec::new();
         for assignment in &assignments {
-            let Some(firm) = self.leagues.content.firm(&assignment.firm_id) else {
+            let Some(firm) = self.firm_profile(&assignment.firm_id) else {
                 continue;
             };
             let stats = self.rival_public_tape_stats(&assignment.firm_id);
@@ -254,7 +254,7 @@ impl World {
                 .filter(|message| message.rival_id == assignment.firm_id)
                 .cloned()
                 .collect();
-            let mut view = self.rival_view(firm, &stats, now_ms, challenges, messages);
+            let mut view = self.rival_view(&firm, &stats, now_ms, challenges, messages);
             view.assigned_at_ms = assignment.assigned_at_ms;
             view.path.clone_from(&assignment.path);
             view.ledger = ledger;

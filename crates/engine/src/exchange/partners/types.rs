@@ -11,6 +11,27 @@ use super::super::state::PartnerRef;
 /// another partner can never be a guaranteed riskless profit.
 pub const PARTNER_RECEIVE_CAP_BPS: i64 = 8_500;
 
+/// Default bounded Exchange partner page size.
+pub const PARTNER_PAGE_DEFAULT_LIMIT: usize = 100;
+/// Maximum bounded Exchange partner page size.
+pub const PARTNER_PAGE_MAX_LIMIT: usize = 200;
+/// Maximum partner inventory rows returned by one detail query.
+pub const PARTNER_INVENTORY_MAX_ITEMS: usize = 500;
+
+/// One bounded, stable-cursor Exchange partner page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartnerPage {
+    /// Partner entries on this page sorted by id.
+    pub items: Vec<PartnerInfo>,
+    /// Total matching partners ignoring the cursor.
+    pub total: usize,
+    /// Effective page limit.
+    pub limit: usize,
+    /// Exclusive id cursor for the next page, when more remain.
+    #[serde(default)]
+    pub next_cursor: Option<String>,
+}
+
 /// Direction of an item relative to the partner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PartnerItemSide {

@@ -84,12 +84,7 @@ impl World {
         );
         let rival = params.rival_firm_id.as_deref().map_or_else(
             || "the rival firm".to_string(),
-            |firm_id| {
-                self.leagues
-                    .content
-                    .firm(firm_id)
-                    .map_or_else(|| firm_id.to_string(), |firm| firm.name.clone())
-            },
+            |firm_id| self.firm_display_name(firm_id),
         );
         let threshold = params
             .threshold_cents
@@ -153,7 +148,7 @@ impl World {
         if matches!(
             template.resolve_kind.as_str(),
             "league_rank_top" | "profile_upper_half"
-        ) && (self.leagues.content.firms.is_empty() || !has_profile)
+        ) && (self.active_firm_profiles().is_empty() || !has_profile)
         {
             return None;
         }
@@ -267,12 +262,9 @@ impl World {
             }
             "league_rank_top" => {
                 let mut firms: Vec<String> = self
-                    .leagues
-                    .content
-                    .firms
-                    .iter()
-                    .map(|firm| firm.id.clone())
-                    .filter(|id| !self.leagues.bankrupt_firms.contains(id))
+                    .active_firm_profiles()
+                    .into_iter()
+                    .map(|firm| firm.id)
                     .collect();
                 firms.sort();
                 if firms.is_empty() {

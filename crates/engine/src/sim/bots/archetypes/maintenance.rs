@@ -201,6 +201,10 @@ impl World {
     pub fn on_sim_bots_maintenance(&mut self, tick_end_ms: i64) {
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
+        // Lifecycle scheduler (cadences from T28a config) runs every tick;
+        // the heavier accounting/bankruptcy maintenance below stays on its
+        // 72-tick cadence.
+        self.on_agent_lifecycle_tick(tick_end_ms);
         if tick_index % 72 != 0 || self.bots.last_maintenance_tick == Some(tick_index) {
             return;
         }
@@ -270,7 +274,7 @@ impl World {
                 .bots
                 .get(&firm_id)
                 .is_some_and(|bot| bot.last_report_week != week);
-            if needs_report && self.leagues.content.firm(&firm.id).is_some() {
+            if needs_report {
                 if let Some(bot) = self.bots.bots.get_mut(&firm_id) {
                     bot.last_report_week = week;
                 }
@@ -306,126 +310,8 @@ impl World {
                 }
             }
             if trigger {
-                self.bot_bankrupt(&firm_id, tick_end_ms);
+                let _ = self.bankrupt_agent(&firm_id, tick_end_ms);
             }
         }
-        // Spawn replacement entrants for former firms after 7 game days.
-        let formers: Vec<(String, String, Option<i64>)> = self
-            .bots
-            .bots
-            .values()
-            .filter(|bot| bot.status == "former" && bot.obituary_issued)
-            .map(|bot| {
-                (
-                    bot.id.clone(),
-                    bot.archetype.clone(),
-                    bot.became_former_at_ms,
-                )
-            })
-            .collect();
-        for (firm_id, archetype, became) in formers {
-            if became.is_some_and(|at| tick_end_ms.saturating_sub(at) >= 7 * DAY_MS) {
-                let _ = self.spawn_bot_entrant(&archetype, tick_end_ms);
-                if let Some(bot) = self.bots.bots.get_mut(&firm_id) {
-                    bot.became_former_at_ms = None;
-                }
-            }
-        }
-    }
-
-    pub(super) fn bot_bankrupt(&mut self, firm_id: &str, now_ms: i64) {
-        let Some(firm) = self.bots.bots.get(firm_id).cloned() else {
-            return;
-        };
-        if !firm.is_active() {
-            return;
-        }
-        self.bot_cancel_all_orders(firm_id, now_ms);
-        let has_loan = self
-            .credit
-            .accounts
-            .get(&firm.actor_id)
-            .is_some_and(|account| account.loan.is_some());
-        if has_loan {
-            self.credit_liquidate_actor(&firm.actor_id, now_ms);
-        }
-        // Liquidate unlocked stackables via VAULT730 buyback (respects quotas).
-        let stacks: Vec<(String, u64)> = self
-            .inventory
-            .stacks
-            .values()
-            .filter(|stack| {
-                stack.owner_id == firm.actor_id
-                    && stack.qty > 0
-                    && !stack.is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
-                    && !stack.is_collateral()
-                    && self.is_sku_tradable(&stack.sku)
-            })
-            .map(|stack| (stack.sku.clone(), stack.qty))
-            .collect();
-        for (sku, qty) in stacks.into_iter().take(6) {
-            let _ = self.bot_sell_vault_sku(firm_id, &sku, qty.min(5), now_ms);
-        }
-        // Unique items go to House Liquidation lots.
-        let unique_ids: Vec<String> = self
-            .inventory
-            .instances
-            .values()
-            .filter(|instance| {
-                instance.owner_id == firm.actor_id
-                    && !instance.is_escrowed()
-                    && !instance.is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
-                    && self.is_sku_tradable(&instance.sku)
-            })
-            .map(|instance| instance.id.clone())
-            .take(4)
-            .collect();
-        let mut lots_pending = 0u64;
-        if !unique_ids.is_empty() {
-            let fvm_sum: i64 = unique_ids
-                .iter()
-                .filter_map(|id| self.inventory.instances.get(id))
-                .map(|instance| {
-                    crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1)
-                })
-                .fold(0, i64::saturating_add);
-            let start = mul_div_sat(fvm_sum, 5_000, 10_000).max(1);
-            let buy_now = mul_div_sat(fvm_sum, 8_000, 10_000).max(start);
-            let duration = i64::try_from(
-                self.rules
-                    .lot_house
-                    .auction_durations_ms
-                    .first()
-                    .copied()
-                    .unwrap_or(21_600_000),
-            )
-            .unwrap_or(21_600_000)
-            .max(60_000);
-            let request = crate::lots::CreateLiquidationRequest {
-                title: format!("{} liquidation", firm.name),
-                description: "Failed firm inventory sold by the House Liquidation Desk."
-                    .to_string(),
-                instances: unique_ids,
-                start_price_cents: start,
-                reserve_price_cents: None,
-                buy_now_cents: Some(buy_now),
-                duration_ms: duration,
-                source: "liquidation:firm".to_string(),
-                stacks: Vec::new(),
-            };
-            if self
-                .create_liquidation_lot(&firm.actor_id, &request, now_ms)
-                .is_ok()
-            {
-                lots_pending = 1;
-            }
-        }
-        self.record_firm_bankruptcy(&firm.id, lots_pending, now_ms);
-        if let Some(bot) = self.bots.bots.get_mut(firm_id) {
-            bot.status = "former".to_string();
-            bot.became_former_at_ms = Some(now_ms);
-            bot.obituary_issued = true;
-        }
-        self.bots.total_bankruptcies = self.bots.total_bankruptcies.saturating_add(1);
     }
 }

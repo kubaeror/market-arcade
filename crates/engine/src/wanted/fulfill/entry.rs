@@ -20,6 +20,7 @@ impl crate::world::World {
         request: &WantedFulfillRequest,
         now_ms: i64,
     ) -> Result<WantedFulfillResult, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let profile = self
             .profile(profile_id)
             .ok_or(WorldError::ProfileNotFound)?;
@@ -42,6 +43,7 @@ impl crate::world::World {
         request: &WantedFulfillRequest,
         now_ms: i64,
     ) -> Result<WantedFulfillResult, WorldError> {
+        self.ensure_actor_can_act(seller_id)?;
         if let Some(ad) = self.wanted.ads.get(ad_id)
             && ad.status == WantedStatus::Open
             && ad.expires_at_ms <= self.world_time_ms

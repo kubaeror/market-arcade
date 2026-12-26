@@ -65,6 +65,9 @@ pub struct RivalView {
     /// Effective current weekly risk budget in cents.
     #[serde(default)]
     pub weekly_budget_cents: i64,
+    /// Lifecycle status (`active`, `former`, `bankrupt`, `retired`).
+    #[serde(default)]
+    pub status: String,
     pub assigned_at_ms: i64,
     pub path: String,
     pub ledger: RivalryLedgerEntry,
