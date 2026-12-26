@@ -35,17 +35,19 @@ fn offer_view(
     world: &engine::world::World,
     offer: engine::exchange::ExchangeOffer,
 ) -> ExchangeOfferView {
-    let mut seen = BTreeMap::new();
+    let mut seen: Vec<&str> = Vec::new();
     for id in offer
         .profile_gives_instances
         .iter()
         .chain(offer.profile_receives_instances.iter())
     {
-        seen.entry(id.as_str()).or_insert(());
+        if !seen.contains(&id.as_str()) {
+            seen.push(id.as_str());
+        }
     }
     let mut instance_details = Vec::with_capacity(seen.len());
-    for id in seen.keys() {
-        let Some(instance) = world.inventory.instances.get(*id) else {
+    for id in seen {
+        let Some(instance) = world.inventory.instances.get(id) else {
             continue;
         };
         let sku = instance.sku.clone();

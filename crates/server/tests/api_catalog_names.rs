@@ -107,7 +107,7 @@ async fn catalog_names_are_exposed_on_preview_history_offer_and_wanted_payloads(
     let partner = get(&app, "/api/exchange/partners/trade_desk", None).await;
     assert_eq!(partner.status, StatusCode::OK);
     let inventory = partner.json["inventory"].as_array().expect("inventory");
-    assert!(!inventory.is_empty());
+    assert_ne!(inventory.len(), 0);
     for item in inventory {
         let sku = item["sku"].as_str().expect("sku");
         let name = item["name"].as_str().expect("name");
@@ -183,7 +183,7 @@ async fn catalog_names_are_exposed_on_preview_history_offer_and_wanted_payloads(
     let detail_name = summary["display_name"]
         .as_str()
         .expect("detail display_name");
-    assert!(!detail_name.is_empty());
+    assert_ne!(detail_name.len(), 0);
     assert_ne!(detail_name, partner_instance_sku.as_str());
     assert!(summary.get("float_micro").is_some());
     assert!(summary.get("edition").is_some());
@@ -280,7 +280,7 @@ async fn catalog_names_are_exposed_on_preview_history_offer_and_wanted_payloads(
             ("required_sticker_display_name", "required_sticker_sku"),
         ] {
             if let Some(name) = ad[field].as_str() {
-                assert!(!name.is_empty());
+                assert_ne!(name.len(), 0);
                 assert_ne!(Some(name), criteria[raw_field].as_str());
             }
         }
