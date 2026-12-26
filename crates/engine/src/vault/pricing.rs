@@ -437,7 +437,8 @@ pub struct VaultHouseBacking {
     pub retail_sellable: bool,
     /// Whether the house buyback currently accepts the SKU.
     pub buyback_accepting: bool,
-    /// Whether retail offers are executable account-backed offers.
+    /// Whether retail offers are account-backed executable offers (T41b
+    /// ledger/account check still applies; summary flag is coordination-only).
     pub executable: bool,
     /// Live ledger house units.
     pub house_units: u64,

@@ -2311,7 +2311,7 @@ In addition to the shared auth/session/persistence codes:
 | 404 | `ladder_not_found` | Unknown ladder or ladder owned by another profile |
 | 409 | `order_not_open` | Cancelling an already filled/cancelled order (or skipped preview) |
 | 409 | `order_limit` | Owner reached `risk_caps.max_pending_orders` (ladder checks all children) |
-| 409 | `market_quote_stale` | Selected account-backed liquidity quote/level id is expired, unknown or revision-mismatched; adds `quote_id`, `reason` |
+| 409 | `market_quote_stale` | Selected account-backed liquidity quote/level id is expired, unknown or revision-mismatched; adds `quote_id`, `reason` (`expired`, `revision_mismatch`, `unknown_quote`, `side_mismatch`, `liquidity_disabled`) |
 | 400 | `invalid_price` | Missing/non-positive/overflowing price or missing market confirm price |
 | 400 | `invalid_qty` | Zero/negative/excess quantity, malformed instance selection |
 | 400 | `invalid_side`, `invalid_order_kind`, `invalid_distribution` | Unknown vocabulary keyword |

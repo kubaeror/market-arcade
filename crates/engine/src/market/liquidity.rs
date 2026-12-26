@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::WorldError;
 use crate::inventory::StackMintSpec;
-use crate::market::indicative::{compute_quote_anchor, ladder_prices};
+use crate::market::indicative::{QuoteAnchor, compute_quote_anchor, ladder_prices};
 use crate::market::state::OrderSide;
 use crate::valuation::{mul_div_sat, scale_bps};
 use crate::vault::floats::draw_unique_float_attributes;
@@ -251,6 +251,20 @@ pub struct LiquidityRequoteReport {
     pub unchanged: usize,
 }
 
+/// Deferred derived-fill record applied to sparse mandates only after the full
+/// taker walk (real + derived fills) succeeds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingLiquidityFill {
+    /// Desk actor owning the filled quote.
+    pub desk_actor: String,
+    /// SKU id.
+    pub sku: String,
+    /// Maker side (desk buy or sell).
+    pub side: OrderSide,
+    /// Units filled.
+    pub qty: u64,
+}
+
 /// Public house/Vault account backing summary for T35/T36 coordination.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiquidityBackingSummary {
@@ -262,7 +276,8 @@ pub struct LiquidityBackingSummary {
     pub mandate_count: usize,
     /// House retail actor id backing Vault sell-side offers.
     pub vault_house_actor: String,
-    /// Whether the Vault house book uses the real ledger-backed account.
+    /// Whether the Vault house retail account/ledger has observable backing
+    /// state (not an execution guarantee; T36 should check T41b ledger/stock).
     pub vault_house_backed: bool,
 }
 
@@ -358,6 +373,7 @@ impl World {
     /// Rebuilds the deterministic desk roster/shard assignment from the active
     /// T28 `market_maker` accounts. Runs once at init/hydration (and after
     /// roster lifecycle changes), never per tick.
+    #[allow(clippy::too_many_lines)]
     pub fn rebuild_liquidity_index(&mut self) {
         let enabled = self.rules.simulation.population.enabled;
         if !enabled {
@@ -395,6 +411,25 @@ impl World {
                 assigned_sku_count: 0,
             })
             .collect();
+        let roster_same = self.liquidity.enabled
+            && self.liquidity.desks.len() == desks.len()
+            && self.liquidity.desks.iter().zip(&desks).all(|(old, new)| {
+                old.actor_id == new.actor_id
+                    && old.public_label == new.public_label
+                    && old.capital_tier == new.capital_tier
+            });
+        if roster_same {
+            let desk_ids: BTreeSet<String> = self
+                .liquidity
+                .desks
+                .iter()
+                .map(|desk| desk.actor_id.clone())
+                .collect();
+            self.liquidity
+                .mandates
+                .retain(|_, mandate| desk_ids.contains(&mandate.desk_actor));
+            return;
+        }
         self.liquidity.desks = desks;
         if self.liquidity.desks.is_empty() {
             self.liquidity.enabled = false;
@@ -498,6 +533,7 @@ impl World {
         desk: &LiquidityDesk,
         sku: &str,
         rank: usize,
+        anchor: &QuoteAnchor,
     ) -> Option<(i64, i64, Vec<LiquidityQuoteLevel>, Vec<LiquidityQuoteLevel>)> {
         if !self.is_sku_tradable(sku) {
             return None;
@@ -511,7 +547,6 @@ impl World {
         }
         let meta = self.catalog.sku(sku)?;
         let config = &self.rules.simulation.liquidity;
-        let anchor = compute_quote_anchor(self, sku).ok().flatten()?;
         let key = mandate_key(&desk.actor_id, sku);
         let mandate = self.liquidity.mandates.get(&key);
         let current_tick = quote_tick(self, self.world_time_ms);
@@ -740,8 +775,9 @@ impl World {
             let total_capacity = remaining_capacity
                 .min(max_quote_units.saturating_mul(u64::try_from(ask_prices.len()).unwrap_or(1)));
             let mut left = total_capacity;
+            let mut remaining_ask_notional = max_quote_notional;
             for (index, price) in ask_prices.iter().copied().enumerate() {
-                if left == 0 {
+                if left == 0 || price <= 0 {
                     break;
                 }
                 let reserve_levels =
@@ -766,14 +802,24 @@ impl World {
                     .max(1)
                     .min(per_level_cap)
                     .min(left.saturating_sub(reserve_levels).max(1));
-                let notional_cap = u64::try_from(max_quote_notional / price)
-                    .unwrap_or(0)
-                    .max(1);
+                let notional_cap =
+                    u64::try_from((remaining_ask_notional / price).max(0)).unwrap_or(0);
+                let notional_cap = if notional_cap == 0 && index == 0 {
+                    1
+                } else {
+                    notional_cap
+                };
+                if notional_cap == 0 {
+                    break;
+                }
                 let qty = max_qty.min(notional_cap).max(1).min(left);
-                if qty == 0 || price <= 0 {
+                if qty == 0 {
                     continue;
                 }
                 left = left.saturating_sub(qty);
+                let level_notional = price.saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX));
+                remaining_ask_notional =
+                    remaining_ask_notional.saturating_sub(level_notional).max(0);
                 let level = u8::try_from(index + 1).unwrap_or(u8::MAX);
                 let quote_id = make_quote_id(
                     sku,
@@ -824,6 +870,9 @@ impl World {
         if !self.liquidity_executable_enabled() || !self.is_sku_tradable(sku) {
             return Ok(LiquidityBook::empty(sku));
         }
+        let Some(anchor) = compute_quote_anchor(self, sku).ok().flatten() else {
+            return Ok(LiquidityBook::empty(sku));
+        };
         let indices = eligible_desks(self, sku);
         let mut bids = Vec::new();
         let mut asks = Vec::new();
@@ -837,7 +886,7 @@ impl World {
                 continue;
             };
             let Some((mid, spread, mut desk_bids, mut desk_asks)) =
-                self.build_desk_quote_levels(desk, sku, owner_rank)
+                self.build_desk_quote_levels(desk, sku, owner_rank, &anchor)
             else {
                 continue;
             };
@@ -869,6 +918,7 @@ impl World {
                 .then_with(|| a.owner_id.cmp(&b.owner_id))
                 .then_with(|| a.level.cmp(&b.level))
         });
+        normalize_derived_book(&mut bids, &mut asks, &mut mid_cents, &mut spread_bps);
         let executable = !bids.is_empty() && !asks.is_empty();
         Ok(LiquidityBook {
             sku: sku.to_string(),
@@ -909,13 +959,14 @@ impl World {
         (bid, ask)
     }
 
-    /// Finds the best executable derived quote on `maker_side` crossing
-    /// `price_limit` for a taker, respecting self-trade and promo guards.
+    /// Finds the best executable derived quote from a frozen side ladder,
+    /// crossing `price_limit` for a taker and respecting self-trade/promo guards.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn best_derived_maker_quote(
+    pub(crate) fn best_derived_maker_quote_from_levels(
         &self,
         sku: &str,
         maker_side: OrderSide,
+        levels: &[LiquidityQuoteLevel],
         taker_owner: &str,
         price_limit: Option<i64>,
         taker_promo_sell: bool,
@@ -923,13 +974,12 @@ impl World {
         if !self.liquidity_executable_enabled() {
             return None;
         }
-        let book = self.liquidity_book(sku).ok()?;
-        let levels = match maker_side {
-            OrderSide::Buy => &book.bids,
-            OrderSide::Sell => &book.asks,
-        };
         for level in levels {
-            if level.owner_id == taker_owner || !level.executable || level.remaining_qty == 0 {
+            if level.side != maker_side
+                || level.owner_id == taker_owner
+                || !level.executable
+                || level.remaining_qty == 0
+            {
                 continue;
             }
             let allowed = match (maker_side, price_limit) {
@@ -947,9 +997,6 @@ impl World {
             {
                 continue;
             }
-            // A-1: automated taker buys never lift promo-backed asks; desk
-            // asks are lazily materialized non-promo units, so the check is
-            // satisfied while preserving the shared guard shape.
             if maker_side == OrderSide::Sell
                 && self.is_automated_market_actor(taker_owner)
                 && self.promo_aware_max_buy_price(sku, level.price_cents) <= 0
@@ -963,7 +1010,9 @@ impl World {
 
     /// Validates an optional client-selected quote id against the current
     /// executable liquidity ladder. Expired, unknown or revision-mismatched ids
-    /// return [`WorldError::MarketQuoteStale`] deterministically (409-ready).
+    /// return [`WorldError::MarketQuoteStale`] deterministically (409-ready)
+    /// with reason `liquidity_disabled`, `side_mismatch`, `expired`,
+    /// `revision_mismatch` or `unknown_quote`.
     ///
     /// # Errors
     ///
@@ -982,10 +1031,21 @@ impl World {
             });
         }
         let book = self.liquidity_book(sku)?;
+        let current_tick = quote_tick(self, self.world_time_ms);
         let Some(level) = book.find_quote(quote_id).cloned() else {
+            let reason = match parse_quote_metadata(quote_id) {
+                Some((_generation, _revision, expires_tick)) => {
+                    if current_tick >= expires_tick {
+                        "expired"
+                    } else {
+                        "revision_mismatch"
+                    }
+                }
+                None => "unknown_quote",
+            };
             return Err(WorldError::MarketQuoteStale {
                 quote_id: quote_id.to_string(),
-                reason: "expired_or_revision_mismatch".to_string(),
+                reason: reason.to_string(),
             });
         };
         if level.side == taker_side {
@@ -994,7 +1054,6 @@ impl World {
                 reason: "side_mismatch".to_string(),
             });
         }
-        let current_tick = quote_tick(self, self.world_time_ms);
         if current_tick >= level.expires_tick || level.expires_tick <= level.issued_tick {
             return Err(WorldError::MarketQuoteStale {
                 quote_id: quote_id.to_string(),
@@ -1006,9 +1065,10 @@ impl World {
 
     /// Sparse deterministic requote pass over existing mandates only.
     ///
-    /// Unchanged levels keep their generation/revision/quote ids (no
-    /// cancel-all flicker); stale/expired/risky levels bump generation and
-    /// expire the old quote ids. Never scans the catalog or order book.
+    /// Unchanged mandates preserve their generation/revision/quote ids (no
+    /// cancel-all flicker); changing/risky/expired mandates bump the whole
+    /// mandate generation/revision once (all its level ids are invalidated).
+    /// Never scans the catalog or order book.
     #[allow(clippy::too_many_lines)]
     pub fn requote_liquidity(&mut self, tick_end_ms: i64) -> LiquidityRequoteReport {
         let mut report = LiquidityRequoteReport::default();
@@ -1038,8 +1098,11 @@ impl World {
                 .iter()
                 .position(|index| *index == desk_index)
                 .unwrap_or(0);
+            let Some(anchor) = compute_quote_anchor(self, &mandate.sku).ok().flatten() else {
+                continue;
+            };
             let Some((_mid, _spread, bids, asks)) =
-                self.build_desk_quote_levels(&desk, &mandate.sku, rank)
+                self.build_desk_quote_levels(&desk, &mandate.sku, rank, &anchor)
             else {
                 continue;
             };
@@ -1147,12 +1210,18 @@ impl World {
     /// Public backing summary for T35/T36 coordination.
     #[must_use]
     pub fn liquidity_backing_summary(&self) -> LiquidityBackingSummary {
+        let vault_house_backed =
+            self.vault.seeded
+                && (self.vault.house.retail.cash_cents > 0
+                    || self.supply_ledger.skus.values().any(|supply| {
+                        supply.house_units > 0 || supply.lazy_house_issued_units > 0
+                    }));
         LiquidityBackingSummary {
             market_liquidity_enabled: self.liquidity_executable_enabled(),
             desk_count: self.liquidity.desks.len(),
             mandate_count: self.liquidity.mandates.len(),
             vault_house_actor: crate::vault::HOUSE_RETAIL_ACTOR.to_string(),
-            vault_house_backed: self.vault.seeded,
+            vault_house_backed,
         }
     }
 
@@ -1177,48 +1246,127 @@ impl World {
             })
     }
 
-    /// Applies one derived desk fill to mandate capacity/revision state and
-    /// returns the updated desk actor/inventory direction.
-    pub(crate) fn record_liquidity_fill(
-        &mut self,
-        desk_actor: &str,
-        sku: &str,
-        side: OrderSide,
-        qty: u64,
-        price_cents: i64,
-    ) {
+    /// Applies deferred derived fills to sparse mandates once per successful
+    /// taker walk. Aggregates by desk/SKU so generation/revision bumps once per
+    /// mandate after the full fill batch.
+    pub(crate) fn apply_liquidity_fill_batch(&mut self, fills: &[PendingLiquidityFill]) {
+        if fills.is_empty() {
+            return;
+        }
         let current_tick = quote_tick(self, self.world_time_ms);
         let ttl = self.rules.simulation.liquidity.quote_ttl_ticks.max(1);
-        let key = mandate_key(desk_actor, sku);
-        let _ = self.mandate_mut(desk_actor, sku);
-        if let Some(mandate) = self.liquidity.mandates.get_mut(&key) {
-            let baseline = mandate.lazy_baseline_units.max(1);
-            if mandate.lazy_baseline_units == 0 {
-                mandate.lazy_baseline_units = baseline;
+        let mut grouped: BTreeMap<(String, String), (i64, i64, u64)> = BTreeMap::new();
+        for fill in fills {
+            let entry = grouped
+                .entry((fill.desk_actor.clone(), fill.sku.clone()))
+                .or_insert((0, 0, 0));
+            let qty = i64::try_from(fill.qty).unwrap_or(i64::MAX);
+            match fill.side {
+                OrderSide::Sell => entry.0 = entry.0.saturating_add(qty),
+                OrderSide::Buy => entry.1 = entry.1.saturating_add(qty),
             }
-            match side {
-                OrderSide::Sell => {
-                    mandate.lazy_issued_units = mandate.lazy_issued_units.saturating_add(qty);
-                    mandate.inventory_delta_units = mandate
-                        .inventory_delta_units
-                        .saturating_sub(i64::try_from(qty).unwrap_or(i64::MAX));
+            entry.2 = entry.2.saturating_add(1);
+        }
+        for ((desk_actor, sku), (sold_qty, bought_qty, fill_count)) in grouped {
+            let _ = self.mandate_mut(&desk_actor, &sku);
+            let mandate_key = mandate_key(&desk_actor, &sku);
+            if let Some(mandate) = self.liquidity.mandates.get_mut(&mandate_key) {
+                let baseline = mandate.lazy_baseline_units.max(1);
+                if mandate.lazy_baseline_units == 0 {
+                    mandate.lazy_baseline_units = baseline;
                 }
-                OrderSide::Buy => {
-                    mandate.inventory_delta_units = mandate
-                        .inventory_delta_units
-                        .saturating_add(i64::try_from(qty).unwrap_or(i64::MAX));
+                if sold_qty > 0 {
+                    mandate.lazy_issued_units = mandate
+                        .lazy_issued_units
+                        .saturating_add(u64::try_from(sold_qty).unwrap_or(u64::MAX));
+                    mandate.inventory_delta_units =
+                        mandate.inventory_delta_units.saturating_sub(sold_qty);
                 }
+                if bought_qty > 0 {
+                    mandate.inventory_delta_units =
+                        mandate.inventory_delta_units.saturating_add(bought_qty);
+                }
+                mandate.generation = mandate.generation.saturating_add(1).max(1);
+                mandate.revision = mandate.revision.saturating_add(1).max(1);
+                mandate.issued_tick = current_tick;
+                mandate.expires_tick = current_tick.saturating_add(ttl);
+                mandate.fill_count = mandate.fill_count.saturating_add(fill_count);
+                mandate.last_requote_tick = current_tick;
+                // Let the next requote adopt the updated skew/signature without
+                // an extra invalidation bump.
+                mandate.quote_signature = 0;
             }
-            mandate.generation = mandate.generation.saturating_add(1).max(1);
-            mandate.revision = mandate.revision.saturating_add(1).max(1);
-            mandate.issued_tick = current_tick;
-            mandate.expires_tick = current_tick.saturating_add(ttl);
-            mandate.fill_count = mandate.fill_count.saturating_add(1);
-            mandate.last_requote_tick = current_tick;
-            let _ = price_cents;
         }
         self.liquidity.revision = self.liquidity.revision.saturating_add(1);
         self.liquidity.generation = self.liquidity.generation.saturating_add(1);
+    }
+
+    /// Prevalidates desk cash (bids) and lazy ask capacity for all derived
+    /// fills in the simulated taker plan before any mutation occurs.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured insufficient-funds/quantity errors when a desk
+    /// cannot fund/supply the planned derived fills.
+    pub(crate) fn validate_derived_fill_plan(
+        &self,
+        taker_side: OrderSide,
+        sku: &str,
+        sim: &crate::market::matching::SimMatch,
+    ) -> Result<(), WorldError> {
+        let mut maker_buy_cash: BTreeMap<String, i64> = BTreeMap::new();
+        let mut maker_sell_qty: BTreeMap<String, u64> = BTreeMap::new();
+        for fill in &sim.fills {
+            if !crate::market::is_liquidity_quote_id(&fill.maker_order_id) {
+                continue;
+            }
+            if taker_side == OrderSide::Sell {
+                let gross = fill
+                    .price_cents
+                    .saturating_mul(i64::try_from(fill.qty).unwrap_or(i64::MAX));
+                let entry = maker_buy_cash
+                    .entry(fill.maker_owner_id.clone())
+                    .or_insert(0);
+                *entry = entry.saturating_add(gross);
+            } else {
+                let entry = maker_sell_qty
+                    .entry(fill.maker_owner_id.clone())
+                    .or_insert(0);
+                *entry = entry.saturating_add(fill.qty);
+            }
+        }
+        for (owner, required) in maker_buy_cash {
+            let available = self.owner_available_cash(&owner).max(0);
+            if available < required {
+                return Err(WorldError::InsufficientFunds {
+                    required_cents: required,
+                    available_cents: available,
+                });
+            }
+        }
+        for (owner, requested) in maker_sell_qty {
+            let key = mandate_key(&owner, sku);
+            let baseline = self
+                .liquidity
+                .mandates
+                .get(&key)
+                .map_or_else(|| baseline_lazy_units(self, sku), |m| m.lazy_baseline_units)
+                .max(1);
+            let issued = self
+                .liquidity
+                .mandates
+                .get(&key)
+                .map_or(0, |m| m.lazy_issued_units);
+            let available = baseline.saturating_sub(issued);
+            if available < requested {
+                return Err(WorldError::InsufficientItems {
+                    sku: sku.to_string(),
+                    requested,
+                    available,
+                });
+            }
+        }
+        Ok(())
     }
 
     /// Materializes concrete desk ask units immediately before settlement and
@@ -1299,13 +1447,15 @@ impl World {
         }
     }
 
-    /// Settles one derived quote fill against the taker state and desk account.
+    /// Settles one derived quote fill against the taker state and desk account
+    /// without updating mandate skew/generation (the caller commits deferred
+    /// mandate updates only after the complete taker walk succeeds).
     ///
     /// # Errors
     ///
     /// Returns structured settlement errors if cash/items/ledger checks fail.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn fill_against_derived_quote(
+    pub(crate) fn settle_derived_quote_fill(
         &mut self,
         taker: &mut crate::market::orders::taker::TakerState,
         quote: &LiquidityQuoteLevel,
@@ -1350,11 +1500,86 @@ impl World {
             },
             sold_units,
         )?;
-        self.record_liquidity_fill(&quote.owner_id, &quote.sku, quote.side, fill_qty, price);
         taker.remaining_qty = taker.remaining_qty.saturating_sub(fill_qty);
         taker.filled_qty = taker.filled_qty.saturating_add(fill_qty);
         taker.filled_notional_cents = taker.filled_notional_cents.saturating_add(gross_cents);
         Ok(Some(trade))
+    }
+}
+
+fn update_level_price(level: &mut LiquidityQuoteLevel, price_cents: i64) {
+    level.price_cents = price_cents;
+    if level.side == OrderSide::Buy {
+        level.reserved_cash_cents =
+            price_cents.saturating_mul(i64::try_from(level.qty).unwrap_or(i64::MAX));
+    }
+    level.quote_id = make_quote_id(
+        &level.sku,
+        &level.owner_id,
+        level.side,
+        level.level,
+        price_cents,
+        level.qty,
+        level.generation,
+        level.revision,
+        level.issued_tick,
+        level.expires_tick,
+    );
+}
+
+/// Enforces a globally non-crossing merged derived book across all desks and
+/// owners, updating quote ids/cash reservations for any repriced level.
+fn normalize_derived_book(
+    bids: &mut [LiquidityQuoteLevel],
+    asks: &mut [LiquidityQuoteLevel],
+    mid_cents: &mut i64,
+    spread_bps: &mut i64,
+) {
+    if let (Some(best_bid), Some(best_ask)) = (
+        bids.first().map(|level| level.price_cents),
+        asks.first().map(|level| level.price_cents),
+    ) && best_bid >= best_ask
+    {
+        let pivot = ((best_bid.saturating_add(best_ask)) / 2).max(1);
+        for level in bids.iter_mut() {
+            let clamped = level.price_cents.min(pivot).max(1);
+            if clamped != level.price_cents {
+                update_level_price(level, clamped);
+            }
+        }
+        let ask_floor = pivot.saturating_add(1).max(1);
+        for level in asks.iter_mut() {
+            let clamped = level.price_cents.max(ask_floor);
+            if clamped != level.price_cents {
+                update_level_price(level, clamped);
+            }
+        }
+        bids.sort_by(|a, b| {
+            b.price_cents
+                .cmp(&a.price_cents)
+                .then_with(|| a.owner_id.cmp(&b.owner_id))
+                .then_with(|| a.level.cmp(&b.level))
+        });
+        asks.sort_by(|a, b| {
+            a.price_cents
+                .cmp(&b.price_cents)
+                .then_with(|| a.owner_id.cmp(&b.owner_id))
+                .then_with(|| a.level.cmp(&b.level))
+        });
+    }
+    if let (Some(best_bid), Some(best_ask)) = (
+        bids.first().map(|level| level.price_cents),
+        asks.first().map(|level| level.price_cents),
+    ) && best_bid > 0
+        && best_ask > best_bid
+    {
+        *mid_cents = best_bid.saturating_add(best_ask) / 2;
+        *spread_bps = mul_div_sat(
+            best_ask.saturating_sub(best_bid),
+            10_000,
+            (*mid_cents).max(1),
+        )
+        .max(0);
     }
 }
 
@@ -1375,7 +1600,23 @@ fn make_quote_id(
         "{sku}|{owner_id}|{}|{level}|{price_cents}|{qty}|{generation}|{revision}|{issued_tick}|{expires_tick}",
         side.as_str()
     );
-    format!("{QUOTE_ID_PREFIX}{:016x}", fnv1a(material.as_bytes()))
+    format!(
+        "{QUOTE_ID_PREFIX}{generation:x}_{revision:x}_{expires_tick:x}_{:016x}",
+        fnv1a(material.as_bytes())
+    )
+}
+
+fn parse_quote_metadata(quote_id: &str) -> Option<(u64, u64, u64)> {
+    let rest = quote_id.strip_prefix(QUOTE_ID_PREFIX)?;
+    let mut parts = rest.split('_');
+    let generation = u64::from_str_radix(parts.next()?, 16).ok()?;
+    let revision = u64::from_str_radix(parts.next()?, 16).ok()?;
+    let expires_tick = u64::from_str_radix(parts.next()?, 16).ok()?;
+    let _hash = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((generation, revision, expires_tick))
 }
 
 fn quote_ladder_signature(bids: &[LiquidityQuoteLevel], asks: &[LiquidityQuoteLevel]) -> u64 {

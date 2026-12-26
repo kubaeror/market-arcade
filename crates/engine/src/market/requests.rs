@@ -33,6 +33,9 @@ pub struct OrderRequest {
     #[serde(default)]
     pub min_price_per_unit_cents: Option<i64>,
     /// Optional selected account-backed liquidity quote/level id (T35/T36).
+    /// T35 treats this as an optimistic current-quote guard (expired/stale ids
+    /// conflict); execution still walks best-price depth. T36 selection binding
+    /// can narrow fills to the selected level without changing this contract.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote_id: Option<String>,
 }

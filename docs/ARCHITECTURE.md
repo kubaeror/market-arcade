@@ -445,9 +445,9 @@ synthetic baseline only for genuinely unmaterialized SKUs.
   run a safe Trade Desk stackable-only backfill, preserving existing/sold
   showcase uniques. Decoded snapshots start with empty derived catalog/seeds
   maps, hydrate idempotently, and preserve existing actor/market
-  state/revision. Hydration retires any legacy sparse backed Market Maker
-  venue state (`World.market_maker`, omitted for fresh/unseeded worlds) to
-  Disabled and cancels its surviving open order escrow without re-seeding;
+  state/revision. Hydration cancels any legacy sparse backed Market Maker
+  open-order escrow and clears the retired `World.market_maker` marker
+  (`seeded:false`; omitted for fresh/unseeded worlds) without re-seeding;
   executable liquidity comes from T35 account-backed desks. Bootstrap
   then validates the hydrated catalog index and seeds against the loaded
   catalog. Legacy snapshots that still contain the old serialized `catalog` or
@@ -1055,11 +1055,17 @@ directly, and never broadcast SSE price data; deterministic QuietLeak records
   per-desk inventory skew. Each level has deterministic `quote_id`, public
   owner label/source `liquidity_desk`, TTL/generation/revision and finite
   reserved cash (bids partitioned across assigned SKUs) or lazy ask units
-  (T41-consistent concrete materialization only on fill). Matching, preview,
-  quote/book views merge derived liquidity with real book levels; fills settle
-  atomically through Market settlement (desk wallet/inventory, supply ledger,
-  tape/candles/FVM/PnL/public stats) with self-trade skipping and negative
-  balance/inventory prevention. Opt-in `OrderRequest.quote_id` validates current
+  (T41-consistent concrete materialization only on fill, total ladder notional
+  capped). Matching, preview, quote/book views merge derived liquidity with
+  real book levels and enforce a globally non-crossing best bid < best ask
+  across all desks/owners after skew/requote; fills use one frozen per-SKU
+  ladder snapshot for the whole preview/execution walk (mandate skew/generation
+  updates deferred until the atomic batch commits), settle atomically through
+  Market settlement (desk wallet/inventory, supply ledger, tape/candles/FVM/
+  PnL/public stats) with prevalidation/rollback-safe trial transaction,
+  self-trade skipping and negative balance/inventory prevention. Requote
+  preserves unchanged mandate ids and bumps whole-mandate generation/revision
+  on changed/risky/expired levels (documented granularity). Opt-in `OrderRequest.quote_id` validates current
   quote ids and returns `market_quote_stale` (409) for expired/revision-stale
   ids. Vault house retail/buyback exposes concrete T41b house-account backing
   via `vault::vault_house_backing`. Sparse `World.liquidity` snapshots omit

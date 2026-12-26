@@ -56,8 +56,8 @@ fn legacy_persisted_state_is_disabled_and_cleaned_on_hydration() {
         ..MarketMakerVenueState::default()
     };
     world.hydrate_market_maker().expect("legacy cleanup");
-    assert!(world.market_maker.seeded);
-    assert_eq!(world.market_maker.status, MarketMakerVenueStatus::Disabled);
+    assert!(!world.market_maker.seeded);
+    assert_eq!(world.market_maker.status, MarketMakerVenueStatus::Unseeded);
     assert!(world.market_maker.active_skus.is_empty());
     assert!(world.market_maker.quote_order_ids.is_empty());
     assert!(!world.market_maker.requote_pending);
@@ -68,8 +68,10 @@ fn legacy_persisted_state_is_disabled_and_cleaned_on_hydration() {
     assert!(world.market_maker.active_skus.is_empty());
     let summary = world.market_maker_summary();
     assert!(!summary.enabled);
+    assert!(!summary.seeded);
+    assert_eq!(summary.actor_id, None);
     assert_eq!(summary.open_orders, 0);
     let mut clone: World = world.clone();
     clone.on_market_maker_tick(world.world_time_ms);
-    assert_eq!(clone.market_maker.status, MarketMakerVenueStatus::Disabled);
+    assert_eq!(clone.market_maker.status, MarketMakerVenueStatus::Unseeded);
 }

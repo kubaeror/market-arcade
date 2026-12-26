@@ -340,6 +340,7 @@ impl World {
             change_7d_bps: self.market_index_summary(now_ms).change_7d_bps,
             ..crate::sim::bots::RegimeMetrics::default()
         };
+        self.rebuild_liquidity_index();
         self.bots_seed_initial_liquidity(now_ms);
         self.rebuild_agent_alias_indexes();
         self.revision = self.revision.saturating_add(1);

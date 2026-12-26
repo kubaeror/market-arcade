@@ -60,8 +60,14 @@ impl World {
                 return BotActionOutcome::Skipped;
             }
             let margin = first.partner.model.margin_bps().max(0);
-            let topup =
+            let mut topup =
                 mul_div_sat(first.profile_gives_value_cents, 10_000, 10_000 + margin).max(1);
+            if mode.is_multiple_of(4) {
+                // Every fourth cadence intentionally leaves a genuine partner
+                // counteroffer (within the model's shortfall band) for the
+                // accept path rather than always auto-accepting due rounding.
+                topup = mul_div_sat(topup, 10_100, 10_000).max(1);
+            }
             request.partner_topup_cents = topup;
             request
         } else {

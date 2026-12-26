@@ -194,6 +194,7 @@ impl World {
         }
         self.bots.next_agent_serial = serial;
         self.revision = self.revision.saturating_add(1);
+        self.rebuild_liquidity_index();
         Some(seed.id)
     }
 
@@ -276,6 +277,7 @@ impl World {
             self.bots.pending_replenishes.drain(0..overflow);
         }
         self.rebuild_agent_alias_indexes();
+        self.rebuild_liquidity_index();
         // Reassign any profile rivals that pointed at this archived agent.
         let profile_ids: Vec<String> = self
             .profiles
@@ -580,6 +582,25 @@ impl World {
         }
     }
 
+    /// Whether retiring/bankrupting `bot` would drop active market-maker desks
+    /// below the configured minimum coverage floor.
+    fn market_maker_retirement_breaks_coverage(&self, bot: &BotFirm) -> bool {
+        if bot.archetype != "market_maker"
+            || !self.rules.simulation.population.enabled
+            || !self.liquidity.enabled
+        {
+            return false;
+        }
+        let active_mm = self
+            .bots
+            .bots
+            .values()
+            .filter(|candidate| candidate.is_active() && candidate.archetype == "market_maker")
+            .count();
+        let min_desks = usize::from(self.rules.simulation.liquidity.min_desks_per_sku).max(2);
+        active_mm == min_desks
+    }
+
     /// Retires one active agent: settles/releases every open obligation,
     /// freezes trading and archives a compact tombstone. Returns `false` for
     /// unknown/already-inactive firms.
@@ -588,7 +609,7 @@ impl World {
         let Some(bot) = self.bots.bots.get(firm_id).cloned() else {
             return false;
         };
-        if !bot.is_active() {
+        if !bot.is_active() || self.market_maker_retirement_breaks_coverage(&bot) {
             return false;
         }
         self.settle_agent_obligations(firm_id, &bot.actor_id, now_ms);
@@ -604,7 +625,7 @@ impl World {
         let Some(bot) = self.bots.bots.get(firm_id).cloned() else {
             return false;
         };
-        if !bot.is_active() {
+        if !bot.is_active() || self.market_maker_retirement_breaks_coverage(&bot) {
             return false;
         }
         self.settle_agent_obligations(firm_id, &bot.actor_id, now_ms);
@@ -794,6 +815,9 @@ impl World {
                     break;
                 }
             }
+        }
+        if births > 0 {
+            self.rebuild_liquidity_index();
         }
         births
     }
@@ -1065,6 +1089,7 @@ impl World {
         let _ = self.refresh_agent_accounting(&child_actor);
         let _ = self.refresh_agent_accounting(&parent_actor);
         self.revision = self.revision.saturating_add(1);
+        self.rebuild_liquidity_index();
         Some(identity.id)
     }
 

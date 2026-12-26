@@ -11,8 +11,6 @@
 //! migrated to Disabled and existing open orders are cancelled during
 //! hydration. Account-backed liquidity comes from `market::liquidity`.
 
-#![allow(dead_code)]
-
 use domain::enums::{LockKind, LockScope, TradePlatform};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -227,6 +225,7 @@ fn current_tick(world: &World) -> u64 {
     quote_tick(world, world.world_time_ms)
 }
 
+#[allow(dead_code)]
 fn effective_seed_price(world: &World, sku: &str) -> i64 {
     world
         .market
@@ -386,10 +385,14 @@ impl World {
             self.market_maker.active_skus.clear();
             self.market_maker.requote_pending = false;
             self.market_maker.status = MarketMakerVenueStatus::Disabled;
+            // Fully clear the retired legacy marker so summaries/reloads do
+            // not report a seeded executable venue.
+            self.market_maker = MarketMakerVenueState::default();
         }
         Ok(())
     }
 
+    #[allow(dead_code)]
     #[allow(clippy::too_many_lines)]
     fn seed_market_maker(&mut self) -> Result<(), WorldError> {
         let config = self.rules.market_maker.clone();
@@ -436,6 +439,7 @@ impl World {
         Ok(())
     }
 
+    #[allow(dead_code)]
     #[allow(clippy::too_many_lines)]
     fn seed_market_maker_inventory(
         &mut self,
@@ -528,6 +532,7 @@ impl World {
         Ok(total_basis)
     }
 
+    #[allow(dead_code)]
     #[allow(clippy::too_many_lines)]
     fn reconcile_market_maker_hydration(&mut self) {
         let actor = if self.market_maker.actor_id.trim().is_empty() {

@@ -100,6 +100,56 @@ impl crate::world::World {
         now_ms: i64,
         bump_revision: bool,
     ) -> Result<PlaceOrderOutcome, WorldError> {
+        if self.liquidity_executable_enabled() && self.request_may_fill_derived(owner_id, request) {
+            // Account-backed derived fills can touch multiple desks, wallets,
+            // inventory and supply ledger entries; commit the complete order
+            // placement atomically on a trial clone so any failure leaves zero
+            // partial mint/settlement/escrow mutation.
+            let mut trial = self.clone();
+            let result = trial.place_order_internal_inner(owner_id, request, now_ms, bump_revision);
+            return match result {
+                Ok(outcome) => {
+                    *self = trial;
+                    Ok(outcome)
+                }
+                Err(err) => Err(err),
+            };
+        }
+        self.place_order_internal_inner(owner_id, request, now_ms, bump_revision)
+    }
+
+    /// Cheap pre-check so orders that cannot touch derived liquidity skip the
+    /// trial-clone transaction path (resting/non-crossing bot orders).
+    fn request_may_fill_derived(&self, owner_id: &str, request: &OrderRequest) -> bool {
+        let Ok(parsed) = self.parse_order_request(request) else {
+            return false;
+        };
+        let Ok(price_limit) = order_price_limit(&parsed, true) else {
+            return false;
+        };
+        let sim = simulate_match_for_world(
+            self,
+            &self.market,
+            &parsed.sku,
+            parsed.side,
+            owner_id,
+            price_limit,
+            parsed.qty,
+            false,
+        );
+        sim.fills
+            .iter()
+            .any(|fill| crate::market::is_liquidity_quote_id(&fill.maker_order_id))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn place_order_internal_inner(
+        &mut self,
+        owner_id: &str,
+        request: &OrderRequest,
+        now_ms: i64,
+        bump_revision: bool,
+    ) -> Result<PlaceOrderOutcome, WorldError> {
         validate_owner_actor(self, owner_id)?;
         let parsed = self.parse_order_request(request)?;
         let max_pending = self.rules.max_pending_orders.max(1);
@@ -141,6 +191,7 @@ impl crate::world::World {
             });
         }
         validate_required_cash(self, owner_id, &parsed, &sim)?;
+        self.validate_derived_fill_plan(parsed.side, &parsed.sku, &sim)?;
         if self.profile(owner_id).is_none() && !self.venue_accounts.accounts.contains_key(owner_id)
         {
             // Non-profile Market participants (buy or sell) must have an
@@ -249,6 +300,19 @@ impl crate::world::World {
         now_ms: i64,
     ) -> Result<Vec<TradeView>, WorldError> {
         let opposite_side = taker.side.opposite();
+        // Freeze the derived ladder once for the whole taker walk so preview
+        // and execution consume identical levels/prices/quote ids even when
+        // fills later change desk inventory skew/generation.
+        let mut derived_levels = if self.liquidity_executable_enabled() {
+            let book = self.liquidity_book(&taker.sku)?;
+            match opposite_side {
+                OrderSide::Buy => book.bids,
+                OrderSide::Sell => book.asks,
+            }
+        } else {
+            Vec::new()
+        };
+        let mut pending_fills: Vec<crate::market::liquidity::PendingLiquidityFill> = Vec::new();
         let mut trades = Vec::new();
         while taker.remaining_qty > 0 {
             let taker_promo_sell =
@@ -264,24 +328,32 @@ impl crate::world::World {
                 .as_deref()
                 .and_then(|id| self.market.orders.get(id))
                 .and_then(|order| order.price_cents);
-            let derived = self.best_derived_maker_quote(
-                &taker.sku,
-                opposite_side,
-                &taker.owner_id,
-                price_limit,
-                taker_promo_sell,
-            );
-            let choose_derived = match (real_price, &derived) {
+            let derived_candidate = self
+                .best_derived_maker_quote_from_levels(
+                    &taker.sku,
+                    opposite_side,
+                    &derived_levels,
+                    &taker.owner_id,
+                    price_limit,
+                    taker_promo_sell,
+                )
+                .and_then(|quote| {
+                    derived_levels
+                        .iter()
+                        .position(|level| level.quote_id == quote.quote_id)
+                        .map(|index| (index, quote))
+                });
+            let choose_derived = match (real_price, &derived_candidate) {
                 (None, Some(_)) => true,
                 (None, None) => break,
                 (Some(_), None) => false,
-                (Some(real), Some(quote)) => match opposite_side {
+                (Some(real), Some((_, quote))) => match opposite_side {
                     OrderSide::Sell => quote.price_cents < real,
                     OrderSide::Buy => quote.price_cents > real,
                 },
             };
             if choose_derived {
-                let Some(quote) = derived else {
+                let Some((index, quote)) = derived_candidate else {
                     break;
                 };
                 let fill_qty = taker.remaining_qty.min(quote.remaining_qty);
@@ -289,10 +361,19 @@ impl crate::world::World {
                     break;
                 }
                 let Some(trade) =
-                    self.fill_against_derived_quote(taker, &quote, fill_qty, now_ms)?
+                    self.settle_derived_quote_fill(taker, &quote, fill_qty, now_ms)?
                 else {
                     break;
                 };
+                if let Some(level) = derived_levels.get_mut(index) {
+                    level.remaining_qty = level.remaining_qty.saturating_sub(fill_qty);
+                }
+                pending_fills.push(crate::market::liquidity::PendingLiquidityFill {
+                    desk_actor: quote.owner_id.clone(),
+                    sku: quote.sku.clone(),
+                    side: quote.side,
+                    qty: fill_qty,
+                });
                 trades.push(trade);
                 continue;
             }
@@ -303,6 +384,7 @@ impl crate::world::World {
                 break;
             }
         }
+        self.apply_liquidity_fill_batch(&pending_fills);
         Ok(trades)
     }
 
