@@ -502,6 +502,11 @@ pub struct AppState {
     /// state. Used to skip full serialization for unchanged worlds while still
     /// detecting direct mutations (generation/raw comparison).
     pub last_saved_marker: Arc<StdMutex<Option<WorldMarker>>>,
+    /// Whether the persisted snapshot baseline uses the current snapshot
+    /// schema version. Legacy snapshots hydrated in memory to the current
+    /// schema cannot accept new-schema journal deltas until a full checkpoint
+    /// replaces the old-schema baseline row.
+    pub journal_schema_ready: Arc<AtomicBool>,
     /// Set when the most recent snapshot save failed; cleared only after a
     /// subsequent successful store save (not by replays/no-ops/probes).
     /// Drives `GET /api/ready`.
@@ -1076,6 +1081,7 @@ impl AppState {
                 .store(prepared.revision, Ordering::SeqCst);
             self.set_saved_fingerprint(Some(prepared.fingerprint));
             self.set_saved_marker(saved_marker);
+            self.journal_schema_ready.store(true, Ordering::SeqCst);
             self.mark_persistence_ok();
             self.persistence_stats
                 .record_success(attempt_start.elapsed(), now_ms());
@@ -1183,6 +1189,7 @@ impl AppState {
                 .store(prepared.revision, Ordering::SeqCst);
             self.set_saved_fingerprint(Some(prepared.fingerprint));
             self.set_saved_marker(saved_marker.clone());
+            self.journal_schema_ready.store(true, Ordering::SeqCst);
             self.mark_persistence_ok();
             self.persistence_stats
                 .record_success(attempt_start.elapsed(), now_ms());
@@ -1286,6 +1293,7 @@ impl AppState {
                         .store(prepared.revision, Ordering::SeqCst);
                     self.set_saved_fingerprint(Some(prepared.fingerprint));
                     self.set_saved_marker(saved_marker);
+                    self.journal_schema_ready.store(true, Ordering::SeqCst);
                     self.mark_persistence_ok();
                     self.persistence_stats
                         .record_success(attempt_start.elapsed(), now_ms());
@@ -1398,6 +1406,7 @@ impl AppState {
             let hold_start = Instant::now();
             let current_marker = world_guard.persistence_marker();
             let journal_marker = if self.store.supports_journal()
+                && self.journal_schema_ready.load(Ordering::SeqCst)
                 && world_guard.revision == last_revision
                 && saved_marker.as_ref() == Some(&current_marker)
             {
@@ -1533,6 +1542,7 @@ impl AppState {
                 .store(prepared.revision, Ordering::SeqCst);
             self.set_saved_fingerprint(Some(prepared.fingerprint));
             self.set_saved_marker(saved_marker);
+            self.journal_schema_ready.store(true, Ordering::SeqCst);
             self.mark_persistence_ok();
             self.persistence_stats
                 .record_success(attempt_start.elapsed(), now_ms());
@@ -1626,6 +1636,7 @@ impl AppState {
             let hold_start = Instant::now();
             let current_marker = world_guard.persistence_marker();
             let journal_marker = if self.store.supports_journal()
+                && self.journal_schema_ready.load(Ordering::SeqCst)
                 && world_guard.revision == last_revision
                 && saved_marker.as_ref() == Some(&current_marker)
             {
@@ -1891,6 +1902,7 @@ impl AppState {
                 .store(prepared.revision, Ordering::SeqCst);
             self.set_saved_fingerprint(Some(prepared.fingerprint));
             self.set_saved_marker(Some(trial.persistence_marker()));
+            self.journal_schema_ready.store(true, Ordering::SeqCst);
             self.mark_persistence_ok();
             self.persistence_stats
                 .record_success(attempt_start.elapsed(), now_ms());
@@ -1983,6 +1995,7 @@ impl AppState {
                 .store(prepared.revision, Ordering::SeqCst);
             self.set_saved_fingerprint(Some(prepared.fingerprint));
             self.set_saved_marker(saved_marker);
+            self.journal_schema_ready.store(true, Ordering::SeqCst);
             self.mark_persistence_ok();
             self.clear_catchup_failed();
             self.persistence_stats

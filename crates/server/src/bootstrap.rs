@@ -12,7 +12,8 @@ use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use engine::WorldError;
 use engine::world::{
-    World, initialize_new_world_with_pricebook, snapshot_metadata_for, validate_runtime_data,
+    WORLD_SCHEMA_VERSION, World, initialize_new_world_with_pricebook, snapshot_metadata_for,
+    validate_runtime_data,
 };
 use persistence::{
     MemoryWorldStore, PgWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard,
@@ -336,8 +337,9 @@ async fn bootstrap_inner(
     let now = now_ms();
     probe_writer_guard(writer_guard.as_ref()).await?;
     let loaded = store.load().await?;
-    let (world, last_saved_revision) = if let Some(stored) = loaded {
+    let (world, last_saved_revision, journal_schema_ready) = if let Some(stored) = loaded {
         let row_revision = stored.revision;
+        let mut baseline_schema_ready = stored.schema_version == WORLD_SCHEMA_VERSION;
         let value = persistence::decode_snapshot_value(&stored.state)?;
         let mut world = World::from_snapshot_value(value)?;
         world.hydrate_loaded_snapshot(&catalog, &content)?;
@@ -399,6 +401,7 @@ async fn bootstrap_inner(
                 // so final revision/tape parity matches unbounded recovery.
                 store.save_checkpoint(snapshot).await?;
             }
+            baseline_schema_ready = true;
             if restart_pending {
                 info!(
                     revision = world.revision,
@@ -439,7 +442,7 @@ async fn bootstrap_inner(
             );
         }
         let revision = world.revision;
-        (world, revision)
+        (world, revision, baseline_schema_ready)
     } else {
         let seed = config.world_seed.unwrap_or_else(random_world_seed);
         let (mut world, pricebook_outcome) = initialize_new_world_with_pricebook(
@@ -478,7 +481,7 @@ async fn bootstrap_inner(
             "initialized new world"
         );
         let revision = world.revision;
-        (world, revision)
+        (world, revision, true)
     };
     let journal_pending = store.journal_len().await.unwrap_or(0) > 0;
     info!(
@@ -531,6 +534,7 @@ async fn bootstrap_inner(
             Some(fingerprint)
         })),
         last_saved_marker: Arc::new(std::sync::Mutex::new(Some(initial_marker))),
+        journal_schema_ready: Arc::new(std::sync::atomic::AtomicBool::new(journal_schema_ready)),
         last_persistence_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         persistence_stats: Arc::new(PersistenceStats::default()),
         tick_persist_interval_ms: config

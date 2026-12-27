@@ -65,6 +65,11 @@ async fn legacy_snapshot_fixture_boots_attaches_metadata_and_hydrates() {
     assert_eq!(profile, "p_0001");
     let after_write = store.load().await.expect("load").expect("stored snapshot");
     assert!(after_write.revision > 1);
+    assert_eq!(
+        after_write.schema_version,
+        engine::world::WORLD_SCHEMA_VERSION,
+        "legacy snapshot baseline must be replaced by a current-schema full snapshot before journaling"
+    );
     let after_value = after_write
         .decoded_value()
         .expect("decode written snapshot");
