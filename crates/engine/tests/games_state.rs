@@ -262,6 +262,7 @@ fn valid_state() -> GamesState {
         profiles,
         feed: vec![sample_feed("feed_1")],
         bot_stats: BTreeMap::from([("bot_1".to_string(), sample_bot_stats("bot_1"))]),
+        npc_actors: BTreeMap::new(),
     }
 }
 

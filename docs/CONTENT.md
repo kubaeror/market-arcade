@@ -416,7 +416,21 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   `max_npc_actions_per_tick` 200, `max_actions_per_agent_per_day` 8,
   `max_spend_per_action_cents` 100000, `max_daily_spend_cents` 1000000,
   `ev_calibration_micro` 1000000 (NPC demand scoring only; player game
-  EV/RTP is never modified), `min_ev_edge_bps` 500.
+  EV/RTP is never modified), `min_ev_edge_bps` 500. When `enabled=false`
+  legacy unboxer/craft/armory/games bot behavior runs unchanged with no
+  `BotsState.game_demand` budgets/metrics serialized. When enabled, the
+  shared deterministic demand planner (`sim/bots/venues/games.rs`) routes
+  containers/trade-ups/stickers/Armory/Games through the real engine paths
+  with per-archetype propensities (unboxer/alchemist, casual, collector, whale,
+  flipper, sniper, market-maker, analyst) multiplied by EV/price edge
+  (`ev_ratio_bps - 8500` vs `min_ev_edge_bps`), `ev_calibration_micro`, regime,
+  agent-model attention/risk, promo/event attention and supply pressure; it
+  enforces per-tick action, per-actor/day action and spend caps and records
+  bounded aggregate metrics in `BotsState.game_demand.metrics` for T50/T58.
+  `cases_enabled`/`battles_enabled`/`upgrader_enabled` gate only those Games
+  actions; container/craft/sticker/armory demand share `enabled`. NPC actors
+  use isolated `GamesState.npc_actors` records (bounded history) with no
+  player profile/quest/leaderboard/feed pollution and no player budget use.
 - `calendar` (T55): `enabled` true, `buckets_per_day` 24, `season_days` 56,
   `season_amplitude_bps` 2000, `weekday_activity_multiplier_bps` 9500,
   `weekend_activity_multiplier_bps` 11000, `offpeak_activity_multiplier_bps`

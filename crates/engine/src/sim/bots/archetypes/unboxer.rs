@@ -5,17 +5,10 @@ use domain::enums::TradePlatform;
 
 impl World {
     pub(crate) fn bot_unboxer(&mut self, firm: &BotFirm, hot: &[String], now_ms: i64) {
-        let tick = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
-        // Bounded specialist container cycle (EV/caps/budget/tier aware),
-        // specialist market deals and duplicate/output listings.
-        let _ = self.bot_unboxer_containers_deep(firm, hot, tick, now_ms);
-        let _ = self.bot_unboxer_specialist_buy(firm, hot, tick, now_ms);
-        self.bot_alchemist_tradeup(firm, now_ms);
-        self.bot_sticker_craft(firm, now_ms);
-        let _ = self.bot_unboxer_list_outputs_deep(firm, now_ms);
+        self.bot_game_demand_craft_cycle(firm, hot, now_ms);
     }
 
-    pub(super) fn bot_alchemist_tradeup(&mut self, firm: &BotFirm, now_ms: i64) {
+    pub(crate) fn bot_alchemist_tradeup(&mut self, firm: &BotFirm, now_ms: i64) {
         let mut groups: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         let owned_instances: Vec<&crate::inventory::ItemInstance> =
             if let Some(index_ids) = self.indexed_owned_instance_ids(&firm.actor_id) {
@@ -105,7 +98,7 @@ impl World {
         }
     }
 
-    pub(super) fn bot_sticker_craft(&mut self, firm: &BotFirm, now_ms: i64) {
+    pub(crate) fn bot_sticker_craft(&mut self, firm: &BotFirm, now_ms: i64) {
         let owned_stacks: Vec<&crate::inventory::ItemStack> =
             if let Some(ids) = self.indexed_owned_stack_ids(&firm.actor_id) {
                 ids.filter_map(|id| self.inventory.stacks.get(id)).collect()

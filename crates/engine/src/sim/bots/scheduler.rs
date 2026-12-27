@@ -1400,7 +1400,9 @@ impl World {
                 } else if warmed_up {
                     let mut candidates: Vec<BotVenue> =
                         Self::secondary_venue_plan(&firm.archetype).to_vec();
-                    if self.profile(&firm.actor_id).is_some() {
+                    if self.profile(&firm.actor_id).is_some()
+                        || self.bot_game_demand_agent_eligible(&firm)
+                    {
                         candidates.push(BotVenue::Games);
                     }
                     if !candidates.is_empty() {
@@ -1734,135 +1736,16 @@ impl World {
         }
     }
 
-    /// Profile-gated Games Arcade hooks (cases/battle/upgrader). Generated
-    /// agents have no profile and are deterministically skipped; profile-backed
-    /// actors exercise real engine operations when the games catalog is loaded.
-    #[allow(clippy::too_many_lines)]
+    /// Shared Games Arcade hook (cases/battle/upgrader) routed through the
+    /// T54 demand planner. Generated agents are gated by `game_demand` config;
+    /// disabled mode preserves the legacy profile-only 3-phase behavior.
     pub(crate) fn bot_games_venue_action(
         &mut self,
         firm: &BotFirm,
         tick_index: u64,
         now_ms: i64,
     ) -> BotActionOutcome {
-        if self.profile(&firm.actor_id).is_none() {
-            return BotActionOutcome::Skipped;
-        }
-        if !self.games_catalog.is_available() {
-            return BotActionOutcome::Skipped;
-        }
-        let phase = tick_index
-            .wrapping_add(fnv1a_local(firm.id.as_bytes()))
-            .wrapping_rem(3);
-        let cases: Vec<String> = self
-            .games_catalog
-            .cases()
-            .iter()
-            .filter(|case| self.games_catalog.case_availability(self, case).available)
-            .map(|case| case.id.clone())
-            .collect();
-        let Some(case_id) = cases
-            .get(usize::try_from(phase).unwrap_or(0) % cases.len().max(1))
-            .cloned()
-        else {
-            return BotActionOutcome::Skipped;
-        };
-        let revision_before = self.revision;
-        match phase {
-            0 => {
-                let Ok(result) = self.open_game_cases(
-                    &firm.actor_id,
-                    &case_id,
-                    &crate::games::OpenGameCasesRequest { qty: Some(1) },
-                    now_ms,
-                ) else {
-                    return BotActionOutcome::Skipped;
-                };
-                let _ = result;
-            }
-            1 => {
-                let quote = self.battle_quote(
-                    &firm.actor_id,
-                    &crate::games::BattleRequest {
-                        case_ids: vec![case_id.clone()],
-                        opponents: 1,
-                        mode: crate::games::BattleMode::default(),
-                    },
-                );
-                let Ok(quote) = quote else {
-                    return BotActionOutcome::Skipped;
-                };
-                if !quote.can_execute
-                    || quote.entry_fee_cents.is_none_or(|fee| {
-                        self.venue_balance(&firm.actor_id, domain::enums::Wallet::Vault) < fee
-                    })
-                {
-                    return BotActionOutcome::Skipped;
-                }
-                let Ok(result) = self.execute_case_battle(
-                    &firm.actor_id,
-                    &crate::games::BattleRequest {
-                        case_ids: vec![case_id],
-                        opponents: 1,
-                        mode: crate::games::BattleMode::default(),
-                    },
-                    now_ms,
-                ) else {
-                    return BotActionOutcome::Skipped;
-                };
-                let _ = result;
-            }
-            _ => {
-                let input = self
-                    .bot_owned_skus_bounded(&firm.actor_id, 8)
-                    .into_iter()
-                    .find(|sku| {
-                        self.catalog.sku(sku).is_some_and(|meta| meta.stackable)
-                            && crate::games::is_games_eligible_sku(self, sku)
-                    });
-                let Some(input_sku) = input else {
-                    return BotActionOutcome::Skipped;
-                };
-                let Ok(page) = self.upgrader_targets(
-                    Some(&firm.actor_id),
-                    &crate::games::UpgraderTargetRequest {
-                        limit: Some(5),
-                        ..Default::default()
-                    },
-                ) else {
-                    return BotActionOutcome::Skipped;
-                };
-                for target in page.items.into_iter().take(5) {
-                    if target.sku == input_sku {
-                        continue;
-                    }
-                    let request = crate::games::UpgradeRequest {
-                        stacks: vec![crate::games::UpgradeStackInput {
-                            sku: input_sku.clone(),
-                            qty: 1,
-                        }],
-                        target_sku: Some(target.sku),
-                        ..Default::default()
-                    };
-                    let Ok(preview) = self.preview_upgrade(&firm.actor_id, &request) else {
-                        continue;
-                    };
-                    if !preview.valid {
-                        continue;
-                    }
-                    if self
-                        .execute_upgrade(&firm.actor_id, &request, now_ms)
-                        .is_ok()
-                    {
-                        break;
-                    }
-                }
-            }
-        }
-        if self.revision == revision_before {
-            BotActionOutcome::Skipped
-        } else {
-            BotActionOutcome::Success
-        }
+        self.bot_game_demand_games_action(firm, tick_index, now_ms)
     }
 }
 

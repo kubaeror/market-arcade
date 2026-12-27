@@ -1030,7 +1030,7 @@ impl World {
         listed
     }
 
-    fn bot_unboxer_container_candidates(
+    pub(crate) fn bot_unboxer_container_candidates(
         &self,
         firm: &BotFirm,
         hot: &[String],
@@ -1084,7 +1084,7 @@ impl World {
         out
     }
 
-    fn bot_container_cost_cents(&self, sku: &str) -> i64 {
+    pub(crate) fn bot_container_cost_cents(&self, sku: &str) -> i64 {
         crate::vault::pricing::sku_normal_sale_cents(self, sku, None)
             .unwrap_or_else(|_| self.sku_fvm_cents(sku).max(1))
             .max(1)

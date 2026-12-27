@@ -1,9 +1,10 @@
 //! NPC actor-generic game execution (T54a) and deterministic NPC game/container/
 //! craft/armory demand simulation (T54).
+#![allow(clippy::too_many_lines, clippy::ref_option, clippy::assert_is_empty)]
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use domain::catalog::{Catalog, parse_catalog};
@@ -14,11 +15,11 @@ use domain::pricebook::{PriceBook, parse_pricebook};
 use engine::WorldError;
 use engine::economy::{ExternalFundingKind, fund_external_contribution, open_venue_account};
 use engine::games::{
-    BattleRequest, GameLeaderboardBoard, GameLeaderboardQuery, GameLeaderboardScope,
+    BattleRequest, GameCaseQuery, GameLeaderboardBoard, GameLeaderboardQuery, GameLeaderboardScope,
     OpenGameCasesRequest, UpgradeRequest, UpgradeStackInput, UpgraderTargetRequest,
 };
-use engine::progression::time::{DAY_MS, week_index};
-use engine::sim::bots::BotFirm;
+use engine::progression::time::{DAY_MS, day_index, week_index};
+use engine::sim::bots::{BotFirm, BotGameDemandMetrics, BotGameDemandState};
 use engine::world::World;
 
 const T0: i64 = 10 * DAY_MS;
@@ -117,6 +118,84 @@ fn add_agent(
     .expect("fund agent");
 }
 
+fn seed_craft_inventory(world: &mut World, actor: &str) {
+    if let Some(container_sku) = world.catalog.container_sku_ids().first().cloned()
+        && let Some(container) = world.catalog.container_by_sku(&container_sku).cloned()
+    {
+        world
+            .mint_stack(actor, &container_sku, 30, 30_000, "test", None, None)
+            .expect("mint containers");
+        if let Some(key_sku) = container.key_sku {
+            world
+                .mint_stack(actor, &key_sku, 30, 30_000, "test", None, None)
+                .expect("mint keys");
+        }
+    }
+    if let Some(meta) = world.catalog.sku("skin-24736fc09703_fn_normal").cloned() {
+        for index in 0..10_i64 {
+            world
+                .mint_instance(
+                    actor,
+                    "skin-24736fc09703_fn_normal",
+                    100_000 + index * 100,
+                    meta.wear.clone(),
+                    meta.edition.clone(),
+                    100,
+                    "test",
+                    None,
+                    None,
+                )
+                .expect("mint trade-up skin");
+        }
+    }
+    for (sku, qty) in [
+        ("sticker-34_stack", 20_u64),
+        ("keychain-5_stack", 20),
+        ("agent-4619_stack", 20),
+    ] {
+        world
+            .mint_stack(
+                actor,
+                sku,
+                qty,
+                i64::try_from(qty).unwrap_or(i64::MAX),
+                "test",
+                None,
+                None,
+            )
+            .expect("mint craft/upgrader stack");
+    }
+}
+
+fn configure_enabled_demand(world: &mut World) {
+    let cfg = &mut world.rules.simulation.game_demand;
+    cfg.enabled = true;
+    cfg.cases_enabled = true;
+    cfg.battles_enabled = true;
+    cfg.upgrader_enabled = true;
+    cfg.min_ev_edge_bps = 0;
+    cfg.ev_calibration_micro = 1_500_000;
+    cfg.max_npc_actions_per_tick = 20;
+    cfg.max_actions_per_agent_per_day = 128;
+    cfg.max_spend_per_action_cents = 5_000_000;
+    cfg.max_daily_spend_cents = 100_000_000;
+}
+
+fn run_sim_ticks(world: &mut World, ticks: u64) {
+    let tick_ms = world.rules.tick_ms.max(1);
+    let start_tick = u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+    world.bots.initialized = true;
+    world.bots.initialized_tick = Some(start_tick);
+    world.bots.last_tick_index = None;
+    for offset in 1..=ticks {
+        let tick_end = i64::try_from(start_tick.saturating_add(offset))
+            .unwrap_or(i64::MAX)
+            .saturating_mul(tick_ms);
+        world.world_time_ms = tick_end;
+        world.on_sim_bots_actions(tick_end);
+    }
+}
+
 fn leaderboard_snapshot(world: &World) -> String {
     let queries = [
         (
@@ -141,7 +220,7 @@ fn leaderboard_snapshot(world: &World) -> String {
                 limit: Some(20),
             })
             .expect("leaderboard read");
-        parts.push(serde_json::to_string(&page).expect("leaderboard serializes"));
+        parts.push(serde_json::to_string(&page.entries).expect("leaderboard serializes"));
     }
     parts.join("|")
 }
@@ -387,7 +466,7 @@ fn npc_case_battle_and_upgrader_use_real_paths_without_touching_player_state() {
         .keys()
         .map(|id| (id.clone(), world.venue_balance(id, Wallet::Vault)))
         .collect();
-    let before_fees = world.vault.house.treasury.fees_cents;
+    let house_fees_before = world.vault.house.treasury.fees_cents;
     let before_minted = world.supply_ledger.total_minted_units();
     let result = world
         .execute_case_battle(actor, &battle_request, T0 + 3)
@@ -407,7 +486,7 @@ fn npc_case_battle_and_upgrader_use_real_paths_without_touching_player_state() {
     }
     assert_eq!(
         world.vault.house.treasury.fees_cents,
-        before_fees + result.entry_fee_cents * 2
+        house_fees_before + result.entry_fee_cents * 2
     );
     assert_eq!(world.supply_ledger.total_minted_units(), before_minted + 2);
     let winner_actor = result
@@ -573,4 +652,328 @@ fn npc_case_battle_and_upgrader_use_real_paths_without_touching_player_state() {
     let npc = world.games.npc_state(actor).expect("npc upgrader state");
     assert_eq!(npc.history.len(), 2);
     assert_eq!(npc.stats.upgrade_attempts, 1);
+}
+
+#[test]
+fn npc_game_demand_disabled_writes_no_state_and_preserves_legacy_behavior() {
+    let (mut world, profile) = full_world_at(T0);
+    let actor = "bot_npc_disabled";
+    add_agent(
+        &mut world,
+        "firm_npc_disabled",
+        actor,
+        "unboxer_alchemist",
+        50_000_000,
+        "active",
+    );
+    seed_craft_inventory(&mut world, actor);
+    assert!(!world.rules.simulation.game_demand.enabled);
+    assert_eq!(world.bots.game_demand, BotGameDemandState::default());
+    assert_eq!(
+        world.bots.game_demand.metrics,
+        BotGameDemandMetrics::default()
+    );
+    assert!(world.bots.game_demand.is_empty());
+    assert_eq!(
+        world.game_demand_score_bps(actor, "case_open", 10),
+        None,
+        "disabled demand exposes no scoring/API delta"
+    );
+    let snapshot = serde_json::to_value(&world).expect("world snapshot json");
+    assert!(
+        snapshot["bots"].get("game_demand").is_none(),
+        "empty demand state must stay omitted from snapshots"
+    );
+    let before_profile = world.profile(&profile).cloned().expect("profile");
+    let before_games_profile = world.games.profile(&profile).cloned();
+    let before_feed = world.games.feed.clone();
+    let before_bot_stats = world.games.bot_stats.clone();
+    let before_leaderboards = leaderboard_snapshot(&world);
+
+    let mut replay = world.clone();
+    run_sim_ticks(&mut world, 96);
+    run_sim_ticks(&mut replay, 96);
+    assert_eq!(
+        serde_json::to_value(&world).expect("world json"),
+        serde_json::to_value(&replay).expect("replay json"),
+        "disabled demand simulation must replay deterministically"
+    );
+    assert_eq!(
+        world.bots.game_demand,
+        BotGameDemandState::default(),
+        "disabled demand must not persist budgets/metrics"
+    );
+    assert!(world.bots.game_demand.metrics.is_empty());
+    assert_player_untouched(
+        &world,
+        &profile,
+        &before_profile,
+        &before_games_profile,
+        &before_feed,
+        &before_bot_stats,
+        &before_leaderboards,
+    );
+}
+
+#[test]
+fn npc_game_demand_scores_respond_to_ev_price_regime_and_config_deterministically() {
+    let (mut world, _profile) = full_world_at(T0);
+    let actor = "bot_npc_demand_probe";
+    add_agent(
+        &mut world,
+        "firm_npc_demand_probe",
+        actor,
+        "whale",
+        50_000_000,
+        "active",
+    );
+    configure_enabled_demand(&mut world);
+    let baseline = world
+        .game_demand_score_bps(actor, "case_open", 42)
+        .expect("enabled demand score");
+    assert!(baseline > 0, "baseline score should be positive");
+    assert_eq!(
+        world.game_demand_score_bps(actor, "case_open", 42),
+        Some(baseline),
+        "identical inputs must produce identical demand scores"
+    );
+
+    world.bots.regime.current = "euphoria".to_string();
+    let euphoria = world
+        .game_demand_score_bps(actor, "case_open", 42)
+        .expect("euphoria score");
+    world.bots.regime.current = "crash".to_string();
+    let crash = world
+        .game_demand_score_bps(actor, "case_open", 42)
+        .expect("crash score");
+    assert!(
+        euphoria > crash,
+        "regime must move demand deterministically ({euphoria} vs {crash})"
+    );
+    world.bots.regime.current = "neutral".to_string();
+
+    // Price/EV collapse lowers demand; a tight per-action price cap gates it.
+    let baseline_restored = world
+        .game_demand_score_bps(actor, "case_open", 42)
+        .expect("restored score");
+    let before_metrics = world.bots.game_demand.metrics.clone();
+    let drop_skus: BTreeSet<String> = world
+        .games_catalog
+        .cases()
+        .iter()
+        .flat_map(|case| case.drop_table.iter().map(|entry| entry.sku.clone()))
+        .collect();
+    for sku in &drop_skus {
+        world.market.pricebook_references.insert(sku.clone(), 1);
+    }
+    let collapsed = world
+        .game_demand_score_bps(actor, "case_open", 42)
+        .expect("collapsed score");
+    assert!(
+        collapsed < baseline_restored,
+        "lower live EV/price must lower demand ({collapsed} vs {baseline_restored})"
+    );
+    world
+        .rules
+        .simulation
+        .game_demand
+        .max_spend_per_action_cents = 1;
+    let price_capped = world
+        .game_demand_score_bps(actor, "case_open", 42)
+        .expect("price-capped score");
+    assert!(price_capped < baseline_restored);
+    assert_eq!(
+        world.bots.game_demand.metrics, before_metrics,
+        "read-only scoring must not mutate demand metrics"
+    );
+
+    world.rules.simulation.game_demand.enabled = false;
+    assert_eq!(world.game_demand_score_bps(actor, "case_open", 42), None);
+    assert!(world.bots.game_demand.is_empty());
+}
+
+#[test]
+fn npc_game_demand_fresh_sim_runs_real_economy_paths_with_caps_and_conservation() {
+    let (mut world, profile) = full_world_at(T0);
+    let agents = [
+        (
+            "firm_sim_unboxer_1",
+            "bot_sim_unboxer_1",
+            "unboxer_alchemist",
+        ),
+        (
+            "firm_sim_unboxer_2",
+            "bot_sim_unboxer_2",
+            "unboxer_alchemist",
+        ),
+        (
+            "firm_sim_unboxer_3",
+            "bot_sim_unboxer_3",
+            "unboxer_alchemist",
+        ),
+        ("firm_sim_casual", "bot_sim_casual", "casual_cohort"),
+        ("firm_sim_whale", "bot_sim_whale", "whale"),
+    ];
+    for (firm_id, actor_id, archetype) in agents {
+        add_agent(
+            &mut world, firm_id, actor_id, archetype, 80_000_000, "active",
+        );
+        seed_craft_inventory(&mut world, actor_id);
+    }
+    configure_enabled_demand(&mut world);
+    let before_profile = world.profile(&profile).cloned().expect("profile");
+    let before_games_profile = world.games.profile(&profile).cloned();
+    let before_feed = world.games.feed.clone();
+    let before_bot_stats = world.games.bot_stats.clone();
+    let before_leaderboards = leaderboard_snapshot(&world);
+    let before_case = world
+        .games_catalog
+        .case("gcase_0001")
+        .cloned()
+        .expect("case exists");
+    let before_upgrader_rules = world
+        .games_overview(&GameCaseQuery::default())
+        .expect("overview")
+        .upgrader_rules;
+
+    run_sim_ticks(&mut world, 864);
+    let metrics = world.game_demand_metrics().clone();
+    assert!(
+        metrics.attempted > 0,
+        "demand actions attempted: {metrics:?}"
+    );
+    assert!(
+        metrics.succeeded > 0,
+        "demand actions succeeded: {metrics:?}"
+    );
+    assert!(metrics.case_open_requests > 0, "case opens: {metrics:?}");
+    assert!(metrics.cases_opened >= metrics.case_open_requests);
+    assert!(metrics.battles_played > 0, "battles: {metrics:?}");
+    assert!(metrics.upgrades_attempted > 0, "upgrades: {metrics:?}");
+    assert!(metrics.container_opens > 0, "container opens: {metrics:?}");
+    assert!(metrics.trade_ups > 0, "trade-ups: {metrics:?}");
+    assert!(metrics.sticker_crafts > 0, "sticker crafts: {metrics:?}");
+    assert!(metrics.sticker_scrapes > 0, "sticker scrapes: {metrics:?}");
+    assert!(
+        metrics.armory_passes_bought > 0,
+        "armory passes: {metrics:?}"
+    );
+    assert!(
+        metrics.armory_redemptions > 0,
+        "armory redemptions: {metrics:?}"
+    );
+    assert!(metrics.prizes_minted > 0, "prizes minted: {metrics:?}");
+    assert!(metrics.spend_cents > 0);
+
+    // Ledger/conservation/no negative balances/no player mutation.
+    let money = world.money_supply_snapshot();
+    assert_eq!(
+        money.conservation_residual_cents, 0,
+        "money supply must stay conserved under NPC demand"
+    );
+    world
+        .validate_supply_ledger()
+        .expect("supply ledger stays valid under NPC demand");
+    for (actor_id, account) in &world.venue_accounts.accounts {
+        assert!(
+            account.market_cents >= 0 && account.vault_cents >= 0,
+            "negative venue balance for {actor_id}: {account:?}"
+        );
+    }
+    for p in &world.profiles {
+        assert!(p.balances.market_cents >= 0 && p.balances.vault_cents >= 0);
+    }
+    for bot in world.bots.bots.values() {
+        assert!(bot.weekly_spent_cents >= 0);
+    }
+    assert_player_untouched(
+        &world,
+        &profile,
+        &before_profile,
+        &before_games_profile,
+        &before_feed,
+        &before_bot_stats,
+        &before_leaderboards,
+    );
+    let after_case = world
+        .games_catalog
+        .case("gcase_0001")
+        .cloned()
+        .expect("case exists");
+    assert_eq!(
+        after_case, before_case,
+        "case odds/price/EV/RTP rules unchanged"
+    );
+    let after_upgrader_rules = world
+        .games_overview(&GameCaseQuery::default())
+        .expect("overview")
+        .upgrader_rules;
+    assert_eq!(
+        after_upgrader_rules, before_upgrader_rules,
+        "upgrader house edge/rules unchanged"
+    );
+
+    // Caps: per-tick and per-actor/day budgets respected in persisted state.
+    let cfg = world.rules.simulation.game_demand.clone();
+    assert!(world.bots.game_demand.tick_actions <= cfg.max_npc_actions_per_tick);
+    let last_day = day_index(world.world_time_ms);
+    for (actor_id, budget) in &world.bots.game_demand.actor_days {
+        assert!(
+            budget.day <= last_day,
+            "actor budget day for {actor_id} is in the future"
+        );
+        assert!(budget.actions <= u32::from(cfg.max_actions_per_agent_per_day));
+        assert!(budget.spent_cents <= cfg.max_daily_spend_cents);
+    }
+}
+
+#[test]
+fn npc_game_demand_caps_actions_and_replays_deterministically() {
+    let (mut world, profile) = full_world_at(T0);
+    let actor = "bot_npc_capped";
+    add_agent(
+        &mut world,
+        "firm_npc_capped",
+        actor,
+        "casual_cohort",
+        50_000_000,
+        "active",
+    );
+    configure_enabled_demand(&mut world);
+    world.rules.armory.pass_price_cents = 100_000_000;
+    let cfg = &mut world.rules.simulation.game_demand;
+    cfg.cases_enabled = true;
+    cfg.battles_enabled = false;
+    cfg.upgrader_enabled = false;
+    cfg.max_npc_actions_per_tick = 1;
+    cfg.max_actions_per_agent_per_day = 1;
+    let mut replay = world.clone();
+    run_sim_ticks(&mut world, 240);
+    run_sim_ticks(&mut replay, 240);
+    assert_eq!(
+        serde_json::to_value(&world).expect("world json"),
+        serde_json::to_value(&replay).expect("replay json"),
+        "enabled NPC game demand must replay deterministically"
+    );
+    let metrics = world.game_demand_metrics().clone();
+    assert!(
+        metrics.case_open_requests >= 1,
+        "one capped case action should run: {metrics:?}"
+    );
+    assert!(
+        metrics.case_open_requests <= 1,
+        "daily actor cap exceeded: {metrics:?}"
+    );
+    assert!(metrics.cap_skips >= 1, "cap skips recorded: {metrics:?}");
+    assert!(world.bots.game_demand.tick_actions <= 1);
+    assert_eq!(
+        world
+            .bots
+            .game_demand
+            .actor_days
+            .get(actor)
+            .map(|budget| budget.actions),
+        Some(1)
+    );
+    let _ = &profile;
 }

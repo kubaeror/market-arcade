@@ -157,5 +157,6 @@ impl World {
 }
 
 mod exchange_otc;
+pub(crate) mod games;
 mod quiet_lots;
 mod wanted;

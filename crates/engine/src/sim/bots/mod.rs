@@ -39,6 +39,7 @@ pub use scheduler::{
     BotActivityCounters, BotActivityMetrics, BotSchedulerCounters, BotSchedulerSlot,
     BotSchedulerState, BotSchedulerTickStats, BotVenue,
 };
+pub use venues::games::GameDemandAction;
 
 /// Maximum bot regime/index history points.
 pub const MAX_REGIME_HISTORY: usize = 600;
@@ -349,6 +350,161 @@ pub struct FloatEstimate {
     pub updated_at_ms: i64,
 }
 
+/// Per-agent per-game-day NPC game-demand budget counters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct GameDemandActorDay {
+    /// Game day index these counters belong to.
+    #[serde(default)]
+    pub day: u64,
+    /// NPC game-demand actions attempted this day.
+    #[serde(default)]
+    pub actions: u32,
+    /// Actual tracked wallet spend this day in cents.
+    #[serde(default)]
+    pub spent_cents: i64,
+}
+
+/// Bounded cumulative NPC game-demand activity metrics for T50/T58.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BotGameDemandMetrics {
+    /// Demand-gated actions attempted.
+    #[serde(default)]
+    pub attempted: u64,
+    /// Actions that produced a real engine mutation.
+    #[serde(default)]
+    pub succeeded: u64,
+    /// Attempted actions rejected by the real engine path.
+    #[serde(default)]
+    pub failed: u64,
+    /// Actions declined by demand score/eligibility.
+    #[serde(default)]
+    pub gated_skips: u64,
+    /// Actions declined by per-tick/actor/spend caps.
+    #[serde(default)]
+    pub cap_skips: u64,
+    /// Total tracked wallet spend by NPC game demand in cents.
+    #[serde(default)]
+    pub spend_cents: i64,
+    /// NPC game case open requests.
+    #[serde(default)]
+    pub case_open_requests: u64,
+    /// NPC game cases opened counting bulk quantity.
+    #[serde(default)]
+    pub cases_opened: u64,
+    /// NPC case spend in cents.
+    #[serde(default)]
+    pub case_spend_cents: i64,
+    /// NPC case outcome intrinsic value in cents.
+    #[serde(default)]
+    pub case_value_cents: i64,
+    /// NPC case battles played.
+    #[serde(default)]
+    pub battles_played: u64,
+    /// NPC battle entry spend in cents.
+    #[serde(default)]
+    pub battle_entry_spend_cents: i64,
+    /// NPC upgrader attempts.
+    #[serde(default)]
+    pub upgrades_attempted: u64,
+    /// NPC upgrader terminal wins.
+    #[serde(default)]
+    pub upgrades_won: u64,
+    /// NPC upgrader stake intrinsic value in cents.
+    #[serde(default)]
+    pub upgrade_stake_value_cents: i64,
+    /// NPC container opening actions succeeded.
+    #[serde(default)]
+    pub container_opens: u64,
+    /// NPC container/key purchase spend in cents.
+    #[serde(default)]
+    pub container_spend_cents: i64,
+    /// NPC trade-up contracts executed.
+    #[serde(default)]
+    pub trade_ups: u64,
+    /// NPC sticker crafts/applies executed.
+    #[serde(default)]
+    pub sticker_crafts: u64,
+    /// NPC sticker scrapes executed.
+    #[serde(default)]
+    pub sticker_scrapes: u64,
+    /// NPC Armory passes bought.
+    #[serde(default)]
+    pub armory_passes_bought: u64,
+    /// NPC Armory offers redeemed.
+    #[serde(default)]
+    pub armory_redemptions: u64,
+    /// NPC Armory pass spend in cents.
+    #[serde(default)]
+    pub armory_spend_cents: i64,
+    /// Real inventory prizes/outcomes minted through NPC demand actions.
+    #[serde(default)]
+    pub prizes_minted: u64,
+}
+
+impl BotGameDemandMetrics {
+    /// Whether all counters are zero (omitted from snapshots).
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.attempted == 0
+            && self.succeeded == 0
+            && self.failed == 0
+            && self.gated_skips == 0
+            && self.cap_skips == 0
+            && self.spend_cents == 0
+            && self.case_open_requests == 0
+            && self.cases_opened == 0
+            && self.case_spend_cents == 0
+            && self.case_value_cents == 0
+            && self.battles_played == 0
+            && self.battle_entry_spend_cents == 0
+            && self.upgrades_attempted == 0
+            && self.upgrades_won == 0
+            && self.upgrade_stake_value_cents == 0
+            && self.container_opens == 0
+            && self.container_spend_cents == 0
+            && self.trade_ups == 0
+            && self.sticker_crafts == 0
+            && self.sticker_scrapes == 0
+            && self.armory_passes_bought == 0
+            && self.armory_redemptions == 0
+            && self.armory_spend_cents == 0
+            && self.prizes_minted == 0
+    }
+}
+
+/// Bounded persisted NPC game-demand budgets and metrics.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BotGameDemandState {
+    /// Last tick index budget counters apply to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_tick: Option<u64>,
+    /// Demand actions attempted in `last_tick` (bounded by config cap).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub tick_actions: u32,
+    /// Sparse per-actor daily budgets (bounded to active agents).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub actor_days: BTreeMap<String, GameDemandActorDay>,
+    /// Cumulative bounded metrics for T50/T58.
+    #[serde(default, skip_serializing_if = "BotGameDemandMetrics::is_empty")]
+    pub metrics: BotGameDemandMetrics,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
+impl BotGameDemandState {
+    /// Whether no NPC demand budget/metric state has been persisted.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.last_tick.is_none()
+            && self.tick_actions == 0
+            && self.actor_days.is_empty()
+            && self.metrics.is_empty()
+    }
+}
+
 /// Bot ecosystem state persisted in the world snapshot.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BotsState {
@@ -415,6 +571,9 @@ pub struct BotsState {
     /// Bounded fair multi-venue scheduler cursors and cumulative metrics.
     #[serde(default, skip_serializing_if = "BotSchedulerState::is_empty")]
     pub scheduler: BotSchedulerState,
+    /// Bounded NPC game-demand budgets/metrics (omitted while empty).
+    #[serde(default, skip_serializing_if = "BotGameDemandState::is_empty")]
+    pub game_demand: BotGameDemandState,
     /// Transient per-tick bot book cache (never persisted).
     #[serde(skip, default)]
     pub(crate) book_cache: Option<BotBookCache>,
