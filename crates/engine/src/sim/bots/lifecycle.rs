@@ -249,6 +249,7 @@ impl World {
         let Some(bot) = self.bots.bots.remove(firm_id) else {
             return false;
         };
+        self.scheduler_unregister_agent(&bot.id, &bot.archetype);
         let is_analyst = bot.is_analyst || bot.archetype == "analyst";
         self.bots.frozen_agents.insert(
             bot.id.clone(),
@@ -1086,6 +1087,8 @@ impl World {
         };
         self.bots.bots.insert(identity.id.clone(), child);
         self.index_bot_aliases(&identity.id, &child_actor, archetype == "analyst");
+        let tick_index = u64::try_from(now_ms.div_euclid(self.rules.tick_ms.max(1))).unwrap_or(0);
+        self.scheduler_register_agent(&identity.id, &archetype, tick_index);
         self.bots.next_agent_serial = serial;
         let _ = self.refresh_agent_accounting(&child_actor);
         let _ = self.refresh_agent_accounting(&parent_actor);

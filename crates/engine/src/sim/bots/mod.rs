@@ -36,8 +36,8 @@ pub use models::{
     agent_model_private_noise_bps, compute_agent_order_intention, compute_agent_reservation_quote,
 };
 pub use scheduler::{
-    BotActivityCounters, BotActivityMetrics, BotSchedulerCounters, BotSchedulerState,
-    BotSchedulerTickStats, BotVenue,
+    BotActivityCounters, BotActivityMetrics, BotSchedulerCounters, BotSchedulerSlot,
+    BotSchedulerState, BotSchedulerTickStats, BotVenue,
 };
 
 /// Maximum bot regime/index history points.

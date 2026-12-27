@@ -88,7 +88,7 @@ pub struct DeadlineTickStats {
     pub tick_index: u64,
     /// Stages executed this tick in canonical order.
     pub stages: Vec<String>,
-    /// Stage invocations for an already-processed tick (late/idempotent skips).
+    /// Stage invocations skipped for a duplicate/out-of-order tick.
     pub late_skips: u32,
     /// Skipped tick boundaries detected for any stage in this tick.
     pub missed_stage_ticks: u64,
@@ -120,7 +120,7 @@ pub struct DeadlineState {
     /// Cumulative stage executions.
     #[serde(default)]
     pub stage_runs: u64,
-    /// Duplicate/late stage invocations skipped idempotently.
+    /// Duplicate/out-of-order stage invocations skipped idempotently.
     #[serde(default)]
     pub late_skips: u64,
     /// Skipped tick gaps observed before a stage ran.
@@ -158,7 +158,28 @@ impl DeadlineState {
 
     fn record_stage(&mut self, stage: DeadlineStage, tick_index: u64, deadline_ms: u64) -> bool {
         let key = stage.as_str();
-        let duplicate = self.stage_last_tick.get(key).copied() == Some(tick_index);
+        if let Some(previous) = self.stage_last_tick.get(key).copied() {
+            if tick_index <= previous || self.last_tick_index.is_some_and(|last| tick_index < last)
+            {
+                self.late_skips = self.late_skips.saturating_add(1);
+                if self.runtime.last_tick == Some(tick_index) {
+                    self.runtime.stats.late_skips = self.runtime.stats.late_skips.saturating_add(1);
+                }
+                return false;
+            }
+            if tick_index > previous.saturating_add(1) {
+                let gap = tick_index.saturating_sub(previous).saturating_sub(1);
+                self.missed_stage_ticks = self.missed_stage_ticks.saturating_add(gap);
+                self.runtime.stats.missed_stage_ticks =
+                    self.runtime.stats.missed_stage_ticks.saturating_add(gap);
+            }
+        } else if self.last_tick_index.is_some_and(|last| tick_index < last) {
+            self.late_skips = self.late_skips.saturating_add(1);
+            if self.runtime.last_tick == Some(tick_index) {
+                self.runtime.stats.late_skips = self.runtime.stats.late_skips.saturating_add(1);
+            }
+            return false;
+        }
         if self.runtime.last_tick != Some(tick_index) {
             self.runtime.last_tick = Some(tick_index);
             self.runtime.stats = DeadlineTickStats {
@@ -167,43 +188,31 @@ impl DeadlineState {
                 ..DeadlineTickStats::default()
             };
         }
-        if let Some(previous) = self.stage_last_tick.get(key).copied()
-            && tick_index > previous.saturating_add(1)
-        {
-            let gap = tick_index.saturating_sub(previous).saturating_sub(1);
-            self.missed_stage_ticks = self.missed_stage_ticks.saturating_add(gap);
-            self.runtime.stats.missed_stage_ticks =
-                self.runtime.stats.missed_stage_ticks.saturating_add(gap);
+        if self.last_tick_index != Some(tick_index) {
+            self.last_tick_index = Some(tick_index);
+            self.ticks = self.ticks.saturating_add(1);
+            self.runtime.stats.stages.clear();
         }
-        if duplicate {
-            self.late_skips = self.late_skips.saturating_add(1);
-            self.runtime.stats.late_skips = self.runtime.stats.late_skips.saturating_add(1);
-        } else {
-            if self.last_tick_index != Some(tick_index) {
-                self.last_tick_index = Some(tick_index);
-                self.ticks = self.ticks.saturating_add(1);
-                self.runtime.stats.stages.clear();
-            }
-            self.stage_last_tick.insert(key.to_string(), tick_index);
-            self.stage_runs = self.stage_runs.saturating_add(1);
-            self.runtime.stats.stages.push(key.to_string());
-        }
-        !duplicate
+        self.stage_last_tick.insert(key.to_string(), tick_index);
+        self.stage_runs = self.stage_runs.saturating_add(1);
+        self.runtime.stats.stages.push(key.to_string());
+        true
     }
 }
 
 impl World {
     /// Runs one deterministic pipeline stage for `tick_index`, recording
-    /// bounded stage counters and exact stage order. Idempotent duplicate
-    /// invocations still execute the underlying idempotent hook but count as
-    /// late/idempotent skips instead of new stage runs.
+    /// bounded stage counters and exact stage order. Duplicate or
+    /// out-of-order stage invocations are counted as late skips and their
+    /// hook is not executed (all hooks are idempotent per tick boundary).
     pub(crate) fn run_deadline_stage<F>(&mut self, stage: DeadlineStage, tick_index: u64, hook: F)
     where
         F: FnOnce(&mut World),
     {
         let deadline_ms = self.rules.simulation.scheduler.tick_deadline_ms;
-        self.deadlines.record_stage(stage, tick_index, deadline_ms);
-        hook(self);
+        if self.deadlines.record_stage(stage, tick_index, deadline_ms) {
+            hook(self);
+        }
     }
 
     /// Cumulative deterministic deadline pipeline counters.

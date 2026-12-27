@@ -163,7 +163,7 @@ fn speed_semantics_replay_epoch_and_continuous_speed_change() {
 fn scheduler_1000_agents_bounded_fair_and_venue_connected() {
     let bands = domain::content::config::default_population_bands();
     assert_eq!(bands.values().sum::<u32>(), 1_000);
-    let mut world = population_world_with(730, bands.clone(), |config| {
+    let mut world = population_world_with(730, bands, |config| {
         config.simulation.scheduler.agent_actions_per_tick = 100;
         config.simulation.scheduler.max_actions_per_agent_per_tick = 1;
         config
@@ -175,11 +175,27 @@ fn scheduler_1000_agents_bounded_fair_and_venue_connected() {
     });
     assert_eq!(world.generated_active_agent_count(), 1_000);
     assert!(world.bots.active_count() >= 1_000);
+    let active_count = world.bot_scheduler_active_count();
+    assert!(active_count >= 1_000);
+    world.ensure_prediction_markets(T0);
+    let prediction_id = world
+        .predictions
+        .markets
+        .values()
+        .find(|market| market.status == PredictionMarketStatus::Open)
+        .map(|market| market.id.clone())
+        .expect("open prediction market");
+    if let Some(market) = world.predictions.markets.get_mut(&prediction_id) {
+        market.close_at_ms = T0 + 5 * TICK;
+        market.resolve_at_ms = T0 + 6 * TICK;
+        market.params.window_end_ms = Some(T0 + 6 * TICK);
+    }
     let start = Instant::now();
     let mut per_agent_turns: BTreeMap<String, u64> = BTreeMap::new();
     let mut venue_actions: BTreeSet<String> = BTreeSet::new();
     let mut archetype_actions: BTreeSet<String> = BTreeSet::new();
     let mut deadline_stages: BTreeSet<String> = BTreeSet::new();
+    let mut max_agents_visited = 0u32;
     for tick in 0..24_u64 {
         world.advance_ticks(1);
         let stats = world.bot_scheduler_last_tick_stats().clone();
@@ -202,6 +218,42 @@ fn scheduler_1000_agents_bounded_fair_and_venue_connected() {
         assert!(stats.quiet_inventory_items_visited <= 256);
         assert_eq!(stats.scheduler_budget_bps, 10_000);
         assert_eq!(stats.effective_actions_per_tick, 100);
+        assert_eq!(
+            stats.active_agents_scanned, 0,
+            "no per-tick full agent scan"
+        );
+        assert_eq!(stats.scheduler_index_rebuilds, 0);
+        assert_eq!(stats.scheduler_active_agents as usize, active_count);
+        max_agents_visited = max_agents_visited.max(stats.scheduler_agents_visited);
+        assert!(
+            stats.scheduler_agents_visited <= 2 * 100 + 16,
+            "scheduler agent touches must scale with action budget, got {}",
+            stats.scheduler_agents_visited
+        );
+        let prediction_status = world
+            .predictions
+            .markets
+            .get(&prediction_id)
+            .map(|market| market.status)
+            .expect("prediction market retained");
+        match tick {
+            3 => assert_eq!(
+                prediction_status,
+                PredictionMarketStatus::Open,
+                "prediction closed before tick 5 deadline"
+            ),
+            4 => assert_eq!(
+                prediction_status,
+                PredictionMarketStatus::Closed,
+                "prediction must close at exact tick 5 under saturated 1k budget"
+            ),
+            5 => assert!(
+                prediction_status != PredictionMarketStatus::Open
+                    && prediction_status != PredictionMarketStatus::Closed,
+                "prediction must resolve at exact tick 6 under saturated 1k budget: {prediction_status:?}"
+            ),
+            _ => {}
+        }
         if tick >= 12 {
             assert_eq!(
                 stats.fairness_window_violations, 0,
@@ -244,7 +296,9 @@ fn scheduler_1000_agents_bounded_fair_and_venue_connected() {
         }
     }
     let elapsed = start.elapsed();
-    eprintln!("1000-agent 24-tick scheduler run took {elapsed:?}");
+    eprintln!(
+        "1000-agent 24-tick scheduler run took {elapsed:?}; max agent slots visited/tick={max_agents_visited}"
+    );
     let active_ids: Vec<String> = world
         .bots
         .bots
@@ -330,7 +384,117 @@ fn scheduler_1000_agents_bounded_fair_and_venue_connected() {
         elapsed.as_millis() < limit_ms,
         "1,000-agent scheduler run too slow: {elapsed:?} >= {limit_ms} ms"
     );
-    let _ = bands;
+}
+
+#[test]
+fn scheduler_2000_agents_touched_work_is_budget_bounded() {
+    let mut bands = domain::content::config::default_population_bands();
+    for count in bands.values_mut() {
+        *count = count.saturating_mul(2);
+    }
+    assert_eq!(bands.values().sum::<u32>(), 2_000);
+    let mut world = population_world_with(731, bands, |config| {
+        config.simulation.population.max_active = 4_000;
+        config.simulation.scheduler.agent_actions_per_tick = 100;
+        config.simulation.scheduler.max_actions_per_agent_per_tick = 1;
+        config
+            .simulation
+            .scheduler
+            .max_actions_per_archetype_per_tick = 60;
+        config.simulation.scheduler.max_actions_per_venue_per_tick = 80;
+        config.simulation.scheduler.fairness_window_ticks = 20;
+    });
+    assert_eq!(world.generated_active_agent_count(), 2_000);
+    let active_count = world.bot_scheduler_active_count();
+    assert!(active_count >= 2_000);
+    assert_eq!(world.bots.active_count(), active_count);
+    let mut max_visited = 0u32;
+    for _ in 0..3 {
+        world.advance_ticks(1);
+        let stats = world.bot_scheduler_last_tick_stats().clone();
+        assert_eq!(stats.scheduler_active_agents as usize, active_count);
+        assert_eq!(
+            stats.active_agents_scanned, 0,
+            "2k agents must not trigger per-tick full scan"
+        );
+        assert_eq!(stats.scheduler_index_rebuilds, 0);
+        assert!(stats.total_actions <= 100);
+        assert!(stats.scheduler_agents_visited <= 2 * 100 + 16);
+        max_visited = max_visited.max(stats.scheduler_agents_visited);
+    }
+    let counters = world.bot_scheduler_counters();
+    assert_eq!(counters.agent_index_rebuilds, 0);
+    assert!(counters.agent_slots_visited <= u64::from(max_visited) * 3);
+    eprintln!("2000-agent max agent slots visited/tick={max_visited}");
+}
+
+#[test]
+fn scheduler_lifecycle_birth_and_retirement_preserve_fairness_counters() {
+    let configure = |config: &mut GameConfig| {
+        config.simulation.scheduler.agent_actions_per_tick = 20;
+        config.simulation.scheduler.max_actions_per_agent_per_tick = 1;
+        config
+            .simulation
+            .scheduler
+            .max_actions_per_archetype_per_tick = 20;
+        config.simulation.scheduler.max_actions_per_venue_per_tick = 20;
+        config.simulation.scheduler.fairness_window_ticks = 4;
+    };
+    let mut world = population_world_with(745, small_band_config(), configure);
+    let mut twin = world.clone();
+    for _ in 0..10 {
+        world.advance_ticks(1);
+        twin.advance_ticks(1);
+    }
+    assert_eq!(world.bot_scheduler_counters().fairness_violations, 0);
+    let baseline_active = world.bot_scheduler_active_count();
+    assert_eq!(baseline_active, world.bots.active_count());
+    assert!(baseline_active >= 50);
+    let now = world.world_time_ms;
+    let born = world
+        .birth_agent("flipper", now)
+        .expect("birth after ramp-up");
+    let born_twin = twin.birth_agent("flipper", now).expect("twin birth");
+    assert_eq!(born, born_twin);
+    let retired = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| {
+            bot.is_active()
+                && bot.id.starts_with("firm_")
+                && bot.archetype == "flipper"
+                && bot.id != born
+        })
+        .map(|bot| bot.id.clone())
+        .expect("retirable flipper");
+    let retired_last = world.bot_scheduler_last_turn_tick(&retired);
+    assert!(world.retire_agent(&retired, now));
+    assert!(twin.retire_agent(&retired, now));
+    assert_eq!(world.bot_scheduler_active_count(), baseline_active);
+    assert_eq!(retired_last, world.bot_scheduler_last_turn_tick(&retired));
+    for _ in 0..12 {
+        world.advance_ticks(1);
+        twin.advance_ticks(1);
+        let stats = world.bot_scheduler_last_tick_stats().clone();
+        assert_eq!(
+            stats.fairness_window_violations, 0,
+            "lifecycle birth/retire must not create false fairness violations: {stats:?}"
+        );
+        assert_eq!(stats.active_agents_scanned, 0);
+        let counters = world.bot_scheduler_counters();
+        assert_eq!(counters.fairness_violations, 0);
+        assert!(counters.max_fairness_gap_ticks <= 4);
+    }
+    assert!(
+        world.bot_scheduler_last_turn_tick(&born).is_some(),
+        "newly born agent must receive a fair turn inside the window"
+    );
+    assert_eq!(
+        world.to_snapshot_value().expect("world"),
+        twin.to_snapshot_value().expect("twin")
+    );
+    assert_eq!(world.bot_scheduler_active_count(), baseline_active);
 }
 
 #[test]
@@ -820,11 +984,27 @@ fn deadlines_fire_at_exact_times_across_x1_x1000_and_catchup() {
     let x1 = assert_deadline_timeline(&run_timed_deadline_case("x1"), "x1");
     let x1000 = assert_deadline_timeline(&run_timed_deadline_case("x1000"), "x1000");
     let catchup = assert_deadline_timeline(&run_timed_deadline_case("catchup"), "catchup");
-    // Deadline transitions happen at identical simulated timestamps; only
-    // accrued interest differs when speed/ticks paths differ? At equal tick
-    // count the accrual is identical.
     assert_eq!(x1, x1000);
     assert_eq!(x1, catchup);
+}
+
+#[test]
+fn duplicate_deadline_stage_skips_hook_and_records_late_skip() {
+    let (mut world, _profile) = load_world_with_profile();
+    let tick_index = world.current_tick();
+    engine::sim::run_one_tick(&mut world, tick_index);
+    assert_eq!(world.deadline_metrics().ticks, 1);
+    assert_eq!(world.deadline_metrics().stage_runs, 13);
+    assert_eq!(world.deadline_metrics().late_skips, 0);
+    engine::sim::run_one_tick(&mut world, tick_index);
+    assert_eq!(world.deadline_metrics().ticks, 1);
+    assert_eq!(world.deadline_metrics().stage_runs, 13);
+    assert_eq!(world.deadline_metrics().late_skips, 13);
+    if tick_index > 0 {
+        engine::sim::run_one_tick(&mut world, tick_index - 1);
+        assert_eq!(world.deadline_metrics().stage_runs, 13);
+        assert_eq!(world.deadline_metrics().late_skips, 26);
+    }
 }
 
 #[test]

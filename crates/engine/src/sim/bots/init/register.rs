@@ -276,8 +276,11 @@ impl World {
         };
         let key = bot.id.clone();
         let is_analyst = bot.is_analyst;
-        self.bots.bots.insert(key, bot);
+        let archetype = bot.archetype.clone();
+        self.bots.bots.insert(key.clone(), bot);
         self.index_bot_aliases(seed_id, &actor_id, is_analyst);
+        let tick_index = u64::try_from(now_ms.div_euclid(self.rules.tick_ms.max(1))).unwrap_or(0);
+        self.scheduler_register_agent(&key, &archetype, tick_index);
         let _ = self.refresh_agent_accounting(&actor_id);
         actor_id
     }
@@ -344,6 +347,8 @@ impl World {
         self.rebuild_liquidity_index();
         self.bots_seed_initial_liquidity(now_ms);
         self.rebuild_agent_alias_indexes();
+        let tick_index = u64::try_from(now_ms.div_euclid(self.rules.tick_ms.max(1))).unwrap_or(0);
+        let _ = self.rebuild_scheduler_agent_index(tick_index);
         self.revision = self.revision.saturating_add(1);
     }
 }

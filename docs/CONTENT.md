@@ -338,7 +338,10 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   window safety net, speed-scaled action-budget share (x1 full, x1000 3 076
   bps, floored to preserve the fairness window), persistent starvation/
   late-skip/fairness counters and the fixed-order deterministic deadline
-  pipeline (`engine::sim::deadlines`). Staged `population.enabled=false`
+  pipeline (`engine::sim::deadlines`). The scheduler persists an incremental
+  active-agent index/queues updated on births/retire hooks and inspects only
+  action-budget-bounded slots per tick (no all-agent per-tick rebuild;
+  `scheduler_agents_visited`, `active_agents_scanned`). Staged `population.enabled=false`
   remains committed until T61 flips the default to 1,000 after T46/T47/T49/
   T50 land.
 - `liquidity`: `desk_shards` 32, `min_desks_per_sku` 2 (at least two

@@ -75,6 +75,7 @@ impl World {
             return;
         };
         self.leagues.bankrupt_firms.insert(firm_id.to_string());
+        self.scheduler_unregister_agent(&firm.id, &firm.archetype);
         // Keep stored assignments intact: lifecycle archive detects the
         // inactive/bankrupt firm and replaces it immediately via
         // `ensure_rivals_for_profile`; old refs remain resolvable in history.
@@ -163,6 +164,18 @@ impl World {
     /// Re-enables a replacement firm id after Task 11 seeds a new firm.
     pub fn clear_rival_bankrupt(&mut self, firm_id: &str) {
         self.leagues.bankrupt_firms.remove(firm_id);
+        if self.bots.scheduler.index_ready
+            && let Some(bot) = self.bots.bots.get(firm_id)
+        {
+            let archetype = bot.archetype.clone();
+            let active = bot.is_active() && !self.firm_actor_is_inactive(&bot.actor_id);
+            if active {
+                let tick_index =
+                    u64::try_from(self.world_time_ms.div_euclid(self.rules.tick_ms.max(1)))
+                        .unwrap_or(0);
+                self.scheduler_register_agent(firm_id, &archetype, tick_index);
+            }
+        }
     }
 
     /// Daily rival hook: ensures assignments, expires stale offers, completes

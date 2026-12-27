@@ -68,10 +68,18 @@ impl World {
         }
         self.bot_book_cache_init();
         self.refresh_agent_signal_board();
-        let buckets = self.bot_active_agent_buckets();
-        let (opp, scan) = self.bot_opportunities(&buckets, tick_index);
+        let (scheduler_index_rebuilds, active_agents_scanned) =
+            self.ensure_scheduler_agent_index(tick_index);
+        let (opp, scan) = self.bot_opportunities(tick_index);
         self.bots.hot_skus.clone_from(&opp.hot_skus);
-        self.bot_run_scheduler_tick(tick_index, tick_end_ms, &buckets, &opp, scan);
+        self.bot_run_scheduler_tick(
+            tick_index,
+            tick_end_ms,
+            &opp,
+            scan,
+            scheduler_index_rebuilds,
+            active_agents_scanned,
+        );
         self.bots.book_cache = None;
         self.bots.signal_board = None;
         self.bots.last_tick_index = Some(tick_index);
