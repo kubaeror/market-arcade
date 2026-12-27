@@ -124,6 +124,15 @@ pub struct SignalBoardState {
     /// Last diffusion tick processed (idempotency guard).
     #[serde(default)]
     pub last_tick: Option<u64>,
+    /// Bounded-routing candidate visits in the last processed tick.
+    #[serde(default)]
+    pub last_tick_route_visits: u64,
+    /// Delivery records created by fan-out in the last processed tick.
+    #[serde(default)]
+    pub last_tick_deliveries_created: u64,
+    /// Delivery records delivered to agents in the last processed tick.
+    #[serde(default)]
+    pub last_tick_deliveries_delivered: u64,
 }
 
 const fn one() -> u64 {
@@ -139,6 +148,9 @@ impl Default for SignalBoardState {
             delivered_count: 0,
             dropped_count: 0,
             last_tick: None,
+            last_tick_route_visits: 0,
+            last_tick_deliveries_created: 0,
+            last_tick_deliveries_delivered: 0,
         }
     }
 }
@@ -174,6 +186,15 @@ pub struct SignalBoardOverview {
     pub dropped_count: u64,
     /// Last processed diffusion tick.
     pub last_tick: Option<u64>,
+    /// Bounded-routing candidate visits in the last processed tick.
+    #[serde(default)]
+    pub last_tick_route_visits: u64,
+    /// Delivery records created by fan-out in the last processed tick.
+    #[serde(default)]
+    pub last_tick_deliveries_created: u64,
+    /// Delivery records delivered to agents in the last processed tick.
+    #[serde(default)]
+    pub last_tick_deliveries_delivered: u64,
     /// Most recent revealed signals (bounded to 16).
     pub recent_signals: Vec<SignalView>,
 }

@@ -573,7 +573,6 @@ impl World {
             .spread_bps
             .saturating_add(fundamental_pressure.abs() / 4)
             .saturating_add(regime_premium)
-            .saturating_sub(rivalry_tightening)
             .clamp(spread_floor, spread_cap);
         let max_skew = i64::try_from(self.rules.market_maker.inventory_skew_max_bps)
             .unwrap_or(450)
@@ -592,6 +591,12 @@ impl World {
             .max(0);
         let (mut bid_prices, mut ask_prices) =
             ladder_prices(mid_cents, base_spread, levels_count, step_bps);
+        if rivalry_tightening > 0 {
+            let bid_step = scale_bps(mid_cents, rivalry_tightening).max(1);
+            for price in &mut bid_prices {
+                *price = price.saturating_add(bid_step).max(1);
+            }
+        }
         // Rank widens each additional desk outward so multiple owners provide
         // distinct levels without crossing the anchor ladder.
         let rank_i64 = i64::try_from(rank).unwrap_or(i64::MAX).min(4);

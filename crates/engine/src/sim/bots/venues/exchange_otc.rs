@@ -13,33 +13,13 @@ impl World {
         opp: &BotOpportunityQueues,
         tick_index: u64,
     ) -> Vec<String> {
-        let mut peers: Vec<String> = opp
-            .peer_actors
-            .iter()
-            .filter(|actor| *actor != &firm.actor_id)
-            .cloned()
-            .collect();
-        peers.sort();
-        peers.dedup();
-        if peers.len() > 6 {
-            let any_rivalry = peers
-                .iter()
-                .any(|actor| self.npc_rivalry_partner_bonus_bps(&firm.id, actor) > 0);
-            if any_rivalry {
-                peers.sort_by(|a, b| {
-                    self.npc_rivalry_partner_bonus_bps(&firm.id, b)
-                        .cmp(&self.npc_rivalry_partner_bonus_bps(&firm.id, a))
-                        .then_with(|| a.cmp(b))
-                });
-            } else {
-                let start =
-                    usize::try_from(tick_index.wrapping_add(fnv1a_local(firm.id.as_bytes())))
-                        .unwrap_or(0)
-                        % peers.len();
-                peers.rotate_left(start);
-            }
-            peers.truncate(6);
-        }
+        let mut peers = self.npc_partner_priority_order(
+            &firm.id,
+            &firm.actor_id,
+            &opp.peer_actors,
+            tick_index,
+            6,
+        );
         if peers.is_empty() {
             peers.push(crate::venues::TRADE_DESK_PARTNER_ID.to_string());
         }

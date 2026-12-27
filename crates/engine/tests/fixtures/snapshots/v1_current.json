@@ -1442,8 +1442,11 @@
     },
     "initialized": false,
     "last_day_index": null,
+    "last_npc_rivalry_tick": null,
     "last_tick_index": null,
     "last_week_index": null,
+    "npc_rivalries": {},
+    "npc_rivalry_daily_guards": {},
     "league": {
       "bot_snapshots": {},
       "bot_week_results": {},
@@ -2221,6 +2224,7 @@
         "noise_bps": 1500,
         "attention_budget_per_agent": 8,
         "max_signals_per_tick": 500,
+        "max_deliveries_per_tick": 2000,
         "max_signals_per_agent_per_tick": 4,
         "signal_ttl_ticks": 144,
         "max_pending_signals": 4000,
@@ -2545,8 +2549,8 @@
     "catalog_fingerprint": "3488e1e5372a2d40",
     "catalog_structure_fingerprint": "d7e32dcc165fc709",
     "catalog_version": "1.0.0",
-    "config_fingerprint": "efe515278476f86e",
-    "content_fingerprint": "c5f4cfbc36e0e398",
+    "config_fingerprint": "2564d7108576861d",
+    "content_fingerprint": "7f2d0e1c0c0e2eaa",
     "content_version": "1.0.0"
   },
   "speed": 1,
@@ -2630,6 +2634,7 @@
   },
   "world_events": {
     "active_booms": [],
+    "applied_event_ids": [],
     "articles": [],
     "boom_bootstrapped": false,
     "boom_cooldowns": {},
@@ -2705,6 +2710,17 @@
     "pending_bot_triggers": [],
     "pending_wire_events": [],
     "rumors": [],
+    "signals": {
+      "delivered_count": 0,
+      "deliveries": [],
+      "dropped_count": 0,
+      "last_tick": null,
+      "last_tick_deliveries_created": 0,
+      "last_tick_deliveries_delivered": 0,
+      "last_tick_route_visits": 0,
+      "next_signal_id": 1,
+      "signals": []
+    },
     "wires": []
   },
   "world_time_ms": 1000000000000

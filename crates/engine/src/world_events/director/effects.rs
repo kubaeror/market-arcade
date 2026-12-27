@@ -9,6 +9,25 @@ mod effects_kinds;
 mod effects_market;
 
 impl World {
+    /// Public idempotent event-channel application hook: applies an existing
+    /// event instance at most once. Returns `true` only when channels were
+    /// newly applied (used by tests/replay guards).
+    pub fn apply_event_channels_once(&mut self, event_id: &str) -> bool {
+        if !self
+            .world_events
+            .events
+            .iter()
+            .any(|event| event.id == event_id)
+        {
+            return false;
+        }
+        if self.world_events.applied_event_ids.contains(event_id) {
+            return false;
+        }
+        self.apply_event_instance(event_id);
+        true
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn apply_event_instance(&mut self, event_id: &str) {
         let Some(event) = self

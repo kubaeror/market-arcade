@@ -1022,21 +1022,39 @@ directly, and never broadcast SSE price data; deterministic QuietLeak records
 
 **Heterogeneous information diffusion (T53):** `WorldEventsState::signals`
 holds a bounded `SignalBoardState` (512 retained signal records, 4096 pending
-deliveries hard caps plus config `simulation.news_diffusion` limits for per-tick
-publishing, recipients, per-agent queue/attention, delay range, noise bps and
-TTL). Events, newsroom articles, analyst consensus updates, wires and rumors
-publish structured signals with a reveal tick; fan-out selects deterministic
-recipient subsets of active agent accounts, applies per-agent stream/seed hash
-delay, archetype attention weighting and private noise, and delivers only due
-signals into the existing bounded T43 `AgentModelState` signal queue (no
-agent×news scan). Public reads (`signal_board_overview`, `revealed_signals`,
-`signal_board` API field) expose only revealed records; future signals never
-enter agent memory, quotes, forecasts or predictions before their reveal. NPC
-rivalry stats (`LeaguesState::npc_rivalries`, max 256 pairs / 12 shared SKUs /
-8 history snapshots) derive from real windowed tape fills plus open/derived
-desk quotes, drive bounded reputation, spread tightening and partner priority,
-archive inactive firms' pairs as tombstones, and feed generated-firm
-`rivalry_watch` newsroom stories and Gazette NPC Rival Watch rows without
+deliveries hard caps plus config `simulation.news_diffusion` limits for
+per-tick publishing `max_signals_per_tick`, separate fan-out/delivery
+`max_deliveries_per_tick`, recipients, per-agent queue/attention, delay range,
+noise bps and TTL). Events, newsroom articles (tone/neutral hash slices),
+analyst consensus updates, wires and rumors publish structured signals with a
+reveal tick; fan-out builds a 64-shard deterministic subscriber index once per
+tick and selects bounded recipient subsets per signal with a bounded visit
+budget (no full active-agent clone/sort per signal), applies per-agent
+stream/seed hash delay, archetype attention weighting, private noise that
+preserves sign and credibility scaling that preserves nonzero magnitude, and
+delivers only due signals into the existing bounded T43 `AgentModelState`
+signal queue. Pending-delivery overflow retains the earliest-due,
+highest-attention priority prefix and drops the tail; per-agent and per-tick
+delivery caps use the dedicated delivery config. Public reads
+(`signal_board_overview`, `revealed_signals`, `signal_board` API field) expose
+only revealed records plus last-tick route/delivery counters; future signals
+never enter agent memory, quotes, forecasts or predictions before their
+reveal. NPC rivalry stats (`LeaguesState::npc_rivalries`, max 256 pairs / 12
+shared SKUs / 8 history snapshots) derive from real windowed tape fills plus
+open/derived desk quotes using one explicitly ranked, deduplicated SKU list
+capped at 64 (top 24 ranked quote SKUs plus deterministic quote-only sample,
+max 8 firms/SKU), so quote-only standoffs create pairs and lexicographic key
+order never drives selection. Compact bounded per-pair daily guards
+(`npc_rivalry_daily_guards`, max 4096, retained across record eviction/churn)
+keep reputation effects and stories at most once per pair per day. Pairs drive
+bounded reputation, bid-side spread tightening (rivalry raises bid-side quote
+pressure, narrowing spreads while preserving ask-side display) and partner
+priority (rivals whose competition score reaches the documented intense
+threshold `NPC_RIVALRY_PARTNER_MIN_SCORE = 2000` reorder peers even with ≤6
+peers; bonus bounded 0..=500), archive inactive firms' pairs as tombstones, and
+feed generated-firm `rivalry_watch` newsroom stories (leader and top contested
+SKU attributed from actual shares/overlap weights; feed-only, no duplicate
+spam and no extra agent signal spool) and Gazette NPC Rival Watch rows without
 duplicate spam.
 
 ### Matching, valuation and atomicity highlights
@@ -1059,10 +1077,15 @@ duplicate spam.
   `market.skus`; quotes, FVM, candles/stats, indicative depth, Vault pricing,
   regime volatility and the bounded 256-SKU V730 index sample derive on demand.
   T53 adds a bounded public event-shock hook (`event_shock_bps_for_sku`, direct
-  active event targets only, already-started events only, scaled/clamped) and
-  fundamental flow recording for event supply injection; event application is
-  idempotent per event id (`applied_event_ids`), so retries/duplicate ticks
-  cannot double-mint or double-apply effects.
+  active event targets only, already-started events only) and fundamental flow
+  recording for event supply injection; event application is idempotent per
+  event id (`applied_event_ids`, public `apply_event_channels_once` guard), so
+  retries/duplicate ticks cannot double-mint or double-apply effects. The
+  derived-pricing shock uses named constants: demand projection
+  `EVENT_SHOCK_DEMAND_DIVISOR = 10`, derived attenuation
+  `EVENT_SHOCK_DERIVED_SCALE_DIVISOR = 10`, and cap
+  `EVENT_SHOCK_DERIVED_CAP_BPS = 500`, preserving small nonzero totals at
+  ±1 bps and remaining speed-continuous at the same game time.
   Touched states (`market.skus`, hard-capped at 256, oldest non-quoted pruned)
   keep reference/FVM precedence and revert toward the derived baseline each tick.
   `SpeedSemantics::volatility_multiplier_bps` (bounded monotonic, 3.25x at x1000

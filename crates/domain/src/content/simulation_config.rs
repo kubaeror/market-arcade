@@ -791,7 +791,9 @@ pub struct SimulationNewsDiffusionConfig {
     pub attention_budget_per_agent: u8,
     /// Maximum signals generated per tick.
     pub max_signals_per_tick: u32,
-    /// Maximum signals delivered to one agent per tick.
+    /// Maximum delivery records created by fan-out and processed per tick.
+    pub max_deliveries_per_tick: u32,
+    /// Maximum signal deliveries delivered to one agent per tick.
     pub max_signals_per_agent_per_tick: u8,
     /// Signal lifetime in game ticks.
     pub signal_ttl_ticks: u32,
@@ -810,6 +812,7 @@ impl Default for SimulationNewsDiffusionConfig {
             noise_bps: 1_500,
             attention_budget_per_agent: 8,
             max_signals_per_tick: 500,
+            max_deliveries_per_tick: 2_000,
             max_signals_per_agent_per_tick: 4,
             signal_ttl_ticks: 144,
             max_pending_signals: 4_000,
@@ -828,6 +831,11 @@ impl SimulationNewsDiffusionConfig {
         if self.noise_bps > 10_000 {
             return Err(invalid_config(
                 "simulation.news_diffusion.noise_bps must be <= 10000",
+            ));
+        }
+        if self.max_deliveries_per_tick == 0 {
+            return Err(invalid_config(
+                "simulation.news_diffusion.max_deliveries_per_tick must be positive",
             ));
         }
         if self.attention_budget_per_agent == 0

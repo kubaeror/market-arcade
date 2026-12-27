@@ -330,6 +330,10 @@ fn every_simulation_section_validates_bounds() {
     assert_invalid(&config, "noise_bps");
 
     let mut config = SimulationConfig::default();
+    config.news_diffusion.max_deliveries_per_tick = 0;
+    assert_invalid(&config, "max_deliveries_per_tick");
+
+    let mut config = SimulationConfig::default();
     config.rivalry.max_open_challenges_per_agent = 20;
     assert_invalid(&config, "max_open_challenges_per_agent");
 

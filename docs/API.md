@@ -7016,14 +7016,22 @@ T53 NPC-vs-NPC competition (maintained by `refresh_npc_rivalries`/rivalry tick
 from the bounded `score_window_ticks` window): pairs of active firms are ranked
 only from real public Global Tape fills and open/derived executable quotes
 (shared quote/fill SKUs, volume/fill counts, liquidity share bps, price-war
-dispersion + quote overlap, intensity/competition score). Records are capped at
-256 pairs, 12 shared SKUs and 8 history snapshots per pair, with per-agent
-rival caps from `simulation.rivalry.max_tracked_rivals_per_agent`; retired or
+dispersion + quote overlap, intensity/competition score). SKU selection uses one
+explicitly ranked deduplicated list capped at 64 (top-ranked quote sample 24,
+max 8 firms per SKU, quote-only pairs supported and top SKU attributed by
+overlap/volume weight, not lexicographic order). Records are capped at 256
+pairs, 12 shared SKUs and 8 history snapshots per pair, with per-agent rival
+caps from `simulation.rivalry.max_tracked_rivals_per_agent`; retired or
 bankrupt firms keep archived/tombstone stats resolvable by profile/tape while
 no longer creating active pairs. Active pairs drive bounded reputation changes
-(once per pair/day, clamped ±1000), liquidity-desk spread tightening (0..=120
-bps, competition/price-war pressure) and exchange partner priority (0..=500
-bps bonus); no private/future data is read and repeated seeds are identical.
+(once per pair/day, clamped ±1000, score >=120), bid-side liquidity-desk
+spread tightening (0..=120 bps, competition/price-war pressure while preserving
+ask-side display) and exchange partner priority (0..=500 bps bonus for intense
+pairs at competition_score >=2000; rivals reorder peers even when <=6 peers);
+no private/future data is read and repeated seeds are identical. Compact daily
+guards survive bounded record eviction so effects/stories fire at most once per
+pair per game day; `rivalry_watch` stories are feed-only (no extra agent
+signal spool).
 
 Endpoints:
 - `GET /api/rivals` — optional cookie; public without cookie returns
@@ -7042,8 +7050,8 @@ Endpoints:
   archived_pairs, max_intensity_bps, tracked_shared_skus}, revision,
   world_time_ms}`. `NpcRivalryView` is additive (bounded top 12) and includes
   pair ids/display names, shared SKUs + catalog names, fills, volumes,
-  liquidity shares, price-war bps, score/intensity, status, timestamps and
-  history_points.
+  liquidity shares, price-war bps, score/intensity, status, timestamps,
+  `top_sku`/`top_sku_name` and history_points.
 - `GET /api/rivals/{firm_id}` — public; `{firm: RivalView,
   recent_public_prints: TapeEntry[], ledger_with_profiles:
   [RivalryLedgerEntry[]], npc_rivalries: [NpcRivalryView], revision,
@@ -7089,9 +7097,16 @@ movers) plus T53 analyst stream signals, and update the daily `SentimentPoll`
 `updated_at_ms`) from the named bot firms. On-demand reads compute current-day
 snapshots purely without mutating state. `signal_board` in analyst responses
 exposes `{retained_signals, revealed_signals_count, pending_deliveries,
-delivered_count, dropped_count, last_tick, recent_signals: [{id, stream,
-source_id, sku, category, delta_bps, attention_bps, credibility_bps,
-published_tick, reveal_tick, expires_tick}]}` with only revealed records.
+delivered_count, dropped_count, last_tick, last_tick_route_visits,
+last_tick_deliveries_created, last_tick_deliveries_delivered, recent_signals:
+[{id, stream, source_id, sku, category, delta_bps, attention_bps,
+credibility_bps, published_tick, reveal_tick, expires_tick}]}` with only
+revealed records. Signal delivery uses deterministic 64-shard subscriber
+buckets (bounded visits per signal, never a full active-agent scan/sort per
+pending signal); `max_signals_per_tick` caps publishing while
+`max_deliveries_per_tick` separately caps fan-out delivery records created and
+deliveries processed per tick. Pending-delivery overflow retains the
+earliest-due, highest-attention deliveries and drops the newest/lowest tail.
 
 Endpoints:
 - `GET /api/analyst/consensus` — public, read-only; query `sku` (optional;

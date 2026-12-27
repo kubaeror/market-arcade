@@ -9,18 +9,25 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::news::ArticleDraft;
 use super::super::state::{
-    GazetteNpcRivalRow, MAX_NPC_RIVALRY_HISTORY, MAX_NPC_RIVALRY_RECORDS, MAX_NPC_RIVALRY_SKUS,
-    NpcRivalryRecord, NpcRivalrySnapshot, NpcRivalryStats, NpcRivalryView,
+    GazetteNpcRivalRow, MAX_NPC_RIVALRY_DAILY_GUARDS, MAX_NPC_RIVALRY_FIRMS_PER_SKU,
+    MAX_NPC_RIVALRY_HISTORY, MAX_NPC_RIVALRY_PAIR_SKUS, MAX_NPC_RIVALRY_QUOTE_SKUS,
+    MAX_NPC_RIVALRY_RECORDS, MAX_NPC_RIVALRY_SKUS, NpcRivalryRecord, NpcRivalrySnapshot,
+    NpcRivalryStats, NpcRivalryView,
 };
 use crate::progression::time::day_index;
 use crate::world::World;
 
 const MAX_RIVALRY_SCAN_TAPE: usize = 2_000;
 const MAX_RIVALRY_SCAN_ORDERS: usize = 500;
-const MAX_RIVALRY_QUOTE_SKUS: usize = 24;
-const MAX_RIVALRY_PAIR_SKUS: usize = 64;
-const MAX_FIRMS_PER_SKU_PAIRING: usize = 8;
 const MAX_RIVALRY_STORIES_PER_REFRESH: usize = 3;
+const MAX_NPC_PARTNER_PEERS: usize = 6;
+/// Minimum competition score before a pair drives reputation, stories or
+/// spread-tightening effects (low-score quote-only pairs still persist as
+/// rivalry stats/pairs but do not perturb market flows).
+const NPC_RIVALRY_EFFECT_MIN_SCORE: i64 = 120;
+/// Minimum competition score before a pair prioritizes a rival partner in
+/// exchange peer selection (intense rivalry threshold; bounded 0..=500 bonus).
+const NPC_RIVALRY_PARTNER_MIN_SCORE: i64 = 2_000;
 
 #[derive(Default)]
 struct FirmActivity {
@@ -71,12 +78,14 @@ struct PairAccum {
     b_quotes: u64,
     price_dispersion_sum_bps: i64,
     price_dispersion_count: i64,
+    sku_weights: BTreeMap<String, i64>,
 }
 
 struct PairCandidate {
     key: String,
     firm_a: String,
     firm_b: String,
+    top_sku: Option<String>,
     shared_fill_skus: Vec<String>,
     shared_quote_skus: Vec<String>,
     a_fills: u64,
@@ -184,48 +193,63 @@ impl World {
         }
 
         // 2. Open real market orders (bounded deterministic scan by order id).
-        let mut quote_candidates: BTreeSet<String> = sku_volume.keys().cloned().collect();
+        let mut sku_rank_score: BTreeMap<String, i64> = sku_volume.clone();
         let mut order_scanned = 0usize;
         for order in self.market.orders.values() {
             if order_scanned >= MAX_RIVALRY_SCAN_ORDERS {
                 break;
             }
-            if !order.status.is_open() || order.price_cents.is_none() {
+            let Some(price_cents) = order.price_cents else {
+                continue;
+            };
+            if !order.status.is_open() {
                 continue;
             }
             order_scanned += 1;
+            let order_notional = price_cents
+                .max(1)
+                .saturating_mul(i64::try_from(order.remaining_qty.max(1)).unwrap_or(1))
+                .clamp(1, 10_000_000);
+            let current_rank = sku_rank_score.get(&order.sku).copied().unwrap_or(0);
+            sku_rank_score.insert(
+                order.sku.clone(),
+                current_rank.saturating_add(order_notional),
+            );
             if let Some(firm) = self.firm_id_for_actor_alias(&order.owner_id) {
                 activity.entry(firm).or_default().add_quote(&order.sku);
-                quote_candidates.insert(order.sku.clone());
             }
         }
 
-        // 3. Derived executable desk quotes for the most active bounded SKUs.
-        let mut ranked_skus: Vec<(i64, String)> = sku_volume
+        // 3. Derived executable desk quotes for the ranked top activity SKUs
+        // (flow/order-ranked, never lexicographic BTreeSet order). Quote-only
+        // opportunities are filled from a deterministic tradable sample.
+        let mut ranked_skus: Vec<(i64, String)> = sku_rank_score
             .iter()
-            .map(|(sku, volume)| (*volume, sku.clone()))
+            .map(|(sku, score)| (*score, sku.clone()))
             .collect();
         ranked_skus.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        for (_, sku) in ranked_skus.into_iter().take(MAX_RIVALRY_QUOTE_SKUS) {
-            quote_candidates.insert(sku);
-        }
-        if quote_candidates.len() < MAX_RIVALRY_QUOTE_SKUS {
-            // Include a bounded deterministic sample of tradable SKUs when no
-            // tape/order activity exists yet so quote-only competition can
-            // still be represented from real derived desk quotes.
+        let mut quote_skus: Vec<String> = ranked_skus
+            .into_iter()
+            .take(MAX_NPC_RIVALRY_QUOTE_SKUS)
+            .map(|(_, sku)| sku)
+            .collect();
+        if quote_skus.len() < MAX_NPC_RIVALRY_QUOTE_SKUS {
+            let needed = MAX_NPC_RIVALRY_QUOTE_SKUS - quote_skus.len();
+            let existing: BTreeSet<&str> = quote_skus.iter().map(String::as_str).collect();
             let mut sample: Vec<String> = self
                 .catalog
                 .skus
                 .keys()
-                .filter(|sku| self.is_sku_tradable(sku))
-                .take(8)
+                .filter(|sku| self.is_sku_tradable(sku) && !existing.contains(sku.as_str()))
+                .take(needed)
                 .cloned()
                 .collect();
             sample.sort();
-            quote_candidates.extend(sample.into_iter().take(8));
+            quote_skus.extend(sample);
+            quote_skus.truncate(MAX_NPC_RIVALRY_QUOTE_SKUS);
         }
         if self.liquidity_executable_enabled() {
-            for sku in quote_candidates.iter().take(MAX_RIVALRY_QUOTE_SKUS) {
+            for sku in &quote_skus {
                 if !self.is_sku_tradable(sku) {
                     continue;
                 }
@@ -243,23 +267,34 @@ impl World {
             }
         }
 
-        // 4. Build real overlapping activity pairs per bounded top SKU set.
-        let mut pair_skus: Vec<(i64, String)> = sku_volume
-            .iter()
-            .map(|(sku, volume)| (*volume, sku.clone()))
-            .collect();
-        pair_skus.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        let pair_sku_set: BTreeSet<String> = pair_skus
+        // 4. Build one explicitly ranked, deduplicated pair-SKU list capped at
+        // MAX_NPC_RIVALRY_PAIR_SKUS (fill volume + real quote presence).
+        let mut quote_presence: BTreeMap<String, i64> = BTreeMap::new();
+        for data in activity.values() {
+            for sku in &data.quote_skus {
+                *quote_presence.entry(sku.clone()).or_insert(0) += 1;
+            }
+        }
+        let mut candidate_skus: BTreeSet<String> = sku_volume.keys().cloned().collect();
+        candidate_skus.extend(quote_presence.keys().cloned());
+        let mut pair_rank: Vec<(i64, String)> = candidate_skus
             .into_iter()
-            .take(MAX_RIVALRY_PAIR_SKUS)
+            .map(|sku| {
+                let score = sku_volume.get(&sku).copied().unwrap_or(0).saturating_add(
+                    quote_presence
+                        .get(&sku)
+                        .copied()
+                        .unwrap_or(0)
+                        .saturating_mul(10_000),
+                );
+                (score, sku)
+            })
+            .collect();
+        pair_rank.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let pair_sku_set: BTreeSet<String> = pair_rank
+            .into_iter()
+            .take(MAX_NPC_RIVALRY_PAIR_SKUS)
             .map(|(_, sku)| sku)
-            .chain(
-                quote_candidates
-                    .iter()
-                    .filter(|sku| sku_volume.contains_key(*sku))
-                    .take(MAX_RIVALRY_PAIR_SKUS)
-                    .cloned(),
-            )
             .collect();
         let mut sku_firm_map: BTreeMap<(String, String), SkuFirm> = BTreeMap::new();
         for (firm_id, data) in &activity {
@@ -309,7 +344,7 @@ impl World {
                     .then_with(|| b.quoted.cmp(&a.quoted))
                     .then_with(|| a.firm_id.cmp(&b.firm_id))
             });
-            firms.truncate(MAX_FIRMS_PER_SKU_PAIRING);
+            firms.truncate(MAX_NPC_RIVALRY_FIRMS_PER_SKU);
             for i in 0..firms.len() {
                 for j in (i + 1)..firms.len() {
                     let left = &firms[i];
@@ -348,6 +383,20 @@ impl World {
                     if b.quoted {
                         acc.b_quotes = acc.b_quotes.saturating_add(1);
                     }
+                    let sku_weight = a
+                        .volume_cents
+                        .saturating_add(b.volume_cents)
+                        .max(0)
+                        .saturating_add(if a.fills > 0 && b.fills > 0 {
+                            100_000
+                        } else {
+                            0
+                        })
+                        .saturating_add(if a.quoted && b.quoted { 20_000 } else { 0 })
+                        .max(1);
+                    let current_weight = acc.sku_weights.get(&sku).copied().unwrap_or(0);
+                    acc.sku_weights
+                        .insert(sku.clone(), current_weight.saturating_add(sku_weight));
                     if a.fills > 0 && b.fills > 0 && a.qty > 0 && b.qty > 0 {
                         let avg_a = a.volume_cents / i64::try_from(a.qty.max(1)).unwrap_or(1);
                         let avg_b = b.volume_cents / i64::try_from(b.qty.max(1)).unwrap_or(1);
@@ -375,6 +424,19 @@ impl World {
             }
             let shared_fill_skus = truncate_skus(acc.shared_fill_skus.iter().cloned().collect());
             let shared_quote_skus = truncate_skus(acc.shared_quote_skus.iter().cloned().collect());
+            let top_sku = acc
+                .sku_weights
+                .iter()
+                .fold(None::<(i64, &String)>, |best, (sku, weight)| match best {
+                    Some((best_weight, best_sku))
+                        if best_weight > *weight
+                            || (best_weight == *weight && best_sku.as_str() <= sku.as_str()) =>
+                    {
+                        Some((best_weight, best_sku))
+                    }
+                    _ => Some((*weight, sku)),
+                })
+                .map(|(_, sku)| sku.clone());
             let total_volume = acc.a_volume_cents.saturating_add(acc.b_volume_cents).max(0);
             let (a_share, b_share) = if total_volume > 0 {
                 let a = i64::try_from(
@@ -423,7 +485,7 @@ impl World {
                 .saturating_add(
                     i64::try_from(shared_quote_skus.len())
                         .unwrap_or(0)
-                        .saturating_mul(40),
+                        .saturating_mul(60),
                 )
                 .saturating_add(price_war_bps / 5)
                 .saturating_add(total_volume / 50_000)
@@ -440,6 +502,7 @@ impl World {
                 key: key.clone(),
                 firm_a: acc.firm_a.clone(),
                 firm_b: acc.firm_b.clone(),
+                top_sku,
                 shared_fill_skus,
                 shared_quote_skus,
                 a_fills: acc.a_fills,
@@ -475,6 +538,17 @@ impl World {
         }
 
         let old_records = self.leagues.npc_rivalries.clone();
+        let mut daily_guards = self.leagues.npc_rivalry_daily_guards.clone();
+        for record in old_records.values() {
+            let guard = daily_guards.entry(record.key.clone()).or_default();
+            if record.last_effect_day > guard.last_effect_day {
+                guard.last_effect_day = record.last_effect_day;
+            }
+            if record.last_story_day > guard.last_story_day {
+                guard.last_story_day = record.last_story_day;
+            }
+            guard.last_seen_ms = guard.last_seen_ms.max(record.last_updated_ms);
+        }
         let mut new_records: BTreeMap<String, NpcRivalryRecord> = BTreeMap::new();
         let selected_keys: BTreeSet<String> = selected
             .iter()
@@ -483,6 +557,8 @@ impl World {
         for candidate in &selected {
             let firm_a_name = self.firm_display_name(&candidate.firm_a);
             let firm_b_name = self.firm_display_name(&candidate.firm_b);
+            let guard = daily_guards.entry(candidate.key.clone()).or_default();
+            guard.last_seen_ms = now_ms;
             let mut record = old_records.get(&candidate.key).cloned().unwrap_or_default();
             if record.first_seen_ms == 0 {
                 record.first_seen_ms = now_ms;
@@ -492,6 +568,9 @@ impl World {
             record.firm_b.clone_from(&candidate.firm_b);
             record.firm_a_name = firm_a_name;
             record.firm_b_name = firm_b_name;
+            record.top_sku.clone_from(&candidate.top_sku);
+            record.last_effect_day = guard.last_effect_day;
+            record.last_story_day = guard.last_story_day;
             record
                 .shared_fill_skus
                 .clone_from(&candidate.shared_fill_skus);
@@ -534,7 +613,8 @@ impl World {
             new_records.insert(candidate.key.clone(), record);
         }
         // Archive/tombstone pairs with an inactive firm; drop cooled active
-        // pairs outside the bounded selection.
+        // records outside the bounded selection. Daily guards remain in the
+        // bounded per-pair map so churn cannot re-fire a day's effects/story.
         for (key, mut record) in old_records {
             if selected_keys.contains(&key) {
                 continue;
@@ -572,13 +652,36 @@ impl World {
             new_records.retain(|key, _| keep.contains(key));
         }
         self.leagues.npc_rivalries = new_records;
+        let guard_retention_ms = window_ms.max(2 * crate::progression::time::DAY_MS);
+        daily_guards.retain(|_, guard| {
+            guard.last_seen_ms == 0
+                || now_ms.saturating_sub(guard.last_seen_ms) <= guard_retention_ms
+        });
+        if daily_guards.len() > MAX_NPC_RIVALRY_DAILY_GUARDS {
+            let mut guard_keys: Vec<(i64, String)> = daily_guards
+                .iter()
+                .map(|(key, guard)| (guard.last_seen_ms, key.clone()))
+                .collect();
+            guard_keys.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let overflow = daily_guards.len() - MAX_NPC_RIVALRY_DAILY_GUARDS;
+            for (_, key) in guard_keys.into_iter().take(overflow) {
+                daily_guards.remove(&key);
+            }
+        }
+        self.leagues.npc_rivalry_daily_guards = daily_guards;
 
-        // 6. Bounded reputation effects once per pair per game day.
+        // 6. Bounded reputation effects once per pair per game day (persisted
+        // guest list survives record eviction/churn).
         let mut reputation_effects: Vec<(String, String, i64)> = Vec::new();
         for (key, record) in &self.leagues.npc_rivalries {
+            let guard_effect_day = self
+                .leagues
+                .npc_rivalry_daily_guards
+                .get(key)
+                .and_then(|guard| guard.last_effect_day);
             if record.status != "active"
-                || record.last_effect_day == Some(day)
-                || record.competition_score < 80
+                || guard_effect_day == Some(day)
+                || record.competition_score < NPC_RIVALRY_EFFECT_MIN_SCORE
             {
                 continue;
             }
@@ -599,17 +702,27 @@ impl World {
             if let Some(record) = self.leagues.npc_rivalries.get_mut(&key) {
                 record.last_effect_day = Some(day);
             }
+            if let Some(guard) = self.leagues.npc_rivalry_daily_guards.get_mut(&key) {
+                guard.last_effect_day = Some(day);
+                guard.last_seen_ms = guard.last_seen_ms.max(now_ms);
+            }
         }
 
-        // 7. Bounded generated-firm rivalry stories (one per pair per day).
+        // 7. Bounded generated-firm rivalry stories (one per pair per day
+        // using the persistent daily guard map).
         let mut story_candidates: Vec<(i64, String)> = self
             .leagues
             .npc_rivalries
             .values()
             .filter(|record| {
+                let guard_story_day = self
+                    .leagues
+                    .npc_rivalry_daily_guards
+                    .get(&record.key)
+                    .and_then(|guard| guard.last_story_day);
                 record.status == "active"
-                    && record.competition_score >= 80
-                    && record.last_story_day != Some(day)
+                    && record.competition_score >= NPC_RIVALRY_EFFECT_MIN_SCORE
+                    && guard_story_day != Some(day)
             })
             .map(|record| (record.competition_score, record.key.clone()))
             .collect();
@@ -635,23 +748,53 @@ impl World {
             if shared_skus.is_empty() {
                 continue;
             }
-            let top_sku = shared_skus[0].clone();
+            let top_sku = record
+                .top_sku
+                .clone()
+                .filter(|sku| shared_skus.iter().any(|shared| shared == sku))
+                .unwrap_or_else(|| shared_skus[0].clone());
             let top_item = self.item_display_name(&top_sku);
             let a_name = self.firm_display_name(&record.firm_a);
             let b_name = self.firm_display_name(&record.firm_b);
             let related: Vec<String> = shared_skus.iter().take(3).cloned().collect();
             let headline =
                 format!("Rivalry watch: {a_name} and {b_name} contest {top_item} liquidity");
-            let lead = format!(
-                "{} and {} overlap on {} public SKU(s); {} leads with {} vs {} liquidity share and {} price-war intensity.",
-                a_name,
-                b_name,
-                shared_skus.len(),
-                top_item,
-                super::super::news::format_pct_bps(record.a_liquidity_share_bps),
-                super::super::news::format_pct_bps(record.b_liquidity_share_bps),
-                record.price_war_bps
-            );
+            let share_a = super::super::news::format_pct_bps(record.a_liquidity_share_bps);
+            let share_b = super::super::news::format_pct_bps(record.b_liquidity_share_bps);
+            let lead = match record
+                .a_liquidity_share_bps
+                .cmp(&record.b_liquidity_share_bps)
+            {
+                std::cmp::Ordering::Greater => format!(
+                    "{} and {} overlap on {} public SKU(s); {} leads with {} vs {} liquidity share and {} price-war intensity.",
+                    a_name,
+                    b_name,
+                    shared_skus.len(),
+                    a_name,
+                    share_a,
+                    share_b,
+                    record.price_war_bps
+                ),
+                std::cmp::Ordering::Less => format!(
+                    "{} and {} overlap on {} public SKU(s); {} leads with {} vs {} liquidity share and {} price-war intensity.",
+                    a_name,
+                    b_name,
+                    shared_skus.len(),
+                    b_name,
+                    share_b,
+                    share_a,
+                    record.price_war_bps
+                ),
+                std::cmp::Ordering::Equal => format!(
+                    "{} and {} overlap on {} public SKU(s); liquidity share is split evenly at {} vs {} with {} price-war intensity.",
+                    a_name,
+                    b_name,
+                    shared_skus.len(),
+                    share_a,
+                    share_b,
+                    record.price_war_bps
+                ),
+            };
             let body = format!(
                 "Top contested item: {}. Public fill and quote overlap now spans {} shared quote SKU(s) and {} shared fill SKU(s). {} printed {} fills for {} while {} printed {} fills for {}. Competition score {} and intensity {} bps are computed from the real public tape and executable desk quotes; no private or future order flow is used.",
                 top_item,
@@ -685,6 +828,10 @@ impl World {
         for key in story_keys {
             if let Some(record) = self.leagues.npc_rivalries.get_mut(&key) {
                 record.last_story_day = Some(day);
+            }
+            if let Some(guard) = self.leagues.npc_rivalry_daily_guards.get_mut(&key) {
+                guard.last_story_day = Some(day);
+                guard.last_seen_ms = guard.last_seen_ms.max(now_ms);
             }
         }
     }
@@ -743,6 +890,14 @@ impl World {
             .iter()
             .map(|sku| self.item_display_name(sku))
             .collect();
+        let top_sku = record
+            .top_sku
+            .clone()
+            .filter(|sku| shared_skus.iter().any(|shared| shared == sku))
+            .or_else(|| shared_skus.first().cloned());
+        let top_sku_name = top_sku
+            .as_deref()
+            .map_or_else(String::new, |sku| self.item_display_name(sku));
         NpcRivalryView {
             key: record.key.clone(),
             firm_a: record.firm_a.clone(),
@@ -751,6 +906,8 @@ impl World {
             firm_b_name: self.firm_display_name(&record.firm_b),
             shared_skus,
             shared_sku_names,
+            top_sku,
+            top_sku_name,
             a_fills: record.a_fills,
             b_fills: record.b_fills,
             a_volume_cents: record.a_volume_cents,
@@ -842,10 +999,55 @@ impl World {
             .get(&key)
             .filter(|record| {
                 record.status == "active"
+                    && record.competition_score >= NPC_RIVALRY_PARTNER_MIN_SCORE
                     && self.firm_is_active(&record.firm_a)
                     && self.firm_is_active(&record.firm_b)
             })
-            .map_or(0, |record| (record.competition_score / 50).clamp(0, 500))
+            .map_or(0, |record| (record.competition_score / 50).clamp(1, 500))
+    }
+
+    /// Deterministic bounded exchange peer ordering: active rival bonuses
+    /// reorder peers whenever any rival is present (including <=6 peers);
+    /// otherwise preserve the legacy deterministic rotation, then truncate.
+    #[must_use]
+    pub fn npc_partner_priority_order(
+        &self,
+        firm_id: &str,
+        firm_actor: &str,
+        peers: &[String],
+        tick_index: u64,
+        limit: usize,
+    ) -> Vec<String> {
+        let mut peers: Vec<String> = peers
+            .iter()
+            .filter(|actor| actor.as_str() != firm_actor)
+            .cloned()
+            .collect();
+        peers.sort();
+        peers.dedup();
+        let limit = limit.clamp(1, MAX_NPC_PARTNER_PEERS);
+        if peers.is_empty() {
+            return peers;
+        }
+        let any_rivalry = peers
+            .iter()
+            .any(|actor| self.npc_rivalry_partner_bonus_bps(firm_id, actor) > 0);
+        if any_rivalry {
+            peers.sort_by(|a, b| {
+                self.npc_rivalry_partner_bonus_bps(firm_id, b)
+                    .cmp(&self.npc_rivalry_partner_bonus_bps(firm_id, a))
+                    .then_with(|| a.cmp(b))
+            });
+        } else if peers.len() > limit {
+            let start = usize::try_from(
+                tick_index.wrapping_add(crate::sim::bots::fnv1a_local(firm_id.as_bytes())),
+            )
+            .unwrap_or(0)
+                % peers.len();
+            peers.rotate_left(start);
+        }
+        peers.truncate(limit);
+        peers
     }
 
     /// Gazette NPC Rival Watch rows (top active pairs, bounded).
@@ -871,10 +1073,10 @@ impl World {
             .take(10)
             .map(|record| {
                 let top_sku = record
-                    .shared_fill_skus
-                    .first()
-                    .or_else(|| record.shared_quote_skus.first())
-                    .cloned()
+                    .top_sku
+                    .clone()
+                    .or_else(|| record.shared_fill_skus.first().cloned())
+                    .or_else(|| record.shared_quote_skus.first().cloned())
                     .unwrap_or_default();
                 GazetteNpcRivalRow {
                     firm_a: record.firm_a.clone(),

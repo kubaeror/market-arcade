@@ -35,10 +35,10 @@ pub use state::{
     AnalystState, BOOM_GROWTH_PHASE_BPS, BoomRecord, BoomRuntime, ConsensusSnapshot, DailyRecap,
     DivisionWeekResult, EventEffects, FirmReportInput, FirmReportRecord, GazetteIssue,
     GazetteNpcRivalRow, KnownEventView, LeagueMembership, LeagueRow, LeagueState, LeagueWeekRecord,
-    LeaguesState, MacroState, NewsArticle, NpcRivalryRecord, NpcRivalrySnapshot, NpcRivalryStats,
-    NpcRivalryView, ObituaryRecord, RumorRecord, SentimentPoll, SignalBoardOverview,
-    SignalBoardState, SignalDelivery, SignalRecord, SignalStream, SignalView, WeekSnapshot,
-    WireEntry, WorldEvent, WorldEventsState,
+    LeaguesState, MacroState, NewsArticle, NpcRivalryDailyGuard, NpcRivalryRecord,
+    NpcRivalrySnapshot, NpcRivalryStats, NpcRivalryView, ObituaryRecord, RumorRecord,
+    SentimentPoll, SignalBoardOverview, SignalBoardState, SignalDelivery, SignalRecord,
+    SignalStream, SignalView, WeekSnapshot, WireEntry, WorldEvent, WorldEventsState,
 };
 
 use crate::world::World;

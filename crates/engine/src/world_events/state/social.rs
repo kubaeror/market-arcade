@@ -51,6 +51,10 @@ pub struct LeaguesState {
     /// Bounded NPC-vs-NPC competition/rivalry stats keyed by sorted pair key.
     #[serde(default)]
     pub npc_rivalries: BTreeMap<String, NpcRivalryRecord>,
+    /// Bounded per-pair daily guards preserved across rivalry-record churn so
+    /// reputation effects/stories fire at most once per pair per day.
+    #[serde(default)]
+    pub npc_rivalry_daily_guards: BTreeMap<String, NpcRivalryDailyGuard>,
     /// Last processed NPC rivalry refresh tick (idempotency guard).
     #[serde(default)]
     pub last_npc_rivalry_tick: Option<u64>,
@@ -356,6 +360,25 @@ pub const MAX_NPC_RIVALRY_RECORDS: usize = 256;
 pub const MAX_NPC_RIVALRY_HISTORY: usize = 8;
 /// Maximum shared SKUs retained per NPC rivalry pair.
 pub const MAX_NPC_RIVALRY_SKUS: usize = 12;
+/// Maximum per-pair daily guard entries retained across record churn.
+pub const MAX_NPC_RIVALRY_DAILY_GUARDS: usize = 4_096;
+/// Maximum ranked SKUs inspected for derived quotes per refresh.
+pub const MAX_NPC_RIVALRY_QUOTE_SKUS: usize = 24;
+/// Maximum ranked SKUs eligible for rivalry pair construction per refresh.
+pub const MAX_NPC_RIVALRY_PAIR_SKUS: usize = 64;
+/// Maximum firms per SKU considered for pair construction.
+pub const MAX_NPC_RIVALRY_FIRMS_PER_SKU: usize = 8;
+
+/// Compact per-pair daily effect/story guard persisted outside volatile records.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct NpcRivalryDailyGuard {
+    #[serde(default)]
+    pub last_effect_day: Option<u64>,
+    #[serde(default)]
+    pub last_story_day: Option<u64>,
+    #[serde(default)]
+    pub last_seen_ms: i64,
+}
 
 /// One bounded historical snapshot of NPC rivalry intensity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -388,6 +411,9 @@ pub struct NpcRivalryRecord {
     pub shared_fill_skus: Vec<String>,
     #[serde(default)]
     pub shared_quote_skus: Vec<String>,
+    /// Highest-overlap/activity shared SKU for stories and gazette rows.
+    #[serde(default)]
+    pub top_sku: Option<String>,
     #[serde(default)]
     pub a_fills: u64,
     #[serde(default)]
@@ -436,6 +462,10 @@ pub struct NpcRivalryView {
     pub firm_b_name: String,
     pub shared_skus: Vec<String>,
     pub shared_sku_names: Vec<String>,
+    #[serde(default)]
+    pub top_sku: Option<String>,
+    #[serde(default)]
+    pub top_sku_name: String,
     pub a_fills: u64,
     pub b_fills: u64,
     pub a_volume_cents: i64,

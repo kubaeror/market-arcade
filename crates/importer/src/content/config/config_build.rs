@@ -573,6 +573,7 @@ pub fn build() -> ContentEnvelope<Config> {
                     noise_bps: 1_500,
                     attention_budget_per_agent: 8,
                     max_signals_per_tick: 500,
+                    max_deliveries_per_tick: 2_000,
                     max_signals_per_agent_per_tick: 4,
                     signal_ttl_ticks: 144,
                     max_pending_signals: 4_000,

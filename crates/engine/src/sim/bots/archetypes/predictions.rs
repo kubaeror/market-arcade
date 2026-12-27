@@ -3,6 +3,13 @@
 use super::super::scheduler::{BotActionOutcome, BotOpportunityQueues};
 use super::*;
 
+/// Model probability for an unresolved event market with no public event yet.
+pub(crate) const EVENT_RESOLVED_BASE_PROBABILITY_BPS: i64 = 2_000;
+/// Model probability after a matching public event has started (not yet observed).
+pub(crate) const EVENT_RESOLVED_ACTIVE_PROBABILITY_BPS: i64 = 6_800;
+/// Model probability after the resolver has observed the matching event.
+pub(crate) const EVENT_RESOLVED_OBSERVED_PROBABILITY_BPS: i64 = 8_500;
+
 impl World {
     #[allow(clippy::too_many_lines)]
     pub(super) fn prediction_probability_bps(
@@ -79,7 +86,7 @@ impl World {
             }
             "event_resolved" => {
                 if market.observed_yes {
-                    8_500
+                    EVENT_RESOLVED_OBSERVED_PROBABILITY_BPS
                 } else {
                     let public_active = market.params.event_kind.as_deref().is_some_and(|kind| {
                         self.world_events.events.iter().any(|event| {
@@ -88,7 +95,11 @@ impl World {
                                 && event.start_at_ms >= market.created_at_ms
                         })
                     });
-                    if public_active { 6_800 } else { 1_800 }
+                    if public_active {
+                        EVENT_RESOLVED_ACTIVE_PROBABILITY_BPS
+                    } else {
+                        EVENT_RESOLVED_BASE_PROBABILITY_BPS
+                    }
                 }
             }
             "profile_upper_half" => 5_500,

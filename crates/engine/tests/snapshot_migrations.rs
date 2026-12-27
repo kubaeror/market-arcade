@@ -246,6 +246,14 @@ fn legacy_fixture_loads_defaults_hydrates_and_reports_missing_metadata() {
     assert!(world.vault.promo_overhangs.is_empty());
     assert_eq!(world.rules.predictions, PredictionsConfig::default());
     assert_eq!(world.rules.booms, BoomsConfig::default());
+    assert_eq!(
+        world.world_events.signals,
+        engine::world_events::SignalBoardState::default()
+    );
+    assert!(world.world_events.applied_event_ids.is_empty());
+    assert!(world.leagues.npc_rivalries.is_empty());
+    assert!(world.leagues.npc_rivalry_daily_guards.is_empty());
+    assert!(world.leagues.last_npc_rivalry_tick.is_none());
 
     let (catalog, content) = common::load_catalog_and_content(&data_dir());
     let expected = snapshot_metadata_for(&catalog, &content, &content.config)

@@ -404,9 +404,9 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   `demand_sensitivity_bps` 2500, `supply_pressure_weight_bps` 2000.
 - `news_diffusion` (T53/T56): `enabled` true, `min_delay_ticks` 0,
   `max_delay_ticks` 6, `noise_bps` 1500, `attention_budget_per_agent` 8,
-  `max_signals_per_tick` 500, `max_signals_per_agent_per_tick` 4,
-  `signal_ttl_ticks` 144, `max_pending_signals` 4000,
-  `max_recipients_per_signal` 250.
+  `max_signals_per_tick` 500, `max_deliveries_per_tick` 2000,
+  `max_signals_per_agent_per_tick` 4, `signal_ttl_ticks` 144,
+  `max_pending_signals` 4000, `max_recipients_per_signal` 250.
 - `rivalry` (T53/T56): `enabled` true, `max_tracked_rivals_per_agent` 12,
   `max_open_challenges_per_agent` 2, `max_challenges_per_day` 4,
   `score_window_ticks` 2016, `score_decay_per_day_bps` 500,

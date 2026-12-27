@@ -41,10 +41,13 @@ impl World {
             let spread_base: i64 = (150_i64)
                 .saturating_add(i64::from(firm.capital_tier) * 60)
                 .saturating_add((volatility / 8).clamp(0, 600));
+            let min_spread = i64::try_from(self.rules.market_maker.min_spread_bps)
+                .unwrap_or(60)
+                .clamp(1, 3_500);
             let rivalry_tightening = self.npc_rivalry_spread_tightening_bps(&firm.id, &sku);
             let spread = mul_div_sat(spread_base, spread_mult, 10_000)
                 .saturating_sub(rivalry_tightening)
-                .clamp(20, 3_500);
+                .clamp(min_spread, 3_500);
             let owned = if stackable {
                 if let Some(by_sku) = self
                     .inventory
