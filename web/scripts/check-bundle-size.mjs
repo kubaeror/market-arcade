@@ -11,10 +11,10 @@ const DIST_DIR = path.resolve(fileURLToPath(new URL('../dist', import.meta.url))
 
 // Budgets are bytes. Measured baseline on 2026-12-27 after the T25/T26 bulk
 // presets/CSV/basket-template UI chunks (no new runtime dependencies):
-//   total JS (all chunks): 2,596,713 raw / 797,370 gzip
+//   total JS (all chunks): 2,597,483 raw / 797,768 gzip
 //   total CSS: 198,404 raw / 27,933 gzip (1 file)
-//   entry JS (index-BtRYM0jx.js): 480,283 raw / 147,926 gzip
-//   largest JS (entry): 480,283 raw / 147,926 gzip
+//   entry JS (index-DiJTLeWL.js): 480,283 raw / 147,902 gzip
+//   largest JS (entry): 480,283 raw / 147,902 gzip
 // Budgets carry ~1% headroom over the measured baseline; update budgets
 // deliberately when a reviewed change grows the bundle (and record the new
 // numbers here and in docs/TESTING.md).

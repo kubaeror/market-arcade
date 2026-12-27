@@ -107,6 +107,9 @@ export function BulkImportExport({
       return
     }
     if (file.size > BULK_CSV_MAX_BYTES) {
+      setCsvText('')
+      setImportNotice(null)
+      setImportError(null)
       setParseResult({
         ok: false,
         rows: [],
@@ -118,6 +121,7 @@ export function BulkImportExport({
         ],
         totalRows: 0,
       })
+      event.target.value = ''
       return
     }
     try {

@@ -1659,8 +1659,9 @@ legacy snapshot bytes remain unchanged.
 Session cookie + required `X-Idempotency-Key` (scope
 `profile.preferences.patch`; canonical hash from the decoded patch). Accepts
 `ProfilePreferencesPatch` with optional `schema_version`, `bulk_presets`, and
-`basket_templates`; absent fields leave stored arrays unchanged and `[]`
-clears them. Unknown fields return `422 invalid_request`; schema, cap, shape,
+`basket_templates`; absent fields leave stored arrays unchanged, explicit JSON
+`null` is treated the same as absent (no change), and `[]` clears an array.
+Unknown fields return `422 invalid_request`; schema, cap, shape,
 size or unknown-catalog-SKU violations return `400
 invalid_profile_preferences` and are not cached. Success returns
 `RevisionEnvelope<ProfilePreferences>`, bumps revision and broadcasts

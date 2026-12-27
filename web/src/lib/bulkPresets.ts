@@ -17,6 +17,7 @@ export const BULK_PRESET_PRICE_OFFSET_BPS_MIN = -5_000
 export const BULK_PRESET_PRICE_OFFSET_BPS_MAX = 5_000
 export const BASKET_TEMPLATE_LEGS_MAX = 10
 export const BASKET_TEMPLATE_QTY_MAX = 1_000_000
+export const BASKET_TEMPLATE_MAX_PRICE_CENTS = 1_000_000_000
 export const PROFILE_PREFERENCES_MAX_BYTES = 32_768
 export const BULK_CSV_MAX_QTY = 1_000_000
 
@@ -80,7 +81,6 @@ const BULK_PRESET_SORTS: ReadonlySet<string> = new Set(['value', 'float', 'rarit
 const BULK_SORT_DIRS: ReadonlySet<string> = new Set(['asc', 'desc'])
 const SAFE_ID = /^[A-Za-z0-9_-]{1,48}$/
 const SAFE_SKU = /^[A-Za-z0-9_-]{1,96}$/
-const FORMULA_PREFIX = /^[=+\-@]/
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -252,8 +252,16 @@ function validateTemplateLeg(raw: unknown): ValidationResult<BasketTemplateLeg> 
     }
   }
   const price = raw.price_cents
-  if (typeof price !== 'number' || !Number.isInteger(price) || price < 1) {
-    return { ok: false, error: 'Template leg price must be a positive integer in cents.' }
+  if (
+    typeof price !== 'number' ||
+    !Number.isInteger(price) ||
+    price < 1 ||
+    price > BASKET_TEMPLATE_MAX_PRICE_CENTS
+  ) {
+    return {
+      ok: false,
+      error: `Template leg price must be between 1 and ${BASKET_TEMPLATE_MAX_PRICE_CENTS} cents.`,
+    }
   }
   return { ok: true, value: { sku, qty, price_cents: price } }
 }
@@ -603,9 +611,4 @@ export function formatPriceOffsetPercent(bps: number): string {
     return ''
   }
   return String(bps / 100)
-}
-
-/** Export for validation helpers that reject spreadsheet formula prefixes. */
-export function hasFormulaPrefix(value: string): boolean {
-  return FORMULA_PREFIX.test(value.trim())
 }

@@ -151,6 +151,20 @@ fn profile_preferences_validation_rejects_limits_shapes_and_unknown_skus() {
         )
         .expect_err("duplicate ids");
     assert_eq!(duplicate.code(), "invalid_profile_preferences");
+    let duplicate_name_case = world
+        .update_profile_preferences(
+            &alice,
+            &ProfilePreferencesPatch {
+                schema_version: None,
+                bulk_presets: Some(vec![
+                    listing_preset("case_a", "Same Name"),
+                    listing_preset("case_b", "same name"),
+                ]),
+                basket_templates: None,
+            },
+        )
+        .expect_err("case-insensitive duplicate names");
+    assert_eq!(duplicate_name_case.code(), "invalid_profile_preferences");
 
     // Price offset bounds, empty names, duplicate SKU filters.
     let mut bad_offset = listing_preset("bad_offset", "Bad");
@@ -291,7 +305,4 @@ fn profile_preferences_require_active_profile_and_bounded_payload() {
         )
         .expect_err("filter cap");
     assert_eq!(err.code(), "invalid_profile_preferences");
-
-    let _ = listing_preset("unused", "unused");
-    let _ = BulkSortDir::Asc;
 }

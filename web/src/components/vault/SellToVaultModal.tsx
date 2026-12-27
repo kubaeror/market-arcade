@@ -11,6 +11,7 @@ import type {
 } from '../../api/types'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
+import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { useVaultIntakeForSkus } from '../../hooks/vaultQueries'
 import { useToggleWatchlist, useWatchlist } from '../../hooks/queries'
 import { useWorldNow } from '../../hooks/useWorldNow'
@@ -56,6 +57,22 @@ import { useToast } from '../ui/ToastContext'
 import { SellCandidateList } from './SellCandidateList'
 import { SellPreviewSection } from './SellPreviewSection'
 import { SellSuccessView, type SellReceiptLine } from './SellSuccessView'
+
+function parseFilterTerms(text: string): string[] {
+  return text
+    .split(/[,\n]/)
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0)
+}
+
+function parseQtyCap(text: string): number | null {
+  const trimmed = text.trim()
+  if (!/^\d+$/.test(trimmed)) {
+    return null
+  }
+  const value = Number(trimmed)
+  return Number.isInteger(value) && value >= 1 && value <= 10_000 ? value : null
+}
 
 export interface SellToVaultModalProps {
   open: boolean
@@ -165,6 +182,7 @@ export function SellToVaultModal({
     [candidates],
   )
   const intakeQuery = useVaultIntakeForSkus(candidateSkus, open)
+  const skuLookup = useSkuLookup(candidateSkus, undefined, open)
   const watchlist = useWatchlist(open)
   const toggleWatch = useToggleWatchlist()
 
@@ -236,6 +254,47 @@ export function SellToVaultModal({
     () => groupSellCandidates(candidates, groupOptions),
     [candidates, groupOptions],
   )
+
+  const buildSelectionForGroups = (
+    targetGroups: SellGroup[],
+    cap: number | null,
+  ): Record<string, number> => {
+    let next: Record<string, number> = {}
+    for (const group of targetGroups) {
+      const availableQty = sellGroupAvailableQty(group, groupOptions)
+      if (availableQty <= 0) {
+        continue
+      }
+      const targetQty = cap == null ? availableQty : Math.min(availableQty, cap)
+      next = withSellGroupSelection(
+        next,
+        group,
+        selectSellGroupSelection(group, targetQty, groupOptions),
+      )
+    }
+    return next
+  }
+
+  const pruneSelectionToGroups = (
+    current: Record<string, number>,
+    keepGroups: SellGroup[],
+    cap: number | null,
+  ): Record<string, number> => {
+    let next: Record<string, number> = {}
+    for (const group of keepGroups) {
+      const selectedQty = sellGroupSelectedQty(group, current, groupOptions)
+      if (selectedQty <= 0) {
+        continue
+      }
+      const targetQty = cap == null ? selectedQty : Math.min(selectedQty, cap)
+      next = withSellGroupSelection(
+        next,
+        group,
+        selectSellGroupSelection(group, targetQty, groupOptions),
+      )
+    }
+    return next
+  }
 
   const selectedLines = useMemo(
     () =>
@@ -362,10 +421,7 @@ export function SellToVaultModal({
       : null)
 
   const visibleGroups = useMemo(() => {
-    const presetTerms = skuFilterText
-      .split(/[,\n]/)
-      .map((value) => value.trim())
-      .filter((value) => value.length > 0)
+    const presetTerms = parseFilterTerms(skuFilterText)
     let list = presetTerms.length > 0 ? filterBySkuFilters(groups, presetTerms) : groups
     const term = search.trim().toLowerCase()
     if (term) {
@@ -393,10 +449,11 @@ export function SellToVaultModal({
         return min == null ? candidate.floatMicro : Math.min(min, candidate.floatMicro)
       }, null),
       rarityRank: group.candidates[0]?.rarity ?? null,
-      liquidityRank: 0,
+      liquidityRank: skuLookup.get(group.sku)?.liquidity_tier ?? null,
     }))
-  }, [groups, search, skuFilterText, sortBy, sortDir])
-  const selectTarget = search.trim() ? visibleGroups : groups
+  }, [groups, search, skuFilterText, skuLookup, sortBy, sortDir])
+  const selectionFilterActive = search.trim().length > 0 || skuFilterText.trim().length > 0
+  const selectTarget = selectionFilterActive ? visibleGroups : groups
   const selectableTargetCount = selectTarget.reduce(
     (sum, group) => sum + sellGroupAvailableQty(group, groupOptions),
     0,
@@ -460,13 +517,19 @@ export function SellToVaultModal({
   }
 
   const selectAllAvailable = () => {
-    const next: Record<string, number> = {}
+    const cap = parseQtyCap(groupQtyCapText)
+    let next: Record<string, number> = {}
     for (const group of selectTarget) {
       const availableQty = sellGroupAvailableQty(group, groupOptions)
       if (availableQty <= 0) {
         continue
       }
-      Object.assign(next, selectSellGroupSelection(group, availableQty, groupOptions))
+      const targetQty = cap == null ? availableQty : Math.min(availableQty, cap)
+      next = withSellGroupSelection(
+        next,
+        group,
+        selectSellGroupSelection(group, targetQty, groupOptions),
+      )
     }
     setSelection(next)
   }
@@ -480,36 +543,31 @@ export function SellToVaultModal({
   }
 
   const changePresetConfig = (patch: Partial<BulkPresetConfig>) => {
+    const nextFilterText = patch.skuFilter ?? skuFilterText
+    const nextCapText = patch.groupQtyCapText ?? groupQtyCapText
     if (patch.skuFilter !== undefined) setSkuFilterText(patch.skuFilter)
     if (patch.groupQtyCapText !== undefined) setGroupQtyCapText(patch.groupQtyCapText)
     if (patch.sortBy !== undefined) setSortBy(patch.sortBy)
     if (patch.sortDir !== undefined) setSortDir(patch.sortDir)
+    if (patch.skuFilter !== undefined || patch.groupQtyCapText !== undefined) {
+      const terms = parseFilterTerms(nextFilterText)
+      const keepGroups = terms.length > 0 ? filterBySkuFilters(groups, terms) : groups
+      const cap = parseQtyCap(nextCapText)
+      setSelection((current) => pruneSelectionToGroups(current, keepGroups, cap))
+    }
+    setExecuteError(null)
   }
 
   const applyPreset = (preset: BulkPreset) => {
-    // Fills filters, sorting and selection quantities only; buyback still
-    // requires server preview and explicit confirm click.
+    // Rebuilds selection strictly from matching eligible groups only; hidden
+    // groups are cleared. Buyback still requires server preview and explicit
+    // confirm click.
     setSkuFilterText(preset.sku_filters.join(', '))
     setGroupQtyCapText(String(preset.group_qty_cap))
     setSortBy(preset.sort_by)
     setSortDir(preset.sort_dir)
     const matching = filterBySkuFilters(groups, preset.sku_filters)
-    setSelection((current) => {
-      let next = { ...current }
-      for (const group of matching) {
-        const availableQty = sellGroupAvailableQty(group, groupOptions)
-        if (availableQty <= 0) {
-          continue
-        }
-        const targetQty = Math.min(availableQty, preset.group_qty_cap)
-        next = withSellGroupSelection(
-          next,
-          group,
-          selectSellGroupSelection(group, targetQty, groupOptions),
-        )
-      }
-      return next
-    })
+    setSelection(buildSelectionForGroups(matching, preset.group_qty_cap))
     setExecuteError(null)
   }
 
@@ -690,29 +748,31 @@ export function SellToVaultModal({
             names={new Map(candidates.map((candidate) => [candidate.sku, candidate.name]))}
             knownSkus={new Set(candidates.map((candidate) => candidate.sku))}
             onApplyImport={(importedRows) => {
-              setSelection((current) => {
-                let next = { ...current }
-                for (const row of importedRows) {
-                  const group = groups.find((entry) => entry.sku === row.sku)
-                  if (!group) {
-                    continue
-                  }
-                  const availableQty = sellGroupAvailableQty(group, groupOptions)
-                  if (availableQty <= 0) {
-                    continue
-                  }
-                  const targetQty = Math.min(availableQty, row.qty)
-                  next = withSellGroupSelection(
-                    next,
-                    group,
-                    selectSellGroupSelection(group, targetQty, groupOptions),
-                  )
+              let next: Record<string, number> = {}
+              for (const row of importedRows) {
+                const group = groups.find((entry) => entry.sku === row.sku)
+                if (!group) {
+                  continue
                 }
-                return next
-              })
+                const availableQty = sellGroupAvailableQty(group, groupOptions)
+                if (availableQty <= 0) {
+                  continue
+                }
+                const targetQty = Math.min(availableQty, row.qty)
+                next = withSellGroupSelection(
+                  next,
+                  group,
+                  selectSellGroupSelection(group, targetQty, groupOptions),
+                )
+              }
+              setSelection(next)
               setExecuteError(null)
             }}
           />
+          <p className="text-micro text-text3">
+            Vault CSV import fills SKU quantities only; imported price_usd is validated, but the
+            server buyback quote remains authoritative.
+          </p>
           <SellCandidateList
             worldTimeMs={now}
             candidates={candidates}
@@ -726,7 +786,7 @@ export function SellToVaultModal({
             onToggleCandidate={toggleCandidate}
             onClear={() => setSelection({})}
             onSelectAll={selectAllAvailable}
-            selectLabel={search.trim() ? 'Select all visible' : 'Select all'}
+            selectLabel={selectionFilterActive ? 'Select all visible' : 'Select all'}
             selectAllDisabled={selectableTargetCount === 0}
             clearDisabled={selectedLines.length === 0 || submitting}
             intakeBySku={intakeBySku}

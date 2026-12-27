@@ -85,6 +85,7 @@ describe('bulkPresets schema validation', () => {
       preferences({ basket_templates: Array.from({ length: BASKET_TEMPLATES_MAX + 1 }, (_, i) => template({ id: `t_${i}`, name: `T ${i}` })) }),
       preferences({ basket_templates: [template({ legs: [] })] }),
       preferences({ basket_templates: [template({ legs: [{ sku: 'crate-4669_stack', qty: 1, price_cents: 0 }] })] }),
+      preferences({ basket_templates: [template({ legs: [{ sku: 'crate-4669_stack', qty: 1, price_cents: 1_000_000_001 }] })] }),
     ]) {
       const validated = validateProfilePreferences(malformed)
       expect(validated.ok).toBe(false)
@@ -93,6 +94,20 @@ describe('bulkPresets schema validation', () => {
       expect(state.error).toBeTruthy()
       expect(state.preferences).toEqual(defaultProfilePreferences())
     }
+  })
+
+  it('rejects a template leg price above the shared MAX_PRICE_CENTS cap', () => {
+    const overCap = preferences({
+      basket_templates: [
+        template({
+          legs: [{ sku: 'crate-4669_stack', qty: 1, price_cents: 1_000_000_001 }],
+        }),
+      ],
+    })
+    const result = validateProfilePreferences(overCap)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toMatch(/price/i)
   })
 
   it('validates one preset with caps, unique SKU filters and safe ids', () => {

@@ -214,6 +214,96 @@ async fn profile_preferences_get_patch_roundtrip_idempotency_and_bounds() {
         Some(1)
     );
 
+    // Explicit JSON null is documented as unchanged (same as absent); only []
+    // clears an array.
+    let null_patch = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/preferences",
+        &[
+            ("Cookie", cookie.as_str()),
+            ("X-Idempotency-Key", "prefs-null"),
+        ],
+        Some(json!({
+            "schema_version": null,
+            "bulk_presets": null,
+            "basket_templates": null
+        })),
+    )
+    .await;
+    assert_eq!(null_patch.status, StatusCode::OK, "{:?}", null_patch.json);
+    assert_eq!(null_patch.json["bulk_presets"], json!([]));
+    assert_eq!(
+        null_patch.json["basket_templates"].as_array().map(Vec::len),
+        Some(1)
+    );
+
+    // Cross-profile/session isolation: another profile sees defaults, writes
+    // only its own document, and Alice's stored preferences remain untouched.
+    let leave = send_json(
+        &app,
+        Method::POST,
+        "/api/session/leave",
+        &[("Cookie", cookie.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(leave.status, StatusCode::OK, "{:?}", leave.json);
+    let bob = create_profile(&app, "Second Prefs Holder", "casual").await;
+    let (bob_cookie, _) = select_profile(&app, &bob, false).await;
+    let bob_defaults = get_cookie(&app, "/api/me/preferences", &bob_cookie).await;
+    assert_eq!(
+        bob_defaults.status,
+        StatusCode::OK,
+        "{:?}",
+        bob_defaults.json
+    );
+    assert_eq!(bob_defaults.json["bulk_presets"], json!([]));
+    assert_eq!(bob_defaults.json["basket_templates"], json!([]));
+    let bob_patch = send_json(
+        &app,
+        Method::PATCH,
+        "/api/me/preferences",
+        &[
+            ("Cookie", bob_cookie.as_str()),
+            ("X-Idempotency-Key", "bob-prefs"),
+        ],
+        Some(json!({
+            "bulk_presets": [{
+                "id": "bob_preset",
+                "name": "Bob only",
+                "kind": "vault_sell",
+                "price_offset_bps": 100,
+                "sku_filters": ["crate-4669_stack"],
+                "group_qty_cap": 3,
+                "sort_by": "value",
+                "sort_dir": "asc"
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(bob_patch.status, StatusCode::OK, "{:?}", bob_patch.json);
+    assert_eq!(bob_patch.json["bulk_presets"][0]["name"], json!("Bob only"));
+    assert_eq!(bob_patch.json["basket_templates"], json!([]));
+    let (alice_cookie_again, _) = select_profile(&app, &profile_id, true).await;
+    let alice_fetched = get_cookie(&app, "/api/me/preferences", &alice_cookie_again).await;
+    assert_eq!(
+        alice_fetched.status,
+        StatusCode::OK,
+        "{:?}",
+        alice_fetched.json
+    );
+    assert_eq!(alice_fetched.json["bulk_presets"], json!([]));
+    assert_eq!(
+        alice_fetched.json["basket_templates"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    let stale_bob = get_cookie(&app, "/api/me/preferences", &bob_cookie).await;
+    assert_eq!(stale_bob.status, StatusCode::CONFLICT);
+    assert_eq!(stale_bob.json["error"]["code"], "session_mismatch");
+
     let too_many: Vec<Value> = (0..=20)
         .map(|index| {
             json!({
@@ -233,7 +323,7 @@ async fn profile_preferences_get_patch_roundtrip_idempotency_and_bounds() {
         Method::PATCH,
         "/api/me/preferences",
         &[
-            ("Cookie", cookie.as_str()),
+            ("Cookie", alice_cookie_again.as_str()),
             ("X-Idempotency-Key", "prefs-cap"),
         ],
         Some(json!({ "bulk_presets": too_many })),

@@ -319,7 +319,6 @@ export function BulkPresetBar({
           size="xs"
           disabled={controlsDisabled || !usable || !selectedPreset}
           onClick={applySelected}
-          aria-keyshortcuts="Alt+P"
         >
           Apply preset
         </Button>

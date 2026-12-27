@@ -266,14 +266,14 @@ transfer and basket-template UI chunks (no new runtime dependencies):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,596,713 B | 2,626,000 B | 797,370 B | 806,000 B |
+| Total JS (all chunks) | 2,597,483 B | 2,626,000 B | 797,768 B | 806,000 B |
 | Total CSS (1 file) | 198,404 B | 207,000 B | 27,933 B | 29,000 B |
-| Largest JS chunk (`assets/index-BtRYM0jx.js`) | 480,283 B | 600,000 B | 147,926 B | 175,000 B |
-| Entry JS (`assets/index-BtRYM0jx.js`) | 480,283 B | 600,000 B | 147,926 B | 175,000 B |
+| Largest JS chunk (`assets/index-DiJTLeWL.js`) | 480,283 B | 600,000 B | 147,902 B | 175,000 B |
+| Entry JS (`assets/index-DiJTLeWL.js`) | 480,283 B | 600,000 B | 147,902 B | 175,000 B |
 | Entry CSS (`assets/index-BAyQRaJu.css`) | 198,404 B | 207,000 B | 27,933 B | 29,000 B |
 
 Budgets carry ~1% headroom over the measured total JS baseline (~1.1% raw /
-~1.1% gzip; CSS ~4.3% raw / ~3.8% gzip). Route/overlay code-splitting keeps
+~1.0% gzip; CSS ~4.3% raw / ~3.8% gzip). Route/overlay code-splitting keeps
 the entry payload down while aggregate gzip rises as chunks compress
 independently. The T25/T26 bulk preset/CSV/template components (mostly
 route-lazy chunks `BulkPresetBar`, `BulkListMarketModal` and

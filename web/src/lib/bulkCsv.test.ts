@@ -78,11 +78,27 @@ describe('bulkCsv import validation', () => {
     expect(result.ok).toBe(false)
     expect(result.rows).toEqual([])
     const errorRows = [...new Set(result.errors.map((error) => error.row))]
-    expect(errorRows).toEqual([1, 2, 3, 4, 5, 6, 8, 9, 10])
+    expect(errorRows).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
     expect(result.errors.some((error) => /price/i.test(error.message))).toBe(true)
     expect(result.errors.some((error) => /quantity|qty/i.test(error.message))).toBe(true)
     expect(result.errors.some((error) => /duplicate/i.test(error.message))).toBe(true)
     expect(result.errors.some((error) => /formula|spreadsheet/i.test(error.message))).toBe(true)
+  })
+
+  it('tracks duplicate SKUs even when the first row failed another field', () => {
+    const csv = [
+      header,
+      'crate-4669_stack,CS20 Case,2,0.00',
+      'crate-4669_stack,CS20 Case,2,1.50',
+    ].join('\r\n')
+    const result = parseBulkCsv(csv)
+    expect(result.ok).toBe(false)
+    expect(result.errors.some((error) => error.row === 1 && /price/i.test(error.message))).toBe(
+      true,
+    )
+    expect(result.errors.some((error) => error.row === 2 && /duplicate/i.test(error.message))).toBe(
+      true,
+    )
   })
 
   it('rejects unknown catalog SKUs when knownSkus is supplied and otherwise rejects malformed SKU cells', () => {

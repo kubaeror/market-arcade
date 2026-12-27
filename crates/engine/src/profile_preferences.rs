@@ -268,7 +268,7 @@ pub fn validate_profile_preferences(preferences: &ProfilePreferences) -> Result<
             )));
         }
         validate_name("bulk preset", &preset.name)?;
-        let name_key = format!("{:?}:{}", preset.kind, preset.name.trim());
+        let name_key = format!("{:?}:{}", preset.kind, preset.name.trim().to_lowercase());
         if !seen_preset_names.insert(name_key) {
             return Err(invalid(format!(
                 "duplicate bulk preset name `{}` for kind",

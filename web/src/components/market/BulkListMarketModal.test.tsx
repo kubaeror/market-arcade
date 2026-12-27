@@ -911,6 +911,70 @@ describe('BulkListMarketModal T25/T26 presets, CSV and templates', () => {
     expect(body.legs[0]?.sku).toBe('crate-4669_stack')
   })
 
+  it('stops a three-leg template on execute failure after preview and reports remaining legs skipped', async () => {
+    const user = userEvent.setup()
+    const template = {
+      id: 'template_three',
+      name: 'Three-leg run',
+      legs: [
+        { sku: 'crate-4669_stack', qty: 1, price_cents: 150 },
+        { sku: 'skin-second_ft_normal', qty: 1, price_cents: 500 },
+        { sku: 'skin-third_ft_normal', qty: 1, price_cents: 700 },
+      ],
+    }
+    const { fetchMock } = renderModal([], {
+      preferences: { basket_templates: [template] },
+      onExecute: (body) => {
+        const sku = body.legs[0]?.sku
+        const failed = sku === 'skin-second_ft_normal'
+        return {
+          revision: 2,
+          world_time_ms: NOW,
+          stop_on_failure: false,
+          legs: [
+            {
+              index: 0,
+              kind: 'limit',
+              sku,
+              status: failed ? 'failed' : 'executed',
+              error: failed
+                ? { code: 'item_locked', message: 'Execute rejected second leg.' }
+                : null,
+              order: null,
+              ladder: null,
+              iceberg: null,
+              released_cents: 0,
+              released_units: 0,
+              trades: [],
+            },
+          ],
+          executed: failed ? 0 : 1,
+          failed: failed ? 1 : 0,
+          skipped: 0,
+        }
+      },
+    })
+    const templateCard = await screen.findByTestId('basket-template')
+    await user.click(within(templateCard).getByRole('button', { name: 'Run template' }))
+    await user.click(screen.getByRole('checkbox', { name: /confirm sequential execution/i }))
+    await user.click(screen.getByRole('button', { name: 'Confirm run template' }))
+
+    await waitFor(() => {
+      const result = screen.getByTestId('template-run-result')
+      expect(result).toHaveTextContent('executed 1 · failed 1 · skipped 1')
+      expect(result).toHaveTextContent('Execute rejected second leg.')
+      expect(result).toHaveTextContent('skin-third_ft_normal · skipped')
+    })
+    const executes = fetchMock.mock.calls.filter(([url]) =>
+      String(url).endsWith('/api/market/baskets/execute'),
+    )
+    expect(executes).toHaveLength(2)
+    const skus = executes.map(
+      ([, init]) => (readBody(init as RequestInit) as { legs: BasketLeg[] }).legs[0]?.sku,
+    )
+    expect(skus).toEqual(['crate-4669_stack', 'skin-second_ft_normal'])
+  })
+
   it('loads a template into modal fields only without executing', async () => {
     const user = userEvent.setup()
     const template = {

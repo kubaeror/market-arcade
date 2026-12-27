@@ -330,6 +330,7 @@ export function parseBulkCsv(
         message: 'Name starts with a spreadsheet formula character and was rejected.',
       })
     }
+    const validSkuShape = SAFE_SKU.test(sku)
     if (sku && seenSkus.has(sku)) {
       rowErrors.push({
         row: rowNumber,
@@ -337,7 +338,10 @@ export function parseBulkCsv(
         message: `Duplicate SKU row "${sku}".`,
       })
     }
-    if (options.knownSkus && sku && SAFE_SKU.test(sku) && !options.knownSkus.has(sku)) {
+    if (sku && validSkuShape) {
+      seenSkus.add(sku)
+    }
+    if (options.knownSkus && sku && validSkuShape && !options.knownSkus.has(sku)) {
       rowErrors.push({
         row: rowNumber,
         field: 'sku',
@@ -392,9 +396,6 @@ export function parseBulkCsv(
     if (rowErrors.length > 0) {
       errors.push(...rowErrors)
       return
-    }
-    if (sku) {
-      seenSkus.add(sku)
     }
     if (sku && qty != null && priceCents != null) {
       rows.push({ sku, name, qty, priceCents })
