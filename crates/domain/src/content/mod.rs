@@ -52,7 +52,7 @@ pub use quests::{
     ObjectiveDef, ObjectiveFilters, PathDef, Prerequisites, QuestDef, QuestsDoc, RewardDef,
     TrustPrerequisite,
 };
-pub use special_config::{CreditConfig, InterbankConfig, PredictionsConfig};
+pub use special_config::{CreditConfig, InsuranceConfig, InterbankConfig, PredictionsConfig};
 pub use vault_config::{
     BoomsConfig, BuybackStepDownConfig, CategoryCapConfig, HouseTreasuryConfig, InitialStockConfig,
     IntakeQuotaConfig, IntakeStatesConfig, PromoConfig, VaultConfig, VaultIntakeConfig,

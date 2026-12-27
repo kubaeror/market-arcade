@@ -488,6 +488,20 @@
       "max_offers_per_lender": 8,
       "max_open_loans_per_lender": 8,
       "max_open_loans_per_borrower": 4
+    },
+    "insurance": {
+      "enabled": false,
+      "min_coverage_cents": 1000,
+      "max_coverage_cents": 5000000,
+      "premium_rate_bps": 500,
+      "min_premium_cents": 100,
+      "default_term_days": 30,
+      "max_term_days": 90,
+      "max_active_policies_per_actor": 8,
+      "max_policies": 1024,
+      "max_default_auctions": 1024,
+      "default_auction_duration_ms": 21600000,
+      "default_auction_discount_bps": 1500
     }
   },
   "predictions": {
@@ -1023,7 +1037,7 @@
     "bots": "Active bot counts per archetype and difficulty; capital tiers bound initial funding (scaled by difficulty multipliers).",
     "clock": "One tick equals 5 game minutes; speed presets multiply real elapsed time; offline catch-up always runs at x1.",
     "crafting": "Container bulk-open limits and BIG PULL threshold, trade-up input counts, sticker craft slots/uplift rates and unique instance attribute premium caps.",
-    "credit": "Credit/Lombard LTV ladder, grace period, daily interest and per-category haircuts per design §22.2; credit.interbank configures the opt-in agent-to-agent deposit/lending market (disabled by default).",
+    "credit": "Credit/Lombard LTV ladder, grace period, daily interest and per-category haircuts per design §22.2; credit.interbank configures the opt-in agent-to-agent deposit/lending market and credit.insurance configures the opt-in premium/claim guarantee pool and default-auction rules (both disabled by default).",
     "difficulty": "Seller fee tiers apply to the gross sale value and are ordered: the first tier whose below_gross_cents exceeds the gross wins.",
     "leagues": "Season length, cohort sizes, promotion/demotion ratios and tiebreak order per design §12.6.",
     "lockers": "Default lockers are created with each profile; auto-file rules are player-defined and capped.",

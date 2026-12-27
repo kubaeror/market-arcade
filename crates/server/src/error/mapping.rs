@@ -88,6 +88,7 @@ impl From<WorldError> for ApiError {
                 | WorldError::InvalidPrediction(_) | WorldError::InvalidCollateral(_)
                 | WorldError::InvalidCreditAmount(_)
                 | WorldError::InterbankRuleViolation(_)
+                | WorldError::InsuranceRuleViolation(_)
                 | WorldError::BusinessRuleViolation(_)
                 | WorldError::InvalidOfficeLayout(_)
                 | WorldError::InvalidTradeJournal(_)
@@ -123,6 +124,7 @@ impl From<WorldError> for ApiError {
                 | WorldError::PredictionMarketNotFound(_)
                 | WorldError::InterbankOfferNotFound
                 | WorldError::InterbankLoanNotFound
+                | WorldError::InsurancePolicyNotFound
                 | WorldError::GameCaseNotFound(_) => NOT_FOUND;
             WorldError::InstanceNotFound { instance_id } => NOT_FOUND { "instance_id": instance_id };
             WorldError::PartnerNotFound(partner) => NOT_FOUND { "partner": partner };
@@ -152,6 +154,8 @@ impl From<WorldError> for ApiError {
                 | WorldError::GameCaseUnavailableSeason(_)
                 | WorldError::GameCaseUnavailableEvent(_)
                 | WorldError::InterbankDisabled
+                | WorldError::InsuranceDisabled
+                | WorldError::InsuranceInsolvent
                 | WorldError::BusinessDisabled
                 | WorldError::StaleSeasonClaim => CONFLICT;
             WorldError::InsufficientBattleBots { requested, available } => CONFLICT { "requested": requested, "available": available };

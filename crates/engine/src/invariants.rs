@@ -2191,6 +2191,7 @@ fn check_self_trade_and_fees(
     Ok(InvariantOutcome { samples })
 }
 
+#[allow(clippy::too_many_lines)]
 fn check_credit_and_deadlines(
     world: &World,
     _scope: &InvariantScope,
@@ -2232,6 +2233,74 @@ fn check_credit_and_deadlines(
                 "credit_and_deadline_state",
                 format!("profile `{actor}` debt {} without loan", profile.debt_cents),
             ));
+        }
+        samples = samples.saturating_add(1);
+    }
+    let insurance = &world.credit.insurance;
+    if insurance.total_premiums_cents < 0
+        || insurance.total_external_funding_cents < 0
+        || insurance.total_claims_paid_cents < 0
+        || insurance.total_claims_uncovered_cents < 0
+        || insurance.total_default_auction_recovered_cents < 0
+        || insurance.total_default_auction_refunded_cents < 0
+        || insurance
+            .house_default_losses
+            .values()
+            .any(|loss| *loss <= 0)
+    {
+        return Err(fail(
+            "credit_and_deadline_state",
+            "credit insurance counters or losses are invalid".to_string(),
+        ));
+    }
+    for (id, policy) in &insurance.policies {
+        if policy.id != *id
+            || policy.covered_cents <= 0
+            || policy.premium_cents < 0
+            || policy.paid_cents < 0
+            || policy.uncovered_cents < 0
+            || !matches!(
+                policy.status.as_str(),
+                "active" | "expired" | "cancelled" | "claimed"
+            )
+            || policy.expires_at_ms <= policy.opened_at_ms
+        {
+            return Err(fail(
+                "credit_and_deadline_state",
+                format!("insurance policy `{id}` has invalid bounds/status"),
+            ));
+        }
+        samples = samples.saturating_add(1);
+    }
+    for (id, auction) in &insurance.default_auctions {
+        if auction.id != *id
+            || auction.debt_cents <= 0
+            || auction.recovered_cents < 0
+            || auction.borrower_refund_cents < 0
+            || auction.guarantee_paid_cents < 0
+            || !matches!(
+                auction.status.as_str(),
+                "live" | "settled" | "unsold" | "cancelled"
+            )
+        {
+            return Err(fail(
+                "credit_and_deadline_state",
+                format!("default auction `{id}` has invalid amounts/status"),
+            ));
+        }
+        if auction.status == "live" {
+            let lot_ok = world.lots.lots.get(&auction.lot_id).is_some_and(|lot| {
+                lot.status == crate::lots::LotStatus::Live && lot.owner_id == auction.lender_actor
+            });
+            if !lot_ok {
+                return Err(fail(
+                    "credit_and_deadline_state",
+                    format!(
+                        "live default auction `{id}` lot `{}` is missing/closed/foreign",
+                        auction.lot_id
+                    ),
+                ));
+            }
         }
         samples = samples.saturating_add(1);
     }

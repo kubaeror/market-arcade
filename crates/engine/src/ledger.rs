@@ -67,6 +67,12 @@ pub enum LedgerKind {
     InterbankRepayment,
     /// Interbank loan interest transfer.
     InterbankInterest,
+    /// Credit insurance premium transfer into the guarantee pool.
+    InsurancePremium,
+    /// Credit insurance claim payout from the guarantee pool.
+    InsuranceClaim,
+    /// Defaulted-collateral auction proceeds routed to borrower/creditor.
+    DefaultAuctionProceeds,
     /// Agent operating cost paid to the house/external sector.
     OperatingCost,
     /// Agent payroll paid to an employee/account.
@@ -127,6 +133,9 @@ impl LedgerKind {
             "interbank_lending" => Self::InterbankLending,
             "interbank_repayment" => Self::InterbankRepayment,
             "interbank_interest" => Self::InterbankInterest,
+            "insurance_premium" => Self::InsurancePremium,
+            "insurance_claim" => Self::InsuranceClaim,
+            "default_auction_proceeds" => Self::DefaultAuctionProceeds,
             "operating_cost" => Self::OperatingCost,
             "payroll" => Self::Payroll,
             "dividend" => Self::Dividend,

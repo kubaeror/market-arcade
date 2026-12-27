@@ -49,6 +49,118 @@ pub struct CreditConfig {
     /// disabled by default for tiny fixtures).
     #[serde(default)]
     pub interbank: InterbankConfig,
+    /// Credit insurance/guarantee pool and default-auction extension (Task
+    /// T15; disabled by default and omitted from serialized defaults).
+    #[serde(default, skip_serializing_if = "InsuranceConfig::is_default")]
+    pub insurance: InsuranceConfig,
+}
+
+/// `credit.insurance` config: deterministic premium/claim pool and defaulted
+/// collateral auction rules. Disabled by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct InsuranceConfig {
+    /// Enables insurance policies, guarantee claims and default auctions.
+    pub enabled: bool,
+    /// Minimum policy coverage in cents.
+    pub min_coverage_cents: i64,
+    /// Maximum policy coverage in cents.
+    pub max_coverage_cents: i64,
+    /// Premium rate in bps per 30-day term (rounded up).
+    pub premium_rate_bps: u64,
+    /// Minimum premium charged per policy term in cents.
+    pub min_premium_cents: i64,
+    /// Default policy term in game days.
+    pub default_term_days: u32,
+    /// Maximum policy term in game days.
+    pub max_term_days: u32,
+    /// Maximum simultaneous active policies per policyholder.
+    pub max_active_policies_per_actor: u32,
+    /// Maximum retained policy records globally.
+    pub max_policies: u32,
+    /// Maximum retained default-auction records globally.
+    pub max_default_auctions: u32,
+    /// Default auction duration in game milliseconds.
+    pub default_auction_duration_ms: u64,
+    /// Discount vs guarded FVM used for default-auction start prices in bps.
+    pub default_auction_discount_bps: u64,
+}
+
+impl Default for InsuranceConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            min_coverage_cents: 1_000,
+            max_coverage_cents: 5_000_000,
+            premium_rate_bps: 500,
+            min_premium_cents: 100,
+            default_term_days: 30,
+            max_term_days: 90,
+            max_active_policies_per_actor: 8,
+            max_policies: 1_024,
+            max_default_auctions: 1_024,
+            default_auction_duration_ms: 21_600_000,
+            default_auction_discount_bps: 1_500,
+        }
+    }
+}
+
+impl InsuranceConfig {
+    /// Whether the section matches its disabled default.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Validates coverage, premium, term, retention and auction bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::InvalidConfig`] naming the first invalid bound.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        if self.min_coverage_cents <= 0
+            || self.max_coverage_cents <= 0
+            || self.min_coverage_cents > self.max_coverage_cents
+        {
+            return Err(invalid_config(
+                "credit.insurance coverage bounds must be positive with min <= max",
+            ));
+        }
+        if self.premium_rate_bps > 10_000 || self.min_premium_cents <= 0 {
+            return Err(invalid_config(
+                "credit.insurance premium rate must be <= 10000 bps and min premium positive",
+            ));
+        }
+        if self.default_term_days == 0
+            || self.max_term_days == 0
+            || self.default_term_days > self.max_term_days
+            || self.max_term_days > 3_650
+        {
+            return Err(invalid_config(
+                "credit.insurance term days must satisfy 1 <= default <= max <= 3650",
+            ));
+        }
+        for (label, value) in [
+            (
+                "max_active_policies_per_actor",
+                self.max_active_policies_per_actor,
+            ),
+            ("max_policies", self.max_policies),
+            ("max_default_auctions", self.max_default_auctions),
+        ] {
+            if value == 0 || value > 10_000 {
+                return Err(invalid_config(format!(
+                    "credit.insurance.{label} must be within 1..=10000"
+                )));
+            }
+        }
+        if self.default_auction_duration_ms == 0 || self.default_auction_discount_bps >= 10_000 {
+            return Err(invalid_config(
+                "credit.insurance default auction duration must be positive and discount < 10000 bps",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// `credit.interbank` config: deterministic agent deposits/lending offers,
@@ -245,6 +357,7 @@ impl Default for CreditConfig {
             house_credit_budget_cents: default_house_budget(),
             utilization_tighten_threshold_bps: default_utilization_threshold(),
             interbank: InterbankConfig::default(),
+            insurance: InsuranceConfig::default(),
         }
     }
 }
@@ -254,9 +367,11 @@ impl CreditConfig {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::InvalidConfig`] for invalid interbank bounds.
+    /// Returns [`DomainError::InvalidConfig`] for invalid interbank/insurance
+    /// bounds.
     pub fn validate(&self) -> Result<(), DomainError> {
-        self.interbank.validate()
+        self.interbank.validate()?;
+        self.insurance.validate()
     }
 
     /// Daily interest rate in bps for a difficulty key.

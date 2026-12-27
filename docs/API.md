@@ -821,11 +821,11 @@ server-side.
 
 | HTTP | `error.code` values |
 | --- | --- |
-| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_insurance_request`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
-| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `insurance_policy_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
@@ -7705,6 +7705,61 @@ Routes (session cookie; `401 unauthorized` without session):
 `409 ltv_exceeded`, `400 invalid_collateral`, `400 insufficient_funds`, `403
 profile_retired`.
 
+### Credit insurance, guarantees and default auctions (Task T15, config-gated)
+
+Config section `credit.insurance` (all fields defaulted; `enabled: false` by
+default, omitted from serialized default rules and tiny fixtures): coverage
+bounds `min_coverage_cents`/`max_coverage_cents` (1,000–5,000,000¢),
+`premium_rate_bps` (500 bps per 30-day term), `min_premium_cents` (100¢),
+`default_term_days`/`max_term_days` (30/90), active/global policy caps,
+retained default-auction cap, `default_auction_duration_ms` (6 h) and
+`default_auction_discount_bps` (1500 bps). Validation rejects inverted or
+out-of-range bounds.
+
+Engine: `crates/engine/src/credit/insurance.rs` exposes
+`insurance_quote_premium`, `fund_insurance_pool_external`,
+`open_insurance_policy`, `renew_insurance_policy`, `cancel_insurance_policy`,
+`claim_insurance_policy`, `insurance_pool_balance_cents` and
+`on_insurance_tick` (called from `on_credit_tick`; gates internally on
+`credit.insurance.enabled`, idempotent per tick). The explicit pool account
+`credit_insurance_pool` is opened at zero balance only on enabled operations
+and is funded solely by real policyholder premium transfers
+(`insurance_premium`) or tracked external funding (`ExternalFlow` macro
+issuance, no faucet). Premiums are deterministic integer cents; policies are
+bounded by coverage <= active loan debt, one policy per loan, term/active/global
+caps, and policyholder must be the loan borrower or lender. Lifecycle states are
+`active`, `expired`, `cancelled` and `claimed`: cancel is policyholder-only,
+active-only and non-refundable; renewal charges the premium again and extends
+from the current expiry; expired policies can be renewed but not claimed.
+Claims are beneficiary-only, require an active unexpired policy and a verified
+default loss (`interbank` defaulted `written_off_cents`, or `house` recorded
+liquidation/retirement shortfall), pay `min(coverage, loss, pool balance)` via
+`post_transfer` (`insurance_claim`) and record any uncovered remainder without
+ever making the pool negative; an empty pool returns `409 insurance_insolvent`.
+Second claims never double-pay. Disabled config rejects explicit methods with
+`409 insurance_disabled` and leaves tick/state/pool account/snapshot unchanged
+(`CreditState.insurance` is serde default/skip-empty).
+
+Default auctions: when insurance is enabled and a secured interbank loan
+defaults, eligible tradable collateral is moved borrower -> lender with matching
+supply-ledger ownership transfers, cleared of its interbank collateral marker
+and escrowed into a `liquidation` lot owned by the lender (deterministic
+`defauction_*` record linked to the loan/lot; existing Lot House bids, buy-now,
+settlement, commissions, tape prints and locks are reused). On settlement, lot
+commission routes to House Treasury (`Fee`), seller proceeds repay the lender
+up to the defaulted debt, excess proceeds above debt are refunded lender ->
+borrower (`default_auction_proceeds`), and booked interbank bad debt /
+`written_off_cents` are reduced by the recovered amount. If an active guarantee
+policy matches the loan/lender, the remaining shortfall is paid from the pool
+bounded by coverage and pool balance (`insurance_claim`) exactly once. Expiry
+with no sale or operator cancel returns escrowed collateral to the lender and
+marks the auction closed (`unsold`/`cancelled`); player cancellation of default
+auction lots is rejected. No new HTTP routes are added for T15; all operations
+are engine/config primitives.
+
+**Errors:** `409 insurance_disabled`, `400 invalid_insurance_request`,
+`404 insurance_policy_not_found`, `409 insurance_insolvent`.
+
 ## Economy ledger and agent business flows (Task T14)
 
 Account ledger endpoint (session cookie): `GET /api/me/economy/ledger` returns
@@ -7748,8 +7803,9 @@ flow immediately refreshes live wallets, PnL, stored risk budgets, leaderboard
 and rival snapshots, and ledger entries. Disabled config returns `409 business_disabled` for
 explicit operations and leaves tick/state/snapshot unchanged. New ledger kinds
 `operating_cost`, `payroll`, `dividend`, `investor_contribution`,
-`investor_buyback`, `interbank_lending`, `interbank_repayment` and
-`interbank_interest` are filterable in both ledger endpoints.
+`investor_buyback`, `interbank_lending`, `interbank_repayment`,
+`interbank_interest`, `insurance_premium`, `insurance_claim` and
+`default_auction_proceeds` are filterable in both ledger endpoints.
 
 ## Office / HQ (Task 10, cosmetic)
 

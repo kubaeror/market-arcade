@@ -171,6 +171,41 @@ fn simulation_config_section_is_validated_by_content_validator() {
 }
 
 #[test]
+fn committed_config_contains_default_disabled_insurance_section() {
+    let (catalog, bundle) = committed();
+    validate_bundle(&catalog, &bundle).expect("committed content validates");
+    let insurance = &bundle.config.payload.credit.insurance;
+    assert_eq!(
+        insurance,
+        &domain::content::config::InsuranceConfig::default()
+    );
+    assert!(!insurance.enabled);
+    let value: serde_json::Value =
+        serde_json::from_str(&importer::content::config::to_json()).expect("config json");
+    assert_eq!(value["credit"]["insurance"]["enabled"], false);
+    assert_eq!(
+        value["credit"]["insurance"]["default_auction_discount_bps"],
+        1500
+    );
+}
+
+#[test]
+fn insurance_config_section_is_validated_by_content_validator() {
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.credit.insurance.max_coverage_cents = 500;
+    bundle.config.payload.credit.insurance.enabled = true;
+    assert_invalid(&catalog, &bundle, "credit.insurance coverage bounds");
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.credit.insurance.premium_rate_bps = 10_001;
+    assert_invalid(&catalog, &bundle, "credit.insurance premium rate");
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.credit.insurance.default_term_days = 100;
+    assert_invalid(&catalog, &bundle, "credit.insurance term days");
+}
+
+#[test]
 fn duplicate_quest_id_is_rejected() {
     let (catalog, mut bundle) = committed();
     let first = bundle.quests.payload.quests[0].id.clone();

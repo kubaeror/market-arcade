@@ -184,5 +184,6 @@ impl World {
             }
         }
         self.on_interbank_tick(tick_end_ms);
+        self.on_insurance_tick(tick_end_ms);
     }
 }

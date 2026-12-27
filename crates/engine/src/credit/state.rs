@@ -104,6 +104,9 @@ pub struct CreditState {
     /// Agent-to-agent interbank market state (T13; omitted while empty).
     #[serde(default, skip_serializing_if = "super::InterbankState::is_empty")]
     pub interbank: super::InterbankState,
+    /// Credit insurance/guarantee pool state (T15; omitted while empty).
+    #[serde(default, skip_serializing_if = "super::InsuranceState::is_empty")]
+    pub insurance: super::InsuranceState,
 }
 
 /// Request for borrow preview/execute.

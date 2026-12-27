@@ -478,6 +478,9 @@ impl World {
                 }
                 self.credit.total_bad_debt_cents =
                     self.credit.total_bad_debt_cents.saturating_add(shortfall);
+                if shortfall > 0 {
+                    self.record_house_credit_default_loss(&loan.id, shortfall);
+                }
                 let released = self.credit_release_collateral(profile_id);
                 released_any = !released.0.is_empty() || !released.1.is_empty();
                 let account = self.credit_account_mut(profile_id);

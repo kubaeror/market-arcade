@@ -1083,6 +1083,7 @@ impl World {
                 .interbank
                 .total_bad_debt_cents
                 .saturating_add(remaining);
+            let _ = self.insurance_create_default_auction_for_loan(&loan, remaining, now_ms);
             self.close_interbank_loan(loan_id, "defaulted", now_ms);
         } else {
             self.close_interbank_loan(loan_id, "repaid", now_ms);

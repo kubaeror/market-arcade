@@ -318,6 +318,7 @@ pub fn build() -> ContentEnvelope<Config> {
                 house_credit_budget_cents: 100_000_000,
                 utilization_tighten_threshold_bps: 7_000,
                 interbank: domain::content::config::InterbankConfig::default(),
+                insurance: domain::content::config::InsuranceConfig::default(),
             },
             predictions: PredictionRules {
                 fee_bps: 100,
@@ -682,7 +683,7 @@ pub fn build() -> ContentEnvelope<Config> {
                 ("quiet_desk".to_owned(), "Quiet Desk cut, depth limits and Exposure/Leak anchors per design §8.4; all values are anchors the Task 8/9 engine consumes.".to_owned()),
                 ("lot_house".to_owned(), "Bundle commission, collector auction fees and anti-snipe per design §8.5.".to_owned()),
                 ("armory".to_owned(), "Armory Pass price, credit math (1 credit / 100 XP, cap 40) and rotation cadence per design §12.5.".to_owned()),
-                ("credit".to_owned(), "Credit/Lombard LTV ladder, grace period, daily interest and per-category haircuts per design §22.2; credit.interbank configures the opt-in agent-to-agent deposit/lending market (disabled by default).".to_owned()),
+                ("credit".to_owned(), "Credit/Lombard LTV ladder, grace period, daily interest and per-category haircuts per design §22.2; credit.interbank configures the opt-in agent-to-agent deposit/lending market and credit.insurance configures the opt-in premium/claim guarantee pool and default-auction rules (both disabled by default).".to_owned()),
                 ("predictions".to_owned(), "CPMM fee, market size windows, void payout and per-profile exposure caps per design §22.1.".to_owned()),
                 ("leagues".to_owned(), "Season length, cohort sizes, promotion/demotion ratios and tiebreak order per design §12.6.".to_owned()),
                 ("provenance".to_owned(), "Provenance is limited to rare/expensive items: eligible rarities plus an FVM threshold; premium caps bound pedigree valuation.".to_owned()),

@@ -389,6 +389,7 @@ impl World {
                 stored.reason = Some("owner profile retired".to_string());
                 stored.closed_at_ms = Some(self.world_time_ms);
             }
+            self.route_default_auction_lot_closed(&lot_id, "cancelled", now_ms);
             self.revision = self.revision.saturating_add(1);
             changed = true;
         }

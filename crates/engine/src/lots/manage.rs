@@ -28,6 +28,11 @@ impl crate::world::World {
         if !lot.is_live() {
             return Err(WorldError::LotNotOpen);
         }
+        if self.is_default_auction_lot(lot_id) {
+            return Err(WorldError::InvalidLot(
+                "default auction lots can only be cancelled by an operator".to_string(),
+            ));
+        }
         if lot.kind != LotKind::BundleBuyNow && !lot.bids.is_empty() {
             return Err(WorldError::LotHasBids);
         }
@@ -77,6 +82,7 @@ impl crate::world::World {
         stored.reason = Some(format!("operator cancel: {}", reason.trim()));
         stored.closed_at_ms = Some(self.world_time_ms);
         let result = stored.clone();
+        self.route_default_auction_lot_closed(lot_id, "cancelled", now_ms);
         self.revision = self.revision.saturating_add(1);
         Ok(result)
     }

@@ -61,7 +61,9 @@ pub use super::agent::{
     MIN_ARCHETYPE_LABELS, MIN_BIO_TEMPLATES, MIN_FIRST_NAME_PARTS, MIN_NAME_PREFIXES,
     MIN_NAME_SUFFIXES, MIN_SECOND_NAME_PARTS, MIN_TAGLINE_TEMPLATES, MIN_TRAIT_VOCABULARY,
 };
-pub use super::special_config::{CreditConfig, InterbankConfig, PredictionsConfig};
+pub use super::special_config::{
+    CreditConfig, InsuranceConfig, InterbankConfig, PredictionsConfig,
+};
 pub use super::vault_config::{
     BoomsConfig, CraftingConfig, PromoConfig, ProvenanceConfig, VaultConfig,
 };

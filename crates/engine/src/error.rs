@@ -680,6 +680,18 @@ pub enum WorldError {
     /// Interbank request violates configured caps/tenor/rate/ownership rules.
     #[error("invalid interbank credit request: {0}")]
     InterbankRuleViolation(String),
+    /// Credit insurance/guarantee pool is disabled in world configuration.
+    #[error("credit insurance is disabled")]
+    InsuranceDisabled,
+    /// Insurance policy does not exist.
+    #[error("insurance policy not found")]
+    InsurancePolicyNotFound,
+    /// Insurance request violates coverage/term/ownership/claim rules.
+    #[error("invalid insurance request: {0}")]
+    InsuranceRuleViolation(String),
+    /// Insurance pool cannot cover a claim right now.
+    #[error("insurance pool is insolvent for this claim")]
+    InsuranceInsolvent,
     /// Agent business costs/dividends/investors are disabled in config.
     #[error("agent business operations are disabled")]
     BusinessDisabled,
@@ -878,6 +890,10 @@ impl WorldError {
             Self::InterbankOfferNotFound => "interbank_offer_not_found",
             Self::InterbankLoanNotFound => "interbank_loan_not_found",
             Self::InterbankRuleViolation(_) => "invalid_interbank_request",
+            Self::InsuranceDisabled => "insurance_disabled",
+            Self::InsurancePolicyNotFound => "insurance_policy_not_found",
+            Self::InsuranceRuleViolation(_) => "invalid_insurance_request",
+            Self::InsuranceInsolvent => "insurance_insolvent",
             Self::BusinessDisabled => "business_disabled",
             Self::BusinessRuleViolation(_) => "invalid_business_request",
             Self::OfficeItemLocked { .. } => "office_item_locked",

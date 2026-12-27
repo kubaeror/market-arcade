@@ -3,6 +3,7 @@
 //! LTV/margin call/grace, House Liquidation Desk with public prints and
 //! Net Worth/League accounting helpers.
 
+mod insurance;
 mod interbank;
 mod liquidation;
 mod operations;
@@ -10,6 +11,7 @@ mod state;
 mod tick;
 mod views;
 
+pub use insurance::*;
 pub use interbank::*;
 pub use state::*;
 pub use views::*;

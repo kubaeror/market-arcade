@@ -39,6 +39,7 @@ pub(crate) fn validate(catalog: &Catalog, envelope: &ContentEnvelope<Config>) ->
     check_market_maker(config)?;
     check_crafting(config)?;
     config.credit.interbank.validate()?;
+    config.credit.insurance.validate()?;
     config.simulation.validate()?;
     for (key, value) in &config.comments {
         if !is_safe_id(key) {
