@@ -3,8 +3,10 @@
 use std::collections::BTreeMap;
 
 use axum::Json;
+use axum::body::Body;
 use axum::extract::{Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use domain::content::agent::AGENT_ARCHETYPES;
 use engine::world_events::leagues::LeaderboardItem;
 use serde::Serialize;
@@ -14,6 +16,9 @@ use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
+};
+use crate::routes::pagination::{
+    MAX_FILTER_QUERY_BYTES, MAX_LONG_CURSOR_BYTES, parse_cursor, parse_filter_query, parse_limit,
 };
 use crate::state::AppState;
 
@@ -153,7 +158,7 @@ fn item_after_cursor(item: &LeaderboardItem, cursor: &(i64, String, String)) -> 
 async fn leaderboard(
     State(state): State<AppState>,
     Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<LeaderboardPageResponse>, ApiError> {
+) -> Result<Response, ApiError> {
     let filter = query
         .get("type")
         .map(|value| value.trim().to_ascii_lowercase())
@@ -177,26 +182,9 @@ async fn leaderboard(
             "division must be at most 100 characters",
         ));
     }
-    let limit = match crate::routes::market::query_u64(&query, "limit")? {
-        Some(0) => {
-            return Err(ApiError::bad_request(
-                "invalid_request",
-                "limit must be within 1..=200",
-            ));
-        }
-        Some(value) => usize::try_from(value).unwrap_or(200).min(200),
-        None => 100,
-    };
-    let search = query
-        .get("query")
-        .map(|value| value.trim().to_ascii_lowercase())
-        .filter(|value| !value.is_empty());
-    if search.as_deref().is_some_and(|value| value.len() > 100) {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "query must be at most 100 characters",
-        ));
-    }
+    let limit = parse_limit(&query, "limit", 100, 200)?;
+    let search = parse_filter_query(&query, "query", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_ascii_lowercase());
     let archetype = query
         .get("archetype")
         .map(|value| value.trim().to_ascii_lowercase())
@@ -224,71 +212,100 @@ async fn leaderboard(
             "status must be active, former, bankrupt, retired or all",
         ));
     }
-    let cursor = query
-        .get("cursor")
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .map(|value| parse_leaderboard_cursor(&value))
+    let cursor_raw = parse_cursor(&query, "cursor", MAX_LONG_CURSOR_BYTES)?;
+    let cursor = cursor_raw
+        .as_deref()
+        .map(parse_leaderboard_cursor)
         .transpose()?;
-    let world = state.world.lock().await;
-    let mut response = world.leaderboard(participant_type, division.as_deref());
-    if let Some(needle) = search.as_deref() {
-        response.items.retain(|item| {
-            item.participant_id.to_ascii_lowercase().contains(needle)
-                || item.name.to_ascii_lowercase().contains(needle)
-        });
-    }
-    if let Some(archetype) = archetype.as_deref() {
-        response.items.retain(|item| {
-            item.archetype
-                .as_deref()
-                .is_some_and(|value| value.eq_ignore_ascii_case(archetype))
-        });
-    }
-    if let Some(status) = status.as_deref() {
-        response.items.retain(|item| {
-            let item_status = if item.status.is_empty() {
-                "active"
-            } else {
-                item.status.as_str()
-            };
-            match status {
-                "all" => true,
-                other => item_status == other,
-            }
-        });
-    }
-    response.profiles_count = response
-        .items
-        .iter()
-        .filter(|item| item.participant_type == "profile")
-        .count();
-    response.bots_count = response
-        .items
-        .iter()
-        .filter(|item| item.participant_type != "profile")
-        .count();
-    let total = response.items.len();
-    if let Some(cursor) = cursor.as_ref() {
-        response
-            .items
-            .retain(|item| item_after_cursor(item, cursor));
-    }
-    let has_more = response.items.len() > limit;
-    response.items.truncate(limit);
-    let next_cursor = if has_more {
-        response.items.last().map(encode_leaderboard_cursor)
-    } else {
-        None
+    let key = format!(
+        "leaderboard:type={}:division={}:query={}:archetype={}:status={}:limit={limit}:cursor={}",
+        participant_type.unwrap_or("all"),
+        division.as_deref().unwrap_or(""),
+        search.as_deref().unwrap_or(""),
+        archetype.as_deref().unwrap_or(""),
+        status.as_deref().unwrap_or(""),
+        cursor_raw.as_deref().unwrap_or("")
+    );
+    let (revision, world_time_ms, fingerprint) = {
+        let world = state.world.lock().await;
+        (
+            world.revision,
+            world.world_time_ms,
+            world.projection_fingerprint(),
+        )
     };
-    Ok(Json(LeaderboardPageResponse {
-        items: response.items,
-        total,
-        profiles_count: response.profiles_count,
-        bots_count: response.bots_count,
-        limit,
-        next_cursor,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
+    let encoded = if let Some(cached) = state.projection_get(&key, fingerprint, world_time_ms) {
+        cached
+    } else {
+        let world = state.world.lock().await;
+        let mut response = world.leaderboard(participant_type, division.as_deref());
+        if let Some(needle) = search.as_deref() {
+            response.items.retain(|item| {
+                item.participant_id.to_ascii_lowercase().contains(needle)
+                    || item.name.to_ascii_lowercase().contains(needle)
+            });
+        }
+        if let Some(archetype) = archetype.as_deref() {
+            response.items.retain(|item| {
+                item.archetype
+                    .as_deref()
+                    .is_some_and(|value| value.eq_ignore_ascii_case(archetype))
+            });
+        }
+        if let Some(status) = status.as_deref() {
+            response.items.retain(|item| {
+                let item_status = if item.status.is_empty() {
+                    "active"
+                } else {
+                    item.status.as_str()
+                };
+                match status {
+                    "all" => true,
+                    other => item_status == other,
+                }
+            });
+        }
+        response.profiles_count = response
+            .items
+            .iter()
+            .filter(|item| item.participant_type == "profile")
+            .count();
+        response.bots_count = response
+            .items
+            .iter()
+            .filter(|item| item.participant_type != "profile")
+            .count();
+        let total = response.items.len();
+        if let Some(cursor) = cursor.as_ref() {
+            response
+                .items
+                .retain(|item| item_after_cursor(item, cursor));
+        }
+        let has_more = response.items.len() > limit;
+        response.items.truncate(limit);
+        let next_cursor = if has_more {
+            response.items.last().map(encode_leaderboard_cursor)
+        } else {
+            None
+        };
+        let body = LeaderboardPageResponse {
+            items: response.items,
+            total,
+            profiles_count: response.profiles_count,
+            bots_count: response.bots_count,
+            limit,
+            next_cursor,
+            revision,
+            world_time_ms,
+        };
+        drop(world);
+        state.record_read_model_build();
+        state.projection_put(&key, fingerprint, world_time_ms, &body)?
+    };
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(encoded.to_vec()))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    Ok(response)
 }

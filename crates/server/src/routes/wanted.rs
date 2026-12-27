@@ -18,6 +18,7 @@ use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, query_bool, verified_owner,
     verified_read_owner,
 };
+use crate::routes::pagination::paginate_query;
 use crate::state::AppState;
 
 pub fn router() -> axum::Router<AppState> {
@@ -72,9 +73,12 @@ async fn list_ads(
     let items = world
         .wanted_ads(viewer.as_deref(), &filter)
         .map_err(ApiError::from)?;
+    let page = paginate_query(items, &query, 50, 200)?;
     Ok(Json(json!({
-        "items": items,
-        "total": items.len(),
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))
@@ -92,9 +96,12 @@ async fn my_ads(
     let items = world
         .wanted_ads(Some(&owner), &filter)
         .map_err(ApiError::from)?;
+    let page = paginate_query(items, &query, 50, 200)?;
     Ok(Json(json!({
-        "items": items,
-        "total": items.len(),
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))

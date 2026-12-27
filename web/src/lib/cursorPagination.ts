@@ -15,6 +15,43 @@ export const AGENT_DIRECTORY_DEFAULT_LIMIT = 20
 export const AGENT_DIRECTORY_MAX_LIMIT = 100
 export const LEADERBOARD_PAGE_LIMIT = 25
 export const LEADERBOARD_MAX_LIMIT = 200
+export const LIST_MAX_LIMIT = 200
+export const LIST_DEFAULT_LIMIT = 50
+export const TAPE_ROLLUP_BUCKET_MS = 300_000
+export const PORTFOLIO_HISTORY_DEFAULT_LIMIT = 90
+export const NOTIFICATIONS_DEFAULT_LIMIT = 20
+export const NOTIFICATIONS_MAX_LIMIT = 100
+
+export interface CursorEnvelope<T> {
+  items: T[]
+  total: number
+  limit?: number
+  next_cursor?: string | number | null
+}
+
+export interface NormalizedListQuery {
+  limit: number
+  cursor?: string
+}
+
+export interface NormalizedTapeQuery {
+  limit: number
+  cursor?: string
+  rollup_ms?: number
+}
+
+export interface NormalizedPortfolioHistoryQuery {
+  limit: number
+  cursor?: string
+}
+
+export interface NormalizedNotificationsQuery {
+  limit: number
+  query?: string
+  cursor?: string
+  unread?: boolean
+  kind?: string
+}
 
 export interface AgentDirectoryQueryParams {
   query?: string
@@ -166,6 +203,111 @@ export function normalizeLeaderboardQuery(
   if (archetype) normalized.archetype = archetype
   if (status) normalized.status = status
   if (cursor) normalized.cursor = cursor
+  return normalized
+}
+
+/** Clamps a list limit into `1..max`, falling back on invalid/zero values. */
+export function normalizeListLimit(
+  limit: number | undefined,
+  fallback = LIST_DEFAULT_LIMIT,
+  max = LIST_MAX_LIMIT,
+): number {
+  return clampLimit(limit, Math.min(fallback, max), max)
+}
+
+/** Normalizes a bounded offset/id list query (`limit`, `cursor`). */
+export function normalizeListQuery(
+  params: { limit?: number; cursor?: string | number | null } = {},
+  fallbackLimit = LIST_DEFAULT_LIMIT,
+  maxLimit = LIST_MAX_LIMIT,
+): NormalizedListQuery {
+  const normalized: NormalizedListQuery = {
+    limit: normalizeListLimit(params.limit, fallbackLimit, maxLimit),
+  }
+  const cursor = normalizeCursor(
+    typeof params.cursor === 'number' ? String(params.cursor) : params.cursor,
+    AGENT_MAX_CURSOR_LENGTH,
+  )
+  if (cursor) {
+    normalized.cursor = cursor
+  }
+  return normalized
+}
+
+/** Normalizes public tape query params before hitting `/api/tape`. */
+export function normalizeTapeQuery(
+  params: {
+    limit?: number
+    cursor?: string | number | null
+    rollup_ms?: number | null
+  } = {},
+): NormalizedTapeQuery {
+  const normalized: NormalizedTapeQuery = {
+    limit: normalizeListLimit(params.limit, LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT),
+  }
+  const cursor = normalizeCursor(
+    typeof params.cursor === 'number' ? String(params.cursor) : params.cursor,
+    AGENT_MAX_CURSOR_LENGTH,
+  )
+  if (cursor) {
+    normalized.cursor = cursor
+  }
+  const rollup = params.rollup_ms
+  if (
+    typeof rollup === 'number' &&
+    Number.isFinite(rollup) &&
+    rollup >= TAPE_ROLLUP_BUCKET_MS &&
+    rollup <= TAPE_ROLLUP_BUCKET_MS * 24 * 7 &&
+    rollup % TAPE_ROLLUP_BUCKET_MS === 0
+  ) {
+    normalized.rollup_ms = Math.trunc(rollup)
+  }
+  return normalized
+}
+
+/** Normalizes `/api/portfolio/history` cursor pagination (cap 90). */
+export function normalizePortfolioHistoryQuery(params: {
+  limit?: number
+  cursor?: string | null
+} = {}): NormalizedPortfolioHistoryQuery {
+  const normalized: NormalizedPortfolioHistoryQuery = {
+    limit: normalizeListLimit(
+      params.limit,
+      PORTFOLIO_HISTORY_DEFAULT_LIMIT,
+      PORTFOLIO_HISTORY_DEFAULT_LIMIT,
+    ),
+  }
+  const cursor = normalizeCursor(params.cursor, AGENT_MAX_CURSOR_LENGTH)
+  if (cursor) {
+    normalized.cursor = cursor
+  }
+  return normalized
+}
+
+/** Normalizes `/api/me/notifications` filters/cursor pagination. */
+export function normalizeNotificationsQuery(
+  params: {
+    limit?: number
+    query?: string
+    cursor?: string | null
+    unread?: boolean
+    kind?: string
+  } = {},
+): NormalizedNotificationsQuery {
+  const normalized: NormalizedNotificationsQuery = {
+    limit: normalizeListLimit(
+      params.limit,
+      NOTIFICATIONS_DEFAULT_LIMIT,
+      NOTIFICATIONS_MAX_LIMIT,
+    ),
+  }
+  const query = normalizeSearchQuery(params.query)
+  const cursor = normalizeCursor(params.cursor, AGENT_MAX_CURSOR_LENGTH)
+  const kind = params.kind?.trim()
+  if (query) normalized.query = query
+  if (cursor) normalized.cursor = cursor
+  if (params.unread) normalized.unread = true
+  if (kind && kind.length <= 64) normalized.kind = kind
   return normalized
 }
 

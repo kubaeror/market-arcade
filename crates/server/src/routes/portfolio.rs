@@ -10,7 +10,9 @@ use axum::routing::get;
 
 use crate::dto::PortfolioHistoryResponse;
 use crate::error::ApiError;
-use crate::routes::market::query_u64;
+use crate::routes::pagination::{
+    MAX_CURSOR_BYTES, decode_offset_cursor, encode_offset_cursor, parse_cursor, parse_limit,
+};
 use crate::session::{require_claims, verify_session};
 use crate::state::AppState;
 
@@ -25,13 +27,23 @@ async fn history(
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<PortfolioHistoryResponse>, ApiError> {
     let claims = require_claims(&state, &headers)?;
-    let limit =
-        usize::try_from(query_u64(&query, "limit")?.unwrap_or(90).clamp(1, 90)).unwrap_or(90);
+    let limit = parse_limit(&query, "limit", 90, 90)?;
+    let cursor = parse_cursor(&query, "cursor", MAX_CURSOR_BYTES)?;
     let world = state.world.lock().await;
     let profile = verify_session(&world, &claims)?;
-    let items = world
-        .portfolio_history(&profile.id, limit)
+    let all_items = world
+        .portfolio_history(&profile.id, usize::MAX)
         .map_err(ApiError::from)?;
+    let total = all_items.len();
+    // Legacy default returns the newest `limit` samples (oldest-first within
+    // the window); `next_cursor` points backward to the next older window.
+    let end = match cursor.as_deref() {
+        Some(raw) => decode_offset_cursor(raw)?.min(total),
+        None => total,
+    };
+    let start = end.saturating_sub(limit);
+    let next_cursor = (start > 0).then(|| encode_offset_cursor(start));
+    let items = all_items[start..end].to_vec();
     let realized_profit_cents = world.profile_realized_pnl_cents(&profile.id);
     let inventory_cost_basis_cents = world.profile_inventory_cost_basis(&profile.id);
     let live_inventory_fvm_cents = world.live_inventory_fvm_cents(&profile.id);
@@ -40,8 +52,10 @@ async fn history(
     Ok(Json(PortfolioHistoryResponse {
         profile_id: profile.id.clone(),
         count: items.len(),
+        total,
         items,
         limit,
+        next_cursor,
         realized_profit_cents,
         inventory_cost_basis_cents,
         inventory_value_cents: live_inventory_fvm_cents,

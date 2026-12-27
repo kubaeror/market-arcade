@@ -17,6 +17,7 @@ import type {
 import type {
   NormalizedAgentDirectoryQuery,
   NormalizedLeaderboardQuery,
+  NormalizedNotificationsQuery,
 } from '../lib/cursorPagination'
 
 export const queryKeys = {
@@ -32,7 +33,11 @@ export const queryKeys = {
   profiles: ['profiles'] as const,
   calendar: ['calendar'] as const,
   me: ['me'] as const,
+  notifications: (params: NormalizedNotificationsQuery) =>
+    ['me', 'notifications', params] as const,
   portfolioHistory: ['portfolio', 'history'] as const,
+  portfolioHistoryPage: (params: { limit?: number; cursor?: string }) =>
+    ['portfolio', 'history', params] as const,
   offlineReport: ['offline-report'] as const,
   contacts: ['contacts'] as const,
   contact: (id: string) => ['contacts', id] as const,

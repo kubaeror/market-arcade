@@ -26,7 +26,7 @@ use crate::dto::vault::{
 use crate::error::ApiError;
 use crate::float_view::FloatViewFields;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
-use crate::routes::market::{optional_viewer, query_u64, sku_not_found};
+use crate::routes::market::{optional_viewer, sku_not_found};
 use crate::state::AppState;
 
 mod filters;
@@ -69,6 +69,8 @@ fn list_etag(
         .field("sort", filters.sort.as_str())
         .field("page", filters.page.to_string())
         .field("per_page", filters.per_page.to_string())
+        .field("offset", filters.offset.to_string())
+        .opt_field("cursor", filters.cursor.clone())
         .finish()
 }
 
@@ -312,7 +314,7 @@ pub async fn list_items(
         }
         candidates.push(sku);
     }
-    let start = (filters.page - 1).saturating_mul(filters.per_page);
+    let start = filters.offset;
     let (page_items, total, total_pages) = if needs_quote {
         let mut rows: Vec<VaultListRow<'_>> = Vec::with_capacity(candidates.len());
         let positive_discount_only =
@@ -374,9 +376,11 @@ pub async fn list_items(
             ordering.then_with(|| a.sku.id.cmp(&b.sku.id))
         });
         let total = rows.len();
+        let start = start.min(total);
+        let end = start.saturating_add(filters.per_page).min(total);
         let total_pages = total.div_ceil(filters.per_page).max(1);
-        let mut page_items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
-        for row in rows.iter().skip(start).take(filters.per_page) {
+        let mut page_items = Vec::with_capacity(end.saturating_sub(start));
+        for row in rows.iter().take(end).skip(start) {
             let virtual_preview;
             let preview = if let Some(preview) = previews.get(row.sku.id.as_str()) {
                 Some(*preview)
@@ -401,14 +405,16 @@ pub async fn list_items(
         (page_items, total, total_pages)
     } else {
         let total = candidates.len();
+        let start = start.min(total);
+        let end = start.saturating_add(filters.per_page).min(total);
         let total_pages = total.div_ceil(filters.per_page).max(1);
         candidates.sort_by(|a, b| {
             a.display_name
                 .cmp(&b.display_name)
                 .then_with(|| a.id.cmp(&b.id))
         });
-        let mut page_items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
-        for sku in candidates.into_iter().skip(start).take(filters.per_page) {
+        let mut page_items = Vec::with_capacity(end.saturating_sub(start));
+        for sku in candidates.into_iter().skip(start).take(end - start) {
             let virtual_preview;
             let preview = if let Some(preview) = previews.get(sku.id.as_str()) {
                 Some(*preview)
@@ -432,6 +438,10 @@ pub async fn list_items(
         }
         (page_items, total, total_pages)
     };
+    let effective_start = start.min(total);
+    let next_cursor = (effective_start.saturating_add(filters.per_page) < total).then(|| {
+        crate::routes::pagination::encode_offset_cursor(effective_start + filters.per_page)
+    });
     Ok(with_cache_headers(
         Json(VaultItemsResponse {
             items: page_items,
@@ -439,6 +449,7 @@ pub async fn list_items(
             page: filters.page,
             per_page: filters.per_page,
             total_pages,
+            next_cursor,
             revision: world.revision,
             world_time_ms: world.world_time_ms,
         })
@@ -673,9 +684,9 @@ pub async fn intake(
     headers: HeaderMap,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<VaultIntakeResponse>, ApiError> {
-    let page = usize::try_from(query_u64(&query, "page")?.unwrap_or(1).max(1)).unwrap_or(1);
-    let per_page =
-        usize::try_from(query_u64(&query, "per_page")?.unwrap_or(100).clamp(1, 500)).unwrap_or(100);
+    let page_request = crate::routes::pagination::parse_page_request(&query, 100, 500)?;
+    let page = page_request.page;
+    let per_page = page_request.limit;
     let category = query
         .get("category")
         .map(|value| value.trim().to_string())
@@ -721,9 +732,11 @@ pub async fn intake(
     matching.sort_by(|a, b| a.id.cmp(&b.id));
     let total = matching.len();
     let total_pages = total.div_ceil(per_page).max(1);
-    let start = page.saturating_sub(1).saturating_mul(per_page);
-    let mut items = Vec::with_capacity(total.saturating_sub(start).min(per_page));
-    for sku in matching.into_iter().skip(start).take(per_page) {
+    let start = page_request.offset.min(total);
+    let end = start.saturating_add(per_page).min(total);
+    let next_cursor = (end < total).then(|| crate::routes::pagination::encode_offset_cursor(end));
+    let mut items = Vec::with_capacity(end.saturating_sub(start));
+    for sku in matching.into_iter().skip(start).take(end - start) {
         let stock = world.vault_stock_units(&sku.id);
         let sku_state = world.vault_effective_sku_state(&sku.id);
         let days = world.vault_days_of_supply_ref(&sku.id, &sku_state);
@@ -758,6 +771,7 @@ pub async fn intake(
         page,
         per_page,
         total_pages,
+        next_cursor,
         user_quota,
         quota_reset_at_ms,
         window_ms,

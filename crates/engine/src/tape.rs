@@ -1,11 +1,18 @@
 //! Public Global Tape: append-only public trade prints with bounded snapshot
 //! history, pagination and filters (design §5.7).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use domain::enums::Venue;
 
 use crate::market::OrderSide;
+
+/// Base tape rollup bucket width (5 minutes) in world milliseconds.
+pub const TAPE_ROLLUP_BUCKET_MS: i64 = 300_000;
+/// Hard cap on retained base tape rollup buckets (14 days at 5m buckets).
+pub const MAX_TAPE_ROLLUP_BUCKETS: usize = 4_032;
 
 /// Input used to append one Global Tape entry from a public fill.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,6 +146,99 @@ pub struct TapePage {
     pub next_cursor: Option<u64>,
 }
 
+/// Exact time-bucket tape aggregate (OHLC unit price, counts, volume, fees).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct TapeRollup {
+    /// Bucket start in world milliseconds (aligned to `bucket_ms`).
+    pub bucket_start_ms: i64,
+    /// Bucket width in milliseconds.
+    pub bucket_ms: i64,
+    /// Number of prints aggregated into this bucket.
+    pub prints: u64,
+    /// Number of trade updates aggregated into this bucket.
+    pub trades: u64,
+    /// Total units traded.
+    pub qty: u64,
+    /// Total gross notional in cents.
+    pub gross_cents: i64,
+    /// Total seller fees in cents.
+    pub fee_cents: i64,
+    /// Number of big prints in this bucket.
+    pub big_prints: u64,
+    /// Units where the public side was buy (or unknown side omitted).
+    pub buy_qty: u64,
+    /// Units where the public side was sell.
+    pub sell_qty: u64,
+    /// First unit price in the bucket (cents).
+    pub open_price_cents: i64,
+    /// Highest unit price in the bucket (cents).
+    pub high_price_cents: i64,
+    /// Lowest unit price in the bucket (cents).
+    pub low_price_cents: i64,
+    /// Last unit price in the bucket (cents).
+    pub close_price_cents: i64,
+}
+
+impl TapeRollup {
+    fn empty(bucket_start_ms: i64, bucket_ms: i64) -> Self {
+        Self {
+            bucket_start_ms,
+            bucket_ms,
+            ..Self::default()
+        }
+    }
+
+    fn apply_print(&mut self, entry: &TapeEntry) {
+        let first = self.prints == 0;
+        self.prints = self.prints.saturating_add(1);
+        self.trades = self.trades.saturating_add(1);
+        self.qty = self.qty.saturating_add(entry.qty);
+        self.gross_cents = self.gross_cents.saturating_add(entry.gross_cents);
+        self.fee_cents = self.fee_cents.saturating_add(entry.fee_cents);
+        if entry.big_print {
+            self.big_prints = self.big_prints.saturating_add(1);
+        }
+        match entry.side {
+            Some(OrderSide::Buy) => self.buy_qty = self.buy_qty.saturating_add(entry.qty),
+            Some(OrderSide::Sell) => self.sell_qty = self.sell_qty.saturating_add(entry.qty),
+            None => {}
+        }
+        if first {
+            self.open_price_cents = entry.unit_price_cents;
+            self.high_price_cents = entry.unit_price_cents;
+            self.low_price_cents = entry.unit_price_cents;
+        } else {
+            self.high_price_cents = self.high_price_cents.max(entry.unit_price_cents);
+            self.low_price_cents = self.low_price_cents.min(entry.unit_price_cents);
+        }
+        self.close_price_cents = entry.unit_price_cents;
+    }
+
+    fn merge(&mut self, other: &Self) {
+        let first = self.prints == 0;
+        self.prints = self.prints.saturating_add(other.prints);
+        self.trades = self.trades.saturating_add(other.trades);
+        self.qty = self.qty.saturating_add(other.qty);
+        self.gross_cents = self.gross_cents.saturating_add(other.gross_cents);
+        self.fee_cents = self.fee_cents.saturating_add(other.fee_cents);
+        self.big_prints = self.big_prints.saturating_add(other.big_prints);
+        self.buy_qty = self.buy_qty.saturating_add(other.buy_qty);
+        self.sell_qty = self.sell_qty.saturating_add(other.sell_qty);
+        if other.prints == 0 {
+            return;
+        }
+        if first {
+            self.open_price_cents = other.open_price_cents;
+            self.high_price_cents = other.high_price_cents;
+            self.low_price_cents = other.low_price_cents;
+        } else {
+            self.high_price_cents = self.high_price_cents.max(other.high_price_cents);
+            self.low_price_cents = self.low_price_cents.min(other.low_price_cents);
+        }
+        self.close_price_cents = other.close_price_cents;
+    }
+}
+
 /// Global Tape bounded history stored in the world snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TapeState {
@@ -148,6 +248,9 @@ pub struct TapeState {
     /// Entries in ascending id order (bounded tail).
     #[serde(default)]
     pub entries: Vec<TapeEntry>,
+    /// Bounded exact base time-bucket rollups (oldest first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rollups: Vec<TapeRollup>,
 }
 
 const fn one() -> u64 {
@@ -159,6 +262,7 @@ impl Default for TapeState {
         Self {
             next_id: 1,
             entries: Vec::new(),
+            rollups: Vec::new(),
         }
     }
 }
@@ -202,6 +306,24 @@ impl crate::world::World {
         if self.tape.entries.len() > max_entries {
             let overflow = self.tape.entries.len() - max_entries;
             self.tape.entries.drain(0..overflow);
+        }
+        let bucket_start =
+            entry.world_time_ms.div_euclid(TAPE_ROLLUP_BUCKET_MS) * TAPE_ROLLUP_BUCKET_MS;
+        match self
+            .tape
+            .rollups
+            .binary_search_by_key(&bucket_start, |r| r.bucket_start_ms)
+        {
+            Ok(index) => self.tape.rollups[index].apply_print(&entry),
+            Err(index) => {
+                let mut rollup = TapeRollup::empty(bucket_start, TAPE_ROLLUP_BUCKET_MS);
+                rollup.apply_print(&entry);
+                self.tape.rollups.insert(index, rollup);
+                if self.tape.rollups.len() > MAX_TAPE_ROLLUP_BUCKETS {
+                    let overflow = self.tape.rollups.len() - MAX_TAPE_ROLLUP_BUCKETS;
+                    self.tape.rollups.drain(0..overflow);
+                }
+            }
         }
         entry
     }
@@ -257,5 +379,49 @@ impl crate::world::World {
             total,
             next_cursor,
         }
+    }
+
+    /// Aggregates retained tape prints into exact rollup buckets of
+    /// `bucket_ms` (a positive multiple of [`TAPE_ROLLUP_BUCKET_MS`]; invalid
+    /// widths fall back to the base 5-minute bucket). `from_ms` is inclusive and
+    /// `to_ms` is exclusive on bucket start time. Returns at most `limit` newest
+    /// buckets in ascending time order.
+    #[must_use]
+    pub fn tape_rollups(
+        &self,
+        bucket_ms: i64,
+        from_ms: Option<i64>,
+        to_ms: Option<i64>,
+        limit: usize,
+    ) -> Vec<TapeRollup> {
+        let width = if bucket_ms >= TAPE_ROLLUP_BUCKET_MS && bucket_ms % TAPE_ROLLUP_BUCKET_MS == 0
+        {
+            bucket_ms
+        } else {
+            TAPE_ROLLUP_BUCKET_MS
+        };
+        let limit = limit.clamp(1, MAX_TAPE_ROLLUP_BUCKETS);
+        let filtered = self.tape.rollups.iter().filter(|rollup| {
+            from_ms.is_none_or(|from| rollup.bucket_start_ms >= from)
+                && to_ms.is_none_or(|to| rollup.bucket_start_ms < to)
+        });
+        let rollups: Vec<TapeRollup> = if width == TAPE_ROLLUP_BUCKET_MS {
+            filtered.cloned().collect()
+        } else {
+            let factor = width / TAPE_ROLLUP_BUCKET_MS;
+            let mut buckets: BTreeMap<i64, TapeRollup> = BTreeMap::new();
+            for rollup in filtered {
+                let base_bucket = rollup.bucket_start_ms.div_euclid(TAPE_ROLLUP_BUCKET_MS);
+                let target_bucket = base_bucket.div_euclid(factor) * factor;
+                let target = target_bucket * TAPE_ROLLUP_BUCKET_MS;
+                buckets
+                    .entry(target)
+                    .or_insert_with(|| TapeRollup::empty(target, width))
+                    .merge(rollup);
+            }
+            buckets.into_values().collect()
+        };
+        let skip = rollups.len().saturating_sub(limit);
+        rollups.into_iter().skip(skip).collect()
     }
 }

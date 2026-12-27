@@ -285,6 +285,35 @@ impl World {
         }
     }
 
+    /// Cheap deterministic token covering persisted partition generations and
+    /// public scalar header fields; used to key read-projection caches without
+    /// serializing the world.
+    #[must_use]
+    pub fn projection_fingerprint(&self) -> u64 {
+        let marker = self.persistence_marker();
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        let mut mix = |value: u64| {
+            hash ^= value;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        };
+        mix(marker.raw.revision);
+        mix(u64::from_ne_bytes(marker.raw.world_time_ms.to_ne_bytes()));
+        mix(marker.raw.ticks_processed);
+        mix(marker.raw.speed);
+        mix(marker.raw.speed_epoch);
+        mix(u64::from(marker.raw.active_session.is_some()));
+        if let Some(session) = marker.raw.active_session.as_ref() {
+            for byte in session.id.bytes() {
+                mix(u64::from(byte));
+            }
+            mix(session.speed);
+        }
+        for generation in marker.cow_generations {
+            mix(generation);
+        }
+        domain::rng::splitmix64(hash)
+    }
+
     /// Builds the deterministic top-level delta from `marker` to `self`.
     ///
     /// Returns `None` when no persisted field changed. If only volatile state

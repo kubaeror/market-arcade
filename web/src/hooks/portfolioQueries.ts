@@ -5,11 +5,14 @@ import { portfolioApi, type LeaderboardParams } from '../api/endpoints'
 import { queryKeys } from '../api/queryKeys'
 import { normalizeLeaderboardQuery } from '../lib/cursorPagination'
 
-export function usePortfolioHistory(enabled = true) {
+export function usePortfolioHistory(enabled = true, cursor?: string) {
   return useQuery({
-    queryKey: queryKeys.portfolioHistory,
-    queryFn: () => portfolioApi.history(90),
+    queryKey: cursor
+      ? queryKeys.portfolioHistoryPage({ limit: 90, cursor })
+      : queryKeys.portfolioHistory,
+    queryFn: () => (cursor ? portfolioApi.history(90, cursor) : portfolioApi.history(90)),
     enabled,
+    placeholderData: (previous) => previous,
     staleTime: 5_000,
   })
 }

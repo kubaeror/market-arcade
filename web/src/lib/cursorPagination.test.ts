@@ -8,7 +8,11 @@ import {
   normalizeAgentDirectoryQuery,
   normalizeCursor,
   normalizeLeaderboardQuery,
+  normalizeListQuery,
+  normalizeNotificationsQuery,
+  normalizePortfolioHistoryQuery,
   normalizeSearchQuery,
+  normalizeTapeQuery,
 } from './cursorPagination'
 
 describe('shared cursor pagination helpers', () => {
@@ -106,6 +110,39 @@ describe('shared cursor pagination helpers', () => {
         status: 'bogus',
       }),
     ).toEqual({ type: 'all', limit: LEADERBOARD_PAGE_LIMIT })
+  })
+
+  it('normalizes shared list/tape/history/notification cursor params', () => {
+    expect(normalizeListQuery({})).toEqual({ limit: 50 })
+    expect(normalizeListQuery({ limit: 9_999, cursor: ' p:25 ' })).toEqual({
+      limit: 200,
+      cursor: 'p:25',
+    })
+    expect(normalizeListQuery({ limit: 0, cursor: 'x'.repeat(161) })).toEqual({ limit: 50 })
+    expect(normalizeTapeQuery({})).toEqual({ limit: 50 })
+    expect(
+      normalizeTapeQuery({ limit: 500, cursor: 42, rollup_ms: 300_000 }),
+    ).toEqual({ limit: 200, cursor: '42', rollup_ms: 300_000 })
+    expect(normalizeTapeQuery({ rollup_ms: 123_456 })).toEqual({ limit: 50 })
+    expect(normalizePortfolioHistoryQuery({ limit: 500, cursor: 'p:2' })).toEqual({
+      limit: 90,
+      cursor: 'p:2',
+    })
+    expect(
+      normalizeNotificationsQuery({
+        limit: 999,
+        query: '  ' + 'x'.repeat(150),
+        cursor: 'p:3',
+        unread: true,
+        kind: '  test ',
+      }),
+    ).toEqual({
+      limit: 100,
+      query: 'x'.repeat(100),
+      cursor: 'p:3',
+      unread: true,
+      kind: 'test',
+    })
   })
 
   it('computes bounded page counts for 1k/2k fixtures', () => {

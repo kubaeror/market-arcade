@@ -1,7 +1,9 @@
 //! Bootstrap, world status, speed and `/api/me`.
 
+use std::collections::BTreeMap;
+
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use domain::Difficulty;
 use serde_json::json;
@@ -9,13 +11,16 @@ use serde_json::json;
 use crate::dto::{
     BootstrapResponse, CatchupProgressDto, ClockInfo, DifficultyInfo, FeeTierInfo,
     GamesAvailabilityDto, MarkNotificationsReadRequest, MarkNotificationsReadResponse, MeResponse,
-    SpeedRequest, SpeedResponse, WorldStatusResponse,
+    NotificationsResponse, SpeedRequest, SpeedResponse, WorldStatusResponse,
 };
 use crate::error::ApiError;
 use crate::extract::ApiJson;
+use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, paginate_query, parse_filter_query};
 use crate::session::{require_claims, verify_session};
 use crate::state::{AppState, now_ms};
-use crate::views::{catchup_dto, lock_rules, me_response, session_info, value_or_null};
+use crate::views::{
+    catchup_dto, lock_rules, me_response, notification_dto, session_info, value_or_null,
+};
 
 /// `GET /api/bootstrap` — public config subset for the frontend shell and
 /// profile picker.
@@ -202,6 +207,58 @@ pub async fn me(
         me_response(&world, &profile, lock_rules(&world))
     };
     Ok(Json(body))
+}
+
+/// `GET /api/me/notifications` — session-scoped bounded notifications page
+/// (newest first) with `limit`, opaque `cursor`, `query` and `unread` filters.
+///
+/// # Errors
+///
+/// Returns structured authentication/session or query validation errors.
+pub async fn notifications(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<NotificationsResponse>, ApiError> {
+    let claims = require_claims(&state, &headers)?;
+    let search = parse_filter_query(&query, "query", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_ascii_lowercase());
+    let unread_only = query
+        .get("unread")
+        .map(|value| value.trim().to_ascii_lowercase())
+        .is_some_and(|value| matches!(value.as_str(), "true" | "1"));
+    let kind = query
+        .get("kind")
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let world = state.world.lock().await;
+    let profile = verify_session(&world, &claims)?;
+    let unread_count = profile.unread_notification_count();
+    let items: Vec<_> = profile
+        .notifications
+        .iter()
+        .rev()
+        .filter(|notification| {
+            (!unread_only || !notification.read)
+                && kind.as_deref().is_none_or(|kind| notification.kind == kind)
+                && search.as_deref().is_none_or(|needle| {
+                    notification.title.to_ascii_lowercase().contains(needle)
+                        || notification.message.to_ascii_lowercase().contains(needle)
+                        || notification.kind.to_ascii_lowercase().contains(needle)
+                })
+        })
+        .map(notification_dto)
+        .collect();
+    let page = paginate_query(items, &query, 20, 100)?;
+    Ok(Json(NotificationsResponse {
+        items: page.items,
+        total: page.total,
+        limit: page.limit,
+        next_cursor: page.next_cursor,
+        unread_count,
+        revision: world.revision,
+        world_time_ms: world.world_time_ms,
+    }))
 }
 
 /// `POST /api/me/notifications/read` — marks notifications read (all or ids).

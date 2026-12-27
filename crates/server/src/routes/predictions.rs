@@ -17,6 +17,7 @@ use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
     verified_read_owner,
 };
+use crate::routes::pagination::paginate_query;
 use crate::state::{AppState, now_ms};
 
 pub fn router() -> Router<AppState> {
@@ -99,7 +100,8 @@ async fn list_markets(
         }
     }
     items.sort_by(|a, b| a["market_id"].as_str().cmp(&b["market_id"].as_str()));
-    let total = items.len();
+    let page = paginate_query(items, &query, 50, 200)?;
+    let total = page.total;
     let tape: Vec<_> = world
         .predictions
         .tape
@@ -111,8 +113,10 @@ async fn list_markets(
     Ok(Json(json!({
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
-        "items": items,
+        "items": page.items,
         "total": total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "prediction_tape": tape,
         "config": {
             "fee_bps": world.rules.predictions.fee_bps,
@@ -152,6 +156,7 @@ async fn market_detail(
 async fn market_history(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
     let world = state.world.lock().await;
     let Some(market) = world.predictions.markets.get(&id) else {
@@ -168,30 +173,43 @@ async fn market_history(
         .filter(|entry| entry.market_id == id)
         .cloned()
         .collect();
+    let page = paginate_query(tape, &query, 50, 200)?;
+    let price_history_total = market.price_history.len();
+    let history_cap = 500;
+    let history_skip = price_history_total.saturating_sub(history_cap);
+    let price_history = market.price_history[history_skip..].to_vec();
     Ok(Json(json!({
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
         "market_id": market.id,
-        "price_history": market.price_history,
-        "tape": tape,
+        "price_history": price_history,
+        "price_history_total": price_history_total,
+        "price_history_truncated": history_skip > 0,
+        "tape": page.items,
+        "tape_total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
     })))
 }
 
 async fn my_positions(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
     let owner = verified_read_owner(&world, &claims)?;
     let items = world.prediction_positions(&owner);
-    let total = items.len();
     let value = world.prediction_position_value_cents(&owner);
+    let page = paginate_query(items, &query, 50, 200)?;
     Ok(Json(json!({
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
-        "items": items,
-        "total": total,
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "total_value_cents": value,
     })))
 }

@@ -262,25 +262,24 @@ size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
 Baseline and budgets on 2026-12-26 after the T16–T26 grouping/trade/Vault
-buy-all waves and T36 Market/Vault depth and offer selection UI (executable
-account-owned Market depth panel, Vault offer metadata/range labels and
-selectable buyback bid depth):
+buy-all waves, T36 Market/Vault depth and offer selection UI and T49 shared
+list windowing controls (no new runtime dependencies):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,487,042 B | 2,520,000 B | 764,138 B | 775,000 B |
-| Total CSS (1 file) | 197,350 B | 207,000 B | 27,776 B | 29,000 B |
-| Largest JS chunk (`assets/index-gY9Oa0Ca.js`) | 473,655 B | 600,000 B | 145,648 B | 175,000 B |
-| Entry JS (`assets/index-gY9Oa0Ca.js`) | 473,655 B | 600,000 B | 145,648 B | 175,000 B |
-| Entry CSS (`assets/index-BjovYk75.css`) | 197,350 B | 207,000 B | 27,776 B | 29,000 B |
+| Total JS (all chunks) | 2,521,578 B | 2,530,000 B | 774,578 B | 780,000 B |
+| Total CSS (1 file) | 197,553 B | 207,000 B | 27,801 B | 29,000 B |
+| Largest JS chunk (`assets/index-sp-Zfv51.js`) | 479,184 B | 600,000 B | 147,545 B | 175,000 B |
+| Entry JS (`assets/index-sp-Zfv51.js`) | 479,184 B | 600,000 B | 147,545 B | 175,000 B |
+| Entry CSS (`assets/index-DLRF3qRB.css`) | 197,553 B | 207,000 B | 27,801 B | 29,000 B |
 
-Budgets carry ~1.3–1.4% headroom over the measured baseline (total JS ~1.3%
-raw / ~1.4% gzip; CSS ~4.9% raw / ~4.4% gzip). Route/overlay code-splitting
+Budgets carry ~0.3–0.7% headroom over the measured baseline (total JS ~0.3%
+raw / ~0.7% gzip; CSS ~4.8% raw / ~4.3% gzip). Route/overlay code-splitting
 keeps the entry payload down while aggregate gzip rises as chunks compress
-independently. The cumulative grouping/trade/Vault/market waves raised total
-JS above the previous 2,410,000 / 740,000 B budget, so the total-JS budget was
-raised deliberately to 2,520,000 / 775,000 B (no new runtime dependencies);
-CSS stayed within 207,000 / 29,000 B. To update after an intentional size
+independently. The cumulative grouping/trade/Vault/market/T49 waves raised
+total JS above the previous 2,520,000 / 775,000 B budget, so the total-JS
+budget was raised deliberately to 2,530,000 / 780,000 B (no new runtime
+dependencies); CSS stayed within 207,000 / 29,000 B. To update after an intentional size
 change: run the build and script, confirm the increase is expected/reviewed
 (e.g. a new dependency or route), then update `BUDGETS` in
 `web/scripts/check-bundle-size.mjs` and the table above in the same change.

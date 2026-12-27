@@ -157,6 +157,51 @@ snapshots, catalog scans, quoting and card materialization), so a 304 avoids
 that work while `200` bodies remain byte-identical to unconditional GETs.
 `If-None-Match` is ignored on mutations.
 
+### Shared read pagination, projections and rollups (T49)
+
+List reads share one additive envelope and validation contract (implemented in
+`crates/server/src/routes/pagination.rs`):
+
+- Response fields: `items`, `total` (matching rows ignoring the cursor),
+  `limit` (effective capped page size) and `next_cursor` (opaque; omitted/null
+  when exhausted), alongside any legacy `page`/`per_page`/`total_pages`/
+  `before_id` fields. Routes that already used value/id cursors (`/api/agents`,
+  `/api/actors`, `/api/exchange/partners`, `/api/leaderboard`, `/api/rivals`)
+  keep stable deterministic key tie-breakers; offset routes use the opaque
+  `p:<offset>` cursor (deterministic given the documented sort tie-breakers).
+- `limit`/`per_page` defaults are route-specific and capped (`<=100`/`<=200`;
+  `limit=0` or non-integers return `400 invalid_request` with code
+  `invalid_request`). Oversized or malformed cursors (including non-ASCII/
+  whitespace cursors; opaque list cursors `<=160` chars, rich leaderboard value
+  cursors `<=200`) return structured `400 invalid_request` (`message:
+  "invalid cursor"`). Free-text filters (`query`/`q`) are capped at 100 UTF-8
+  bytes.
+- Covered reads include market books/list/detail/trades/candles, vault list/
+  detail, tape, leaderboard, directory/actors, rivals/challenges, exchange
+  partners/offers/desks/OTC history, Quiet indications/counterparties/deals/
+  history, Wanted, lots, predictions list/positions/history, news/gazette/
+  wires, notifications (`GET /api/me/notifications`), portfolio history,
+  trade journal, Vault intake and exchange Trade items (with additive
+  `limit`/`next_cursor`). `GET /api/tape` (and `/trades`) accepts
+  `cursor` as an alias for `before_id` (`<id>`, `b:<id>` or `id:<id>`) and
+  optional `rollup_ms` (a multiple of the base 5-minute bucket up to 7 days)
+  returning additive `limit`, `rollup_bucket_ms` and exact `rollups[]` buckets
+  (`prints`, `trades`, `qty`, `gross_cents`, `fee_cents`, `big_prints`,
+  `buy_qty`, `sell_qty`, OHLC `open/high/low/close_price_cents`,
+  `bucket_start_ms`, `bucket_ms`) from the bounded 4,032-bucket (5-minute)
+  ring, exact even after the 5,000-print tape tail evicts older prints.
+- `GET /api/market/items/{sku}/candles` preserves OHLCV chart semantics and
+  accepts additive `cursor` (`t:<tick>`/numeric exclusive upper tick) and
+  `bucket_ticks`/`rollup_ticks` (1..=10000 exact rollup multiple) with
+  additive `limit`, `next_cursor`, `rollup_bucket_ticks`, `source_count`,
+  `volume_qty`, `volume_gross_cents` and `trades` totals.
+- Projection reads never clone or serialize the full `World`: serialized list
+  projections are cached by `(route/filter/viewer, revision, world_time_ms)`
+  in a bounded 128-entry / 4 MiB cache (`serialization` outside the world
+  lock). `GET /api/metrics` exposes additive `projection` counters (`cache_hits`,
+  `cache_misses`, `builds`, `evictions`, `invalidations`, `serializations`,
+  `bytes_serialized`, `entries`, `cached_bytes`).
+
 ### Authentication
 
 - **Session cookie:** `vault_session` is an HMAC-SHA256 signed, HttpOnly,
@@ -618,6 +663,7 @@ variable (otherwise `404 not_found`).
 | `PATCH` | `/api/me/auto-buy-rules/{id}` | session cookie | `auto_buy::update_rule` |
 | `DELETE` | `/api/me/auto-buy-rules/{id}` | session cookie | `auto_buy::delete_rule` |
 | `POST` | `/api/me/auto-buy-rules/{id}/toggle` | session cookie | `auto_buy::toggle_rule` |
+| `GET` | `/api/me/notifications` | session cookie | `routes::world::notifications` |
 | `POST` | `/api/me/notifications/read` | session cookie | `routes::world::mark_notifications_read` |
 | `POST` | `/api/me/notifications/{id}/read` | session cookie | `routes::world::mark_notification_read` |
 | `GET` | `/api/metrics` | public | `routes::metrics::metrics` |
@@ -5290,7 +5336,16 @@ exactly once before continuing live; a reconnect at the current latest id
 replays nothing and waits for new events. Repeated duplicate `Last-Event-ID`
 headers resolve the same id; conflicting duplicates are malformed. The live
 broadcast queue is bounded too (derived from the ring capacity, min 256/max
-8192).
+8192). For live subscribers, revision/tick events published with the additive
+`"coalesce": true` marker (market/venue mutation revisions, tick boundaries)
+are coalesced when several are already buffered in that subscriber's
+receiver: intermediate frames are skipped, the final revision event in the
+burst is always delivered with its latest monotonic id, and non-revision
+events are never dropped or reordered. Every published event remains in the
+replay ring (so reconnect replay from an earlier id still sees the full
+sequence), and a subscriber resuming from the delivered final id receives the
+next event exactly once. `GET /api/metrics` reports additive
+`sse.coalesced_events_total`.
 
 If `Last-Event-ID` is malformed/non-UTF-8/negative (including legacy numeric
 ids without an epoch), refers to a different boot epoch, refers to a future

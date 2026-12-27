@@ -19,7 +19,7 @@ use crate::extract::ApiJson;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::idempotency::{idempotency_key, into_http_response, request_hash, response_value};
 use crate::routes::market::{
-    broadcast_market_revision, mutation_claims, optional_viewer, query_bool, query_i64, query_u64,
+    broadcast_market_revision, mutation_claims, optional_viewer, query_bool, query_i64,
     verified_owner,
 };
 use crate::state::AppState;
@@ -130,9 +130,9 @@ fn parse_shop_query(
         ));
     }
     let min_discount_bps = non_negative(query, "min_discount_bps")?;
-    let page = usize::try_from(query_u64(query, "page")?.unwrap_or(1).max(1)).unwrap_or(1);
-    let per_page =
-        usize::try_from(query_u64(query, "per_page")?.unwrap_or(24).clamp(1, 60)).unwrap_or(24);
+    let page_request = crate::routes::pagination::parse_page_request(query, 24, 60)?;
+    let page = page_request.page;
+    let per_page = page_request.limit;
     Ok(ShopCatalogQuery {
         search: get("search").or_else(|| get("q")),
         categories: parse_categories(state, query)?,

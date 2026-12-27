@@ -7,8 +7,7 @@ use engine::market::{
     IcebergView, IndicativeBook, LadderPreview, LadderView, MarketDepthBook, MarketOrderSelection,
     MarketQuote, OrderBookView, OrderPreview, OrderView, PlaceLadderOutcome, PlaceOrderOutcome,
 };
-use engine::tape::TapeEntry;
-use engine::tape::TapePage;
+use engine::tape::{TapeEntry, TapePage, TapeRollup};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -197,6 +196,9 @@ pub struct MarketItemsResponse {
     pub per_page: usize,
     /// Total pages.
     pub total_pages: usize,
+    /// Opaque cursor for the next page, when more matching SKUs remain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
     /// World revision.
     pub revision: u64,
     /// World game time.
@@ -295,6 +297,21 @@ pub struct CandlesResponse {
     pub reference_price_cents: i64,
     /// Current FVM in cents.
     pub fvm_cents: i64,
+    /// Effective candle limit (1..=500).
+    pub limit: usize,
+    /// Opaque cursor for the next older candle page, when more remain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    /// Effective rollup/downsample bucket width in ticks (`1` = native).
+    pub rollup_bucket_ticks: u64,
+    /// Number of native candles aggregated into `items`.
+    pub source_count: usize,
+    /// Exact summed volume (units) over returned candles.
+    pub volume_qty: u64,
+    /// Exact summed gross volume (cents) over returned candles.
+    pub volume_gross_cents: i64,
+    /// Exact summed trade count over returned candles.
+    pub trades: u64,
     /// World game time.
     pub world_time_ms: i64,
 }
@@ -308,6 +325,14 @@ pub struct TapeResponse {
     pub total: usize,
     /// Cursor for the next older page.
     pub next_cursor: Option<u64>,
+    /// Effective page limit (1..=200).
+    pub limit: usize,
+    /// Requested tape rollup bucket width in milliseconds, when requested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rollup_bucket_ms: Option<i64>,
+    /// Exact bounded rollup buckets (oldest first) when requested.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rollups: Vec<TapeRollup>,
     /// World revision.
     pub revision: u64,
     /// World game time.
@@ -320,6 +345,9 @@ impl From<TapePage> for TapeResponse {
             items: page.items,
             total: page.total,
             next_cursor: page.next_cursor,
+            limit: 0,
+            rollup_bucket_ms: None,
+            rollups: Vec::new(),
             revision: 0,
             world_time_ms: 0,
         }

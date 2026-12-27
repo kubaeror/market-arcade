@@ -20,6 +20,10 @@ use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
     verified_read_owner,
 };
+use crate::routes::pagination::{
+    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, paginate_query, parse_cursor, parse_filter_query,
+    parse_limit,
+};
 use crate::state::AppState;
 
 mod shop;
@@ -124,38 +128,14 @@ async fn list_partners(
     headers: HeaderMap,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
-    let limit = match crate::routes::market::query_u64(&query, "limit")? {
-        Some(0) => {
-            return Err(ApiError::bad_request(
-                "invalid_request",
-                "limit must be at least 1",
-            ));
-        }
-        Some(value) => usize::try_from(value)
-            .unwrap_or(engine::exchange::PARTNER_PAGE_MAX_LIMIT)
-            .min(engine::exchange::PARTNER_PAGE_MAX_LIMIT),
-        None => engine::exchange::PARTNER_PAGE_DEFAULT_LIMIT,
-    };
-    let search = query
-        .get("query")
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    if search.as_deref().is_some_and(|value| value.len() > 100) {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "query must be at most 100 characters",
-        ));
-    }
-    let cursor = query
-        .get("cursor")
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    if cursor.as_deref().is_some_and(|value| value.len() > 160) {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "cursor must be at most 160 characters",
-        ));
-    }
+    let limit = parse_limit(
+        &query,
+        "limit",
+        engine::exchange::PARTNER_PAGE_DEFAULT_LIMIT,
+        engine::exchange::PARTNER_PAGE_MAX_LIMIT,
+    )?;
+    let search = parse_filter_query(&query, "query", MAX_FILTER_QUERY_BYTES)?;
+    let cursor = parse_cursor(&query, "cursor", MAX_CURSOR_BYTES)?;
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
     let page = engine::exchange::list_partners_page(
@@ -280,9 +260,12 @@ async fn list_offers(
         .into_iter()
         .map(|offer| offer_view(&world, offer))
         .collect();
+    let page = paginate_query(items, &query, 50, 200)?;
     Ok(Json(json!({
-        "items": items,
-        "total": items.len(),
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))
@@ -423,16 +406,23 @@ async fn cancel_offer(
     }))
 }
 
-async fn list_desks(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
+async fn list_desks(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
     let items = world.otc_desks(viewer.as_deref());
-    Json(json!({
-        "items": items,
-        "total": items.len(),
+    let page = paginate_query(items, &query, 50, 200)?;
+    Ok(Json(json!({
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
-    }))
+    })))
 }
 
 async fn quote_otc(
@@ -480,14 +470,18 @@ async fn execute_otc(
 async fn otc_history(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
     let owner = verified_read_owner(&world, &claims)?;
     let items = world.otc_history(&owner);
+    let page = paginate_query(items, &query, 50, 200)?;
     Ok(Json(json!({
-        "items": items,
-        "total": items.len(),
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))

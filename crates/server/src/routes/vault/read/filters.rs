@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::error::ApiError;
-use crate::routes::market::{query_bool, query_i64, query_u64};
+use crate::routes::market::{query_bool, query_i64};
+use crate::routes::pagination::parse_page_request;
 
 pub(super) struct ListFilters {
     pub(super) category: Option<String>,
@@ -23,6 +24,8 @@ pub(super) struct ListFilters {
     pub(super) sort: String,
     pub(super) page: usize,
     pub(super) per_page: usize,
+    pub(super) offset: usize,
+    pub(super) cursor: Option<String>,
 }
 
 pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilters, ApiError> {
@@ -88,8 +91,7 @@ pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilt
         }
         None => None,
     };
-    let page = query_u64(query, "page")?.unwrap_or(1).max(1);
-    let per_page = query_u64(query, "per_page")?.unwrap_or(24).clamp(1, 100);
+    let page_request = parse_page_request(query, 24, 100)?;
     Ok(ListFilters {
         category: get("category"),
         categories,
@@ -106,7 +108,9 @@ pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilt
         in_stock: query_bool(query, "in_stock")?,
         intake_state,
         sort,
-        page: usize::try_from(page).unwrap_or(1),
-        per_page: usize::try_from(per_page).unwrap_or(24),
+        page: page_request.page,
+        per_page: page_request.limit,
+        offset: page_request.offset,
+        cursor: page_request.cursor,
     })
 }

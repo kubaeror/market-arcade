@@ -19,7 +19,8 @@ use crate::dto::market::{MarketItemSummary, MarketItemsResponse};
 use crate::error::ApiError;
 use crate::float_view::FloatViewFields;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
-use crate::routes::market::{optional_viewer, query_bool, query_i64, query_u64};
+use crate::routes::market::{optional_viewer, query_bool, query_i64};
+use crate::routes::pagination::{encode_offset_cursor, parse_page_request};
 use crate::state::AppState;
 
 /// Precomputes the cheapest open ask order per SKU in one pass over the book.
@@ -209,6 +210,8 @@ struct MarketListFilters {
     sort: String,
     page: usize,
     per_page: usize,
+    offset: usize,
+    cursor: Option<String>,
 }
 
 /// Normalizes sticker taxonomy filter values to catalog tag vocabulary
@@ -261,6 +264,7 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
             format!("unknown sort `{sort}`"),
         ));
     }
+    let page_request = parse_page_request(query, 24, 100)?;
     Ok(MarketListFilters {
         search: query
             .get("search")
@@ -288,9 +292,10 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
         only_with_orders: query_bool(query, "only_with_orders")?,
         only_listed: query_bool(query, "only_listed")? || query_bool(query, "has_ask")?,
         sort,
-        page: usize::try_from(query_u64(query, "page")?.unwrap_or(1).max(1)).unwrap_or(1),
-        per_page: usize::try_from(query_u64(query, "per_page")?.unwrap_or(24).clamp(1, 100))
-            .unwrap_or(24),
+        page: page_request.page,
+        per_page: page_request.limit,
+        offset: page_request.offset,
+        cursor: page_request.cursor,
     })
 }
 
@@ -326,6 +331,8 @@ fn etag_for(
         .field("sort", filters.sort.as_str())
         .field("page", filters.page.to_string())
         .field("per_page", filters.per_page.to_string())
+        .field("offset", filters.offset.to_string())
+        .opt_field("cursor", filters.cursor.clone())
         .finish()
 }
 
@@ -606,13 +613,12 @@ pub(super) async fn list_items(
     }
     sort_market_rows(&mut rows, &filters.sort);
     let total = rows.len();
-    let start = filters
-        .page
-        .saturating_sub(1)
-        .saturating_mul(filters.per_page);
+    let start = filters.offset.min(total);
+    let end = start.saturating_add(filters.per_page).min(total);
+    let next_cursor = (end < total).then(|| encode_offset_cursor(end));
     let cheapest_asks = cheapest_asks_by_sku(&world);
-    let mut items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
-    for row in rows.iter().skip(start).take(filters.per_page) {
+    let mut items = Vec::with_capacity(end.saturating_sub(start));
+    for row in rows.iter().take(end).skip(start) {
         let cheapest_ask = cheapest_asks.get(row.sku.id.as_str()).copied();
         items.push(summary_for(
             index,
@@ -631,6 +637,7 @@ pub(super) async fn list_items(
             page: filters.page,
             per_page: filters.per_page,
             total_pages,
+            next_cursor,
             revision: world.revision,
             world_time_ms: world.world_time_ms,
         })

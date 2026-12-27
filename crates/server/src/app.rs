@@ -53,6 +53,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/world/status", get(routes::world::world_status))
         .route("/world/speed", post(routes::world::set_speed))
         .route("/me", get(routes::world::me))
+        .route("/me/notifications", get(routes::world::notifications))
         .route(
             "/me/notifications/read",
             post(routes::world::mark_notifications_read),

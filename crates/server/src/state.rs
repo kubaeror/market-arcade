@@ -90,6 +90,7 @@ pub const DEFAULT_TICK_PERSIST_INTERVAL_MS: u64 = 1500;
 pub const MAX_TICK_PERSIST_RETRY_BACKOFF_MS: u64 = 30_000;
 use crate::error::ApiError;
 use crate::hardening::HardeningState;
+use crate::projection::{ProjectionCache, ProjectionSnapshot};
 use crate::sse::SseHub;
 
 /// Whole-second-free real UTC clock in milliseconds since the Unix epoch.
@@ -471,6 +472,8 @@ pub struct AppState {
     pub read_model_builds: Arc<AtomicU64>,
     /// Bounded revision-keyed compact Screener row cache.
     pub(crate) screener_cache: Arc<StdMutex<ScreenerCache>>,
+    /// Bounded revision-keyed projection cache (serialized list read models).
+    pub projections: Arc<ProjectionCache>,
     /// Runtime hardening state: trusted-proxy/session/lifetime config,
     /// bounded rate limiters and active SSE subscriber counter.
     pub hardening: Arc<HardeningState>,
@@ -492,6 +495,38 @@ impl AppState {
     /// Records one expensive read-model build (conditional-GET miss).
     pub fn record_read_model_build(&self) {
         self.read_model_builds.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Looks up a cached serialized projection for `(key, revision, world_time)`.
+    #[must_use]
+    pub fn projection_get(
+        &self,
+        key: &str,
+        revision: u64,
+        world_time_ms: i64,
+    ) -> Option<Arc<[u8]>> {
+        self.projections.get(key, revision, world_time_ms)
+    }
+
+    /// Serializes and caches a projection body outside the world lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns a structured internal error when serialization fails.
+    pub fn projection_put<T: serde::Serialize>(
+        &self,
+        key: &str,
+        revision: u64,
+        world_time_ms: i64,
+        value: &T,
+    ) -> Result<Arc<[u8]>, ApiError> {
+        self.projections.put(key, revision, world_time_ms, value)
+    }
+
+    /// Snapshot of projection cache/read counters.
+    #[must_use]
+    pub fn projection_metrics(&self) -> ProjectionSnapshot {
+        self.projections.snapshot()
     }
 
     /// Snapshot of the shared persistence counters.

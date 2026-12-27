@@ -21,6 +21,7 @@ use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, query_bool, query_i64, query_u64,
     verified_owner, verified_read_owner,
 };
+use crate::routes::pagination::{encode_offset_cursor, parse_page_request};
 use crate::state::AppState;
 
 fn parse_trade_int(query: &BTreeMap<String, String>, key: &str) -> Result<Option<i64>, ApiError> {
@@ -215,9 +216,9 @@ fn parse_trade_query(
         ));
     }
     let min_discount_bps = parse_trade_int(query, "min_discount_bps")?;
-    let page = usize::try_from(query_u64(query, "page")?.unwrap_or(1).max(1)).unwrap_or(1);
-    let per_page =
-        usize::try_from(query_u64(query, "per_page")?.unwrap_or(24).clamp(1, 60)).unwrap_or(24);
+    let page_request = parse_page_request(query, 24, 60)?;
+    let page = page_request.page;
+    let per_page = page_request.limit;
     Ok(TradeQuery {
         search: get("search"),
         categories,
@@ -273,13 +274,17 @@ pub(super) async fn trade_items(
         .map_err(ApiError::from)?;
     let page = query_trade_inventory(&world, &partner, viewer.as_deref(), &parsed);
     let info = engine::exchange::partners::partner_info(&world, partner, viewer.as_deref());
+    let next_cursor = (page.page < page.total_pages)
+        .then(|| encode_offset_cursor(page.page.saturating_mul(page.per_page)));
     Ok(Json(json!({
         "partner": info,
         "items": page.items,
         "total": page.total,
+        "limit": page.per_page,
         "page": page.page,
         "per_page": page.per_page,
         "total_pages": page.total_pages,
+        "next_cursor": next_cursor,
         "facets": page.facets,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,

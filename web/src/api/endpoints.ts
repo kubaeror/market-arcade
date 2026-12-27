@@ -3,6 +3,8 @@
 import { api, request, type QueryParams } from './client'
 import {
   normalizeAgentDirectoryQuery,
+  normalizeNotificationsQuery,
+  normalizeTapeQuery,
   type AgentDirectoryQueryParams,
   type LeaderboardQueryParams,
   type NormalizedAgentDirectoryQuery,
@@ -119,6 +121,7 @@ import type {
   CollectionDetailResponse,
   CollectionsResponse,
   MeResponse,
+  NotificationsResponse,
   MoveInventoryResponse,
   MoveInventoryRequest,
   MyOrdersResponse,
@@ -175,6 +178,7 @@ export interface MarketItemsParams extends QueryParams {
   sort?: string
   page?: number
   per_page?: number
+  cursor?: string
 }
 
 export interface TapeParams {
@@ -186,6 +190,8 @@ export interface TapeParams {
   to_ms?: number
   limit?: number
   before_id?: number
+  cursor?: string | number
+  rollup_ms?: number
 }
 
 export interface VaultItemsParams extends QueryParams {
@@ -207,6 +213,7 @@ export interface VaultItemsParams extends QueryParams {
   sort?: string
   page?: number
   per_page?: number
+  cursor?: string
 }
 
 export interface TradeItemsParams extends QueryParams {
@@ -291,6 +298,19 @@ export const worldApi = {
   offlineReport: () => api.get<OfflineReportResponse>('/offline-report'),
   ackOfflineReport: () => api.post<OfflineReportResponse>('/offline-report/ack', {}),
   calendar: () => api.get<CalendarResponse>('/calendar'),
+  notifications: (params: {
+    limit?: number
+    query?: string
+    cursor?: string | null
+    unread?: boolean
+    kind?: string
+  } = {}) => {
+    const safe = normalizeNotificationsQuery(params)
+    return api.get<NotificationsResponse>(
+      '/me/notifications',
+      safe as unknown as QueryParams,
+    )
+  },
   markNotificationsRead: (body: { ids?: number[]; all?: boolean }) =>
     api.post<NotificationReadResponse>('/me/notifications/read', body),
   markNotificationRead: (id: number) =>
@@ -328,15 +348,26 @@ export const marketApi = {
     api.get<CatalogLookupResponse>('/catalog/lookup', { skus: skus.join(',') }),
   book: (sku: string) =>
     api.get<OrderBookResponse>(`/market/items/${encodeURIComponent(sku)}/book`),
-  trades: (sku: string, params: TapeParams = {}) =>
-    api.get<TapeResponse>(
+  trades: (sku: string, params: TapeParams = {}) => {
+    const safe = normalizeTapeQuery(params)
+    return api.get<TapeResponse>(
       `/market/items/${encodeURIComponent(sku)}/trades`,
-      params as QueryParams,
-    ),
-  candles: (sku: string, interval: CandleInterval, limit = 200) =>
+      { ...params, limit: safe.limit, cursor: safe.cursor, rollup_ms: safe.rollup_ms } as QueryParams,
+    )
+  },
+  candles: (
+    sku: string,
+    interval: CandleInterval,
+    limit = 200,
+    options: { bucket_ticks?: number; cursor?: string } = {},
+  ) =>
     api.get<CandlesResponse>(`/market/items/${encodeURIComponent(sku)}/candles`, {
       interval,
       limit,
+      ...(options.bucket_ticks && options.bucket_ticks > 1
+        ? { bucket_ticks: Math.min(10_000, Math.trunc(options.bucket_ticks)) }
+        : {}),
+      ...(options.cursor ? { cursor: options.cursor } : {}),
     }),
   previewOrder: (body: OrderRequest) =>
     api.post<OrderPreviewResponse>('/market/orders/preview', body),
@@ -354,7 +385,13 @@ export const marketApi = {
     api.post<BasketPreviewResponse>('/market/baskets/preview', body),
   executeBasket: (body: BasketRequest) =>
     api.post<BasketExecuteResponse>('/market/baskets/execute', body),
-  tape: (params: TapeParams = {}) => api.get<TapeResponse>('/tape', params as QueryParams),
+  tape: (params: TapeParams = {}) => {
+    const safe = normalizeTapeQuery(params)
+    return api.get<TapeResponse>(
+      '/tape',
+      { ...params, limit: safe.limit, cursor: safe.cursor, rollup_ms: safe.rollup_ms } as QueryParams,
+    )
+  },
   facets: () => api.get<MarketFacetsResponse>('/market/facets'),
   movers: (limit = 6) => api.get<MarketMoversResponse>('/market/movers', { limit }),
 }
@@ -374,7 +411,11 @@ export const marketDataApi = {
 }
 
 export const portfolioApi = {
-  history: (limit = 90) => api.get<PortfolioHistoryResponse>('/portfolio/history', { limit }),
+  history: (limit = 90, cursor?: string) =>
+    api.get<PortfolioHistoryResponse>(
+      '/portfolio/history',
+      cursor ? { limit, cursor } : { limit },
+    ),
   watchlist: () => api.get<WatchlistResponse>('/watchlist'),
   toggleWatchlist: (sku: string, watched?: boolean) =>
     api.post<WatchlistResponse>('/watchlist', { sku, watched }),

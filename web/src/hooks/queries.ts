@@ -21,6 +21,7 @@ import type {
   SelectSessionResponse,
   WorldStatusResponse,
 } from '../api/types'
+import { normalizeNotificationsQuery } from '../lib/cursorPagination'
 import { useEventStreamState } from './useEventStream'
 
 export function useBootstrap() {
@@ -73,6 +74,26 @@ export function useMe(enabled = true) {
       }
       return failureCount < 2
     },
+    staleTime: 2_000,
+  })
+}
+
+export function useNotifications(
+  params: {
+    limit?: number
+    query?: string
+    cursor?: string | null
+    unread?: boolean
+    kind?: string
+  } = {},
+  enabled = true,
+) {
+  const safe = normalizeNotificationsQuery(params)
+  return useQuery({
+    queryKey: queryKeys.notifications(safe),
+    queryFn: () => worldApi.notifications(safe),
+    enabled,
+    placeholderData: (previous) => previous,
     staleTime: 2_000,
   })
 }

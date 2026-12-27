@@ -9,7 +9,10 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::Router;
+use axum::body::Body;
 use axum::extract::{Path, Query, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use domain::content::agent::AGENT_ARCHETYPES;
 use engine::WorldError;
@@ -18,7 +21,9 @@ use serde::Serialize;
 
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
-use crate::routes::market::query_u64;
+use crate::routes::pagination::{
+    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, parse_cursor, parse_filter_query, parse_limit,
+};
 use crate::state::AppState;
 
 /// Default `/api/agents` page size.
@@ -60,19 +65,13 @@ fn query_string(query: &BTreeMap<String, String>, key: &str) -> Option<String> {
 async fn list_agents(
     State(state): State<AppState>,
     Query(query): Query<BTreeMap<String, String>>,
-) -> Result<Json<AgentDirectoryResponse>, ApiError> {
-    let limit = match query_u64(&query, "limit")? {
-        Some(0) => {
-            return Err(ApiError::bad_request(
-                "invalid_request",
-                "limit must be within 1..=100",
-            ));
-        }
-        Some(value) => usize::try_from(value)
-            .unwrap_or(AGENT_DIRECTORY_MAX_LIMIT)
-            .min(AGENT_DIRECTORY_MAX_LIMIT),
-        None => AGENT_DIRECTORY_DEFAULT_LIMIT,
-    };
+) -> Result<Response, ApiError> {
+    let limit = parse_limit(
+        &query,
+        "limit",
+        AGENT_DIRECTORY_DEFAULT_LIMIT,
+        AGENT_DIRECTORY_MAX_LIMIT,
+    )?;
     let status = query_string(&query, "status").map(|value| value.to_ascii_lowercase());
     if let Some(status) = &status
         && !matches!(
@@ -94,36 +93,52 @@ async fn list_agents(
             "unknown archetype filter",
         ));
     }
-    let search = query_string(&query, "query");
-    if search.as_deref().is_some_and(|value| value.len() > 100) {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "query must be at most 100 characters",
-        ));
-    }
-    let cursor = query_string(&query, "cursor");
-    if cursor.as_deref().is_some_and(|value| value.len() > 160) {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "cursor must be at most 160 characters",
-        ));
-    }
-    let world = state.world.lock().await;
-    let page = world.agent_directory(&AgentDirectoryQuery {
-        query: search,
-        archetype,
-        status,
-        limit,
-        cursor,
-    });
-    Ok(Json(AgentDirectoryResponse {
-        items: page.items,
-        total: page.total,
-        limit: page.limit,
-        next_cursor: page.next_cursor,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    }))
+    let search = parse_filter_query(&query, "query", MAX_FILTER_QUERY_BYTES)?;
+    let cursor = parse_cursor(&query, "cursor", MAX_CURSOR_BYTES)?;
+    let key = format!(
+        "agents:limit={limit}:status={}:archetype={}:query={}:cursor={}",
+        status.as_deref().unwrap_or(""),
+        archetype.as_deref().unwrap_or(""),
+        search.as_deref().unwrap_or(""),
+        cursor.as_deref().unwrap_or("")
+    );
+    let (revision, world_time_ms, fingerprint) = {
+        let world = state.world.lock().await;
+        (
+            world.revision,
+            world.world_time_ms,
+            world.projection_fingerprint(),
+        )
+    };
+    let encoded = if let Some(cached) = state.projection_get(&key, fingerprint, world_time_ms) {
+        cached
+    } else {
+        let world = state.world.lock().await;
+        let page = world.agent_directory(&AgentDirectoryQuery {
+            query: search,
+            archetype,
+            status,
+            limit,
+            cursor,
+        });
+        let body = AgentDirectoryResponse {
+            items: page.items,
+            total: page.total,
+            limit: page.limit,
+            next_cursor: page.next_cursor,
+            revision,
+            world_time_ms,
+        };
+        drop(world);
+        state.record_read_model_build();
+        state.projection_put(&key, fingerprint, world_time_ms, &body)?
+    };
+    let response = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(encoded.to_vec()))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    Ok(response)
 }
 
 async fn agent_profile(

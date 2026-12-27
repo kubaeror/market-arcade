@@ -10,17 +10,17 @@ import path from 'node:path'
 const DIST_DIR = path.resolve(fileURLToPath(new URL('../dist', import.meta.url)))
 
 // Budgets are bytes. Measured baseline on 2026-12-26 after the T16–T26
-// grouping/trade/Vault buy-all waves and T36 Market/Vault depth & offer
-// selection UI (account-backed book, offer metadata, bid-depth selector):
-//   total JS (all chunks): 2,487,042 raw / 764,138 gzip
-//   total CSS: 197,350 raw / 27,776 gzip (1 file)
-//   entry JS (index-gY9Oa0Ca.js): 473,655 raw / 145,648 gzip
-//   largest JS (entry): 473,655 raw / 145,648 gzip
-// Budgets carry ~1–2% headroom over the measured baseline; update budgets
+// grouping/trade/Vault buy-all waves, T36 Market/Vault depth & offer
+// selection UI and T49 list windowing/shared controls:
+//   total JS (all chunks): 2,521,578 raw / 774,578 gzip
+//   total CSS: 197,553 raw / 27,801 gzip (1 file)
+//   entry JS (index-sp-Zfv51.js): 479,184 raw / 147,545 gzip
+//   largest JS (entry): 479,184 raw / 147,545 gzip
+// Budgets carry ~1% headroom over the measured baseline; update budgets
 // deliberately when a reviewed change grows the bundle (and record the new
 // numbers here and in docs/TESTING.md).
 const BUDGETS = {
-  totalJs: { raw: 2_520_000, gzip: 775_000 },
+  totalJs: { raw: 2_530_000, gzip: 780_000 },
   totalCss: { raw: 207_000, gzip: 29_000 },
   largestJs: { raw: 600_000, gzip: 175_000 },
   entryJs: { raw: 600_000, gzip: 175_000 },

@@ -29,6 +29,7 @@ pub mod metrics;
 pub mod news;
 pub mod office;
 pub mod operator;
+pub mod pagination;
 pub mod portfolio;
 pub mod predictions;
 pub mod profiles;

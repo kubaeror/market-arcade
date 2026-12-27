@@ -21,7 +21,9 @@ use serde::Serialize;
 
 use crate::error::ApiError;
 use crate::http_cache::{CacheMeta, body_etag, not_modified, with_cache_headers};
-use crate::routes::market::query_u64;
+use crate::routes::pagination::{
+    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, parse_cursor, parse_filter_query, parse_limit,
+};
 use crate::state::AppState;
 
 const LEGACY_VENUE_BOTS: [(&str, &str); 4] = [
@@ -156,28 +158,9 @@ async fn list_actors(
     headers: HeaderMap,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Response, ApiError> {
-    let limit = match query_u64(&query, "limit")? {
-        Some(0) => {
-            return Err(ApiError::bad_request(
-                "invalid_request",
-                "limit must be within 1..=200",
-            ));
-        }
-        Some(value) => usize::try_from(value)
-            .unwrap_or(ACTORS_MAX_LIMIT)
-            .min(ACTORS_MAX_LIMIT),
-        None => ACTORS_DEFAULT_LIMIT,
-    };
-    let search = query
-        .get("query")
-        .map(|value| value.trim().to_ascii_lowercase())
-        .filter(|value| !value.is_empty());
-    if search.as_deref().is_some_and(|value| value.len() > 100) {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "query must be at most 100 characters",
-        ));
-    }
+    let limit = parse_limit(&query, "limit", ACTORS_DEFAULT_LIMIT, ACTORS_MAX_LIMIT)?;
+    let search = parse_filter_query(&query, "query", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_ascii_lowercase());
     let kind = query
         .get("kind")
         .map(|value| value.trim().to_ascii_lowercase())
@@ -190,58 +173,63 @@ async fn list_actors(
             "kind must be profile, bot, contact or venue",
         ));
     }
-    let cursor = query
-        .get("cursor")
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
-    if cursor.as_deref().is_some_and(|value| value.len() > 160) {
-        return Err(ApiError::bad_request(
-            "invalid_request",
-            "cursor must be at most 160 characters",
-        ));
-    }
-    let world = state.world.lock().await;
-    let all: Vec<ActorDirectoryEntry> = public_actor_directory(&world)
-        .into_iter()
-        .filter(|entry| {
-            kind.as_deref().is_none_or(|kind| entry.kind == kind)
-                && search.as_deref().is_none_or(|needle| {
-                    entry.id.to_ascii_lowercase().contains(needle)
-                        || entry.name.to_ascii_lowercase().contains(needle)
-                })
-        })
-        .collect();
-    let total = all.len();
-    let remaining: Vec<ActorDirectoryEntry> = all
-        .into_iter()
-        .filter(|entry| {
-            cursor
-                .as_deref()
-                .is_none_or(|cursor| entry.id.as_str() > cursor)
-        })
-        .collect();
-    let has_more = remaining.len() > limit;
-    let mut items: Vec<ActorDirectoryEntry> = remaining.into_iter().take(limit).collect();
-    let next_cursor = if has_more {
-        items.last().map(|entry| entry.id.clone())
+    let cursor = parse_cursor(&query, "cursor", MAX_CURSOR_BYTES)?;
+    let key = format!(
+        "actors:limit={limit}:kind={}:query={}:cursor={}",
+        kind.as_deref().unwrap_or(""),
+        search.as_deref().unwrap_or(""),
+        cursor.as_deref().unwrap_or("")
+    );
+    let (revision, world_time_ms, fingerprint) = {
+        let world = state.world.lock().await;
+        (
+            world.revision,
+            world.world_time_ms,
+            world.projection_fingerprint(),
+        )
+    };
+    let encoded = if let Some(cached) = state.projection_get(&key, fingerprint, world_time_ms) {
+        cached
     } else {
-        None
-    };
-    items.shrink_to_fit();
-    let body = ActorDirectoryResponse {
-        items,
-        total,
-        limit,
-        next_cursor,
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-    };
-    let encoded = match serde_json::to_vec(&body) {
-        Ok(encoded) => encoded,
-        Err(err) => {
-            tracing::error!(?err, "failed to encode actor directory");
-            return Ok(StatusCode::INTERNAL_SERVER_ERROR.into_response());
-        }
+        let world = state.world.lock().await;
+        let all: Vec<ActorDirectoryEntry> = public_actor_directory(&world)
+            .into_iter()
+            .filter(|entry| {
+                kind.as_deref().is_none_or(|kind| entry.kind == kind)
+                    && search.as_deref().is_none_or(|needle| {
+                        entry.id.to_ascii_lowercase().contains(needle)
+                            || entry.name.to_ascii_lowercase().contains(needle)
+                    })
+            })
+            .collect();
+        let total = all.len();
+        let remaining: Vec<ActorDirectoryEntry> = all
+            .into_iter()
+            .filter(|entry| {
+                cursor
+                    .as_deref()
+                    .is_none_or(|cursor| entry.id.as_str() > cursor)
+            })
+            .collect();
+        let has_more = remaining.len() > limit;
+        let mut items: Vec<ActorDirectoryEntry> = remaining.into_iter().take(limit).collect();
+        let next_cursor = if has_more {
+            items.last().map(|entry| entry.id.clone())
+        } else {
+            None
+        };
+        items.shrink_to_fit();
+        let body = ActorDirectoryResponse {
+            items,
+            total,
+            limit,
+            next_cursor,
+            revision,
+            world_time_ms,
+        };
+        drop(world);
+        state.record_read_model_build();
+        state.projection_put(&key, fingerprint, world_time_ms, &body)?
     };
     let cache = CacheMeta::public(body_etag(&encoded));
     if let Some(response) = not_modified(&headers, &cache) {
@@ -250,7 +238,7 @@ async fn list_actors(
     let response = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(encoded))
+        .body(Body::from(encoded.to_vec()))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response());
     Ok(with_cache_headers(response, &cache))
 }

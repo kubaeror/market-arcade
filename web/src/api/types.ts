@@ -902,11 +902,23 @@ export interface PortfolioHistoryResponse {
   profile_id: string
   items: PortfolioHistorySample[]
   count: number
+  total?: number
   limit: number
+  next_cursor?: string | null
   realized_profit_cents: number
   inventory_cost_basis_cents: number
   inventory_value_cents: number
   unrealized_pnl_cents: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface NotificationsResponse {
+  items: NotificationItem[]
+  total: number
+  limit: number
+  next_cursor?: string | null
+  unread_count: number
   revision: number
   world_time_ms: number
 }
@@ -980,10 +992,30 @@ export interface TapeEntry {
   fee_cents?: number
 }
 
+export interface TapeRollup {
+  bucket_start_ms: number
+  bucket_ms: number
+  prints: number
+  trades: number
+  qty: number
+  gross_cents: number
+  fee_cents: number
+  big_prints: number
+  buy_qty: number
+  sell_qty: number
+  open_price_cents: number
+  high_price_cents: number
+  low_price_cents: number
+  close_price_cents: number
+}
+
 export interface TapeResponse {
   items: TapeEntry[]
   total: number
   next_cursor: number | null
+  limit?: number
+  rollup_bucket_ms?: number | null
+  rollups?: TapeRollup[]
   revision: number
   world_time_ms: number
 }
@@ -1074,6 +1106,7 @@ export interface MarketItemsResponse {
   total_pages: number
   page: number
   per_page: number
+  next_cursor?: string | null
   revision: number
   world_time_ms: number
 }
@@ -1352,6 +1385,13 @@ export interface CandlesResponse {
   items: Candle[]
   reference_price_cents: number
   fvm_cents: number
+  limit?: number
+  next_cursor?: string | null
+  rollup_bucket_ticks?: number
+  source_count?: number
+  volume_qty?: number
+  volume_gross_cents?: number
+  trades?: number
   world_time_ms: number
 }
 
@@ -2383,6 +2423,7 @@ export interface VaultItemsResponse {
   page: number
   per_page: number
   total_pages: number
+  next_cursor?: string | null
   revision: number
   world_time_ms: number
 }
@@ -3317,9 +3358,11 @@ export interface TradeItemsResponse {
   partner: PartnerInfo
   items: TradeInventoryItem[]
   total: number
+  limit?: number
   page: number
   per_page: number
   total_pages: number
+  next_cursor?: string | null
   facets: TradeFacets
   revision: number
   world_time_ms: number
@@ -4805,6 +4848,8 @@ export interface PredictionsResponse {
   world_time_ms: number
   items: PredictionMarketItem[]
   total: number
+  limit?: number
+  next_cursor?: string | null
   prediction_tape: PredictionTapeEntry[]
   config: PredictionConfig
 }
@@ -4819,7 +4864,12 @@ export interface PredictionHistoryResponse {
   world_time_ms: number
   market_id: string
   price_history: PredictionPricePoint[]
+  price_history_total?: number
+  price_history_truncated?: boolean
   tape: PredictionTapeEntry[]
+  tape_total?: number
+  limit?: number
+  next_cursor?: string | null
 }
 
 export interface PredictionPositionView {
@@ -4843,6 +4893,8 @@ export interface PredictionPositionsResponse {
   world_time_ms: number
   items: PredictionPositionView[]
   total: number
+  limit?: number
+  next_cursor?: string | null
   total_value_cents: number
 }
 

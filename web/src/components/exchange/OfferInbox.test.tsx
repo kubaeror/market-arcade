@@ -340,6 +340,21 @@ describe('OfferInbox partner views', () => {
     await waitFor(() => expect(hoisted.cancelOffer).toHaveBeenCalledWith('xoff_000101'))
   }, 15_000)
 
+  it('windows long offer lists with an accessible load-more control', async () => {
+    const user = userEvent.setup()
+    hoisted.offers = Array.from({ length: 30 }, (_, index) =>
+      offer({ id: `xoff_${String(index + 200).padStart(6, '0')}` }),
+    )
+    renderInbox()
+    expect(screen.getAllByTestId('offer-card')).toHaveLength(12)
+    expect(screen.getByText('Showing 12 of 30 offers · 18 remaining')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show more offers' }))
+    expect(screen.getAllByTestId('offer-card')).toHaveLength(24)
+    await user.click(screen.getByRole('button', { name: 'Show more offers' }))
+    expect(screen.getAllByTestId('offer-card')).toHaveLength(30)
+    expect(screen.queryByRole('button', { name: 'Show more offers' })).not.toBeInTheDocument()
+  })
+
   it('renders loading, error/retry and empty inbox states', async () => {
     hoisted.loading = true
     const loading = renderInbox()

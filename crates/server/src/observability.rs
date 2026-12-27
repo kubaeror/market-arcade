@@ -110,12 +110,14 @@ impl Metrics {
         connections_total: u64,
         resyncs_total: u64,
         replayed_events_total: u64,
+        coalesced_events_total: u64,
     ) -> SseMetrics {
         SseMetrics {
             subscribers,
             connections_total,
             resyncs_total,
             replayed_events_total,
+            coalesced_events_total,
             events_broadcast_total: self.sse_events_broadcast_total.load(Ordering::Relaxed),
         }
     }
@@ -332,7 +334,8 @@ mod tests {
         metrics.record_broadcast();
         metrics.record_client_error();
         metrics.record_client_error_rate_limited();
-        let sse = metrics.sse_metrics(2, 7, 1, 4);
+        let sse = metrics.sse_metrics(2, 7, 1, 4, 3);
+        assert_eq!(sse.coalesced_events_total, 3);
         assert_eq!(sse.subscribers, 2);
         assert_eq!(sse.connections_total, 7);
         assert_eq!(sse.resyncs_total, 1);

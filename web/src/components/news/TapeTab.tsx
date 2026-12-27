@@ -31,6 +31,7 @@ import { ItemImage } from '../ui/ItemImage'
 import { SearchInput } from '../ui/SearchInput'
 import { Select } from '../ui/Select'
 import { SkeletonRows } from '../ui/Skeleton'
+import { ListWindowControls } from '../ui/ListWindowControls'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 import { PrintTags } from '../market/PrintTags'
@@ -558,22 +559,19 @@ export function TapeTab() {
                 or load another view for older prints.
               </p>
             )}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
-              <p className="text-micro text-text3">
-                Showing {visibleEntries.length} of {total} matching prints · live-refreshes when the world
-                revision changes.
-              </p>
-              {tapeQuery.hasNextPage && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void tapeQuery.fetchNextPage()}
-                  loading={tapeQuery.isFetchingNextPage}
-                >
-                  Load more prints
-                </Button>
-              )}
-            </div>
+            <ListWindowControls
+              visible={visibleEntries.length}
+              total={total}
+              step={50}
+              hasMore={Boolean(tapeQuery.hasNextPage)}
+              onShowMore={() => void tapeQuery.fetchNextPage()}
+              loadingMore={tapeQuery.isFetchingNextPage}
+              stale={tapeQuery.isFetching && Boolean(tapeQuery.data)}
+              staleLabel="Refreshing tape — showing the last loaded prints…"
+              loadMoreLabel="Load more prints"
+              itemLabel="prints"
+              ariaLabel="Global tape pagination"
+            />
           </>
         )}
       </section>

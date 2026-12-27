@@ -184,6 +184,7 @@ pub(crate) fn broadcast_market_revision(state: &AppState, world: &World, reason:
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
         "reason": reason,
+        "coalesce": true,
     }));
 }
 

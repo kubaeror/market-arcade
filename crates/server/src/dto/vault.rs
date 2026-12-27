@@ -312,6 +312,9 @@ pub struct VaultItemsResponse {
     pub per_page: usize,
     /// Total pages.
     pub total_pages: usize,
+    /// Opaque cursor for the next page, when more matching SKUs remain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
     /// World revision.
     pub revision: u64,
     /// World game time.
@@ -522,6 +525,9 @@ pub struct VaultIntakeResponse {
     pub per_page: usize,
     /// Total pages.
     pub total_pages: usize,
+    /// Opaque cursor for the next page, when more matching SKUs remain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
     /// Viewer quota summary when authenticated.
     pub user_quota: Option<QuotaSummary>,
     /// Viewer quota reset timestamp in game ms, when authenticated.

@@ -45,13 +45,15 @@ function book(overrides: Partial<OrderBookResponse> = {}): OrderBookResponse {
   }
 }
 
-function mockQuery(data: OrderBookResponse) {
+function mockQuery(data: OrderBookResponse, overrides: Partial<{ isFetching: boolean }> = {}) {
   mockUseMarketBook.mockReturnValue({
     data,
     isLoading: false,
+    isFetching: false,
     isError: false,
     error: null,
     refetch: vi.fn(),
+    ...overrides,
   })
 }
 
@@ -192,4 +194,40 @@ describe('OrderBookPanel backed Market Maker badges', () => {
     expect(screen.getByText('1 own order')).toBeInTheDocument()
     expect(screen.getByText('Your resting orders')).toBeInTheDocument()
   })
+
+  it('windows large book depth with an accessible load-more control and stale notice', async () => {
+    const { userEvent } = await import('@testing-library/user-event')
+    const user = userEvent.setup()
+    const bids = Array.from({ length: 20 }, (_, index) => ({
+      price_cents: (index + 1) * 100,
+      qty: 1,
+      order_count: 1,
+      cumulative_qty: index + 1,
+      own_qty: 0,
+    }))
+    const asks = Array.from({ length: 20 }, (_, index) => ({
+      price_cents: (index + 21) * 100,
+      qty: 1,
+      order_count: 1,
+      cumulative_qty: index + 1,
+      own_qty: 0,
+    }))
+    mockQuery(book({ bids, asks, indicative_book: italicIndicative() }), { isFetching: true })
+    render(<OrderBookPanel sku="sticker-34_stack" />)
+    expect(screen.getByText('Refreshing order book — showing the last loaded levels…')).toBeInTheDocument()
+    expect(screen.getByText('$1.00')).toBeInTheDocument()
+    expect(screen.queryByText('$13.00')).not.toBeInTheDocument()
+    const loadMore = screen.getByRole('button', { name: 'Show more book levels' })
+    await user.click(loadMore)
+    expect(screen.getByText('$13.00')).toBeInTheDocument()
+    expect(screen.getByText('$20.00')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show more book levels' })).not.toBeInTheDocument()
+  })
 })
+
+function italicIndicative(): NonNullable<OrderBookResponse['indicative_book']> {
+  return {
+    ...indicativeBook,
+    levels: [],
+  }
+}

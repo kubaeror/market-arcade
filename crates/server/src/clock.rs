@@ -173,6 +173,7 @@ pub async fn tick_once(state: &AppState) {
         "speed": speed,
         "session_id": session_id,
         "profile_id": profile_id,
+        "coalesce": true,
     }));
     if has_new_notifications {
         // Private notification content (titles, target prices, watched items,
