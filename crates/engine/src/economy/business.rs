@@ -837,7 +837,7 @@ impl World {
     /// dividends) honoring configured tick intervals and idempotent per tick.
     /// Scheduled dividends distribute `dividend_payout_bps` of the current
     /// positive realized `PnL` at each interval (a fraction of remaining
-    /// cumulative PnL, since prior dividends reduce net worth/PnL). Called from
+    /// cumulative `PnL`, since prior dividends reduce net worth/`PnL`). Called from
     /// bot maintenance and safe to call independently from the scheduler
     /// (T29/T30/T43).
     #[allow(clippy::too_many_lines)]

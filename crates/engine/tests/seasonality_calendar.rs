@@ -1,7 +1,7 @@
 //! Task T55: deterministic activity seasonality, burst caps, seasonal league
 //! metadata and chunk-invariant calendar schedules.
 
-#![allow(clippy::too_many_lines, clippy::assert_is_empty, clippy::similar_names)]
+#![allow(clippy::too_many_lines, clippy::similar_names)]
 
 mod common;
 

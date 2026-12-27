@@ -2,7 +2,7 @@
 //! capacity/reservations, atomic settlement, TTL/revision conflicts, legacy
 //! retirement and warm-up prints.
 
-#![allow(clippy::too_many_lines, clippy::assert_is_empty)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

@@ -1,7 +1,7 @@
 //! Task T28: procedural agent identity generator and deterministic 1k/2k
 //! population bands using staged `SimulationConfig` population settings.
 
-#![allow(clippy::too_many_lines, clippy::assert_is_empty)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

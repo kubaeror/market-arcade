@@ -455,8 +455,7 @@ fn build_fundamental_state(world: &World, sku: &str) -> (FundamentalInputs, Fund
         key_cost = container
             .key_sku
             .as_deref()
-            .map(|key| market_basis_price_cents(world, key))
-            .unwrap_or(0);
+            .map_or(0, |key| market_basis_price_cents(world, key));
         container_cost = market_reference.saturating_add(key_cost).max(1);
         let drop_ev =
             crate::items::containers::container_ev_per_open_with_price(world, container, |other| {

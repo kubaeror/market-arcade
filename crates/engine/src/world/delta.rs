@@ -370,6 +370,7 @@ impl World {
         }))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn insert_raw_patches(
         &self,
         previous: &WorldRawSnapshot,
@@ -462,7 +463,7 @@ impl World {
             if self.speed_epoch == 0 {
                 removes.push("speed_epoch".to_string());
             } else {
-                let value = serde_json::to_value(&self.speed_epoch)
+                let value = serde_json::to_value(self.speed_epoch)
                     .map_err(|err| WorldError::Snapshot(err.to_string()))?;
                 sets.insert("speed_epoch".to_string(), value);
             }

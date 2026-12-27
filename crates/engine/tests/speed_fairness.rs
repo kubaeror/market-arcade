@@ -1178,6 +1178,7 @@ fn normalize_revision_snapshot(world: &World) -> serde_json::Value {
     value
 }
 
+#[allow(clippy::similar_names)]
 fn sixteen_agent_world_with_profile(
     seed: u64,
     speed: u64,

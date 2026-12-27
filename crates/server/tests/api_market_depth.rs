@@ -1,7 +1,7 @@
 //! Task T36: executable account-owned Market depth, owner labels/sources,
 //! selection preview/execute and stale 409 contracts.
 
-#![allow(clippy::too_many_lines, clippy::assert_is_empty)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

@@ -235,7 +235,7 @@ async fn interbank_collateral_cannot_be_removed_or_reused_via_house_credit_http(
             .expect("instance");
         let market = world.venue_unit_fvm_cents(&sku, Some(&instance));
         let (coll, _) = world.credit_collateral_value_for_sku(&sku, market);
-        let principal = (coll * 5_000 / 10_000).min(20_000).max(1_000);
+        let principal = (coll * 5_000 / 10_000).clamp(1_000, 20_000);
         (instance, principal)
     };
     let (lender_cookie, _) = select_profile(&app, &lender, false).await;
@@ -304,7 +304,7 @@ async fn interbank_collateral_cannot_be_removed_or_reused_via_house_credit_http(
             .interbank
             .loans
             .values()
-            .any(|loan| loan.is_active())
+            .any(engine::credit::InterbankLoan::is_active)
     );
     assert_eq!(money_supply(&world).conservation_residual_cents, 0);
     world.validate_invariants().expect("invariants");

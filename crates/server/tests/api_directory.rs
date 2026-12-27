@@ -1,6 +1,6 @@
 //! Task T29: generated-agent directory/profile APIs and bounded public lists.
 
-#![allow(clippy::too_many_lines, clippy::assert_is_empty)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

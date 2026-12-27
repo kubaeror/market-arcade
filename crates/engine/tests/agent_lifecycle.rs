@@ -1,7 +1,7 @@
 //! Task T29: bounded conserved agent lifecycle, archives/tombstones,
 //! replenishment, alias indexes and inactive-actor guards.
 
-#![allow(clippy::too_many_lines, clippy::assert_is_empty)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

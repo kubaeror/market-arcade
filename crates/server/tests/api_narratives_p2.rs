@@ -1,6 +1,6 @@
 //! Task T32/T33 public profile fields, narratives and legacy hall API routes.
 
-#![allow(clippy::too_many_lines, clippy::assert_is_empty)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 

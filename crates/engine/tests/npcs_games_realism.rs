@@ -1,6 +1,6 @@
 //! NPC actor-generic game execution (T54a) and deterministic NPC game/container/
 //! craft/armory demand simulation (T54).
-#![allow(clippy::too_many_lines, clippy::ref_option, clippy::assert_is_empty)]
+#![allow(clippy::too_many_lines, clippy::ref_option)]
 
 mod common;
 

@@ -134,7 +134,7 @@ fn prepare_buyback(world: &mut World, skus: &[&str]) {
         }
         let category = world
             .catalog
-            .sku(*sku)
+            .sku(sku)
             .map_or_else(String::new, |meta| meta.category.clone());
         let _ = world.refresh_vault_category_state(&category);
     }

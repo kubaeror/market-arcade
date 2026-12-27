@@ -1,6 +1,6 @@
 //! Task T33: config-gated syndicates/factions, legacy hall and narrative arcs.
 
-#![allow(clippy::too_many_lines, clippy::assert_is_empty)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 
@@ -111,7 +111,10 @@ fn factions_form_deterministically_bounded_with_separate_accounts_and_real_stats
     for faction in &view.factions {
         assert!(faction.member_count > 0);
         assert!(faction.member_ids.len() <= MAX_FACTION_MEMBERS);
-        assert!(faction.member_ids.len() as u32 == faction.member_count);
+        assert_eq!(
+            faction.member_ids.len(),
+            usize::try_from(faction.member_count).unwrap_or(usize::MAX)
+        );
         assert!(
             faction.member_ids.iter().collect::<BTreeSet<_>>().len() == faction.member_ids.len(),
             "membership must be deduplicated"
@@ -321,7 +324,7 @@ fn narratives_storage_is_bounded_and_conserves_with_snapshot_roundtrip() {
             let seller = &actors[(index + 1) % actors.len()];
             let _ = world.record_tape_print(tape_print(buyer, seller, 1_000 + day * 10));
         }
-        let _ = world.on_tick(T0 + day * DAY_MS);
+        world.on_tick(T0 + day * DAY_MS);
         world.world_time_ms = T0 + day * DAY_MS;
         world.refresh_narratives(T0 + day * DAY_MS);
     }

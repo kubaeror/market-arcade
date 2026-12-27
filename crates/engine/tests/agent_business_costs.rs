@@ -701,8 +701,7 @@ fn scheduled_business_tick_is_idempotent_bounded_and_respects_intervals() {
             .economy
             .business
             .dividends_paid
-            .get(&bot.actor_id)
-            .is_some(),
+            .contains_key(&bot.actor_id),
         "dividend interval fired"
     );
     assert_conserved(&world);

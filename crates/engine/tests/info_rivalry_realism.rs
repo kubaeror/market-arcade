@@ -1,12 +1,7 @@
 //! Task T53: bounded heterogeneous information diffusion, real event hooks and
 //! NPC-vs-NPC rivalry/competition realism.
 
-#![allow(
-    clippy::too_many_lines,
-    clippy::assert_is_empty,
-    clippy::len_zero,
-    clippy::type_complexity
-)]
+#![allow(clippy::too_many_lines, clippy::len_zero, clippy::type_complexity)]
 
 mod common;
 
@@ -369,12 +364,10 @@ fn event_supply_analyst_prediction_and_ledger_hooks_are_real_and_idempotent() {
     let supply_before_retick = world
         .supply_ledger
         .sku_supply(&target)
-        .map(|entry| entry.minted_units)
-        .unwrap_or(0);
+        .map_or(0, |entry| entry.minted_units);
     let flow_before_retick = world
         .fundamental_flow(&target)
-        .map(|flow| flow.minted_units)
-        .unwrap_or(0);
+        .map_or(0, |flow| flow.minted_units);
     assert!(!world.apply_event_channels_once(&event.id));
     assert!(!world.apply_event_channels_once("missing_event"));
     assert_eq!(
@@ -382,15 +375,13 @@ fn event_supply_analyst_prediction_and_ledger_hooks_are_real_and_idempotent() {
         world
             .supply_ledger
             .sku_supply(&target)
-            .map(|entry| entry.minted_units)
-            .unwrap_or(0)
+            .map_or(0, |entry| entry.minted_units)
     );
     assert_eq!(
         flow_before_retick,
         world
             .fundamental_flow(&target)
-            .map(|flow| flow.minted_units)
-            .unwrap_or(0)
+            .map_or(0, |flow| flow.minted_units)
     );
     world.world_time_ms = T0;
     world.on_world_events_tick(T0);
@@ -398,8 +389,7 @@ fn event_supply_analyst_prediction_and_ledger_hooks_are_real_and_idempotent() {
     let supply_after_retick = world
         .supply_ledger
         .sku_supply(&target)
-        .map(|entry| entry.minted_units)
-        .unwrap_or(0);
+        .map_or(0, |entry| entry.minted_units);
     assert_eq!(supply_before_retick, supply_after_retick);
 
     // Event-driven prediction probability/outcome hook (public event only).
@@ -663,14 +653,12 @@ fn npc_rivalry_competition_stats_feed_effects_histories_and_archival() {
         .bots
         .bots
         .get(&record.firm_a)
-        .map(|bot| bot.reputation)
-        .unwrap_or(0);
+        .map_or(0, |bot| bot.reputation);
     let rep_b = world
         .bots
         .bots
         .get(&record.firm_b)
-        .map(|bot| bot.reputation)
-        .unwrap_or(0);
+        .map_or(0, |bot| bot.reputation);
     assert!(rep_a != 0 || rep_b != 0, "rivalry must affect reputation");
     assert!(rep_a.abs() <= 1_000 && rep_b.abs() <= 1_000);
 
@@ -739,8 +727,7 @@ fn npc_rivalry_competition_stats_feed_effects_histories_and_archival() {
         let top_name = record
             .top_sku
             .as_deref()
-            .map(|sku| world.item_display_name(sku))
-            .unwrap_or_else(|| item_name.clone());
+            .map_or_else(|| item_name.clone(), |sku| world.item_display_name(sku));
         assert!(story.body.contains(&top_name));
     }
     assert!(!item_name.is_empty());
@@ -1334,12 +1321,7 @@ fn npc_daily_guards_survive_record_churn_and_prevent_repeat_effects() {
     };
     let stories_before = stories_ab(&world);
     assert!(stories_before >= 1);
-    let rep_b_before = world
-        .bots
-        .bots
-        .get(&firm_b)
-        .map(|bot| bot.reputation)
-        .unwrap_or(0);
+    let rep_b_before = world.bots.bots.get(&firm_b).map_or(0, |bot| bot.reputation);
 
     // Simulate bounded-record eviction/churn: drop the selected record while
     // the compact per-pair daily guard must survive, then re-select same day.
@@ -1359,12 +1341,7 @@ fn npc_daily_guards_survive_record_churn_and_prevent_repeat_effects() {
     assert_eq!(returned.last_effect_day, Some(day));
     assert_eq!(returned.last_story_day, guard.last_story_day);
     assert_eq!(stories_ab(&world), stories_before);
-    let rep_b_after = world
-        .bots
-        .bots
-        .get(&firm_b)
-        .map(|bot| bot.reputation)
-        .unwrap_or(0);
+    let rep_b_after = world.bots.bots.get(&firm_b).map_or(0, |bot| bot.reputation);
     assert_eq!(
         rep_b_after, rep_b_before,
         "reputation effect must not repeat after record churn"

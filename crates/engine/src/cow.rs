@@ -134,6 +134,11 @@ impl<T: Clone> CowSlot<T> {
     }
 
     /// Mutable reference, deep-copying the value when other clones exist.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the internal uniqueness invariant is violated
+    /// (`Arc::get_mut` fails after `ensure_unique`).
     pub fn make_mut(&mut self) -> &mut T {
         self.generation = self.generation.wrapping_add(1);
         self.ensure_unique();

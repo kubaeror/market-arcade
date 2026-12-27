@@ -136,7 +136,7 @@ fn interbank_offer_draw_accrual_and_repayment_transfer_and_conserve() {
         collateral_value > 2_000,
         "collateral value {collateral_value}"
     );
-    let principal = (collateral_value * 5_000 / 10_000).min(50_000).max(1_000);
+    let principal = (collateral_value * 5_000 / 10_000).clamp(1_000, 50_000);
 
     let offer = world
         .open_interbank_offer(
@@ -314,7 +314,7 @@ fn interbank_unpaid_interest_is_bounded_and_paid_first_on_repayment() {
     let borrower = add_profile(&mut world, "Borrower");
     fund_vault(&mut world, &lender, 500_000);
     let (instance, _sku, collateral_value) = mint_collateral(&mut world, &borrower);
-    let principal = (collateral_value * 4_000 / 10_000).min(10_000).max(1_000);
+    let principal = (collateral_value * 4_000 / 10_000).clamp(1_000, 10_000);
     let offer = world
         .open_interbank_offer(
             &lender,
@@ -402,13 +402,13 @@ fn interbank_house_fee_and_risk_pricing_are_bounded_deterministic() {
     let borrower = add_profile(&mut world, "Borrower");
     fund_vault(&mut world, &lender, 500_000);
     let (instance, _sku, collateral_value) = mint_collateral(&mut world, &borrower);
-    let principal = (collateral_value * 4_000 / 10_000).min(10_000).max(1_000);
+    let principal = (collateral_value * 4_000 / 10_000).clamp(1_000, 10_000);
 
     let low_ltv_rate =
         world.interbank_quote_risk_rate(&lender, &borrower, principal, collateral_value * 4, 100);
     let high_ltv_rate =
         world.interbank_quote_risk_rate(&lender, &borrower, principal, collateral_value, 100);
-    assert!(low_ltv_rate >= 10 && low_ltv_rate <= 1_000);
+    assert!((10..=1_000).contains(&low_ltv_rate));
     assert!(high_ltv_rate >= low_ltv_rate);
     assert_eq!(
         world.interbank_quote_risk_rate(&lender, &borrower, principal, collateral_value, 100),
@@ -464,7 +464,7 @@ fn interbank_default_seizes_collateral_conserves_money_and_supply() {
     let borrower = add_profile(&mut world, "Borrower");
     fund_vault(&mut world, &lender, 500_000);
     let (instance, _sku, collateral_value) = mint_collateral(&mut world, &borrower);
-    let principal = (collateral_value * 5_000 / 10_000).min(20_000).max(1_000);
+    let principal = (collateral_value * 5_000 / 10_000).clamp(1_000, 20_000);
     let offer = world
         .open_interbank_offer(
             &lender,
@@ -738,7 +738,7 @@ fn interbank_collateral_is_isolated_from_house_credit_remove_and_borrow() {
     let borrower = add_profile(&mut world, "Borrower");
     fund_vault(&mut world, &lender, 500_000);
     let (instance, _sku, collateral_value) = mint_collateral(&mut world, &borrower);
-    let principal = (collateral_value * 4_000 / 10_000).min(10_000).max(1_000);
+    let principal = (collateral_value * 4_000 / 10_000).clamp(1_000, 10_000);
     let offer = world
         .open_interbank_offer(
             &lender,
@@ -1016,7 +1016,7 @@ fn profile_retirement_settles_interbank_loans_offers_and_collateral() {
     let borrower = add_profile(&mut world, "Borrower");
     fund_vault(&mut world, &lender, 500_000);
     let (instance, _sku, collateral_value) = mint_collateral(&mut world, &borrower);
-    let principal = (collateral_value * 5_000 / 10_000).min(20_000).max(1_000);
+    let principal = (collateral_value * 5_000 / 10_000).clamp(1_000, 20_000);
     let lender_offer = world
         .open_interbank_offer(
             &lender,
