@@ -120,6 +120,7 @@ impl World {
         }
         self.rebuild_agent_indexes();
         self.hydrate_agent_models();
+        self.hydrate_narratives();
         self.rebuild_liquidity_index();
         self.rebuild_market_book_index();
         Ok(())

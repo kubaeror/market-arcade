@@ -699,6 +699,156 @@ export interface AgentPublicProfileView {
   tenure_ms: number
   public_stats: AgentPublicStats
   recent_prints: AgentPublicPrintView[]
+  strategy_style?: string
+  risk_tolerance_bps?: number
+  horizon_ticks?: number
+  career_tier?: number
+  promotions?: number
+  demotions?: number
+  reputation?: number
+  trust_bps?: number
+  parent_firm_id?: string | null
+  lineage_root_id?: string
+  aliases?: string[]
+  rebrand_history?: AgentRebrandRecord[]
+  career_history?: AgentCareerEvent[]
+  npc_rivalries?: NpcRivalryView[]
+  npc_challenges?: NpcChallengeView[]
+  faction_id?: string | null
+  faction_name?: string | null
+}
+
+export interface AgentCareerEvent {
+  at_ms: number
+  kind: string
+  from_tier: number
+  to_tier: number
+  note: string
+}
+
+export interface AgentRebrandRecord {
+  at_ms: number
+  old_name: string
+  old_slug: string
+  new_name: string
+  new_slug: string
+}
+
+export interface NpcChallengeView {
+  id: string
+  key: string
+  firm_a: string
+  firm_b: string
+  firm_a_name: string
+  firm_b_name: string
+  challenger: string
+  challenged: string
+  challenger_name: string
+  challenged_name: string
+  kind: string
+  status: string
+  target_bps: number
+  challenger_value_bps: number
+  challenged_value_bps: number
+  created_at_ms: number
+  resolved_at_ms: number | null
+  updated_at_ms: number
+  resolution: string
+}
+
+export interface FactionView {
+  id: string
+  name: string
+  kind: string
+  motto: string
+  alignment_traits: string[]
+  member_ids: string[]
+  archived_member_ids: string[]
+  member_count: number
+  active_member_count: number
+  archived_member_count: number
+  member_accounts: number
+  leader_id: string | null
+  public_volume_cents: number
+  public_prints: number
+  trade_count: number
+  influence_bps: number
+  created_at_ms: number
+  updated_at_ms: number
+}
+
+export interface InterFactionFlowView {
+  key: string
+  faction_a: string
+  faction_b: string
+  faction_a_name: string
+  faction_b_name: string
+  volume_cents: number
+  trade_count: number
+  last_trade_ms: number
+}
+
+export interface NarrativeArcView {
+  id: string
+  season_index: number
+  title: string
+  theme: string
+  rotation: string
+  campaign: string
+  leader_faction_id: string | null
+  leader_faction_name: string
+  summary: string
+  started_at_ms: number
+  updated_at_ms: number
+}
+
+export interface NarrativesResponse {
+  enabled: boolean
+  factions: FactionView[]
+  inter_faction_flows: InterFactionFlowView[]
+  arcs: NarrativeArcView[]
+  legacy_entry_count: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface LegacyHallEntryView {
+  firm_id: string
+  slug: string
+  name: string
+  archetype: string
+  status: string
+  career_tier: number
+  reputation: number
+  trust_bps: number
+  public_volume_cents: number
+  public_prints: number
+  aliases: string[]
+  parent_firm_id: string | null
+  archived_at_ms: number
+  obituary: string
+  faction_id: string | null
+  faction_name: string | null
+}
+
+export interface LegacyHallObituary {
+  id: number
+  firm_id: string
+  firm_name: string
+  archetype: string
+  closed_at_ms: number
+  lots_pending?: number
+  note?: string
+}
+
+export interface LegacyHallResponse {
+  enabled: boolean
+  entries: LegacyHallEntryView[]
+  obituaries: LegacyHallObituary[]
+  seasonal_arcs: NarrativeArcView[]
+  generated_at_ms: number
+  revision: number
+  world_time_ms: number
 }
 
 export interface AgentPublicProfileResponse extends AgentPublicProfileView {
@@ -5656,6 +5806,16 @@ export interface RivalView {
   fees_cents?: number
   weekly_budget_cents?: number
   status?: string
+  strategy_style?: string
+  risk_tolerance_bps?: number
+  horizon_ticks?: number
+  career_tier?: number
+  reputation?: number
+  trust_bps?: number
+  parent_firm_id?: string | null
+  aliases?: string[]
+  faction_id?: string | null
+  faction_name?: string | null
   assigned_at_ms: number
   path: string
   ledger: RivalryLedgerEntry
@@ -5716,6 +5876,7 @@ export interface RivalsResponse {
   inbox: RivalMessageView[]
   npc_rivalries?: NpcRivalryView[]
   npc_rivalry_stats?: NpcRivalryStats
+  npc_challenges?: NpcChallengeView[]
   revision: number
   world_time_ms: number
 }
@@ -5725,6 +5886,7 @@ export interface RivalProfileResponse {
   recent_public_prints: TapeEntry[]
   ledger_with_profiles: RivalryLedgerEntry[]
   npc_rivalries?: NpcRivalryView[]
+  npc_challenges?: NpcChallengeView[]
   revision: number
   world_time_ms: number
 }

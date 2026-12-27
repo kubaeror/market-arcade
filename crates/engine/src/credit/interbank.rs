@@ -298,8 +298,10 @@ impl World {
             .values()
             .find(|bot| bot.actor_id == borrower_actor)
             .map_or(0, |bot| bot.reputation.clamp(-1_000, 1_000));
+        let trust_component = self.agent_trust_credit_component_bps(borrower_actor);
         let _ = lender_actor;
-        let reputation_adjustment = mul_div_sat(reputation, max_premium, 8_000);
+        let reputation_adjustment = mul_div_sat(reputation, max_premium, 8_000)
+            .saturating_add(mul_div_sat(trust_component, max_premium, 10_000));
         let premium = (ltv_premium + equity_premium - reputation_adjustment)
             .clamp(0, max_premium)
             .max(0);

@@ -189,6 +189,9 @@ impl World {
                 home_categories: firm.home_categories.clone(),
                 risk_profile: firm.risk_profile.clone(),
                 capital_tier: firm.capital_tier.max(1),
+                strategy_style: String::new(),
+                risk_tolerance_bps: 0,
+                horizon_ticks: 0,
             });
         }
 
@@ -209,6 +212,9 @@ impl World {
                 home_categories: analyst.home_categories.clone(),
                 risk_profile: "balanced".to_string(),
                 capital_tier: 1,
+                strategy_style: String::new(),
+                risk_tolerance_bps: 0,
+                horizon_ticks: 0,
             });
         }
         founder_seeds.sort_by(|a, b| a.archetype.cmp(&b.archetype).then_with(|| a.id.cmp(&b.id)));
@@ -284,6 +290,9 @@ impl World {
                     home_categories: identity.home_categories.clone(),
                     risk_profile: identity.risk_profile.clone(),
                     capital_tier,
+                    strategy_style: identity.strategy_style.clone(),
+                    risk_tolerance_bps: identity.risk_tolerance_bps,
+                    horizon_ticks: identity.horizon_ticks,
                 };
                 serial_salt = serial_salt.saturating_add(1);
                 let _ = self.bot_register_with_pool(

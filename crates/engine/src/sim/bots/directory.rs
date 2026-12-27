@@ -106,6 +106,57 @@ pub struct AgentPublicProfileView {
     pub public_stats: AgentPublicStats,
     /// Recent public prints (up to 8, newest first).
     pub recent_prints: Vec<AgentPublicPrintView>,
+    /// T32 personality metadata: strategy style.
+    #[serde(default)]
+    pub strategy_style: String,
+    /// T32 personality metadata: risk tolerance in bps.
+    #[serde(default)]
+    pub risk_tolerance_bps: i64,
+    /// T32 personality metadata: planning horizon in ticks.
+    #[serde(default)]
+    pub horizon_ticks: u32,
+    /// Career tier (`1..=5`).
+    #[serde(default)]
+    pub career_tier: u8,
+    /// Lifetime promotions.
+    #[serde(default)]
+    pub promotions: u32,
+    /// Lifetime demotions.
+    #[serde(default)]
+    pub demotions: u32,
+    /// Bounded public reputation scalar (`-1000..=1000`).
+    #[serde(default)]
+    pub reputation: i64,
+    /// Bounded public trust scalar in bps (`0..=10_000`).
+    #[serde(default = "super::default_trust_bps")]
+    pub trust_bps: i64,
+    /// Parent firm id for spin-offs, when any.
+    #[serde(default)]
+    pub parent_firm_id: Option<String>,
+    /// Spin-off lineage root id (canonical id for independent firms).
+    #[serde(default)]
+    pub lineage_root_id: String,
+    /// Bounded old names/slugs still resolving to this stable firm id.
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// Bounded rebrand audit history.
+    #[serde(default)]
+    pub rebrand_history: Vec<super::AgentRebrandRecord>,
+    /// Bounded career audit history.
+    #[serde(default)]
+    pub career_history: Vec<super::AgentCareerEvent>,
+    /// Bounded NPC-vs-NPC rivalries involving this firm.
+    #[serde(default)]
+    pub npc_rivalries: Vec<crate::world_events::state::NpcRivalryView>,
+    /// Bounded NPC-vs-NPC challenges involving this firm.
+    #[serde(default)]
+    pub npc_challenges: Vec<crate::world_events::state::NpcChallengeView>,
+    /// Narrative faction metadata id when narratives are enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faction_id: Option<String>,
+    /// Narrative faction display name when narratives are enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faction_name: Option<String>,
 }
 
 /// Public agent directory query parameters.
@@ -190,7 +241,8 @@ struct TapeAggregate {
 
 impl World {
     fn resolve_agent<'a>(&'a self, firm_id: &str) -> Option<ResolvedAgent<'a>> {
-        let firm_id = firm_id.trim();
+        let canonical = self.canonical_firm_id(firm_id);
+        let firm_id = canonical.as_str();
         if firm_id.is_empty() {
             return None;
         }
@@ -221,6 +273,8 @@ impl World {
     }
 
     fn agent_status_for_view(&self, firm_id: &str) -> (AgentStatus, bool, Option<i64>, i64, u8) {
+        let canonical = self.canonical_firm_id(firm_id);
+        let firm_id = canonical.as_str();
         if let Some(bot) = self.bots.bots.get(firm_id) {
             let status = if self.leagues.bankrupt_firms.contains(firm_id) {
                 AgentStatus::Bankrupt
@@ -510,6 +564,7 @@ impl World {
         self.agent_public_profile(firm_id, now_ms)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn build_agent_public_profile(
         &self,
         firm_id: &str,
@@ -517,6 +572,8 @@ impl World {
         public_stats: AgentPublicStats,
         recent_prints: Vec<AgentPublicPrintView>,
     ) -> Option<AgentPublicProfileView> {
+        let canonical = self.canonical_firm_id(firm_id);
+        let firm_id = canonical.as_str();
         let resolved = self.resolve_agent(firm_id)?;
         let profile = self.firm_profile(firm_id)?;
         let (status, is_analyst, became_former_at_ms, joined_at_ms, capital_tier) =
@@ -572,8 +629,110 @@ impl World {
         } else {
             0
         };
+        let (
+            strategy_style,
+            risk_tolerance_bps,
+            horizon_ticks,
+            career_tier,
+            promotions,
+            demotions,
+            reputation,
+            trust_bps,
+            parent_firm_id,
+            lineage_root_id,
+            aliases,
+            rebrand_history,
+            career_history,
+        ) = if let Some(bot) = resolved.bot {
+            (
+                bot.strategy_style.clone(),
+                bot.risk_tolerance_bps,
+                bot.horizon_ticks,
+                bot.career_tier.max(1),
+                bot.promotions,
+                bot.demotions,
+                bot.reputation.clamp(-1_000, 1_000),
+                bot.trust_bps.clamp(0, 10_000),
+                bot.parent_firm_id.clone(),
+                if bot.lineage_root_id.trim().is_empty() {
+                    bot.id.clone()
+                } else {
+                    bot.lineage_root_id.clone()
+                },
+                Self::agent_alias_list(&bot.former_names, &bot.former_slugs, &bot.rebrand_history),
+                bot.rebrand_history.clone(),
+                bot.career_history.clone(),
+            )
+        } else if let Some(former) = resolved.former {
+            (
+                former.strategy_style.clone(),
+                former.risk_tolerance_bps,
+                former.horizon_ticks,
+                former.career_tier.max(1),
+                former.promotions,
+                former.demotions,
+                former.reputation.clamp(-1_000, 1_000),
+                former.trust_bps.clamp(0, 10_000),
+                former.parent_firm_id.clone(),
+                if former.lineage_root_id.trim().is_empty() {
+                    former.id.clone()
+                } else {
+                    former.lineage_root_id.clone()
+                },
+                Self::agent_alias_list(
+                    &former.former_names,
+                    &former.former_slugs,
+                    &former.rebrand_history,
+                ),
+                former.rebrand_history.clone(),
+                former.career_history.clone(),
+            )
+        } else {
+            let (style, risk_tol, horizon) =
+                super::personality_metadata_for_id(&profile.id, &profile.archetype);
+            (
+                style,
+                risk_tol,
+                horizon,
+                1,
+                0,
+                0,
+                0,
+                super::default_trust_bps(),
+                None,
+                profile.id.clone(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+        };
+        let (strategy_style, risk_tolerance_bps, horizon_ticks) =
+            if strategy_style.trim().is_empty() || risk_tolerance_bps <= 0 || horizon_ticks == 0 {
+                let (style, risk_tol, horizon) =
+                    super::personality_metadata_for_id(&profile.id, &profile.archetype);
+                (
+                    if strategy_style.trim().is_empty() {
+                        style
+                    } else {
+                        strategy_style
+                    },
+                    if risk_tolerance_bps <= 0 {
+                        risk_tol
+                    } else {
+                        risk_tolerance_bps
+                    },
+                    if horizon_ticks == 0 {
+                        horizon
+                    } else {
+                        horizon_ticks
+                    },
+                )
+            } else {
+                (strategy_style, risk_tolerance_bps, horizon_ticks)
+            };
+        let (faction_id, faction_name) = self.firm_faction_metadata(&profile.id);
         Some(AgentPublicProfileView {
-            id: profile.id,
+            id: profile.id.clone(),
             slug,
             name: profile.name,
             archetype: profile.archetype,
@@ -594,7 +753,50 @@ impl World {
             tenure_ms,
             public_stats,
             recent_prints,
+            strategy_style,
+            risk_tolerance_bps,
+            horizon_ticks,
+            career_tier,
+            promotions,
+            demotions,
+            reputation,
+            trust_bps,
+            parent_firm_id,
+            lineage_root_id,
+            aliases,
+            rebrand_history,
+            career_history,
+            npc_rivalries: self.npc_rivalries_for_firm(&profile.id, 6),
+            npc_challenges: self.npc_challenges_for_firm(&profile.id, 6),
+            faction_id,
+            faction_name,
         })
+    }
+
+    fn agent_alias_list(
+        former_names: &[String],
+        former_slugs: &[String],
+        history: &[super::AgentRebrandRecord],
+    ) -> Vec<String> {
+        let mut aliases: Vec<String> = Vec::new();
+        let mut push = |value: &str| {
+            let value = value.trim();
+            if !value.is_empty() && !aliases.iter().any(|existing| existing == value) {
+                aliases.push(value.to_string());
+            }
+        };
+        for record in history {
+            push(&record.old_name);
+            push(&record.old_slug);
+        }
+        for name in former_names {
+            push(name);
+        }
+        for slug in former_slugs {
+            push(slug);
+        }
+        aliases.truncate(16);
+        aliases
     }
 
     /// Public agent profile view for an active or archived firm. Returns
@@ -605,7 +807,8 @@ impl World {
         firm_id: &str,
         now_ms: i64,
     ) -> Option<AgentPublicProfileView> {
-        let firm_id = firm_id.trim();
+        let canonical = self.canonical_firm_id(firm_id);
+        let firm_id = canonical.as_str();
         self.resolve_agent(firm_id)?;
         let aliases = self.firm_actor_aliases(firm_id);
         let (public_stats, recent_prints) = self.agent_public_tape(&aliases);
@@ -613,6 +816,8 @@ impl World {
     }
 
     fn directory_seed(&self, firm_id: &str) -> Option<AgentDirectorySeed> {
+        let canonical = self.canonical_firm_id(firm_id);
+        let firm_id = canonical.as_str();
         let resolved = self.resolve_agent(firm_id)?;
         let profile = self.firm_profile(firm_id)?;
         let (status, _, _, _, _) = self.agent_status_for_view(firm_id);
@@ -711,6 +916,28 @@ impl World {
                 }
             }
             if let Some(needle) = &needle {
+                let aliases: Vec<String> = self
+                    .bots
+                    .bots
+                    .get(&seed.id)
+                    .map(|bot| {
+                        bot.former_names
+                            .iter()
+                            .chain(bot.former_slugs.iter())
+                            .cloned()
+                            .collect()
+                    })
+                    .or_else(|| {
+                        self.bots.former_agents.get(&seed.id).map(|former| {
+                            former
+                                .former_names
+                                .iter()
+                                .chain(former.former_slugs.iter())
+                                .cloned()
+                                .collect()
+                        })
+                    })
+                    .unwrap_or_default();
                 let matches = [
                     seed.id.as_str(),
                     seed.slug.as_str(),
@@ -721,7 +948,9 @@ impl World {
                     seed.initials.as_str(),
                 ]
                 .iter()
-                .any(|value| value.to_ascii_lowercase().contains(needle));
+                .map(|value| value.to_ascii_lowercase())
+                .chain(aliases.into_iter().map(|value| value.to_ascii_lowercase()))
+                .any(|value| value.contains(needle));
                 if !matches {
                     continue;
                 }

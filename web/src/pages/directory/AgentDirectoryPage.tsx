@@ -4,6 +4,7 @@ import { Building2, Users } from 'lucide-react'
 
 import { AgentProfileModal } from '../../components/agents/AgentProfileModal'
 import { AgentStatusBadge } from '../../components/agents/AgentStatusBadge'
+import { DirectoryTabs } from '../../components/agents/DirectoryTabs'
 import { PageHeader } from '../../components/layout/PageHeader'
 import { PageShell } from '../../components/layout/PageShell'
 import { Avatar } from '../../components/ui/Avatar'
@@ -98,6 +99,7 @@ export function AgentDirectoryPage() {
           ) : undefined
         }
       />
+      <DirectoryTabs active="directory" />
 
       <section className="panel-surface overflow-hidden" aria-label="Agent directory filters">
         <div className="flex flex-wrap items-end gap-3 border-b border-line px-4 py-3">

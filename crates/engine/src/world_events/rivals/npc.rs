@@ -834,6 +834,8 @@ impl World {
                 guard.last_seen_ms = guard.last_seen_ms.max(now_ms);
             }
         }
+        // 8. Bounded NPC-vs-NPC challenge lifecycle from active rivalry stats.
+        self.update_npc_challenges(now_ms, day);
     }
 
     /// Public bounded view of top NPC rivalries with catalog display names.
@@ -973,7 +975,9 @@ impl World {
             tightening = tightening
                 .max((record.intensity_bps / 60 + record.price_war_bps / 50).clamp(1, 120));
         }
-        tightening.clamp(0, 120)
+        tightening
+            .saturating_add(self.agent_order_flow_bonus_bps(firm_id))
+            .clamp(0, 120)
     }
 
     /// Spread tightening for an actor id (resolves to its owning firm).
@@ -1029,13 +1033,19 @@ impl World {
         if peers.is_empty() {
             return peers;
         }
-        let any_rivalry = peers
-            .iter()
-            .any(|actor| self.npc_rivalry_partner_bonus_bps(firm_id, actor) > 0);
-        if any_rivalry {
+        let priority_score = |actor: &str| -> i64 {
+            let rival = self.npc_rivalry_partner_bonus_bps(firm_id, actor);
+            let peer_firm = self.firm_id_for_actor_alias(actor);
+            let reliability = peer_firm
+                .as_deref()
+                .map_or(0, |peer| self.agent_partner_reliability_bonus_bps(peer));
+            rival.saturating_mul(1_000).saturating_add(reliability)
+        };
+        let any_preference = peers.iter().any(|actor| priority_score(actor) != 0);
+        if any_preference {
             peers.sort_by(|a, b| {
-                self.npc_rivalry_partner_bonus_bps(firm_id, b)
-                    .cmp(&self.npc_rivalry_partner_bonus_bps(firm_id, a))
+                priority_score(b)
+                    .cmp(&priority_score(a))
                     .then_with(|| a.cmp(b))
             });
         } else if peers.len() > limit {

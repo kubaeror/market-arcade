@@ -1172,7 +1172,7 @@ For each history index `h` from 1 (oldest crossed tick) to `ticks`:
 7. **World events** — `on_world_events_tick(tick_end_ms)`: event director
    scheduling/selection/macro state, active-event-kind synchronization (R10),
    newsroom/Gazette/wires/rumors, rivals, analyst desk and league tick/settle
-   hooks.
+   hooks (including config-gated T33 narrative daily refresh).
 8. **Predictions** — `on_predictions_tick(tick_end_ms)`: ensure active markets
    from templates, observe resolver inputs against snapshotted targets (R13),
    close trading at close time, resolve once and settle payouts/solvency.
@@ -1232,6 +1232,33 @@ feed generated-firm `rivalry_watch` newsroom stories (leader and top contested
 SKU attributed from actual shares/overlap weights; feed-only, no duplicate
 spam and no extra agent signal spool) and Gazette NPC Rival Watch rows without
 duplicate spam.
+
+**Firm realism metadata and NPC challenges (T32):** each generated firm
+carries additive identity metadata (`strategy_style`, `risk_tolerance_bps`,
+`horizon_ticks`) distinct from T43 behavioral model parameters, plus bounded
+career state (`career_tier` 1..=5, `promotions`, `demotions`,
+`career_history[<=8]`), reputation/trust scalars (`reputation` -1000..=1000,
+`trust_bps` 0..=10,000 neutral 5,000) updated deterministically per game day
+from realized outcomes with bounded decay, rebrand history/aliases
+(`former_names`/`former_slugs`/`rebrand_history[<=8]`; stable id/actor kept and
+old refs resolve), and spin-off lineage (`parent_firm_id`/`lineage_root_id`/
+`spin_off_generation` with bounded trait/metadata inheritance and separate
+funded accounts). Reputation/trust feed bounded partner priority, interbank
+credit risk pricing and order-flow spread tightening. NPC-vs-NPC challenges
+(`LeaguesState::npc_challenges`, max 128, max 2 active per firm) derive from
+active rivalry records, resolve on liquidity-share lead or 7-day TTL, archive
+when a firm retires/bankrupts, and surface on public profile/rival views.
+
+**Config-gated narratives/factions/legacy hall (T33):**
+`simulation.narratives_enabled` gates `LeaguesState::narratives` (omitted while
+empty): bounded deterministic faction/syndicate metadata (max 8 factions,
+64 active/128 archived members each; metadata groupings only, every member
+keeps its own ledger account and no pooled wallet exists), real cross-faction
+tape flow aggregates (max 64), seasonal narrative arcs (max 32, aligned with
+T55 season metadata) and legacy hall entries (max 128 with archived former
+public stats, aliases, obituaries and faction links). Public
+`GET /api/narratives` and `GET /api/legacy-hall` read models stay empty with
+`enabled:false` and zero state/revision/delta/snapshot mutation when disabled.
 
 ### Matching, valuation and atomicity highlights
 

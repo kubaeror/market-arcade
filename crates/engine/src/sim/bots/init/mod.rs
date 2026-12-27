@@ -45,6 +45,9 @@ pub(crate) struct SeedFirm {
     pub(crate) home_categories: Vec<String>,
     pub(crate) risk_profile: String,
     pub(crate) capital_tier: u8,
+    pub(crate) strategy_style: String,
+    pub(crate) risk_tolerance_bps: i64,
+    pub(crate) horizon_ticks: u32,
 }
 
 mod budget;
@@ -70,6 +73,9 @@ fn seed_firm_from_profile(firm: &crate::world_events::content::FirmProfile) -> S
         home_categories: firm.home_categories.clone(),
         risk_profile: firm.risk_profile.clone(),
         capital_tier: firm.capital_tier.max(1),
+        strategy_style: String::new(),
+        risk_tolerance_bps: 0,
+        horizon_ticks: 0,
     }
 }
 

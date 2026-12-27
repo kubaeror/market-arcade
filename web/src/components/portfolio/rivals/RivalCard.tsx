@@ -74,6 +74,11 @@ export function RivalCard({
             <Badge tone={rivalryLabelTone(ledger.rivalry_label)}>
               Rivalry: {ledger.rivalry_label}
             </Badge>
+            {rival.faction_name && <Badge tone="neutral">{rival.faction_name}</Badge>}
+            <Badge tone="outline">Rep {rival.reputation ?? 0}</Badge>
+            <Badge tone="outline">
+              Trust {rival.trust_bps != null ? `${(rival.trust_bps / 100).toFixed(0)}%` : '—'}
+            </Badge>
           </div>
         </div>
       </div>

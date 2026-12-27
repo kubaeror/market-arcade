@@ -126,6 +126,12 @@ export function RivalProfileModal({
                   </Badge>
                 ))}
                 <Badge tone="outline">Risk {humanizeKey(profile.firm.risk_profile)}</Badge>
+                {profile.firm.strategy_style && (
+                  <Badge tone="info">Style {humanizeKey(profile.firm.strategy_style)}</Badge>
+                )}
+                {profile.firm.faction_name && (
+                  <Badge tone="neutral">Faction {profile.firm.faction_name}</Badge>
+                )}
               </div>
             </div>
           </div>
@@ -176,7 +182,40 @@ export function RivalProfileModal({
                   label="Auctions won"
                   value={String(publicLedger.auctionWins)}
                 />
+                <ProfileStat
+                  label="Reputation"
+                  value={String(profile.firm.reputation ?? 0)}
+                />
+                <ProfileStat
+                  label="Trust"
+                  value={
+                    profile.firm.trust_bps != null
+                      ? `${(profile.firm.trust_bps / 100).toFixed(1)}%`
+                      : '—'
+                  }
+                />
+                <ProfileStat
+                  label="Career tier"
+                  value={`Tier ${profile.firm.career_tier ?? 1}`}
+                />
+                <ProfileStat
+                  label="Ownership"
+                  value={
+                    profile.firm.parent_firm_id
+                      ? `Spin-off of ${profile.firm.parent_firm_id}`
+                      : 'Independent'
+                  }
+                />
               </div>
+              {(profile.firm.aliases ?? []).length > 0 && (
+                <div className="flex flex-wrap gap-1 text-[10px]">
+                  {(profile.firm.aliases ?? []).map((alias) => (
+                    <Badge key={alias} tone="outline">
+                      Formerly {alias}
+                    </Badge>
+                  ))}
+                </div>
+              )}
               <div className="rounded-card border border-line bg-bg/40 px-3 py-2 text-[11px]">
                 <p className="text-micro tracking-wide text-text3 uppercase">
                   Public ledger summary
@@ -284,6 +323,30 @@ export function RivalProfileModal({
                       Intensity {(rivalry.intensity_bps / 100).toFixed(0)}% · price war{' '}
                       {rivalry.price_war_bps} bps
                       {rivalry.top_sku_name ? ` · top SKU ${rivalry.top_sku_name}` : ''}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {(profile.npc_challenges ?? []).length > 0 && (
+            <div>
+              <p className="micro-label mb-1.5 flex items-center gap-1.5 text-text3">
+                <Swords className="size-3.5" aria-hidden /> NPC challenges
+              </p>
+              <ul className="space-y-1.5">
+                {(profile.npc_challenges ?? []).slice(0, 4).map((challenge) => (
+                  <li
+                    key={challenge.id}
+                    className="rounded-card border border-line bg-bg/35 px-3 py-2 text-[11px]"
+                  >
+                    <p className="font-medium text-text">
+                      {challenge.challenger_name} vs {challenge.challenged_name}
+                    </p>
+                    <p className="mt-0.5 text-text2">
+                      {humanizeKey(challenge.kind)} · {humanizeKey(challenge.status)}
+                      {challenge.resolution ? ` · ${humanizeKey(challenge.resolution)}` : ''}
                     </p>
                   </li>
                 ))}

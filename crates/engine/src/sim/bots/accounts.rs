@@ -141,6 +141,48 @@ pub struct FormerAgent {
     /// Last action tick when known.
     #[serde(default)]
     pub last_action_tick: Option<u64>,
+    /// T32 personality strategy style metadata.
+    #[serde(default)]
+    pub strategy_style: String,
+    /// T32 personality risk tolerance metadata in bps.
+    #[serde(default)]
+    pub risk_tolerance_bps: i64,
+    /// T32 personality planning horizon metadata in ticks.
+    #[serde(default)]
+    pub horizon_ticks: u32,
+    /// Career tier at archive time.
+    #[serde(default)]
+    pub career_tier: u8,
+    /// Lifetime promotions at archive time.
+    #[serde(default)]
+    pub promotions: u32,
+    /// Lifetime demotions at archive time.
+    #[serde(default)]
+    pub demotions: u32,
+    /// Reputation at archive time.
+    #[serde(default)]
+    pub reputation: i64,
+    /// Trust scalar at archive time.
+    #[serde(default = "super::default_trust_bps")]
+    pub trust_bps: i64,
+    /// Spin-off lineage root id.
+    #[serde(default)]
+    pub lineage_root_id: String,
+    /// Spin-off generation.
+    #[serde(default)]
+    pub spin_off_generation: u8,
+    /// Bounded old brand names retained for alias resolution.
+    #[serde(default)]
+    pub former_names: Vec<String>,
+    /// Bounded old slugs retained for alias resolution.
+    #[serde(default)]
+    pub former_slugs: Vec<String>,
+    /// Bounded rebrand audit history.
+    #[serde(default)]
+    pub rebrand_history: Vec<super::AgentRebrandRecord>,
+    /// Bounded career audit history.
+    #[serde(default)]
+    pub career_history: Vec<super::AgentCareerEvent>,
 }
 
 /// Durable compact frozen marker retained after an archived public tombstone
@@ -263,6 +305,20 @@ impl FormerAgent {
             fees_cents: bot.fees_cents,
             focus_skus: focus,
             last_action_tick: bot.memory.last_action_tick,
+            strategy_style: bot.strategy_style.clone(),
+            risk_tolerance_bps: bot.risk_tolerance_bps,
+            horizon_ticks: bot.horizon_ticks,
+            career_tier: bot.career_tier.max(1),
+            promotions: bot.promotions,
+            demotions: bot.demotions,
+            reputation: bot.reputation,
+            trust_bps: bot.trust_bps,
+            lineage_root_id: bot.lineage_root_id.clone(),
+            spin_off_generation: bot.spin_off_generation,
+            former_names: bot.former_names.clone(),
+            former_slugs: bot.former_slugs.clone(),
+            rebrand_history: bot.rebrand_history.clone(),
+            career_history: bot.career_history.clone(),
         }
     }
 }
@@ -271,7 +327,8 @@ impl World {
     /// Public account projection for a registered or archived firm.
     #[must_use]
     pub fn agent_account(&self, firm_id: &str) -> Option<AgentAccount> {
-        let firm_id = firm_id.trim();
+        let canonical = self.canonical_firm_id(firm_id);
+        let firm_id = canonical.as_str();
         if let Some(bot) = self.bots.bots.get(firm_id) {
             let actor_id = self.firm_actor_id(firm_id)?;
             return Some(AgentAccount {
@@ -424,7 +481,8 @@ impl World {
     /// includes another firm's actor or generic legacy venue seed actors.
     #[must_use]
     pub fn firm_actor_aliases(&self, firm_id: &str) -> Vec<String> {
-        let firm_id = firm_id.trim();
+        let canonical = self.canonical_firm_id(firm_id);
+        let firm_id = canonical.as_str();
         if firm_id.is_empty() {
             return Vec::new();
         }
@@ -460,7 +518,8 @@ impl World {
     /// a firm.
     #[must_use]
     pub fn firm_actor_id(&self, firm_id: &str) -> Option<String> {
-        let firm_id = firm_id.trim();
+        let canonical = self.canonical_firm_id(firm_id);
+        let firm_id = canonical.as_str();
         if firm_id.is_empty() {
             return None;
         }
@@ -660,7 +719,8 @@ impl World {
     /// `bankrupt`, `retired`) or `None` for unknown ids.
     #[must_use]
     pub fn firm_status(&self, firm_id: &str) -> Option<AgentStatus> {
-        let firm_id = firm_id.trim();
+        let canonical = self.canonical_firm_id(firm_id);
+        let firm_id = canonical.as_str();
         if let Some(frozen) = self.bots.frozen_agents.get(firm_id) {
             return Some(frozen.status);
         }
@@ -693,7 +753,8 @@ impl World {
     /// Active/registered agents take precedence over static content.
     #[must_use]
     pub fn firm_profile(&self, firm_id: &str) -> Option<FirmProfile> {
-        let firm_id = firm_id.trim();
+        let canonical = self.canonical_firm_id(firm_id);
+        let firm_id = canonical.as_str();
         if let Some(bot) = self.bots.bots.get(firm_id) {
             return Some(firm_profile_from_bot(bot));
         }
@@ -874,6 +935,7 @@ impl World {
 
     /// Rebuilds transient O(1) actor/alias → firm indexes without touching
     /// accounts or world revision.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn rebuild_agent_alias_indexes(&mut self) {
         let mut actor_index = std::collections::BTreeMap::new();
         let mut alias_index = std::collections::BTreeMap::new();
@@ -917,7 +979,7 @@ impl World {
                     .or_insert_with(|| (*firm_id).clone());
             }
         }
-        for (firm_id, _) in &entries {
+        for (firm_id, bot) in &entries {
             alias_index
                 .entry((*firm_id).clone())
                 .or_insert_with(|| (*firm_id).clone());
@@ -928,8 +990,15 @@ impl World {
                         .or_insert_with(|| (*firm_id).clone());
                 }
             }
+            for alias in bot.former_names.iter().chain(bot.former_slugs.iter()) {
+                if !alias.trim().is_empty() {
+                    alias_index
+                        .entry(alias.clone())
+                        .or_insert_with(|| (*firm_id).clone());
+                }
+            }
         }
-        for (firm_id, _) in &formers {
+        for (firm_id, former) in &formers {
             alias_index
                 .entry((*firm_id).clone())
                 .or_insert_with(|| (*firm_id).clone());
@@ -940,8 +1009,15 @@ impl World {
                         .or_insert_with(|| (*firm_id).clone());
                 }
             }
+            for alias in former.former_names.iter().chain(former.former_slugs.iter()) {
+                if !alias.trim().is_empty() {
+                    alias_index
+                        .entry(alias.clone())
+                        .or_insert_with(|| (*firm_id).clone());
+                }
+            }
         }
-        for (firm_id, _) in &frozen {
+        for (firm_id, marker) in &frozen {
             alias_index
                 .entry((*firm_id).clone())
                 .or_insert_with(|| (*firm_id).clone());
@@ -951,6 +1027,11 @@ impl World {
                         .entry(alias)
                         .or_insert_with(|| (*firm_id).clone());
                 }
+            }
+            if !marker.name.trim().is_empty() {
+                alias_index
+                    .entry(marker.name.clone())
+                    .or_insert_with(|| (*firm_id).clone());
             }
         }
         self.agent_actor_index = actor_index.into();

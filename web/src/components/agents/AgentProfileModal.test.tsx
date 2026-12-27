@@ -98,6 +98,105 @@ describe('AgentProfileModal', () => {
     expect(within(dialog).queryByText('firm_0001')).not.toBeInTheDocument()
   })
 
+  it('renders T32 personality, career, reputation, aliases and NPC rivalry metadata', () => {
+    hoisted.useAgentProfile.mockReturnValue({
+      data: {
+        ...makeAgent({
+          strategy_style: 'liquidity',
+          risk_tolerance_bps: 4_200,
+          horizon_ticks: 288,
+          career_tier: 3,
+          promotions: 2,
+          demotions: 1,
+          reputation: 240,
+          trust_bps: 7_200,
+          parent_firm_id: 'firm_parent',
+          lineage_root_id: 'firm_parent',
+          aliases: ['Old Aurora Name', 'old-aurora'],
+          rebrand_history: [
+            {
+              at_ms: 1_700_010_000_000,
+              old_name: 'Old Aurora Name',
+              old_slug: 'old-aurora',
+              new_name: 'Aurora Capital',
+              new_slug: 'aurora-capital',
+            },
+          ],
+          faction_id: 'faction_obsidian',
+          faction_name: 'Obsidian Cartel',
+          npc_rivalries: [
+            {
+              key: 'firm_0001|firm_0002',
+              firm_a: 'firm_0001',
+              firm_b: 'firm_0002',
+              firm_a_name: 'Aurora Capital',
+              firm_b_name: 'Boreal Capital',
+              shared_skus: ['crate-4090_stack'],
+              shared_sku_names: ['CS20 Case'],
+              top_sku: 'crate-4090_stack',
+              top_sku_name: 'CS20 Case',
+              a_fills: 2,
+              b_fills: 1,
+              a_volume_cents: 10_000,
+              b_volume_cents: 5_000,
+              a_liquidity_share_bps: 6_667,
+              b_liquidity_share_bps: 3_333,
+              price_war_bps: 400,
+              competition_score: 300,
+              intensity_bps: 2_500,
+              status: 'active',
+              first_seen_ms: 1_700_000_000_000,
+              last_updated_ms: 1_700_086_400_000,
+              history_points: 2,
+            },
+          ],
+          npc_challenges: [
+            {
+              id: 'npc_chal_1',
+              key: 'firm_0001|firm_0002',
+              firm_a: 'firm_0001',
+              firm_b: 'firm_0002',
+              firm_a_name: 'Aurora Capital',
+              firm_b_name: 'Boreal Capital',
+              challenger: 'firm_0001',
+              challenged: 'firm_0002',
+              challenger_name: 'Aurora Capital',
+              challenged_name: 'Boreal Capital',
+              kind: 'liquidity_share',
+              status: 'active',
+              target_bps: 3_334,
+              challenger_value_bps: 6_667,
+              challenged_value_bps: 3_333,
+              created_at_ms: 1_700_080_000_000,
+              resolved_at_ms: null,
+              updated_at_ms: 1_700_086_400_000,
+              resolution: '',
+            },
+          ],
+        }),
+        revision: 4,
+        world_time_ms: 1_700_100_000_000,
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+    renderModal()
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('Liquidity')).toBeInTheDocument()
+    expect(within(dialog).getByText('42%')).toBeInTheDocument()
+    expect(within(dialog).getByText('288 ticks')).toBeInTheDocument()
+    expect(within(dialog).getByText('Tier 3 · 2 up / 1 down')).toBeInTheDocument()
+    expect(within(dialog).getByText('240')).toBeInTheDocument()
+    expect(within(dialog).getByText('72.0%')).toBeInTheDocument()
+    expect(within(dialog).getByText('Spin-off of firm_parent')).toBeInTheDocument()
+    expect(within(dialog).getByText('Formerly Old Aurora Name')).toBeInTheDocument()
+    expect(within(dialog).getByText('Faction Obsidian Cartel')).toBeInTheDocument()
+    expect(within(dialog).getAllByText('Aurora Capital vs Boreal Capital').length).toBeGreaterThan(0)
+    expect(within(dialog).getByText(/NPC challenges/)).toBeInTheDocument()
+  })
+
   it('renders real zero values for a legitimate zero-activity firm without fake rivalry data', () => {
     hoisted.useRivalProfile.mockReturnValue({
       data: makeRivalProfile({

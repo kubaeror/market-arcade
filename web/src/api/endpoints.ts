@@ -18,6 +18,8 @@ import type {
   ActorDirectoryResponse,
   AgentDirectoryResponse,
   AgentPublicProfileResponse,
+  LegacyHallResponse,
+  NarrativesResponse,
   ApplyRulesResponse,
   ArmoryChallengesResponse,
   ArmoryHistoryView,
@@ -343,6 +345,8 @@ export const agentsApi = {
   },
   profile: (id: string) =>
     api.get<AgentPublicProfileResponse>(`/agents/${encodeURIComponent(id)}`),
+  narratives: () => api.get<NarrativesResponse>('/narratives'),
+  legacyHall: () => api.get<LegacyHallResponse>('/legacy-hall'),
 }
 
 export interface VaultIntakeQuery extends QueryParams {

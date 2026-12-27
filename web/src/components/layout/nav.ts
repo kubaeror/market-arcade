@@ -49,6 +49,7 @@ export const PRIMARY_NAV: NavItem[] = [
 
 export const SECONDARY_NAV: NavItem[] = [
   { label: 'Agent directory', to: '/directory', icon: Network },
+  { label: 'Legacy hall', to: '/legacy-hall', icon: ScrollText },
   { label: 'Sticker Boom', to: '/sticker-boom', icon: Flame },
   { label: 'Exchange desks', to: '/exchange?tab=offers', icon: ArrowLeftRight },
   { label: 'Global Tape', to: '/news?tab=tape', icon: History },
@@ -63,6 +64,7 @@ export const SECONDARY_NAV: NavItem[] = [
 export const ALL_PAGE_SHORTCUTS: Array<{ label: string; to: string; hint: string; icon: LucideIcon }> = [
   ...PRIMARY_NAV.map((item) => ({ label: item.label, to: item.to, hint: 'Page', icon: item.icon })),
   { label: 'Agent directory', to: '/directory', hint: 'Generated firms & public profiles', icon: Network },
+  { label: 'Legacy hall', to: '/legacy-hall', hint: 'Archived firms, obituaries, factions & arcs', icon: ScrollText },
   { label: 'Sticker Boom', to: '/sticker-boom', hint: 'Booms, countdowns, movers', icon: Flame },
   { label: 'Exchange desks', to: '/exchange?tab=offers', hint: 'Offers, wanted, quiet, lots', icon: ArrowLeftRight },
   { label: 'Global Tape', to: '/news?tab=tape', hint: 'Prints & tape', icon: History },

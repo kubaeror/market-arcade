@@ -533,6 +533,8 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/actors` | public | `routes::actors::list_actors` |
 | `GET` | `/api/agents` | public | `routes::directory::list_agents` |
 | `GET` | `/api/agents/{id}` | public | `routes::directory::agent_profile` |
+| `GET` | `/api/narratives` | public | `routes::narratives::narratives` |
+| `GET` | `/api/legacy-hall` | public | `routes::narratives::legacy_hall` |
 | `GET` | `/api/analyst/consensus` | public | `consensus` |
 | `GET` | `/api/analyst/sentiment` | public | `sentiment` |
 | `GET` | `/api/armory` | optional cookie | `status` |
@@ -1279,7 +1281,13 @@ home_categories, risk_profile, capital_tier, status, is_former, is_analyst,
 joined_at_ms, became_former_at_ms, tenure_ms, public_stats {prints,
 volume_cents, buy_cents, sell_cents, last_print_ms, skus[<=12]}` and
 `recent_prints[<=8]` (`tape_id, world_time_ms, sku, item_name, qty,
-unit_price_cents, gross_cents, venue, role, counterparty_name`). Response
+unit_price_cents, gross_cents, venue, role, counterparty_name`). T32 additive
+public metadata fields: `strategy_style, risk_tolerance_bps, horizon_ticks,
+career_tier, promotions, demotions, reputation, trust_bps, parent_firm_id,
+lineage_root_id, aliases[<=16], rebrand_history[<=8], career_history[<=8],
+npc_rivalries[<=6], npc_challenges[<=6]`, plus T33 `faction_id/faction_name`
+when narratives are enabled. Old names/slugs in `aliases` resolve back to the
+stable firm id/actor and archived public stats. Response
 envelope is `{items, total, limit, next_cursor, revision, world_time_ms}`.
 Archived former/bankrupt/retired agents remain listed and resolvable via
 bounded `FormerAgent` tombstones (capped by
@@ -1296,6 +1304,33 @@ non-private fields as the directory item, flattened under the response root
 with `revision` and `world_time_ms`). Unknown ids return
 `404 agent_not_found`; retired/bankrupt agents return their archived status,
 `is_former: true` and bounded public tape history.
+
+### `GET /api/narratives`
+
+Public config-gated faction/syndicate metadata read model (Task T33, no auth).
+Response fields: `enabled, factions[{id, name, kind, motto, alignment_traits,
+member_ids[<=64], archived_member_ids[<=128], member_count, active_member_count,
+archived_member_count, member_accounts, leader_id, public_volume_cents,
+public_prints, trade_count, influence_bps, created_at_ms, updated_at_ms}]`,
+`inter_faction_flows[{key, faction_a, faction_b, faction_a_name, faction_b_name,
+volume_cents, trade_count, last_trade_ms}]`, `arcs[{id, season_index, title,
+theme, rotation, campaign, leader_faction_id, leader_faction_name, summary,
+started_at_ms, updated_at_ms}]`, `legacy_entry_count, revision, world_time_ms`.
+Factions are metadata only: each member keeps its own separate ledger account
+(no shared/pooled wallet); stats are derived deterministically from the real
+public tape. With `simulation.narratives_enabled=false` returns
+`enabled:false` and empty arrays without mutating state or revision.
+
+### `GET /api/legacy-hall`
+
+Public legacy hall read model (Task T33, no auth): `enabled, entries[<=128]
+{firm_id, slug, name, archetype, status, career_tier, reputation, trust_bps,
+public_volume_cents, public_prints, aliases, parent_firm_id, archived_at_ms,
+obituary, faction_id, faction_name}`, `obituaries[<=200]`, `seasonal_arcs[<=32]`
+(same shape as `/api/narratives` arcs), `generated_at_ms, revision,
+world_time_ms`. Archived former stats and old aliases remain resolvable through
+`/api/agents/{id}`. Disabled config returns `enabled:false` with empty arrays
+and no state/API/revision delta.
 
 ### `GET /api/actors`
 

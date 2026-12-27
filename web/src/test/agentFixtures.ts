@@ -1,6 +1,10 @@
 import type {
   AgentPublicProfileView,
+  FactionView,
+  LegacyHallResponse,
   LeaderboardItem,
+  NarrativeArcView,
+  NarrativesResponse,
   RivalProfileResponse,
   RivalView,
   RivalryLedgerEntry,
@@ -29,6 +33,23 @@ export function makeAgent(overrides: Partial<AgentPublicProfileView> = {}): Agen
     joined_at_ms: 1_700_000_000_000,
     became_former_at_ms: null,
     tenure_ms: 86_400_000,
+    strategy_style: 'momentum',
+    risk_tolerance_bps: 5_400,
+    horizon_ticks: 96,
+    career_tier: 1,
+    promotions: 0,
+    demotions: 0,
+    reputation: 120,
+    trust_bps: 6_400,
+    parent_firm_id: null,
+    lineage_root_id: id,
+    aliases: [],
+    rebrand_history: [],
+    career_history: [],
+    npc_rivalries: [],
+    npc_challenges: [],
+    faction_id: null,
+    faction_name: null,
     public_stats: {
       prints: 12,
       volume_cents: 1_234_567,
@@ -103,6 +124,16 @@ export function makeRival(overrides: Partial<RivalView> = {}): RivalView {
     fees_cents: 12_500,
     weekly_budget_cents: 300_000,
     status: 'active',
+    strategy_style: 'momentum',
+    risk_tolerance_bps: 5_400,
+    horizon_ticks: 96,
+    career_tier: 1,
+    reputation: 120,
+    trust_bps: 6_400,
+    parent_firm_id: null,
+    aliases: [],
+    faction_id: null,
+    faction_name: null,
     assigned_at_ms: 1_700_000_000_000,
     path: 'syndicate',
     ledger: {
@@ -196,9 +227,96 @@ export function makeRivalProfile(overrides: Partial<RivalProfileResponse> = {}):
         : []),
     ledger_with_profiles: [],
     npc_rivalries: [],
+    npc_challenges: [],
     revision: 3,
     world_time_ms: 1_700_086_400_000,
     ...overrides,
     firm,
+  }
+}
+
+export function makeFaction(overrides: Partial<FactionView> = {}): FactionView {
+  return {
+    id: 'faction_obsidian',
+    name: 'Obsidian Cartel',
+    kind: 'syndicate',
+    motto: 'Liquidity is leverage.',
+    alignment_traits: ['liquidity', 'contrarian'],
+    member_ids: ['firm_0001', 'firm_0002'],
+    archived_member_ids: [],
+    member_count: 2,
+    active_member_count: 2,
+    archived_member_count: 0,
+    member_accounts: 2,
+    leader_id: 'firm_0001',
+    public_volume_cents: 765_432,
+    public_prints: 12,
+    trade_count: 12,
+    influence_bps: 6_000,
+    created_at_ms: 1_700_000_000_000,
+    updated_at_ms: 1_700_086_400_000,
+    ...overrides,
+  }
+}
+
+export function makeNarrativeArc(overrides: Partial<NarrativeArcView> = {}): NarrativeArcView {
+  return {
+    id: 'arc_12',
+    season_index: 12,
+    title: 'Season 13: Rotating Rotation',
+    theme: 'Liquidity Tide',
+    rotation: 'Rotation',
+    campaign: 'Season 13 Campaign',
+    leader_faction_id: 'faction_obsidian',
+    leader_faction_name: 'Obsidian Cartel',
+    summary: 'Season 13 — Obsidian Cartel leads the season book.',
+    started_at_ms: 1_700_000_000_000,
+    updated_at_ms: 1_700_086_400_000,
+    ...overrides,
+  }
+}
+
+export function makeNarratives(overrides: Partial<NarrativesResponse> = {}): NarrativesResponse {
+  return {
+    enabled: true,
+    factions: [makeFaction()],
+    inter_faction_flows: [],
+    arcs: [makeNarrativeArc()],
+    legacy_entry_count: 1,
+    revision: 4,
+    world_time_ms: 1_700_086_400_000,
+    ...overrides,
+  }
+}
+
+export function makeLegacyHall(overrides: Partial<LegacyHallResponse> = {}): LegacyHallResponse {
+  return {
+    enabled: true,
+    entries: [
+      {
+        firm_id: 'firm_0002',
+        slug: 'old-aurora-capital',
+        name: 'Aurora Capital',
+        archetype: 'flipper',
+        status: 'retired',
+        career_tier: 2,
+        reputation: 240,
+        trust_bps: 6_500,
+        public_volume_cents: 123_456,
+        public_prints: 7,
+        aliases: ['Old Aurora Capital', 'old-aurora'],
+        parent_firm_id: null,
+        archived_at_ms: 1_700_090_000_000,
+        obituary: 'Aurora Capital retired from active trading.',
+        faction_id: 'faction_obsidian',
+        faction_name: 'Obsidian Cartel',
+      },
+    ],
+    obituaries: [],
+    seasonal_arcs: [makeNarrativeArc()],
+    generated_at_ms: 1_700_100_000_000,
+    revision: 5,
+    world_time_ms: 1_700_100_000_000,
+    ...overrides,
   }
 }

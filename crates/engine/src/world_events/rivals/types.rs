@@ -68,11 +68,45 @@ pub struct RivalView {
     /// Lifecycle status (`active`, `former`, `bankrupt`, `retired`).
     #[serde(default)]
     pub status: String,
+    /// T32 personality strategy metadata.
+    #[serde(default)]
+    pub strategy_style: String,
+    /// T32 personality risk tolerance metadata in bps.
+    #[serde(default)]
+    pub risk_tolerance_bps: i64,
+    /// T32 personality horizon metadata in ticks.
+    #[serde(default)]
+    pub horizon_ticks: u32,
+    /// Career tier (`1..=5`).
+    #[serde(default)]
+    pub career_tier: u8,
+    /// Bounded reputation scalar.
+    #[serde(default)]
+    pub reputation: i64,
+    /// Bounded trust scalar in bps.
+    #[serde(default = "default_rival_trust")]
+    pub trust_bps: i64,
+    /// Spin-off parent firm id, when any.
+    #[serde(default)]
+    pub parent_firm_id: Option<String>,
+    /// Bounded historical aliases resolving to this firm id.
+    #[serde(default)]
+    pub aliases: Vec<String>,
+    /// Narrative faction metadata id when enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faction_id: Option<String>,
+    /// Narrative faction display name when enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faction_name: Option<String>,
     pub assigned_at_ms: i64,
     pub path: String,
     pub ledger: RivalryLedgerEntry,
     pub challenges: Vec<ChallengeProgressView>,
     pub messages: Vec<RivalMessageView>,
+}
+
+fn default_rival_trust() -> i64 {
+    5_000
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -123,6 +157,9 @@ pub struct RivalsResponse {
     /// Aggregate NPC rivalry counters (T53 additive field).
     #[serde(default)]
     pub npc_rivalry_stats: super::super::state::NpcRivalryStats,
+    /// Bounded NPC-vs-NPC challenge feed (T32 additive field).
+    #[serde(default)]
+    pub npc_challenges: Vec<super::super::state::NpcChallengeView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -144,4 +181,7 @@ pub struct RivalProfileView {
     /// Bounded NPC-vs-NPC rivalry stats involving this firm (T53 additive).
     #[serde(default)]
     pub npc_rivalries: Vec<super::super::state::NpcRivalryView>,
+    /// Bounded NPC-vs-NPC challenges involving this firm (T32 additive).
+    #[serde(default)]
+    pub npc_challenges: Vec<super::super::state::NpcChallengeView>,
 }

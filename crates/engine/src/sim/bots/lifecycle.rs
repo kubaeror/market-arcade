@@ -184,6 +184,9 @@ impl World {
             home_categories: identity.home_categories.clone(),
             risk_profile: identity.risk_profile.clone(),
             capital_tier,
+            strategy_style: identity.strategy_style.clone(),
+            risk_tolerance_bps: identity.risk_tolerance_bps,
+            horizon_ticks: identity.horizon_ticks,
         };
         let difficulty = self.lifecycle_difficulty();
         let focus_pool = self.bot_focus_pool();
@@ -234,6 +237,9 @@ impl World {
             home_categories: identity.home_categories.clone(),
             risk_profile: identity.risk_profile.clone(),
             capital_tier,
+            strategy_style: identity.strategy_style.clone(),
+            risk_tolerance_bps: identity.risk_tolerance_bps,
+            horizon_ticks: identity.horizon_ticks,
         };
         let difficulty = self.lifecycle_difficulty();
         let actor =
@@ -1042,6 +1048,68 @@ impl World {
         }
         let weekly_budget = mul_div_sat(transferred_total, 3_000, 10_000).max(1_000);
         let bias_bps = lifecycle_bias_bps(self.seed, &child_actor, serial);
+        // Bounded trait inheritance: inherit a deterministic slice of parent
+        // traits (1..=2) and blend bounded personality metadata, filling the
+        // remaining trait slots from the fresh identity (never unbounded).
+        let mut inherited_traits: Vec<String> = Vec::new();
+        let inherit_count = if parent.strategy_traits.is_empty() {
+            0
+        } else {
+            1 + usize::try_from(serial % 2).unwrap_or(0)
+        };
+        for offset in 0..inherit_count.min(parent.strategy_traits.len()).min(2) {
+            let index = usize::try_from(
+                (serial.wrapping_add(offset as u64)) % parent.strategy_traits.len() as u64,
+            )
+            .unwrap_or(0);
+            let trait_id = &parent.strategy_traits[index];
+            if !inherited_traits.iter().any(|existing| existing == trait_id) {
+                inherited_traits.push(trait_id.clone());
+            }
+        }
+        for trait_id in &identity.strategy_traits {
+            if inherited_traits.len() >= 4 {
+                break;
+            }
+            if !inherited_traits.iter().any(|existing| existing == trait_id) {
+                inherited_traits.push(trait_id.clone());
+            }
+        }
+        if inherited_traits.is_empty() {
+            inherited_traits.extend(identity.strategy_traits.iter().take(4).cloned());
+        }
+        let parent_style = parent.strategy_style.trim();
+        let child_style = if !parent_style.is_empty() && serial % 2 == 0 {
+            parent_style.to_string()
+        } else if !identity.strategy_style.trim().is_empty() {
+            identity.strategy_style.clone()
+        } else {
+            parent_style.to_string()
+        };
+        let parent_risk = if parent.risk_tolerance_bps > 0 {
+            parent.risk_tolerance_bps
+        } else {
+            identity.risk_tolerance_bps
+        };
+        let child_risk_tolerance =
+            ((parent_risk.saturating_mul(2)).saturating_add(identity.risk_tolerance_bps) / 3)
+                .clamp(1_000, 9_000);
+        let parent_horizon = if parent.horizon_ticks > 0 {
+            parent.horizon_ticks
+        } else {
+            identity.horizon_ticks
+        };
+        let child_horizon =
+            i64::midpoint(i64::from(parent_horizon), i64::from(identity.horizon_ticks))
+                .clamp(4, 2_880);
+        let child_horizon = u32::try_from(child_horizon).unwrap_or(identity.horizon_ticks);
+        let lineage_root = if parent.lineage_root_id.trim().is_empty() {
+            parent.id.clone()
+        } else {
+            parent.lineage_root_id.clone()
+        };
+        let child_generation = parent.spin_off_generation.saturating_add(1).min(8);
+        let child_trust = i64::midpoint(parent.trust_bps, 5_000).clamp(0, 10_000);
         let child = BotFirm {
             id: identity.id.clone(),
             actor_id: child_actor.clone(),
@@ -1052,10 +1120,26 @@ impl World {
             slug: identity.slug.clone(),
             tagline: identity.tagline.clone(),
             bio: identity.bio.clone(),
-            strategy_traits: identity.strategy_traits.clone(),
+            strategy_traits: inherited_traits,
             home_categories: identity.home_categories.clone(),
             risk_profile: identity.risk_profile.clone(),
             capital_tier: parent.capital_tier.max(1),
+            strategy_style: child_style,
+            risk_tolerance_bps: child_risk_tolerance,
+            horizon_ticks: child_horizon,
+            career_tier: 1,
+            promotions: 0,
+            demotions: 0,
+            trust_bps: child_trust,
+            last_reputation_day: None,
+            last_reputation_realized_pnl_cents: 0,
+            last_career_review_day: None,
+            lineage_root_id: lineage_root,
+            spin_off_generation: child_generation,
+            former_names: Vec::new(),
+            former_slugs: Vec::new(),
+            rebrand_history: Vec::new(),
+            career_history: Vec::new(),
             status: "active".to_string(),
             initial_capital_cents: basis_reallocated,
             realized_pnl_cents: 0,
@@ -1115,6 +1199,7 @@ impl World {
         if tick_index == 0 {
             return;
         }
+        self.on_agent_realism_tick(tick_end_ms);
         let config = self.rules.simulation.population.clone();
         if config.birth_cadence_ticks > 0
             && tick_index.is_multiple_of(config.birth_cadence_ticks)

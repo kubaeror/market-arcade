@@ -145,6 +145,9 @@ impl World {
                 home_categories: analyst.home_categories.clone(),
                 risk_profile: "balanced".to_string(),
                 capital_tier: 1,
+                strategy_style: String::new(),
+                risk_tolerance_bps: 0,
+                horizon_ticks: 0,
             });
         }
         // Deterministic order by archetype then id keeps JSON/state stable.

@@ -224,6 +224,23 @@ impl World {
             -350,
             350,
         );
+        let (default_style, default_risk_tolerance, default_horizon) =
+            crate::sim::bots::personality_metadata_for_id(&seed.id, &seed.archetype);
+        let strategy_style = if seed.strategy_style.trim().is_empty() {
+            default_style
+        } else {
+            seed.strategy_style.clone()
+        };
+        let risk_tolerance_bps = if seed.risk_tolerance_bps == 0 {
+            default_risk_tolerance
+        } else {
+            seed.risk_tolerance_bps
+        };
+        let horizon_ticks = if seed.horizon_ticks == 0 {
+            default_horizon
+        } else {
+            seed.horizon_ticks
+        };
         let bot = BotFirm {
             id: seed.id.clone(),
             actor_id: actor_id.clone(),
@@ -238,6 +255,22 @@ impl World {
             home_categories: seed.home_categories.clone(),
             risk_profile: seed.risk_profile.clone(),
             capital_tier: seed.capital_tier.max(1),
+            strategy_style,
+            risk_tolerance_bps,
+            horizon_ticks,
+            career_tier: 1,
+            promotions: 0,
+            demotions: 0,
+            trust_bps: crate::sim::bots::default_trust_bps(),
+            last_reputation_day: None,
+            last_reputation_realized_pnl_cents: 0,
+            last_career_review_day: None,
+            lineage_root_id: String::new(),
+            spin_off_generation: 0,
+            former_names: Vec::new(),
+            former_slugs: Vec::new(),
+            rebrand_history: Vec::new(),
+            career_history: Vec::new(),
             status: "active".to_string(),
             initial_capital_cents: total_capital,
             realized_pnl_cents: 0,

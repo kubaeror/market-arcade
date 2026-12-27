@@ -25,3 +25,21 @@ export function useAgentProfile(agentId: string | null | undefined) {
     staleTime: 5_000,
   })
 }
+
+/** Public config-gated factions/syndicates and seasonal narrative arcs. */
+export function useNarratives() {
+  return useQuery({
+    queryKey: queryKeys.agents.narratives,
+    queryFn: () => agentsApi.narratives(),
+    staleTime: 5_000,
+  })
+}
+
+/** Public legacy hall: archived former stats, obituaries and seasonal arcs. */
+export function useLegacyHall() {
+  return useQuery({
+    queryKey: queryKeys.agents.legacyHall,
+    queryFn: () => agentsApi.legacyHall(),
+    staleTime: 5_000,
+  })
+}

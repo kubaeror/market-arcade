@@ -14,6 +14,7 @@ export type RoutePageKey =
   | 'marketDetail'
   | 'collections'
   | 'directory'
+  | 'legacyHall'
   | 'hallOfFame'
   | 'vault'
   | 'vaultDetail'
@@ -55,6 +56,7 @@ const pageLoaders: Record<RoutePageKey, PageLoader> = {
   marketDetail: () => import('../pages/market/MarketDetailPage'),
   collections: () => import('../pages/collections/CollectionsPage'),
   directory: () => import('../pages/directory/AgentDirectoryPage'),
+  legacyHall: () => import('../pages/directory/LegacyHall'),
   hallOfFame: () => import('../pages/hallOfFame/HallOfFamePage'),
   vault: () => import('../pages/vault/VaultPage'),
   vaultDetail: () => import('../pages/vault/VaultDetailPage'),

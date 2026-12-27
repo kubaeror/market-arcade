@@ -273,8 +273,24 @@ describe('AgentDirectoryPage', () => {
   it('is wired into lazy route mapping and secondary navigation', () => {
     expect(pageKeyForPath('/directory')).toBe('directory')
     expect(pageKeyForPath('/directory/firm_0001')).toBe('directory')
+    expect(pageKeyForPath('/legacy-hall')).toBe('legacyHall')
     expect(SECONDARY_NAV.some((item) => item.to === '/directory')).toBe(true)
+    expect(SECONDARY_NAV.some((item) => item.to === '/legacy-hall')).toBe(true)
     expect(ALL_PAGE_SHORTCUTS.some((item) => item.to === '/directory')).toBe(true)
+    expect(ALL_PAGE_SHORTCUTS.some((item) => item.to === '/legacy-hall')).toBe(true)
+  })
+
+  it('renders directory section tabs linking to the legacy hall', () => {
+    renderDirectory()
+    expect(screen.getByRole('navigation', { name: 'Agent directory sections' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Firm directory' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    expect(screen.getByRole('link', { name: 'Legacy hall' })).toHaveAttribute(
+      'href',
+      '/legacy-hall',
+    )
   })
 
   it('preserves directory search, filters and page when opening and closing a profile', async () => {

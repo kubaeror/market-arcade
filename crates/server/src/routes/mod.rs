@@ -26,6 +26,7 @@ pub mod lots;
 pub mod market;
 pub mod market_data;
 pub mod metrics;
+pub mod narratives;
 pub mod news;
 pub mod office;
 pub mod operator;

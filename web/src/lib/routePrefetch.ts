@@ -18,6 +18,7 @@ const EXACT_ROUTES: Record<string, RoutePageKey> = {
   '/games/leaderboards': 'gamesLeaderboards',
   '/collections': 'collections',
   '/directory': 'directory',
+  '/legacy-hall': 'legacyHall',
   '/hall-of-fame': 'hallOfFame',
   '/vault': 'vault',
   '/vault730': 'vault',

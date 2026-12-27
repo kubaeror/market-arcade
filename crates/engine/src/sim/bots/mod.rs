@@ -15,6 +15,7 @@ mod identity;
 mod init;
 mod lifecycle;
 pub mod models;
+mod realism;
 mod scheduler;
 mod venues;
 
@@ -23,7 +24,9 @@ pub use directory::{
     AgentDirectoryPage, AgentDirectoryQuery, AgentPublicPrintView, AgentPublicProfileView,
     AgentPublicStats,
 };
-pub use identity::{GeneratedIdentity, generate_agent_identity};
+pub use identity::{
+    GeneratedIdentity, generate_agent_identity, personality_metadata, personality_metadata_for_id,
+};
 pub use init::{population_targets, try_population_targets};
 pub use models::{
     AgentBehaviorProfile, AgentModelInputs, AgentModelMetrics, AgentModelReadView, AgentModelState,
@@ -34,6 +37,10 @@ pub use models::{
     MAX_PRIVATE_SIGNAL_BIAS_BPS, MAX_SIGNAL_BOARD_ENTRIES, MAX_SIGNAL_SKU_LEN,
     MAX_STORED_SIGNAL_DELTA_BPS, MIN_HORIZON_TICKS, SIGNAL_BOARD_SCAN_LIMIT,
     agent_model_private_noise_bps, compute_agent_order_intention, compute_agent_reservation_quote,
+};
+pub use realism::{
+    AgentCareerEvent, AgentRebrandRecord, MAX_CAREER_EVENTS, MAX_CAREER_TIER, MAX_REBRAND_HISTORY,
+    MAX_TRUST_BPS, MIN_TRUST_BPS, default_trust_bps, is_default_trust,
 };
 pub use scheduler::{
     BotActivityCounters, BotActivityMetrics, BotSchedulerCounters, BotSchedulerSlot,
@@ -188,6 +195,58 @@ pub struct BotFirm {
     /// Parent firm id for spin-off agents (ownership link; absent otherwise).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_firm_id: Option<String>,
+    /// T32 personality metadata: strategy style (distinct from T43 behavioral
+    /// model weights; omitted while empty for legacy snapshots).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub strategy_style: String,
+    /// T32 personality risk tolerance metadata in bps (`0..=10_000`).
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub risk_tolerance_bps: i64,
+    /// T32 personality planning horizon metadata in game ticks.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub horizon_ticks: u32,
+    /// Career tier (`1..=5`) raised/lowered by career events.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub career_tier: u8,
+    /// Lifetime promotion count.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub promotions: u32,
+    /// Lifetime demotion count.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub demotions: u32,
+    /// Bounded trust scalar in bps (`0..=10_000`, neutral `5_000`).
+    #[serde(
+        default = "default_trust_bps",
+        skip_serializing_if = "is_default_trust"
+    )]
+    pub trust_bps: i64,
+    /// Last game day processed by deterministic reputation updates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reputation_day: Option<u64>,
+    /// Realized `PnL` already incorporated into reputation outcomes.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub last_reputation_realized_pnl_cents: i64,
+    /// Last game day processed by deterministic career review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_career_review_day: Option<u64>,
+    /// Root firm id for spin-off lineage (empty for non-spin-offs).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub lineage_root_id: String,
+    /// Spin-off generation (`0` for founders, bounded for descendants).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub spin_off_generation: u8,
+    /// Bounded old brand names retained for alias resolution.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub former_names: Vec<String>,
+    /// Bounded old slugs retained for alias resolution.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub former_slugs: Vec<String>,
+    /// Bounded rebrand audit history (oldest first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rebrand_history: Vec<AgentRebrandRecord>,
+    /// Bounded career audit history (oldest first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub career_history: Vec<AgentCareerEvent>,
     /// Bounded per-agent model state (beliefs, signal queue, learning
     /// counters); omitted while empty for legacy snapshots.
     #[serde(default, skip_serializing_if = "AgentModelState::is_empty")]
@@ -201,6 +260,11 @@ const fn is_zero_i64(value: &i64) -> bool {
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
 const fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero_u8(value: &u8) -> bool {
     *value == 0
 }
 

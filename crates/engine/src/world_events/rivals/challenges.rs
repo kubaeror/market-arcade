@@ -200,6 +200,7 @@ impl World {
                 templates: self.rival_challenge_templates(),
                 npc_rivalries: self.npc_rivalries_view(12),
                 npc_rivalry_stats: self.npc_rivalry_stats(),
+                npc_challenges: self.npc_challenges_view(12),
                 ..RivalsResponse::default()
             };
         };
@@ -272,6 +273,7 @@ impl World {
             inbox,
             npc_rivalries: self.npc_rivalries_view(12),
             npc_rivalry_stats: self.npc_rivalry_stats(),
+            npc_challenges: self.npc_challenges_view(12),
         }
     }
 

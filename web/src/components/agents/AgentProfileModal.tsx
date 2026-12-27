@@ -120,6 +120,12 @@ export function AgentProfileModal({
                 ))}
                 <Badge tone="outline">Risk {humanizeKey(profile.risk_profile)}</Badge>
                 <Badge tone="lavender">{capitalTierLabel(profile.capital_tier)}</Badge>
+                {profile.strategy_style && (
+                  <Badge tone="info">Style {humanizeKey(profile.strategy_style)}</Badge>
+                )}
+                {profile.faction_name && (
+                  <Badge tone="neutral">Faction {profile.faction_name}</Badge>
+                )}
               </div>
             </div>
           </div>
@@ -136,6 +142,76 @@ export function AgentProfileModal({
               </div>
             </div>
           )}
+
+          <div>
+            <p className="micro-label mb-1.5 text-text3">Firm metadata &amp; reputation</p>
+            <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+              <ProfileStat
+                label="Strategy style"
+                value={profile.strategy_style ? humanizeKey(profile.strategy_style) : '—'}
+              />
+              <ProfileStat
+                label="Risk tolerance"
+                value={
+                  profile.risk_tolerance_bps != null
+                    ? `${Math.round(profile.risk_tolerance_bps / 100)}%`
+                    : '—'
+                }
+              />
+              <ProfileStat
+                label="Planning horizon"
+                value={profile.horizon_ticks != null ? `${profile.horizon_ticks} ticks` : '—'}
+              />
+              <ProfileStat
+                label="Career tier"
+                value={`Tier ${profile.career_tier ?? 1} · ${profile.promotions ?? 0} up / ${
+                  profile.demotions ?? 0
+                } down`}
+              />
+              <ProfileStat label="Reputation" value={String(profile.reputation ?? 0)} />
+              <ProfileStat
+                label="Trust"
+                value={
+                  profile.trust_bps != null
+                    ? `${((profile.trust_bps / 100) * 1).toFixed(1)}%`
+                    : '—'
+                }
+              />
+              <ProfileStat
+                label="Ownership"
+                value={
+                  profile.parent_firm_id
+                    ? `Spin-off of ${profile.parent_firm_id}`
+                    : 'Independent'
+                }
+              />
+              <ProfileStat
+                label="Aliases"
+                value={
+                  (profile.aliases ?? []).length > 0 ? `${(profile.aliases ?? []).length} recorded` : '—'
+                }
+              />
+            </div>
+            {(profile.aliases ?? []).length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {(profile.aliases ?? []).map((alias) => (
+                  <Badge key={alias} tone="outline">
+                    Formerly {alias}
+                  </Badge>
+                ))}
+              </div>
+            )}
+            {(profile.rebrand_history ?? []).length > 0 && (
+              <ul className="mt-2 space-y-1 text-[10px] text-text3">
+                {(profile.rebrand_history ?? []).slice(-3).map((record) => (
+                  <li key={`${record.at_ms}-${record.new_slug}`}>
+                    {record.old_name} → {record.new_name}
+                    {record.at_ms > 0 ? ` · ${formatWorldTime(record.at_ms)}` : ''}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
 
           <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
             <ProfileStat
@@ -248,6 +324,53 @@ export function AgentProfileModal({
               </Table>
             )}
           </div>
+
+          {(profile.npc_rivalries ?? []).length > 0 && (
+            <div>
+              <p className="micro-label mb-1.5 flex items-center gap-1.5 text-text3">
+                <MessageSquare className="size-3.5" aria-hidden /> NPC rivalries
+              </p>
+              <ul className="space-y-1.5">
+                {(profile.npc_rivalries ?? []).slice(0, 4).map((rivalry) => (
+                  <li
+                    key={rivalry.key}
+                    className="rounded-card border border-line bg-bg/35 px-3 py-2 text-[11px]"
+                  >
+                    <p className="font-medium text-text">
+                      {rivalry.firm_a_name} vs {rivalry.firm_b_name}
+                    </p>
+                    <p className="mt-0.5 text-text2">
+                      {rivalry.a_fills} / {rivalry.b_fills} fills ·{' '}
+                      {(rivalry.intensity_bps / 100).toFixed(0)}% intensity ·{' '}
+                      {humanizeKey(rivalry.status)}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {(profile.npc_challenges ?? []).length > 0 && (
+            <div>
+              <p className="micro-label mb-1.5 text-text3">NPC challenges</p>
+              <ul className="space-y-1.5">
+                {(profile.npc_challenges ?? []).slice(0, 4).map((challenge) => (
+                  <li
+                    key={challenge.id}
+                    className="rounded-card border border-line bg-bg/35 px-3 py-2 text-[11px]"
+                  >
+                    <p className="font-medium text-text">
+                      {challenge.challenger_name} vs {challenge.challenged_name}
+                    </p>
+                    <p className="mt-0.5 text-text2">
+                      {humanizeKey(challenge.kind)} · {humanizeKey(challenge.status)}
+                      {challenge.resolution ? ` · ${humanizeKey(challenge.resolution)}` : ''}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {rival && publicLedger && (
             <div>

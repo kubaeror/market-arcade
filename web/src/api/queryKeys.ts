@@ -29,6 +29,8 @@ export const queryKeys = {
     directory: (params: NormalizedAgentDirectoryQuery) =>
       ['agents', 'directory', params] as const,
     profile: (id: string) => ['agents', 'profile', id] as const,
+    narratives: ['agents', 'narratives'] as const,
+    legacyHall: ['agents', 'legacy-hall'] as const,
   },
   profiles: ['profiles'] as const,
   calendar: ['calendar'] as const,

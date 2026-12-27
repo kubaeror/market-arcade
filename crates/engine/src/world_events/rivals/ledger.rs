@@ -38,7 +38,7 @@ impl World {
         stats
     }
 
-    pub(super) fn rival_public_tape_stats(&self, firm_id: &str) -> PublicTapeStats {
+    pub(crate) fn rival_public_tape_stats(&self, firm_id: &str) -> PublicTapeStats {
         let mut combined = PublicTapeStats::default();
         let mut sku_set = BTreeSet::new();
         for alias in self.firm_actor_aliases(firm_id) {
@@ -276,11 +276,13 @@ impl World {
         }
         let mut view = self.rival_view(&firm, &stats, now_ms, Vec::new(), Vec::new());
         view.ledger = self.firm_public_ledger(firm_id, &stats);
+        let canonical = self.canonical_firm_id(firm_id);
         Some(RivalProfileView {
             firm: view,
             recent_public_prints,
             ledger_with_profiles,
-            npc_rivalries: self.npc_rivalries_for_firm(firm_id, 8),
+            npc_rivalries: self.npc_rivalries_for_firm(&canonical, 8),
+            npc_challenges: self.npc_challenges_for_firm(&canonical, 8),
         })
     }
 
@@ -306,6 +308,51 @@ impl World {
         let financials = self
             .firm_actor_id(&firm.id)
             .and_then(|actor_id| self.agent_financials(&actor_id));
+        let canonical = self.canonical_firm_id(&firm.id);
+        let (
+            strategy_style,
+            risk_tolerance_bps,
+            horizon_ticks,
+            career_tier,
+            reputation,
+            trust_bps,
+            parent_firm_id,
+            aliases,
+        ) = if let Some(bot) = self.bots.bots.get(&canonical) {
+            (
+                bot.strategy_style.clone(),
+                bot.risk_tolerance_bps,
+                bot.horizon_ticks,
+                bot.career_tier.max(1),
+                bot.reputation.clamp(-1_000, 1_000),
+                bot.trust_bps.clamp(0, 10_000),
+                bot.parent_firm_id.clone(),
+                bot.former_names
+                    .iter()
+                    .chain(bot.former_slugs.iter())
+                    .cloned()
+                    .collect(),
+            )
+        } else if let Some(former) = self.bots.former_agents.get(&canonical) {
+            (
+                former.strategy_style.clone(),
+                former.risk_tolerance_bps,
+                former.horizon_ticks,
+                former.career_tier.max(1),
+                former.reputation.clamp(-1_000, 1_000),
+                former.trust_bps.clamp(0, 10_000),
+                former.parent_firm_id.clone(),
+                former
+                    .former_names
+                    .iter()
+                    .chain(former.former_slugs.iter())
+                    .cloned()
+                    .collect(),
+            )
+        } else {
+            (String::new(), 0, 0, 1, 0, 5_000, None, Vec::new())
+        };
+        let (faction_id, faction_name) = self.firm_faction_metadata(&canonical);
         RivalView {
             firm_id: firm.id.clone(),
             name: firm.name.clone(),
@@ -331,6 +378,16 @@ impl World {
                 || "active".to_string(),
                 |status| status.as_str().to_string(),
             ),
+            strategy_style,
+            risk_tolerance_bps,
+            horizon_ticks,
+            career_tier,
+            reputation,
+            trust_bps,
+            parent_firm_id,
+            aliases,
+            faction_id,
+            faction_name,
             assigned_at_ms: 0,
             path: String::new(),
             ledger,

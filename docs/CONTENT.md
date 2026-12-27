@@ -487,7 +487,15 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   match for the same game time. `GameConfig::validate` enforces
   `calendar.season_days == leagues.season_weeks * 7` (default 56 = 8*7) so
   league season narrative bounds and calendar season metadata stay aligned.
-- `narratives_enabled`: true (tests/configs can disable).
+- `narratives_enabled`: true (tests/configs can disable). Gates T33
+  faction/syndicate metadata (bounded 8 factions, 64 active/128 archived
+  members each, no shared/pooled wallet), real cross-faction tape flow
+  aggregates (max 64), seasonal narrative arcs (max 32) and legacy hall
+  entries (max 128). Disabled config leaves the persisted `LeaguesState`
+  narrative field omitted/empty and routes return `enabled:false` with empty
+  arrays without bumping revision or mutating snapshots. ASCII-safe generated
+  firm metadata/career/rebrand/reputation fields added by T32 are documented in
+  `docs/ARCHITECTURE.md` and stored with serde defaults/bounds.
 - `order_profile` (T38): `advanced_orders_enabled`, `pegged_orders_enabled`,
   `stop_orders_enabled`, `trailing_stop_enabled` all false default;
   `maker_fee_bps` 0, `taker_fee_bps` 300, `maker_rebate_bps` 0,

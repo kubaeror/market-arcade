@@ -16,6 +16,7 @@ pub mod content;
 pub mod director;
 pub mod gazette;
 pub mod leagues;
+pub mod narratives;
 pub mod news;
 mod notifications;
 pub(crate) use notifications::StartNotifyScope;
@@ -37,9 +38,12 @@ pub use director::MAX_FEE_CUT_BPS;
 pub use news::{format_pct_bps, format_usd, sanitize_plain};
 pub use state::{
     AnalystState, BOOM_GROWTH_PHASE_BPS, BoomRecord, BoomRuntime, ConsensusSnapshot, DailyRecap,
-    DivisionWeekResult, EventEffects, FirmReportInput, FirmReportRecord, GazetteIssue,
-    GazetteNpcRivalRow, KnownEventView, LeagueMembership, LeagueRow, LeagueState, LeagueWeekRecord,
-    LeaguesState, MacroState, NewsArticle, NpcRivalryDailyGuard, NpcRivalryRecord,
+    DivisionWeekResult, EventEffects, FactionRecord, FactionView, FirmReportInput,
+    FirmReportRecord, GazetteIssue, GazetteNpcRivalRow, InterFactionFlowRecord,
+    InterFactionFlowView, KnownEventView, LeagueMembership, LeagueRow, LeagueState,
+    LeagueWeekRecord, LeaguesState, LegacyHallEntry, LegacyHallEntryView, LegacyHallView,
+    MacroState, NarrativeArcRecord, NarrativeArcView, NarrativesState, NarrativesView, NewsArticle,
+    NpcChallengeRecord, NpcChallengeView, NpcRivalryDailyGuard, NpcRivalryRecord,
     NpcRivalrySnapshot, NpcRivalryStats, NpcRivalryView, ObituaryRecord, RumorRecord,
     SentimentPoll, SignalBoardOverview, SignalBoardState, SignalDelivery, SignalRecord,
     SignalStream, SignalView, WeekSnapshot, WireEntry, WorldEvent, WorldEventsState,

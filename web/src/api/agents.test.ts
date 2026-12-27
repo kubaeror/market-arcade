@@ -59,6 +59,11 @@ describe('generated-agent API clients', () => {
     await agentsApi.profile('firm / name')
     expect(String(fetchMock.mock.calls[0]?.[0])).toBe('/api/agents/firm%20%2F%20name')
 
+    await agentsApi.narratives()
+    expect(String(fetchMock.mock.calls[1]?.[0])).toBe('/api/narratives')
+    await agentsApi.legacyHall()
+    expect(String(fetchMock.mock.calls[2]?.[0])).toBe('/api/legacy-hall')
+
     await leagueApi.leaderboard({
       type: 'bots',
       division: '  gold  ',
@@ -68,7 +73,7 @@ describe('generated-agent API clients', () => {
       limit: 0,
       cursor: ` ${'x'.repeat(201)} `,
     })
-    const url = new URL(String(fetchMock.mock.calls[1]?.[0]), 'http://localhost')
+    const url = new URL(String(fetchMock.mock.calls[3]?.[0]), 'http://localhost')
     expect(url.pathname).toBe('/api/leaderboard')
     expect(url.searchParams.get('type')).toBe('bots')
     expect(url.searchParams.get('division')).toBe('gold')

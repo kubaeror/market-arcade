@@ -58,6 +58,16 @@ pub struct LeaguesState {
     /// Last processed NPC rivalry refresh tick (idempotency guard).
     #[serde(default)]
     pub last_npc_rivalry_tick: Option<u64>,
+    /// Bounded NPC-vs-NPC challenge records driven by active rivalries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub npc_challenges: Vec<NpcChallengeRecord>,
+    /// Serial for NPC challenge ids.
+    #[serde(default = "one")]
+    pub next_npc_challenge_serial: u64,
+    /// Config-gated T33 faction/syndicate, flow and legacy hall state
+    /// (omitted while empty so disabled configs leave snapshots clean).
+    #[serde(default, skip_serializing_if = "NarrativesState::is_empty")]
+    pub narratives: NarrativesState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -392,6 +402,8 @@ pub struct NpcRivalryDailyGuard {
     #[serde(default)]
     pub last_story_day: Option<u64>,
     #[serde(default)]
+    pub last_challenge_day: Option<u64>,
+    #[serde(default)]
     pub last_seen_ms: i64,
 }
 
@@ -505,3 +517,65 @@ pub struct NpcRivalryStats {
     pub max_intensity_bps: i64,
     pub tracked_shared_skus: usize,
 }
+
+/// Maximum bounded NPC-vs-NPC challenges retained.
+pub const MAX_NPC_CHALLENGES: usize = 128;
+/// Maximum active NPC challenges per firm.
+pub const MAX_NPC_CHALLENGES_PER_FIRM: usize = 2;
+
+/// Persisted NPC-vs-NPC challenge driven by real rivalry stats.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct NpcChallengeRecord {
+    pub id: String,
+    pub key: String,
+    pub firm_a: String,
+    pub firm_b: String,
+    pub challenger: String,
+    pub challenged: String,
+    #[serde(default)]
+    pub kind: String,
+    /// `active`, `resolved` or `archived`.
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub target_bps: i64,
+    #[serde(default)]
+    pub challenger_value_bps: i64,
+    #[serde(default)]
+    pub challenged_value_bps: i64,
+    #[serde(default)]
+    pub created_at_ms: i64,
+    #[serde(default)]
+    pub resolved_at_ms: Option<i64>,
+    #[serde(default)]
+    pub updated_at_ms: i64,
+    #[serde(default)]
+    pub resolution: String,
+}
+
+/// Public projection of one NPC-vs-NPC challenge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct NpcChallengeView {
+    pub id: String,
+    pub key: String,
+    pub firm_a: String,
+    pub firm_b: String,
+    pub firm_a_name: String,
+    pub firm_b_name: String,
+    pub challenger: String,
+    pub challenged: String,
+    pub challenger_name: String,
+    pub challenged_name: String,
+    pub kind: String,
+    pub status: String,
+    pub target_bps: i64,
+    pub challenger_value_bps: i64,
+    pub challenged_value_bps: i64,
+    pub created_at_ms: i64,
+    pub resolved_at_ms: Option<i64>,
+    pub updated_at_ms: i64,
+    pub resolution: String,
+}
+
+// T33 narrative state types (defined in narratives.rs, re-exported here via social).
+include!("narratives_state.rs");
