@@ -621,6 +621,7 @@ fn live_marks_and_portfolio_history_reflect_market_moves_without_profile_actions
     );
 
     // Day boundary sample uses live marks.
+    let pred_at_boundary = world.live_prediction_value_cents(&profile);
     let next_day = world.world_time_ms + 86_400_000;
     world.world_time_ms = next_day;
     world.on_day_boundary(next_day);
@@ -628,7 +629,7 @@ fn live_marks_and_portfolio_history_reflect_market_moves_without_profile_actions
     let latest = history.last().expect("history sample");
     assert_eq!(latest.world_time_ms, next_day);
     assert_eq!(latest.inventory_value_cents, moved_live);
-    assert_eq!(latest.prediction_value_cents, pred_after);
+    assert_eq!(latest.prediction_value_cents, pred_at_boundary);
     assert_eq!(latest.net_worth_cents, live_net_worth);
     assert!(
         latest.net_worth_cents > history[0].net_worth_cents,

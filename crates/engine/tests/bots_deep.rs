@@ -1186,9 +1186,17 @@ fn deeper_bot_paths_respect_promo_caps_and_no_free_money_invariants() {
         promo_qty_after, promo_qty_before,
         "unboxer must not buy negative-EV promo container"
     );
+    let recorded_sale_proceeds: i64 = world
+        .tape
+        .entries
+        .iter()
+        .filter(|entry| entry.seller_id == unboxer.actor_id && entry.sku != container_sku)
+        .map(|entry| entry.gross_cents.max(0))
+        .fold(0i64, i64::saturating_add);
     assert!(
-        world.venue_balance(&unboxer.actor_id, Wallet::Vault) <= unboxer_vault_before,
-        "unboxer must not increase Vault via a low-EV promo container"
+        world.venue_balance(&unboxer.actor_id, Wallet::Vault)
+            <= unboxer_vault_before.saturating_add(recorded_sale_proceeds),
+        "unboxer must not increase Vault beyond recorded non-container sale proceeds"
     );
     assert!(
         !world.tape.entries.iter().any(|entry| {

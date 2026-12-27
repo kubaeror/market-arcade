@@ -750,6 +750,14 @@ pub const fn regime_spread_multiplier_bps(regime: &str) -> i64 {
     }
 }
 
+/// Maximum persisted frozen-agent tombstones retained: four per configured
+/// archive slot plus fixed founder/reserve headroom. Shared by lifecycle
+/// pruning and harness archive-cap invariants so both enforce the same bound.
+#[must_use]
+pub const fn frozen_agent_cap(max_archived: usize) -> usize {
+    max_archived.saturating_mul(4).saturating_add(64)
+}
+
 /// Deterministic archetype cadence in ticks between active decisions.
 #[must_use]
 pub const fn archetype_cadence(archetype: &str) -> u64 {

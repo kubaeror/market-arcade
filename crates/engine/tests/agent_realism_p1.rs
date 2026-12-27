@@ -558,14 +558,14 @@ fn hostile_snapshot_hydration_clamps_t32_state_and_bounds_dtos() {
                 format!("slug-{index}")
             });
             bot.rebrand_history.push(AgentRebrandRecord {
-                at_ms: future_ms + i64::try_from(index).unwrap_or(0),
+                at_ms: future_ms + i64::from(index),
                 old_name: format!("Old {index}"),
                 old_slug: format!("old-{index}"),
                 new_name: "New".to_string(),
                 new_slug: "new".to_string(),
             });
             bot.career_history.push(AgentCareerEvent {
-                at_ms: future_ms + i64::try_from(index).unwrap_or(0),
+                at_ms: future_ms + i64::from(index),
                 kind: if index % 4 == 0 {
                     "bogus".to_string()
                 } else if index % 2 == 0 {
@@ -883,7 +883,7 @@ fn npc_challenge_actions_resolve_decline_expire_and_preserve_accounts() {
     let key = initial.key.clone();
     let challenge_id = initial.id.clone();
     let challenger = initial.challenger.clone();
-    let challenged = initial.challenged.clone();
+    let rival_b = initial.challenged.clone();
     let challenger_actor = world.firm_actor_id(&challenger).expect("challenger actor");
     let initial_accounts = world.venue_accounts.accounts.clone();
     let initial_ledger_len = world.ledger.len();
@@ -943,7 +943,7 @@ fn npc_challenge_actions_resolve_decline_expire_and_preserve_accounts() {
     // Propose + accept + deterministic challenged_won resolution from the
     // opposite side's real dominance (the original challenger now leads).
     let incoming = world
-        .propose_npc_challenge(&challenged, &challenger, resolve_at + TICK_MS)
+        .propose_npc_challenge(&rival_b, &challenger, resolve_at + TICK_MS)
         .expect("proposed incoming challenge");
     assert_eq!(incoming.status, "offered");
     let accepted = world

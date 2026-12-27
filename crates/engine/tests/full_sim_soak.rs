@@ -12,7 +12,7 @@ use domain::content::config::GameConfig;
 use domain::enums::Difficulty;
 use engine::economy::money_supply;
 use engine::invariants::{INVARIANT_REGISTRY, InvariantScope, check_world};
-use engine::sim::bots::BotVenue;
+use engine::sim::{DeadlineStage, bots::BotVenue};
 use engine::world::{World, initialize_new_world};
 
 const T0: i64 = 1_700_006_400_000;
@@ -84,7 +84,9 @@ fn assert_full_invariants(world: &World, label: &str, sample_limit: usize) {
     );
     assert_eq!(
         deadlines.stage_runs,
-        deadlines.ticks.saturating_mul(13),
+        deadlines
+            .ticks
+            .saturating_mul(u64::try_from(DeadlineStage::ALL.len()).unwrap_or(0)),
         "{label}: deadline stage count"
     );
 }
@@ -271,7 +273,10 @@ fn population_1k_default_and_2k_stress_snapshot_and_tick_budgets_release() {
         world.advance_ticks(4);
         let tick_ms = tick_start.elapsed().as_millis();
         assert_eq!(world.deadline_metrics().ticks, 4);
-        assert_eq!(world.deadline_metrics().stage_runs, 4 * 13);
+        assert_eq!(
+            world.deadline_metrics().stage_runs,
+            4 * u64::try_from(DeadlineStage::ALL.len()).unwrap_or(0)
+        );
         assert_eq!(world.deadline_metrics().late_skips, 0);
         assert_eq!(world.deadline_metrics().missed_stage_ticks, 0);
         let counters = world.bot_scheduler_counters();

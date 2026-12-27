@@ -120,6 +120,14 @@ impl World {
         }
         self.world_events.last_tick_index = Some(tick_index);
         let now = tick_end_ms;
+        let revision_before = self.revision;
+        let applied_before = self.world_events.applied_event_ids.len();
+        let unfinalized_before = self
+            .world_events
+            .events
+            .iter()
+            .filter(|event| !event.finalized)
+            .count();
         let day = day_index(now);
         let week = week_index(now);
         // Settle the completed week BEFORE the day-boundary watermark refresh,
@@ -144,12 +152,25 @@ impl World {
         self.sync_active_event_kinds(now);
         // World-event/reference shocks can move Vault retail asks and active
         // promo caps after the Market tick sweep; refresh derived desk quotes
-        // and re-cancel stale overpriced automated bids/wanted ads so
-        // book/cap invariants hold at the tick boundary.
-        self.requote_liquidity(now);
-        self.cancel_overpriced_automated_buy_orders_tick(now);
-        self.cancel_undervalued_automated_sell_orders_tick(now);
-        self.cancel_overpriced_automated_wanted_ads_tick(now);
+        // and re-cancel stale overpriced automated bids/wanted ads only when
+        // this tick actually changed the event/boom/promo/reference state,
+        // avoiding a full duplicate sweep on every ordinary tick.
+        let caps_changed = !self.world_events.active_booms.is_empty()
+            || self.revision != revision_before
+            || self.world_events.applied_event_ids.len() != applied_before
+            || self
+                .world_events
+                .events
+                .iter()
+                .filter(|event| !event.finalized)
+                .count()
+                != unfinalized_before;
+        if caps_changed {
+            self.requote_liquidity(now);
+            self.cancel_overpriced_automated_buy_orders_tick(now);
+            self.cancel_undervalued_automated_sell_orders_tick(now);
+            self.cancel_overpriced_automated_wanted_ads_tick(now);
+        }
     }
 
     /// Alias exposed for Task 11 tick orchestrator.

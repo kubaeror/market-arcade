@@ -31,28 +31,31 @@ no repository secrets (only the throwaway Postgres service credentials).
 
 Jobs:
 
-- **`rust-slow`** (90-minute job timeout): runs the ignored/release tests
-  sequentially against the Postgres service with `TEST_DATABASE_URL`:
-  1. `cargo test --locked --release -p persistence --test postgres_store -- --ignored --nocapture`
-  2. `cargo test --locked --release -p server --test postgres_bootstrap -- --ignored --nocapture`
-  3. `cargo test --locked --release -p server --test perf -- --ignored --nocapture`
+- **`rust-slow`** (60-minute job timeout; step timeout sum 50 minutes): runs
+  ignored/release tests sequentially against the Postgres service with
+  `TEST_DATABASE_URL`:
+  1. `cargo test --locked --release -p persistence --test postgres_store -- --ignored --nocapture` (step timeout 10m)
+  2. `cargo test --locked --release -p server --test postgres_bootstrap -- --ignored --nocapture` (step timeout 10m)
+  3. `cargo test --locked --release -p server --test perf -- --ignored --nocapture` (step timeout 20m)
   4. `cargo test --locked --release -p engine --test sim_flow -- --ignored --nocapture`
-     (30-day catch-up budget benchmark)
-  5. `cargo test --locked --release -p engine --test full_sim_invariants -- --nocapture`
-     (fast full-sim invariant matrix, step timeout 10m)
-  6. `cargo test --locked --release -p engine --test speed_fairness -- --nocapture`
-     (x1/x1000/chunked replay and deadline fairness, step timeout 15m)
-  7. `cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1`
+     (30-day catch-up and throughput benchmarks; step timeout 10m)
+  Logs tee to `nightly-logs/*.log` and upload as artifact `nightly-rust-logs`
+  (14-day retention, also on failure).
+- **`rust-harness`** (60-minute job timeout; step timeout sum 50 minutes):
+  1. `cargo test --locked --release -p engine --test full_sim_invariants -- --nocapture`
+     (full-sim invariant matrix, step timeout 10m)
+  2. `cargo test --locked --release -p engine --test speed_fairness -- --nocapture`
+     (x1/x1000/chunked replay and deadline fairness, step timeout 10m)
+  3. `cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1`
      (7-day week soak, 1k default/2k stress scale, x1000 replay/catch-up
-     equivalence; step timeout 25m)
-  8. `cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1`
-     (release boom lifecycle bounds, 1k/2k compressed+uncompressed snapshot
-     budgets and full-catalog machine-readable JSON matrix; step timeout 20m)
-  9. `cargo run --locked --release --quiet -p importer -- harness --json --data-dir data`
-     (full-catalog machine-readable short harness summary; step timeout 20m)
-  Each step has its own timeout, tees output to `nightly-logs/*.log`, and the
-  logs are uploaded as artifact `nightly-rust-logs` (14-day retention, also on
-  failure).
+     equivalence; step timeout 15m)
+  4. `cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1`
+     (release boom lifecycle bounds with normal event mix, full-catalog
+     all-tradable invariant sweep, 1k/2k compressed+uncompressed snapshot
+     budgets and full-catalog machine-readable JSON matrix; step timeout 15m)
+  The JSON matrix probe is the single full-catalog harness run; there is no
+  duplicate separate `harness --json` step. Logs upload as artifact
+  `nightly-harness-logs` (14-day retention).
 - **`harness-long`** (45-minute job timeout): `cargo run --locked --release
   -p importer -- harness --long --data-dir data` (2 simulated weeks per
   difficulty), step timeout 35 minutes, log artifact
@@ -79,8 +82,12 @@ per-check `invariant_matrix` plus 1k/2k compressed/uncompressed snapshot
 metrics, population bands, venue fills/volume and timings. Fully issued lazy
 desk ask ladders restock deterministically at the sparse requote boundary so
 two-sided account-owned coverage holds through multi-day runs while supply
-still materializes concretely per fill. Deep checks run on agent, stress, boom
-and promo-loop worlds; the promo-loop expiry probe
+still materializes concretely per fill. The 1k/2k scale and 7-day soak tests
+use the curated deterministic fixture for runtime feasibility; full-catalog
+coverage comes from the short release harness, its sampled per-scenario matrix
+and the ignored all-tradable sweep, so full-catalog 1k/2k snapshot
+extrapolation remains a documented T60/T61 pre-release risk. Deep checks run
+on agent, stress, boom and promo-loop worlds; the promo-loop expiry probe
 intentionally jumps projected time, so it still checks accounting/ledger/
 snapshot/archive/wealth and deadline stage-run/late-skip bounds while allowing
 the skipped-gap missed-tick counter (contiguous deadline exactness is enforced
@@ -101,15 +108,27 @@ cargo test --locked --release -p engine --test full_sim_soak -- --ignored --noca
 cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1
 ```
 
-`cargo test --workspace` contains no unmarked multi-day soak/1k/2k tests:
-all heavy soak/scale/snapshot-budget/full-catalog boom/JSON harness probes
-are `#[ignore]` and run only in the nightly release steps above with explicit
-timeouts inside the existing 90-minute Rust / 45-minute nightly budgets.
+Sticker Boom lifecycle bounds are calibrated under the full event mix: the
+scenario does not clear or replace scheduled flash/macro/world events and
+records live event-mix counts in `BoomMetrics.notes` for regression checks.
+The ignored release `full_harness` all-tradable probe runs
+`check_harness_invariants_full` over the committed 38k catalog after a tick and
+reports coverage/check samples/timing. `sim_flow` throughput benchmarks are
+`#[ignore]` release tests with hardware-calibrated budgets anchored to the
+shared-runner baseline at BASE `a4705dbb` and HEAD (x1000 day 8.1 s vs 15 s
+budget, 7-day catch-up 51 s vs 90 s, 30-day catch-up 233 s vs 420 s), keeping
+~1.8x headroom while preserving tick/invariant assertions.
+`cargo test --workspace` contains no unmarked multi-day soak/1k/2k or
+wall-clock benchmark assertions: all heavy soak/scale/snapshot-budget/
+full-catalog boom/all-tradable/JSON harness probes and throughput benchmarks
+are `#[ignore]` and run only in the bounded 60-minute `rust-harness` /
+`rust-slow` release jobs above (and the 45-minute `harness-long` job).
 
 The short CI harness runs in release mode against the full 38k catalog (debug
-mode exceeds the PR job budget); it runs in ~6 minutes once the release
-binary is built (measured 365.6 s locally with full deep invariant checks),
-within the 20-minute step limit.
+mode exceeds the PR job budget); it runs in ~5 minutes once the release binary
+is built (measured 304.7 s `total_ms` for the full-catalog JSON harness and
+368.1 s for all four release `full_harness` probes locally), well within the
+20-minute CI step and 15-minute nightly probe limits.
 
 **Web E2E repeat is intentionally not duplicated nightly.** PR CI already runs
 the full Chromium E2E suite on every change; a nightly repeat-each run would
@@ -385,8 +404,9 @@ Measured next step (after the nightly workflow has run green for a few days):
   and ignored-test coverage reporting are tracked separately.
 - **Rust coverage:** deferred as described above.
 - **Nightly artifact inspection:** if a nightly step fails, download the
-  `nightly-rust-logs` / `nightly-harness-long-logs` artifact and check the
-  captured output; local equivalents are the commands in the table below.
+  matching `nightly-rust-logs` / `nightly-harness-logs` /
+  `nightly-harness-long-logs` artifact and check the captured output; local
+  equivalents are the commands in the table below.
 
 ## Long-gate execution guidance
 

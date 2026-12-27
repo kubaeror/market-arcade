@@ -2249,7 +2249,18 @@ fn non_profile_wanted_participants_credit_existing_accounts_without_mint() {
             T0,
         )
         .expect("actor ad");
-    assert_eq!(world.venue_balance(poster, Wallet::Vault), 900);
+    let expected_actor_price = engine::vault::sku_quote(&world, STICKER, None)
+        .expect("sticker quote")
+        .sale_cents
+        .clamp(1, 100);
+    assert_eq!(
+        expiring.price_per_unit_cents, expected_actor_price,
+        "non-profile wanted ads cap their price at the current Vault retail ask"
+    );
+    assert_eq!(
+        world.venue_balance(poster, Wallet::Vault),
+        1_000 - expected_actor_price
+    );
     world.world_time_ms = expiring.expires_at_ms + 1;
     let err = world
         .fulfill_wanted_ad_as(
@@ -2296,7 +2307,15 @@ fn non_profile_wanted_participants_credit_existing_accounts_without_mint() {
             world.world_time_ms,
         )
         .expect("tick ad");
-    assert_eq!(world.venue_balance(poster, Wallet::Vault), 900);
+    let expected_tick_price = engine::vault::sku_quote(&world, STICKER, None)
+        .expect("sticker quote")
+        .sale_cents
+        .clamp(1, 100);
+    assert_eq!(tick_ad.price_per_unit_cents, expected_tick_price);
+    assert_eq!(
+        world.venue_balance(poster, Wallet::Vault),
+        1_000 - expected_tick_price
+    );
     let tick_end = tick_ad.expires_at_ms + 1;
     world.world_time_ms = tick_end;
     world.on_venues_tick(tick_end);

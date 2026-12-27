@@ -522,7 +522,12 @@ pub(crate) fn update_touched_dynamics(
         .saturating_add(bounded_move)
         .clamp(baseline.collar_min_cents, baseline.collar_max_cents)
         .max(min_price);
-    state.last_dynamics_tick = tick;
+    // Mark recency only when dynamics actually moved the reference; refreshing
+    // every touched entry to the same tick collapses sparse-map eviction to
+    // arbitrary SKU order and can drop a just-shocked reference state.
+    if state.reference_price_cents != current {
+        state.last_dynamics_tick = tick;
+    }
 }
 
 impl World {

@@ -1553,7 +1553,10 @@ fn archive_prune_keeps_frozen_guard_sweeps_accounts_and_bounds_state() {
     assert_eq!(world.former_agent_count(), 2);
     assert!(
         world.bots.frozen_agents.len()
-            <= world.rules.simulation.population.max_archived as usize * 4 + 64,
+            <= engine::sim::bots::frozen_agent_cap(
+                usize::try_from(world.rules.simulation.population.max_archived)
+                    .unwrap_or(usize::MAX)
+            ),
         "frozen markers bounded"
     );
     assert!(

@@ -15,7 +15,7 @@ use engine::WorldError;
 use engine::economy::{ExternalFundingKind, fund_external_contribution, money_supply};
 use engine::invariants::{INVARIANT_REGISTRY, InvariantScope, check_world};
 use engine::market::requests::OrderRequest;
-use engine::sim::bots::BotVenue;
+use engine::sim::{DeadlineStage, bots::BotVenue};
 use engine::vault::{
     BuybackLineRequest, BuybackRequest, CheckoutLineRequest, CheckoutRequest, sku_quote,
 };
@@ -115,11 +115,15 @@ fn assert_registry(world: &World, label: &str, sample_limit: usize) {
 
 fn assert_deadline_pipeline(world: &World, expected_ticks: u64) {
     let deadlines = world.deadline_metrics();
+    let stage_count = DeadlineStage::ALL.len();
     assert_eq!(deadlines.ticks, expected_ticks);
-    assert_eq!(deadlines.stage_runs, expected_ticks * 13);
+    assert_eq!(
+        deadlines.stage_runs,
+        expected_ticks * u64::try_from(stage_count).unwrap_or(0)
+    );
     assert_eq!(deadlines.late_skips, 0);
     assert_eq!(deadlines.missed_stage_ticks, 0);
-    assert_eq!(world.deadline_last_tick_stats().stages.len(), 13);
+    assert_eq!(world.deadline_last_tick_stats().stages.len(), stage_count);
 }
 
 #[test]
