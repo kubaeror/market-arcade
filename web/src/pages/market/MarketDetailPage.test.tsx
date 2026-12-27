@@ -62,6 +62,8 @@ const summary: MarketItemSummary = {
   preview_stickers: [
     { slot: 0, sticker_sku: 'sticker-34_stack', name: 'Sticker | Banana', image: 'sticker-34.png', value_cents: 33 },
   ],
+  sticker_slots: 5,
+  sticker_slots_free: 4,
   delivery_lock_ms: 1_800_000,
   promo_purchase: false,
 }
@@ -290,6 +292,8 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     expect(screen.getByText('0.0420')).toBeInTheDocument()
     expect(screen.getByTestId('market-detail-float-badges')).toHaveTextContent('Top 1% of range')
     expect(screen.getByText('Sticker | Banana')).toBeInTheDocument()
+    expect(screen.getByText('1/5')).toBeInTheDocument()
+    expect(screen.queryByText('1/4')).not.toBeInTheDocument()
     expect(screen.getAllByText('Test Collection').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole('link', { name: /Trade/ })).toHaveAttribute(
       'href',
@@ -301,6 +305,27 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     expect(await screen.findByRole('heading', { name: 'Similar items' })).toBeInTheDocument()
     expect(await screen.findByRole('link', { name: /View.*AK-47 \| Similar Skin/ })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'Order ticket' })).toBeInTheDocument()
+  })
+
+  it('shows five sticker slots for default equipment weapon skins (Zeus x27)', async () => {
+    const equipmentDetail: MarketItemDetail = {
+      ...detail,
+      sku: 'skin-9446ef74272b_fn_normal',
+      name: 'Zeus x27 | Charged Up',
+      base_name: 'Zeus x27 | Charged Up',
+      category: 'equipment',
+      category_name: 'Equipment',
+      preview_stickers: [],
+    }
+    delete equipmentDetail.sticker_slots
+    delete equipmentDetail.sticker_slots_free
+    stubApi(equipmentDetail)
+    renderPage()
+    expect(
+      await screen.findByRole('heading', { name: 'Zeus x27 | Charged Up' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('0/5')).toBeInTheDocument()
+    expect(screen.queryByText('0/0')).not.toBeInTheDocument()
   })
 
   it('suppresses false float, percentile and range badges for floatless market detail', async () => {
@@ -411,6 +436,84 @@ describe('MarketDetailPage CS.MONEY layout', () => {
     await user.click(screen.getByRole('button', { name: 'Order ticket' }))
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled())
     expect(screen.getByTestId('order-ticket')).toBeVisible()
+  })
+
+  it('clicking an executable depth level prefills the order ticket and replaces the display-only panel', async () => {
+    const executableBook = {
+      sku: SKU,
+      executable: true,
+      source: 'liquidity_desk',
+      generation: 7,
+      revision: 3,
+      mid_cents: 9_450,
+      spread_bps: 100,
+      bids: [
+        {
+          level: 1,
+          price_cents: 9_400,
+          qty: 2,
+          cumulative_qty: 2,
+          order_count: 1,
+          offers: [
+            {
+              quote_id: 'dq_bid_1',
+              order_id: null,
+              owner_actor_id: 'bot_tide',
+              owner_label: 'Tide Desk',
+              source: 'liquidity_desk',
+              price_cents: 9_400,
+              qty: 2,
+              executable: true,
+              generation: 7,
+              revision: 3,
+              issued_tick: 1,
+              expires_tick: 6,
+              ttl_ticks: 5,
+              expires_at_ms: 1_766_210_300_000,
+              level: 1,
+            },
+          ],
+        },
+      ],
+      asks: [
+        {
+          level: 1,
+          price_cents: 10_250,
+          qty: 3,
+          cumulative_qty: 3,
+          order_count: 1,
+          offers: [
+            {
+              quote_id: 'dq_ask_1',
+              order_id: null,
+              owner_actor_id: 'bot_meridian',
+              owner_label: 'Meridian Desk',
+              source: 'liquidity_desk',
+              price_cents: 10_250,
+              qty: 3,
+              executable: true,
+              generation: 7,
+              revision: 3,
+              issued_tick: 1,
+              expires_tick: 6,
+              ttl_ticks: 5,
+              expires_at_ms: 1_766_210_300_000,
+              level: 1,
+            },
+          ],
+        },
+      ],
+    }
+    stubApi({ ...detail, indicative_book: undefined, executable_book: executableBook })
+    const user = userEvent.setup()
+    renderPage()
+    expect(await screen.findByTestId('market-depth-panel')).toBeInTheDocument()
+    expect(screen.queryByTestId('indicative-book-panel')).not.toBeInTheDocument()
+    expect(screen.getByText('Meridian Desk')).toBeInTheDocument()
+    await user.click(screen.getByTestId('depth-level-ask-1'))
+    expect(await screen.findByTestId('order-ticket')).toBeVisible()
+    expect(screen.getByLabelText('Limit price')).toHaveValue('102.50')
+    expect(screen.getByLabelText('Quantity (exact)')).toHaveValue('3')
   })
 
   it('falls back to price-only detail when best ask quantity is null or zero', async () => {

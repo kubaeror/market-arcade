@@ -9,12 +9,14 @@
 //! - [`builder`]: source + selection → catalog model
 //! - [`images`]: verified image caching and original SVG placeholder
 //! - [`validate`]: catalog/image invariant validator
+//! - [`audit`]: offline deterministic catalog audit and drift report
 //! - [`docs`]: `docs/CATALOG.md` generator
 //! - [`import`]: `import-catalog` orchestration
 //! - [`content`]: content data pack generation and validation (config,
 //!   contacts, quests, events, office, firms)
 //! - [`games`]: games case artifact generation/validation and `docs/GAMES.md`
 
+pub mod audit;
 pub mod builder;
 pub mod content;
 pub mod docs;

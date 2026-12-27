@@ -18,8 +18,30 @@ pub const TRADE_DESK_PARTNER_ID: &str = "trade_desk";
 pub const CONTACT_PREFIX: &str = "contact_";
 /// Partner id prefix for bot partners.
 pub const BOT_PREFIX: &str = "bot_";
+/// Generic legacy venue seed actors. They remain standalone venue
+/// participants and are never aliases/accounts of named simulation firms.
+pub const LEGACY_VENUE_BOT_ACTORS: [&str; 4] =
+    ["bot_collector", "bot_flipper", "bot_whale", "bot_sniper"];
 /// Partner id prefix for other local profiles.
 pub const PROFILE_PREFIX: &str = "profile_";
+
+/// Whether `actor_id` is one of the generic legacy venue seed bots.
+#[must_use]
+pub fn is_legacy_venue_seed_actor(actor_id: &str) -> bool {
+    LEGACY_VENUE_BOT_ACTORS.contains(&actor_id)
+}
+
+/// Public display label for one generic legacy venue seed bot actor.
+#[must_use]
+pub fn legacy_venue_bot_label(actor_id: &str) -> Option<&'static str> {
+    match actor_id {
+        "bot_collector" => Some("Collector Fund Bot"),
+        "bot_flipper" => Some("Flipper Bot"),
+        "bot_whale" => Some("Whale Bot"),
+        "bot_sniper" => Some("Sniper Bot"),
+        _ => None,
+    }
+}
 
 /// Deterministic actor id for a contact (inventory owner, partner, desk).
 #[must_use]
@@ -217,48 +239,66 @@ impl crate::world::World {
             .unwrap_or(1)
     }
 
-    /// Ensures a non-profile actor has a seeded finite account.
-    pub fn ensure_venue_account(&mut self, actor_id: &str) -> ActorVenueAccount {
-        if let Some(account) = self.venue_accounts.accounts.get(actor_id) {
-            return *account;
-        }
-        let (default_market, vault_cents) = if actor_id.starts_with("quiet_") {
-            (0, 750_000)
-        } else if actor_id.starts_with(CONTACT_PREFIX) {
-            (5_000_000, 3_000_000)
-        } else if actor_id.starts_with(BOT_PREFIX) {
-            (1_000_000, 1_000_000)
-        } else {
-            (500_000, 500_000)
-        };
-        let market_cents = self
-            .market
-            .actor_cash
-            .get(actor_id)
-            .copied()
-            .unwrap_or(default_market);
-        let account = ActorVenueAccount {
-            market_cents,
-            vault_cents,
-        };
+    /// Returns an existing finite non-profile actor account. Never
+    /// auto-provisions or funds unknown actors: callers must explicitly open a
+    /// zero account and fund it through the tracked external ledger.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::ProfileNotFound`] when `actor_id` has no explicit
+    /// venue account.
+    pub fn ensure_venue_account(
+        &mut self,
+        actor_id: &str,
+    ) -> Result<ActorVenueAccount, WorldError> {
         self.venue_accounts
             .accounts
-            .insert(actor_id.to_string(), account);
-        self.market
-            .actor_cash
-            .insert(actor_id.to_string(), market_cents);
-        account
+            .get(actor_id)
+            .copied()
+            .ok_or(WorldError::ProfileNotFound)
     }
 
-    /// Balance of `actor_id` in `wallet` (profiles, Trade Desk sub-wallet or
-    /// finite non-profile account).
+    /// Whether `actor_id` already owns `wallet` (profiles, built-in house
+    /// accounts or a finite non-profile venue account). Transfer helpers use
+    /// this to refuse auto-creating/funding missing accounts.
+    #[must_use]
+    pub fn venue_account_exists(&self, actor_id: &str, wallet: Wallet) -> bool {
+        if self.profile(actor_id).is_some() {
+            return true;
+        }
+        if wallet == Wallet::Vault
+            && matches!(
+                actor_id,
+                crate::vault::state::HOUSE_RETAIL_ACTOR
+                    | crate::vault::state::HOUSE_TRADE_DESK_ACTOR
+                    | crate::vault::state::HOUSE_TREASURY_ACTOR
+            )
+        {
+            return true;
+        }
+        self.venue_accounts.accounts.contains_key(actor_id)
+    }
+
+    /// Balance of `actor_id` in `wallet` (profiles, house books or finite
+    /// non-profile account).
     #[must_use]
     pub fn venue_balance(&self, actor_id: &str, wallet: Wallet) -> i64 {
         if let Some(profile) = self.profile(actor_id) {
             return profile.balance(wallet);
         }
-        if actor_id == HOUSE_TRADE_DESK_ACTOR && wallet == Wallet::Vault {
-            return self.vault.house.trade_desk.cash_cents;
+        if wallet == Wallet::Vault {
+            match actor_id {
+                crate::vault::state::HOUSE_TRADE_DESK_ACTOR => {
+                    return self.vault.house.trade_desk.cash_cents;
+                }
+                crate::vault::state::HOUSE_RETAIL_ACTOR => {
+                    return self.vault.house.retail.cash_cents;
+                }
+                crate::vault::state::HOUSE_TREASURY_ACTOR => {
+                    return self.vault.house.treasury.reserve_cents;
+                }
+                _ => {}
+            }
         }
         self.venue_accounts
             .accounts
@@ -287,23 +327,43 @@ impl crate::world::World {
             *slot = next;
             return Ok(next);
         }
-        if actor_id == HOUSE_TRADE_DESK_ACTOR && wallet == Wallet::Vault {
-            let cash = self.vault.house.trade_desk.cash_cents;
-            let next = cash.saturating_add(delta);
-            if next < 0 {
-                return Err(WorldError::InsufficientFunds {
-                    required_cents: delta.saturating_abs(),
-                    available_cents: cash,
-                });
+        if wallet == Wallet::Vault {
+            let slot_balance = match actor_id {
+                crate::vault::state::HOUSE_TRADE_DESK_ACTOR => {
+                    Some(self.vault.house.trade_desk.cash_cents)
+                }
+                crate::vault::state::HOUSE_RETAIL_ACTOR => Some(self.vault.house.retail.cash_cents),
+                crate::vault::state::HOUSE_TREASURY_ACTOR => {
+                    Some(self.vault.house.treasury.reserve_cents)
+                }
+                _ => None,
+            };
+            if let Some(cash) = slot_balance {
+                let next = cash.saturating_add(delta);
+                if next < 0 {
+                    return Err(WorldError::InsufficientFunds {
+                        required_cents: delta.saturating_abs(),
+                        available_cents: cash,
+                    });
+                }
+                match actor_id {
+                    crate::vault::state::HOUSE_TRADE_DESK_ACTOR => {
+                        self.vault.house.trade_desk.cash_cents = next;
+                    }
+                    crate::vault::state::HOUSE_RETAIL_ACTOR => {
+                        self.vault.house.retail.cash_cents = next;
+                    }
+                    crate::vault::state::HOUSE_TREASURY_ACTOR => {
+                        self.vault.house.treasury.reserve_cents = next;
+                    }
+                    _ => {}
+                }
+                return Ok(next);
             }
-            self.vault.house.trade_desk.cash_cents = next;
-            return Ok(next);
         }
-        let account = self
-            .venue_accounts
-            .accounts
-            .entry(actor_id.to_string())
-            .or_default();
+        let Some(account) = self.venue_accounts.accounts.get_mut(actor_id) else {
+            return Err(WorldError::ProfileNotFound);
+        };
         let slot = match wallet {
             Wallet::Market => &mut account.market_cents,
             Wallet::Vault => &mut account.vault_cents,
@@ -341,8 +401,9 @@ impl crate::world::World {
         if amount_cents <= 0 {
             return Ok(self.venue_balance(actor_id, wallet));
         }
+        let is_profile = self.profile(actor_id).is_some();
         let after = self.mutate_venue_balance(actor_id, wallet, -amount_cents)?;
-        if self.profile(actor_id).is_some() {
+        if is_profile {
             self.push_ledger(
                 actor_id,
                 wallet,
@@ -353,6 +414,8 @@ impl crate::world::World {
                 note,
                 now_ms,
             );
+        } else {
+            self.refresh_agent_accounting_if_bot(actor_id);
         }
         Ok(after)
     }
@@ -372,10 +435,11 @@ impl crate::world::World {
         if amount_cents <= 0 {
             return self.venue_balance(actor_id, wallet);
         }
+        let is_profile = self.profile(actor_id).is_some();
         let Ok(after) = self.mutate_venue_balance(actor_id, wallet, amount_cents) else {
             return self.venue_balance(actor_id, wallet);
         };
-        if self.profile(actor_id).is_some() {
+        if is_profile {
             self.push_ledger(
                 actor_id,
                 wallet,
@@ -386,6 +450,8 @@ impl crate::world::World {
                 note,
                 now_ms,
             );
+        } else {
+            self.refresh_agent_accounting_if_bot(actor_id);
         }
         after
     }

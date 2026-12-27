@@ -21,6 +21,7 @@ export function InventoryTileCard({
   onToggleTile,
   onOpenEntry,
   worldTimeMs,
+  onSelectSubset,
 }: {
   tile: InventoryTile
   layout: 'grid' | 'list'
@@ -30,6 +31,7 @@ export function InventoryTileCard({
   onToggleTile: (tile: InventoryTile) => void
   onOpenEntry: (entry: InventoryItem) => void
   worldTimeMs: number
+  onSelectSubset?: (groupEntries: InventoryItem[], subset: InventoryItem[]) => void
 }) {
   if (tile.kind === 'bundle') {
     return (
@@ -42,6 +44,7 @@ export function InventoryTileCard({
         onToggleTile={onToggleTile}
         onOpenEntry={onOpenEntry}
         worldTimeMs={worldTimeMs}
+        onSelectSubset={onSelectSubset}
       />
     )
   }
@@ -181,6 +184,7 @@ export function InventoryTileGrid({
   onToggleTile,
   onOpenEntry,
   worldTimeMs,
+  onSelectSubset,
 }: {
   tiles: InventoryTile[]
   layout: 'grid' | 'list'
@@ -190,6 +194,7 @@ export function InventoryTileGrid({
   onToggleTile: (tile: InventoryTile) => void
   onOpenEntry: (entry: InventoryItem) => void
   worldTimeMs: number
+  onSelectSubset?: (groupEntries: InventoryItem[], subset: InventoryItem[]) => void
 }) {
   return (
     <div
@@ -211,6 +216,7 @@ export function InventoryTileGrid({
           onToggleTile={onToggleTile}
           onOpenEntry={onOpenEntry}
           worldTimeMs={worldTimeMs}
+          onSelectSubset={onSelectSubset}
         />
       ))}
     </div>

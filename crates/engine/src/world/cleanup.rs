@@ -2,11 +2,12 @@
 //! state during snapshot hydration, plus shared visibility helpers for read
 //! models.
 //!
-//! Before non-tradables were enforced, snapshots could contain open Market
-//! orders/icebergs/ladders, Vault promos, Exchange offers, Quiet deals and
-//! indications, Wanted ads and live Lot House lots referencing keys or the
-//! extended non-tradable classification (keys, collectibles and souvenir-only
-//! stickers). Hydration cancels/refunds that legacy
+//! Before non-tradables and sticker eligibility were enforced, snapshots could
+//! contain open Market orders/icebergs/ladders, Vault promos, Exchange offers,
+//! Quiet deals and indications, Wanted ads and live Lot House lots referencing
+//! keys or the extended non-tradable classification (keys, collectibles and
+//! souvenir-only stickers), plus illegal applied stickers on knives/gloves/
+//! agents or out-of-range slots. Hydration cancels/refunds/strips that legacy
 //! state through the standard escrow/refund helpers (never touching
 //! profile-owned items), restoring the persisted `revision` so loading a
 //! snapshot remains revision-neutral. The routine is idempotent: clean worlds
@@ -49,6 +50,9 @@ pub struct NonTradableCleanup {
     pub cancelled_lots: usize,
     /// Removed legacy game favorite target SKUs that are souvenir-only.
     pub removed_game_favorite_targets: usize,
+    /// Stripped legacy illegal sticker entries (out-of-range slots, duplicate
+    /// slots, or any sticker on a knife/glove/agent/ineligible target).
+    pub removed_illegal_stickers: usize,
     /// Failed Market cancel attempts during cleanup (normally 0). Recorded
     /// instead of silently swallowing cancel errors; a post-cleanup
     /// validation/test can assert this stays zero for valid legacy state.
@@ -72,6 +76,7 @@ impl NonTradableCleanup {
             .saturating_add(self.cancelled_wanted_ads)
             .saturating_add(self.cancelled_lots)
             .saturating_add(self.removed_game_favorite_targets)
+            .saturating_add(self.removed_illegal_stickers)
     }
 }
 
@@ -193,7 +198,7 @@ impl crate::world::World {
             .map(|ladder| (ladder.owner_id.clone(), ladder.id.clone()))
             .collect();
         for (owner_id, ladder_id) in ladders {
-            match self.cancel_ladder(&owner_id, &ladder_id, now) {
+            match self.cancel_ladder_internal(&owner_id, &ladder_id, now) {
                 Ok(_) => {
                     stats.cancelled_ladders = stats.cancelled_ladders.saturating_add(1);
                 }
@@ -202,13 +207,15 @@ impl crate::world::World {
                 }
             }
         }
-        let orders: Vec<(String, String)> = self
+        let mut orders: Vec<(String, String)> = self
             .market
-            .orders
-            .values()
+            .book_index
+            .all_open_ids()
+            .filter_map(|id| self.market.orders.get(id))
             .filter(|order| order.status.is_open() && !self.is_sku_tradable(&order.sku))
             .map(|order| (order.owner_id.clone(), order.id.clone()))
             .collect();
+        orders.sort_by(|left, right| left.1.cmp(&right.1));
         for (owner_id, order_id) in orders {
             match self.cancel_order(&owner_id, &order_id, now) {
                 Ok(_) => {
@@ -413,6 +420,30 @@ impl crate::world::World {
                 stored.closed_at_ms = Some(now);
                 stats.cancelled_lots = stats.cancelled_lots.saturating_add(1);
             }
+        }
+
+        // 8. Illegal applied stickers (legacy knife/glove/agent stickers,
+        // out-of-range slots or duplicate slots). Cost basis is deliberately
+        // left unchanged, matching scrape semantics (cleanup never refunds or
+        // rewards). Deterministic and idempotent.
+        let catalog = std::sync::Arc::clone(&self.catalog);
+        for instance in self.inventory.instances.values_mut() {
+            let max_slots = usize::from(crate::items::stickers::sticker_slots_for_sku(
+                &catalog,
+                &instance.sku,
+            ));
+            let before = instance.stickers.len();
+            if max_slots == 0 {
+                instance.stickers.clear();
+            } else {
+                let mut seen = std::collections::BTreeSet::new();
+                instance.stickers.retain(|sticker| {
+                    usize::from(sticker.slot) < max_slots && seen.insert(sticker.slot)
+                });
+            }
+            stats.removed_illegal_stickers = stats
+                .removed_illegal_stickers
+                .saturating_add(before.saturating_sub(instance.stickers.len()));
         }
 
         // Hydration remains revision-neutral; helpers may bump internally.

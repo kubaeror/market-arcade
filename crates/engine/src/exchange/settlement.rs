@@ -155,56 +155,41 @@ impl crate::world::World {
         // Cash movements: incoming partner top-up first (validated above),
         // then profile top-up and commission, never negative.
         if offer.partner_topup_cents > 0 {
-            self.debit_venue_wallet(
+            crate::economy::post_transfer(
+                self,
                 &partner.actor_id,
-                Wallet::Vault,
-                offer.partner_topup_cents,
-                LedgerKind::ExchangeSettlement,
-                settlement_ref.clone(),
-                "Exchange top-up paid",
-                now_ms,
-            )?;
-            self.credit_venue_wallet(
                 &profile_id,
                 Wallet::Vault,
                 offer.partner_topup_cents,
                 LedgerKind::ExchangeSettlement,
                 settlement_ref.clone(),
-                "Exchange top-up received",
+                "Exchange top-up",
                 now_ms,
-            );
+            )?;
         }
         if effective_topup > 0 {
-            self.debit_venue_wallet(
+            crate::economy::post_transfer(
+                self,
                 &profile_id,
-                Wallet::Vault,
-                effective_topup,
-                LedgerKind::ExchangeSettlement,
-                settlement_ref.clone(),
-                "Exchange top-up paid",
-                now_ms,
-            )?;
-            self.credit_venue_wallet(
                 &partner.actor_id,
                 Wallet::Vault,
                 effective_topup,
                 LedgerKind::ExchangeSettlement,
                 settlement_ref.clone(),
-                "Exchange top-up received",
+                "Exchange top-up",
                 now_ms,
-            );
+            )?;
         }
         if commission > 0 {
-            self.debit_venue_wallet(
+            crate::economy::post_fee_to_house(
+                self,
                 &profile_id,
                 Wallet::Vault,
                 commission,
-                LedgerKind::Fee,
                 settlement_ref.clone(),
                 "Exchange commission",
                 now_ms,
             )?;
-            self.house_record_fee(commission);
         }
 
         let unlock_at_ms = self.purchase_unlock_at_ms();
@@ -233,6 +218,11 @@ impl crate::world::World {
                 .instances
                 .get(id)
                 .map(|instance| instance.owner_id.clone());
+            if let Some(old_owner) = old_owner.as_deref()
+                && old_owner != partner.actor_id
+            {
+                self.record_supply_transfer(&sku, 1, old_owner, &partner.actor_id, Some(id))?;
+            }
             {
                 let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                     WorldError::InstanceNotFound {
@@ -250,7 +240,6 @@ impl crate::world::World {
                 );
                 instance.cost_basis_cents = value;
                 instance.source = "exchange".to_string();
-                instance.promo_purchase = false;
                 instance.locker_id = None;
             }
             if let Some(old_owner) = old_owner {
@@ -295,6 +284,12 @@ impl crate::world::World {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
+            let promo_purchase = takes.iter().any(|take| {
+                self.inventory
+                    .stacks
+                    .get(&take.stack_id)
+                    .is_some_and(|stack| stack.promo_purchase)
+            });
             for take in &takes {
                 if let Some(stack) = self.inventory.stacks.get(&take.stack_id) {
                     let source = stack.effective_origin_source().to_string();
@@ -310,16 +305,22 @@ impl crate::world::World {
                 .filter(|origin| !origin.is_empty())
                 .or_else(|| sold_sources.first().map(String::as_str))
                 .unwrap_or("exchange");
-            self.mint_stack_with_origin_scoped(
-                &partner.actor_id,
-                &line.sku,
-                line.qty,
-                value,
-                "exchange",
-                origin,
-                Some(unlock_at_ms),
-                Some(LockKind::Purchase),
-                TradePlatform::NonMarket.acquisition_lock_scope(),
+            self.transfer_stack_with_metadata(
+                &profile_id,
+                crate::inventory::StackMintSpec {
+                    owner_id: partner.actor_id.clone(),
+                    sku: line.sku.clone(),
+                    qty: line.qty,
+                    cost_basis_total_cents: value,
+                    source: "exchange".to_string(),
+                    origin_source: origin.to_string(),
+                    unlock_at_ms: Some(unlock_at_ms),
+                    lock_kind: Some(LockKind::Purchase),
+                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                    acquired_at_ms: Some(self.world_time_ms),
+                    promo_purchase,
+                    ..crate::inventory::StackMintSpec::default()
+                },
             )?;
             let entry = self.print_secondary_fill(
                 &line.sku,
@@ -355,6 +356,11 @@ impl crate::world::World {
                 .instances
                 .get(id)
                 .map(|instance| instance.owner_id.clone());
+            if let Some(old_owner) = old_owner.as_deref()
+                && old_owner != profile_id
+            {
+                self.record_supply_transfer(&sku, 1, old_owner, &profile_id, Some(id))?;
+            }
             {
                 let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                     WorldError::InstanceNotFound {
@@ -372,7 +378,6 @@ impl crate::world::World {
                 );
                 instance.cost_basis_cents = basis;
                 instance.source = "exchange".to_string();
-                instance.promo_purchase = false;
                 instance.locker_id = None;
             }
             if let Some(old_owner) = old_owner {
@@ -424,22 +429,34 @@ impl crate::world::World {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
+            let promo_purchase = takes.iter().any(|take| {
+                self.inventory
+                    .stacks
+                    .get(&take.stack_id)
+                    .is_some_and(|stack| stack.promo_purchase)
+            });
             let lots = self.apply_stack_plan(&partner.actor_id, &line.sku, &takes)?;
             let origin = lots
                 .first()
                 .map(|lot| lot.origin_source.as_str())
                 .filter(|origin| !origin.is_empty())
                 .unwrap_or("exchange");
-            self.mint_stack_with_origin_scoped(
-                &profile_id,
-                &line.sku,
-                line.qty,
-                basis,
-                "exchange",
-                origin,
-                Some(unlock_at_ms),
-                Some(LockKind::Purchase),
-                TradePlatform::NonMarket.acquisition_lock_scope(),
+            self.transfer_stack_with_metadata(
+                &partner.actor_id,
+                crate::inventory::StackMintSpec {
+                    owner_id: profile_id.clone(),
+                    sku: line.sku.clone(),
+                    qty: line.qty,
+                    cost_basis_total_cents: basis,
+                    source: "exchange".to_string(),
+                    origin_source: origin.to_string(),
+                    unlock_at_ms: Some(unlock_at_ms),
+                    lock_kind: Some(LockKind::Purchase),
+                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                    acquired_at_ms: Some(self.world_time_ms),
+                    promo_purchase,
+                    ..crate::inventory::StackMintSpec::default()
+                },
             )?;
             let entry = self.print_secondary_fill(
                 &line.sku,
@@ -458,6 +475,14 @@ impl crate::world::World {
 
         let realized_pnl_cents = give_value_total.saturating_sub(basis_given_total);
         let ledger_ids: Vec<u64> = (start_ledger..self.next_ledger_id).collect();
+        let profile_label = crate::economy::public_actor_label(self, &profile_id);
+        let counterparty_label = crate::economy::public_actor_label(self, &partner.actor_id);
+        let profile_balance_delta_cents = offer
+            .partner_topup_cents
+            .saturating_sub(effective_topup)
+            .saturating_sub(commission);
+        let counterparty_balance_delta_cents =
+            effective_topup.saturating_sub(offer.partner_topup_cents);
         let settlement = ExchangeSettlement {
             offer_id: offer.id.clone(),
             given_value_cents: give_value_total,
@@ -470,6 +495,10 @@ impl crate::world::World {
             received_cost_basis_cents: allocated_basis_total,
             tape_ids,
             ledger_ids,
+            profile_label: Some(profile_label),
+            counterparty_label: Some(counterparty_label),
+            profile_balance_delta_cents: Some(profile_balance_delta_cents),
+            counterparty_balance_delta_cents: Some(counterparty_balance_delta_cents),
             settled_at_ms: self.world_time_ms,
         };
         let stored = self

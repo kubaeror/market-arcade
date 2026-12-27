@@ -752,7 +752,7 @@ describe('journal helpers', () => {
 
     const csv = journalEntriesToCsv(view)
     const lines = csv.split('\r\n')
-    expect(lines[0]).toContain('entry_id,venue,sku,side')
+    expect(lines[0]).toContain('entry_id,venue,item_name,sku,side')
     expect(lines[1]).toContain('quiet-qled_000001')
     expect(lines[1]).toContain('"Clean exit, ""no leak"""')
     expect(lines[1]).toContain('5.00')
@@ -782,6 +782,35 @@ describe('journal helpers', () => {
     expect(entries).toHaveLength(1)
     expect(entries[0].summary).toBe('Bought 1 × AK-47 | Redline (Field-Tested) on market')
     expect(entries[0].summary).not.toContain('skin-ak47')
+  })
+
+  it('exports exact plain-dollar cents in CSV cells', () => {
+    const csv = journalEntriesToCsv([
+      {
+        id: 'j1',
+        atMs: 1000,
+        venue: 'market',
+        sku: 'sku-x',
+        itemName: 'Catalog Item X',
+        side: 'buy',
+        qty: 2,
+        priceCents: 123_450,
+        valueCents: 246_900,
+        feeCents: 5,
+        pnlCents: -50,
+        costCents: 246_900,
+        summary: 's',
+        isPrivate: false,
+        tags: [],
+        note: '',
+        thesis: '',
+      },
+    ])
+    const lines = csv.split('\r\n')
+    expect(lines[0]).toBe(
+      'world_or_event_time_ms,entry_id,venue,item_name,sku,side,qty,price_usd,value_usd,fee_usd,pnl_usd,tags,note,thesis',
+    )
+    expect(lines[1]).toBe('1000,j1,market,Catalog Item X,sku-x,buy,2,1234.50,2469.00,0.05,-0.50,,,')
   })
 
   it('guards user-entered CSV cells against formula injection', () => {

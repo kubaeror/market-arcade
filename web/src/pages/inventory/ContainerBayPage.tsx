@@ -10,6 +10,7 @@ import type {
   ContainerOpenResultResponse,
   ContainerOutcome,
   ContainerPreviewResponse,
+  InventoryItem,
 } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
@@ -25,7 +26,7 @@ import {
 import { invalidateItemSystems } from '../../lib/invalidation'
 import type { SellCandidate } from '../../lib/sell'
 import {
-  marketLinksFromOutcomes,
+  listingEntriesFromOutcomes,
   moveSourcesFromOutcomes,
   sellCandidatesFromOutcomes,
 } from '../../lib/outcomes'
@@ -33,7 +34,7 @@ import { ContainerPreviewModal } from '../../components/containers/ContainerPrev
 import { ContainerResultsModal, type OutcomeLookupEntry } from '../../components/containers/ContainerResultsModal'
 import { ContainerBayHeader } from '../../components/containers/ContainerBayHeader'
 import { ContainerTileCard, type ContainerServerLimits } from '../../components/containers/ContainerTile'
-import { BulkMarketLinksModal, type MarketLinkEntry } from '../../components/inventory/BulkMarketLinksModal'
+import { BulkListMarketModal } from '../../components/market/BulkListMarketModal'
 import { MoveToLockerModal, type MoveSourceItem } from '../../components/inventory/MoveToLockerModal'
 import { SellToVaultModal } from '../../components/vault/SellToVaultModal'
 import { PageShell } from '../../components/layout/PageShell'
@@ -75,11 +76,8 @@ export function ContainerBayPage() {
   const [sellInitial, setSellInitial] = useState<Array<{ key: string; qty?: number }>>([])
   const [moveOpen, setMoveOpen] = useState(false)
   const [moveSources, setMoveSources] = useState<MoveSourceItem[]>([])
-  const [bulkLinksOpen, setBulkLinksOpen] = useState(false)
-  const [bulkLinks, setBulkLinks] = useState<{ entries: MarketLinkEntry[]; title: string; description?: string }>({
-    entries: [],
-    title: 'List selected',
-  })
+  const [bulkListOpen, setBulkListOpen] = useState(false)
+  const [bulkListEntries, setBulkListEntries] = useState<InventoryItem[]>([])
 
   const previewKey =
     previewOpen && previewRequest
@@ -176,7 +174,7 @@ export function ContainerBayPage() {
   const reopenResultsAfterAction = () => {
     setSellOpen(false)
     setMoveOpen(false)
-    setBulkLinksOpen(false)
+    setBulkListOpen(false)
     if (results) {
       setResultsOpen(true)
     }
@@ -199,14 +197,18 @@ export function ContainerBayPage() {
   }
 
   const listSelectedOutcomes = (outcomes: ContainerOutcome[]) => {
+    if (!results || outcomes.length === 0) {
+      return
+    }
     setResultsOpen(false)
-    setBulkLinks({
-      entries: marketLinksFromOutcomes(outcomes, lookup),
-      title: 'List selected on Market',
-      description:
-        'Market order tickets are per SKU. Open a ticket for each selected outcome SKU to set a limit ask.',
-    })
-    setBulkLinksOpen(true)
+    setBulkListEntries(
+      listingEntriesFromOutcomes(outcomes, lookup, {
+        lockScope: results.lock_scope ?? 'market',
+        lockUntilMs: results.lock_until_ms,
+        nowMs: results.world_time_ms,
+      }),
+    )
+    setBulkListOpen(true)
   }
 
   const totalContainers = tiles.reduce((sum, tile) => sum + tile.qty, 0)
@@ -351,7 +353,7 @@ export function ContainerBayPage() {
       />
 
       <ContainerResultsModal
-        open={resultsOpen && results != null && !sellOpen && !moveOpen && !bulkLinksOpen}
+        open={resultsOpen && results != null && !sellOpen && !moveOpen && !bulkListOpen}
         result={results}
         bigPullThresholdCents={hitThresholdCents}
         outcomesLocked={outcomesLocked}
@@ -380,13 +382,14 @@ export function ContainerBayPage() {
         lockers={lockers}
       />
 
-      <BulkMarketLinksModal
-        open={bulkLinksOpen}
-        onClose={reopenResultsAfterAction}
-        entries={bulkLinks.entries}
-        title={bulkLinks.title}
-        description={bulkLinks.description}
-      />
+      {bulkListOpen && (
+        <BulkListMarketModal
+          open
+          onClose={reopenResultsAfterAction}
+          entries={bulkListEntries}
+          worldTimeMs={worldTimeMs}
+        />
+      )}
     </PageShell>
   )
 }

@@ -62,11 +62,7 @@ impl World {
             .unwrap_or_default();
         rivals.sort();
         for firm_id in rivals.into_iter().take(2) {
-            let name = self
-                .leagues
-                .content
-                .firm(&firm_id)
-                .map_or_else(|| firm_id.clone(), |firm| firm.name.clone());
+            let name = self.firm_display_name(&firm_id);
             authors.push((firm_id, name, "rival".to_string()));
         }
         if authors.is_empty() {
@@ -177,7 +173,10 @@ impl World {
             let (sku, stickers) = match slot.kind.as_str() {
                 "instance" => self.inventory.instances.get(&slot.id).map_or_else(
                     || (slot.sku.clone(), 0usize),
-                    |instance| (instance.sku.clone(), instance.stickers.len()),
+                    |instance| {
+                        let legal = crate::items::stickers::legal_stickers(self, instance);
+                        (instance.sku.clone(), legal.len())
+                    },
                 ),
                 "stack" => self.inventory.stacks.get(&slot.id).map_or_else(
                     || (slot.sku.clone(), 0usize),
@@ -192,7 +191,7 @@ impl World {
             if stickers >= 4
                 && sticker_name.is_none()
                 && let Some(instance) = self.inventory.instances.get(&slot.id)
-                && let Some(first) = instance.stickers.first()
+                && let Some(first) = crate::items::stickers::legal_stickers(self, instance).first()
             {
                 sticker_name = Some(self.item_display_name(&first.sticker_sku));
             }

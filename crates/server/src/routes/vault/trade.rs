@@ -1,17 +1,15 @@
 //! VAULT730 cart checkout and buyback mutation/preview routes.
 
-use axum::Json;
-use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
-use engine::vault::{BuybackRequest, CheckoutRequest};
-
-use crate::dto::vault::RevisionEnvelope;
+use crate::dto::vault::{BuybackRequestDto, CheckoutRequestDto, RevisionEnvelope};
 use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::idempotency::{idempotency_key, into_http_response, request_hash, response_value};
 use crate::routes::market::{broadcast_market_revision, mutation_claims, verified_owner};
 use crate::state::AppState;
+use axum::Json;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 
 /// `POST /api/vault/checkout/preview` — requires active session cookie;
 /// computes current prices/stock/promos and structured changed lines.
@@ -22,13 +20,14 @@ use crate::state::AppState;
 pub async fn checkout_preview(
     State(state): State<AppState>,
     headers: HeaderMap,
-    ApiJson(request): ApiJson<CheckoutRequest>,
+    ApiJson(payload): ApiJson<CheckoutRequestDto>,
 ) -> Result<Json<RevisionEnvelope<engine::vault::CheckoutPreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
     let owner = verified_owner(&world, &claims)?;
+    let (request, selection) = payload.into_parts();
     let preview = world
-        .preview_checkout(&owner, &request)
+        .preview_checkout_with_selection(&owner, &request, &selection)
         .map_err(ApiError::from)?;
     Ok(Json(RevisionEnvelope {
         revision: world.revision,
@@ -47,11 +46,12 @@ pub async fn checkout_preview(
 pub async fn checkout_execute(
     State(state): State<AppState>,
     headers: HeaderMap,
-    ApiJson(request): ApiJson<CheckoutRequest>,
+    ApiJson(payload): ApiJson<CheckoutRequestDto>,
 ) -> Result<Response, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let key = idempotency_key(&headers)?;
-    let request_hash = request_hash(&request)?;
+    let request_hash = request_hash(&payload)?;
+    let (request, selection) = payload.into_parts();
     let now = crate::state::now_ms();
     let commit = state
         .commit_idempotent_mutation(
@@ -67,7 +67,7 @@ pub async fn checkout_execute(
             |world| {
                 let owner = verified_owner(world, &claims)?;
                 world
-                    .execute_checkout(&owner, &request, now)
+                    .execute_checkout_with_selection(&owner, &request, &selection, now)
                     .map_err(ApiError::from)
             },
             |result, revision, world_time_ms| {
@@ -95,13 +95,14 @@ pub async fn checkout_execute(
 pub async fn buyback_preview(
     State(state): State<AppState>,
     headers: HeaderMap,
-    ApiJson(request): ApiJson<BuybackRequest>,
+    ApiJson(payload): ApiJson<BuybackRequestDto>,
 ) -> Result<Json<RevisionEnvelope<engine::vault::BuybackPreview>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
     let owner = verified_owner(&world, &claims)?;
+    let (request, selection) = payload.into_parts();
     let preview = world
-        .preview_buyback(&owner, &request)
+        .preview_buyback_with_selection(&owner, &request, &selection)
         .map_err(ApiError::from)?;
     Ok(Json(RevisionEnvelope {
         revision: world.revision,
@@ -118,15 +119,16 @@ pub async fn buyback_preview(
 pub async fn buyback_execute(
     State(state): State<AppState>,
     headers: HeaderMap,
-    ApiJson(request): ApiJson<BuybackRequest>,
+    ApiJson(payload): ApiJson<BuybackRequestDto>,
 ) -> Result<Json<RevisionEnvelope<engine::vault::BuybackResult>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
+    let (request, selection) = payload.into_parts();
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = state
         .commit_mutation(|world| {
             let owner = verified_owner(world, &claims)?;
             world
-                .execute_buyback(&owner, &request, now)
+                .execute_buyback_with_selection(&owner, &request, &selection, now)
                 .map_err(ApiError::from)
         })
         .await?;

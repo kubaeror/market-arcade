@@ -3,9 +3,12 @@
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use domain::enums::Difficulty;
-use engine::world::initialize_new_world;
+use engine::world::{World, initialize_new_world};
 
 use super::metrics::{BoomMetrics, T0, avg_demand, avg_fvm, avg_reference, bps_change};
+use crate::harness::invariants::{
+    HARNESS_INVARIANT_SAMPLE_LIMIT, assert_harness_invariants, check_deep_invariants,
+};
 
 /// Runs the deterministic Sticker Boom lifecycle scenario and asserts the
 /// core boom invariants.
@@ -31,6 +34,13 @@ pub fn run_boom_scenario(
         .world_events
         .events
         .retain(|event| event.tier != "boom");
+    world.world_events.events.clear();
+    // Isolate the deterministic boom life cycle from unrelated scheduled
+    // flash/macro/world-event reference shocks so lifecycle bounds measure
+    // the boom unwind itself.
+    world.world_events.content.flash_events.clear();
+    world.world_events.content.macro_events.clear();
+    world.world_events.content.world_events.clear();
     world.world_events.boom_history.clear();
     world.world_events.last_boom_started_ms = None;
     world.world_events.next_boom_due_ms = None;
@@ -56,7 +66,19 @@ pub fn run_boom_scenario(
     if targets.is_empty() {
         return Err("sticker boom has no targets".to_string());
     }
+    let baseline_avg = |world: &World| -> i64 {
+        if targets.is_empty() {
+            return 0;
+        }
+        let sum: i64 = targets
+            .iter()
+            .filter_map(|sku| world.derived_market_baseline(sku).ok())
+            .map(|state| state.reference_cents)
+            .fold(0i64, i64::saturating_add);
+        sum / i64::try_from(targets.len()).unwrap_or(1)
+    };
     let pre_reference = avg_reference(&world, &targets);
+    let pre_baseline = baseline_avg(&world);
     let pre_fvm = avg_fvm(&world, &targets);
     let pre_pop = world.vault_popularity_bps("category:stickers");
     let pre_demand = avg_demand(&world, &targets);
@@ -77,6 +99,7 @@ pub fn run_boom_scenario(
     world.advance_ticks(mid_ticks);
     let peak_reference = avg_reference(&world, &targets);
     let peak_fvm = avg_fvm(&world, &targets);
+    let peak_baseline = baseline_avg(&world);
     let peak_pop = world.vault_popularity_bps("category:stickers");
     let peak_demand = avg_demand(&world, &targets);
     let tape_peak = world.tape.next_id;
@@ -88,6 +111,7 @@ pub fn run_boom_scenario(
             + 2;
     world.advance_ticks(remaining);
     let end_reference = avg_reference(&world, &targets);
+    let end_baseline = baseline_avg(&world);
     let end_fvm = avg_fvm(&world, &targets);
     let end_pop = world.vault_popularity_bps("category:stickers");
     let end_demand = avg_demand(&world, &targets);
@@ -100,54 +124,56 @@ pub fn run_boom_scenario(
     let supply_injected_qty = record.as_ref().map_or(0, |r| r.supply_injected_qty);
     let peak_reference_rise_bps = bps_change(pre_reference, peak_reference);
     let end_reference_move_bps = bps_change(pre_reference, end_reference);
+    let end_fvm_move_bps = bps_change(pre_fvm, end_fvm);
+    let mut failures = Vec::new();
     if !(800..=8_500).contains(&peak_reference_rise_bps) {
-        return Err(format!(
-            "sticker boom reference rise out of bounds: {peak_reference_rise_bps} bps"
+        failures.push(format!(
+            "peak reference rise {peak_reference_rise_bps} bps outside 800..=8500"
         ));
     }
     if end_reference >= peak_reference {
-        return Err(format!(
-            "sticker boom reference failed to revert: peak {peak_reference} end {end_reference}"
+        failures.push(format!(
+            "reference failed to revert: peak {peak_reference} end {end_reference}"
         ));
     }
     if end_reference_move_bps.abs() > 1_000 {
-        return Err(format!(
-            "sticker boom reference did not return near baseline: move {end_reference_move_bps} bps"
+        failures.push(format!(
+            "reference end move {end_reference_move_bps} bps exceeds +/-1000"
         ));
     }
-    let fvm_move = {
-        let pre = pre_fvm;
-        if pre <= 0 {
-            0
-        } else {
-            engine::valuation::mul_div_sat(end_fvm.saturating_sub(pre), 10_000, pre)
-        }
-    };
-    if fvm_move.abs() > 1_000 {
-        return Err(format!(
-            "sticker boom FVM did not return near baseline: move {fvm_move} bps"
+    if end_fvm_move_bps.abs() > 1_000 {
+        failures.push(format!(
+            "FVM end move {end_fvm_move_bps} bps exceeds +/-1000"
         ));
     }
-    // Phase B non-tradable/promo eligibility changes alter the campaign/event
-    // mix and bot promo behavior; the full-catalog run settles ~1 540 bps above
-    // pre-boom while still fading from the peak. Allow 2 000 bps, matching the
-    // demand settle tolerance below.
     if (end_pop - pre_pop).abs() > 2_000 {
-        return Err(format!(
-            "sticker boom category popularity did not fade near baseline: pre {pre_pop} end {end_pop}"
+        failures.push(format!(
+            "category popularity end move {} bps exceeds +/-2000",
+            end_pop - pre_pop
         ));
     }
-    // The pre-boom target cap on the supply wave legitimately injects fewer
-    // units (fewer SupplyChange cooling signals) than the uncapped wave; allow
-    // a 2 000 bps settle tolerance while still requiring the peak rise to fade.
     if (end_demand - pre_demand).abs() > 2_000 {
-        return Err(format!(
-            "sticker boom demand did not fade near baseline: pre {pre_demand} end {end_demand}"
+        failures.push(format!(
+            "demand end move {} bps exceeds +/-2000",
+            end_demand - pre_demand
         ));
     }
     if supply_injected_qty == 0 {
-        return Err("sticker boom supply wave missing".to_string());
+        failures.push("supply wave missing".to_string());
     }
+    if !failures.is_empty() {
+        let record_applied = record
+            .as_ref()
+            .map_or(0, |record| record.reference_applied_bps);
+        return Err(format!(
+            "sticker boom lifecycle bounds failed: {} | pre_ref {pre_reference} peak_ref {peak_reference} end_ref {end_reference} pre_fvm {pre_fvm} peak_fvm {peak_fvm} end_fvm {end_fvm} rise_bps {peak_reference_rise_bps} fvm_rise_bps {} end_ref_move_bps {end_reference_move_bps} end_fvm_move_bps {end_fvm_move_bps} baselines pre {pre_baseline} peak {peak_baseline} end {end_baseline} pop {pre_pop}->{peak_pop}->{end_pop} demand {pre_demand}->{peak_demand}->{end_demand} posted {record_applied} supply_injected {supply_injected_qty} duration_ms {duration} mid_ticks {mid_ticks}",
+            bps_change(pre_fvm, peak_fvm),
+            failures.join("; ")
+        ));
+    }
+    let invariants =
+        assert_harness_invariants(&world, "sticker boom", HARNESS_INVARIANT_SAMPLE_LIMIT)?;
+    let _ = check_deep_invariants(&world, "sticker boom")?;
     Ok(BoomMetrics {
         difficulty: Difficulty::Standard.as_str().to_string(),
         kind: "sticker_boom".to_string(),
@@ -176,5 +202,6 @@ pub fn run_boom_scenario(
             "tick_ms={} boom_duration_ms={} mid_ticks={} end_demand={}",
             world.rules.tick_ms, duration, mid_ticks, end_demand
         ),
+        invariants,
     })
 }

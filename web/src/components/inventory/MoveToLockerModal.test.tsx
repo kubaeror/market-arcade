@@ -127,4 +127,53 @@ describe('MoveToLockerModal', () => {
       locker_id: null,
     })
   })
+
+  it('sends exact instance ids for a batch move to the chosen existing locker', async () => {
+    const instances: MoveSourceItem[] = [
+      {
+        kind: 'instance',
+        id: 'inst_a',
+        sku: 'skin-ak-redline_ft_normal',
+        name: 'AK A',
+        availableQty: 1,
+        currentLockerId: 'locker_1',
+      },
+      {
+        kind: 'instance',
+        id: 'inst_b',
+        sku: 'skin-ak-redline_ft_normal',
+        name: 'AK B',
+        availableQty: 1,
+        currentLockerId: 'locker_1',
+      },
+    ]
+    renderModal({ sources: instances })
+    fireEvent.click(screen.getByRole('button', { name: /Flipping Stock/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Move 2 items' }))
+    await waitFor(() => expect(moveMock).toHaveBeenCalledTimes(1))
+    expect(moveMock).toHaveBeenCalledWith({
+      instance_ids: ['inst_a', 'inst_b'],
+      stacks: [],
+      locker_id: 'locker_2',
+    })
+  })
+
+  it('blocks batch moves over the exact 100-entry id cap with no request sent', () => {
+    const manySources: MoveSourceItem[] = Array.from({ length: 101 }, (_, index) => ({
+      kind: 'instance',
+      id: `inst_${index}`,
+      sku: 'skin-ak-redline_ft_normal',
+      name: `Skin ${index}`,
+      availableQty: 1,
+      currentLockerId: 'locker_1',
+    }))
+    renderModal({ sources: manySources })
+    expect(screen.getByTestId('move-cap-error')).toHaveTextContent(/100 entries/)
+    expect(screen.getByTestId('move-cap-error')).toHaveTextContent(/101 selected/)
+    const confirm = screen
+      .getAllByRole('button')
+      .find((node) => /^Move 101 items/.test(node.textContent ?? ''))
+    expect(confirm).toBeDisabled()
+    expect(moveMock).not.toHaveBeenCalled()
+  })
 })

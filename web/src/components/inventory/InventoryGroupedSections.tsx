@@ -19,6 +19,7 @@ export function InventoryGroupedSections({
   onToggleTile,
   onOpenEntry,
   worldTimeMs,
+  onSelectSubset,
 }: {
   sections: GroupedSection[]
   view: 'grid' | 'list'
@@ -28,6 +29,7 @@ export function InventoryGroupedSections({
   onToggleTile: (tile: { entries: InventoryItem[] }) => void
   onOpenEntry: (entry: InventoryItem) => void
   worldTimeMs: number
+  onSelectSubset?: (groupEntries: InventoryItem[], subset: InventoryItem[]) => void
 }) {
   return (
     <>
@@ -56,6 +58,7 @@ export function InventoryGroupedSections({
               onToggleTile={onToggleTile}
               onOpenEntry={onOpenEntry}
               worldTimeMs={worldTimeMs}
+              onSelectSubset={onSelectSubset}
             />
           </section>
         )

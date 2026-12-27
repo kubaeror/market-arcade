@@ -56,6 +56,7 @@ impl crate::world::World {
                         stored.reason = Some("reserve price was not met".to_string());
                         stored.closed_at_ms = Some(self.world_time_ms);
                     }
+                    self.route_default_auction_lot_closed(lot_id, "unsold", now_ms);
                     self.revision = self.revision.saturating_add(1);
                     Ok(true)
                 } else {
@@ -65,6 +66,7 @@ impl crate::world::World {
                         stored.reason = Some("no bids were placed".to_string());
                         stored.closed_at_ms = Some(self.world_time_ms);
                     }
+                    self.route_default_auction_lot_closed(lot_id, "unsold", now_ms);
                     self.revision = self.revision.saturating_add(1);
                     Ok(true)
                 }

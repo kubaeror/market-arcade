@@ -3,7 +3,9 @@ import { Modal } from '../ui/Modal'
 import { InlineEmpty, InlineError } from '../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
 import type { ApplyRulesResponse } from '../../api/types'
-import { instanceDisplayName, itemDisplayName, stackDisplayName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
+import { shortRef } from '../../lib/actorLabels'
+import { formatTechnicalIdTag } from '../../lib/exportSanitize'
 import { Badge } from '../ui/Badge'
 import { pluralize } from '../../lib/format'
 
@@ -88,11 +90,11 @@ export function ApplyRulesPreviewModal({
                       </span>
                       <span
                         className="num block truncate text-micro text-text3"
-                        title={`${move.item_id.startsWith('stk_') ? 'Stack ID' : 'Instance ID'}: ${move.item_id}`}
+                        title={formatTechnicalIdTag(move.item_id)}
                       >
                         {move.item_id.startsWith('stk_')
-                          ? stackDisplayName(move.item_id)
-                          : instanceDisplayName(move.item_id)}
+                          ? `stack ${shortRef(move.item_id)}`
+                          : `instance ${shortRef(move.item_id)}`}
                       </span>
                     </TD>
                     <TD className="px-2 py-1.5 text-text2 capitalize">{move.kind}</TD>

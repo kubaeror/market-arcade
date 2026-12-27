@@ -25,6 +25,9 @@ export interface VaultCartLine {
   unitPriceCents: number
   stockLimit: number | null
   promoId: string | null
+  /** Optional concrete Vault offer id + expected generation for stale guards. */
+  offerId?: number | null
+  expectedGeneration?: number | null
 }
 
 export interface AddStackInput {
@@ -50,6 +53,8 @@ export interface AddInstanceInput {
   variantLine?: string
   unitPriceCents: number
   promoId?: string | null
+  offerId?: number | null
+  expectedGeneration?: number | null
 }
 
 export function clampCartQty(qty: number, min: number, max: number): number {
@@ -138,6 +143,8 @@ export function addInstanceLine(
       unitPriceCents: input.unitPriceCents,
       stockLimit: 1,
       promoId: input.promoId ?? null,
+      offerId: input.offerId ?? null,
+      expectedGeneration: input.expectedGeneration ?? null,
     },
   ]
 }
@@ -196,11 +203,18 @@ export function buildCheckoutRequest(
             instance_id: line.instanceId,
             qty: 1,
             expected_unit_price_cents: line.unitPriceCents,
+            ...(line.offerId != null ? { offer_id: line.offerId } : {}),
+            ...(line.expectedGeneration != null
+              ? { expected_generation: line.expectedGeneration }
+              : {}),
           }
         : {
             sku: line.sku,
             qty: line.qty,
             expected_unit_price_cents: line.unitPriceCents,
+            ...(line.expectedGeneration != null
+              ? { expected_generation: line.expectedGeneration }
+              : {}),
           },
     ),
     expected_total_cents: expectedTotal,
@@ -266,6 +280,10 @@ export function normalizeStoredCart(input: unknown): VaultCartLine[] {
       unitPriceCents: record.unitPriceCents,
       stockLimit: typeof record.stockLimit === 'number' ? record.stockLimit : null,
       promoId: typeof record.promoId === 'string' ? record.promoId : null,
+      ...(typeof record.offerId === 'number' ? { offerId: record.offerId } : {}),
+      ...(typeof record.expectedGeneration === 'number'
+        ? { expectedGeneration: record.expectedGeneration }
+        : {}),
     })
   }
   return lines
@@ -276,6 +294,47 @@ export interface BuyNowLineInput {
   instanceId?: string | null
   qty: number
   unitPriceCents: number
+  offerId?: number | null
+  expectedGeneration?: number | null
+}
+
+/** Builds an atomic one- or multi-line buy-now checkout request. */
+export function buildBuyNowLinesRequest(
+  lines: BuyNowLineInput[],
+  options: { acceptChanged?: boolean; expectedTotalCents?: number | null } = {},
+): CheckoutRequest {
+  const items = lines.map((line) => {
+    const lineQty = line.instanceId ? 1 : Math.max(1, line.qty)
+    return line.instanceId
+      ? {
+          instance_id: line.instanceId,
+          qty: 1,
+          expected_unit_price_cents: line.unitPriceCents,
+          ...(line.offerId != null ? { offer_id: line.offerId } : {}),
+          ...(line.expectedGeneration != null
+            ? { expected_generation: line.expectedGeneration }
+            : {}),
+        }
+      : {
+          sku: line.sku,
+          qty: lineQty,
+          expected_unit_price_cents: line.unitPriceCents,
+          ...(line.expectedGeneration != null
+            ? { expected_generation: line.expectedGeneration }
+            : {}),
+        }
+  })
+  const defaultTotal = lines.reduce(
+    (sum, line) => sum + line.unitPriceCents * (line.instanceId ? 1 : Math.max(1, line.qty)),
+    0,
+  )
+  const expectedTotal =
+    options.expectedTotalCents === undefined ? defaultTotal : options.expectedTotalCents
+  return {
+    items,
+    expected_total_cents: expectedTotal,
+    accept_changed: options.acceptChanged ?? false,
+  }
 }
 
 /** Builds the single-line checkout request used by quick-buy and Buy now. */
@@ -283,28 +342,7 @@ export function buildBuyNowRequest(
   line: BuyNowLineInput,
   options: { acceptChanged?: boolean; expectedTotalCents?: number | null } = {},
 ): CheckoutRequest {
-  const lineQty = line.instanceId ? 1 : Math.max(1, line.qty)
-  const expectedTotal =
-    options.expectedTotalCents === undefined
-      ? line.unitPriceCents * lineQty
-      : options.expectedTotalCents
-  return {
-    items: [
-      line.instanceId
-        ? {
-            instance_id: line.instanceId,
-            qty: 1,
-            expected_unit_price_cents: line.unitPriceCents,
-          }
-        : {
-            sku: line.sku,
-            qty: lineQty,
-            expected_unit_price_cents: line.unitPriceCents,
-          },
-    ],
-    expected_total_cents: expectedTotal,
-    accept_changed: options.acceptChanged ?? false,
-  }
+  return buildBuyNowLinesRequest([line], options)
 }
 
 /**

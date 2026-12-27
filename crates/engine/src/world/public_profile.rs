@@ -55,6 +55,9 @@ pub struct PublicProfileView {
     pub office_visits: u64,
     pub showcase: Vec<OfficeDisplayView>,
     pub recent_prints: Vec<PublicPrintView>,
+    /// Live per-profile financial projection (net worth, `PnL`, fees).
+    #[serde(default)]
+    pub financials: crate::economy::AgentFinancials,
 }
 
 impl World {
@@ -159,6 +162,7 @@ impl World {
             office_visits: office.visits,
             showcase: office.display_items,
             recent_prints: prints,
+            financials: self.agent_financials(profile_id).unwrap_or_default(),
         })
     }
 }

@@ -2,10 +2,15 @@
 
 use domain::catalog::Catalog;
 use domain::content::ContentBundle;
-use domain::enums::Difficulty;
+use domain::enums::{Difficulty, Wallet};
+use engine::economy::{ExternalFundingKind, fund_external_contribution};
 use engine::world::{World, initialize_new_world};
 
 use super::metrics::{PromoLoopMetrics, T0};
+use crate::harness::invariants::{
+    HARNESS_INVARIANT_SAMPLE_LIMIT, assert_harness_invariants,
+    check_deep_invariants_allowing_clock_gap,
+};
 
 fn bot_quotes_above_cap(world: &World, sku: &str) -> (usize, usize) {
     let tick = world.rules.tick_ms.max(1);
@@ -139,9 +144,41 @@ pub fn run_promo_loop_scenario(
         .create_profile("Promo Loop Harness", Difficulty::Standard, None, T0)
         .map_err(|e| e.to_string())?
         .id;
-    if let Some(profile) = world.profile_mut(&alice) {
-        profile.balances.vault_cents = 50_000_000;
-        profile.balances.market_cents = 5_000_000;
+    let (market_topup, vault_topup) = world.profile(&alice).map_or((0, 0), |profile| {
+        (
+            5_000_000_i64
+                .saturating_sub(profile.balances.market_cents)
+                .max(0),
+            50_000_000_i64
+                .saturating_sub(profile.balances.vault_cents)
+                .max(0),
+        )
+    });
+    if market_topup > 0 {
+        fund_external_contribution(
+            &mut world,
+            &alice,
+            Wallet::Market,
+            market_topup,
+            ExternalFundingKind::ExternalTopUp,
+            Some("harness_promo_loop_market".to_string()),
+            "promo loop market funding",
+            T0,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    if vault_topup > 0 {
+        fund_external_contribution(
+            &mut world,
+            &alice,
+            Wallet::Vault,
+            vault_topup,
+            ExternalFundingKind::ExternalTopUp,
+            Some("harness_promo_loop_vault".to_string()),
+            "promo loop vault funding",
+            T0,
+        )
+        .map_err(|e| e.to_string())?;
     }
     world.ensure_bots_initialized(T0);
     for bot in world.bots.bots.values_mut() {
@@ -276,6 +313,9 @@ pub fn run_promo_loop_scenario(
             "promo round-trip guaranteed profit: cost {cost_cents}, active {active_market_proceeds_cents}, expired {expired_market_proceeds_cents}, buyback {buyback_proceeds_cents}"
         ));
     }
+    let invariants =
+        assert_harness_invariants(&world, "promo loop", HARNESS_INVARIANT_SAMPLE_LIMIT)?;
+    let _ = check_deep_invariants_allowing_clock_gap(&world, "promo loop")?;
     Ok(PromoLoopMetrics {
         sku,
         promo_id: promo.id,
@@ -296,5 +336,6 @@ pub fn run_promo_loop_scenario(
         bot_quotes_above_cooling,
         promo_active_after_lock,
         promo_expired_in_cooling_probe,
+        invariants,
     })
 }

@@ -2,7 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { operatorApi } from '../api/domainApi'
 import { queryKeys } from '../api/queryKeys'
-import type { OperatorCreateCodeRequest } from '../api/types'
+import type {
+  OperatorCreateCodeRequest,
+  OperatorEconomyPauseRequest,
+  OperatorEconomyPopulationRequest,
+  OperatorEconomyStepRequest,
+} from '../api/types'
 
 function invalidateOperator(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: ['operator'] })
@@ -44,6 +49,16 @@ export function useOperatorCodes(operatorKey: string) {
   return useQuery({
     queryKey: queryKeys.operator('codes'),
     queryFn: () => operatorApi.codes(operatorKey),
+    enabled: Boolean(operatorKey),
+    retry: false,
+    staleTime: 5_000,
+  })
+}
+
+export function useOperatorEconomyMetrics(operatorKey: string) {
+  return useQuery({
+    queryKey: queryKeys.operator('economy'),
+    queryFn: () => operatorApi.economyMetrics(operatorKey),
     enabled: Boolean(operatorKey),
     retry: false,
     staleTime: 5_000,
@@ -92,5 +107,32 @@ export function useOperatorResetWorld(operatorKey: string) {
       invalidateOperator(queryClient)
       void queryClient.invalidateQueries()
     },
+  })
+}
+
+export function useOperatorPauseEconomy(operatorKey: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: OperatorEconomyPauseRequest) =>
+      operatorApi.pauseEconomy(operatorKey, body),
+    onSuccess: () => invalidateOperator(queryClient),
+  })
+}
+
+export function useOperatorStepEconomy(operatorKey: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: OperatorEconomyStepRequest) =>
+      operatorApi.stepEconomy(operatorKey, body),
+    onSuccess: () => invalidateOperator(queryClient),
+  })
+}
+
+export function useOperatorPopulationControl(operatorKey: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (body: OperatorEconomyPopulationRequest) =>
+      operatorApi.populationControl(operatorKey, body),
+    onSuccess: () => invalidateOperator(queryClient),
   })
 }

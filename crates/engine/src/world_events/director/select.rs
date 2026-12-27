@@ -22,6 +22,7 @@ impl World {
             self.world_events.events.drain(0..overflow);
         }
         self.world_events.prune_start_notified();
+        self.world_events.prune_applied_event_ids();
     }
 
     fn roll_duration(rng: &mut StreamRng, range: &[i64], fallback: i64) -> i64 {

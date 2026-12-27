@@ -86,10 +86,15 @@ impl From<WorldError> for ApiError {
                 | WorldError::OtcMinTicket | WorldError::InvalidQuietDeal(_)
                 | WorldError::LotSelfBid | WorldError::InvalidLot(_)
                 | WorldError::InvalidPrediction(_) | WorldError::InvalidCollateral(_)
-                | WorldError::InvalidCreditAmount(_) | WorldError::InvalidOfficeLayout(_)
+                | WorldError::InvalidCreditAmount(_)
+                | WorldError::InterbankRuleViolation(_)
+                | WorldError::InsuranceRuleViolation(_)
+                | WorldError::BusinessRuleViolation(_)
+                | WorldError::InvalidOfficeLayout(_)
                 | WorldError::InvalidTradeJournal(_)
                 | WorldError::InvalidGameRequest(_)
                 | WorldError::InvalidGamePreferences(_)
+                | WorldError::InvalidProfilePreferences(_)
                 | WorldError::InvalidUpgradePlan(_)
                 | WorldError::UpgradeTargetInvalid(_)
                 | WorldError::UpgradeTargetTooCheap
@@ -115,8 +120,12 @@ impl From<WorldError> for ApiError {
                 | WorldError::OfferNotFound
                 | WorldError::WantedAdNotFound | WorldError::QuietDealNotFound
                 | WorldError::LotNotFound | WorldError::EventNotFound(_)
+                | WorldError::AgentNotFound(_)
                 | WorldError::RivalNotFound(_) | WorldError::ChallengeNotFound(_)
                 | WorldError::PredictionMarketNotFound(_)
+                | WorldError::InterbankOfferNotFound
+                | WorldError::InterbankLoanNotFound
+                | WorldError::InsurancePolicyNotFound
                 | WorldError::GameCaseNotFound(_) => NOT_FOUND;
             WorldError::InstanceNotFound { instance_id } => NOT_FOUND { "instance_id": instance_id };
             WorldError::PartnerNotFound(partner) => NOT_FOUND { "partner": partner };
@@ -145,8 +154,13 @@ impl From<WorldError> for ApiError {
                 | WorldError::CreditLoanExists
                 | WorldError::GameCaseUnavailableSeason(_)
                 | WorldError::GameCaseUnavailableEvent(_)
+                | WorldError::InterbankDisabled
+                | WorldError::InsuranceDisabled
+                | WorldError::InsuranceInsolvent
+                | WorldError::BusinessDisabled
                 | WorldError::StaleSeasonClaim => CONFLICT;
             WorldError::InsufficientBattleBots { requested, available } => CONFLICT { "requested": requested, "available": available };
+            WorldError::VaultOfferStale { offer_id, reason } => CONFLICT { "offer_id": offer_id, "reason": reason };
             WorldError::VaultIntakeFull { sku } => CONFLICT { "sku": sku };
             WorldError::VaultQuotaExceeded { scope, remaining } => CONFLICT { "scope": scope, "remaining": remaining };
             WorldError::VaultBuybackSuspended { sku } => CONFLICT { "sku": sku };
@@ -173,6 +187,7 @@ impl From<WorldError> for ApiError {
             WorldError::MarginGraceActive { deadline_ms } => CONFLICT { "deadline_ms": deadline_ms };
             WorldError::OfficeItemLocked { item_id } => CONFLICT { "item_id": item_id };
             WorldError::ProfileDeleteBlocked { blockers } => CONFLICT { "blockers": blockers };
+            WorldError::MarketQuoteStale { quote_id, reason } => CONFLICT { "quote_id": quote_id, "reason": reason };
 
             // 410 Gone
             WorldError::CodeExpired | WorldError::CodeRevoked | WorldError::ArmoryOfferExpired(_) => GONE;

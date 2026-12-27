@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { CheckCircle2, Clock3, Trophy, X } from 'lucide-react'
 
 import type { ChallengeProgressView } from '../../../api/types'
@@ -11,6 +12,7 @@ import { CHALLENGE_STATUS_TONE } from './rivalsShared'
 export function ChallengeCard({
   challenge,
   rivalName,
+  rivalHref,
   worldNow,
   pending,
   onAccept,
@@ -19,6 +21,7 @@ export function ChallengeCard({
 }: {
   challenge: ChallengeProgressView
   rivalName: string
+  rivalHref?: string
   worldNow: number
   pending: boolean
   onAccept: () => void
@@ -34,7 +37,19 @@ export function ChallengeCard({
         <div className="min-w-0">
           <p className="font-display text-sm font-semibold text-text">{challenge.name}</p>
           <p className="text-[11px] text-text3">
-            vs {rivalName} · sponsor {challenge.sponsor || 'House'}
+            vs{' '}
+            {rivalHref ? (
+              <Link
+                to={rivalHref}
+                aria-label={`Open agent profile for ${rivalName}`}
+                className="hover:text-lavender-dim hover:underline"
+              >
+                {rivalName}
+              </Link>
+            ) : (
+              rivalName
+            )}{' '}
+            · sponsor {challenge.sponsor || 'House'}
           </p>
         </div>
         <Badge tone={CHALLENGE_STATUS_TONE[challenge.status] ?? 'neutral'} dot>

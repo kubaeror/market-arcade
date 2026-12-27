@@ -12,6 +12,7 @@ import {
 import { errorMessage, isApiError } from '../../api/client'
 import {
   useOperatorCodes,
+  useOperatorEconomyMetrics,
   useOperatorProfiles,
   useOperatorWorld,
 } from '../../hooks/operatorQueries'
@@ -26,9 +27,13 @@ import { CodesTab } from '../../components/operator/CodesTab'
 import { ProfilesTab } from '../../components/operator/ProfilesTab'
 import { ResetTab } from '../../components/operator/ResetTab'
 import { WorldTab } from '../../components/operator/WorldTab'
+import { LedgerExplorer } from '../../components/economy/LedgerExplorer'
+import { EconomyDashboard } from './EconomyDashboard'
 
 const TABS = [
   { id: 'world', label: 'World summary' },
+  { id: 'economy', label: 'Economy metrics' },
+  { id: 'ledger', label: 'Ledger explorer' },
   { id: 'codes', label: 'Voucher codes' },
   { id: 'profiles', label: 'Profiles & delete' },
   { id: 'reset', label: 'Danger zone' },
@@ -57,6 +62,7 @@ export function OperatorPage() {
   const worldQuery = useOperatorWorld(queryKey)
   const codesQuery = useOperatorCodes(queryKey)
   const profilesQuery = useOperatorProfiles(queryKey)
+  const economyQuery = useOperatorEconomyMetrics(queryKey)
 
   const saveKey = () => {
     const trimmed = keyDraft.trim()
@@ -92,13 +98,23 @@ export function OperatorPage() {
   }
 
   const authError = useMemo(() => {
-    for (const error of [worldQuery.error, codesQuery.error, profilesQuery.error]) {
+    for (const error of [
+      worldQuery.error,
+      codesQuery.error,
+      profilesQuery.error,
+      economyQuery.error,
+    ]) {
       if (isAuthFailure(error)) {
         return error
       }
     }
     return null
-  }, [worldQuery.error, codesQuery.error, profilesQuery.error])
+  }, [
+    worldQuery.error,
+    codesQuery.error,
+    profilesQuery.error,
+    economyQuery.error,
+  ])
 
   const keyForm = (
     <div className="max-w-md space-y-3 rounded-card border border-warn/25 bg-warn/[0.05] p-4">
@@ -207,8 +223,14 @@ export function OperatorPage() {
                   void worldQuery.refetch()
                   void codesQuery.refetch()
                   void profilesQuery.refetch()
+                  void economyQuery.refetch()
                 }}
-                loading={worldQuery.isFetching || codesQuery.isFetching || profilesQuery.isFetching}
+                loading={
+                  worldQuery.isFetching ||
+                  codesQuery.isFetching ||
+                  profilesQuery.isFetching ||
+                  economyQuery.isFetching
+                }
                 leftIcon={<RefreshCw className="size-3.5" />}
               >
                 Refresh all
@@ -269,6 +291,10 @@ export function OperatorPage() {
             }))}
           />
           {tab === 'world' && <WorldTab query={worldQuery} />}
+          {tab === 'economy' && (
+            <EconomyDashboard operatorKey={operatorKey} metricsQuery={economyQuery} />
+          )}
+          {tab === 'ledger' && <LedgerExplorer mode="operator" operatorKey={operatorKey} />}
           {tab === 'codes' && (
             <CodesTab
               operatorKey={operatorKey}

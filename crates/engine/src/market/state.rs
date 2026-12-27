@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use domain::catalog::Catalog;
 
 use crate::error::WorldError;
+use crate::market::book_index::{MarketBookIndex, OrderSource};
 use crate::vault::supply::SupplyTier;
 
 pub use crate::market::order_state::*;
@@ -112,6 +113,9 @@ pub struct SkuMarketState {
     /// FVM at the start of `fvm_update_tick` (bounds tick movement).
     #[serde(default)]
     pub fvm_tick_start_cents: i64,
+    /// Last market dynamics tick that updated this touched SKU state.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub last_dynamics_tick: u64,
 }
 
 impl SkuMarketState {
@@ -135,6 +139,7 @@ impl SkuMarketState {
             last_reference_day: 0,
             fvm_update_tick: 0,
             fvm_tick_start_cents: seed_price_cents,
+            last_dynamics_tick: 0,
         }
     }
 }
@@ -152,6 +157,27 @@ pub struct SeedInfo {
     /// Provenance eligibility flag copied from the catalog.
     #[serde(default)]
     pub provenance_eligible: bool,
+}
+
+/// Hard cap on persisted sparse touched per-SKU market states. Trading or
+/// explicit events touch at most this many SKUs; all other catalog SKUs derive
+/// state purely in O(1) without materializing entries.
+pub const MAX_TOUCHED_SKU_STATES: usize = 256;
+
+/// Maximum deterministic all-SKU index universe sample size (bounded O(1)).
+pub const MAX_INDEX_UNIVERSE: usize = 256;
+
+/// Capacities for the built-in deterministic all-SKU index sample.
+const INDEX_TIER_TOTAL: usize = 3;
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero_i64(value: &i64) -> bool {
+    *value == 0
 }
 
 /// Complete market subsystem state stored in the world snapshot.
@@ -178,6 +204,10 @@ pub struct MarketState {
     /// All orders (open plus bounded terminal history).
     #[serde(default)]
     pub orders: BTreeMap<String, Order>,
+    /// Transient derived per-SKU order-book index (never serialized; rebuilt
+    /// on hydration/deserialization and maintained by mutation hooks).
+    #[serde(skip, default)]
+    pub book_index: MarketBookIndex,
     /// Ladders keyed by id.
     #[serde(default)]
     pub ladders: BTreeMap<String, Ladder>,
@@ -202,6 +232,18 @@ pub struct MarketState {
     /// Next priority sequence.
     #[serde(default = "one")]
     pub next_seq: u64,
+    /// Persisted integrated speed-time in game milliseconds (T40); advances
+    /// each crossed tick by `tick_ms × speed_multiplier_bps / 10 000`, so
+    /// speed changes are continuous and catch-up chunk invariant.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub dynamics_speed_time_ms: i64,
+    /// Last tick boundary integrated into `dynamics_speed_time_ms`.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub dynamics_last_tick: u64,
+    /// Deterministic bounded all-SKU index sample (~256 evenly sampled SKUs
+    /// across liquidity tiers). Derived from the catalog, never persisted.
+    #[serde(skip, default)]
+    pub index_universe: Vec<String>,
 }
 
 const fn one() -> u64 {
@@ -216,6 +258,7 @@ impl Default for MarketState {
             pricebook_references: BTreeMap::new(),
             supply_tiers: BTreeMap::new(),
             orders: BTreeMap::new(),
+            book_index: MarketBookIndex::default(),
             ladders: BTreeMap::new(),
             icebergs: BTreeMap::new(),
             actor_cash: BTreeMap::new(),
@@ -224,6 +267,9 @@ impl Default for MarketState {
             next_ladder_serial: 1,
             next_iceberg_serial: 1,
             next_seq: 1,
+            dynamics_speed_time_ms: 0,
+            dynamics_last_tick: 0,
+            index_universe: Vec::new(),
         }
     }
 }
@@ -244,6 +290,7 @@ impl MarketState {
                 },
             );
         }
+        state.index_universe = build_index_universe(catalog);
         state
     }
 
@@ -277,11 +324,39 @@ impl MarketState {
 
     /// Ensures the active SKU state exists (created lazily from the seed).
     ///
+    /// Keeps the sparse touched map bounded at [`MAX_TOUCHED_SKU_STATES`] by
+    /// pruning the oldest non-quoted entries before inserting a new one.
+    ///
     /// # Errors
     ///
     /// Returns [`WorldError::InvalidSku`] when unknown.
     pub fn ensure_state(&mut self, sku: &str) -> Result<&mut SkuMarketState, WorldError> {
         let seed_price = self.require_seed(sku)?.seed_price_cents;
+        if !self.skus.contains_key(sku) && self.skus.len() >= MAX_TOUCHED_SKU_STATES {
+            let keep: std::collections::BTreeSet<String> =
+                self.book_index.indexed_skus().cloned().collect();
+            let mut entries: Vec<(u8, u64, String)> = self
+                .skus
+                .iter()
+                .map(|(entry_sku, state)| {
+                    let preferred = u8::from(keep.contains(entry_sku));
+                    (preferred, state.last_dynamics_tick, entry_sku.clone())
+                })
+                .collect();
+            entries.sort_by(|a, b| {
+                a.0.cmp(&b.0)
+                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| a.2.cmp(&b.2))
+            });
+            let remove_count = self
+                .skus
+                .len()
+                .saturating_sub(MAX_TOUCHED_SKU_STATES)
+                .saturating_add(1);
+            for (_, _, victim) in entries.into_iter().take(remove_count) {
+                self.skus.remove(&victim);
+            }
+        }
         Ok(self
             .skus
             .entry(sku.to_string())
@@ -294,4 +369,137 @@ impl MarketState {
         self.next_seq = self.next_seq.saturating_add(1);
         seq
     }
+
+    /// Rebuilds the transient order-book index from raw `orders`, preserving
+    /// known owner source classifications.
+    pub fn rebuild_book_index(&mut self) {
+        self.book_index.rebuild_from_orders(&self.orders);
+    }
+
+    /// Rebuilds the transient order-book index with explicit owner source
+    /// classifications (used by world hydration/classification).
+    pub fn rebuild_book_index_with_sources(
+        &mut self,
+        owner_sources: BTreeMap<String, OrderSource>,
+    ) {
+        self.book_index
+            .rebuild_from_orders_with_sources(&self.orders, owner_sources);
+    }
+
+    /// Whether the transient book index exactly matches the raw order map.
+    #[must_use]
+    pub fn book_index_consistent(&self) -> bool {
+        self.book_index.is_consistent_with_orders(&self.orders)
+    }
+
+    /// Registers/reclassifies an owner's book source. Rebuilds price levels
+    /// when the owner already has indexed resting orders.
+    pub fn set_book_owner_source(&mut self, owner_id: &str, source: OrderSource) {
+        self.book_index
+            .set_owner_source(&self.orders, owner_id, source);
+    }
+
+    /// Inserts an order into `orders` and increments the transient book index.
+    pub fn insert_stored_order(&mut self, order: Order) {
+        self.book_index.on_insert(&order);
+        self.orders.insert(order.id.clone(), order);
+    }
+
+    /// Removes an order from `orders` and the transient book index.
+    pub fn remove_stored_order(&mut self, order_id: &str) -> Option<Order> {
+        let order = self.orders.remove(order_id)?;
+        self.book_index.on_remove(&order);
+        Some(order)
+    }
+
+    /// Synchronizes the index after an in-place mutation of the stored order
+    /// identified by `before.id`, given its state before the mutation.
+    pub(crate) fn sync_order_index(&mut self, before: &Order) {
+        if let Some(after) = self.orders.get(&before.id) {
+            self.book_index.on_update(before, after);
+        } else {
+            self.book_index.on_remove(before);
+        }
+    }
+}
+
+fn take_evenly(ids: &[String], take: usize) -> Vec<String> {
+    if take >= ids.len() {
+        return ids.to_vec();
+    }
+    if take == 0 {
+        return Vec::new();
+    }
+    (0..take)
+        .map(|index| ids[index.saturating_mul(ids.len()) / take].clone())
+        .collect()
+}
+
+/// Builds the bounded deterministic all-SKU index universe: evenly sampled
+/// SKUs across liquidity tiers, ordered high → medium → low then SKU id.
+fn build_index_universe(catalog: &Catalog) -> Vec<String> {
+    let mut tiers: [Vec<String>; INDEX_TIER_TOTAL] = [Vec::new(), Vec::new(), Vec::new()];
+    for sku in &catalog.skus {
+        let tier = match sku.liquidity_tier.as_str() {
+            "high" => 0,
+            "medium" => 1,
+            _ => 2,
+        };
+        tiers[tier].push(sku.id.clone());
+    }
+    for tier in &mut tiers {
+        tier.sort();
+    }
+    let counts = [tiers[0].len(), tiers[1].len(), tiers[2].len()];
+    let total = counts.iter().sum::<usize>();
+    if total <= MAX_INDEX_UNIVERSE {
+        let mut out = Vec::with_capacity(total);
+        for tier in &tiers {
+            out.extend(tier.iter().cloned());
+        }
+        return out;
+    }
+    let mut quotas = [0usize; INDEX_TIER_TOTAL];
+    for (index, count) in counts.iter().copied().enumerate() {
+        if count > 0 {
+            quotas[index] = (MAX_INDEX_UNIVERSE.saturating_mul(count) / total)
+                .max(1)
+                .min(count);
+        }
+    }
+    let mut assigned = quotas.iter().sum::<usize>();
+    while assigned > MAX_INDEX_UNIVERSE {
+        let mut best = 0usize;
+        for index in 1..INDEX_TIER_TOTAL {
+            if quotas[index] > quotas[best] {
+                best = index;
+            }
+        }
+        if quotas[best] <= 1 {
+            break;
+        }
+        quotas[best] -= 1;
+        assigned -= 1;
+    }
+    while assigned < MAX_INDEX_UNIVERSE {
+        let mut added = false;
+        for index in 0..INDEX_TIER_TOTAL {
+            if quotas[index] < counts[index] {
+                quotas[index] += 1;
+                assigned += 1;
+                added = true;
+                if assigned == MAX_INDEX_UNIVERSE {
+                    break;
+                }
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    let mut out = Vec::with_capacity(assigned);
+    for (index, tier) in tiers.iter().enumerate() {
+        out.extend(take_evenly(tier, quotas[index]));
+    }
+    out
 }

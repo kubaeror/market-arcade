@@ -402,6 +402,9 @@ pub struct LootSpec {
     /// Explicit SKU id.
     #[serde(default)]
     pub sku: Option<String>,
+    /// Additive catalog display name resolved for player-facing reward views.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loot_name: Option<String>,
     /// Quantity minted.
     #[serde(default)]
     pub quantity: u64,

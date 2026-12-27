@@ -883,7 +883,7 @@ describe('ShopTradeWorkspace', () => {
     expect(rows[0]).toHaveTextContent('$564.00')
     await user.click(
       within(picker).getByRole('button', {
-        name: 'Select instance inst_house_1 for AK-47 | Redline',
+        name: 'Select AK-47 | Redline instance #house1',
       }),
     )
     await waitFor(() =>

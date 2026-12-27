@@ -18,7 +18,8 @@ use domain::pricebook::{PriceBook, parse_pricebook};
 use domain::rng::StreamRng;
 use engine::WorldError;
 use engine::games::{
-    GameCaseQuery, GameRecord, OpenGameCasesRequest, OutcomeKind, select_case_drop_entry,
+    CompactOutcome, GameCaseQuery, GameRecord, OpenGameCasesRequest, OutcomeKind,
+    select_case_drop_entry,
 };
 use engine::ledger::LedgerKind;
 use engine::progression::time::DAY_MS;
@@ -199,7 +200,12 @@ fn bulk_100_is_atomic_single_debit_single_serial_compact_and_replay_parity() {
         .zip(compact_outcomes.iter())
         .enumerate()
     {
-        assert_eq!(compact.to_wire(), *wire, "parity at outcome {index}");
+        // Compact persisted outcomes intentionally omit derived display_name.
+        assert_eq!(
+            compact,
+            &CompactOutcome::from_wire(wire),
+            "parity at outcome {index}"
+        );
         assert_eq!(compact.kind, wire.kind);
         assert_eq!(compact.item_id, wire.item_id);
         assert_eq!(compact.sku, wire.sku);

@@ -129,4 +129,79 @@ describe('OfferCard', () => {
     expect(document.querySelector('img[src="/images/sticker-34.png"]')).toBeTruthy()
     expect(screen.getAllByText('×3')).toHaveLength(1)
   })
+
+  it('renders partner unique instances from additive offer instance_details', () => {
+    const offerWithPartnerInstance: ExchangeOffer = {
+      ...incomingLocal,
+      profile_receives_instances: ['inst_partner_9'],
+      profile_receives_stacks: [],
+      instance_details: [
+        {
+          instance_id: 'inst_partner_9',
+          sku: 'skin-24736fc09703_fn_normal',
+          display_name: 'AK-47 | Black Laminate (Factory New)',
+          image: 'skin-24736fc09703.webp',
+          rarity_name: 'Rare',
+          rarity_color: '#4b69ff',
+          float_micro: 123_456,
+          wear: 'fn',
+          edition: 'normal',
+          pattern_tier: 'blue_gem',
+        },
+      ],
+    }
+    render(
+      <OfferCard
+        offer={offerWithPartnerInstance}
+        profileId="p_me"
+        partner={undefined}
+        incoming
+        worldTimeMs={2_000}
+      />,
+    )
+    expect(screen.getByText('AK-47 | Black Laminate (Factory New)')).toBeInTheDocument()
+    expect(document.querySelector('img[src="/images/skin-24736fc09703.webp"]')).toBeTruthy()
+    expect(screen.queryByText(/Instance #/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/inst_partner_9/)).not.toBeInTheDocument()
+  })
+
+  it('shows counterparty balance change and recipient credit on a settled top-up receipt', () => {
+    const settledWithTopup: ExchangeOffer = {
+      ...incomingLocal,
+      status: 'accepted',
+      profile_topup_cents: 500,
+      commission_cents: 25,
+      settlement: {
+        offer_id: incomingLocal.id,
+        given_value_cents: 1_111,
+        partner_gives_value_cents: 2_222,
+        commission_cents: 25,
+        profile_topup_cents: 500,
+        partner_topup_cents: 0,
+        realized_pnl_cents: 1_011,
+        cash_income_cents: 0,
+        received_cost_basis_cents: 500,
+        tape_ids: [1],
+        ledger_ids: [2, 3],
+        profile_label: 'You',
+        counterparty_label: 'VAULT730 Trade Desk',
+        profile_balance_delta_cents: -525,
+        counterparty_balance_delta_cents: 500,
+        settled_at_ms: 2_000,
+      },
+    }
+    render(
+      <OfferCard
+        offer={settledWithTopup}
+        profileId="p_me"
+        partner={undefined}
+        incoming
+        worldTimeMs={2_000}
+      />,
+    )
+    expect(screen.getByTestId('exchange-settlement-profile-delta')).toHaveTextContent('Your Vault -$5.25')
+    const counterparty = screen.getByTestId('exchange-settlement-counterparty')
+    expect(counterparty).toHaveTextContent('VAULT730 Trade Desk Vault +$5.00')
+    expect(counterparty).not.toHaveTextContent(/cents/i)
+  })
 })

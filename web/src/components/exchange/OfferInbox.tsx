@@ -5,6 +5,7 @@ import { Inbox, RefreshCw } from 'lucide-react'
 import { errorMessage } from '../../api/client'
 import { exchangeApi } from '../../api/endpoints'
 import type { ExchangeOffer } from '../../api/types'
+import { useIncrementalWindow } from '../../hooks/useIncrementalWindow'
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { useWorldNow } from '../../hooks/useWorldNow'
@@ -14,6 +15,7 @@ import { itemDisplayName } from '../../lib/skuDisplay'
 import { invalidateVenues } from '../../lib/invalidation'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { ListWindowControls } from '../ui/ListWindowControls'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState, InlineError } from '../ui/States'
 import { Tabs } from '../ui/Tabs'
@@ -118,7 +120,18 @@ export function OfferInbox({
     return { incoming, outgoing, closed }
   }, [offers, profileId])
 
-  const visible = buckets[box]
+  const visibleAll = buckets[box]
+  const windowState = useIncrementalWindow({
+    total: visibleAll.length,
+    step: 12,
+    initial: 12,
+    resetKey: box,
+  })
+  const visible =
+    windowState.visibleCount >= visibleAll.length
+      ? visibleAll
+      : visibleAll.slice(0, windowState.visibleCount)
+  const stale = offersQuery.isFetching === true && Boolean(offersQuery.data)
 
   const mutation = useMutation({
     mutationFn: async (state: NonNullable<ConfirmState>) => {
@@ -197,7 +210,7 @@ export function OfferInbox({
         </Button>
       </div>
       {actionError != null && !confirm && <InlineError error={actionError} />}
-      {visible.length === 0 ? (
+      {visibleAll.length === 0 ? (
         <EmptyState
           icon={<Inbox className="size-5" />}
           title={
@@ -223,28 +236,44 @@ export function OfferInbox({
           }
         />
       ) : (
-        <div className="grid gap-3 2xl:grid-cols-2">
-          {visible.map((offer) => (
-            <OfferCard
-              key={offer.id}
-              offer={offer}
-              profileId={profileId}
-              partner={partnerMap.get(
-                offer.partner_id === `profile_${profileId}` && offer.profile_id !== profileId
-                  ? `profile_${offer.profile_id}`
-                  : offer.partner_id,
-              )}
-              incoming={isIncomingOffer(offer, profileId)}
-              worldTimeMs={worldTimeMs}
-              busy={busyId === offer.id}
-              inventoryNames={inventoryNames}
-              lookups={lookups}
-              onAccept={(target) => openConfirm('accept', target)}
-              onDecline={(target) => openConfirm('decline', target)}
-              onCancel={(target) => openConfirm('cancel', target)}
-              onCounter={onCounter}
+        <div className="space-y-3" aria-busy={stale || undefined}>
+          <div className="grid gap-3 2xl:grid-cols-2">
+            {visible.map((offer) => (
+              <OfferCard
+                key={offer.id}
+                offer={offer}
+                profileId={profileId}
+                partner={partnerMap.get(
+                  offer.partner_id === `profile_${profileId}` && offer.profile_id !== profileId
+                    ? `profile_${offer.profile_id}`
+                    : offer.partner_id,
+                )}
+                incoming={isIncomingOffer(offer, profileId)}
+                worldTimeMs={worldTimeMs}
+                busy={busyId === offer.id}
+                inventoryNames={inventoryNames}
+                lookups={lookups}
+                onAccept={(target) => openConfirm('accept', target)}
+                onDecline={(target) => openConfirm('decline', target)}
+                onCancel={(target) => openConfirm('cancel', target)}
+                onCounter={onCounter}
+              />
+            ))}
+          </div>
+          {visibleAll.length > 12 && (
+            <ListWindowControls
+              visible={visible.length}
+              total={visibleAll.length}
+              step={12}
+              hasMore={windowState.hasMore}
+              onShowMore={windowState.showMore}
+              stale={stale}
+              staleLabel="Refreshing offers — showing the last loaded inbox…"
+              loadMoreLabel="Show more offers"
+              itemLabel="offers"
+              ariaLabel="Offer inbox pagination"
             />
-          ))}
+          )}
         </div>
       )}
 

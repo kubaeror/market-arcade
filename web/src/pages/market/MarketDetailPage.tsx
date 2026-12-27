@@ -20,6 +20,7 @@ import {
 import { useBasket } from '../../context/basket'
 import { floatView } from '../../lib/floatView'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { stickerSlotsAllowed } from '../../lib/stickerSlots'
 import { cn } from '../../lib/cn'
 import { editionLabel, wearLabel } from '../../lib/catalogFacets'
 import {
@@ -55,6 +56,7 @@ import {
 } from '../../components/market/MarketWidgets'
 import { MyOrdersDrawer } from '../../components/market/MyOrdersDrawer'
 import { IndicativeBookPanel } from '../../components/market/IndicativeBookPanel'
+import { MarketDepthPanel, type DepthSelection } from '../../components/market/MarketDepthPanel'
 import { OrderBookPanel } from '../../components/market/OrderBookPanel'
 import { RecentTradesPanel } from '../../components/market/RecentTradesPanel'
 import { PriceAlertControl } from '../../components/market/PriceAlertControl'
@@ -77,6 +79,9 @@ export function MarketDetailPage() {
   const [ordersOpen, setOrdersOpen] = useState(false)
   const [autoBuyOpen, setAutoBuyOpen] = useState(false)
   const [tab, setTab] = useState<DetailTab>('ticket')
+  const [ticketPrefill, setTicketPrefill] = useState<(DepthSelection & { nonce: number }) | null>(
+    null,
+  )
   const advancedSectionRef = useRef<HTMLElement | null>(null)
 
   const openOrderTicket = () => {
@@ -90,6 +95,14 @@ export function MarketDetailPage() {
         block: 'start',
       })
     })
+  }
+
+  const handleDepthSelect = (selection: DepthSelection) => {
+    setTicketPrefill((previous) => ({
+      ...selection,
+      nonce: (previous?.nonce ?? 0) + 1,
+    }))
+    openOrderTicket()
   }
 
   const ticketParam = searchParams.get('ticket')
@@ -177,6 +190,7 @@ export function MarketDetailPage() {
     preview_float_badges: detail.preview_float_badges,
   })
   const previewStickers = detail.preview_stickers ?? []
+  const stickerSlots = stickerSlotsAllowed(detail)
 
   const handleToggleWatch = (targetSku: string, next: boolean) => {
     if (toggleWatch.isPending) {
@@ -411,7 +425,9 @@ export function MarketDetailPage() {
                 </span>
               </DetailStat>
               <DetailStat label="Stickers">
-                <span className="text-text">{previewStickers.length}/4</span>
+                <span className="text-text">
+                  {stickerSlots > 0 ? `${previewStickers.length}/${stickerSlots}` : '—'}
+                </span>
               </DetailStat>
             </div>
 
@@ -528,6 +544,12 @@ export function MarketDetailPage() {
                     {askQty != null && (
                       <span className="block text-micro font-normal text-text3">
                         {formatQty(askQty)} available
+                        {detail.best_ask_source ? ` · ${detail.best_ask_source}` : ''}
+                      </span>
+                    )}
+                    {(detail.ask_depth_units ?? 0) > 0 && (
+                      <span className="num block text-micro font-normal text-text3">
+                        Depth {formatQty(detail.ask_depth_units ?? 0)} · {detail.ask_level_count ?? 0} levels
                       </span>
                     )}
                   </>
@@ -542,6 +564,12 @@ export function MarketDetailPage() {
                     {bidQty != null && (
                       <span className="block text-micro font-normal text-text3">
                         {formatQty(bidQty)} bid
+                        {detail.best_bid_source ? ` · ${detail.best_bid_source}` : ''}
+                      </span>
+                    )}
+                    {(detail.bid_depth_units ?? 0) > 0 && (
+                      <span className="num block text-micro font-normal text-text3">
+                        Depth {formatQty(detail.bid_depth_units ?? 0)} · {detail.bid_level_count ?? 0} levels
                       </span>
                     )}
                   </>
@@ -588,9 +616,17 @@ export function MarketDetailPage() {
                 Order ticket
               </Button>
             </div>
-            {detail.indicative_book && (
+            {detail.executable_book &&
+            (detail.executable_book.executable ||
+              detail.executable_book.bids.length > 0 ||
+              detail.executable_book.asks.length > 0) ? (
+              <MarketDepthPanel
+                book={detail.executable_book}
+                onSelectOffer={handleDepthSelect}
+              />
+            ) : detail.indicative_book ? (
               <IndicativeBookPanel book={detail.indicative_book} />
-            )}
+            ) : null}
           </Panel>
         </div>
       </div>
@@ -617,7 +653,7 @@ export function MarketDetailPage() {
           {tab === 'ticket' && (
             <div className="max-w-xl">
               <OrderTicket
-                key={detail.sku}
+                key={`${detail.sku}:${ticketPrefill?.nonce ?? 0}`}
                 initialMode={initialTicketMode}
                 initialSide={initialTicketSide}
                 item={detail}
@@ -625,10 +661,13 @@ export function MarketDetailPage() {
                 bestAskCents={bestAsk}
                 lastCents={detail.last_price_cents}
                 worldTimeMs={detail.world_time_ms}
+                prefill={ticketPrefill}
               />
             </div>
           )}
-          {tab === 'book' && <OrderBookPanel sku={detail.sku} />}
+          {tab === 'book' && (
+            <OrderBookPanel sku={detail.sku} onSelectOffer={handleDepthSelect} />
+          )}
           {tab === 'trades' && (
             <RecentTradesPanel sku={detail.sku} trades={detail.recent_trades} />
           )}

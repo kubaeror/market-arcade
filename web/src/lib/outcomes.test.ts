@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ContainerOutcome } from '../api/types'
+import { buildBulkListingModel } from './marketListing'
 import {
-  marketLinksFromOutcomes,
+  listingEntriesFromGameOutcomes,
+  listingEntriesFromOutcomes,
   moveSourcesFromOutcomes,
   sellCandidatesFromOutcomes,
 } from './outcomes'
@@ -37,17 +39,94 @@ const lookup = new Map([
 ])
 
 describe('outcome helpers', () => {
-  it('dedupes Market links by SKU when repeated drops share a canonical stack id', () => {
+  it('builds exact-id Market listing entries with lock scope for container outcomes', () => {
+    const now = 1_766_210_000_000
+    const unlock = now + 60_000
     const outcomes = [
       outcome({ stack_id: 'stk_1' }),
       outcome({ stack_id: 'stk_1' }),
-      outcome({ sku: 'sticker-35_stack', base_id: 'sticker-35', display_name: 'Sticker | Apple', stack_id: 'stk_2' }),
-      outcome({ sku: 'sticker-35_stack', base_id: 'sticker-35', display_name: 'Sticker | Apple', stack_id: 'stk_2' }),
+      outcome({
+        sku: 'skin-ak-redline_ft_normal',
+        base_id: 'skin-ak-redline',
+        display_name: 'AK-47 | Redline',
+        image: 'skin-ak.png',
+        instance_id: 'inst_out',
+        stack_id: null,
+        float_micro: 123_456,
+      }),
     ]
-    expect(marketLinksFromOutcomes(outcomes, lookup)).toEqual([
-      { sku: 'sticker-34_stack', name: 'Sticker | Banana' },
-      { sku: 'sticker-35_stack', name: 'Sticker | Apple' },
+    const entries = listingEntriesFromOutcomes(outcomes, lookup, {
+      lockScope: 'non_market',
+      lockUntilMs: unlock,
+      nowMs: now,
+    })
+    expect(entries).toHaveLength(3)
+    expect(entries[0]).toMatchObject({
+      kind: 'stack',
+      id: 'stk_1',
+      stack_id: 'stk_1',
+      sku: 'sticker-34_stack',
+      qty: 1,
+      locked: true,
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: unlock,
+    })
+    expect(entries[2]).toMatchObject({
+      kind: 'instance',
+      id: 'inst_out',
+      instance_id: 'inst_out',
+      sku: 'skin-ak-redline_ft_normal',
+      unit_value_cents: 33,
+      locked: true,
+      locked_market: false,
+      locked_non_market: true,
+    })
+    const model = buildBulkListingModel(entries, now)
+    expect(model.rows.map((row) => [row.sku, row.qty])).toEqual([
+      ['sticker-34_stack', 2],
+      ['skin-ak-redline_ft_normal', 1],
     ])
+    const marketLocked = listingEntriesFromOutcomes([outcome()], lookup, {
+      lockScope: 'market',
+      lockUntilMs: unlock,
+      nowMs: now,
+    })
+    const blockedModel = buildBulkListingModel(marketLocked, now)
+    expect(blockedModel.rows).toHaveLength(0)
+    expect(blockedModel.excluded).toHaveLength(1)
+  })
+
+  it('builds exact-id Market listing entries from game outcome refs with deduped stack qty', () => {
+    const entries = listingEntriesFromGameOutcomes(
+      [
+        { kind: 'stack', item_id: 'stk_1', sku: 'sticker-mystery', estimated_value_cents: 600 },
+        { kind: 'stack', item_id: 'stk_1', sku: 'sticker-mystery', estimated_value_cents: 600 },
+        {
+          kind: 'instance',
+          item_id: 'inst_1',
+          sku: 'skin-target',
+          display_name: 'Target Skin',
+          estimated_value_cents: 800,
+        },
+      ],
+      { nowMs: 1_766_210_000_000 },
+    )
+    expect(entries).toHaveLength(2)
+    expect(entries[0]).toMatchObject({
+      kind: 'stack',
+      id: 'stk_1',
+      stack_id: 'stk_1',
+      qty: 2,
+      unit_value_cents: 600,
+    })
+    expect(entries[1]).toMatchObject({
+      kind: 'instance',
+      id: 'inst_1',
+      instance_id: 'inst_1',
+      name: 'Target Skin',
+      unit_value_cents: 800,
+    })
   })
 
   it('merges repeated stack outcomes by canonical id for sell and move candidates', () => {

@@ -21,6 +21,7 @@ impl crate::world::World {
         request: &OtcQuoteRequest,
         now_ms: i64,
     ) -> Result<OtcExecution, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         self.execute_otc_inner(profile_id, request, now_ms)
     }
 
@@ -119,7 +120,14 @@ impl crate::world::World {
                     "OTC commission",
                     now_ms,
                 )?;
-                self.house_record_fee(fee);
+                crate::economy::house_collect_fee(
+                    self,
+                    fee,
+                    Some(trade_id.clone()),
+                    "OTC commission",
+                    now_ms,
+                )?;
+                self.record_fee_paid(profile_id, fee);
             }
             self.credit_venue_wallet(
                 &desk_actor,
@@ -143,22 +151,34 @@ impl crate::world::World {
                     crate::inventory::SellPlan::Stacks(takes) => takes,
                     crate::inventory::SellPlan::Instances(_) => Vec::new(),
                 };
+                let promo_purchase = takes.iter().any(|take| {
+                    self.inventory
+                        .stacks
+                        .get(&take.stack_id)
+                        .is_some_and(|stack| stack.promo_purchase)
+                });
                 let lots = self.apply_stack_plan(&desk_actor, &request.sku, &takes)?;
                 let origin = lots
                     .first()
                     .map(|lot| lot.origin_source.as_str())
                     .filter(|origin| !origin.is_empty())
                     .unwrap_or("otc");
-                self.mint_stack_with_origin_scoped(
-                    profile_id,
-                    &request.sku,
-                    request.qty,
-                    gross.saturating_add(fee),
-                    "otc",
-                    origin,
-                    Some(unlock_at_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                self.transfer_stack_with_metadata(
+                    &desk_actor,
+                    crate::inventory::StackMintSpec {
+                        owner_id: profile_id.to_string(),
+                        sku: request.sku.clone(),
+                        qty: request.qty,
+                        cost_basis_total_cents: gross.saturating_add(fee),
+                        source: "otc".to_string(),
+                        origin_source: origin.to_string(),
+                        unlock_at_ms: Some(unlock_at_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        acquired_at_ms: Some(self.world_time_ms),
+                        promo_purchase,
+                        ..crate::inventory::StackMintSpec::default()
+                    },
                 )?;
             } else {
                 let ids = available_instances(self, &desk_actor, &request.sku);
@@ -183,6 +203,17 @@ impl crate::world::World {
                         .instances
                         .get(id)
                         .map(|instance| instance.owner_id.clone());
+                    if let Some(old_owner) = old_owner.as_deref()
+                        && old_owner != profile_id
+                    {
+                        self.record_supply_transfer(
+                            &request.sku,
+                            1,
+                            old_owner,
+                            profile_id,
+                            Some(id),
+                        )?;
+                    }
                     {
                         let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                             WorldError::InstanceNotFound {
@@ -200,7 +231,6 @@ impl crate::world::World {
                         );
                         instance.cost_basis_cents = basis;
                         instance.source = "otc".to_string();
-                        instance.promo_purchase = false;
                         instance.locker_id = None;
                     }
                     if let Some(old_owner) = old_owner {
@@ -249,6 +279,12 @@ impl crate::world::World {
                     crate::inventory::SellPlan::Stacks(takes) => takes,
                     crate::inventory::SellPlan::Instances(_) => Vec::new(),
                 };
+                let promo_purchase = takes.iter().any(|take| {
+                    self.inventory
+                        .stacks
+                        .get(&take.stack_id)
+                        .is_some_and(|stack| stack.promo_purchase)
+                });
                 for take in &takes {
                     if let Some(stack) = self.inventory.stacks.get(&take.stack_id) {
                         let source = stack.effective_origin_source().to_string();
@@ -264,16 +300,22 @@ impl crate::world::World {
                     .filter(|origin| !origin.is_empty())
                     .or_else(|| sold_sources.first().map(String::as_str))
                     .unwrap_or("otc");
-                self.mint_stack_with_origin_scoped(
-                    &desk_actor,
-                    &request.sku,
-                    request.qty,
-                    gross,
-                    "otc",
-                    origin,
-                    Some(unlock_at_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                self.transfer_stack_with_metadata(
+                    profile_id,
+                    crate::inventory::StackMintSpec {
+                        owner_id: desk_actor.clone(),
+                        sku: request.sku.clone(),
+                        qty: request.qty,
+                        cost_basis_total_cents: gross,
+                        source: "otc".to_string(),
+                        origin_source: origin.to_string(),
+                        unlock_at_ms: Some(unlock_at_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        acquired_at_ms: Some(self.world_time_ms),
+                        promo_purchase,
+                        ..crate::inventory::StackMintSpec::default()
+                    },
                 )?;
             } else {
                 let ids = available_instances(self, profile_id, &request.sku);
@@ -309,6 +351,17 @@ impl crate::world::World {
                         .instances
                         .get(id)
                         .map(|instance| instance.owner_id.clone());
+                    if let Some(old_owner) = old_owner.as_deref()
+                        && old_owner != desk_actor
+                    {
+                        self.record_supply_transfer(
+                            &request.sku,
+                            1,
+                            old_owner,
+                            &desk_actor,
+                            Some(id),
+                        )?;
+                    }
                     {
                         let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                             WorldError::InstanceNotFound {
@@ -326,7 +379,6 @@ impl crate::world::World {
                         );
                         instance.cost_basis_cents = quote.unit_price_cents;
                         instance.source = "otc".to_string();
-                        instance.promo_purchase = false;
                         instance.locker_id = None;
                     }
                     if let Some(old_owner) = old_owner {
@@ -369,7 +421,14 @@ impl crate::world::World {
                     "OTC commission",
                     now_ms,
                 )?;
-                self.house_record_fee(fee);
+                crate::economy::house_collect_fee(
+                    self,
+                    fee,
+                    Some(trade_id.clone()),
+                    "OTC commission",
+                    now_ms,
+                )?;
+                self.record_fee_paid(profile_id, fee);
             }
             realized_pnl_cents = gross.saturating_sub(fee).saturating_sub(basis_given);
             let entry = self.print_secondary_fill(

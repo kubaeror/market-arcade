@@ -11,11 +11,18 @@ import { useWantedMatches } from '../../hooks/venueQueries'
 import { cn } from '../../lib/cn'
 import { formatFloatMicro, formatQty, formatSignedUsd, formatUsd, pluralWord } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
-import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
+import {
+  clearSelection,
+  setSelectionStackQty,
+  toggleSelectionInstance,
+  type ItemSelection,
+} from '../../lib/items'
 import { isItemTradable } from '../../lib/tradability'
 import { lockAriaLabel, lockShortLabel } from '../../lib/locks'
-import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
-import { formatWantedCriteria } from '../../lib/wanted'
+import { shortRef } from '../../lib/actorLabels'
+import { itemDisplayName } from '../../lib/skuDisplay'
+import { formatWantedCriteria, wantedAdNameContext, wantedAdTitle } from '../../lib/wanted'
+import { InventoryPickerToolbar } from '../inventory/InventoryPickerToolbar'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -29,13 +36,44 @@ function stackUnitCount(stacks: StackLine[]): number {
   return stacks.reduce((total, line) => total + line.qty, 0)
 }
 
+type TradableMatch = {
+  kind: string
+  sku: string
+  instance_id?: string | null
+  qty: number
+}
+
+/** Deterministically selects matching units up to the wanted ad's remaining cap. */
+function buildMaxMatchingSelection(matches: TradableMatch[], budget: number): ItemSelection {
+  const instances: string[] = []
+  const stacks: StackLine[] = []
+  let remaining = Math.max(0, budget)
+  for (const match of matches) {
+    if (remaining <= 0) {
+      break
+    }
+    if (match.kind === 'instance' && match.instance_id) {
+      instances.push(match.instance_id)
+      remaining -= 1
+    } else if (match.kind === 'stack') {
+      const take = Math.min(match.qty, remaining)
+      if (take > 0) {
+        stacks.push({ sku: match.sku, qty: take })
+        remaining -= take
+      }
+    }
+  }
+  return { instances, stacks }
+}
+
 export interface WantedFulfillModalProps {
   ad: WantedAdView | null
   open: boolean
   onClose: () => void
+  nameForSku?: (sku: string) => string | undefined
 }
 
-export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProps) {
+export function WantedFulfillModal({ ad, open, onClose, nameForSku }: WantedFulfillModalProps) {
   const queryClient = useQueryClient()
   const toast = useToast()
   const matchesQuery = useWantedMatches(open && ad ? ad.id : null)
@@ -112,25 +150,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
       return
     }
     initKeyRef.current = key
-    let budget = ad.remaining
-    const instances: string[] = []
-    const stacks: StackLine[] = []
-    for (const match of tradableMatches) {
-      if (budget <= 0) {
-        break
-      }
-      if (match.kind === 'instance' && match.instance_id) {
-        instances.push(match.instance_id)
-        budget -= 1
-      } else if (match.kind === 'stack') {
-        const take = Math.min(match.qty, budget)
-        if (take > 0) {
-          stacks.push({ sku: match.sku, qty: take })
-          budget -= take
-        }
-      }
-    }
-    setSelection({ instances, stacks })
+    setSelection(buildMaxMatchingSelection(tradableMatches, ad.remaining))
     setResult(null)
     setSubmitError(null)
   }, [ad, inventoryReady, matchesQuery.data, open, result, tradableMatches, tradableMatchUnits])
@@ -234,7 +254,9 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
     !mutation.isPending &&
     !result
   const estimatedPayoutCents = selectedUnits * ad.price_per_unit_cents
-  const criteriaChips = formatWantedCriteria(ad.criteria)
+  const criteriaChips = formatWantedCriteria(ad.criteria, wantedAdNameContext(ad, nameForSku))
+  const pickerReady =
+    inventoryReady && !matchesQuery.isLoading && !matchesQuery.isError
 
   const resetAndClose = () => {
     if (mutation.isPending) {
@@ -249,7 +271,11 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
       <Modal
         open={open}
         onClose={resetAndClose}
-        title={result ? 'Fulfillment complete' : `Fulfill wanted ad${ad.title ? ` · ${ad.title}` : ''}`}
+        title={
+          result
+            ? 'Fulfillment complete'
+            : `Fulfill wanted ad · ${wantedAdTitle(ad, nameForSku)}`
+        }
         description={
           result
             ? 'Items were delivered atomically and escrow paid to your Vault Balance.'
@@ -303,6 +329,18 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                   </span>{' '}
                   · {result.tape_ids.length} public {pluralWord(result.tape_ids.length, 'print')}
                 </p>
+                {result.counterparty_label && result.counterparty_balance_delta_cents != null && (
+                  <p className="text-text2" data-testid="wanted-fulfill-counterparty">
+                    {result.counterparty_label}{' '}
+                    <span className={cn('num', result.counterparty_balance_delta_cents >= 0 ? 'text-profit' : 'text-loss')}>
+                      {formatSignedUsd(result.counterparty_balance_delta_cents)}
+                    </span>{' '}
+                    · Your Vault{' '}
+                    <span className="num text-profit">
+                      {formatSignedUsd(result.profile_balance_delta_cents ?? result.payout_cents)}
+                    </span>
+                  </p>
+                )}
                 <p className="text-text3">
                   Remaining on ad: <span className="num">{result.remaining_units}</span> · status{' '}
                   {fulfillmentStatusLabel(result.status)}
@@ -342,17 +380,34 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                 compact
                 onRetry={() => void inventoryQuery.refetch()}
               />
-            ) : tradableMatches.length === 0 ? (
-              <EmptyState
-                icon={<PackageSearch className="size-5" />}
-                title="No matching items"
-                description={
-                  hiddenNonTradableMatches > 0
-                    ? 'Matching items you own are non-tradable and cannot fulfill wanted ads.'
-                    : "None of your items available on Vault/Trade satisfy this ad's criteria right now."
-                }
-              />
             ) : (
+              <>
+                {tradableMatches.length === 0 && (
+                  <EmptyState
+                    icon={<PackageSearch className="size-5" />}
+                    title="No matching items"
+                    description={
+                      hiddenNonTradableMatches > 0
+                        ? 'Matching items you own are non-tradable and cannot fulfill wanted ads.'
+                        : "None of your items available on Vault/Trade satisfy this ad's criteria right now."
+                    }
+                  />
+                )}
+                {pickerReady && (
+                  <InventoryPickerToolbar
+                    onSelectAll={() =>
+                      setSelection(buildMaxMatchingSelection(tradableMatches, requiredUnits))
+                    }
+                    onClear={() => setSelection(clearSelection())}
+                    selectLabel="Select all"
+                    selectDisabled={tradableMatchUnits === 0}
+                    clearDisabled={selectedUnits === 0 || mutation.isPending}
+                    selectedCount={selectedUnits}
+                    totalCount={tradableMatchUnits}
+                    selectedValueCents={estimatedPayoutCents}
+                  />
+                )}
+                {tradableMatches.length > 0 && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-body-lg text-text3">
                   <span>
@@ -397,7 +452,7 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                               {itemDisplayName({ name: item?.name, sku: match.sku })}
                             </p>
                             <p className="mt-0.5 truncate text-micro text-text3">
-                              {instanceDisplayName(id)}
+                              instance {shortRef(id)}
                               {item?.wear ? ` · ${wearText(item.wear)}` : ''}
                               {item?.float_micro != null ? ` · float ${formatFloatMicro(item.float_micro)}` : ''}
                             </p>
@@ -463,6 +518,8 @@ export function WantedFulfillModal({ ad, open, onClose }: WantedFulfillModalProp
                   })}
                 </div>
               </div>
+                )}
+              </>
             )}
 
             <div className="rounded-card border border-line bg-bg/50 p-3 text-xs">

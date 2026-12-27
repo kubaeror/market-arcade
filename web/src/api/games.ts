@@ -226,6 +226,7 @@ export interface BattleResult {
   player_outcome_value_cents: number
   total_outcome_value_cents: number
   message: string
+  auto_sell?: GameAutoSellResult | null
 }
 
 export interface GameCasesOverview {
@@ -247,6 +248,7 @@ export interface GameOutcomeWire {
   kind: GameOutcomeKind
   item_id: string
   sku: string
+  display_name?: string | null
   estimated_value_cents: number
   roll_bps: number
   float_micro?: number | null
@@ -266,6 +268,7 @@ export interface OpenGameCasesResult {
   best_value_cents: number
   big_pull_count: number
   message: string
+  auto_sell?: GameAutoSellResult | null
 }
 
 /** Compact persisted history outcome tuple `[i|s, item_id, sku, value, roll, float, pattern_tier, pattern_seed]`. */
@@ -498,7 +501,12 @@ export interface GameOutcomeRef {
   kind: GameResultItemKind
   item_id: string
   sku: string
+  display_name?: string | null
   estimated_value_cents?: number
+  roll_bps?: number
+  float_micro?: number | null
+  pattern_tier?: string | null
+  pattern_seed?: number | null
   locked?: boolean
   lock_scope?: string | null
   locked_market?: boolean | null
@@ -517,6 +525,7 @@ export interface GameResultSellRequest {
 export interface GameResultItemError {
   item_id: string
   sku: string | null
+  display_name?: string | null
   code: string
   message: string
 }
@@ -525,6 +534,7 @@ export interface GameResultSellLine {
   kind: GameResultItemKind
   item_id: string
   sku: string
+  display_name?: string | null
   qty: number
   current_intrinsic_value_cents: number | null
   selected: boolean
@@ -552,11 +562,37 @@ export interface GameResultSoldLine {
   ledger_entry_id: number | null
 }
 
+export interface GameResultSoldGroup {
+  sku: string
+  display_name?: string | null
+  qty: number
+  proceeds_cents: number
+}
+
+export interface GameResultSkippedGroup {
+  sku: string
+  display_name?: string | null
+  qty: number
+  reason: string
+}
+
+/** Server-authoritative opt-in auto-sell summary attached to result creation
+ * responses only when the profile saved `auto_sell_threshold_cents`. */
+export interface GameAutoSellResult {
+  threshold_cents: number
+  sold_groups: GameResultSoldGroup[]
+  skipped_groups: GameResultSkippedGroup[]
+  total_proceeds_cents: number
+  wallet_vault_after_cents: number
+}
+
 export interface GameResultSellResult {
   sold: GameResultSoldLine[]
   skipped: GameResultSellLine[]
   total_proceeds_cents: number
   wallet_vault_after_cents: number
+  sold_groups?: GameResultSoldGroup[]
+  skipped_groups?: GameResultSkippedGroup[]
 }
 
 export type UpgradePreset = 'x1_5' | 'x2' | 'x5' | 'x10' | 'fifty_fifty'
@@ -652,6 +688,7 @@ export interface UpgradeResult {
   delivered_expected_value_cents: number | null
   delivered_actual_intrinsic_value_cents: number | null
   message: string
+  auto_sell?: GameAutoSellResult | null
 }
 
 export interface UpgraderTargetRequest {

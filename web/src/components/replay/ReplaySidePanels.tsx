@@ -4,7 +4,7 @@ import { CalendarClock, ChevronLeft, ChevronRight, ClipboardList, Newspaper } fr
 import type { NewsArticle, OrderView } from '../../api/types'
 import { orderStatusLabel } from '../../lib/enumLabels'
 import { formatUsd, formatWorldTime } from '../../lib/format'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { resolveSkuName, type SkuNameSource } from '../../lib/itemNames'
 import { newsCategoryLabel, newsCategoryTone } from '../../lib/news'
 import { Badge } from '../ui/Badge'
 import { Panel } from '../ui/Card'
@@ -18,6 +18,7 @@ export function ReplaySidePanels({
   snapshotHeadlines,
   ordersLoading,
   snapshotOrders,
+  names,
 }: {
   activeSku: string | null
   selectedEventKind: string
@@ -25,7 +26,9 @@ export function ReplaySidePanels({
   snapshotHeadlines: NewsArticle[]
   ordersLoading: boolean
   snapshotOrders: OrderView[]
+  names?: SkuNameSource
 }) {
+  const activeSkuName = activeSku ? resolveSkuName(activeSku, names) : null
   return (
     <>
                     <Panel
@@ -77,7 +80,7 @@ export function ReplaySidePanels({
                         <SkeletonRows rows={4} label="Loading replay context…" />
                       ) : snapshotOrders.length === 0 ? (
                         <p className="rounded-card border border-dashed border-line px-3 py-5 text-center text-xs text-text3">
-                          No own orders created at or before the cursor{activeSku ? ` for ${skuDisplayName(activeSku)}` : ''}.
+                          No own orders created at or before the cursor{activeSku ? ` for ${activeSkuName}` : ''}.
                         </p>
                       ) : (
                         <Table>
@@ -102,7 +105,7 @@ export function ReplaySidePanels({
                                   className="num max-w-[120px] truncate text-[10px]"
                                   title={order.sku}
                                 >
-                                  {skuDisplayName(order.sku)}
+                                  {resolveSkuName(order.sku, names)}
                                 </TD>
                                 <TD>
                                   <Badge tone={order.side === 'buy' ? 'info' : 'lavender'} className="text-micro uppercase">

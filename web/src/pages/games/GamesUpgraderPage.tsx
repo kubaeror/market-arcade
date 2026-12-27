@@ -29,6 +29,7 @@ import {
 import { UpgraderPreviewPanel } from '../../components/games/UpgraderPreviewPanel'
 import { UpgraderTargetPicker } from '../../components/games/UpgraderTargetPicker'
 import { GameOutcomeGrid } from '../../components/games/GameOutcomeGrid'
+import { GameAutoSellSummary } from '../../components/games/GameAutoSellSummary'
 import { GameReplayPanel } from '../../components/games/GameReplayPanel'
 import { GameResultActions } from '../../components/games/GameResultActions'
 import { Button } from '../../components/ui/Button'
@@ -426,6 +427,10 @@ export function GamesUpgraderPage() {
                     lookup={deliveredLookup}
                     compact
                   />
+                  <GameAutoSellSummary
+                    autoSell={result.auto_sell}
+                    nameForSku={(sku) => deliveredLookup.get(sku)?.name}
+                  />
                   <GameResultActions
                     key={result.record_id}
                     outcomes={[
@@ -433,11 +438,18 @@ export function GamesUpgraderPage() {
                         kind: result.delivered.kind,
                         item_id: result.delivered.item_id,
                         sku: result.delivered.sku,
+                        display_name: result.delivered.display_name,
                         estimated_value_cents: result.delivered.estimated_value_cents,
+                        roll_bps: result.delivered.roll_bps,
+                        float_micro: result.delivered.float_micro,
+                        pattern_tier: result.delivered.pattern_tier,
+                        pattern_seed: result.delivered.pattern_seed,
                       },
                     ]}
                     thresholdDefault={preferencesQuery.data?.auto_sell_threshold_cents ?? null}
                     worldTimeMs={result.world_time_ms}
+                    nameForSku={(sku) => deliveredLookup.get(sku)?.name}
+                    autoSell={result.auto_sell}
                   />
                 </div>
               ) : (

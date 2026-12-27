@@ -18,6 +18,7 @@ impl crate::world::World {
         ad_id: &str,
         now_ms: i64,
     ) -> Result<WantedAd, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let ad = self
             .wanted
             .ads
@@ -40,6 +41,56 @@ impl crate::world::World {
                 "Wanted ad cancelled refund",
                 now_ms,
             );
+        }
+        let stored = self
+            .wanted
+            .ads
+            .get_mut(ad_id)
+            .ok_or(WorldError::WantedAdNotFound)?;
+        stored.escrow_remaining_cents = 0;
+        stored.status = WantedStatus::Cancelled;
+        let result = stored.clone();
+        self.revision = self.revision.saturating_add(1);
+        Ok(result)
+    }
+
+    /// Cancels an open non-profile/bot wanted ad owned by `poster_id` and
+    /// refunds remaining escrow to that actor's Vault venue account.
+    ///
+    /// # Errors
+    ///
+    /// Returns structured ad errors; state is unchanged on failure.
+    pub fn cancel_actor_wanted_ad(
+        &mut self,
+        poster_id: &str,
+        ad_id: &str,
+        now_ms: i64,
+    ) -> Result<WantedAd, WorldError> {
+        self.ensure_actor_can_act(poster_id)?;
+        let ad = self
+            .wanted
+            .ads
+            .get(ad_id)
+            .cloned()
+            .ok_or(WorldError::WantedAdNotFound)?;
+        if ad.poster_id != poster_id || ad.poster_profile_id.is_some() {
+            return Err(WorldError::WantedAdNotFound);
+        }
+        if ad.status != WantedStatus::Open {
+            return Err(WorldError::WantedAdClosed);
+        }
+        let refund = ad.escrow_remaining_cents;
+        if refund > 0 {
+            crate::economy::credit_existing_account(
+                self,
+                poster_id,
+                Wallet::Vault,
+                refund,
+                LedgerKind::WantedSettlement,
+                Some(ad.id.clone()),
+                "Wanted ad cancelled refund",
+                now_ms,
+            )?;
         }
         let stored = self
             .wanted
@@ -80,7 +131,8 @@ impl crate::world::World {
             };
             let refund = ad.escrow_remaining_cents;
             if refund > 0 {
-                self.credit_venue_wallet(
+                let _ = crate::economy::credit_existing_account(
+                    self,
                     &ad.poster_id,
                     Wallet::Vault,
                     refund,
@@ -95,6 +147,65 @@ impl crate::world::World {
                 stored.status = WantedStatus::Cancelled;
             }
         }
+    }
+
+    /// Tick/trade sweep: cancels open automated Wanted ads (bot/contact actor
+    /// posters) priced above the shared promo/retail automated cap, refunding
+    /// their remaining escrow. `only_sku` bounds the sweep to one SKU after a
+    /// trade print that can move the Vault retail ask.
+    fn cancel_overpriced_automated_wanted_ads(&mut self, only_sku: Option<&str>, now_ms: i64) {
+        let ids: Vec<String> = self
+            .wanted
+            .ads
+            .values()
+            .filter(|ad| {
+                ad.status == WantedStatus::Open
+                    && ad.poster_profile_id.is_none()
+                    && ad.poster_kind != "profile"
+                    && only_sku.is_none_or(|sku| ad.criteria.sku.as_deref() == Some(sku))
+                    && ad.criteria.sku.as_deref().is_some_and(|sku| {
+                        ad.price_per_unit_cents
+                            > self.automated_max_buy_price(sku, ad.price_per_unit_cents)
+                    })
+            })
+            .map(|ad| ad.id.clone())
+            .collect();
+        for id in ids {
+            let Some(ad) = self.wanted.ads.get(&id).cloned() else {
+                continue;
+            };
+            let refund = ad.escrow_remaining_cents;
+            if refund > 0 {
+                let _ = crate::economy::credit_existing_account(
+                    self,
+                    &ad.poster_id,
+                    Wallet::Vault,
+                    refund,
+                    LedgerKind::WantedSettlement,
+                    Some(ad.id.clone()),
+                    "Wanted ad cancelled above automated buy cap",
+                    now_ms,
+                );
+            }
+            if let Some(stored) = self.wanted.ads.get_mut(&id) {
+                stored.escrow_remaining_cents = 0;
+                stored.status = WantedStatus::Cancelled;
+            }
+        }
+    }
+
+    /// Cancels all open automated Wanted ads above their current shared cap.
+    pub(crate) fn cancel_overpriced_automated_wanted_ads_tick(&mut self, now_ms: i64) {
+        self.cancel_overpriced_automated_wanted_ads(None, now_ms);
+    }
+
+    /// Cancels open automated Wanted ads above cap for one SKU after a trade.
+    pub(crate) fn cancel_overpriced_automated_wanted_ads_for_sku(
+        &mut self,
+        sku: &str,
+        now_ms: i64,
+    ) {
+        self.cancel_overpriced_automated_wanted_ads(Some(sku), now_ms);
     }
 
     /// Bulk promo tick sweep: cancels every open bot wanted ad whose SKU cap
@@ -129,7 +240,8 @@ impl crate::world::World {
             };
             let refund = ad.escrow_remaining_cents;
             if refund > 0 {
-                self.credit_venue_wallet(
+                let _ = crate::economy::credit_existing_account(
+                    self,
                     &ad.poster_id,
                     Wallet::Vault,
                     refund,
@@ -182,7 +294,8 @@ impl crate::world::World {
                     );
                 }
             } else if refund > 0 {
-                self.credit_venue_wallet(
+                let _ = crate::economy::credit_existing_account(
+                    self,
                     &ad.poster_id,
                     Wallet::Vault,
                     refund,

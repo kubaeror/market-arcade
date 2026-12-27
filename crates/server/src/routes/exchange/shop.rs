@@ -19,9 +19,10 @@ use crate::extract::ApiJson;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::idempotency::{idempotency_key, into_http_response, request_hash, response_value};
 use crate::routes::market::{
-    broadcast_market_revision, mutation_claims, optional_viewer, query_bool, query_i64, query_u64,
+    broadcast_market_revision, mutation_claims, optional_viewer, query_bool, query_i64,
     verified_owner,
 };
+use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, parse_filter_query};
 use crate::state::AppState;
 
 const SHOP_EXECUTE_SCOPE: &str = "exchange.shop_trade.execute";
@@ -130,14 +131,18 @@ fn parse_shop_query(
         ));
     }
     let min_discount_bps = non_negative(query, "min_discount_bps")?;
-    let page = usize::try_from(query_u64(query, "page")?.unwrap_or(1).max(1)).unwrap_or(1);
-    let per_page =
-        usize::try_from(query_u64(query, "per_page")?.unwrap_or(24).clamp(1, 60)).unwrap_or(24);
+    let search_key = parse_filter_query(query, "search", MAX_FILTER_QUERY_BYTES)?;
+    let query_alias = parse_filter_query(query, "q", MAX_FILTER_QUERY_BYTES)?;
+    let search = search_key.or(query_alias);
+    let page_request = crate::routes::pagination::parse_page_request(query, 24, 60)?;
+    let page = page_request.page;
+    let per_page = page_request.limit;
     Ok(ShopCatalogQuery {
-        search: get("search").or_else(|| get("q")),
+        search,
         categories: parse_categories(state, query)?,
-        rarity: get("rarity").map(|value| value.to_ascii_lowercase()),
-        collection: get("collection"),
+        rarity: parse_filter_query(query, "rarity", MAX_FILTER_QUERY_BYTES)?
+            .map(|value| value.to_ascii_lowercase()),
+        collection: parse_filter_query(query, "collection", MAX_FILTER_QUERY_BYTES)?,
         wear,
         edition,
         only_promo: query_bool(query, "only_promo")? || query_bool(query, "only_sale")?,
@@ -148,6 +153,7 @@ fn parse_shop_query(
         sort,
         page,
         per_page,
+        offset: Some(page_request.offset),
     })
 }
 
@@ -193,6 +199,7 @@ fn shop_list_etag(
         .field("sort", query.sort.as_str())
         .field("page", query.page.to_string())
         .field("per_page", query.per_page.to_string())
+        .field("offset", query.offset.unwrap_or(0).to_string())
         .finish()
 }
 
@@ -220,12 +227,27 @@ pub(super) async fn shop_items(
     }
     state.record_read_model_build();
     let page = query_shop_catalog(&world, viewer.as_deref(), &parsed).map_err(ApiError::from)?;
-    let response = Json(RevisionEnvelope {
-        revision: world.revision,
-        world_time_ms: world.world_time_ms,
-        data: page,
-    })
-    .into_response();
+    let start = parsed.offset.unwrap_or_else(|| {
+        parsed
+            .page
+            .saturating_sub(1)
+            .saturating_mul(parsed.per_page)
+    });
+    let end = start.saturating_add(page.items.len());
+    let next_cursor =
+        (end < page.total).then(|| crate::routes::pagination::encode_offset_cursor(end));
+    let mut value = serde_json::to_value(&page).map_err(ApiError::internal)?;
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| ApiError::internal("shop page did not serialize as object"))?;
+    object.insert("limit".to_string(), serde_json::json!(parsed.per_page));
+    object.insert("next_cursor".to_string(), serde_json::json!(next_cursor));
+    object.insert("revision".to_string(), serde_json::json!(world.revision));
+    object.insert(
+        "world_time_ms".to_string(),
+        serde_json::json!(world.world_time_ms),
+    );
+    let response = Json(value).into_response();
     Ok(with_cache_headers(response, &cache))
 }
 

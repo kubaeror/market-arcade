@@ -18,9 +18,11 @@ export function MarketTicket({
   owned,
   selectedIds,
   onSelectedIdsChange,
+  prefill,
 }: TicketModeProps) {
   const unique = !stackable
-  const [qty, setQty] = useState('1')
+  const [qty, setQty] = useState(String(prefill?.qty && prefill.qty > 0 ? prefill.qty : 1))
+  const quoteId = prefill?.quoteId ?? null
   const submission = useOrderSubmission(sku)
 
   const validation = useMemo(
@@ -33,8 +35,9 @@ export function MarketTicket({
         selectedIds,
         availableStack: owned.availableStack,
         availableStackReason: owned.stackBlockedReason,
+        quoteId,
       }),
-    [sku, side, qty, unique, selectedIds, owned.availableStack, owned.stackBlockedReason],
+    [sku, side, qty, unique, selectedIds, owned.availableStack, owned.stackBlockedReason, quoteId],
   )
   const request = validation.request
   const freshPreview = submission.freshPreview(request)
@@ -52,6 +55,12 @@ export function MarketTicket({
         Market orders are immediate-or-cancel (IOC). Your confirmation cap is the preview’s worst
         fill price — walking the book never goes past it, and any unfilled remainder is cancelled.
       </div>
+      {prefill?.ownerLabel && (
+        <p className="text-[10px] text-text3" data-testid="ticket-selected-offer">
+          Selected {prefill.side} offer from <span className="text-text2">{prefill.ownerLabel}</span>
+          {prefill.level != null ? ` · level ${prefill.level}` : ''}
+        </p>
+      )}
 
       {isSellUnique ? (
         <OwnedInstancesPicker

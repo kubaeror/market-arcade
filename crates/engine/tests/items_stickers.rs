@@ -68,9 +68,9 @@ fn apply_stickers_consumes_stacks_updates_basis_and_enforces_slots() {
     let preview = world
         .preview_sticker_craft(&profile, &skin_id, &request)
         .expect("preview");
-    assert_eq!(preview.slots_total, 4);
+    assert_eq!(preview.slots_total, 5);
     assert_eq!(preview.slots_used, 0);
-    assert_eq!(preview.slots_free, 4);
+    assert_eq!(preview.slots_free, 5);
     assert_eq!(preview.requested_qty, 3);
     assert_eq!(preview.planned.len(), 3);
     assert_eq!(preview.planned[0].slot, 0);
@@ -86,6 +86,9 @@ fn apply_stickers_consumes_stacks_updates_basis_and_enforces_slots() {
     let result = world
         .apply_sticker_craft(&profile, &skin_id, &request, T0)
         .expect("apply");
+    world
+        .validate_supply_ledger()
+        .expect("ledger valid after sticker craft");
     assert_eq!(result.applied_qty, 3);
     assert_eq!(result.slots_used, 3);
     assert_eq!(
@@ -131,29 +134,36 @@ fn apply_stickers_consumes_stacks_updates_basis_and_enforces_slots() {
             .sum::<u64>(),
         2
     );
-    // Four slots max, no removal: only one free slot remains.
+    // Five slots max, no removal: requesting three with only two free fails.
     let too_many = StickerCraftRequest {
         stickers: vec![StickerLineRequest {
             sku: STICKER_A.into(),
-            qty: 2,
+            qty: 3,
         }],
     };
     let err = world
         .preview_sticker_craft(&profile, &skin_id, &too_many)
         .expect_err("slots");
     assert_eq!(err.code(), "invalid_sticker_craft");
-    let last = StickerCraftRequest {
+    let fill = StickerCraftRequest {
+        stickers: vec![StickerLineRequest {
+            sku: STICKER_A.into(),
+            qty: 2,
+        }],
+    };
+    let result = world
+        .apply_sticker_craft(&profile, &skin_id, &fill, T0)
+        .expect("last two slots");
+    assert_eq!(result.applied_qty, 2);
+    assert_eq!(result.slots_used, 5);
+    let sixth = StickerCraftRequest {
         stickers: vec![StickerLineRequest {
             sku: STICKER_A.into(),
             qty: 1,
         }],
     };
-    let result = world
-        .apply_sticker_craft(&profile, &skin_id, &last, T0)
-        .expect("last slot");
-    assert_eq!(result.slots_used, 4);
     let err = world
-        .preview_sticker_craft(&profile, &skin_id, &last)
+        .preview_sticker_craft(&profile, &skin_id, &sixth)
         .expect_err("full");
     assert_eq!(err.code(), "invalid_sticker_craft");
     // Crafting never removes applied stickers.
@@ -165,7 +175,7 @@ fn apply_stickers_consumes_stacks_updates_basis_and_enforces_slots() {
             .expect("skin")
             .stickers
             .len(),
-        4
+        5
     );
 }
 
@@ -198,8 +208,8 @@ fn sticker_craft_qualification_errors_and_empty_requests() {
             .code(),
         "invalid_sticker_craft"
     );
-    // Stackable-only SKU cannot be used as a unique instance target.
-    let stack_id = world
+    // Stackable-only SKU cannot be minted as a unique instance.
+    let err = world
         .mint_instance(
             &profile,
             "crate-4669_stack",
@@ -211,12 +221,27 @@ fn sticker_craft_qualification_errors_and_empty_requests() {
             None,
             None,
         )
-        .expect("pseudo stack instance");
+        .expect_err("stackable unique mint must fail ledger validation");
+    assert_eq!(err.code(), "invalid_qty");
+    // Non-stackable zero-slot SKU cannot be used as a sticker craft target.
+    let zero_slot_id = world
+        .mint_instance(
+            &profile,
+            "skin-41061f8a5cc4_fn_normal",
+            100_000,
+            Some("fn".into()),
+            Some("normal".into()),
+            10,
+            "test",
+            None,
+            None,
+        )
+        .expect("zero-slot unique instance");
     assert_eq!(
         world
             .preview_sticker_craft(
                 &profile,
-                &stack_id,
+                &zero_slot_id,
                 &StickerCraftRequest {
                     stickers: vec![StickerLineRequest {
                         sku: STICKER_A.into(),
@@ -224,7 +249,7 @@ fn sticker_craft_qualification_errors_and_empty_requests() {
                     }]
                 }
             )
-            .expect_err("stack instance")
+            .expect_err("zero-slot instance")
             .code(),
         "invalid_sticker_craft"
     );
@@ -328,23 +353,53 @@ fn uplift_uses_slot_weights_tier_rate_and_strict_cost_caps() {
         .get(&skin_id)
         .expect("skin")
         .clone();
-    let four_uplift = sticker_uplift_cents(&world, &after_four, base_ref);
-    assert!(four_uplift > one_uplift);
-    // Four identical stickers: weighted sum (100/85/70/55%) * tier + 10% set
-    // bonus, capped strictly at 90% of the sticker reference sum.
+    let five = StickerCraftRequest {
+        stickers: vec![StickerLineRequest {
+            sku: STICKER_A.into(),
+            qty: 1,
+        }],
+    };
+    world
+        .apply_sticker_craft(&profile, &skin_id, &five, T0)
+        .expect("one more for five");
+    let after_five = world
+        .inventory
+        .instances
+        .get(&skin_id)
+        .expect("skin")
+        .clone();
+    let five_uplift = sticker_uplift_cents(&world, &after_five, base_ref);
+    assert!(five_uplift > one_uplift);
+    // Four identical stickers are not yet a full set (5 slots): weighted sum
+    // without the bonus, capped strictly at 90% of the sticker reference sum.
     let per_sticker = engine::valuation::mul_div_sat(sticker_ref, tier_rate, 10_000);
-    let weighted: i64 = [10_000_i64, 8_500, 7_000, 5_500]
+    let four_weighted: i64 = [10_000_i64, 8_500, 7_000, 5_500]
         .iter()
         .map(|weight| engine::valuation::mul_div_sat(per_sticker, *weight, 10_000))
         .sum();
-    let bonus = engine::valuation::mul_div_sat(sticker_ref * 4, 1_000, 10_000);
-    let cap = engine::valuation::mul_div_sat(sticker_ref * 4, 9_000, 10_000);
-    assert_eq!(four_uplift, (weighted + bonus).min(cap));
-    assert!(four_uplift * 10 <= sticker_ref * 4 * 9);
-    let four_cashout = sticker_cashout_uplift_cents(&world, &after_four, base_ref);
-    let four_basis: i64 = after_four.stickers.iter().map(|s| s.cost_basis_cents).sum();
-    assert!(four_cashout <= engine::valuation::mul_div_sat(four_basis, 9_000, 10_000));
-    assert!(four_cashout <= four_uplift);
+    let four_uplift = sticker_uplift_cents(&world, &after_four, base_ref);
+    assert_eq!(
+        four_uplift,
+        four_weighted.min(engine::valuation::mul_div_sat(
+            sticker_ref * 4,
+            9_000,
+            10_000
+        ))
+    );
+    // Five identical stickers: weighted sum (100/85/70/55/40%) * tier + 10%
+    // set bonus, capped strictly at 90% of the sticker reference sum.
+    let five_weighted: i64 = [10_000_i64, 8_500, 7_000, 5_500, 4_000]
+        .iter()
+        .map(|weight| engine::valuation::mul_div_sat(per_sticker, *weight, 10_000))
+        .sum();
+    let bonus = engine::valuation::mul_div_sat(sticker_ref * 5, 1_000, 10_000);
+    let cap = engine::valuation::mul_div_sat(sticker_ref * 5, 9_000, 10_000);
+    assert_eq!(five_uplift, (five_weighted + bonus).min(cap));
+    assert!(five_uplift * 10 <= sticker_ref * 5 * 9);
+    let five_cashout = sticker_cashout_uplift_cents(&world, &after_five, base_ref);
+    let five_basis: i64 = after_five.stickers.iter().map(|s| s.cost_basis_cents).sum();
+    assert!(five_cashout <= engine::valuation::mul_div_sat(five_basis, 9_000, 10_000));
+    assert!(five_cashout <= five_uplift);
 }
 
 #[test]
@@ -394,7 +449,7 @@ fn scrape_removes_slot_destroys_sticker_without_refund_or_value_gain() {
         .expect("scrape preview");
     assert_eq!(preview.slot, 0);
     assert_eq!(preview.sticker_sku, STICKER_A);
-    assert_eq!(preview.slots_total, 4);
+    assert_eq!(preview.slots_total, 5);
     assert_eq!(preview.slots_used, 1);
     assert_eq!(preview.current_basis_cents, before_basis);
     assert_eq!(preview.new_basis_cents, before_basis);
@@ -475,7 +530,7 @@ fn scrape_rejects_invalid_slots_ownership_locks_escrow_collateral_and_retired() 
     let skin_id = mint_skin(&mut world, &profile);
     let empty_before = world.clone();
     // Empty slot and out-of-range slot fail without mutating state.
-    for slot in [0, 4] {
+    for slot in [0, 5] {
         let err = world
             .scrape_sticker(&profile, &skin_id, &StickerScrapeRequest { slot }, T0)
             .expect_err("invalid slot");

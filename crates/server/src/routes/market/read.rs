@@ -8,7 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
-use engine::market::{CandleInterval, MarketQuote};
+use engine::market::{CandleInterval, MARKET_DEPTH_MAX_LEVELS, MarketQuote};
 use engine::tape::TapeFilter;
 use engine::valuation::TopOfBookSnapshot;
 
@@ -123,6 +123,9 @@ pub async fn item_detail(
         .items;
     let consensus = world.analyst_consensus_for_sku(&sku.id, world.world_time_ms);
     let indicative_book = world.indicative_book(&sku.id).map_err(ApiError::from)?;
+    let executable_book = world
+        .market_depth_book(&sku.id, viewer.as_deref(), MARKET_DEPTH_MAX_LEVELS)
+        .map_err(ApiError::from)?;
     Ok(with_cache_headers(
         Json(MarketItemDetail {
             item,
@@ -132,6 +135,7 @@ pub async fn item_detail(
             stats: quote,
             consensus,
             indicative_book,
+            executable_book,
             revision: world.revision,
             world_time_ms: world.world_time_ms,
         })
@@ -160,16 +164,25 @@ pub async fn item_book(
     if !world.is_sku_tradable(&sku_id) {
         return Err(sku_not_found(&sku_id));
     }
-    let depth =
-        usize::try_from(query_u64(&query, "depth")?.unwrap_or(20).clamp(1, 100)).unwrap_or(20);
+    let max_depth = u64::try_from(MARKET_DEPTH_MAX_LEVELS).unwrap_or(20);
+    let depth = usize::try_from(
+        query_u64(&query, "depth")?
+            .unwrap_or(max_depth)
+            .clamp(1, max_depth),
+    )
+    .unwrap_or(usize::try_from(max_depth).unwrap_or(20));
     let viewer = optional_viewer(&state, &headers, &world);
     let book = world
         .order_book(&sku_id, viewer.as_deref(), depth)
         .map_err(ApiError::from)?;
     let indicative_book = world.indicative_book(&sku_id).map_err(ApiError::from)?;
+    let executable_book = world
+        .market_depth_book(&sku_id, viewer.as_deref(), depth)
+        .map_err(ApiError::from)?;
     Ok(Json(OrderBookResponse {
         book,
         indicative_book,
+        executable_book,
         revision: world.revision,
         world_time_ms: world.world_time_ms,
     }))
@@ -192,11 +205,16 @@ pub async fn item_trades(
     if !world.is_sku_tradable(&sku_id) {
         return Err(sku_not_found(&sku_id));
     }
-    let filter = super::tape::parse_tape_filter(&query, Some(sku_id))?;
+    let (filter, rollup_bucket_ms) = super::tape::parse_tape_query(&query, Some(sku_id))?;
     let page = world.tape_query(&filter);
     let mut response = TapeResponse::from(page);
+    response.limit = filter.limit;
     response.revision = world.revision;
     response.world_time_ms = world.world_time_ms;
+    if let Some(bucket_ms) = rollup_bucket_ms {
+        response.rollups = world.tape_rollups_for_filter(&filter, bucket_ms, filter.limit);
+        response.rollup_bucket_ms = Some(bucket_ms);
+    }
     Ok(Json(response))
 }
 
@@ -225,21 +243,133 @@ pub async fn item_candles(
         .unwrap_or("5m");
     let interval = CandleInterval::parse(interval_raw)
         .map_err(|_| ApiError::bad_request("invalid_interval", "interval must be 5m, 1h or 1d"))?;
-    let limit =
-        usize::try_from(query_u64(&query, "limit")?.unwrap_or(200).clamp(1, 500)).unwrap_or(200);
-    let candles = world
-        .candles(&sku_id, interval, limit)
+    let limit = crate::routes::pagination::parse_limit(&query, "limit", 200, 500)?;
+    let cursor = parse_candle_cursor(&query)?;
+    let rollup_ticks = parse_rollup_ticks(&query)?;
+    let tick_ms = world.rules.tick_ms.max(1);
+    let day_ms = tick_ms.saturating_mul((86_400_000_i64 / tick_ms).max(1));
+    let source = world
+        .candles(&sku_id, interval, 500)
         .map_err(ApiError::from)?;
+    let base_interval_ticks = match interval {
+        CandleInterval::OneHour => u64::try_from((3_600_000_i64 / tick_ms).max(1)).unwrap_or(12),
+        CandleInterval::FiveMinutes | CandleInterval::OneDay => 1_u64,
+    };
+    let bucket_width = base_interval_ticks.saturating_mul(rollup_ticks);
+    let rollup_unit_ms = if matches!(interval, CandleInterval::OneDay) {
+        day_ms
+    } else {
+        tick_ms
+    };
+    let mut aggregated = if bucket_width <= 1 {
+        source.clone()
+    } else {
+        engine::market::candles::aggregate_candles(&source, bucket_width, rollup_unit_ms)
+    };
+    if let Some(before_tick) = cursor {
+        aggregated.retain(|candle| candle.tick < before_tick);
+    }
+    let total_aggregated = aggregated.len();
+    let skip = total_aggregated.saturating_sub(limit);
+    let has_older = skip > 0;
+    let candles: Vec<_> = aggregated.into_iter().skip(skip).collect();
+    let next_cursor = has_older
+        .then(|| candles.first().map(|candle| format!("t:{}", candle.tick)))
+        .flatten();
+    let source_count = if bucket_width <= 1 {
+        candles.len()
+    } else {
+        let returned_ticks: std::collections::BTreeSet<u64> =
+            candles.iter().map(|candle| candle.tick).collect();
+        source
+            .iter()
+            .filter(|candle| {
+                let bucket = (candle.tick / bucket_width).saturating_mul(bucket_width);
+                returned_ticks.contains(&bucket)
+            })
+            .count()
+    };
+    let volume_qty = candles
+        .iter()
+        .fold(0_u64, |sum, candle| sum.saturating_add(candle.volume_qty));
+    let volume_gross_cents = candles.iter().fold(0_i64, |sum, candle| {
+        sum.saturating_add(candle.volume_gross_cents)
+    });
+    let trades = candles.iter().fold(0_u64, |sum, candle| {
+        sum.saturating_add(u64::from(candle.trades))
+    });
     let quote = world.quote(&sku_id, None).map_err(ApiError::from)?;
     Ok(Json(CandlesResponse {
         sku: sku_id,
         interval: interval.as_str().to_string(),
-        tick_ms: world.rules.tick_ms,
+        tick_ms,
         items: candles,
         reference_price_cents: quote.reference_price_cents,
         fvm_cents: quote.fvm_cents,
+        limit,
+        next_cursor,
+        rollup_bucket_ticks: rollup_ticks.saturating_mul(base_interval_ticks),
+        source_count,
+        volume_qty,
+        volume_gross_cents,
+        trades,
         world_time_ms: world.world_time_ms,
     }))
+}
+
+fn parse_candle_cursor(query: &BTreeMap<String, String>) -> Result<Option<u64>, ApiError> {
+    let Some(raw) = crate::routes::pagination::parse_cursor(
+        query,
+        "cursor",
+        crate::routes::pagination::MAX_CURSOR_BYTES,
+    )?
+    else {
+        return Ok(None);
+    };
+    let digits = raw.strip_prefix("t:").unwrap_or(&raw);
+    if digits.is_empty() || digits.len() > 20 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(ApiError::bad_request("invalid_request", "invalid cursor"));
+    }
+    digits
+        .parse::<u64>()
+        .map(Some)
+        .map_err(|_| ApiError::bad_request("invalid_request", "invalid cursor"))
+}
+
+fn parse_rollup_param(
+    query: &BTreeMap<String, String>,
+    key: &str,
+) -> Result<Option<u64>, ApiError> {
+    let Some(raw) = query.get(key).map(|value| value.trim()) else {
+        return Ok(None);
+    };
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let value = raw
+        .parse::<u64>()
+        .map_err(|_| ApiError::bad_request("invalid_request", format!("invalid `{key}`")))?;
+    if !(1..=10_000).contains(&value) {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "bucket_ticks must be within 1..=10000",
+        ));
+    }
+    Ok(Some(value))
+}
+
+fn parse_rollup_ticks(query: &BTreeMap<String, String>) -> Result<u64, ApiError> {
+    let bucket = parse_rollup_param(query, "bucket_ticks")?;
+    let rollup = parse_rollup_param(query, "rollup_ticks")?;
+    if let (Some(bucket), Some(rollup)) = (bucket, rollup)
+        && bucket != rollup
+    {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "`bucket_ticks` and `rollup_ticks` must agree",
+        ));
+    }
+    Ok(bucket.or(rollup).unwrap_or(1))
 }
 
 fn humanize_tag_value(value: &str) -> String {

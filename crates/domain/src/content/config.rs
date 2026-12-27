@@ -37,13 +37,33 @@ pub use valuation_config::{
 mod market_maker_config;
 pub use market_maker_config::{MarketMakerConfidencePenalty, MarketMakerConfig};
 
+#[path = "simulation_config.rs"]
+mod simulation_config;
+pub use simulation_config::{
+    CALENDAR_VENUE_IDS, DEFAULT_POPULATION_BANDS, MAX_CALENDAR_MULTIPLIER_BPS,
+    MAX_CALENDAR_MULTIPLIER_KEYS, SimulationAgentBusinessConfig, SimulationAgentModelsConfig,
+    SimulationCalendarConfig, SimulationConfig, SimulationFundamentalsConfig,
+    SimulationGameDemandConfig, SimulationLiquidityConfig, SimulationNewsDiffusionConfig,
+    SimulationOrderProfileConfig, SimulationPopulationConfig, SimulationRfqConfig,
+    SimulationRivalryConfig, SimulationScenarioConfig, SimulationSchedulerConfig,
+    SimulationStreamConfig, SimulationTelemetryConfig, SimulationVolatilityConfig,
+    TRADE_HOLD_PROFILES, default_population_bands,
+};
+
 #[path = "world_config.rs"]
 mod world_config;
 pub use world_config::{
     ClockConfig, FeeRules, LockerRules, LockerTemplate, LocksConfig, RiskCapsConfig, SessionConfig,
 };
 
-pub use super::special_config::{CreditConfig, PredictionsConfig};
+pub use super::agent::{
+    AGENT_ARCHETYPES, AGENT_TEMPLATE_PLACEHOLDERS, AgentIdentityConfig, BANNED_IDENTITY_TOKENS,
+    MIN_ARCHETYPE_LABELS, MIN_BIO_TEMPLATES, MIN_FIRST_NAME_PARTS, MIN_NAME_PREFIXES,
+    MIN_NAME_SUFFIXES, MIN_SECOND_NAME_PARTS, MIN_TAGLINE_TEMPLATES, MIN_TRAIT_VOCABULARY,
+};
+pub use super::special_config::{
+    CreditConfig, InsuranceConfig, InterbankConfig, PredictionsConfig,
+};
 pub use super::vault_config::{
     BoomsConfig, CraftingConfig, PromoConfig, ProvenanceConfig, VaultConfig,
 };
@@ -154,6 +174,10 @@ pub struct GameConfig {
     /// Prediction market anchors (Task 10).
     #[serde(default)]
     pub predictions: PredictionsConfig,
+    /// Staged full-simulation configuration contract (T28a; defaults keep the
+    /// legacy disabled/staged population until T48/T61).
+    #[serde(default)]
+    pub simulation: SimulationConfig,
 }
 
 impl GameConfig {
@@ -181,7 +205,20 @@ impl GameConfig {
         self.crafting.validate()?;
         self.promos.validate()?;
         self.booms.validate()?;
-        self.armory.validate()
+        self.armory.validate()?;
+        self.credit.validate()?;
+        self.simulation.validate()?;
+        // T55 league season narrative bounds and calendar seasons share one
+        // game-day timeline; keep the configurable season lengths aligned.
+        let league_season_days = u64::from(self.leagues.season_weeks.max(1)) * 7;
+        if u64::from(self.simulation.calendar.season_days) != league_season_days
+            || self.leagues.season_weeks == 0
+        {
+            return Err(invalid_config(
+                "simulation.calendar.season_days must equal leagues.season_weeks * 7",
+            ));
+        }
+        Ok(())
     }
 
     /// Returns the profile for `difficulty`, falling back to a validation
@@ -219,7 +256,7 @@ mod tests {
     use super::{
         ArmoryConfig, BoomsConfig, BotsConfig, ClockConfig, CraftingConfig, GameConfig,
         LeaguesConfig, MarketConfig, PromoConfig, ProvenanceConfig, RiskCapsConfig, SessionConfig,
-        ValuationConfig,
+        SimulationConfig, ValuationConfig,
     };
     use crate::error::DomainError;
 
@@ -315,6 +352,7 @@ mod tests {
         assert_eq!(config.armory, ArmoryConfig::default());
         assert_eq!(config.leagues, LeaguesConfig::default());
         assert_eq!(config.bots, BotsConfig::default());
+        assert_eq!(config.simulation, SimulationConfig::default());
         assert_eq!(
             config.clock,
             ClockConfig {
@@ -384,5 +422,10 @@ mod tests {
         assert_invalid(&config, "invalid armory configuration anchors");
         config.armory.pass_price_cents = 999;
         assert!(config.validate().is_ok());
+        config.simulation.liquidity.min_desks_per_sku = 1;
+        assert_invalid(
+            &config,
+            "simulation.liquidity.min_desks_per_sku must be at least 2 and <= desk_shards",
+        );
     }
 }

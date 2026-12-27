@@ -22,6 +22,10 @@ export interface SellCandidate {
   variantLine: string
   image: string
   rarityColor: string
+  /** Optional rarity id used by deterministic bulk preset sorting. */
+  rarity?: string
+  /** Optional float micro-units used by deterministic bulk preset sorting. */
+  floatMicro?: number | null
   /** Maximum units selectable (stack qty or 1 for unique instances). */
   available: number
   /**
@@ -35,6 +39,10 @@ export interface SellCandidate {
   lockKind?: string | null
   status: string
   unitValueCents: number
+  /** Optional buyback/unit quote hint used for deterministic sell ordering. */
+  buybackCents?: number | null
+  /** Promo-purchased units are still sellable, with buyback capped and explained. */
+  promoPurchase?: boolean
   /** Explicit false for keys, collectibles and souvenir-only stickers; missing = tradable. */
   tradable?: boolean
 }
@@ -62,6 +70,8 @@ export function sellCandidateFromInventory(item: InventoryItem): SellCandidate {
     variantLine: variantParts.join(' · '),
     image: item.image,
     rarityColor: item.rarity_color,
+    rarity: item.rarity,
+    floatMicro: item.float_micro,
     available: item.kind === 'stack' ? Math.max(1, item.qty) : 1,
     locked: !isAvailableForNonMarket(item),
     lockedMarket: isLockedForMarket(item),
@@ -70,6 +80,11 @@ export function sellCandidateFromInventory(item: InventoryItem): SellCandidate {
     lockKind: item.lock_kind,
     status: isListedOrEscrowed(item) ? 'listed' : item.status,
     unitValueCents: item.unit_value_cents,
+    buybackCents:
+      typeof item.buyback_cents === 'number' && Number.isFinite(item.buyback_cents)
+        ? item.buyback_cents
+        : undefined,
+    promoPurchase: item.promo_purchase === true,
     tradable: isItemTradable(item),
   }
 }

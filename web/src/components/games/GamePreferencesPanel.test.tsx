@@ -93,6 +93,8 @@ describe('GamePreferencesPanel', () => {
     const cases = screen.getByLabelText('Favorite case IDs')
     expect(cases).toHaveValue('gcase_0001')
     expect(screen.getByLabelText('Auto-sell threshold ($)')).toHaveValue('50.00')
+    expect(screen.getByTestId('auto-sell-opt-in-copy')).toHaveTextContent(/opt-in/i)
+    expect(screen.getByTestId('auto-sell-opt-in-copy')).toHaveTextContent(/turn off|empty/i)
     const user = userEvent.setup()
     await user.clear(cases)
     await user.type(cases, 'gcase_0001, gcase_0002')

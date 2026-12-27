@@ -3,11 +3,13 @@ import { Radio } from 'lucide-react'
 
 import type { PredictionTapeEntry } from '../../api/types'
 import { useActorDirectory } from '../../hooks/useActorDirectory'
+import { useIncrementalWindow } from '../../hooks/useIncrementalWindow'
 import { shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
 import { formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
 import { formatPredictionCents, formatSharesMicro } from '../../lib/predictions'
 import { Badge } from '../ui/Badge'
+import { ListWindowControls } from '../ui/ListWindowControls'
 
 function tapeTone(entry: PredictionTapeEntry): string {
   if (entry.side === 'yes') {
@@ -47,6 +49,13 @@ export function PredictionTapeList({
   marketQuestions?: ReadonlyMap<string, string>
 }) {
   const directory = useActorDirectory()
+  const initial = compact ? 12 : 30
+  const window = useIncrementalWindow({
+    total: entries.length,
+    step: initial,
+    initial,
+    resetKey: compact ? 'compact' : 'full',
+  })
   if (entries.length === 0) {
     return (
       <p className="rounded-card border border-dashed border-line px-3 py-6 text-center text-xs text-text3">
@@ -56,8 +65,9 @@ export function PredictionTapeList({
     )
   }
   return (
+    <div className="space-y-2">
     <ul className="space-y-1.5">
-      {entries.slice(0, compact ? 12 : 80).map((entry) => (
+      {entries.slice(0, window.visibleCount).map((entry) => (
         <li
           key={`${entry.id}-${entry.kind}`}
           className="rounded-lg border border-line/70 bg-bg/35 px-2.5 py-2 text-[11px]"
@@ -89,6 +99,19 @@ export function PredictionTapeList({
         </li>
       ))}
     </ul>
+    {entries.length > initial && (
+      <ListWindowControls
+        visible={window.visibleCount}
+        total={entries.length}
+        step={initial}
+        hasMore={window.hasMore}
+        onShowMore={window.showMore}
+        loadMoreLabel="Show more prediction tape"
+        itemLabel="entries"
+        ariaLabel="Prediction tape pagination"
+      />
+    )}
+    </div>
   )
 }
 

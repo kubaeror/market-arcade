@@ -82,7 +82,7 @@ impl crate::world::World {
             }
             self.ensure_sku_tradable(&item.sku)?;
         }
-        let _ = lot;
+        self.preflight_default_auction_settlement(lot, hammer_cents)?;
         Ok(())
     }
 }

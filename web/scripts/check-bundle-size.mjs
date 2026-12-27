@@ -9,22 +9,17 @@ import path from 'node:path'
 
 const DIST_DIR = path.resolve(fileURLToPath(new URL('../dist', import.meta.url)))
 
-// Budgets are bytes. Measured baseline on 2026-12-25 after merging the
-// stacking/tradability/sticker economy follow-ups (PR #45) with the
-// KeyDrop-inspired scoped games visual layer (PR #46), on top of final
-// minor-polish (PB backend promo/preview fixes + PW web/UI/tests/E2E polish),
-// Phase E2, main PR #41 (VAULT730 Games Arcade), Phase D2a/D2b and PR #40:
-//   total JS (all chunks): 2,392,993 raw / 735,396 gzip
-//   total CSS: 196,297 raw / 27,640 gzip (1 file)
-//   entry JS (index-CVUZ_UGI.js): 471,796 raw / 145,174 gzip
-//   largest JS (entry): 471,796 raw / 145,174 gzip
-// The combined fix + visual waves pushed total JS gzip slightly over the old
-// 735,000 B budget; the gzip budget is raised to 740,000 B (~0.6% headroom,
-// matching the raw headroom of ~0.7%). CSS stays within 207,000 / 29,000 B.
-// Update budgets deliberately when a reviewed change grows the bundle (and
-// record the new numbers here and in docs/TESTING.md).
+// Budgets are bytes. Measured baseline on 2026-12-27 after the T25/T26 bulk
+// presets/CSV/basket-template UI chunks (no new runtime dependencies):
+//   total JS (all chunks): 2,597,483 raw / 797,768 gzip
+//   total CSS: 198,404 raw / 27,933 gzip (1 file)
+//   entry JS (index-DiJTLeWL.js): 480,283 raw / 147,902 gzip
+//   largest JS (entry): 480,283 raw / 147,902 gzip
+// Budgets carry ~1% headroom over the measured baseline; update budgets
+// deliberately when a reviewed change grows the bundle (and record the new
+// numbers here and in docs/TESTING.md).
 const BUDGETS = {
-  totalJs: { raw: 2_410_000, gzip: 740_000 },
+  totalJs: { raw: 2_626_000, gzip: 806_000 },
   totalCss: { raw: 207_000, gzip: 29_000 },
   largestJs: { raw: 600_000, gzip: 175_000 },
   entryJs: { raw: 600_000, gzip: 175_000 },

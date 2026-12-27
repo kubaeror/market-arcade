@@ -5,7 +5,7 @@ mod common;
 
 use axum::Router;
 use axum::http::{Method, StatusCode};
-use common::{TestResponse, create_profile, select_profile, send_json, test_app};
+use common::{TestResponse, create_profile, select_profile, send_json, test_app, test_app_full};
 use serde_json::{Value, json};
 use server::state::AppState;
 
@@ -48,6 +48,25 @@ async fn post_json(app: &Router, uri: &str, cookie: &str, body: Value) -> TestRe
 }
 
 #[tokio::test]
+async fn market_summaries_expose_equipment_sticker_slots() {
+    let (app, _state) = test_app_full(7).await;
+    let equipment = get(&app, "/api/market/items?category=equipment&per_page=10").await;
+    assert_eq!(equipment.status, StatusCode::OK);
+    let items = equipment.json["items"].as_array().expect("items");
+    assert!(!items.is_empty(), "full catalog has equipment skins");
+    assert!(items.iter().all(|item| {
+        item["category"] == "equipment"
+            && item["sticker_slots"] == 5
+            && item["sticker_slots_free"].is_u64()
+    }));
+    let zeus = get(&app, "/api/market/items/skin-9446ef74272b_fn_normal").await;
+    assert_eq!(zeus.status, StatusCode::OK);
+    assert_eq!(zeus.json["category"], "equipment");
+    assert_eq!(zeus.json["sticker_slots"], 5);
+    assert!(zeus.json["sticker_slots_free"].is_u64());
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn public_market_catalog_reads_filters_and_errors() {
     let (app, _state) = test_app(7).await;
@@ -68,6 +87,8 @@ async fn public_market_catalog_reads_filters_and_errors() {
     assert!(first["provenance_eligible"].is_boolean());
     assert!(first["rarity_color"].is_string());
     assert!(first["preview_stickers"].is_array());
+    assert!(first["sticker_slots"].is_u64());
+    assert!(first["sticker_slots_free"].is_u64());
     assert!(first["preview_float_micro"].is_null() || first["preview_float_micro"].is_i64());
     assert!(first["preview_wear"].is_null() || first["preview_wear"].is_string());
     assert!(first["preview_edition"].is_null() || first["preview_edition"].is_string());
@@ -126,6 +147,8 @@ async fn public_market_catalog_reads_filters_and_errors() {
     let detail = get(&app, &format!("/api/market/items/{UNIQUE}")).await;
     assert_eq!(detail.status, StatusCode::OK);
     assert_eq!(detail.json["sku"], UNIQUE);
+    assert_eq!(detail.json["sticker_slots"], 5);
+    assert!(detail.json["sticker_slots_free"].is_u64());
     assert_eq!(detail.json["base_name"], "AK-47 | Black Laminate");
     assert!(detail.json["description"].is_string());
     assert!(

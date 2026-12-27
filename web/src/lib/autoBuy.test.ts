@@ -90,6 +90,18 @@ describe('autoBuy form helpers', () => {
     expect(
       buildAutoBuyRequest({ ...validForm(), minStickers: '3', maxStickers: '2' }, NOW).error,
     ).toMatch(/stickers/i)
+    expect(buildAutoBuyRequest({ ...validForm(), minStickers: '6' }, NOW).error).toMatch(
+      /cannot exceed 5/i,
+    )
+    expect(buildAutoBuyRequest({ ...validForm(), maxStickers: '6' }, NOW).error).toMatch(
+      /cannot exceed 5/i,
+    )
+    expect(
+      buildAutoBuyRequest({ ...validForm(), maxStickers: '5', requiredStickerSlot: '4' }, NOW).error,
+    ).toBeUndefined()
+    expect(
+      buildAutoBuyRequest({ ...validForm(), requiredStickerSlot: '5' }, NOW).error,
+    ).toMatch(/slot/i)
     expect(
       buildAutoBuyRequest({ ...validForm(), minDiscountPercent: '95' }, NOW).error,
     ).toMatch(/discount/i)

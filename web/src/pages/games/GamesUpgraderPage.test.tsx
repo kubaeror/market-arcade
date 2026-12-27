@@ -208,7 +208,10 @@ function renderUpgrader(options: HarnessOptions = {}) {
 }
 
 async function selectStake(user: ReturnType<typeof userEvent.setup>, id = 'inst_1') {
-  const checkbox = await screen.findByRole('checkbox', { name: new RegExp(`\\(${id}\\)$`) })
+  const suffix = id.replace(/^inst_/, '')
+  const checkbox = await screen.findByRole('checkbox', {
+    name: new RegExp(`\\(instance #${suffix}\\)$`),
+  })
   await user.click(checkbox)
 }
 
@@ -407,13 +410,13 @@ describe('GamesUpgraderPage', () => {
 
     for (const item of eligible.slice(0, 20)) {
       const checkbox = screen.getByRole('checkbox', {
-        name: new RegExp(`\\(${item.id}\\)$`),
+        name: new RegExp(`\\(instance #${item.id.replace(/^inst_/, '')}\\)$`),
       })
       expect(checkbox).toBeEnabled()
       await user.click(checkbox)
     }
     expect(screen.getByTestId('upgrader-stake-units')).toHaveTextContent('20 / 20 units')
-    const lastCheckbox = screen.getByRole('checkbox', { name: /\(inst_21\)$/ })
+    const lastCheckbox = screen.getByRole('checkbox', { name: /\(instance #21\)$/ })
     expect(lastCheckbox).toBeDisabled()
     expect(screen.getByTestId('upgrader-selected-stake')).toHaveTextContent('20 selected units')
   })
@@ -719,7 +722,7 @@ describe('GamesUpgraderPage', () => {
       'aria-pressed',
       'true',
     )
-    const checkbox = screen.getByRole('checkbox', { name: /inst_1/i })
+    const checkbox = screen.getByRole('checkbox', { name: /\(instance #1\)/i })
     expect(checkbox).not.toBeChecked()
     await user.click(checkbox)
     const nextExecute = screen.getByRole('button', { name: /Execute upgrade/i })
@@ -897,12 +900,56 @@ describe('GamesUpgraderPage', () => {
     expect(await screen.findByText('Item became unavailable')).toBeInTheDocument()
     expect(made.executeCalls).toHaveLength(1)
     expect(screen.getByTestId('upgrader-selected-stake')).toHaveTextContent('AK-47 | Redline')
-    expect(screen.getByRole('checkbox', { name: /inst_1/i })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /\(instance #1\)$/i })).toBeChecked()
 
     await user.click(screen.getByRole('button', { name: /Execute upgrade/i }))
     await waitFor(() => expect(made.executeCalls).toHaveLength(2))
     expect(made.executeCalls[1].key).not.toBe(made.executeCalls[0].key)
     expect(await screen.findByTestId('upgrader-result')).toBeInTheDocument()
+  })
+
+  it('shows the server opt-in auto-sell summary for a won upgrader result', async () => {
+    const user = userEvent.setup()
+    renderUpgrader({
+      preferences: { auto_sell_threshold_cents: 50_000, instant_resolve: true },
+      executeHandlers: [
+        () =>
+          jsonResponse(
+            envelope(
+              makeUpgradeResult({
+                auto_sell: {
+                  threshold_cents: 50_000,
+                  sold_groups: [
+                    {
+                      sku: 'skin-awp-dragon-lore_fn_normal',
+                      display_name: 'AWP | Dragon Lore',
+                      qty: 1,
+                      proceeds_cents: 15_000,
+                    },
+                  ],
+                  skipped_groups: [],
+                  total_proceeds_cents: 15_000,
+                  wallet_vault_after_cents: 115_000,
+                },
+              }),
+            ),
+          ),
+      ],
+    })
+    await selectStake(user)
+    await selectTarget(user)
+    const executeButton = await screen.findByRole('button', { name: /Execute upgrade/i })
+    await waitFor(() => expect(executeButton).toBeEnabled())
+    await user.click(executeButton)
+    const result = await screen.findByTestId('upgrader-result')
+    const summary = await within(result).findByTestId('game-auto-sell-summary')
+    expect(summary).toHaveTextContent('AWP | Dragon Lore ×1')
+    expect(summary).toHaveTextContent('$150.00')
+    expect(summary).toHaveTextContent(/Vault balance after \$1,150\.00/)
+    expect(within(result).getByTestId('game-result-actions-empty')).toHaveTextContent(
+      /auto-sold to VAULT/i,
+    )
+    expect(within(result).queryByRole('button', { name: /Sell/ })).not.toBeInTheDocument()
   })
 
   it('shows empty state when only locked or promo inventory exists and handles missing session preferences', async () => {

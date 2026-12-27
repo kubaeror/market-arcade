@@ -6,19 +6,32 @@ import { shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
 import { orderKindLabel, orderStatusLabel, sideLabel } from '../../lib/enumLabels'
 import { formatQty, formatUsd } from '../../lib/format'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { TBody, TD, TH, THead, TR, Table } from '../ui/Table'
+
+function resolvedName(
+  row: { sku: string; display_name?: string | null },
+  nameForSku?: (sku: string) => string | undefined,
+): string {
+  return itemDisplayName({
+    display_name: row.display_name,
+    name: nameForSku?.(row.sku),
+    sku: row.sku,
+  })
+}
 
 export function OrdersTable({
   orders,
   onCancel,
   cancellingId,
+  nameForSku,
 }: {
   orders: OrderView[]
   onCancel?: (order: OrderView) => void
   cancellingId?: string
+  nameForSku?: (sku: string) => string | undefined
 }) {
   return (
     <Table>
@@ -35,16 +48,19 @@ export function OrdersTable({
         </tr>
       </THead>
       <TBody>
-        {orders.map((order) => (
+        {orders.map((order) => {
+          const displayName = resolvedName(order, nameForSku)
+          return (
           <TR key={order.id}>
             <TD>
               <div className="flex flex-col">
                 <Link
                   to={`/market/${encodeURIComponent(order.sku)}`}
                   className="max-w-[190px] truncate font-display text-[11px] font-semibold text-text hover:text-lavender-dim"
-                  title={`${skuDisplayName(order.sku)} · ${order.sku}`}
+                  title={displayName}
+                  data-sku={order.sku}
                 >
-                  {skuDisplayName(order.sku)}
+                  {displayName}
                 </Link>
                 <span className="num text-[10px] text-text3" title={order.id}>
                   Order {shortRef(order.id)}
@@ -101,7 +117,8 @@ export function OrdersTable({
               </TD>
             )}
           </TR>
-        ))}
+          )
+        })}
       </TBody>
     </Table>
   )
@@ -111,12 +128,15 @@ export function LadderCard({
   ladder,
   onCancel,
   cancelling,
+  nameForSku,
 }: {
   ladder: LadderView
   onCancel: () => void
   cancelling: boolean
+  nameForSku?: (sku: string) => string | undefined
 }) {
   const active = ladder.status === 'open' || ladder.status === 'partial'
+  const displayName = resolvedName(ladder, nameForSku)
   return (
     <div className="rounded-card border border-line bg-bg/40 p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -126,9 +146,10 @@ export function LadderCard({
             <Link
               to={`/market/${encodeURIComponent(ladder.sku)}`}
               className="truncate text-xs font-semibold text-text hover:text-lavender-dim"
-              title={`${skuDisplayName(ladder.sku)} · ${ladder.sku}`}
+              title={displayName}
+              data-sku={ladder.sku}
             >
-              {skuDisplayName(ladder.sku)}
+              {displayName}
             </Link>
             <Badge
               tone={
@@ -193,10 +214,13 @@ export function LadderCard({
 export function IcebergCard({
   iceberg,
   onClose,
+  nameForSku,
 }: {
   iceberg: IcebergView
   onClose: () => void
+  nameForSku?: (sku: string) => string | undefined
 }) {
+  const displayName = resolvedName(iceberg, nameForSku)
   return (
     <div className="rounded-card border border-line bg-bg/40 px-3 py-2.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -208,9 +232,10 @@ export function IcebergCard({
             to={`/market/${encodeURIComponent(iceberg.sku)}`}
             onClick={onClose}
             className="font-medium text-text hover:text-lavender-dim"
-            title={`${skuDisplayName(iceberg.sku)} · ${iceberg.sku}`}
+            title={displayName}
+            data-sku={iceberg.sku}
           >
-            {skuDisplayName(iceberg.sku)}
+            {displayName}
           </Link>
           <span className="num text-text2">@ {formatUsd(iceberg.price_cents)}</span>
         </span>

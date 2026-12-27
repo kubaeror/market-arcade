@@ -3,24 +3,31 @@
 use super::*;
 
 impl World {
-    /// Extra helpers for bot actions: mark budget spent and reset on week
-    /// rollovers.
-    pub(crate) fn bot_roll_week(&mut self, firm_id: &str, now_ms: i64) {
+    /// Marks the budget spent/reset on week rollovers and refreshes live
+    /// accounting after the new-week spend reset.
+    pub fn bot_roll_week(&mut self, firm_id: &str, now_ms: i64) {
         let week = crate::progression::time::week_index(now_ms);
-        let start_values = self
+        let actor_id = self
             .bots
             .bots
             .get(firm_id)
             .filter(|bot| bot.week_index != week)
-            .map(|bot| {
-                let net_worth = self.bot_net_worth_cents(&bot.actor_id);
-                (net_worth, bot.external_inflow_cents)
-            });
-        if let Some((net_worth, external)) = start_values
-            && let Some(bot) = self.bots.bots.get_mut(firm_id)
-        {
+            .map(|bot| bot.actor_id.clone());
+        let Some(actor_id) = actor_id else {
+            return;
+        };
+        if let Some(bot) = self.bots.bots.get_mut(firm_id) {
             bot.week_index = week;
             bot.weekly_spent_cents = 0;
+        }
+        let _ = self.refresh_agent_accounting(&actor_id);
+        let net_worth = self.bot_net_worth_cents(&actor_id);
+        let external = self
+            .bots
+            .bots
+            .get(firm_id)
+            .map_or(0, |bot| bot.external_inflow_cents);
+        if let Some(bot) = self.bots.bots.get_mut(firm_id) {
             bot.week_start_net_worth_cents = net_worth;
             bot.week_start_external_inflow_cents = external;
         }
@@ -32,6 +39,15 @@ impl World {
     pub(crate) fn bot_charge_budget(&mut self, firm_id: &str, amount_cents: i64) -> bool {
         if amount_cents <= 0 {
             return self.bots.bots.get(firm_id).is_some_and(BotFirm::is_active);
+        }
+        let actor_id = self
+            .bots
+            .bots
+            .get(firm_id)
+            .filter(|bot| bot.is_active())
+            .map(|bot| bot.actor_id.clone());
+        if let Some(actor_id) = actor_id {
+            let _ = self.refresh_agent_accounting(&actor_id);
         }
         let Some(bot) = self.bots.bots.get_mut(firm_id) else {
             return false;

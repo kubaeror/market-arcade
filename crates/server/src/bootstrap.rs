@@ -12,7 +12,8 @@ use domain::catalog::Catalog;
 use domain::content::ContentBundle;
 use engine::WorldError;
 use engine::world::{
-    World, initialize_new_world_with_pricebook, snapshot_metadata_for, validate_runtime_data,
+    WORLD_SCHEMA_VERSION, World, initialize_new_world_with_pricebook, snapshot_metadata_for,
+    validate_runtime_data,
 };
 use persistence::{
     MemoryWorldStore, PgWorldStore, StoreError, StoredWorld, WorldStore, WriterGuard,
@@ -165,7 +166,7 @@ pub fn load_catalog_data(data_dir: &Path) -> Result<Catalog, DomainError> {
     })
 }
 
-/// Loads and parses the six content JSON files beneath `content_dir`.
+/// Loads and parses the seven content JSON files beneath `content_dir`.
 ///
 /// # Errors
 ///
@@ -183,8 +184,7 @@ pub fn load_content_data(content_dir: &Path) -> Result<ContentBundle, DomainErro
 }
 
 fn snapshot_from_world(world: &World, saved_at_ms: i64) -> Result<StoredWorld, BootstrapError> {
-    let value = world.to_snapshot_value()?;
-    Ok(StoredWorld::from_world_value(value, saved_at_ms)?)
+    Ok(StoredWorld::from_world(world, saved_at_ms)?)
 }
 
 /// Connects to PostgreSQL when configured, runs migrations, then boots with
@@ -337,9 +337,11 @@ async fn bootstrap_inner(
     let now = now_ms();
     probe_writer_guard(writer_guard.as_ref()).await?;
     let loaded = store.load().await?;
-    let (world, last_saved_revision) = if let Some(stored) = loaded {
+    let (world, last_saved_revision, journal_schema_ready) = if let Some(stored) = loaded {
         let row_revision = stored.revision;
-        let mut world = World::from_snapshot_value(stored.state)?;
+        let mut baseline_schema_ready = stored.schema_version == WORLD_SCHEMA_VERSION;
+        let value = persistence::decode_snapshot_value(&stored.state)?;
+        let mut world = World::from_snapshot_value(value)?;
         world.hydrate_loaded_snapshot(&catalog, &content)?;
         if let Some(loaded) = &loaded_games {
             world.attach_games_catalog_arc(Arc::clone(&loaded.catalog))?;
@@ -399,6 +401,7 @@ async fn bootstrap_inner(
                 // so final revision/tape parity matches unbounded recovery.
                 store.save_checkpoint(snapshot).await?;
             }
+            baseline_schema_ready = true;
             if restart_pending {
                 info!(
                     revision = world.revision,
@@ -439,7 +442,7 @@ async fn bootstrap_inner(
             );
         }
         let revision = world.revision;
-        (world, revision)
+        (world, revision, baseline_schema_ready)
     } else {
         let seed = config.world_seed.unwrap_or_else(random_world_seed);
         let (mut world, pricebook_outcome) = initialize_new_world_with_pricebook(
@@ -478,17 +481,20 @@ async fn bootstrap_inner(
             "initialized new world"
         );
         let revision = world.revision;
-        (world, revision)
+        (world, revision, true)
     };
+    let journal_pending = store.journal_len().await.unwrap_or(0) > 0;
     info!(
         catalog_version = %catalog.catalog_version,
         content_version = %content.content_version,
+        journal_pending,
         "loaded catalog and content"
     );
     let restart_pending = world.restart_catchup_pending();
     let fingerprint_value = world.to_snapshot_value()?;
     let fingerprint = snapshot_fingerprint(&fingerprint_value)
         .map_err(|err| BootstrapError::Snapshot(err.to_string()))?;
+    let initial_marker = world.persistence_marker();
     probe_writer_guard(writer_guard.as_ref()).await?;
     let (events, _) = broadcast::channel(256);
     let sse_replay_events = replay_events_from_env();
@@ -518,7 +524,17 @@ async fn bootstrap_inner(
         test_helpers: config.test_helpers,
         save_lock: Arc::new(Mutex::new(())),
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
-        last_saved_fingerprint: Arc::new(std::sync::Mutex::new(Some(fingerprint))),
+        // After replaying a non-empty durable journal the in-memory world is
+        // newer than the full-snapshot fingerprint; leave the fingerprint
+        // unknown so the next checkpoint/coalesced tick persists a compacted
+        // full snapshot and prunes journal rows.
+        last_saved_fingerprint: Arc::new(std::sync::Mutex::new(if journal_pending {
+            None
+        } else {
+            Some(fingerprint)
+        })),
+        last_saved_marker: Arc::new(std::sync::Mutex::new(Some(initial_marker))),
+        journal_schema_ready: Arc::new(std::sync::atomic::AtomicBool::new(journal_schema_ready)),
         last_persistence_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         persistence_stats: Arc::new(PersistenceStats::default()),
         tick_persist_interval_ms: config
@@ -530,7 +546,11 @@ async fn bootstrap_inner(
         shutdown: CancelToken::new(),
         catchup_task: Arc::new(Mutex::new(None)),
         read_model_builds: Arc::new(AtomicU64::new(0)),
+        projections: Arc::new(crate::projection::ProjectionCache::new()),
         screener_cache: Arc::new(std::sync::Mutex::new(crate::state::ScreenerCache::default())),
+        economy_metrics_cache: Arc::new(std::sync::Mutex::new(
+            crate::state::EconomyMetricsCache::default(),
+        )),
         hardening: Arc::new(HardeningState::new(config.hardening.clone())),
         observability,
     };

@@ -146,10 +146,7 @@ pub(super) fn trust_slot_u64(values: &[u64], trust_level: u8, fallback: u64) -> 
 }
 
 pub(super) fn estimated_float_units(world: &crate::world::World, sku: &str) -> u64 {
-    world
-        .catalog
-        .sku(sku)
-        .map_or(25, |meta| if meta.stackable { 500 } else { 25 })
+    world.supply_float_view(sku).live_units.max(1)
 }
 
 /// Daily depth and single-ticket limits per trust level.
@@ -254,7 +251,7 @@ pub(super) fn promo_aware_line_value_cents(
         };
         let fvm = world.venue_unit_fvm_cents(&instance.sku, Some(id)).max(1);
         let desired = crate::valuation::mul_div_sat(fvm, pct_bps.max(1), 10_000).max(1);
-        let mut cap = world.promo_aware_max_buy_price(&instance.sku, desired);
+        let mut cap = world.automated_max_buy_price(&instance.sku, desired);
         if instance.promo_purchase {
             cap = cap.min(world.promo_purchase_guard_cap(instance.cost_basis_cents));
         }
@@ -266,7 +263,7 @@ pub(super) fn promo_aware_line_value_cents(
     for line in stacks {
         let fvm = world.venue_unit_fvm_cents(&line.sku, None).max(1);
         let desired = crate::valuation::mul_div_sat(fvm, pct_bps.max(1), 10_000).max(1);
-        let cap = world.promo_aware_max_buy_price(&line.sku, desired);
+        let cap = world.automated_max_buy_price(&line.sku, desired);
         if cap < desired {
             any_capped = true;
         }
@@ -314,7 +311,8 @@ pub(super) fn counter_config(
             QuietDecision::Counter,
             Some(profile_topup.saturating_add(shortfall)),
             Some(format!(
-                "Counterparty counters: add {shortfall} cents Vault Balance"
+                "Counterparty counters: add {} Vault Balance",
+                domain::format_usd_cents(shortfall)
             )),
         );
     }

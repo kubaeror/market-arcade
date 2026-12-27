@@ -43,33 +43,51 @@ fn patching_idempotency_snapshot_matches_full_value_fingerprint() {
             created_at_ms: 5678,
         },
     );
-    let base = json!({"revision": 5, "idempotency": {"entries": {}}});
+    let base = json!({
+        "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+        "revision": 5,
+        "idempotency": {"entries": {}}
+    });
     let expected_value = json!({
+        "schema_version": engine::world::WORLD_SCHEMA_VERSION,
         "revision": 5,
         "idempotency": serde_json::to_value(&idempotency).expect("idempotency value"),
     });
     let snapshot = persistence::StoredWorld::from_world_value(base, 1000).expect("snapshot");
     let mut prepared = PreparedSnapshot {
         revision: 5,
-        fingerprint: snapshot_fingerprint(&snapshot.state).expect("fingerprint"),
+        fingerprint: snapshot.fingerprint,
+        stored_bytes: snapshot.stored_bytes(),
+        serialized_bytes: snapshot.uncompressed_bytes,
         snapshot,
-        serialized_bytes: 0,
         serialize_ms: 0,
         bumped_revision: true,
     };
     patch_idempotency_snapshot(&mut prepared, &idempotency).expect("patch");
-    assert_eq!(prepared.snapshot.state, expected_value);
+    assert_eq!(
+        prepared.snapshot.decoded_value().expect("decoded patch"),
+        expected_value
+    );
     let (fingerprint, bytes) =
         snapshot_fingerprint_with_len(&expected_value).expect("expected fingerprint");
     assert_eq!(prepared.fingerprint, fingerprint);
+    assert_eq!(prepared.fingerprint, prepared.snapshot.fingerprint);
     assert_eq!(prepared.serialized_bytes, bytes);
+    assert_eq!(
+        prepared.stored_bytes,
+        u64::try_from(prepared.snapshot.state.len()).expect("length fits")
+    );
+    assert_eq!(
+        prepared.snapshot.decoded_value().expect("decoded"),
+        expected_value
+    );
 }
 
 #[test]
 fn persistence_stats_records_counters_and_durations() {
     let stats = PersistenceStats::default();
     stats.record_attempt();
-    stats.record_prepared(12, 345);
+    stats.record_prepared(12, 345, 123);
     stats.record_store_save(Duration::from_millis(7));
     stats.record_success(Duration::from_millis(21), 1_000);
     stats.record_failure(Duration::from_millis(9), 2_000);
@@ -94,6 +112,7 @@ fn persistence_stats_records_counters_and_durations() {
     assert_eq!(snapshot.last_serialize_ms, 12);
     assert_eq!(snapshot.last_store_save_ms, 7);
     assert_eq!(snapshot.last_serialized_bytes, 345);
+    assert_eq!(snapshot.last_stored_bytes, 123);
     assert_eq!(snapshot.last_save_lock_wait_ms, 2);
     assert_eq!(snapshot.max_save_lock_wait_ms, 2);
     assert_eq!(snapshot.last_world_lock_wait_ms, 4);

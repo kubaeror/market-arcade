@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use domain::Wallet;
 use domain::enums::TradePlatform;
+use domain::format_usd_cents;
 
 use super::COLLATERAL_MARKER;
 use super::state::{
@@ -46,6 +47,7 @@ impl World {
     }
 
     fn credit_validate_actor(&self, actor_id: &str) -> Result<(), WorldError> {
+        self.ensure_actor_can_act(actor_id)?;
         if let Some(profile) = self.profile(actor_id) {
             if profile.retired {
                 return Err(WorldError::ProfileRetired);
@@ -271,22 +273,57 @@ impl World {
         value
     }
 
-    /// Moves validated items into collateral escrow on `actor_id`.
-    fn credit_pledge_internal(
+    /// Moves validated items into the house-credit collateral registry on
+    /// `actor_id` with the house marker.
+    pub(crate) fn credit_pledge_internal(
         &mut self,
         actor_id: &str,
         instance_ids: &[String],
         stacks: &[StackLine],
     ) -> Result<(Vec<String>, Vec<String>), WorldError> {
+        self.credit_pledge_with_marker(actor_id, instance_ids, stacks, COLLATERAL_MARKER, true)
+    }
+
+    /// Moves validated items into the isolated interbank collateral registry
+    /// (never added to the house-credit account lists) with the interbank
+    /// marker.
+    pub(crate) fn interbank_pledge_internal(
+        &mut self,
+        actor_id: &str,
+        instance_ids: &[String],
+        stacks: &[StackLine],
+    ) -> Result<(Vec<String>, Vec<String>), WorldError> {
+        self.credit_pledge_with_marker(
+            actor_id,
+            instance_ids,
+            stacks,
+            super::INTERBANK_COLLATERAL_MARKER,
+            false,
+        )
+    }
+
+    fn credit_pledge_with_marker(
+        &mut self,
+        actor_id: &str,
+        instance_ids: &[String],
+        stacks: &[StackLine],
+        marker: &str,
+        record_in_account: bool,
+    ) -> Result<(Vec<String>, Vec<String>), WorldError> {
         let _ = self.credit_validate_extra_collateral(actor_id, instance_ids, stacks)?;
         let mut new_instances = Vec::new();
         for id in instance_ids {
             if let Some(instance) = self.inventory.instances.get_mut(id) {
-                instance.collateral_id = Some(COLLATERAL_MARKER.to_string());
+                instance.collateral_id = Some(marker.to_string());
                 new_instances.push(id.clone());
             }
         }
         let mut new_stacks = Vec::new();
+        let source = if record_in_account {
+            "credit_collateral"
+        } else {
+            "interbank_collateral"
+        };
         for line in stacks {
             let plan = self.plan_sell_for(
                 TradePlatform::NonMarket,
@@ -306,25 +343,25 @@ impl World {
                     continue;
                 }
                 let origin = if lot.origin_source.is_empty() {
-                    "credit".to_string()
+                    marker.to_string()
                 } else {
                     lot.origin_source
                 };
                 // Each take/lot carries its own source stack lock record; never
                 // copy one stack's lock metadata across a mixed multi-stack line.
-                let id = self.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+                let id = self.construct_stack_with_metadata(crate::inventory::StackMintSpec {
                     owner_id: actor_id.to_string(),
                     sku: lot.sku.clone(),
                     qty: lot.qty,
                     cost_basis_total_cents: lot.cost_basis_cents,
-                    source: "credit_collateral".to_string(),
+                    source: source.to_string(),
                     origin_source: origin.clone(),
                     unlock_at_ms: lot.unlock_at_ms,
                     lock_kind: lot.lock_kind,
                     lock_scope: lot.lock_scope,
                     locker_id: lot.locker_id.clone(),
                     promo_purchase: lot.promo_purchase,
-                    collateral_id: Some(COLLATERAL_MARKER.to_string()),
+                    collateral_id: Some(marker.to_string()),
                     acquired_at_ms: lot.acquired_at_ms,
                 })?;
                 if !new_stacks.iter().any(|item| item == &id) {
@@ -332,15 +369,17 @@ impl World {
                 }
             }
         }
-        let account = self.credit_account_mut(actor_id);
-        for id in &new_instances {
-            if !account.collateral_instances.iter().any(|item| item == id) {
-                account.collateral_instances.push(id.clone());
+        if record_in_account {
+            let account = self.credit_account_mut(actor_id);
+            for id in &new_instances {
+                if !account.collateral_instances.iter().any(|item| item == id) {
+                    account.collateral_instances.push(id.clone());
+                }
             }
-        }
-        for id in &new_stacks {
-            if !account.collateral_stacks.iter().any(|item| item == id) {
-                account.collateral_stacks.push(id.clone());
+            for id in &new_stacks {
+                if !account.collateral_stacks.iter().any(|item| item == id) {
+                    account.collateral_stacks.push(id.clone());
+                }
             }
         }
         Ok((new_instances, new_stacks))
@@ -356,12 +395,16 @@ impl World {
         let instances = std::mem::take(&mut account.collateral_instances);
         let stacks = std::mem::take(&mut account.collateral_stacks);
         for id in &instances {
-            if let Some(instance) = self.inventory.instances.get_mut(id) {
+            if let Some(instance) = self.inventory.instances.get_mut(id)
+                && instance.collateral_id.as_deref() == Some(COLLATERAL_MARKER)
+            {
                 instance.collateral_id = None;
             }
         }
         for id in &stacks {
-            if let Some(stack) = self.inventory.stacks.get_mut(id) {
+            if let Some(stack) = self.inventory.stacks.get_mut(id)
+                && stack.collateral_id.as_deref() == Some(COLLATERAL_MARKER)
+            {
                 stack.collateral_id = None;
             }
         }
@@ -378,6 +421,7 @@ impl World {
     /// releases all collateral back to the profile and books any remaining
     /// debt as bounded House bad debt. Never sends notifications or triggers
     /// liquidations.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn close_credit_for_retirement(&mut self, profile_id: &str, now_ms: i64) {
         let Some(account_before) = self.credit.accounts.get(profile_id).cloned() else {
             if let Some(profile) = self.profile_mut(profile_id) {
@@ -411,6 +455,7 @@ impl World {
                 }
                 let interest_paid = amount.min(loan.accrued_interest_cents.max(0));
                 let principal_paid = amount.saturating_sub(interest_paid).max(0);
+                crate::economy::repay_external_credit_principal(self, principal_paid);
                 let shortfall = debt.saturating_sub(amount).max(0);
                 self.credit.house_credit_outstanding_cents = self
                     .credit
@@ -418,7 +463,14 @@ impl World {
                     .saturating_sub(loan.principal_cents.max(0))
                     .max(0);
                 if interest_paid > 0 {
-                    self.house_record_fee(interest_paid);
+                    let _ = crate::economy::house_collect_fee(
+                        self,
+                        interest_paid,
+                        Some(loan.id.clone()),
+                        "Credit interest",
+                        now_ms,
+                    );
+                    self.record_fee_paid(profile_id, interest_paid);
                     self.credit.total_interest_collected_cents = self
                         .credit
                         .total_interest_collected_cents
@@ -426,6 +478,9 @@ impl World {
                 }
                 self.credit.total_bad_debt_cents =
                     self.credit.total_bad_debt_cents.saturating_add(shortfall);
+                if shortfall > 0 {
+                    self.record_house_credit_default_loss(&loan.id, shortfall);
+                }
                 let released = self.credit_release_collateral(profile_id);
                 released_any = !released.0.is_empty() || !released.1.is_empty();
                 let account = self.credit_account_mut(profile_id);
@@ -446,7 +501,10 @@ impl World {
                     ltv_bps: 0,
                     loan_id: Some(loan.id.clone()),
                     note: format!(
-                        "Loan closed on profile retirement; paid {amount} of {debt} cents; house absorbed {shortfall} shortfall"
+                        "Loan closed on profile retirement; paid {} of {}; house absorbed {} shortfall",
+                        format_usd_cents(amount),
+                        format_usd_cents(debt),
+                        format_usd_cents(shortfall)
                     ),
                 });
                 if account.history.len() > MAX_CREDIT_HISTORY {

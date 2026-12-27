@@ -71,6 +71,9 @@ impl World {
             action_count: 0,
             last_action_kind: None,
         };
+        if self.speed != speed {
+            self.speed_epoch = self.speed_epoch.saturating_add(1);
+        }
         self.speed = speed;
         self.session_ended_at_ms = None;
         self.catchup_progress = None;
@@ -84,6 +87,9 @@ impl World {
 
     pub(crate) fn end_active_session(&mut self, now_ms: i64) -> Option<SessionEnded> {
         let active = self.active_session.take()?;
+        if self.speed != 1 {
+            self.speed_epoch = self.speed_epoch.saturating_add(1);
+        }
         self.speed = 1;
         self.session_ended_at_ms = Some(now_ms);
         if let Some(profile) = self.profile_mut(&active.profile_id) {
@@ -144,6 +150,9 @@ impl World {
     /// Ends the active session when no heartbeat arrived within the
     /// configured inactivity window. Returns the ended session if it fired.
     pub fn end_idle_session(&mut self, now_ms: i64) -> Option<SessionEnded> {
+        if self.operator_paused {
+            return None;
+        }
         let active = self.active_session.as_ref()?;
         if active.catching_up {
             return None;
@@ -184,6 +193,9 @@ impl World {
             return Err(WorldError::InvalidSpeed { speed });
         }
         self.advance_online_to(now_ms);
+        if self.speed != speed {
+            self.speed_epoch = self.speed_epoch.saturating_add(1);
+        }
         self.speed = speed;
         if let Some(session) = self.active_session.as_mut() {
             session.speed = speed;
@@ -195,6 +207,10 @@ impl World {
     /// Advances the world clock to real UTC `now_ms` at the current speed
     /// (session speed while online, x1 offline). Returns ticks crossed.
     pub fn advance_online_to(&mut self, now_ms: i64) -> TickSummary {
+        if self.operator_paused {
+            self.last_clock_real_ms = self.last_clock_real_ms.max(now_ms);
+            return self.summary(0, 0);
+        }
         let elapsed = now_ms.saturating_sub(self.last_clock_real_ms);
         if elapsed <= 0 {
             return self.summary(0, 0);
@@ -212,6 +228,15 @@ impl World {
     /// Advances the world clock to real UTC `now_ms` at the offline x1 speed
     /// and records the catch-up.
     pub fn catch_up_offline(&mut self, now_ms: i64) -> CatchupSummary {
+        if self.operator_paused {
+            self.last_clock_real_ms = self.last_clock_real_ms.max(now_ms);
+            return CatchupSummary {
+                elapsed_real_ms: 0,
+                game_ms: 0,
+                ticks: 0,
+                world_time_ms: self.world_time_ms,
+            };
+        }
         let elapsed = now_ms.saturating_sub(self.last_clock_real_ms);
         if elapsed <= 0 {
             return CatchupSummary {

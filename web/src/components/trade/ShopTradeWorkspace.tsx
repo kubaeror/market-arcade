@@ -3,10 +3,11 @@ import { useSearchParams } from 'react-router-dom'
 
 import type { PartnerInfo, ShopCatalogItem } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
+import { useCatalogNames } from '../../hooks/useCatalogNames'
 import { useShopItems } from '../../hooks/shopQueries'
 import { useShopTrade } from '../../hooks/useShopTrade'
 import { useWorldNow } from '../../hooks/useWorldNow'
-import { formatQty, formatUsd } from '../../lib/format'
+import { formatQty, formatSignedUsd, formatUsd } from '../../lib/format'
 import {
   activeShopChips,
   activeShopFilterCount,
@@ -27,7 +28,7 @@ import {
   shopReceiveLineLabel,
   type ShopInstancePick,
 } from '../../lib/shop'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import type { TradeCardData } from '../../lib/trade'
 import { filterTradableItems } from '../../lib/tradability'
 import { Button } from '../ui/Button'
@@ -125,6 +126,22 @@ export function ShopTradeWorkspace({
   const totalPages = shopQuery.data?.total_pages ?? 1
   const hasTerms = shop.giveCount + shop.receiveCount > 0
 
+  const previewSkus = useMemo(() => {
+    const preview = shop.preview
+    if (!preview) {
+      return []
+    }
+    return [
+      ...preview.give_lines.map((line) => line.sku),
+      ...preview.receive_lines.map((line) => line.sku),
+      ...preview.changed_lines
+        .map((line) => line.sku)
+        .filter((sku) => sku !== 'total' && sku !== 'give_value' && sku !== 'topup'),
+      ...preview.issues.flatMap((issue) => (issue.sku ? [issue.sku] : [])),
+    ]
+  }, [shop.preview])
+  const catalogNames = useCatalogNames(previewSkus, undefined, Boolean(shop.preview))
+
   const nameMap = useMemo(() => {
     const map = new Map<string, string>()
     for (const item of items) {
@@ -141,12 +158,18 @@ export function ShopTradeWorkspace({
       addShopName(map, {
         sku: pick.sku,
         instance_id: pick.instance_id,
-        name: pick.name ?? skuDisplayName(pick.sku),
+        name: pick.name ?? itemDisplayName({ sku: pick.sku }),
       })
     }
+    for (const [sku, name] of catalogNames) {
+      if (!map.has(sku)) {
+        map.set(sku, name)
+      }
+    }
     return map
-  }, [items, inventoryItems, shop.receiveInstances])
+  }, [catalogNames, items, inventoryItems, shop.receiveInstances])
 
+  const nameForSku = (sku: string) => nameMap.get(sku)
   const nameForLine = (line: { sku: string; instance_id?: string | null }) =>
     shopGiveLineLabel(line, nameMap)
 
@@ -218,7 +241,7 @@ export function ShopTradeWorkspace({
           entry.instance_id === selected.instance_id),
     )
     if (issue) {
-      return shopIssueLabel(issue)
+      return shopIssueLabel(issue, nameForSku)
     }
     const lineIndex = receiveLine?.index
     const change = preview.changed_lines.find(
@@ -310,6 +333,7 @@ export function ShopTradeWorkspace({
           }}
           worldTimeMs={worldTimeMs}
           nameForLine={nameForLine}
+          nameForSku={nameForSku}
         />
       )}
       banner={
@@ -330,6 +354,9 @@ export function ShopTradeWorkspace({
                   {formatUsd(shop.lastResult.balance_after_cents)}
                   {shop.lastResult.promo_savings_cents > 0
                     ? ` · Promo savings ${formatUsd(shop.lastResult.promo_savings_cents)}`
+                    : ''}
+                  {shop.lastResult.counterparty_label && shop.lastResult.counterparty_balance_delta_cents != null
+                    ? ` · ${shop.lastResult.counterparty_label} ${formatSignedUsd(shop.lastResult.counterparty_balance_delta_cents)}`
                     : ''}
                 </p>
               </div>
@@ -469,6 +496,7 @@ export function ShopTradeWorkspace({
             onConfirm={shop.execute}
             onRevalidate={shop.revalidatePreview}
             nameForLine={nameForLine}
+            nameForSku={nameForSku}
           />
         </>
       }

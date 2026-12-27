@@ -302,7 +302,8 @@ async fn stickers_pedigree_and_certification_http_flow() {
     )
     .await;
     assert_eq!(preview.status, StatusCode::OK);
-    assert_eq!(preview.json["slots_free"], 4);
+    assert_eq!(preview.json["slots_total"], 5);
+    assert_eq!(preview.json["slots_free"], 5);
     assert_eq!(preview.json["planned"].as_array().map(Vec::len), Some(2));
     assert!(preview.json["sticker_uplift_cents"].as_i64().unwrap_or(0) > 0);
     let applied = post(
@@ -330,21 +331,45 @@ async fn stickers_pedigree_and_certification_http_flow() {
         .find(|row| row["instance_id"] == skin_id)
         .expect("skin row");
     assert_eq!(row["stickers"].as_array().map(Vec::len), Some(2));
+    assert_eq!(row["sticker_slots"], 5);
+    assert_eq!(row["sticker_slots_free"], 3);
     assert_eq!(
         row["cost_basis_cents"],
         300 + preview.json["sticker_cost_basis_cents"]
             .as_i64()
             .unwrap_or(0)
     );
+    let knife_row = inv.json["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|row| row["instance_id"] == knife_id)
+        .expect("knife row");
+    assert_eq!(knife_row["sticker_slots"], 0);
+    assert_eq!(knife_row["sticker_slots_free"], 0);
     let too_many = post(
         &app,
         &format!("/api/items/{skin_id}/stickers/preview"),
         &cookie,
-        json!({ "stickers": [{ "sku": STICKER, "qty": 3 }] }),
+        json!({ "stickers": [{ "sku": STICKER, "qty": 4 }] }),
     )
     .await;
     assert_eq!(too_many.status, StatusCode::BAD_REQUEST);
     assert_eq!(too_many.json["error"]["code"], "invalid_sticker_craft");
+    let knife_preview = post(
+        &app,
+        &format!("/api/items/{knife_id}/stickers/preview"),
+        &cookie,
+        json!({ "stickers": [{ "sku": STICKER, "qty": 1 }] }),
+    )
+    .await;
+    assert_eq!(knife_preview.status, StatusCode::BAD_REQUEST);
+    assert_eq!(knife_preview.json["error"]["code"], "invalid_sticker_craft");
+    assert!(
+        knife_preview.json["error"]["message"].as_str().is_some_and(
+            |message| message.contains("knives, gloves and agents cannot hold stickers")
+        )
+    );
 
     // Sticker scrape removes one slot and destroys the sticker with no refund.
     let row_before_scrape = inv.json["items"]
@@ -393,7 +418,7 @@ async fn stickers_pedigree_and_certification_http_flow() {
     assert_eq!(row_after_scrape["cost_basis_cents"], basis_before_scrape);
     // Invalid slot and repeat scrape return structured errors without mutation.
     let revision_after_scrape = state.world.lock().await.revision;
-    for slot in [0, 4] {
+    for slot in [0, 5] {
         let bad = post(
             &app,
             &format!("/api/items/{skin_id}/stickers/scrape"),

@@ -274,6 +274,9 @@ pub struct Profile {
     /// Cumulative external inflows (starting balances, codes, cash rewards).
     #[serde(default)]
     pub external_inflow_cents: i64,
+    /// Cumulative fees paid by the profile (tracked for live accounting).
+    #[serde(default)]
+    pub fees_cents: i64,
     /// Free-form UI/notification settings.
     #[serde(default)]
     pub settings: BTreeMap<String, Value>,
@@ -340,6 +343,12 @@ pub struct Profile {
     /// Bounded day-boundary net-worth history samples (oldest first).
     #[serde(default)]
     pub net_worth_history: Vec<NetWorthPoint>,
+    /// Bounded profile-scoped bulk presets and basket templates (omitted while default).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::profile_preferences::ProfilePreferences::is_default"
+    )]
+    pub preferences: crate::profile_preferences::ProfilePreferences,
 }
 
 const fn one() -> u64 {

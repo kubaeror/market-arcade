@@ -5,6 +5,7 @@ mod open;
 mod preview;
 
 pub use open::{ContainerOpenResult, ContainerOutcome};
+pub(crate) use preview::container_ev_per_open_with_price;
 pub use preview::{ContainerOddsEntry, ContainerPreview};
 
 use serde::{Deserialize, Serialize};
@@ -94,12 +95,17 @@ fn collateral_blocked(
     }
 }
 
+pub(crate) struct ConsumedStackUnits {
+    pub(crate) basis_cents: i64,
+    pub(crate) originals: Vec<crate::inventory::ItemStack>,
+}
+
 fn consume_stack_units(
     world: &mut crate::world::World,
     owner: &str,
     sku: &str,
     qty: u64,
-) -> Result<i64, WorldError> {
+) -> Result<ConsumedStackUnits, WorldError> {
     let mut stack_ids: Vec<String> = if let Some(by_sku) = world
         .inventory
         .owner_index
@@ -140,8 +146,19 @@ fn consume_stack_units(
             available,
         });
     }
+    let mut next_ledger = world.supply_ledger.clone();
+    next_ledger
+        .record_burn(
+            sku,
+            qty,
+            world.supply_owner_bucket(owner),
+            None,
+            "container_open",
+        )
+        .map_err(WorldError::from)?;
     let mut left = qty;
     let mut consumed_basis = 0i64;
+    let mut originals = Vec::new();
     for id in stack_ids {
         if left == 0 {
             break;
@@ -152,6 +169,7 @@ fn consume_stack_units(
         if stack.qty == 0 || stack.is_collateral() {
             continue;
         }
+        originals.push(stack.clone());
         let take = left.min(stack.qty);
         let basis = if take == stack.qty {
             stack.cost_basis_total_cents
@@ -176,10 +194,14 @@ fn consume_stack_units(
         consumed_basis = consumed_basis.saturating_add(basis);
         left -= take;
     }
-    Ok(consumed_basis)
+    world.supply_ledger = next_ledger;
+    Ok(ConsumedStackUnits {
+        basis_cents: consumed_basis,
+        originals,
+    })
 }
 
-fn resolve_container<'a>(
+pub(crate) fn resolve_container<'a>(
     world: &'a crate::world::World,
     key: &str,
 ) -> Result<&'a ContainerMeta, WorldError> {

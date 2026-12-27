@@ -140,7 +140,7 @@ async fn operator_world_summary_and_reset() {
 
     let world = op_get(&app, "/api/operator/world").await;
     assert_eq!(world.status, StatusCode::OK);
-    assert_eq!(world.json["schema_version"], 1);
+    assert_eq!(world.json["schema_version"], 2);
     assert_eq!(world.json["seed"], 12);
     assert_eq!(world.json["active_profile_count"], 2);
     assert_eq!(world.json["retired_profile_count"], 0);
@@ -550,17 +550,18 @@ async fn operator_delete_profile_auth_confirmation_preserves_history_and_persist
     // Persisted snapshot contains the deletion and retained history; a fresh
     // server boot from the same store serves both without panicking.
     let stored = store.peek().await.expect("persisted snapshot");
+    let stored_value = stored.decoded_value().expect("decode persisted snapshot");
     assert!(
-        stored.state["profiles"]
+        stored_value["profiles"]
             .as_array()
             .is_some_and(|items| items.iter().all(|profile| profile["id"] != alice))
     );
     assert!(
-        stored.state["vault"]["quotas"]
+        stored_value["vault"]["quotas"]
             .as_object()
             .is_some_and(|quotas| !quotas.contains_key(&alice))
     );
-    let stored_text = stored.state.to_string();
+    let stored_text = stored_value.to_string();
     assert!(stored_text.contains(&format!("\"{alice}\"")));
     let (app2, _state2) = common::test_app_with_store(12, store.clone()).await;
     let profiles2 = op_get(&app2, "/api/operator/profiles").await;

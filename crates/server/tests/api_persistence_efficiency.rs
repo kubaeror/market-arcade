@@ -243,15 +243,15 @@ async fn assert_store_matches_live(state: &AppState, store: &ControlledStore) ->
     let stored = store.peek().await.expect("stored snapshot");
     let live = state.world.lock().await.clone();
     assert_eq!(stored.revision, live.revision);
+    let stored_value = stored.decoded_value().expect("decode stored snapshot");
     assert_eq!(
-        stored.state,
+        stored_value,
         live.to_snapshot_value().expect("live snapshot")
     );
-    let decoded = engine::world::World::from_snapshot_value(stored.state.clone())
-        .expect("stored snapshot decodes");
+    let decoded = stored.decoded_world().expect("stored snapshot decodes");
     assert_eq!(
         decoded.to_snapshot_value().expect("decoded snapshot"),
-        stored.state,
+        stored_value,
         "snapshot round-trip must preserve the exact payload"
     );
     stored
@@ -350,13 +350,17 @@ async fn slow_store_save_and_serialization_do_not_hold_world_lock() {
     assert_eq!(stats.save_failed, 0, "{stats:?}");
     assert!(stats.last_serialized_bytes > 0, "{stats:?}");
     assert_eq!(
-        stats.last_serialized_bytes,
-        u64::try_from(
-            serde_json::to_vec(&stored.state)
-                .expect("snapshot bytes")
-                .len()
-        )
-        .unwrap()
+        stats.last_serialized_bytes, stored.uncompressed_bytes,
+        "uncompressed serialized byte counter"
+    );
+    assert_eq!(
+        stats.last_stored_bytes,
+        u64::try_from(stored.state.len()).expect("length fits"),
+        "compressed stored byte counter"
+    );
+    assert!(
+        stats.last_stored_bytes < stats.last_serialized_bytes,
+        "stored envelope must be compressed: {stats:?}"
     );
     assert!(
         stats.last_save_duration_ms >= stats.last_store_save_ms,
@@ -398,6 +402,7 @@ async fn coalesced_tick_saves_fold_bursts_with_fake_clock() {
     assert_eq!(stats.tick_persist_flushes, 1);
     assert_eq!(stats.save_succeeded, 1);
     assert!(stats.last_serialized_bytes > 0);
+    assert!(stats.last_stored_bytes > 0);
 
     // One more tick: not due until the cadence fence elapses.
     request_tick(&state).await;
@@ -571,7 +576,10 @@ async fn mutation_after_pending_tick_persists_and_tick_flush_does_not_overwrite(
     let stored_after = assert_store_matches_live(&state, &store).await;
     assert_eq!(stored_after.revision, mutation_revision);
     assert_eq!(
-        stored_after.state["trade_journal"]["profiles"][alice.as_str()]["mutation-wins-tape"]["note"],
+        stored_after
+            .decoded_value()
+            .expect("decode stored snapshot")["trade_journal"]["profiles"][alice.as_str()]["mutation-wins-tape"]
+            ["note"],
         json!("mutation note")
     );
     assert!(state.persistence_metrics().save_skipped_unchanged >= 1);
@@ -621,7 +629,8 @@ async fn mutation_during_inflight_tick_save_persists_newer_revision() {
     let stored = assert_store_matches_live(&state, &store).await;
     assert_eq!(stored.revision, mutation_revision);
     assert_eq!(
-        stored.state["trade_journal"]["profiles"][alice.as_str()]["inflight-tape"]["note"],
+        stored.decoded_value().expect("decode stored snapshot")["trade_journal"]["profiles"]
+            [alice.as_str()]["inflight-tape"]["note"],
         json!("after tick")
     );
     assert_eq!(
@@ -695,20 +704,22 @@ async fn snapshot_parity_size_bound_and_stats_bytes() {
     assert_eq!(response.status, StatusCode::OK, "{:?}", response.json);
 
     let stored = assert_store_matches_live(&state, &store).await;
-    let encoded = serde_json::to_vec(&stored.state).expect("serialize stored snapshot");
+    let encoded = &stored.state;
     assert!(
         encoded.len() < 32 * 1024 * 1024,
-        "snapshot must stay under 32 MB (got {} bytes)",
+        "compressed snapshot must stay under 32 MB (got {} bytes)",
         encoded.len()
     );
     let stats = state.persistence_metrics();
+    assert_eq!(stats.last_serialized_bytes, stored.uncompressed_bytes);
     assert_eq!(
-        stats.last_serialized_bytes,
-        u64::try_from(encoded.len()).unwrap()
+        stats.last_stored_bytes,
+        u64::try_from(encoded.len()).expect("length fits")
     );
     assert!(stats.last_world_lock_hold_ms <= stats.max_world_lock_hold_ms);
     assert_eq!(
-        stored.state["trade_journal"]["profiles"][alice.as_str()]["parity-tape"]["note"],
+        stored.decoded_value().expect("decode stored snapshot")["trade_journal"]["profiles"]
+            [alice.as_str()]["parity-tape"]["note"],
         json!("parity note")
     );
 }
@@ -765,9 +776,10 @@ async fn concurrent_requests_ticks_and_flushes_keep_snapshot_consistent() {
     let final_revision = state.persist_world().await.expect("final persist");
     let stored = assert_store_matches_live(&state, &store).await;
     assert_eq!(stored.revision, final_revision);
+    let stored_value = stored.decoded_value().expect("decode stored snapshot");
     for index in 0..4 {
         assert_eq!(
-            stored.state["trade_journal"]["profiles"][alice.as_str()]
+            stored_value["trade_journal"]["profiles"][alice.as_str()]
                 [format!("stress-tape-{index}")]["note"],
             Value::from(format!("stress note {index}"))
         );
@@ -827,7 +839,8 @@ async fn failed_mutation_still_rolls_back_while_tick_save_is_pending() {
     let stored = assert_store_matches_live(&state, &store).await;
     assert!(stored.revision > stored_before.revision);
     assert_eq!(
-        stored.state["trade_journal"]["profiles"][alice.as_str()],
+        stored.decoded_value().expect("decode stored snapshot")["trade_journal"]["profiles"]
+            [alice.as_str()],
         Value::Null
     );
     let ready = send_json(&app, Method::GET, "/api/ready", &[], None).await;
@@ -1061,9 +1074,10 @@ async fn idempotent_volatile_edge_reuses_prepared_snapshot_and_persists_cache_on
     assert_eq!(stats.save_failed, 0, "{stats:?}");
     let stored = assert_store_matches_live(&state, &store).await;
     assert_eq!(stored.revision, commit.revision);
-    assert_eq!(stored.state["world_time_ms"], json!(commit.world_time_ms));
+    let stored_value = stored.decoded_value().expect("decode stored snapshot");
+    assert_eq!(stored_value["world_time_ms"], json!(commit.world_time_ms));
     assert_eq!(
-        stored.state["idempotency"]["entries"]
+        stored_value["idempotency"]["entries"]
             .as_object()
             .map(serde_json::Map::len),
         Some(1),
@@ -1151,7 +1165,8 @@ async fn cancelled_mutation_after_store_save_heals_on_next_save() {
     let stored = assert_store_matches_live(&state, &store).await;
     assert_eq!(stored.revision, healed_revision);
     assert_eq!(
-        stored.state["trade_journal"]["profiles"][alice.as_str()]["after-cancel"]["note"],
+        stored.decoded_value().expect("decode stored snapshot")["trade_journal"]["profiles"]
+            [alice.as_str()]["after-cancel"]["note"],
         json!("survives")
     );
     let ready = send_json(&app, Method::GET, "/api/ready", &[], None).await;

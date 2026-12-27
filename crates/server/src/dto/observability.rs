@@ -60,8 +60,10 @@ pub struct PersistenceMetrics {
     pub last_serialize_ms: u64,
     /// Store save call duration of the last attempt in milliseconds.
     pub last_store_save_ms: u64,
-    /// Serialized JSON payload bytes of the last prepared snapshot.
+    /// Serialized uncompressed JSON payload bytes of the last prepared snapshot.
     pub last_serialized_bytes: u64,
+    /// Compressed stored envelope bytes of the last prepared snapshot.
+    pub last_stored_bytes: u64,
     /// Last wait for the save/commit lock in milliseconds.
     pub last_save_lock_wait_ms: u64,
     /// Maximum observed wait for the save/commit lock in milliseconds.
@@ -87,6 +89,8 @@ pub struct SseMetrics {
     pub resyncs_total: u64,
     /// Total replayed events sent to reconnecting clients.
     pub replayed_events_total: u64,
+    /// Buffered coalescible events merged for live subscribers.
+    pub coalesced_events_total: u64,
     /// Broadcast events emitted since process start.
     pub events_broadcast_total: u64,
 }
@@ -98,6 +102,29 @@ pub struct ClientErrorMetrics {
     pub accepted_total: u64,
     /// Reports rejected by the per-process rate limit.
     pub rate_limited_total: u64,
+}
+
+/// Projection cache and read-model build counters.
+#[derive(Debug, Clone, Copy, Serialize, Default)]
+pub struct ProjectionMetrics {
+    /// Cached projection bodies served without rebuilding.
+    pub cache_hits: u64,
+    /// Projection lookups that required a build.
+    pub cache_misses: u64,
+    /// Serialized projection bodies built.
+    pub builds: u64,
+    /// Cache entries evicted by the bounded cap.
+    pub evictions: u64,
+    /// Whole-cache invalidations after revision/time changes.
+    pub invalidations: u64,
+    /// JSON serializations performed for projection bodies.
+    pub serializations: u64,
+    /// Total serialized projection bytes.
+    pub bytes_serialized: u64,
+    /// Cached projection entries for the current revision.
+    pub entries: usize,
+    /// Cached projection bytes for the current revision.
+    pub cached_bytes: usize,
 }
 
 /// Public scalar snapshot of the world (no profile names/ids or secrets).
@@ -150,6 +177,8 @@ pub struct MetricsResponse {
     pub client_errors: ClientErrorMetrics,
     /// Count of expensive read-model builds after conditional-GET misses.
     pub read_model_builds: u64,
+    /// Bounded projection cache / read-model counters.
+    pub projection: ProjectionMetrics,
 }
 
 /// Sanitized request body for `POST /api/client-errors`.

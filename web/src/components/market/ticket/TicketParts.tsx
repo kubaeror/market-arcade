@@ -3,9 +3,12 @@ import { ArrowDownToLine, ArrowUpFromLine } from 'lucide-react'
 import type { OrderSide } from '../../../api/types'
 import { cn } from '../../../lib/cn'
 import { formatFloatMicro, formatUsd } from '../../../lib/format'
+import { InventoryPickerToolbar } from '../../inventory/InventoryPickerToolbar'
 import { Badge } from '../../ui/Badge'
 import { SkeletonRows } from '../../ui/Skeleton'
 import type { OwnedInstance } from './useOwnedInventory'
+import { shortRef } from '../../../lib/actorLabels'
+import { formatTechnicalIdTag } from '../../../lib/exportSanitize'
 
 export function FieldError({ message }: { message?: string }) {
   if (!message) {
@@ -202,23 +205,27 @@ export function OwnedInstancesPicker({
     }
     onChange([...next])
   }
+  const eligible = instances.filter((instance) => !instance.locked)
+  const selectedEligible = eligible.filter((instance) => selected.has(instance.id))
+  const selectedValueCents = selectedEligible.reduce(
+    (sum, instance) => sum + instance.valueCents,
+    0,
+  )
   return (
     <div>
-      <div className="mb-1 flex items-center justify-between">
+      <div className="mb-1 flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium text-text2">Pick owned instances</span>
-        <button
-          type="button"
-          onClick={() =>
-            onChange(
-              selectedIds.length === instances.filter((i) => !i.locked).length
-                ? []
-                : instances.filter((i) => !i.locked).map((i) => i.id),
-            )
-          }
-          className="text-[10px] font-semibold text-lavender-dim hover:underline"
-        >
-          {selectedIds.length > 0 ? 'Clear' : 'Select all available'}
-        </button>
+        <InventoryPickerToolbar
+          className="flex-1 justify-end"
+          onSelectAll={() => onChange(eligible.map((instance) => instance.id))}
+          onClear={() => onChange([])}
+          selectLabel="Select all"
+          selectDisabled={eligible.length === 0}
+          clearDisabled={selectedIds.length === 0}
+          selectedCount={selectedEligible.length}
+          totalCount={eligible.length}
+          selectedValueCents={selectedValueCents}
+        />
       </div>
       <div className="max-h-36 space-y-1 overflow-y-auto rounded-control border border-line bg-bg/50 p-1.5">
         {instances.map((instance) => (
@@ -235,13 +242,16 @@ export function OwnedInstancesPicker({
               checked={selected.has(instance.id)}
               disabled={instance.locked}
               title={instance.blockedReason ?? undefined}
-              aria-label={`Select instance ${instance.id}${
+              aria-label={`${instance.name ?? 'Owned item'} (instance ${shortRef(instance.id)})${
                 instance.blockedReason ? ` (${instance.blockedReason})` : ''
               }`}
               onChange={() => toggle(instance.id)}
               className="size-3.5 accent-purple"
             />
-            <span className="num min-w-0 flex-1 truncate text-text2" title={`Instance ID: ${instance.id}`}>
+            <span
+              className="num min-w-0 flex-1 truncate text-text2"
+              title={`${formatTechnicalIdTag(instance.id)} · instance ${shortRef(instance.id)}`}
+            >
               {instance.wearName ?? 'Variant'} · float {formatFloatMicro(instance.floatMicro)}
             </span>
             <span className="num shrink-0 text-text">{formatUsd(instance.valueCents)}</span>

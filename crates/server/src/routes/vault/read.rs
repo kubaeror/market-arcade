@@ -9,12 +9,12 @@ use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
 use domain::enums::TradePlatform;
 use engine::inventory::ItemInstance;
-use engine::items::stickers::sticker_previews_for_instance;
+use engine::items::stickers::sticker_previews_for_legal_instance;
 use engine::tape::TapeFilter;
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
 use engine::vault::{
-    IntakeState, VaultListKey, sku_bulk_purchasable, sku_is_floatless_unique, sku_quote,
-    vault_list_key,
+    IntakeState, MAX_VAULT_OFFERS, VaultListKey, sku_bulk_purchasable, sku_is_floatless_unique,
+    sku_quote, vault_list_key, vault_offer_id_for_instance,
 };
 use engine::world::World;
 
@@ -26,7 +26,7 @@ use crate::dto::vault::{
 use crate::error::ApiError;
 use crate::float_view::FloatViewFields;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
-use crate::routes::market::{optional_viewer, query_u64, sku_not_found};
+use crate::routes::market::{optional_viewer, sku_not_found};
 use crate::state::AppState;
 
 mod filters;
@@ -69,6 +69,8 @@ fn list_etag(
         .field("sort", filters.sort.as_str())
         .field("page", filters.page.to_string())
         .field("per_page", filters.per_page.to_string())
+        .field("offset", filters.offset.to_string())
+        .opt_field("cursor", filters.cursor.clone())
         .finish()
 }
 
@@ -111,6 +113,9 @@ fn summary_for(
         .quote_with_book(&sku.id, viewer, books)
         .map_err(ApiError::from)?;
     let vault_quote = sku_quote(world, &sku.id, viewer).map_err(ApiError::from)?;
+    let offer_book = world
+        .vault_offer_book(&sku.id, viewer)
+        .map_err(ApiError::from)?;
     let base = index.base(sku.base_id.as_str());
     let category_name = index
         .category(sku.category.as_str())
@@ -192,10 +197,14 @@ fn summary_for(
             .and_then(|instance| instance.edition.clone())
             .or_else(|| sku.edition.clone()),
         preview_stickers: preview_instance
-            .map(|instance| sticker_previews_for_instance(world, &instance.stickers))
+            .map(|instance| sticker_previews_for_legal_instance(world, instance))
             .unwrap_or_default(),
         delivery_lock_ms: world.purchase_lock_ms(),
         tradable: world.is_sku_tradable(&sku.id),
+        offer_count: offer_book.offer_count,
+        ask_min_cents: offer_book.ask_min_cents,
+        ask_max_cents: offer_book.ask_max_cents,
+        offer_depth_units: offer_book.offer_depth_units,
     })
 }
 
@@ -305,7 +314,7 @@ pub async fn list_items(
         }
         candidates.push(sku);
     }
-    let start = (filters.page - 1).saturating_mul(filters.per_page);
+    let start = filters.offset;
     let (page_items, total, total_pages) = if needs_quote {
         let mut rows: Vec<VaultListRow<'_>> = Vec::with_capacity(candidates.len());
         let positive_discount_only =
@@ -367,9 +376,11 @@ pub async fn list_items(
             ordering.then_with(|| a.sku.id.cmp(&b.sku.id))
         });
         let total = rows.len();
+        let start = start.min(total);
+        let end = start.saturating_add(filters.per_page).min(total);
         let total_pages = total.div_ceil(filters.per_page).max(1);
-        let mut page_items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
-        for row in rows.iter().skip(start).take(filters.per_page) {
+        let mut page_items = Vec::with_capacity(end.saturating_sub(start));
+        for row in rows.iter().take(end).skip(start) {
             let virtual_preview;
             let preview = if let Some(preview) = previews.get(row.sku.id.as_str()) {
                 Some(*preview)
@@ -394,14 +405,16 @@ pub async fn list_items(
         (page_items, total, total_pages)
     } else {
         let total = candidates.len();
+        let start = start.min(total);
+        let end = start.saturating_add(filters.per_page).min(total);
         let total_pages = total.div_ceil(filters.per_page).max(1);
         candidates.sort_by(|a, b| {
             a.display_name
                 .cmp(&b.display_name)
                 .then_with(|| a.id.cmp(&b.id))
         });
-        let mut page_items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
-        for sku in candidates.into_iter().skip(start).take(filters.per_page) {
+        let mut page_items = Vec::with_capacity(end.saturating_sub(start));
+        for sku in candidates.into_iter().skip(start).take(end - start) {
             let virtual_preview;
             let preview = if let Some(preview) = previews.get(sku.id.as_str()) {
                 Some(*preview)
@@ -425,6 +438,10 @@ pub async fn list_items(
         }
         (page_items, total, total_pages)
     };
+    let effective_start = start.min(total);
+    let next_cursor = (effective_start.saturating_add(filters.per_page) < total).then(|| {
+        crate::routes::pagination::encode_offset_cursor(effective_start + filters.per_page)
+    });
     Ok(with_cache_headers(
         Json(VaultItemsResponse {
             items: page_items,
@@ -432,6 +449,7 @@ pub async fn list_items(
             page: filters.page,
             per_page: filters.per_page,
             total_pages,
+            next_cursor,
             revision: world.revision,
             world_time_ms: world.world_time_ms,
         })
@@ -477,6 +495,9 @@ pub async fn item_detail(
     state.record_read_model_build();
     let available_instances = world.vault_available_offer_instances(&sku.id);
     let preview_instance = available_instances.first();
+    let offer_book = world
+        .vault_offer_book(&sku.id, viewer.as_deref())
+        .map_err(ApiError::from)?;
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
     let item = summary_for(
         index,
@@ -513,12 +534,45 @@ pub async fn item_detail(
     variants.sort_by(|a, b| a.sku.cmp(&b.sku));
     let mut instances = Vec::new();
     let meta = world.catalog.sku(&sku.id);
-    for instance in &available_instances {
+    let mut offer_by_instance: BTreeMap<&str, &engine::vault::VaultOfferSummary> = BTreeMap::new();
+    for offer in &offer_book.offers {
+        if let Some(instance_id) = offer.instance_id.as_deref() {
+            offer_by_instance.insert(instance_id, offer);
+        }
+    }
+    for instance in available_instances.iter().take(MAX_VAULT_OFFERS) {
         let iq = engine::vault::instance_quote(&world, instance, viewer.as_deref())
             .map_err(ApiError::from)?;
+        let offer = offer_by_instance.get(instance.id.as_str()).copied();
+        let offer_id = offer.map_or_else(
+            || vault_offer_id_for_instance(&instance.id),
+            |offer| offer.offer_id,
+        );
+        let slot_id = offer.map_or(offer_id, |offer| offer.slot_id);
+        let level = offer.map_or(1_u32, |offer| offer.level);
+        let available_qty = offer.map_or(1, |offer| offer.available_qty);
+        let owner_actor_id = offer.map_or_else(
+            || engine::vault::HOUSE_RETAIL_ACTOR.to_string(),
+            |offer| offer.owner_actor_id.clone(),
+        );
+        let owner_label = offer.map_or_else(
+            || engine::economy::public_actor_label(&world, engine::vault::HOUSE_RETAIL_ACTOR),
+            |offer| offer.owner_label.clone(),
+        );
+        let source = offer.map_or_else(
+            || engine::vault::VAULT_OFFER_SOURCE.to_string(),
+            |offer| offer.source.clone(),
+        );
         let raw_float = Some(instance.float_micro);
         let float_view =
             FloatViewFields::for_sku(raw_float, meta, sku.min_float_micro, sku.max_float_micro);
+        let sticker_slots = engine::items::stickers::sticker_slots_for_instance(&world, instance);
+        let sticker_slots_used = engine::items::stickers::sticker_slots_used(&world, instance);
+        let legal_stickers: Vec<engine::inventory::AppliedSticker> =
+            engine::items::stickers::legal_stickers(&world, instance)
+                .into_iter()
+                .cloned()
+                .collect();
         instances.push(VaultInstanceSummary {
             id: instance.id.clone(),
             float_micro: float_view.display_float_micro(raw_float),
@@ -545,11 +599,29 @@ pub async fn item_detail(
             } else {
                 instance.pattern_tier.clone()
             },
-            stickers: instance.stickers.clone(),
+            stickers: legal_stickers,
+            sticker_previews: sticker_previews_for_legal_instance(&world, instance),
+            sticker_slots,
+            sticker_slots_free: sticker_slots.saturating_sub(sticker_slots_used),
             provenance: instance.provenance.clone(),
             sale_cents: iq.sale_cents,
             buyback_cents: iq.buyback_cents,
             promo_id: iq.promo_id,
+            offer_id,
+            slot_id,
+            level,
+            price_cents: iq.sale_cents,
+            available_qty,
+            owner_actor_id,
+            owner_label,
+            source,
+            executable: true,
+            generation: offer_book.generation,
+            revision: offer_book.revision,
+            issued_tick: offer_book.issued_tick,
+            expires_tick: offer_book.expires_tick,
+            ttl_ticks: offer_book.ttl_ticks,
+            expires_at_ms: offer_book.expires_at_ms,
         });
     }
     instances.sort_by(|a, b| a.id.cmp(&b.id));
@@ -577,6 +649,18 @@ pub async fn item_detail(
             quota: viewer_quota,
             history,
             recent_trades,
+            offers: offer_book.offers,
+            offers_truncated: offer_book.offers_truncated,
+            ask_levels: offer_book.ask_levels,
+            bid_levels: offer_book.bid_levels,
+            offer_generation: offer_book.generation,
+            offer_revision: offer_book.revision,
+            offer_issued_tick: offer_book.issued_tick,
+            offer_expires_tick: offer_book.expires_tick,
+            offer_expires_at_ms: offer_book.expires_at_ms,
+            offer_ttl_ticks: offer_book.ttl_ticks,
+            offer_source: offer_book.source,
+            buyback_depth_units: offer_book.buyback_depth_units,
             revision: world.revision,
             world_time_ms: world.world_time_ms,
         })
@@ -600,9 +684,9 @@ pub async fn intake(
     headers: HeaderMap,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<VaultIntakeResponse>, ApiError> {
-    let page = usize::try_from(query_u64(&query, "page")?.unwrap_or(1).max(1)).unwrap_or(1);
-    let per_page =
-        usize::try_from(query_u64(&query, "per_page")?.unwrap_or(100).clamp(1, 500)).unwrap_or(100);
+    let page_request = crate::routes::pagination::parse_page_request(&query, 100, 500)?;
+    let page = page_request.page;
+    let per_page = page_request.limit;
     let category = query
         .get("category")
         .map(|value| value.trim().to_string())
@@ -648,9 +732,11 @@ pub async fn intake(
     matching.sort_by(|a, b| a.id.cmp(&b.id));
     let total = matching.len();
     let total_pages = total.div_ceil(per_page).max(1);
-    let start = page.saturating_sub(1).saturating_mul(per_page);
-    let mut items = Vec::with_capacity(total.saturating_sub(start).min(per_page));
-    for sku in matching.into_iter().skip(start).take(per_page) {
+    let start = page_request.offset.min(total);
+    let end = start.saturating_add(per_page).min(total);
+    let next_cursor = (end < total).then(|| crate::routes::pagination::encode_offset_cursor(end));
+    let mut items = Vec::with_capacity(end.saturating_sub(start));
+    for sku in matching.into_iter().skip(start).take(end - start) {
         let stock = world.vault_stock_units(&sku.id);
         let sku_state = world.vault_effective_sku_state(&sku.id);
         let days = world.vault_days_of_supply_ref(&sku.id, &sku_state);
@@ -685,6 +771,7 @@ pub async fn intake(
         page,
         per_page,
         total_pages,
+        next_cursor,
         user_quota,
         quota_reset_at_ms,
         window_ms,

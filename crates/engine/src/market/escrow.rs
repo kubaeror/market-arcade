@@ -166,45 +166,6 @@ impl crate::world::World {
         }
     }
 
-    pub(crate) fn debit_taker_cash(
-        &mut self,
-        buyer_id: &str,
-        amount_cents: i64,
-        reference: Option<String>,
-        now_ms: i64,
-    ) -> Result<(), WorldError> {
-        let available = self.owner_available_cash(buyer_id);
-        if available < amount_cents {
-            return Err(WorldError::InsufficientFunds {
-                required_cents: amount_cents,
-                available_cents: available,
-            });
-        }
-        if self.profile(buyer_id).is_some() {
-            let balance_after = {
-                let profile = self
-                    .profile_mut(buyer_id)
-                    .ok_or(WorldError::ProfileNotFound)?;
-                profile.balances.market_cents =
-                    profile.balances.market_cents.saturating_sub(amount_cents);
-                profile.balances.market_cents
-            };
-            self.push_ledger(
-                buyer_id,
-                Wallet::Market,
-                -amount_cents,
-                balance_after,
-                LedgerKind::MarketSettlement,
-                reference,
-                "Market buy fill",
-                now_ms,
-            );
-        } else {
-            self.adjust_actor_cash(buyer_id, -amount_cents);
-        }
-        Ok(())
-    }
-
     pub(crate) fn consume_maker_buy_escrow(&mut self, buyer_id: &str, amount_cents: i64) {
         if let Some(profile) = self.profile_mut(buyer_id) {
             profile.escrow.market_cents = profile
@@ -212,57 +173,6 @@ impl crate::world::World {
                 .market_cents
                 .saturating_sub(amount_cents)
                 .max(0);
-        }
-    }
-
-    pub(crate) fn credit_seller(
-        &mut self,
-        seller_id: &str,
-        gross_cents: i64,
-        fee_cents: i64,
-        reference: Option<String>,
-        now_ms: i64,
-    ) {
-        let net = gross_cents.saturating_sub(fee_cents);
-        if self.profile(seller_id).is_some() {
-            let Some(after_gross) = self.profile_mut(seller_id).map(|profile| {
-                profile.balances.market_cents =
-                    profile.balances.market_cents.saturating_add(gross_cents);
-                profile.balances.market_cents
-            }) else {
-                return;
-            };
-            self.push_ledger(
-                seller_id,
-                Wallet::Market,
-                gross_cents,
-                after_gross,
-                LedgerKind::MarketSettlement,
-                reference.clone(),
-                "Market sell fill",
-                now_ms,
-            );
-            if fee_cents > 0 {
-                let Some(after_fee) = self.profile_mut(seller_id).map(|profile| {
-                    profile.balances.market_cents =
-                        profile.balances.market_cents.saturating_sub(fee_cents);
-                    profile.balances.market_cents
-                }) else {
-                    return;
-                };
-                self.push_ledger(
-                    seller_id,
-                    Wallet::Market,
-                    -fee_cents,
-                    after_fee,
-                    LedgerKind::Fee,
-                    reference,
-                    "Market seller fee",
-                    now_ms,
-                );
-            }
-        } else {
-            self.adjust_actor_cash(seller_id, net);
         }
     }
 }

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { InventoryItem } from '../api/types'
 import {
   applyInventoryChips,
+  buildInventorySelectionPayload,
   buildInventoryTiles,
   buildMovePayload,
   candidateMatchesMode,
@@ -254,6 +255,57 @@ describe('inventory chips and tiles', () => {
   })
 })
 
+
+describe('exact inventory selection payloads', () => {
+  const now = 1_766_210_000_000
+  it('builds exact instance ids and stack lines while excluding locked/listed/non-tradable entries', () => {
+    const okA = item({ id: 'inst_a', instance_id: 'inst_a', value_cents: 1_000, unit_value_cents: 1_000 })
+    const okB = item({ id: 'inst_b', instance_id: 'inst_b', value_cents: 1_400, unit_value_cents: 1_400 })
+    const locked = item({
+      id: 'inst_locked',
+      instance_id: 'inst_locked',
+      locked: true,
+      lock_scope: 'non_market',
+      locked_market: false,
+      locked_non_market: true,
+      unlock_at_ms: now + 60_000,
+      status: 'locked',
+    })
+    const key = item({
+      kind: 'stack',
+      id: 'stk_key',
+      instance_id: null,
+      stack_id: 'stk_key',
+      sku: 'key-cs20_stack',
+      qty: 4,
+      value_cents: 400,
+      unit_value_cents: 100,
+      tradable: false,
+    })
+    const crates = item({
+      kind: 'stack',
+      id: 'stk_crate',
+      instance_id: null,
+      stack_id: 'stk_crate',
+      sku: 'crate-4669_stack',
+      name: 'CS20 Case',
+      qty: 5,
+      value_cents: 500,
+      unit_value_cents: 100,
+    })
+    const payload = buildInventorySelectionPayload([okA, locked, okB, key, crates], { nowMs: now })
+    expect(payload.instanceIds).toEqual(['inst_b', 'inst_a'])
+    expect(payload.stacks).toEqual([
+      { stackId: 'stk_crate', sku: 'crate-4669_stack', qty: 5 },
+    ])
+    expect(payload.stackLines).toEqual([{ sku: 'crate-4669_stack', qty: 5 }])
+    expect(buildInventorySelectionPayload([])).toEqual({
+      instanceIds: [],
+      stacks: [],
+      stackLines: [],
+    })
+  })
+})
 
 describe('uniqueEscrowOrderIds', () => {
   it('deduplicates order ids shared by multiple escrowed instances', () => {

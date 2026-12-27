@@ -33,14 +33,11 @@ impl World {
         }
     }
 
-    /// Public Supply/Float estimate for one SKU (deterministic proxy plus
-    /// public vault stock and recent 24h tape flow).
+    /// Public Supply/Float estimate for one SKU: real ledger-derived supply
+    /// counters/floats plus public 24h tape flow.
     #[must_use]
     pub fn sim_float_estimate(&self, sku: &str) -> FloatEstimate {
-        let estimated_float = self
-            .catalog
-            .sku(sku)
-            .map_or(25, |meta| if meta.stackable { 500 } else { 25 });
+        let supply = self.supply_float_view(sku);
         let cutoff = self.world_time_ms.saturating_sub(86_400_000);
         let mut buy = 0u64;
         let mut sold = 0u64;
@@ -60,8 +57,21 @@ impl World {
         }
         FloatEstimate {
             sku: sku.to_string(),
-            estimated_float_units: estimated_float,
+            estimated_float_units: supply.float_units,
             vault_stock_units: self.vault_stock_units(sku),
+            minted_units: supply.minted_units,
+            burned_units: supply.burned_units,
+            live_units: supply.live_units,
+            player_units: supply.player_units,
+            agent_units: supply.agent_units,
+            house_units: supply.house_units,
+            venue_units: supply.venue_units,
+            unique_units: supply.unique_units,
+            escrowed_units: supply.escrowed_units,
+            locked_units: supply.locked_units,
+            collateral_units: supply.collateral_units,
+            float_units: supply.float_units,
+            lazy_baseline_units: supply.lazy_baseline_units,
             recent_buy_units: buy,
             recent_sell_units: sold,
             volume_24h_cents: volume,
@@ -167,21 +177,31 @@ impl World {
             0
         };
         let depth_bps = mul_div_sat(depth_score, 10_000, 20_000).clamp(0, 10_000);
+        // Derived all-SKU volatility sample (bounded 64 SKUs) keeps regime and
+        // agent risk/spread decisions coherent with T40 dynamics.
         let mut volatility = 0i64;
         let mut vol_count = 0i64;
-        for state in self.market.skus.values() {
-            if let (Some(first), Some(last)) =
-                (state.daily_candles.first(), state.daily_candles.last())
-                && first.close_cents > 0
-            {
-                let range = mul_div_sat(
-                    last.high_cents.saturating_sub(last.low_cents).max(0),
-                    10_000,
-                    first.close_cents.max(1),
-                );
-                volatility = volatility.saturating_add(range.clamp(0, 5_000));
+        for sku in self.market_skus_by_liquidity_tier().iter().take(64) {
+            if let Ok(derived) = self.derived_market_state(sku) {
+                volatility = volatility.saturating_add(derived.volatility_bps.clamp(0, 5_000));
+                vol_count += 1;
             }
-            vol_count += 1;
+        }
+        if vol_count == 0 {
+            for state in self.market.skus.values() {
+                if let (Some(first), Some(last)) =
+                    (state.daily_candles.first(), state.daily_candles.last())
+                    && first.close_cents > 0
+                {
+                    let range = mul_div_sat(
+                        last.high_cents.saturating_sub(last.low_cents).max(0),
+                        10_000,
+                        first.close_cents.max(1),
+                    );
+                    volatility = volatility.saturating_add(range.clamp(0, 5_000));
+                }
+                vol_count += 1;
+            }
         }
         if vol_count > 0 {
             volatility /= vol_count;

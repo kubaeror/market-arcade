@@ -137,13 +137,14 @@ fn sample_state(profile_id: &str) -> GamesState {
         profiles,
         feed: vec![feed],
         bot_stats: BTreeMap::from([("bot_1".to_string(), bot)]),
+        npc_actors: BTreeMap::new(),
     }
 }
 
 #[test]
 fn legacy_v1_golden_fixture_roundtrips_byte_identically_without_games_field() {
-    let text = fs::read_to_string(fixture_path("v1_current.json")).expect("read fixture");
-    let value = load_fixture("v1_current.json");
+    let text = fs::read_to_string(fixture_path("v2_current.json")).expect("read fixture");
+    let value = load_fixture("v2_current.json");
     assert_eq!(value["schema_version"], json!(WORLD_SCHEMA_VERSION));
     let migrated = migrate_snapshot(value.clone()).expect("migrate fixture");
     let world = World::from_snapshot_value(migrated).expect("decode fixture");
@@ -205,7 +206,7 @@ fn games_state_with_usage_roundtrips_and_skips_catalog() {
         .attach_games_catalog(artifact.clone())
         .expect("valid artifact attaches");
     let state = sample_state(&profile_id);
-    world.games = state.clone();
+    world.games = state.clone().into();
     world.validate_invariants().expect("valid state passes");
 
     let snapshot = world.to_snapshot_value().expect("snapshot");
@@ -371,7 +372,7 @@ fn stored_game_refs_validation_handles_artifact_drift_without_rejecting_denormal
     profile_state.history = vec![stale_record];
     state.feed[0].case_id = Some("gcase_removed".to_string());
     state.feed[0].sku = Some("stale_sku_missing_from_catalog".to_string());
-    world.games = state;
+    world.games = state.into();
     world
         .validate_against_catalog(&catalog)
         .expect("denormalized history/feed refs are exempt from artifact drift");

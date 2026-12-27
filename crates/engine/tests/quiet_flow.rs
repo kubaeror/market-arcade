@@ -58,6 +58,24 @@ fn quiet_gate_indications_cut_basis_and_no_public_prints() {
     unlock_cipher(&mut world, &alice, 1);
     let indications = world.quiet_indications(&alice).expect("indications");
     assert!(indications.len() >= 5);
+    for indication in &indications {
+        let expected = world.catalog.display_name_for_sku(&indication.sku);
+        assert_eq!(
+            indication.display_name, expected,
+            "quiet indication should expose catalog display name"
+        );
+        assert!(indication.display_name.is_some());
+    }
+    let counterparties = world
+        .quiet_counterparty_inventories(&alice)
+        .expect("counterparty inventories");
+    for item in counterparties.iter().flat_map(|cp| cp.items.iter()) {
+        assert_eq!(
+            item.display_name,
+            world.catalog.display_name_for_sku(&item.sku),
+            "quiet counterparty item should expose catalog display name"
+        );
+    }
     assert!(
         indications
             .iter()
@@ -144,6 +162,26 @@ fn quiet_gate_indications_cut_basis_and_no_public_prints() {
     assert_eq!(history.len(), 1);
     assert!(!history[0].leaked);
     assert_eq!(history[0].cut_bps, 400);
+    if !ask.stackable {
+        assert_eq!(deal.receive_instance_summaries.len(), 1);
+        let summary = &deal.receive_instance_summaries[0];
+        assert_eq!(summary.sku, ask.sku);
+        assert_eq!(summary.qty, 1);
+        assert!(summary.display_name.is_some());
+        assert_ne!(summary.display_name.as_deref(), Some(summary.sku.as_str()));
+        assert_eq!(history[0].receive_instance_summaries.len(), 1);
+        assert_eq!(history[0].receive_instance_summaries[0].sku, ask.sku);
+        assert!(
+            history[0].receive_instance_summaries[0]
+                .display_name
+                .is_some()
+        );
+        let listed = world
+            .quiet_deals(&alice, &QuietHistoryFilter::default())
+            .expect("deals");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].receive_instance_summaries.len(), 1);
+    }
     let exposure = world.quiet_exposure(&alice).expect("exposure");
     assert!(exposure.exposure > 0);
     // Another profile cannot read the deal or history (privacy).
@@ -480,15 +518,23 @@ fn quiet_exposure_leak_tiers_deterministic_rng_privacy_and_terms_worsen() {
     assert_eq!(preview.leak_chance_bps, expected_chance.min(10_000));
 
     // Rumor tier at low exposure (<35 after).
+    let sku_name = world.player_item_name(&sku);
     let (_deal_r, leak_r) = force_leak_at_exposure(&mut world, &alice, &cp.id, &sku, 20, 400);
     assert_eq!(leak_r.tier, QuietLeakTier::Rumor);
     assert!(leak_r.profile_id.is_none());
-    assert!(leak_r.body.contains(&sku));
+    assert!(leak_r.headline.contains(&sku_name));
+    assert!(leak_r.body.contains(&sku_name));
     assert!(leak_r.body.contains("quietly"));
+    assert!(!leak_r.headline.contains(&sku));
+    assert!(!leak_r.body.contains(&sku));
     // Whale Watch tier at medium exposure.
     let (_deal_w, leak_w) = force_leak_at_exposure(&mut world, &alice, &cp.id, &sku, 50, 400);
     assert_eq!(leak_w.tier, QuietLeakTier::WhaleWatch);
     assert!(leak_w.profile_id.is_none());
+    assert!(leak_w.headline.contains(&sku_name));
+    assert!(leak_w.body.contains(&sku_name));
+    assert!(!leak_w.headline.contains(&sku));
+    assert!(!leak_w.body.contains(&sku));
     // Exposé tier at high exposure; names profile, emits leak/rumor/attention
     // and a partial reference drift hook without a tape print.
     let tape_before = world.tape.entries.clone();
@@ -497,6 +543,12 @@ fn quiet_exposure_leak_tiers_deterministic_rng_privacy_and_terms_worsen() {
     assert_eq!(leak_e.tier, QuietLeakTier::Expose);
     assert_eq!(leak_e.profile_id.as_deref(), Some(alice.as_str()));
     assert!(leak_e.headline.contains("Exposé"));
+    assert!(leak_e.headline.contains(&sku_name));
+    assert!(leak_e.body.contains(&sku_name));
+    assert!(!leak_e.headline.contains(&sku));
+    assert!(!leak_e.body.contains(&sku));
+    assert!(leak_e.body.contains('$'));
+    assert!(!leak_e.body.to_ascii_lowercase().contains("cents"));
     assert!(leak_e.reference_drift_bps != 0);
     assert_eq!(world.tape.entries, tape_before);
     assert!(
@@ -919,6 +971,20 @@ fn quiet_tick_leak_marks_entry_and_never_repeats_for_same_trade() {
         }
     }
     assert!(leaked_once, "deterministic tick leak should fire");
+    let tick_leak = world
+        .quiet
+        .leaks
+        .iter()
+        .find(|leak| leak.deal_id == target.id)
+        .cloned()
+        .expect("tick leak record");
+    let sku_name = world.player_item_name(&sku);
+    assert!(tick_leak.headline.contains(&sku_name));
+    assert!(tick_leak.body.contains(&sku_name));
+    assert!(!tick_leak.headline.contains(&sku));
+    assert!(!tick_leak.body.contains(&sku));
+    assert!(tick_leak.body.contains('$'));
+    assert!(!tick_leak.body.to_ascii_lowercase().contains("cents"));
     let updated = world
         .quiet
         .ledger

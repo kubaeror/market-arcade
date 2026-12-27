@@ -283,5 +283,6 @@ pub(crate) fn step_request(
         instance_ids,
         max_price_per_unit_cents: None,
         min_price_per_unit_cents: None,
+        quote_id: None,
     }
 }

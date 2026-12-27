@@ -80,6 +80,132 @@ fn committed_content_validates_against_full_catalog() {
 }
 
 #[test]
+fn committed_config_contains_staged_simulation_section() {
+    let (catalog, bundle) = committed();
+    validate_bundle(&catalog, &bundle).expect("committed content validates");
+    let simulation = &bundle.config.payload.simulation;
+    assert_eq!(
+        simulation,
+        &domain::content::config::SimulationConfig::default()
+    );
+    assert!(!simulation.population.enabled);
+    assert_eq!(simulation.population.bands.len(), 8);
+    assert_eq!(simulation.population.bands.values().sum::<u32>(), 1_000);
+    assert_eq!(simulation.population.stress_multiplier_bps, 20_000);
+    assert_eq!(simulation.liquidity.min_desks_per_sku, 2);
+    assert!(!simulation.liquidity.allow_legacy_anonymous_quotes);
+    assert!(simulation.narratives_enabled);
+    assert!(!simulation.game_demand.enabled);
+    assert!(!simulation.rfq.enabled);
+    assert!(!simulation.stream.enabled);
+    assert!(!simulation.telemetry.enabled);
+    assert!(!simulation.scenario.enabled);
+    assert_eq!(simulation.order_profile.trade_hold_profile, "game_30m");
+}
+
+#[test]
+fn simulation_config_generation_is_deterministic() {
+    let first = importer::content::config::to_json();
+    let second = importer::content::config::to_json();
+    assert_eq!(first, second);
+    let value: serde_json::Value = serde_json::from_str(&first).expect("config JSON");
+    assert!(
+        value
+            .get("simulation")
+            .and_then(|section| section.as_object())
+            .is_some()
+    );
+    assert_eq!(
+        value["simulation"]["population"]["bands"]["market_maker"],
+        100
+    );
+    assert_eq!(value["simulation"]["population"]["bands"]["analyst"], 50);
+}
+
+#[test]
+fn importer_config_rejects_unknown_simulation_fields() {
+    let text = std::fs::read_to_string(data_dir().join("content/config.json"))
+        .expect("read committed config");
+    let mut value: serde_json::Value = serde_json::from_str(&text).expect("config JSON");
+    value["simulation"]["unknown_flag"] = serde_json::json!(true);
+    let err = serde_json::from_value::<importer::content::config::Config>(value)
+        .expect_err("unknown simulation field rejected");
+    assert!(err.to_string().contains("unknown field"), "{err}");
+
+    let mut value: serde_json::Value = serde_json::from_str(&text).expect("config JSON");
+    value["simulation"]["population"]["unknown_band"] = serde_json::json!(true);
+    let err = serde_json::from_value::<importer::content::config::Config>(value)
+        .expect_err("unknown nested simulation field rejected");
+    assert!(err.to_string().contains("unknown field"), "{err}");
+}
+
+#[test]
+fn simulation_config_section_is_validated_by_content_validator() {
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.simulation.liquidity.min_desks_per_sku = 1;
+    assert_invalid(&catalog, &bundle, "min_desks_per_sku");
+
+    let (catalog, mut bundle) = committed();
+    bundle
+        .config
+        .payload
+        .simulation
+        .population
+        .bands
+        .insert("liquidity_desk".to_string(), 10);
+    assert_invalid(&catalog, &bundle, "liquidity_desk");
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.simulation.population.enabled = true;
+    bundle
+        .config
+        .payload
+        .simulation
+        .liquidity
+        .allow_legacy_anonymous_quotes = true;
+    assert_invalid(&catalog, &bundle, "legacy");
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.simulation.volatility.collar_min_bps = 10_000;
+    assert_invalid(&catalog, &bundle, "collar_min_bps");
+}
+
+#[test]
+fn committed_config_contains_default_disabled_insurance_section() {
+    let (catalog, bundle) = committed();
+    validate_bundle(&catalog, &bundle).expect("committed content validates");
+    let insurance = &bundle.config.payload.credit.insurance;
+    assert_eq!(
+        insurance,
+        &domain::content::config::InsuranceConfig::default()
+    );
+    assert!(!insurance.enabled);
+    let value: serde_json::Value =
+        serde_json::from_str(&importer::content::config::to_json()).expect("config json");
+    assert_eq!(value["credit"]["insurance"]["enabled"], false);
+    assert_eq!(
+        value["credit"]["insurance"]["default_auction_discount_bps"],
+        1500
+    );
+}
+
+#[test]
+fn insurance_config_section_is_validated_by_content_validator() {
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.credit.insurance.max_coverage_cents = 500;
+    bundle.config.payload.credit.insurance.enabled = true;
+    assert_invalid(&catalog, &bundle, "credit.insurance coverage bounds");
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.credit.insurance.premium_rate_bps = 10_001;
+    assert_invalid(&catalog, &bundle, "credit.insurance premium rate");
+
+    let (catalog, mut bundle) = committed();
+    bundle.config.payload.credit.insurance.default_term_days = 100;
+    assert_invalid(&catalog, &bundle, "credit.insurance term days");
+}
+
+#[test]
 fn duplicate_quest_id_is_rejected() {
     let (catalog, mut bundle) = committed();
     let first = bundle.quests.payload.quests[0].id.clone();

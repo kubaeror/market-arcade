@@ -196,6 +196,15 @@ fn close_blocks_trading_and_profile_caps_and_bot_budgets_enforced() {
         )
         .expect_err("cap");
     assert!(matches!(err, WorldError::PredictionCapExceeded(_)));
+    let cap_text = err.to_string();
+    assert!(
+        cap_text.contains('$'),
+        "cap error should format USD: {cap_text}"
+    );
+    assert!(
+        !cap_text.to_ascii_lowercase().contains("cents"),
+        "cap error must not mention raw cents: {cap_text}"
+    );
 
     // Self-referential profile market gets the reduced cap.
     let profile_market_id = "pred_self_test".to_string();
@@ -993,9 +1002,11 @@ fn house_backed_bankroll_solvency_and_residual_pool_accounting() {
     assert_eq!(world.predictions.total_house_payouts_cents, from_house);
     assert_eq!(world.predictions.total_pool_residual_cents, pool - payout);
     assert_eq!(world.predictions.total_bankroll_released_cents, bankroll);
+    let trade_fees = result_yes.preview.fee_cents + result_no.preview.fee_cents;
     assert_eq!(
         world.vault.house.treasury.reserve_cents,
-        reserve_after_creation - from_house + (pool - payout)
+        reserve_after_creation + trade_fees - from_house + (pool - payout),
+        "trade fees must be credited to the Treasury reserve while payouts/residual conserve"
     );
 
     // Insufficient backing pays pro-rata within actual funds and records the

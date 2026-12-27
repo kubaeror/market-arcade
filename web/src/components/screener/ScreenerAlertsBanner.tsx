@@ -1,6 +1,8 @@
+import { useMemo } from 'react'
 import { BellRing, X } from 'lucide-react'
 
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { useCatalogNames } from '../../hooks/useCatalogNames'
+import { resolveSkuName } from '../../lib/itemNames'
 
 export function ScreenerAlertsBanner({
   alerts,
@@ -11,6 +13,11 @@ export function ScreenerAlertsBanner({
   onDismiss: (screenId: string) => void
   onSelectSku: (sku: string) => void
 }) {
+  const alertSkus = useMemo(
+    () => alerts.flatMap((alert) => alert.newSkus),
+    [alerts],
+  )
+  const names = useCatalogNames(alertSkus)
   return (
     <>
       {alerts.length > 0 && (
@@ -34,7 +41,7 @@ export function ScreenerAlertsBanner({
                             onClick={() => onSelectSku(sku)}
                             title={sku}
                           >
-                            {skuDisplayName(sku)}
+                            {resolveSkuName(sku, names)}
                           </button>
                         ))}
                         {alert.newSkus.length > 8 && ` +${alert.newSkus.length - 8} more`}

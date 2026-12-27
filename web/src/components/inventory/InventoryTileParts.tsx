@@ -4,6 +4,7 @@ import { Package, ShieldCheck, Tag } from 'lucide-react'
 import type { InventoryItem } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { sourceLabel } from '../../lib/inventory'
+import { stickerSlotsAllowed } from '../../lib/stickerSlots'
 import {
   NON_TRADABLE_REASON,
   NOT_TRADABLE_LABEL,
@@ -18,7 +19,7 @@ import {
   lockPrefixForItem,
 } from '../../lib/locks'
 import { Badge } from '../ui/Badge'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { resolvedStickerName } from '../../lib/stickerSlots'
 
 export function SourceIcon({ source, className }: { source: string; className?: string }) {
   const Icon = SOURCE_ICONS[source] ?? Tag
@@ -68,6 +69,10 @@ export function SelectCheckbox({
 
 export function StickerDots({ entry }: { entry: InventoryItem }) {
   const stickers = entry.stickers ?? []
+  const slotsTotal = stickerSlotsAllowed(entry)
+  if (slotsTotal <= 0) {
+    return null
+  }
   if (stickers.length === 0) {
     return <span className="text-micro text-text3">No stickers</span>
   }
@@ -78,13 +83,15 @@ export function StickerDots({ entry }: { entry: InventoryItem }) {
         .map((sticker) => (
           <span
             key={`${sticker.slot}-${sticker.sticker_sku}`}
-            title={`Slot ${sticker.slot + 1}: ${skuDisplayName(sticker.sticker_sku)}`}
+            title={`Slot ${sticker.slot + 1}: ${resolvedStickerName(sticker.sticker_sku, entry.sticker_previews)}`}
             className="flex size-4 items-center justify-center rounded border border-line bg-raised text-micro font-semibold text-text2"
           >
             {sticker.slot + 1}
           </span>
         ))}
-      <span className="num text-micro text-text3">{stickers.length}/4</span>
+      <span className="num text-micro text-text3">
+        {stickers.length}/{slotsTotal}
+      </span>
     </span>
   )
 }

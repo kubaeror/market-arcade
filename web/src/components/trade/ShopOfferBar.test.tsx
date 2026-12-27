@@ -84,6 +84,12 @@ function renderBar(overrides: Partial<ShopOfferBarProps> = {}) {
     isPending: false,
     onSubmit: vi.fn(),
     worldTimeMs: 1_000_000,
+    nameForSku: (sku: string) =>
+      sku === 'sticker-34_stack'
+        ? 'Sticker | Banana'
+        : sku === 'sticker-103_stack'
+          ? 'Sticker | High'
+          : undefined,
     ...overrides,
   }
   return { ...render(<ShopOfferBar {...props} />), props }
@@ -108,7 +114,8 @@ describe('ShopOfferBar', () => {
     expect(screen.getByTestId('shop-receive-total')).toHaveTextContent('Receive $24.00')
     expect(screen.getByTestId('shop-preview-receive-line')).toHaveTextContent('promo save $16.00')
     expect(screen.getByTestId('shop-preview-receive-line')).toHaveTextContent('promo ends')
-    expect(screen.getByTestId('shop-give-lines')).toHaveTextContent('Sticker #34')
+    expect(screen.getByTestId('shop-give-lines')).toHaveTextContent('Sticker | Banana')
+    expect(screen.queryByText(/Sticker #34/)).not.toBeInTheDocument()
   })
 
   it('shows explicit no-payout warning and disables submit when give exceeds receive', () => {
@@ -172,7 +179,44 @@ describe('ShopOfferBar', () => {
     expect(screen.getByTestId('shop-shortfall')).toHaveTextContent('Shortfall $5.00')
     expect(screen.getByTestId('shop-unavailable-warning')).toBeInTheDocument()
     expect(screen.getByTestId('shop-preview-receive-line')).toHaveTextContent('Out of stock')
-    expect(screen.getByTestId('shop-issues')).toHaveTextContent('Sticker #103 is out of stock.')
+    expect(screen.getByTestId('shop-issues')).toHaveTextContent('Sticker | High is out of stock.')
+    expect(screen.queryByText(/Sticker #103/)).not.toBeInTheDocument()
+  })
+
+  it('renders shop trade conflicts from structured changes without raw issue messages', () => {
+    renderBar({
+      preview: preview({
+        can_execute: false,
+        changed_lines: [
+          {
+            index: 0,
+            sku: 'sticker-103_stack',
+            display_name: 'Sticker | High',
+            instance_id: null,
+            expected_unit_price_cents: 1200,
+            current_unit_price_cents: 1300,
+            available: 3,
+            reason: 'price_changed',
+            message: 'Price for Sticker | High changed to $13.00',
+          },
+        ],
+        issues: [
+          {
+            code: 'shop_trade_conflict',
+            message: 'Price for Sticker | High changed to $13.00',
+          },
+        ],
+      }),
+      canSubmit: false,
+    })
+    const changed = screen.getByTestId('shop-changed-lines')
+    expect(changed).toHaveTextContent('Sticker | High: price changed from $12.00 to $13.00')
+    const issues = screen.getByTestId('shop-issues')
+    expect(issues).toHaveTextContent(
+      'Prices, totals, promo or stock changed. Review the updated quote before confirming.',
+    )
+    expect(issues).not.toHaveTextContent('sticker-103_stack')
+    expect(issues).not.toHaveTextContent('cents')
   })
 
   it('lists changed lines with accessible text and revalidates prices', async () => {

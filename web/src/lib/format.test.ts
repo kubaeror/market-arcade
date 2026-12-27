@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   centsToInput,
+  centsToPlainDollar,
   formatCountdown,
   formatDateTime,
   formatDiscountBps,
@@ -58,7 +59,26 @@ describe('signed USD and parsing', () => {
 
   it('turns cents back into input strings', () => {
     expect(centsToInput(1234)).toBe('12.34')
+    expect(centsToInput(1)).toBe('0.01')
     expect(centsToInput(null)).toBe('')
+  })
+
+  it('round-trips exact cents through shared inputs and plain CSV dollars', () => {
+    for (const input of ['0.01', '$1,234.50', '12.34', ' 5 ', '1000000.99']) {
+      const cents = parseUsdToCents(input)
+      expect(cents).not.toBeNull()
+      expect(parseUsdToCents(centsToInput(cents))).toBe(cents)
+    }
+    expect(parseUsdToCents('1.234')).toBeNull()
+    expect(parseUsdToCents('1e2')).toBeNull()
+    expect(parseUsdToCents('0x10')).toBeNull()
+    expect(parseUsdToCents('$0')).toBeNull()
+    expect(parseUsdToCents('0.00')).toBeNull()
+    expect(parseUsdToCents('-0.01')).toBeNull()
+    expect(centsToPlainDollar(123456)).toBe('1234.56')
+    expect(centsToPlainDollar(-50)).toBe('-0.50')
+    expect(centsToPlainDollar(null)).toBe('')
+    expect(centsToPlainDollar(1)).toBe('0.01')
   })
 })
 

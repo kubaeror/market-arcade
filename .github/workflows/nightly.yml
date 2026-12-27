@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   rust-slow:
-    name: Rust release/ignored tests (PostgreSQL, perf, 30-day catch-up)
+    name: Rust release/ignored tests (PostgreSQL, perf, catch-up, invariants/soak)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     services:
@@ -67,6 +67,36 @@ jobs:
           set -o pipefail
           cargo test --locked --release -p engine --test sim_flow -- --ignored --nocapture 2>&1 \
             | tee nightly-logs/engine-30d-catchup.log
+      - name: Full-sim invariant matrix (release)
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          cargo test --locked --release -p engine --test full_sim_invariants -- --nocapture 2>&1 \
+            | tee nightly-logs/engine-full-sim-invariants.log
+      - name: x1000/chunked replay and deadline fairness (release)
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          cargo test --locked --release -p engine --test speed_fairness -- --nocapture 2>&1 \
+            | tee nightly-logs/engine-speed-fairness.log
+      - name: Multi-week soak and 1k/2k scale budgets (ignored, release)
+        timeout-minutes: 25
+        run: |
+          set -o pipefail
+          cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1 2>&1 \
+            | tee nightly-logs/engine-full-sim-soak.log
+      - name: Full release harness probes: boom, 1k/2k snapshots, JSON matrix (ignored, release)
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1 2>&1 \
+            | tee nightly-logs/harness-release-probes.log
+      - name: Machine-readable short harness summary
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          cargo run --locked --release --quiet -p importer -- harness --json --data-dir data 2>&1 \
+            | tee nightly-logs/harness-short.json
       - name: Upload Rust nightly logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

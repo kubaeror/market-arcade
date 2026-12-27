@@ -17,6 +17,7 @@ use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, query_bool, verified_owner,
     verified_read_owner,
 };
+use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, paginate_query, parse_filter_query};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -72,7 +73,8 @@ async fn list_lots(
         status: get("status").map(|value| value.to_ascii_lowercase()),
         owner: get("owner"),
         watching: query_bool(&query, "watching")?,
-        search: get("search").map(|value| value.to_lowercase()),
+        search: parse_filter_query(&query, "search", MAX_FILTER_QUERY_BYTES)?
+            .map(|value| value.to_lowercase()),
     };
     if let Some(kind) = &filter.kind
         && !matches!(
@@ -106,9 +108,12 @@ async fn list_lots(
     let items = world
         .list_lots(viewer.as_deref(), &filter)
         .map_err(ApiError::from)?;
+    let page = paginate_query(items, &query, 50, 200)?;
     Ok(Json(json!({
-        "items": items,
-        "total": items.len(),
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))

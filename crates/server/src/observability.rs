@@ -40,6 +40,11 @@ pub struct Metrics {
     sse_events_broadcast_total: AtomicU64,
     client_error_accepted_total: AtomicU64,
     client_error_rate_limited_total: AtomicU64,
+    tick_batches_total: AtomicU64,
+    tick_ticks_total: AtomicU64,
+    tick_latency_ms_last: AtomicU64,
+    tick_latency_ms_max: AtomicU64,
+    tick_latency_ms_sum: AtomicU64,
 }
 
 impl Metrics {
@@ -89,6 +94,31 @@ impl Metrics {
             .fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Records one tick batch latency and the number of ticks advanced.
+    pub fn record_tick_latency(&self, elapsed: Duration, ticks: u64) {
+        let latency_ms = duration_ms(elapsed);
+        self.tick_batches_total.fetch_add(1, Ordering::Relaxed);
+        self.tick_ticks_total.fetch_add(ticks, Ordering::Relaxed);
+        self.tick_latency_ms_last
+            .store(latency_ms, Ordering::Relaxed);
+        self.tick_latency_ms_sum
+            .fetch_add(latency_ms, Ordering::Relaxed);
+        self.tick_latency_ms_max
+            .fetch_max(latency_ms, Ordering::Relaxed);
+    }
+
+    /// Snapshot of tick batch latency counters.
+    #[must_use]
+    pub fn tick_latency_metrics(&self) -> crate::dto::EconomyTickLatencyMetrics {
+        crate::dto::EconomyTickLatencyMetrics {
+            batches_total: self.tick_batches_total.load(Ordering::Relaxed),
+            ticks_total: self.tick_ticks_total.load(Ordering::Relaxed),
+            last_ms: self.tick_latency_ms_last.load(Ordering::Relaxed),
+            max_ms: self.tick_latency_ms_max.load(Ordering::Relaxed),
+            latency_ms_sum: self.tick_latency_ms_sum.load(Ordering::Relaxed),
+        }
+    }
+
     /// Snapshot of HTTP request counters/latency.
     #[must_use]
     pub fn http_metrics(&self) -> HttpMetrics {
@@ -110,12 +140,14 @@ impl Metrics {
         connections_total: u64,
         resyncs_total: u64,
         replayed_events_total: u64,
+        coalesced_events_total: u64,
     ) -> SseMetrics {
         SseMetrics {
             subscribers,
             connections_total,
             resyncs_total,
             replayed_events_total,
+            coalesced_events_total,
             events_broadcast_total: self.sse_events_broadcast_total.load(Ordering::Relaxed),
         }
     }
@@ -327,12 +359,26 @@ mod tests {
     }
 
     #[test]
+    fn metrics_track_tick_latency_and_ticks() {
+        let metrics = Metrics::default();
+        metrics.record_tick_latency(Duration::from_millis(7), 3);
+        metrics.record_tick_latency(Duration::from_millis(2), 1);
+        let tick = metrics.tick_latency_metrics();
+        assert_eq!(tick.batches_total, 2);
+        assert_eq!(tick.ticks_total, 4);
+        assert_eq!(tick.last_ms, 2);
+        assert_eq!(tick.max_ms, 7);
+        assert_eq!(tick.latency_ms_sum, 9);
+    }
+
+    #[test]
     fn metrics_track_sse_broadcast_and_client_error_counters() {
         let metrics = Metrics::default();
         metrics.record_broadcast();
         metrics.record_client_error();
         metrics.record_client_error_rate_limited();
-        let sse = metrics.sse_metrics(2, 7, 1, 4);
+        let sse = metrics.sse_metrics(2, 7, 1, 4, 3);
+        assert_eq!(sse.coalesced_events_total, 3);
         assert_eq!(sse.subscribers, 2);
         assert_eq!(sse.connections_total, 7);
         assert_eq!(sse.resyncs_total, 1);

@@ -125,7 +125,7 @@ async fn hall_of_fame_public_boards_privacy_ordering_cache_and_viewer() {
             .expect("retire profile");
         // Start from a clean concrete inventory so seeded venue stock cannot
         // affect the deterministic assertions.
-        world.inventory = InventoryState::default();
+        world.inventory = InventoryState::default().into();
         let alice_a = world
             .mint_instance(
                 &alice,
@@ -184,7 +184,13 @@ async fn hall_of_fame_public_boards_privacy_ordering_cache_and_viewer() {
         attach_stickers(
             &mut world,
             &alice_b,
-            &[STICKER_HOLO, STICKER_HOLO, STICKER_HOLO, STICKER_HOLO],
+            &[
+                STICKER_HOLO,
+                STICKER_HOLO,
+                STICKER_HOLO,
+                STICKER_HOLO,
+                STICKER_HOLO,
+            ],
         );
         attach_stickers(
             &mut world,
@@ -352,16 +358,16 @@ async fn hall_of_fame_public_boards_privacy_ordering_cache_and_viewer() {
     assert_eq!(alice_b_float["float_percentile_bps"], 77);
     assert_eq!(alice_b_float["float_tier"], "top_1_pct");
     assert_eq!(alice_b_float["badges"], json!(["top_1_pct"]));
-    assert_eq!(alice_b_float["sticker_count"], 4);
-    assert_eq!(alice_b_float["stickers"].as_array().map(Vec::len), Some(4));
+    assert_eq!(alice_b_float["sticker_count"], 5);
+    assert_eq!(alice_b_float["stickers"].as_array().map(Vec::len), Some(5));
 
-    // Top crafts: Alice has a 4-sticker full set; Bob has a mixed 2-sticker combo.
+    // Top crafts: Alice has a 5-sticker full set; Bob has a mixed 2-sticker combo.
     let alice_craft = crafts
         .iter()
         .find(|row| row["instance_id"] == alice_b.as_str())
         .expect("alice craft entry");
-    assert_eq!(alice_craft["sticker_count"], 4);
-    assert_eq!(alice_craft["sticker_slots_total"], 4);
+    assert_eq!(alice_craft["sticker_count"], 5);
+    assert_eq!(alice_craft["sticker_slots_total"], 5);
     assert_eq!(alice_craft["four_sticker_combo"], true);
     assert_eq!(alice_craft["full_set_bonus"], true);
     assert!(alice_craft["sticker_uplift_cents"].as_i64().unwrap_or(0) > 0);
@@ -514,7 +520,7 @@ async fn hall_of_fame_ranks_raw_float_first_and_keeps_duplicate_float_instances(
     let bob = create_profile(&app, "Bob", "standard").await;
     let (low_float, higher_raw_min, dup_a, dup_b) = {
         let mut world = state.world.lock().await;
-        world.inventory = InventoryState::default();
+        world.inventory = InventoryState::default().into();
         let low_float = world
             .mint_instance(
                 &alice,
@@ -649,7 +655,7 @@ async fn hall_of_fame_best_float_tie_break_matches_board_comparator() {
     let raw_float = low_min;
     let (low_id, high_a, high_b) = {
         let mut world = state.world.lock().await;
-        world.inventory = InventoryState::default();
+        world.inventory = InventoryState::default().into();
         let low_id = world
             .mint_instance(
                 &alice,
@@ -755,7 +761,7 @@ async fn hall_of_fame_excludes_absent_bound_non_floatless_instance() {
     let app = build_router(state.clone());
     let minted_id = {
         let mut world = state.world.lock().await;
-        world.inventory = InventoryState::default();
+        world.inventory = InventoryState::default().into();
         world
             .mint_instance(
                 engine::vault::HOUSE_TRADE_DESK_ACTOR,
@@ -798,7 +804,7 @@ async fn state_revision(state: &AppState) -> u64 {
 #[tokio::test]
 async fn hall_of_fame_empty_world_has_empty_boards_and_null_stats() {
     let (app, state) = test_app(82).await;
-    state.world.lock().await.inventory = InventoryState::default();
+    state.world.lock().await.inventory = InventoryState::default().into();
     let response = get(&app, "/api/hall-of-fame", &[]).await;
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(
@@ -837,7 +843,7 @@ async fn hall_of_fame_large_inventory_stays_bounded_and_304_skips_rebuild() {
     let total_instances = 1_000usize;
     {
         let mut world = state.world.lock().await;
-        world.inventory = InventoryState::default();
+        world.inventory = InventoryState::default().into();
         for i in 0..total_instances {
             let (sku, min_float, max_float) = if i % 3 == 0 {
                 (SKU_B, 50_000_i64, 700_000_i64)

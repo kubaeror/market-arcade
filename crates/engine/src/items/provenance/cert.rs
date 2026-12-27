@@ -6,9 +6,11 @@ use super::{
     PedigreeEntry, REQUIRED_TRUST_LEVEL, actor_handle, push_entry,
 };
 use crate::error::WorldError;
+use crate::items::stickers::legal_stickers;
 use crate::ledger::LedgerKind;
 use crate::mib::MibSignal;
 use domain::enums::Wallet;
+use domain::format_usd_cents;
 use domain::money::mul_div_half_up;
 
 impl crate::world::World {
@@ -44,9 +46,10 @@ impl crate::world::World {
         if instance.pattern_tier.is_some() {
             score += 15;
         }
-        let stickers = i64::try_from(instance.stickers.len()).unwrap_or(0);
+        let sticker_count = legal_stickers(self, instance).len();
+        let stickers = i64::try_from(sticker_count).unwrap_or(0);
         score += stickers.saturating_mul(4);
-        if instance.stickers.len() >= 4 {
+        if sticker_count >= 4 {
             score += 10;
         }
         let crafted = instance
@@ -304,11 +307,14 @@ impl crate::world::World {
             );
         }
         {
-            let treasury = &mut self.vault.house.treasury;
-            treasury.fees_cents = treasury.fees_cents.saturating_add(preview.fee_cents);
-            treasury.realized_pnl_cents = treasury
-                .realized_pnl_cents
-                .saturating_add(preview.fee_cents);
+            crate::economy::house_collect_fee(
+                self,
+                preview.fee_cents,
+                Some(cert_id.clone()),
+                "Curator Certification fee",
+                now_ms,
+            )?;
+            self.record_fee_paid(profile_id, preview.fee_cents);
         }
         let premium_hook = self.refresh_sku_attribute_premium(&sku)?;
         self.emit_mib(MibSignal::AttentionSignal {
@@ -325,6 +331,7 @@ impl crate::world::World {
             source: "curation".to_string(),
             strength_bps: preview.premium_bps.saturating_mul(2),
         });
+        let item_name = self.player_item_name(&sku);
         {
             let world_time_ms = self.world_time_ms;
             if let Some(profile) = self.profile_mut(profile_id) {
@@ -334,15 +341,17 @@ impl crate::world::World {
                     "certification",
                     "Item certified",
                     &format!(
-                        "{} awarded to {} for {} cents.",
-                        preview.tier_label, sku, preview.fee_cents
+                        "{} awarded to {} for {}.",
+                        preview.tier_label,
+                        item_name,
+                        format_usd_cents(preview.fee_cents)
                     ),
                 );
                 profile.push_journal(
                     now_ms,
                     world_time_ms,
                     "certification",
-                    &format!("Certified {} ({})", sku, preview.tier_label),
+                    &format!("Certified {} ({})", item_name, preview.tier_label),
                 );
             }
         }
@@ -440,7 +449,14 @@ impl crate::world::World {
             "Curator Certification fee",
             now_ms,
         )?;
-        self.house_record_fee(fee_cents);
+        crate::economy::house_collect_fee(
+            self,
+            fee_cents,
+            Some(cert_id.clone()),
+            "Curator Certification fee",
+            now_ms,
+        )?;
+        self.record_fee_paid(actor_id, fee_cents);
         let owner_handle = actor_handle(self, actor_id);
         let sku = instance.sku.clone();
         {

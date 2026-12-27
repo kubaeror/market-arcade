@@ -87,10 +87,12 @@ export function GameFeedPanel({ limit = 50 }: { limit?: number }) {
                         </Badge>
                       )}
                     </p>
-                    <p className="mt-0.5 truncate text-[11px] text-text2" title={entry.sku ?? ''}>
+                    <p
+                      className="mt-0.5 truncate text-[11px] text-text2"
+                      title={entry.sku ? `${name} · SKU ${entry.sku}` : name}
+                    >
                       {name}
                     </p>
-                    <p className="num mt-0.5 truncate text-[10px] text-text3">{entry.sku ?? '—'}</p>
                   </div>
                   <div className="shrink-0 text-right">
                     <p className="num text-sm font-bold text-text">{formatUsd(entry.value_cents)}</p>
@@ -112,9 +114,6 @@ export function GameFeedPanel({ limit = 50 }: { limit?: number }) {
                     <Badge tone="outline" className="px-1.5 py-0 text-micro">
                       {entry.mode === 'highest' ? 'Highest' : 'Underdog'}
                     </Badge>
-                  )}
-                  {entry.case_id && (
-                    <span className="num text-[10px] text-text3">{entry.case_id}</span>
                   )}
                 </div>
               </li>

@@ -10,6 +10,7 @@ import {
   useToggleAutoBuyRule,
   useUpdateAutoBuyRule,
 } from '../../hooks/autoBuyQueries'
+import { useCatalogNames } from '../../hooks/useCatalogNames'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
 import {
   EMPTY_AUTO_BUY_FORM,
@@ -20,7 +21,7 @@ import {
 } from '../../lib/autoBuy'
 import { editionText, patternTierLabel, wearText } from '../../lib/enumLabels'
 import { formatCountdown, formatFloatMicro, formatPercentBps, formatQty, formatUsd, formatWorldTime } from '../../lib/format'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { resolveSkuName, type SkuNameSource } from '../../lib/itemNames'
 import { Badge, type BadgeTone } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -45,7 +46,7 @@ function statusTone(status: string): BadgeTone {
   }
 }
 
-function predicateSummary(rule: AutoBuyRule): string[] {
+function predicateSummary(rule: AutoBuyRule, names?: SkuNameSource): string[] {
   const parts: string[] = []
   if (rule.wear) parts.push(`Wear ${wearText(rule.wear)}`)
   if (rule.edition) parts.push(`Edition ${editionText(rule.edition)}`)
@@ -67,7 +68,7 @@ function predicateSummary(rule: AutoBuyRule): string[] {
     )
   }
   if (rule.required_sticker_sku) {
-    parts.push(`Sticker ${skuDisplayName(rule.required_sticker_sku)}`)
+    parts.push(`Sticker ${resolveSkuName(rule.required_sticker_sku, names)}`)
   }
   if (rule.certified_only) parts.push('Certified')
   if (rule.featured_only) parts.push('Featured')
@@ -77,12 +78,14 @@ function predicateSummary(rule: AutoBuyRule): string[] {
 
 function RuleCard({
   rule,
+  names,
   busy,
   onToggle,
   onEdit,
   onDelete,
 }: {
   rule: AutoBuyRule
+  names?: SkuNameSource
   busy: boolean
   onToggle: (rule: AutoBuyRule) => void
   onEdit: (rule: AutoBuyRule) => void
@@ -92,7 +95,7 @@ function RuleCard({
     rule.status === 'expired' ||
     rule.status === 'filled' ||
     rule.status === 'budget_exhausted'
-  const predicates = predicateSummary(rule)
+  const predicates = predicateSummary(rule, names)
   const latestTrigger = rule.triggers.at(-1)
   const canResume = rule.status === 'paused' || (rule.enabled && !exhausted)
   return (
@@ -231,6 +234,16 @@ export function AutoBuyRulesDrawer({
   const deleteRule = useDeleteAutoBuyRule()
   const rules = useMemo(() => query.data?.items ?? [], [query.data?.items])
   const worldTimeMs = query.data?.world_time_ms ?? 0
+  const ruleSkus = useMemo(
+    () => [
+      ...rules
+        .map((rule) => rule.required_sticker_sku)
+        .filter((sku): sku is string => Boolean(sku)),
+      ...(presetSku ? [presetSku] : []),
+    ],
+    [rules, presetSku],
+  )
+  const skuNames = useCatalogNames(ruleSkus)
   const [showForm, setShowForm] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<AutoBuyFormState>(EMPTY_AUTO_BUY_FORM)
@@ -239,7 +252,7 @@ export function AutoBuyRulesDrawer({
   const [deleteTarget, setDeleteTarget] = useState<AutoBuyRule | null>(null)
   const submitting = createRule.isPending || updateRule.isPending
 
-  useResetOnChange(`${open}|${presetSku ?? ''}|${presetName ?? ''}`, () => {
+  useResetOnChange(`${open}|${presetSku ?? ''}|${presetName ?? ''}|${presetSku ? (skuNames.get(presetSku) ?? '') : ''}`, () => {
     setShowForm(Boolean(open && presetSku))
     setEditingId(null)
     setFormError(null)
@@ -250,7 +263,7 @@ export function AutoBuyRulesDrawer({
         ...EMPTY_AUTO_BUY_FORM,
         selectorMode: 'sku',
         sku: presetSku,
-        targetLabel: presetName ?? presetSku,
+        targetLabel: presetName || skuNames.get(presetSku) || 'Loading target…',
       })
     } else {
       setForm(EMPTY_AUTO_BUY_FORM)
@@ -425,6 +438,7 @@ export function AutoBuyRulesDrawer({
                 <RuleCard
                   key={rule.id}
                   rule={rule}
+                  names={skuNames}
                   busy={busyId === rule.id}
                   onToggle={(target) => void toggle(target)}
                   onEdit={startEdit}

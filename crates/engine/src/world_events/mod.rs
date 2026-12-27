@@ -16,14 +16,20 @@ pub mod content;
 pub mod director;
 pub mod gazette;
 pub mod leagues;
+pub mod narratives;
 pub mod news;
 mod notifications;
 pub(crate) use notifications::StartNotifyScope;
 pub mod rivals;
+pub mod signals;
 pub mod state;
 
 pub use booms::{BoomMoverView, BoomUpcomingView, BoomView, BoomsOverview};
-pub use calendar::{DIRECTOR_SLOT_MS, format_time_ms, regime_for, world_week_number};
+pub use calendar::{
+    CalendarActivityView, CalendarBurstView, DIRECTOR_SLOT_MS, MAX_ACTIVITY_MULTIPLIER_BPS,
+    SEASON_ROTATIONS, SeasonMetadataView, SeasonNarrativeView, format_time_ms, regime_for,
+    world_week_number,
+};
 pub use content::{
     BoomEventTemplate, EventsContent, FirmsContent, FlashEventTemplate, MacroEventTemplate,
     PromoCampaignTemplate, WorldEventTemplate, parse_events_content, parse_firms_content,
@@ -32,10 +38,15 @@ pub use director::MAX_FEE_CUT_BPS;
 pub use news::{format_pct_bps, format_usd, sanitize_plain};
 pub use state::{
     AnalystState, BOOM_GROWTH_PHASE_BPS, BoomRecord, BoomRuntime, ConsensusSnapshot, DailyRecap,
-    DivisionWeekResult, EventEffects, FirmReportInput, FirmReportRecord, GazetteIssue,
-    KnownEventView, LeagueMembership, LeagueRow, LeagueState, LeagueWeekRecord, LeaguesState,
-    MacroState, NewsArticle, ObituaryRecord, RumorRecord, SentimentPoll, WeekSnapshot, WireEntry,
-    WorldEvent, WorldEventsState,
+    DivisionWeekResult, EventEffects, FactionRecord, FactionView, FirmReportInput,
+    FirmReportRecord, GazetteIssue, GazetteNpcRivalRow, InterFactionFlowRecord,
+    InterFactionFlowView, KnownEventView, LeagueMembership, LeagueRow, LeagueState,
+    LeagueWeekRecord, LeaguesState, LegacyHallEntry, LegacyHallEntryView, LegacyHallView,
+    MacroState, NarrativeArcRecord, NarrativeArcView, NarrativesState, NarrativesView, NewsArticle,
+    NpcChallengeRecord, NpcChallengeView, NpcRivalryDailyGuard, NpcRivalryRecord,
+    NpcRivalrySnapshot, NpcRivalryStats, NpcRivalryView, ObituaryRecord, RumorRecord,
+    SentimentPoll, SignalBoardOverview, SignalBoardState, SignalDelivery, SignalRecord,
+    SignalStream, SignalView, WeekSnapshot, WireEntry, WorldEvent, WorldEventsState,
 };
 
 use crate::world::World;

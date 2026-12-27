@@ -1,7 +1,9 @@
 //! Rivals, Rivalry Ledger, challenges and rival inbox routes (Task 9).
 
+use std::collections::BTreeMap;
+
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -10,6 +12,9 @@ use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
+};
+use crate::routes::pagination::{
+    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, parse_cursor, parse_filter_query, parse_limit,
 };
 use crate::state::AppState;
 
@@ -40,16 +45,80 @@ pub struct RivalOfferBody {
     pub template_id: String,
 }
 
-async fn list_rivals(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
+async fn list_rivals(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    let limit = parse_limit(&query, "limit", 50, 200)?;
+    let search = parse_filter_query(&query, "query", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_ascii_lowercase());
+    let status = query
+        .get("status")
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    if let Some(status) = &status
+        && !matches!(
+            status.as_str(),
+            "active" | "former" | "bankrupt" | "retired" | "all"
+        )
+    {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "status must be active, former, bankrupt, retired or all",
+        ));
+    }
+    let cursor = parse_cursor(&query, "cursor", MAX_CURSOR_BYTES)?;
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
-    let view = world.rivals_view(viewer.as_deref(), world.world_time_ms);
+    let mut view = world.rivals_view(viewer.as_deref(), world.world_time_ms);
+    view.rivals.sort_by(|a, b| a.firm_id.cmp(&b.firm_id));
+    if let Some(needle) = search.as_deref() {
+        view.rivals.retain(|rival| {
+            rival.firm_id.to_ascii_lowercase().contains(needle)
+                || rival.name.to_ascii_lowercase().contains(needle)
+                || rival.tagline.to_ascii_lowercase().contains(needle)
+                || rival.archetype.to_ascii_lowercase().contains(needle)
+        });
+    }
+    if let Some(status) = status.as_deref() {
+        view.rivals.retain(|rival| {
+            let rival_status = if rival.status.is_empty() {
+                "active"
+            } else {
+                rival.status.as_str()
+            };
+            status == "all" || rival_status == status
+        });
+    }
+    let total = view.rivals.len();
+    let remaining: Vec<_> = view
+        .rivals
+        .into_iter()
+        .filter(|rival| {
+            cursor
+                .as_deref()
+                .is_none_or(|cursor| rival.firm_id.as_str() > cursor)
+        })
+        .collect();
+    let has_more = remaining.len() > limit;
+    let mut items: Vec<_> = remaining.into_iter().take(limit).collect();
+    let next_cursor = if has_more {
+        items.last().map(|rival| rival.firm_id.clone())
+    } else {
+        None
+    };
+    items.shrink_to_fit();
+    view.rivals = items;
     let mut value = serde_json::to_value(view).unwrap_or(Value::Null);
     if let Some(object) = value.as_object_mut() {
         object.insert("revision".to_string(), json!(world.revision));
         object.insert("world_time_ms".to_string(), json!(world.world_time_ms));
+        object.insert("total".to_string(), json!(total));
+        object.insert("limit".to_string(), json!(limit));
+        object.insert("next_cursor".to_string(), json!(next_cursor));
     }
-    Json(value)
+    Ok(Json(value))
 }
 
 async fn rival_profile(
@@ -74,17 +143,29 @@ async fn rival_profile(
     Ok(Json(value))
 }
 
-async fn list_challenges(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
+async fn list_challenges(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
     let view = world.rivals_view(viewer.as_deref(), world.world_time_ms);
-    Json(json!({
-        "items": view.challenges,
+    let page = crate::routes::pagination::paginate_query(view.challenges, &query, 50, 200)?;
+    let inbox_limit = parse_limit(&query, "limit", 50, 200)?;
+    let inbox_total = view.inbox.len();
+    let inbox: Vec<_> = view.inbox.into_iter().take(inbox_limit).collect();
+    Ok(Json(json!({
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "templates": view.templates,
-        "inbox": view.inbox,
+        "inbox": inbox,
+        "inbox_total": inbox_total,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
-    }))
+    })))
 }
 
 async fn offer_challenge(

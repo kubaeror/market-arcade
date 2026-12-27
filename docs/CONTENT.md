@@ -7,12 +7,13 @@ The content pack is the data-driven half of the game: global rules and economy
 anchors (`config.json`), the twelve contacts (`contacts.json`), the campaign /
 quest system (`quests.json`), the world calendar, newsroom, titles, predictions
 and rival templates (`events.json`), the cosmetic office catalog (`office.json`)
-and the named bot ecosystem (`firms.json`). Tasks 8–11 adapt the engine to this
+the named bot ecosystem (`firms.json`), and the procedural generated-agent
+identity pools (`agent_identities.json`). Tasks 8–11 adapt the engine to this
 data; nothing here is prose to be hardcoded.
 
-All files share the envelope `schema_version` (currently `1`), `content_version`
-(`1.0.0`) and `generated_at` (UTC RFC 3339). The content is generated
-deterministically by the importer and validated in CI.
+All seven files share the envelope `schema_version` (currently `1`),
+`content_version` (`1.0.0`) and `generated_at` (UTC RFC 3339). The content is
+generated deterministically by the importer and validated in CI.
 
 ## Commands
 
@@ -23,9 +24,11 @@ cargo run -p importer -- gen-content --data-dir data
 cargo run -p importer -- validate-content --data-dir data
 ```
 
-`gen-content` builds the six documents, validates them against `data/catalog.json`
+`gen-content` builds the seven documents, validates them against `data/catalog.json`
 and refuses to write anything when an invariant fails. For the fixed committed
 timestamp the output is byte-for-byte reproducible (asserted by a test).
+`validate-content` also runs the expanded catalog quality lint (container
+obtainability/odds, names/images, non-tradable policy allowlist).
 
 Runtime validation is layered: the API image build runs `validate` and
 `validate-content` before baking `data/` (and CI runs the same commands plus
@@ -63,7 +66,8 @@ field-by-field diff). See `docs/ARCHITECTURE.md` ("Runtime data validation").
 Top-level sections: `game`, `currency`, `units`, `clock`, `session`, `locks`,
 `market`, `difficulty`, `vault`, `promos`, `booms`, `quiet_desk`, `lot_house`,
 `armory`, `credit`, `predictions`, `leagues`, `provenance`, `lockers`, `bots`,
-`fees`, `risk_caps`, `valuation`, `market_maker`, `crafting`, `comments`.
+`fees`, `risk_caps`, `valuation`, `market_maker`, `crafting`, `simulation`,
+`comments`.
 
 ### `market` / `valuation` (Task 5)
 
@@ -249,7 +253,23 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   actor wallet/state).
 - Credit: LTV ladder 50% / 65% (margin call) / 80% (liquidation), 6 h grace,
   100 bps origination fee, per-difficulty daily interest (50/80/120 bps),
-  per-category collateral haircuts, 1500 bps liquidation discount.
+  per-category collateral haircuts, 1500 bps liquidation discount. Nested
+  `credit.interbank` (default `enabled: false`) configures the T13
+  agent-to-agent deposit/lending market: rate bounds 10–1000 bps/day, max risk
+  premium 300 bps, max LTV 6000 bps, liquidation LTV 8000, tenor cap 30 days,
+  principal bounds 1000–5,000,000¢, optional house fee and bounded offers/open
+  loans; config validation rejects inverted/out-of-range bounds. Nested
+  `credit.insurance` (default `enabled: false`) configures the T15 guarantee
+  pool: coverage bounds 1000–5,000,000¢, 500 bps premium per 30-day term
+  (rounded half-up) with 100¢ minimum, 30-day default / 90-day max term,
+  per-actor/global/default-auction retention caps, 6 h default-auction duration
+  and 1500 bps start-price discount; disabled by default and omitted from
+  serialized default rules.
+- Simulation `agent_business` (default `enabled: false`): T14 operating cost
+  bounds/intervals (flat 100¢, 0 bps, cap 10,000¢ per period, every 288 ticks),
+  payroll caps (0¢ scheduled by default, max 10,000¢), dividend interval 2016
+  ticks / 20% of positive realized PnL capped at 50,000¢, max 8 shareholders
+  and 1,000,000¢ explicit external-investor contribution/buyback caps.
 - Predictions: 100 bps fee, 3–6 active markets, 1–7 day durations, prices
   1–99¢, 50¢ void payout, per-profile position and self-market caps.
 - Leagues: 8-week seasons, 20–30 cohorts, promote top 25%, demote bottom 20%,
@@ -278,9 +298,9 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   50000 ($500 estimated outcome value flags BIG PULL and emits Attention).
 - `crafting.trade_up`: `standard_inputs` 10 (Consumer..Classified) and
   `covert_inputs` 5 (Covert knife/glove contracts).
-- `crafting.stickers`: `max_slots` 4, `apply_rate_bps` 3000 (fraction of
+- `crafting.stickers`: `max_slots` 5, `apply_rate_bps` 3000 (fraction of
   current sticker reference value added as collector uplift), `combo_bonus_bps`
-  1000 (four identical stickers bonus), `uplift_cap_bps` 5000 (legacy cap; the
+  1000 (five identical stickers filling all slots bonus), `uplift_cap_bps` 5000 (legacy cap; the
   current formula caps display uplift at 90% of sticker reference/cost and
   cash-out uplift at 90% of sticker cost basis
   relative to base skin reference).
@@ -299,6 +319,204 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   fee is `max(flat, max(round(FVM × percent), min))`.
 - `lockers`: four default lockers (Main Shelf first), `max_lockers` 12,
   `max_auto_file_rules` 20; auto-file rules are profile state, not content.
+
+### `simulation` (T28a staged full-simulation contract)
+
+One coherent additive section on `GameConfig` (domain) and importer `Config`,
+generated by `config_build` and validated identically by domain and importer.
+Every nested struct carries `#[serde(default)]`, so partial/legacy config JSON
+decodes with complete defaults, while unknown fields are rejected (importer
+`deny_unknown_fields`). All values are integers (`bps`, `micro`, `cents`,
+`game_ms`/game ticks). Defaults are **staged**: `population.enabled=false`
+keeps the existing legacy 28-bot roster and all runtime behavior unchanged
+until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
+
+- `population`: `enabled` false, `include_founders` true, `bands` keyed by
+  canonical archetype ids with exact defaults `market_maker` 100, `flipper`
+  220, `sniper` 120, `collector_fund` 90, `whale` 50, `unboxer_alchemist` 120,
+  `casual_cohort` 250, `analyst` 50 (sum 1,000; `market_maker` is the liquidity
+  desk, `analyst` the research/analyst band), `stress_multiplier_bps` 20000
+  (2x = 2,000 active), `max_active` 2000, `max_archived` 4000,
+  `birth_cadence_ticks` 12, `retire_cadence_ticks` 288,
+  `replenish_delay_ticks` 72, `max_births_per_tick` 4,
+  `max_retirements_per_tick` 4. Unknown archetype keys and oversized
+  total/stress totals are rejected; when enabled, all eight bands must be
+  present and positive.
+- `scheduler`: `agent_actions_per_tick` 500, `fairness_window_ticks` 20,
+  `max_actions_per_agent_per_tick` 4, `max_actions_per_archetype_per_tick`
+  120, `max_actions_per_venue_per_tick` 160, `tick_deadline_ms` 250,
+  `catchup_deadline_ms` 5000, `max_catchup_ticks_per_batch` 64 (bounded,
+  positive budgets; T48 validates that `agent_actions_per_tick ×
+  fairness_window_ticks` covers all enabled population bands and each
+  archetype cap × window covers that band, and caps catch-up batches at
+  `max_catchup_ticks_per_batch`). T48 extends T30 with a deterministic
+  archetype-interleaved weighted round-robin agent cursor, overdue-first
+  window safety net, speed-scaled action-budget share (x1 full, x1000 3 076
+  bps, floored to preserve the fairness window), persistent starvation/
+  late-skip/fairness counters and the fixed-order deterministic deadline
+  pipeline (`engine::sim::deadlines`). The scheduler persists an incremental
+  active-agent index/queues updated on births/retire hooks and inspects only
+  action-budget-bounded slots per tick (no all-agent per-tick rebuild;
+  `scheduler_agents_visited`, `active_agents_scanned`). Staged `population.enabled=false`
+  remains committed until T61 flips the default to 1,000 after T46/T47/T49/
+  T50 land.
+- `liquidity`: `desk_shards` 32, `min_desks_per_sku` 2 (at least two
+  independent desks per tradable SKU), `levels_per_side` 3, `quote_ttl_ticks`
+  5, `requote_interval_ticks` 1, `max_quote_units` 100,
+  `max_quote_notional_cents` 5000000, `max_desk_inventory_units` 250000,
+  `max_quotes_per_desk` 8192, `allow_legacy_anonymous_quotes` false,
+  `allow_indicative_fallback` false. Both legacy/fallback flags are rejected
+  when `population.enabled` is true (no executable anonymous quotes or
+  display-only fallback panels in enabled simulation).
+- `volatility` (T40 all-SKU speed-aware dynamics): `daily_drift_max_bps`
+  1200, `daily_mean_reversion_bps` 800, `tick_mean_reversion_bps` 25,
+  `max_tick_move_bps` 500, `collar_min_bps` 3500 (0.35x anchor),
+  `collar_max_bps` 25000 (2.5x anchor), `momentum_weight_bps` 1500,
+  `volatility_clustering_weight_bps` 2000, `event_shock_max_bps` 5000,
+  `target_daily_range_low_liquidity_bps` `[500, 1500]` (5–15%),
+  `target_daily_range_high_liquidity_bps` `[200, 600]` (2–6%),
+  `speed_amplification_max_bps` 35000 (3.5x cap; validated 1.0x–4.0x).
+  Runtime `engine::valuation::dynamics::derived_market_state` consumes these
+  anchors for pure O(1) derived mid/vol/spread on all untouched SKUs; the
+  integrated speed-time phase keeps `set_speed` continuous and catch-up chunk
+  invariant (`engine::sim::SpeedSemantics`); pure waveform amplitude scales to
+  the analytic per-tick slope bound so `max_tick_move_bps` holds at x1/x1000,
+  and explicit multi-tick skipped-boundary jumps use `sqrt(delta_ticks)`
+  diffusion rather than linear phase amplification.
+- `agent_models` (T43): `enabled` true, `max_traits_per_agent` 6,
+  `max_focus_skus_per_agent` 8, `attention_budget_per_tick` 16,
+  `max_attention_candidates` 64, `memory_horizon_ticks` 2880,
+  `max_signal_memory_entries` 64, `learning_rate_bps` 500,
+  `max_model_weight_bps` 10000, `max_belief_deviation_bps` 2500,
+  `signal_decay_ticks` 288. `engine::sim::bots::models` derives a bounded
+  `AgentBehaviorProfile` deterministically from T28 traits/archetype/identity
+  (value/momentum/inventory-skew/risk/horizon/attention/private-bias/learning
+  fields) and combines T40 derived mid/vol/momentum, T42 fundamentals, T41
+  supply pressure, regime, and bounded public/private signals into reservation
+  quotes/order intentions across market-maker, flipper, sniper,
+  collector/unboxer, whale, casual and analyst paths. Per-agent persisted
+  `AgentModelState` stores only bounded learned belief/value deltas, learning
+  counters (capped at 1,000,000), last decision tick (clamped to the current
+  tick on hydration), and a compact signal queue (hard caps: 6 signal entries,
+  64-byte UTF-8-safe SKU truncation, and a deterministically enforced 1,024
+  serialized-byte budget per agent, plus config caps), omitted when empty and
+  clamped/pruned deterministically on writes and snapshot hydration. When `agent_models.enabled=false`
+  legacy one-size behavior applies: model quotes/inputs, profile/attention
+  candidate caps, signal/learning recursion and persisted model state are
+  disabled, and hydration clears any persisted model state. Read hooks
+  (`agent_behavior_profile`, `agent_reservation_price`, `agent_forecast_inputs`,
+  `agent_model_read_view`/`agent_model_metrics`/`agent_model_state_bytes`) are
+  exposed for T44/T50/T53/T58 (`agent_reservation_price`/`agent_forecast_inputs`
+  return `None` while disabled); `record_agent_signal` and
+  `record_agent_realized_outcome` reject future ticks/disabled mode and enforce
+  caps; empty-SKU outcomes are aggregate-belief-only observations.
+- `fundamentals` (T42/T44): `enabled` true (when false T42 anchors are
+  market-only, sparse flows/pressure and agent fundamental overrides are
+  disabled), `demand_cycle_ticks` 288,
+  `demand_amplitude_bps` 1500, `forecast_horizon_ticks` 576,
+  `forecast_error_bps` 2000, `hedging_enabled` true, `max_hedge_ratio_bps`
+  5000, `hedge_rebalance_interval_ticks` 12, `case_ev_weight_bps` 4000,
+  `trade_up_weight_bps` 2000, `scarcity_weight_bps` 2000,
+  `demand_sensitivity_bps` 2500, `supply_pressure_weight_bps` 2000.
+- `news_diffusion` (T53/T56): `enabled` true, `min_delay_ticks` 0,
+  `max_delay_ticks` 6, `noise_bps` 1500, `attention_budget_per_agent` 8,
+  `max_signals_per_tick` 500, `max_deliveries_per_tick` 2000,
+  `max_signals_per_agent_per_tick` 4, `signal_ttl_ticks` 144,
+  `max_pending_signals` 4000, `max_recipients_per_signal` 250.
+- `rivalry` (T53/T56): `enabled` true, `max_tracked_rivals_per_agent` 12,
+  `max_open_challenges_per_agent` 2, `max_challenges_per_day` 4,
+  `score_window_ticks` 2016, `score_decay_per_day_bps` 500,
+  `max_score_delta_per_tick_bps` 2000.
+- `game_demand` (T54): `enabled` false, `cases_enabled` false,
+  `battles_enabled` false, `upgrader_enabled` false,
+  `max_npc_actions_per_tick` 200, `max_actions_per_agent_per_day` 8,
+  `max_spend_per_action_cents` 100000, `max_daily_spend_cents` 1000000,
+  `ev_calibration_micro` 1000000 (NPC demand scoring only; player game
+  EV/RTP is never modified), `min_ev_edge_bps` 500. When `enabled=false`
+  legacy unboxer/craft/armory/games bot behavior runs unchanged with no
+  `BotsState.game_demand` budgets/metrics serialized. When enabled, the
+  shared deterministic demand planner (`sim/bots/venues/games.rs`) routes
+  containers/trade-ups/stickers/Armory/Games through the real engine paths
+  with per-archetype propensities (unboxer/alchemist, casual, collector, whale,
+  flipper, sniper, market-maker, analyst) multiplied by EV/price edge
+  (`ev_ratio_bps - 8500` vs `min_ev_edge_bps`), `ev_calibration_micro`, regime,
+  agent-model attention/risk, promo/event attention and supply pressure; it
+  enforces per-tick action, per-actor/day action and combined cash +
+  inventory/credit value spend caps and records bounded aggregate metrics in
+  `BotsState.game_demand.metrics` (including `inventory_spend_cents`,
+  container opened qty and outcome `prizes_minted`) for T50/T58. Demand
+  planning uses a cached, deterministically stratified 512-entry Upgrader
+  target pool (one catalog scan per attached catalog, bounded candidate checks;
+  scoring itself does not scan the catalog). `cases_enabled`/`battles_enabled`/
+  `upgrader_enabled` gate only those Games actions; container/craft/sticker/
+  armory demand share `enabled` (primarily driven by the unboxer/alchemist
+  primary craft cycle; analyst agents are excluded from the Games venue).
+  NPC actors use isolated `GamesState.npc_actors` records (bounded 4096 actors,
+  10 history records per actor, inactive pruning on every write/retire/lifecycle
+  sweep and deterministic least-recently-active eviction if still full) with
+  no player profile/quest/leaderboard/feed pollution and no player budget use.
+  `actor_days` daily budgets are bounded to 2048 deterministic entries.
+- `calendar` (T55): `enabled` true, `buckets_per_day` 24, `season_days` 56,
+  `season_amplitude_bps` 2000, `weekday_activity_multiplier_bps` 9500,
+  `weekend_activity_multiplier_bps` 11000, `offpeak_activity_multiplier_bps`
+  8000, `peak_activity_multiplier_bps` 12000, `max_bursts_per_day` 6,
+  `max_burst_actions_per_tick` 250, `burst_window_ticks` 12, plus optional
+  `archetype_activity_multipliers_bps` / `venue_activity_multipliers_bps`
+  override maps (empty default; keys must be canonical archetype/venue ids,
+  values 1..=50000 bps). Buckets derive from the fixed game epoch (Unix/day
+  boundaries; weekday Monday=0, deterministic 18:00–22:59 peak window), never
+  host wall-clock or timezone reads. Season wave `±season_amplitude_bps`
+  applies over `season_days`; weekday/weekend and offpeak/peak factors combine
+  with bounded archetype/venue sensitivity profiles (casuals/collectors react
+  more to evenings/weekends/campaigns), active event/promo-campaign windows
+  add campaign attention, and up to `max_bursts_per_day` deterministic daily
+  burst windows add peak-scaled bonus capped by `burst_window_ticks` and
+  `max_burst_actions_per_tick`. Multipliers clamp to 1..=50000 bps. T48/T55
+  scheduler integration shortens due cadences only on high-activity windows,
+  adds burst budget only up to `agent_actions_per_tick`/configured caps and
+  never reduces fairness floor/budgets; T54 demand scores (craft and Games
+  paths, public scoring hooks at tick boundary `(tick_index + 1) * tick_ms`)
+  and read hooks use the same pure per-tick multiplier. Disabled
+  `enabled=false` returns neutral
+  10000 bps, no bursts and leaves scheduler behavior at T48 baseline. Seasons
+  expose deterministic rotation/title/theme/campaign metadata (56 days =
+  8 league weeks alignment); league views carry `current_season` and bounded
+  `season_narratives` archive (max 16), with `season_title` on trophies.
+  Calendar/burst state is derived per tick from config, seed and game time
+  (not persisted), so x1/x1000/chunked catch-up schedules and fingerprints
+  match for the same game time. `GameConfig::validate` enforces
+  `calendar.season_days == leagues.season_weeks * 7` (default 56 = 8*7) so
+  league season narrative bounds and calendar season metadata stay aligned.
+- `narratives_enabled`: true (tests/configs can disable). Gates T33
+  faction/syndicate metadata (bounded 8 factions, 64 active/128 archived
+  members each, no shared/pooled wallet), real cross-faction tape flow
+  aggregates (max 64), seasonal narrative arcs (max 32) and legacy hall
+  entries (max 128). Disabled config leaves the persisted `LeaguesState`
+  narrative field omitted/empty and routes return `enabled:false` with empty
+  arrays without bumping revision or mutating snapshots. ASCII-safe generated
+  firm metadata/career/rebrand/reputation fields added by T32 are documented in
+  `docs/ARCHITECTURE.md` and stored with serde defaults/bounds.
+- `order_profile` (T38): `advanced_orders_enabled`, `pegged_orders_enabled`,
+  `stop_orders_enabled`, `trailing_stop_enabled` all false default;
+  `maker_fee_bps` 0, `taker_fee_bps` 300, `maker_rebate_bps` 0,
+  `latency_ticks` 0, `max_latency_ticks` 2, `max_working_orders_per_agent`
+  64, `max_queue_depth_per_level` 64, `queue_ttl_ticks` 4,
+  `trade_hold_profile` `game_30m` (default; optional `realism_7d`),
+  `trade_hold_ms` 1800000 (30m game profile), `realism_trade_hold_ms`
+  604800000 (7d optional), `max_pegged_offset_bps` 500,
+  `max_stop_slippage_bps` 1000, `trigger_check_interval_ticks` 1.
+- `rfq`, `stream`, `telemetry`, `scenario` (T39/T52): `enabled` false
+  defaults with bounded positive caps:
+  - `rfq`: `max_open_requests_per_agent` 5, `request_ttl_ticks` 12,
+    `min_quote_size_units` 1, `max_quote_size_units` 1000,
+    `max_quotes_per_request` 5, `price_improvement_cap_bps` 500,
+    `exposure_cap_cents` 5000000.
+  - `stream`: `max_subscriptions_per_agent` 32, `max_queue_events` 512,
+    `event_ttl_ticks` 12, `max_events_per_tick` 1000, `heartbeat_ticks` 1.
+  - `telemetry`: `sample_interval_ticks` 12, `max_events_per_tick` 500,
+    `retention_ticks` 12000, `max_series` 256.
+  - `scenario`: `max_scenarios` 16, `max_concurrent_runs` 1, `max_days` 30,
+    `max_events_per_run` 1000.
 
 ## `contacts.json`
 
@@ -382,7 +600,7 @@ implement them — see "Engine requirements").
   witnessed kind for `witness_event`), `source` (quiet, container, armory,
   liquidation, trade_up, craft, wanted, lot, exchange, market; matches event
   source or preserved item provenance origin), `quest_category`,
-  `min_sticker_count` (≤4), `container_kind`, `article_channel`,
+  `min_sticker_count` (≤5), `container_kind`, `article_channel`,
   `min_float_micro`/`max_float_micro`.
 - `difficulty_scale_micro` optionally scales `count`/`min_value_cents` per
   difficulty (default 1.0).
@@ -619,6 +837,33 @@ the office emits zero economic signals by contract, design §22.3).
   casual drops, house recapitalization, external demand) with cadence and
   amount ranges; all are external inflows tracked by the house ledger.
 
+## `agent_identities.json`
+
+Deterministic pools consumed by the procedural firm identity generator (T28 and
+later agent-realism tasks):
+
+- `first_name_parts` (≥16) and `second_name_parts` (≥16): given/surname parts
+  composed into unique founder names.
+- `name_prefixes` (≥4) and `name_suffixes` (≥4): brand name parts.
+- `archetype_labels`: map keyed by safe archetype id with ≥3 human-readable
+  labels for each of the eight agent archetypes (the seven firm archetypes
+  plus `analyst`; `market_maker` is the liquidity desk). All eight pools are
+  required by validation.
+- `bio_templates` (≥4) and `tagline_templates` (≥4): ASCII templates using
+  the canonical placeholders `{name}`, `{archetype}`, `{label}`, `{category}`,
+  `{trait}`, `{prefix}` and `{suffix}`. `{label}` is accepted; `{home}` is
+  rejected as an unknown placeholder.
+- `trait_vocabulary` (≥8): lowercase `snake_case` strategy trait identifiers.
+
+Validation rejects undersized pools, empty/untrimmed or non-ASCII tokens,
+HTML/placeholder-marker text, case-insensitive duplicates, malformed braces,
+template placeholders outside `AGENT_TEMPLATE_PLACEHOLDERS` (`name`,
+`archetype`, `label`, `category`, `trait`, `prefix`, `suffix`; required pools
+cover all eight archetypes including `analyst`) and the documented banned
+substring list (`BANNED_IDENTITY_TOKENS`) across tokens, labels and templates.
+Every field is serde-defaulted so older/partial configs still deserialize
+before validation reports the missing pool.
+
 ## Validation and CI
 
 `validate-content` (and the Rust tests) enforce:
@@ -633,6 +878,11 @@ the office emits zero economic signals by contract, design §22.3).
   kinds, venues, event kinds, news channels/triggers/sections, resolver
   kinds, unlock kinds, perk feature tags, firm archetypes, risk profiles,
   flow kinds…);
+- generated-agent identity pools (`agent_identities.json`): minimum pool
+  sizes, safe archetype-label keys covering all eight archetypes including
+  `analyst`, ASCII-safe trimmed display text, no banned substrings,
+  case-insensitive duplicate rejection and the declared template placeholder
+  vocabulary;
 - catalog references: categories, rarities, base items and SKUs used in
   quest loot/filters, config caps/haircuts/provenance and firm home
   categories must exist in `data/catalog.json`;
@@ -673,9 +923,10 @@ the office emits zero economic signals by contract, design §22.3).
   Armory pass price/credits/XP, credit LTV ladder/grace, prediction fees,
   league divisions, lot house fees, anti-snipe.
 
-Negative tests (`crates/importer/tests/content_validation.rs`) mutate a valid
-bundle and assert each corruption is rejected; a determinism test regenerates
-the six files and compares them byte-for-byte with the committed JSON.
+Negative tests (`crates/importer/tests/content_validation.rs` and
+`crates/domain/tests/agent_content.rs`) mutate a valid bundle and assert each
+corruption is rejected; a determinism test regenerates the seven files and
+compares them byte-for-byte with the committed JSON.
 
 ## Engine requirements (Tasks 8–10)
 
@@ -916,3 +1167,40 @@ and provenance, and honor existing price-time matching. Market book levels
 and order views expose additive `market_maker_qty`/`market_maker_order_count`
 and `owner_kind`/`is_market_maker` markers for UI badges without altering
 normal player/bot order sorting or fills.
+
+### T13/T14 config consumption note
+
+Tasks T13/T14 add `credit.interbank` and `simulation.agent_business` to the
+generated `config.json` (both `enabled: false` by default so tiny fixtures and
+legacy snapshots remain unchanged; serde defaults fill missing fields).
+`gen-content` remains byte-for-byte deterministic and `validate-content`
+validates both sections' bounds. The golden snapshot fixtures carry the new
+default sections and updated content/config fingerprints; runtime state
+(`CreditState.interbank` and `EconomyState.business`) is serde-defaulted and
+omitted while empty.
+
+### T15 config consumption note
+
+`credit.insurance` is generated into `config.json` (default `enabled: false`)
+and validated by `validate-content`; serde defaults keep tiny fixtures and
+legacy snapshots working. Runtime state `CreditState.insurance` is omitted while
+empty. Disabled config produces no pool account, ledger entries, tick state or
+snapshot delta. The golden snapshot fixture content fingerprint was refreshed
+for the new committed config document; default serialized rules omit the
+disabled insurance section.
+
+### T28a consumption note (simulation config + identity contract)
+
+`data/content/config.json` now carries the `simulation` section above
+(generated deterministically by `config_build`; domain `SimulationConfig`
+defaults and importer `Config` share the exact typed schema). Default
+`population.enabled=false`, `game_demand.enabled=false` and disabled
+`rfq`/`stream`/`telemetry`/`scenario` keep all existing runtime behavior and
+the legacy 28-bot count untouched until T48/T61; `market_maker_core`/indicative
+fallback removal is gated on the future enabled simulation. `analyst` is now a
+required eighth `AGENT_ARCHETYPES` label pool (committed
+`agent_identities.json` already ships it) and template placeholders use the
+canonical `{name}`, `{archetype}`, `{label}`, `{category}`, `{trait}`,
+`{prefix}`, `{suffix}` vocabulary (`{home}` rejected). Config/content
+fingerprints in the golden snapshot fixture were refreshed for this content
+change.

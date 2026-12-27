@@ -30,6 +30,8 @@ pub async fn calendar(State(state): State<AppState>) -> Json<serde_json::Value> 
         .cloned()
         .collect();
     let week = engine::progression::time::week_index(now);
+    let seasonality = world.calendar_activity_view(now);
+    let season = world.calendar_season_metadata(seasonality.season_index);
     Json(json!({
         "revision": world.revision,
         "world_time_ms": now,
@@ -37,6 +39,8 @@ pub async fn calendar(State(state): State<AppState>) -> Json<serde_json::Value> 
         "current_week_number": engine::world_events::world_week_number(&world.world_events, week),
         "current_day_index": engine::progression::time::day_index(now),
         "day_of_week": engine::progression::time::day_index(now) % 7 + 1,
+        "seasonality": seasonality,
+        "season": season,
         "armory_rotation_index": world.current_armory_rotation_index(now),
         "next_day_ms": world.next_day_boundary_ms(now),
         "next_week_ms": world.next_week_boundary_ms(now),

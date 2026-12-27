@@ -186,7 +186,8 @@ pub(super) fn acquired_units_matching(
                 continue;
             }
             if let Some(min_stickers) = filters.min_sticker_count
-                && instance.stickers.len() < usize::from(min_stickers)
+                && crate::items::stickers::legal_stickers(world, instance).len()
+                    < usize::from(min_stickers)
             {
                 continue;
             }

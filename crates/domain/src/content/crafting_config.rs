@@ -80,13 +80,13 @@ impl Default for TradeUpConfig {
 /// Sticker craft configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StickerCraftConfig {
-    /// Maximum sticker slots per instance.
-    #[serde(default = "default_4_u8")]
+    /// Maximum sticker slots per eligible weapon skin instance.
+    #[serde(default = "default_5_u8")]
     pub max_slots: u8,
     /// Fraction of sticker reference value applied to the skin, in bps.
     #[serde(default = "default_3000_sticker")]
     pub apply_rate_bps: u64,
-    /// Bonus when four identical stickers are applied, in bps of sticker sum.
+    /// Bonus when five identical stickers fill every slot, in bps of sticker sum.
     #[serde(default = "default_combo_bonus_bps")]
     pub combo_bonus_bps: u64,
     /// Total sticker uplift cap relative to base skin reference, in bps.
@@ -94,8 +94,8 @@ pub struct StickerCraftConfig {
     pub uplift_cap_bps: u64,
 }
 
-const fn default_4_u8() -> u8 {
-    4
+const fn default_5_u8() -> u8 {
+    5
 }
 const fn default_3000_sticker() -> u64 {
     3_000
@@ -110,7 +110,7 @@ const fn default_uplift_cap_bps() -> u64 {
 impl Default for StickerCraftConfig {
     fn default() -> Self {
         Self {
-            max_slots: default_4_u8(),
+            max_slots: default_5_u8(),
             apply_rate_bps: default_3000_sticker(),
             combo_bonus_bps: default_combo_bonus_bps(),
             uplift_cap_bps: default_uplift_cap_bps(),

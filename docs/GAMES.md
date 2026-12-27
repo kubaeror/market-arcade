@@ -131,21 +131,28 @@ from game math; `instance_value_cents` remains display-only in inventory/Market.
   catalog with SKU fallback. History is bounded to `50` records per
   profile, newest first, and remains readable without the artifact via denormalized
   fallback keys/values. The persisted `World.games` state is omitted while empty so
-  legacy snapshots without game usage serialize byte-identically
-  (`WORLD_SCHEMA_VERSION` stays `1`).
+  legacy snapshots without game usage serialize unchanged at the JSON
+  layer (`WORLD_SCHEMA_VERSION` is `2`).
 
 ## Result actions and sell-below batch
 
-Result actions offered after outcomes are **Keep**, **Sell to VAULT**, **List on
-Market** and **Sell all below $X**. Single Sell/List reuse the existing Vault
-buyback/Market listing endpoints, guards, fees, margins and locks.
+Outcomes and result actions are grouped by SKU: `GameOutcomeGrid` renders
+`Name ×N` cards with image, count, unique float range and total estimated value,
+expandable to individual outcome details (single outcomes keep the old card);
+`GameResultActions` shows the grouped summary before actions with per-group
+`Sell all ×N`, batch **Sell all**, **Sell all below $X** and explicit
+**Auto-sell groups below $X**, plus **Keep**, **Sell to VAULT** (single) and
+**List on Market**. Single Sell/List reuse the existing Vault buyback/Market
+listing endpoints, guards, fees, margins and locks. Grouped names always come
+from catalog display names, never raw SKUs.
 
 The batch sell-to-vault endpoints (`POST /api/games/result-actions/sell-to-vault/preview`
 and `POST /api/games/result-actions/sell-to-vault`) accept at most
 `100` item refs and one required idempotency key. They select
 returned outcomes whose estimated intrinsic value is **strictly `< threshold_cents`**
-(strict comparator) and whose Vault buyback is available. Preview shows each buyback
-quote and total. Execution is **all-or-nothing atomic**: every selected item is
+(strict comparator) and whose Vault buyback is available. Preview shows each grouped
+buyback quote and total; the grouped confirmation preview lists `Name ×N` rows and
+totals. Execution is **all-or-nothing atomic**: every selected item is
 validated (game-origin ref, ownership, unlocked, non-promo, tradable, buyback
 available/state) before delegating to existing buyback execution; non-tradable
 items report line error `item_not_tradable` in preview and execute
@@ -153,10 +160,24 @@ items report line error `item_not_tradable` in preview and execute
 returns exact `item_id`/`item_code` extras (plus `message`) and no mutation. Exact stack-lot semantics are preserved by
 consuming the referenced stack lots through internal buyback `stack_id` with existing
 half-up basis handling; missing usable price refs fail closed (`games_unavailable`,
-never zero). No buyback step-downs, margins or suspension are bypassed. Auto-sell
-threshold is only a default threshold for a user-triggered confirmed batch after
-results — never silent server auto-sell during settlement — and follow-up sales do
-not pollute game-result history.
+never zero). No buyback step-downs, margins or suspension are bypassed. Execute
+responses include grouped `sold_groups` (`sku`, `display_name`, `qty`,
+`proceeds_cents`) and `skipped_groups` (`sku`, `display_name`, `qty`, `reason`)
+summaries in addition to per-item exact refs.
+
+The saved profile preference `auto_sell_threshold_cents` is an explicit **opt-in**
+(default off / null). Only when set, result creation (`POST /api/games/cases/{case_id}/open`,
+Upgrader execute and player-won Case Battle execute) runs server-authoritative
+atomic batch auto-sell after the result is created for eligible outcome groups
+strictly below the threshold and returns an `auto_sell` summary
+(`threshold_cents`, `sold_groups`, `skipped_groups`, `total_proceeds_cents`,
+`wallet_vault_after_cents`). Promo-purchased, locked, collateral/escrowed,
+non-tradable or otherwise protected groups are skipped with explicit reasons
+(never sold), proceeds credit the recipient Vault balance immediately, and
+idempotency-key replay replays the identical response without re-selling or
+double-crediting. Clearing the preference disables auto-sell; explicit
+result-action sales remain user-triggered and follow-up sales do not pollute
+game-result history.
 
 ## Upgrader
 
@@ -323,10 +344,10 @@ content `events.json` or `quests.json`; no `ObjectiveKind` change in v1).
   entries.
 - Preferences/favorites: per-profile `GamesPreferences` with favorite case ids and
   target SKUs each at most `50`, instant-resolve bool,
-  default battle mode and optional auto-sell threshold; bounds validated and cleared on
-  retire/purge. Saved filter/sort/pool views live in URL/local UI state only. Public
-  cached endpoints never embed per-profile favorite/preference flags; the client merges
-  preferences.
+  default battle mode and optional opt-in `auto_sell_threshold_cents` (default off,
+  explicit null clears; bounds validated and cleared on retire/purge). Saved
+  filter/sort/pool views live in URL/local UI state only. Public cached endpoints
+  never embed per-profile favorite/preference flags; the client merges preferences.
 
 ## Idempotency and retry
 

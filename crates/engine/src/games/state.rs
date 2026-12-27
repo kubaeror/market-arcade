@@ -25,6 +25,13 @@ use crate::sim::bots::BotsState;
 
 /// Maximum number of persisted bot battle-stat entries (bounded map).
 const GAME_BOT_STATS_MAX: usize = 512;
+/// Maximum number of persisted isolated NPC game-actor states. Sized above the
+/// 1k/2k simulation population target; stale actors are pruned on every game
+/// write and retirement sweep, and a full map deterministically evicts the
+/// least-recently-active actor instead of aborting game execution.
+pub const GAME_NPC_ACTORS_MAX: usize = 4096;
+/// Maximum compact history records retained per isolated NPC game actor.
+pub const GAME_NPC_HISTORY_LIMIT: usize = 10;
 /// Maximum length in characters of a favorite case id or target SKU.
 const GAME_PREFERENCE_STRING_MAX_CHARS: usize = 64;
 
@@ -47,6 +54,10 @@ pub struct GamesState {
     /// Bounded battle stats for bots that participated in player battles.
     #[serde(default)]
     pub bot_stats: BTreeMap<String, BotGameStats>,
+    /// Isolated bounded records/stats for autonomous agent game actors
+    /// (omitted when empty for legacy snapshot compatibility).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub npc_actors: BTreeMap<String, NpcGameActorState>,
 }
 
 impl Default for GamesState {
@@ -56,6 +67,7 @@ impl Default for GamesState {
             profiles: BTreeMap::new(),
             feed: Vec::new(),
             bot_stats: BTreeMap::new(),
+            npc_actors: BTreeMap::new(),
         }
     }
 }
@@ -72,6 +84,7 @@ impl GamesState {
             && self.profiles.is_empty()
             && self.feed.is_empty()
             && self.bot_stats.is_empty()
+            && self.npc_actors.is_empty()
     }
 
     /// Validates structural bounds, uniqueness, serial monotonicity, preference
@@ -132,6 +145,13 @@ impl GamesState {
                     "bot_stats for `{bot_id}` contains negative timestamps"
                 )));
             }
+        }
+
+        if self.npc_actors.len() > GAME_NPC_ACTORS_MAX {
+            return Err(invalid_state(format!(
+                "npc_actors contains {} entries, max {GAME_NPC_ACTORS_MAX}",
+                self.npc_actors.len()
+            )));
         }
 
         let mut record_ids: BTreeSet<&str> = BTreeSet::new();
@@ -202,6 +222,43 @@ impl GamesState {
                 validate_record_shape(record, profile_id)?;
             }
         }
+        for (actor_id, actor) in &self.npc_actors {
+            if actor_id.trim().is_empty() {
+                return Err(invalid_state("npc actor games state key must not be empty"));
+            }
+            if actor.history.len() > GAME_NPC_HISTORY_LIMIT {
+                return Err(invalid_state(format!(
+                    "npc actor `{actor_id}` history contains {} records, max {GAME_NPC_HISTORY_LIMIT}",
+                    actor.history.len()
+                )));
+            }
+            validate_profile_stats(&actor.stats, actor_id)?;
+            for record in &actor.history {
+                let id = record.id();
+                if id.trim().is_empty() {
+                    return Err(invalid_state(format!(
+                        "npc actor `{actor_id}` has a record with an empty id"
+                    )));
+                }
+                if !record_ids.insert(id) {
+                    return Err(invalid_state(format!("duplicate game record id `{id}`")));
+                }
+                if record.serial() == 0 || record.serial() >= self.next_serial {
+                    return Err(invalid_state(format!(
+                        "record `{id}` serial {} must be in 1..{}",
+                        record.serial(),
+                        self.next_serial
+                    )));
+                }
+                let serialized_len = record.serialized_len();
+                if serialized_len > GAME_HISTORY_RECORD_MAX_BYTES {
+                    return Err(invalid_state(format!(
+                        "record `{id}` serialized length {serialized_len} exceeds max {GAME_HISTORY_RECORD_MAX_BYTES} bytes"
+                    )));
+                }
+                validate_record_shape(record, actor_id)?;
+            }
+        }
         Ok(())
     }
 
@@ -228,6 +285,70 @@ impl GamesState {
         profile.history.insert(0, record);
         profile.history.truncate(GAME_HISTORY_LIMIT);
         true
+    }
+
+    /// Looks up an isolated autonomous NPC actor's games state.
+    #[must_use]
+    pub fn npc_state(&self, actor_id: &str) -> Option<&NpcGameActorState> {
+        self.npc_actors.get(actor_id)
+    }
+
+    /// Looks up or creates an isolated autonomous NPC actor's games state.
+    ///
+    /// The actor map is hard-bounded to [`GAME_NPC_ACTORS_MAX`]. When a new
+    /// actor would exceed the bound, the deterministic least-recently-active
+    /// entry (lowest latest history serial, then actor id) is evicted so real
+    /// game execution never fails because of bounded NPC bookkeeping.
+    pub fn npc_state_mut_or_insert(&mut self, actor_id: &str) -> &mut NpcGameActorState {
+        if !self.npc_actors.contains_key(actor_id) && self.npc_actors.len() >= GAME_NPC_ACTORS_MAX {
+            let victim = self
+                .npc_actors
+                .iter()
+                .min_by(|(left_id, left), (right_id, right)| {
+                    left.latest_history_serial()
+                        .cmp(&right.latest_history_serial())
+                        .then_with(|| left_id.cmp(right_id))
+                })
+                .map(|(id, _)| id.clone());
+            if let Some(victim) = victim {
+                self.npc_actors.remove(&victim);
+            }
+        }
+        self.npc_actors.entry(actor_id.to_string()).or_default()
+    }
+
+    /// Pushes an isolated NPC history record newest-first, trimming to the
+    /// bounded NPC history cap. Returns `false` only when the record itself
+    /// exceeds the serialized record budget; actor-map bounds evict the
+    /// least-recently-active actor instead of failing game execution.
+    pub fn push_npc_history(&mut self, actor_id: &str, record: GameRecord) -> bool {
+        if record.serialized_len() > GAME_HISTORY_RECORD_MAX_BYTES {
+            return false;
+        }
+        let actor = self.npc_state_mut_or_insert(actor_id);
+        actor.history.insert(0, record);
+        actor.history.truncate(GAME_NPC_HISTORY_LIMIT);
+        true
+    }
+
+    /// Removes isolated NPC records for actors that are no longer active, then
+    /// ensures `actor_id` has an isolated state within the hard bound.
+    pub fn ensure_npc_actor_for_write(
+        &mut self,
+        actor_id: &str,
+        bots: &BotsState,
+    ) -> &mut NpcGameActorState {
+        self.prune_inactive_npc_actors(bots);
+        self.npc_state_mut_or_insert(actor_id)
+    }
+
+    /// Removes isolated NPC records for actors that are no longer active.
+    pub fn prune_inactive_npc_actors(&mut self, bots: &BotsState) {
+        self.npc_actors.retain(|actor_id, _| {
+            bots.bots
+                .values()
+                .any(|bot| bot.is_active() && bot.actor_id == *actor_id)
+        });
     }
 
     /// Pushes a global live-feed entry newest-first, trimming to the 50-entry cap.
@@ -587,6 +708,32 @@ pub struct ProfileGamesState {
     pub titles: BTreeMap<String, i64>,
 }
 
+/// Isolated bounded games records/stats for one autonomous NPC actor.
+///
+/// NPC actors deliberately have no preferences, season progression,
+/// achievements, titles, leaderboard participation or player feed entries.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct NpcGameActorState {
+    /// Compact history records, newest first (bounded at 10).
+    #[serde(default)]
+    pub history: Vec<GameRecord>,
+    /// Lifetime fixed-size actor stats (isolated from player profiles).
+    #[serde(default)]
+    pub stats: ProfileGameStats,
+}
+
+impl NpcGameActorState {
+    /// Latest persisted history serial for deterministic LRU eviction.
+    #[must_use]
+    pub fn latest_history_serial(&self) -> u64 {
+        self.history
+            .iter()
+            .map(GameRecord::serial)
+            .max()
+            .unwrap_or(0)
+    }
+}
+
 impl ProfileGamesState {
     /// Ensures the persisted current-season view matches `season_number`,
     /// resetting season counters/claims only on mutating writes.
@@ -678,40 +825,24 @@ impl ProfileGamesState {
         world_time_ms: i64,
     ) {
         crate::games::progression::ensure_current_season_on_write(self, world_time_ms);
-        let multiplier_bps = if initial_stake_value_cents > 0 {
-            i128::from(delivered_actual_value_cents)
-                .checked_mul(10_000)
-                .and_then(|value| value.checked_div(i128::from(initial_stake_value_cents)))
-                .and_then(|value| i64::try_from(value).ok())
-                .unwrap_or(i64::MAX)
-        } else {
-            0
-        };
-        self.stats.upgrade_attempts = self.stats.upgrade_attempts.saturating_add(1);
-        self.stats.upgrade_staked_value_cents = self
-            .stats
-            .upgrade_staked_value_cents
-            .saturating_add(initial_stake_value_cents);
+        self.stats.record_upgrade(
+            initial_stake_value_cents,
+            plan_step_count,
+            won,
+            terminal_target_expected_value_cents,
+            delivered_actual_value_cents,
+            world_time_ms,
+        );
         if won {
-            self.stats.upgrade_wins = self.stats.upgrade_wins.saturating_add(1);
-            if plan_step_count > 1 {
-                self.stats.upgrade_plan_wins = self.stats.upgrade_plan_wins.saturating_add(1);
-            }
-            self.stats.upgrade_target_expected_value_cents = self
-                .stats
-                .upgrade_target_expected_value_cents
-                .saturating_add(terminal_target_expected_value_cents);
-            self.stats.upgrade_delivered_value_cents = self
-                .stats
-                .upgrade_delivered_value_cents
-                .saturating_add(delivered_actual_value_cents);
-            self.stats
-                .record_pull(delivered_actual_value_cents, world_time_ms);
-            self.stats.record_upgrade_win(
-                delivered_actual_value_cents,
-                initial_stake_value_cents,
-                world_time_ms,
-            );
+            let multiplier_bps = if initial_stake_value_cents > 0 {
+                i128::from(delivered_actual_value_cents)
+                    .checked_mul(10_000)
+                    .and_then(|value| value.checked_div(i128::from(initial_stake_value_cents)))
+                    .and_then(|value| i64::try_from(value).ok())
+                    .unwrap_or(i64::MAX)
+            } else {
+                0
+            };
             self.season.record_xp(5, world_time_ms);
             self.season.record_upgrade_win(
                 delivered_actual_value_cents,
@@ -894,6 +1025,42 @@ impl ProfileGameStats {
             for &value in outcome_values {
                 self.record_pull(value, world_time_ms);
             }
+        }
+    }
+
+    /// Updates lifetime Upgrader attempt/win counters and bests for one
+    /// execution (shared by player profiles and isolated NPC actors).
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_upgrade(
+        &mut self,
+        initial_stake_value_cents: i64,
+        plan_step_count: usize,
+        won: bool,
+        terminal_target_expected_value_cents: i64,
+        delivered_actual_value_cents: i64,
+        world_time_ms: i64,
+    ) {
+        self.upgrade_attempts = self.upgrade_attempts.saturating_add(1);
+        self.upgrade_staked_value_cents = self
+            .upgrade_staked_value_cents
+            .saturating_add(initial_stake_value_cents);
+        if won {
+            self.upgrade_wins = self.upgrade_wins.saturating_add(1);
+            if plan_step_count > 1 {
+                self.upgrade_plan_wins = self.upgrade_plan_wins.saturating_add(1);
+            }
+            self.upgrade_target_expected_value_cents = self
+                .upgrade_target_expected_value_cents
+                .saturating_add(terminal_target_expected_value_cents);
+            self.upgrade_delivered_value_cents = self
+                .upgrade_delivered_value_cents
+                .saturating_add(delivered_actual_value_cents);
+            self.record_pull(delivered_actual_value_cents, world_time_ms);
+            self.record_upgrade_win(
+                delivered_actual_value_cents,
+                initial_stake_value_cents,
+                world_time_ms,
+            );
         }
     }
 
@@ -1080,7 +1247,10 @@ pub struct GamesPreferences {
     pub instant_resolve: bool,
     /// Default Case Battle mode.
     pub default_battle_mode: BattleMode,
-    /// Optional default batch sell-below threshold in cents.
+    /// Optional opt-in auto-sell threshold in cents (default off/`None`). When
+    /// set, eligible newly created game outcome groups strictly below this
+    /// threshold are sold server-side after result creation; explicit null
+    /// clears it.
     pub auto_sell_threshold_cents: Option<i64>,
 }
 
@@ -1196,6 +1366,9 @@ pub struct GameOutcomeWire {
     pub item_id: String,
     /// Exact delivered SKU.
     pub sku: String,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Estimated intrinsic value in cents.
     pub estimated_value_cents: i64,
     /// Case/battle/upgrader roll in bps.
@@ -1255,6 +1428,7 @@ impl CompactOutcome {
             kind: self.kind,
             item_id: self.item_id.clone(),
             sku: self.sku.clone(),
+            display_name: None,
             estimated_value_cents: self.estimated_value_cents,
             roll_bps: self.roll_bps,
             float_micro: self.float_micro,

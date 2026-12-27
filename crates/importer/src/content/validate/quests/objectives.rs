@@ -142,8 +142,8 @@ pub(super) fn validate_filters(
     {
         bail!("quest `{owner}` filter has unknown article channel `{channel}`");
     }
-    if filters.min_sticker_count.is_some_and(|count| count > 4) {
-        bail!("quest `{owner}` sticker count filter exceeds four slots");
+    if filters.min_sticker_count.is_some_and(|count| count > 5) {
+        bail!("quest `{owner}` sticker count filter exceeds five slots");
     }
     let max_float = u64::try_from(FLOAT_MICRO_MAX).unwrap_or(1_000_000);
     if let Some(min) = filters.min_float_micro

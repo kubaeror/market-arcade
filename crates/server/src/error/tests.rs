@@ -372,6 +372,70 @@ fn world_error_extras_preserve_keys_and_values() {
         "office_item_not_owned",
         &[("item_id", json!("item-2"))],
     );
+    assert_world_mapping(
+        WorldError::CollateralLocked {
+            item_id: "inst_collateral_9".to_string(),
+        },
+        StatusCode::CONFLICT,
+        "collateral_locked",
+        &[("item_id", json!("inst_collateral_9"))],
+    );
+    assert_world_mapping(
+        WorldError::OfficeItemLocked {
+            item_id: "furniture_locked_9".to_string(),
+        },
+        StatusCode::CONFLICT,
+        "office_item_locked",
+        &[("item_id", json!("furniture_locked_9"))],
+    );
+    // Player-facing error messages never echo raw contact/instance/item ids;
+    // structured `extra` fields keep the ids for clients/support.
+    for (err, raw_id) in [
+        (
+            WorldError::ContactLocked {
+                contact: "mira".to_string(),
+            },
+            "mira",
+        ),
+        (
+            WorldError::TrustTooLow {
+                contact: "architect".to_string(),
+                required: 4,
+                current: 2,
+            },
+            "architect",
+        ),
+        (
+            WorldError::AlreadyCertified {
+                instance_id: "inst_cert_123".to_string(),
+            },
+            "inst_cert_123",
+        ),
+        (
+            WorldError::CollateralLocked {
+                item_id: "inst_collateral_9".to_string(),
+            },
+            "inst_collateral_9",
+        ),
+        (
+            WorldError::OfficeItemLocked {
+                item_id: "furniture_locked_9".to_string(),
+            },
+            "furniture_locked_9",
+        ),
+        (
+            WorldError::OfficeItemNotOwned {
+                item_id: "inst_display_9".to_string(),
+            },
+            "inst_display_9",
+        ),
+    ] {
+        let message = ApiError::from(err).envelope.error.message;
+        assert!(
+            !message.contains(raw_id),
+            "error message leaked raw id `{raw_id}`: {message}"
+        );
+    }
 }
 
 #[test]
@@ -379,6 +443,7 @@ fn vault_checkout_conflict_serializes_changed_lines_and_total() {
     let changed_lines = vec![CheckoutChange {
         index: 1,
         sku: "skin-a".to_string(),
+        display_name: None,
         instance_id: Some("item-1".to_string()),
         expected_unit_price_cents: Some(100),
         current_unit_price_cents: 120,

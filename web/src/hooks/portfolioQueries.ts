@@ -1,14 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { leagueApi, rivalsApi } from '../api/domainApi'
-import { portfolioApi } from '../api/endpoints'
+import { portfolioApi, type LeaderboardParams } from '../api/endpoints'
 import { queryKeys } from '../api/queryKeys'
+import { normalizeLeaderboardQuery } from '../lib/cursorPagination'
 
-export function usePortfolioHistory(enabled = true) {
+export function usePortfolioHistory(enabled = true, cursor?: string) {
   return useQuery({
-    queryKey: queryKeys.portfolioHistory,
-    queryFn: () => portfolioApi.history(90),
+    queryKey: cursor
+      ? queryKeys.portfolioHistoryPage({ limit: 90, cursor })
+      : queryKeys.portfolioHistory,
+    queryFn: () => (cursor ? portfolioApi.history(90, cursor) : portfolioApi.history(90)),
     enabled,
+    placeholderData: (previous) => previous,
     staleTime: 5_000,
   })
 }
@@ -91,14 +95,11 @@ export function useLeagueLeave() {
   })
 }
 
-export function useLeaderboard(
-  type: 'all' | 'profiles' | 'bots' = 'all',
-  division = '',
-  enabled = true,
-) {
+export function useLeaderboard(params: LeaderboardParams = {}, enabled = true) {
+  const safe = normalizeLeaderboardQuery(params)
   return useQuery({
-    queryKey: queryKeys.leaderboard(type, division),
-    queryFn: () => leagueApi.leaderboard(type, division || undefined),
+    queryKey: queryKeys.leaderboard(safe),
+    queryFn: () => leagueApi.leaderboard(safe),
     enabled,
     placeholderData: (previous) => previous,
     staleTime: 5_000,

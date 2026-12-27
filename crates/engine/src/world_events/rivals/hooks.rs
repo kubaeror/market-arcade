@@ -63,20 +63,22 @@ impl World {
         );
     }
 
-    /// Handles a bankrupt rival: records the obituary, frees the rival slot
-    /// (next `ensure_rivals_for_profile` call replaces it) and emits a
-    /// Liquidation Wire captured event.
+    /// Handles a bankrupt rival: records the obituary, marks it bankrupt and
+    /// emits a Liquidation Wire captured event. Assigned profile slots are
+    /// retained so lifecycle archival detects the inactive rival and replaces
+    /// it immediately via `ensure_rivals_for_profile`.
     pub fn record_firm_bankruptcy(&mut self, firm_id: &str, lots_pending: u64, now_ms: i64) {
         if self.leagues.bankrupt_firms.contains(firm_id) {
             return;
         }
-        let Some(firm) = self.leagues.content.firm(firm_id).cloned() else {
+        let Some(firm) = self.firm_profile(firm_id) else {
             return;
         };
         self.leagues.bankrupt_firms.insert(firm_id.to_string());
-        for assignments in self.leagues.rival_assignments.values_mut() {
-            assignments.retain(|assignment| assignment.firm_id != firm_id);
-        }
+        self.scheduler_unregister_agent(&firm.id, &firm.archetype);
+        // Keep stored assignments intact: lifecycle archive detects the
+        // inactive/bankrupt firm and replaces it immediately via
+        // `ensure_rivals_for_profile`; old refs remain resolvable in history.
         let obituary = ObituaryRecord {
             id: {
                 let serial = self.world_events.next_obituary_serial;
@@ -162,6 +164,18 @@ impl World {
     /// Re-enables a replacement firm id after Task 11 seeds a new firm.
     pub fn clear_rival_bankrupt(&mut self, firm_id: &str) {
         self.leagues.bankrupt_firms.remove(firm_id);
+        if self.bots.scheduler.index_ready
+            && let Some(bot) = self.bots.bots.get(firm_id)
+        {
+            let archetype = bot.archetype.clone();
+            let active = bot.is_active() && !self.firm_actor_is_inactive(&bot.actor_id);
+            if active {
+                let tick_index =
+                    u64::try_from(self.world_time_ms.div_euclid(self.rules.tick_ms.max(1)))
+                        .unwrap_or(0);
+                self.scheduler_register_agent(firm_id, &archetype, tick_index);
+            }
+        }
     }
 
     /// Daily rival hook: ensures assignments, expires stale offers, completes
@@ -271,6 +285,7 @@ impl World {
             }
         }
         self.leagues.last_tick_index = Some(u64::try_from(now_ms / 300_000).unwrap_or(0));
+        self.npc_rivalry_tick(now_ms);
     }
 
     /// Gazette Rival Watch rows computed from public ledgers.
@@ -283,11 +298,7 @@ impl World {
             }
             for assignment in assignments {
                 let ledger = self.compute_rivalry_ledger(profile_id, &assignment.firm_id);
-                let rival_name = self
-                    .leagues
-                    .content
-                    .firm(&assignment.firm_id)
-                    .map_or_else(|| assignment.firm_id.clone(), |firm| firm.name.clone());
+                let rival_name = self.firm_display_name(&assignment.firm_id);
                 rows.push(super::super::state::GazetteRivalRow {
                     profile_id: profile_id.clone(),
                     rival_id: assignment.firm_id.clone(),

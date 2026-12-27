@@ -3,6 +3,8 @@
 use engine::world::World;
 use serde::Serialize;
 
+use crate::harness::HarnessInvariantMetrics;
+
 pub(super) const T0: i64 = 7 * 86_400_000 * 1000;
 
 /// Measured metrics for one deterministic Sticker Boom lifecycle.
@@ -56,6 +58,8 @@ pub struct BoomMetrics {
     pub promo_discount_max_bps: u64,
     /// Reportable phase history.
     pub notes: String,
+    /// Shared engine invariant registry metrics for the final boom world.
+    pub invariants: HarnessInvariantMetrics,
 }
 
 pub(super) fn avg_reference(world: &World, targets: &[String]) -> i64 {
@@ -143,6 +147,8 @@ pub struct PromoLoopMetrics {
     pub promo_active_after_lock: bool,
     /// Whether the chosen promo was expired in the cooling probe.
     pub promo_expired_in_cooling_probe: bool,
+    /// Shared engine invariant registry metrics for the final promo-loop world.
+    pub invariants: HarnessInvariantMetrics,
 }
 
 #[cfg(test)]

@@ -356,6 +356,7 @@ impl crate::world::World {
         request: &BasketRequest,
         now_ms: i64,
     ) -> Result<BasketExecuteResult, WorldError> {
+        self.ensure_actor_can_act(owner_id)?;
         let legs = self.parse_basket_legs(request)?;
         let mut results = Vec::with_capacity(legs.len());
         let mut executed = 0usize;

@@ -1,21 +1,66 @@
 //! Pure order-book aggregation and market view builders.
+//!
+//! All public book views read the transient per-SKU [`crate::market::MarketBookIndex`]
+//! maintained on `MarketState`, so they cost `O(levels)` rather than scanning
+//! every stored order in the world.
 
-use std::collections::BTreeMap;
-
+use crate::market::book_index::{BookLevelOwner, BookQueryStats, OrderSource};
 use crate::market::query_views::OrderBookLevel;
-use crate::market::state::{
-    Iceberg, Ladder, MarketState, Order, OrderKind, OrderSide, OrderStatus,
-};
+use crate::market::state::{Iceberg, Ladder, MarketState, Order, OrderSide, OrderStatus};
 use crate::market::views::{IcebergView, LadderChildView, LadderView, OrderView};
 
-/// One price bucket while aggregating open orders.
-#[derive(Default, Clone, Copy)]
-struct Bucket {
-    qty: u64,
-    order_count: usize,
-    own_qty: u64,
-    market_maker_qty: u64,
-    market_maker_order_count: usize,
+/// Aggregates open limit orders for `side` on `sku`, best price first, with
+/// deterministic query-work counters.
+///
+/// Iceberg hidden reserves are not orders in `market.orders`, so only visible
+/// tips are included. `viewer` marks the viewer's own quantity per level.
+/// Existing `OrderBookLevel` fields keep their API shape; source classification
+/// comes from per-owner level metadata rather than a hardcoded legacy actor id.
+#[must_use]
+pub fn aggregate_levels_with_stats(
+    market: &MarketState,
+    sku: &str,
+    side: OrderSide,
+    viewer: Option<&str>,
+    depth: Option<usize>,
+) -> (Vec<OrderBookLevel>, BookQueryStats) {
+    let mut stats = BookQueryStats::default();
+    let Some(levels) = market.book_index.side_levels(sku, side) else {
+        return (Vec::new(), stats);
+    };
+    stats.visit_sku();
+    let limit = depth.unwrap_or(usize::MAX);
+    let mut rows: Vec<(i64, &crate::market::book_index::SideLevel)> = match side {
+        OrderSide::Buy => levels
+            .iter()
+            .rev()
+            .take(limit)
+            .map(|(&price, level)| (price, level))
+            .collect(),
+        OrderSide::Sell => levels
+            .iter()
+            .take(limit)
+            .map(|(&price, level)| (price, level))
+            .collect(),
+    };
+    stats.visit_level(rows.len());
+    let mut cumulative = 0u64;
+    let out = rows
+        .drain(..)
+        .map(|(price_cents, level)| {
+            cumulative = cumulative.saturating_add(level.qty);
+            OrderBookLevel {
+                price_cents,
+                qty: level.qty,
+                order_count: level.orders.len(),
+                cumulative_qty: cumulative,
+                own_qty: viewer.map_or(0, |owner| level.owner_qty(owner)),
+                market_maker_qty: level.source_qty(OrderSource::BackedMarketMaker),
+                market_maker_order_count: level.source_count(OrderSource::BackedMarketMaker),
+            }
+        })
+        .collect();
+    (out, stats)
 }
 
 /// Aggregates open limit orders for `side` on `sku`, best price first.
@@ -30,67 +75,47 @@ pub fn aggregate_levels(
     viewer: Option<&str>,
     depth: Option<usize>,
 ) -> Vec<OrderBookLevel> {
-    let mut buckets: BTreeMap<i64, Bucket> = BTreeMap::new();
-    for order in market.orders.values() {
-        if order.sku != sku
-            || order.side != side
-            || !order.status.is_open()
-            || order.remaining_qty == 0
-            || order.kind != OrderKind::Limit
-        {
-            continue;
-        }
-        let Some(price) = order.price_cents else {
-            continue;
-        };
-        let bucket = buckets.entry(price).or_default();
-        bucket.qty = bucket.qty.saturating_add(order.remaining_qty);
-        bucket.order_count += 1;
-        if viewer.is_some_and(|owner| order.owner_id == owner) {
-            bucket.own_qty = bucket.own_qty.saturating_add(order.remaining_qty);
-        }
-        if order.owner_id == crate::market::MARKET_MAKER_ACTOR_ID {
-            bucket.market_maker_qty = bucket.market_maker_qty.saturating_add(order.remaining_qty);
-            bucket.market_maker_order_count = bucket.market_maker_order_count.saturating_add(1);
-        }
-    }
-    let mut levels: Vec<(i64, Bucket)> = match side {
-        OrderSide::Buy => buckets.into_iter().rev().collect(),
-        OrderSide::Sell => buckets.into_iter().collect(),
-    };
-    if let Some(depth) = depth {
-        levels.truncate(depth);
-    }
-    let mut cumulative = 0u64;
-    levels
-        .into_iter()
-        .map(|(price_cents, bucket)| {
-            cumulative = cumulative.saturating_add(bucket.qty);
-            OrderBookLevel {
-                price_cents,
-                qty: bucket.qty,
-                order_count: bucket.order_count,
-                cumulative_qty: cumulative,
-                own_qty: bucket.own_qty,
-                market_maker_qty: bucket.market_maker_qty,
-                market_maker_order_count: bucket.market_maker_order_count,
-            }
-        })
-        .collect()
+    aggregate_levels_with_stats(market, sku, side, viewer, depth).0
 }
 
-/// Returns the best bid/ask from aggregated levels.
+/// Per-owner/source breakdown for one aggregated price level.
+#[must_use]
+pub fn level_owners(
+    market: &MarketState,
+    sku: &str,
+    side: OrderSide,
+    price_cents: i64,
+) -> Vec<BookLevelOwner> {
+    market.book_index.level_owners(sku, side, price_cents)
+}
+
+/// Resting order ids at one price level in FIFO `(seq, order_id)` order.
+#[must_use]
+pub fn level_order_ids(
+    market: &MarketState,
+    sku: &str,
+    side: OrderSide,
+    price_cents: i64,
+) -> Vec<String> {
+    market.book_index.level_order_ids(sku, side, price_cents)
+}
+
+/// Returns the best bid/ask from indexed price levels.
 #[must_use]
 pub fn best_bid_ask(
     market: &MarketState,
     sku: &str,
-    viewer: Option<&str>,
+    _viewer: Option<&str>,
 ) -> (Option<i64>, Option<i64>) {
-    let bids = aggregate_levels(market, sku, OrderSide::Buy, viewer, Some(1));
-    let asks = aggregate_levels(market, sku, OrderSide::Sell, viewer, Some(1));
     (
-        bids.first().map(|level| level.price_cents),
-        asks.first().map(|level| level.price_cents),
+        market
+            .book_index
+            .best_level(sku, OrderSide::Buy)
+            .map(|(price, _)| price),
+        market
+            .book_index
+            .best_level(sku, OrderSide::Sell)
+            .map(|(price, _)| price),
     )
 }
 
@@ -169,6 +194,7 @@ pub fn ladder_view(market: &MarketState, ladder: &Ladder) -> LadderView {
         id: ladder.id.clone(),
         owner_id: ladder.owner_id.clone(),
         sku: ladder.sku.clone(),
+        display_name: None,
         side: ladder.side,
         total_qty: ladder.total_qty,
         start_price_cents: ladder.start_price_cents,
@@ -193,6 +219,7 @@ pub fn iceberg_view(iceberg: &Iceberg) -> IcebergView {
         id: iceberg.id.clone(),
         owner_id: iceberg.owner_id.clone(),
         sku: iceberg.sku.clone(),
+        display_name: None,
         side: iceberg.side,
         price_cents: iceberg.price_cents,
         tip_qty: iceberg.tip_qty,

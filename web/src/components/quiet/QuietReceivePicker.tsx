@@ -6,8 +6,16 @@ import { useSkuLookup } from '../../hooks/useSkuLookup'
 import { wearText } from '../../lib/enumLabels'
 import { floatDisplayText } from '../../lib/floatView'
 import { formatQty, formatUsd } from '../../lib/format'
-import { setSelectionStackQty, toggleSelectionInstance, type ItemSelection } from '../../lib/items'
+import {
+  clearSelection,
+  selectionUnitCount,
+  setSelectionStackQty,
+  toggleSelectionInstance,
+  type ItemSelection,
+} from '../../lib/items'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import { selectAllScopeLabel } from '../../lib/pickerSelection'
+import { InventoryPickerToolbar } from '../inventory/InventoryPickerToolbar'
 import { Badge, RarityPill } from '../ui/Badge'
 import { ItemRow } from '../ui/ItemRow'
 import { SearchInput } from '../ui/SearchInput'
@@ -30,10 +38,62 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
       return items
     }
     return items.filter((item) => {
-      const name = itemDisplayName({ name: lookup.get(item.sku)?.name, sku: item.sku })
+      const name = itemDisplayName({
+        name: item.display_name ?? lookup.get(item.sku)?.name,
+        sku: item.sku,
+      })
       return `${name} ${item.wear ?? ''} ${item.edition ?? ''}`.toLowerCase().includes(needle)
     })
   }, [items, query, lookup])
+
+  const hasFilter = query.trim().length > 0
+  const selectableItems = useMemo(
+    () =>
+      filtered.filter((item) => item.kind !== 'instance' || Boolean(item.instance_id)),
+    [filtered],
+  )
+  const selectableUnits = useMemo(
+    () =>
+      selectableItems.reduce(
+        (sum, item) => sum + (item.kind === 'stack' ? Math.max(0, item.qty) : 1),
+        0,
+      ),
+    [selectableItems],
+  )
+  const selectAllVisible = () => {
+    const instances: string[] = []
+    const stacks: Array<{ sku: string; qty: number }> = []
+    for (const item of selectableItems) {
+      if (item.kind === 'instance') {
+        if (item.instance_id) {
+          instances.push(item.instance_id)
+        }
+      } else {
+        const qty = Math.max(0, Math.floor(item.qty))
+        if (qty > 0) {
+          stacks.push({ sku: item.sku, qty })
+        }
+      }
+    }
+    onChange({ instances, stacks })
+  }
+  const selectedUnits = selectionUnitCount(selection)
+  const selectedValueCents = useMemo(() => {
+    let total = 0
+    for (const id of selection.instances) {
+      const item = items.find(
+        (candidate) => candidate.kind === 'instance' && candidate.instance_id === id,
+      )
+      total += item?.fvm_cents ?? 0
+    }
+    for (const line of selection.stacks) {
+      const item = items.find(
+        (candidate) => candidate.kind === 'stack' && candidate.sku === line.sku,
+      )
+      total += (item?.fvm_cents ?? 0) * line.qty
+    }
+    return total
+  }, [items, selection])
 
   if (items.length === 0) {
     return (
@@ -53,6 +113,16 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
         onChange={setQuery}
         placeholder="Search counterparty items…"
         inputSize="sm"
+      />
+      <InventoryPickerToolbar
+        onSelectAll={selectAllVisible}
+        onClear={() => onChange(clearSelection())}
+        selectLabel={selectAllScopeLabel(hasFilter)}
+        selectDisabled={selectableUnits === 0}
+        clearDisabled={selectedUnits === 0}
+        selectedCount={selectedUnits}
+        totalCount={selectableUnits}
+        selectedValueCents={selectedValueCents}
       />
       <div className="max-h-[340px] space-y-1.5 overflow-y-auto pr-1">
         {filtered.length === 0 ? (
@@ -80,7 +150,10 @@ export function QuietReceivePicker({ items, selection, onChange }: QuietReceiveP
               : 0
             const active = isInstance ? selectedInstance : stackQty > 0
             const detail = lookup.get(item.sku)
-            const label = itemDisplayName({ name: detail?.name, sku: item.sku })
+            const label = itemDisplayName({
+              name: item.display_name ?? detail?.name,
+              sku: item.sku,
+            })
             return (
               <ItemRow
                 key={`${item.kind}:${item.instance_id ?? item.sku}`}

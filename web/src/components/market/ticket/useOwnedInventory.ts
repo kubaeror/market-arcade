@@ -14,6 +14,8 @@ import {
 
 export interface OwnedInstance {
   id: string
+  /** Catalog display name for accessible labels. */
+  name?: string
   /** True when Market actions are blocked (Market lock or listed/escrowed). */
   locked: boolean
   status: string
@@ -63,6 +65,7 @@ export function useOwnedInventory(
         const marketLocked = !isAvailableForMarket(item, worldTimeMs)
         return {
           id: item.instance_id ?? item.id,
+          name: item.name,
           locked: marketLocked,
           status: item.status,
           floatMicro: item.float_micro,

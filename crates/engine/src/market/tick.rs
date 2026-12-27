@@ -1,17 +1,96 @@
 //! Deterministic market tick hooks and external event hooks.
 
 use crate::error::WorldError;
+use crate::market::MAX_TOUCHED_SKU_STATES;
 use crate::mib::MibSignal;
+use crate::sim::SpeedSemantics;
 use crate::valuation::{self, PrintImpact};
 use domain::enums::Venue;
 
 impl crate::world::World {
+    /// Integrates the deterministic all-SKU speed-time clock once per tick
+    /// boundary (idempotent per tick, x1 offline/catch-up, active online speed).
+    fn advance_market_dynamics_clock(&mut self, tick_end_ms: i64) {
+        let tick_ms = self.rules.tick_ms.max(1);
+        let current_tick = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
+        let last = self.market.dynamics_last_tick;
+        let delta = if last == 0 {
+            if current_tick > 0 {
+                if self.market.dynamics_speed_time_ms == 0 {
+                    let elapsed_before = tick_end_ms
+                        .saturating_sub(tick_ms)
+                        .saturating_sub(self.created_at_ms)
+                        .max(0);
+                    self.market.dynamics_speed_time_ms = elapsed_before;
+                }
+                1
+            } else {
+                0
+            }
+        } else {
+            current_tick.saturating_sub(last)
+        };
+        if delta == 0 {
+            return;
+        }
+        let multiplier = SpeedSemantics::from_config(&self.rules.simulation.volatility)
+            .volatility_multiplier_bps(self.market_active_speed());
+        let per_tick = valuation::mul_div_sat(tick_ms, multiplier, 10_000).max(1);
+        let capped_delta = delta.min(10_000);
+        // Single ticks integrate full phase-time (x1/x1000/chunk invariant).
+        // Multi-tick skipped-boundary jumps use bounded sqrt(ticks) diffusion
+        // instead of linear amplification.
+        let batch_factor_bps = if capped_delta <= 1 {
+            10_000
+        } else {
+            SpeedSemantics::diffusion_multiplier_bps(capped_delta)
+        };
+        let advance = valuation::mul_div_sat(per_tick, batch_factor_bps, 10_000);
+        self.market.dynamics_speed_time_ms = self
+            .market
+            .dynamics_speed_time_ms
+            .max(0)
+            .saturating_add(advance.max(1));
+        self.market.dynamics_last_tick = current_tick;
+    }
+
+    /// Keeps the persisted sparse touched state bounded by pruning the oldest
+    /// non-active entries after tick updates.
+    fn prune_touched_market_states(&mut self) {
+        if self.market.skus.len() <= MAX_TOUCHED_SKU_STATES {
+            return;
+        }
+        let keep: std::collections::BTreeSet<String> =
+            self.market.book_index.indexed_skus().cloned().collect();
+        let mut entries: Vec<(u8, u64, String)> = self
+            .market
+            .skus
+            .iter()
+            .map(|(sku, state)| {
+                let preferred = u8::from(keep.contains(sku));
+                (preferred, state.last_dynamics_tick, sku.clone())
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| a.2.cmp(&b.2))
+        });
+        let excess = self.market.skus.len() - MAX_TOUCHED_SKU_STATES;
+        for (_, _, sku) in entries.into_iter().take(excess) {
+            self.market.skus.remove(&sku);
+        }
+    }
+
     /// Runs the deterministic market tick for one crossed tick boundary.
     ///
     /// Collects pending MIB signals, applies `ExternalFlow` reference shocks
-    /// (when `sku` + `delta_bps` are set), runs daily anchor repricing and
-    /// per-tick reference mean reversion, then updates bounded FVM targets.
+    /// (when `sku` + `delta_bps` are set), integrates the speed-aware
+    /// all-SKU dynamics clock, updates bounded touched SKU dynamics/FVM
+    /// targets and prunes the sparse touched map.
+    #[allow(clippy::too_many_lines)]
     pub fn on_market_tick(&mut self, tick_end_ms: i64) {
+        self.advance_market_dynamics_clock(tick_end_ms);
         let signals = self.mib.collect();
         for signal in &signals {
             if let MibSignal::ExternalFlow {
@@ -25,8 +104,10 @@ impl crate::world::World {
             }
         }
         // Positive supply signals (newly minted/returned items) create bounded
-        // downward reference/FVM pressure. Armory redemptions apply the shock
-        // across the offer's category/collection theme peers as well.
+        // downward reference/FVM pressure. Armory redemptions weight the
+        // minted SKU more heavily and spill only standard supply pressure to
+        // category/collection theme peers so repeated bot redemptions cannot
+        // repeatedly shock an entire category at the armory multiplier.
         let mut supply_shocks: std::collections::BTreeMap<String, i64> =
             std::collections::BTreeMap::new();
         for signal in &signals {
@@ -44,21 +125,23 @@ impl crate::world::World {
             }
             let qty = u64::try_from(*delta_qty).unwrap_or(u64::MAX);
             let armory = source.starts_with("armory");
+            let standard_pressure = i64::try_from(qty.min(10))
+                .unwrap_or(0)
+                .saturating_mul(50)
+                .clamp(50, 500);
             let pressure = if armory {
                 i64::try_from(qty.min(10))
                     .unwrap_or(0)
-                    .saturating_mul(300)
-                    .clamp(300, 3_000)
+                    .saturating_mul(100)
+                    .clamp(100, 1_000)
             } else {
-                i64::try_from(qty.min(10))
-                    .unwrap_or(0)
-                    .saturating_mul(50)
-                    .clamp(50, 500)
+                standard_pressure
             };
             let shock = -pressure;
             let entry = supply_shocks.entry(sku.clone()).or_insert(0);
             *entry = entry.saturating_add(shock);
             if armory && let Some(meta) = self.catalog.sku(sku) {
+                let peer_shock = -standard_pressure;
                 for (peer_sku, peer) in &self.catalog.skus {
                     if peer_sku == sku {
                         continue;
@@ -67,7 +150,7 @@ impl crate::world::World {
                         meta.collection.is_some() && peer.collection == meta.collection;
                     if peer.category == meta.category || same_collection {
                         let entry = supply_shocks.entry(peer_sku.clone()).or_insert(0);
-                        *entry = entry.saturating_add(shock);
+                        *entry = entry.saturating_add(peer_shock);
                     }
                 }
             }
@@ -78,20 +161,34 @@ impl crate::world::World {
         let day = u64::try_from(tick_end_ms.div_euclid(86_400_000)).unwrap_or(0);
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
-        let config = &self.rules.valuation;
-        let world_seed = self.seed;
+        let config = self.rules.valuation.clone();
+        let volatility_config = self.rules.simulation.volatility.clone();
+        let min_price = self.rules.valuation.reference.min_price_cents.max(1);
         let sku_keys: Vec<String> = self.market.skus.keys().cloned().collect();
         let best_books = valuation::top_of_book_by_sku(&self.market);
-        let seeds = &self.market.seeds;
-        let skus = &mut self.market.skus;
         for sku in sku_keys {
-            let Some(seed) = seeds.get(&sku) else {
+            let Some(seed) = self.market.seed(&sku).cloned() else {
+                continue;
+            };
+            let seed_override = self
+                .market
+                .skus
+                .get(&sku)
+                .map(|state| state.seed_price_cents)
+                .filter(|value| *value > 0);
+            let Ok(baseline) = self.derived_market_baseline_with_seed(&sku, seed_override) else {
                 continue;
             };
             let (best_bid, best_ask) = best_books.get(&sku).copied().unwrap_or((None, None));
-            if let Some(state) = skus.get_mut(&sku) {
-                valuation::reprice_daily(state, world_seed, &sku, day, config);
-                valuation::revert_reference_tick(state, config);
+            if let Some(state) = self.market.skus.get_mut(&sku) {
+                valuation::dynamics::update_touched_dynamics(
+                    state,
+                    &baseline,
+                    &volatility_config,
+                    min_price,
+                    tick_index,
+                );
+                state.last_reference_day = day;
                 if state.fvm_update_tick != tick_index {
                     state.fvm_update_tick = tick_index;
                     state.fvm_tick_start_cents = state.fvm_cents.max(1);
@@ -102,13 +199,18 @@ impl crate::world::World {
                     best_bid,
                     best_ask,
                     state.vault_quote_cents,
-                    config,
+                    &config,
                 );
-                let _ = valuation::update_fvm_target(state, target.target_cents, config);
+                let _ = valuation::update_fvm_target(state, target.target_cents, &config);
             }
         }
         self.on_market_maker_tick(tick_end_ms);
+        self.requote_liquidity(tick_end_ms);
         self.on_auto_buy_tick(tick_end_ms);
+        self.cancel_overpriced_automated_buy_orders_tick(tick_end_ms);
+        self.cancel_undervalued_automated_sell_orders_tick(tick_end_ms);
+        self.cancel_overpriced_automated_wanted_ads_tick(tick_end_ms);
+        self.prune_touched_market_states();
     }
 
     fn apply_shock_internal(&mut self, sku: &str, delta_bps: i64) -> Result<i64, WorldError> {
@@ -149,16 +251,17 @@ impl crate::world::World {
             valuation::apply_shock(state, delta_bps, config);
             state.reference_price_cents
         };
-        let Some(seed) = self.market.seeds.get(sku) else {
+        let market = &mut *self.market;
+        let Some(seed) = market.seeds.get(sku).cloned() else {
             return Ok(reference);
         };
         let (best_bid, best_ask) = match books {
             Some(books) => books.get(sku).copied().unwrap_or((None, None)),
-            None => valuation::top_of_book(&self.market, sku, None),
+            None => valuation::top_of_book(market, sku, None),
         };
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(self.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
-        if let Some(state) = self.market.skus.get_mut(sku) {
+        if let Some(state) = market.skus.get_mut(sku) {
             if state.fvm_update_tick != tick_index {
                 state.fvm_update_tick = tick_index;
                 state.fvm_tick_start_cents = state.fvm_cents.max(1);
@@ -256,7 +359,44 @@ impl crate::world::World {
         side: crate::market::OrderSide,
         related_ids: Vec<String>,
         fee_cents: i64,
-        _now_ms: i64,
+        now_ms: i64,
+    ) -> Result<crate::tape::TapeEntry, WorldError> {
+        self.record_venue_print_with_reference_impact(
+            sku,
+            qty,
+            unit_price_cents,
+            gross_cents,
+            venue,
+            buyer_id,
+            seller_id,
+            side,
+            related_ids,
+            fee_cents,
+            true,
+            now_ms,
+        )
+    }
+
+    /// Same tape/candle/volume/FVM-visible print path with an explicit toggle
+    /// for reference impact. Promo Vault retail prices are derived from
+    /// reference, so feeding them back through `apply_tape_print` creates a
+    /// self-referential devaluation loop; promo prints keep the tape/candles
+    /// actual price but skip `apply_tape_print`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_venue_print_with_reference_impact(
+        &mut self,
+        sku: &str,
+        qty: u64,
+        unit_price_cents: i64,
+        gross_cents: i64,
+        venue: Venue,
+        buyer_id: &str,
+        seller_id: &str,
+        side: crate::market::OrderSide,
+        related_ids: Vec<String>,
+        fee_cents: i64,
+        apply_reference_impact: bool,
+        now_ms: i64,
     ) -> Result<crate::tape::TapeEntry, WorldError> {
         if !self.market.seeds.contains_key(sku) {
             return Err(WorldError::InvalidSku(sku.to_string()));
@@ -278,11 +418,21 @@ impl crate::world::World {
             related_ids,
             fee_cents,
         });
-        self.apply_venue_print_effect(sku, qty, unit_price_cents, gross_cents, venue, side)?;
+        self.apply_venue_print_effect(
+            sku,
+            qty,
+            unit_price_cents,
+            gross_cents,
+            venue,
+            side,
+            apply_reference_impact,
+        )?;
         self.emit_venue_print_signals(&entry, trade_id);
+        self.cancel_overpriced_automated_buy_orders_for_sku(sku, now_ms);
         Ok(entry)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_venue_print_effect(
         &mut self,
         sku: &str,
@@ -291,6 +441,7 @@ impl crate::world::World {
         gross_cents: i64,
         venue: Venue,
         side: crate::market::OrderSide,
+        apply_reference_impact: bool,
     ) -> Result<(), WorldError> {
         let ticks = self.rules.tick_ms.max(1);
         let world_time = self.world_time_ms;
@@ -298,6 +449,7 @@ impl crate::world::World {
         let config = &self.rules.valuation;
         let tick_index = u64::try_from(world_time.div_euclid(ticks)).unwrap_or(0);
         let state = self.market.ensure_state(sku)?;
+        state.last_dynamics_tick = tick_index;
         state.last_price_cents = Some(unit_price_cents);
         state.last_trade_time_ms = Some(world_time);
         state.volume_qty = state.volume_qty.saturating_add(qty);
@@ -333,17 +485,19 @@ impl crate::world::World {
             gross_cents,
             32,
         );
-        valuation::apply_tape_print(
-            state,
-            &tier,
-            &PrintImpact {
-                venue,
-                side,
-                unit_price_cents,
-                gross_cents,
-            },
-            config,
-        );
+        if apply_reference_impact {
+            valuation::apply_tape_print(
+                state,
+                &tier,
+                &PrintImpact {
+                    venue,
+                    side,
+                    unit_price_cents,
+                    gross_cents,
+                },
+                config,
+            );
+        }
         if state.fvm_update_tick != tick_index {
             state.fvm_update_tick = tick_index;
             state.fvm_tick_start_cents = state.fvm_cents.max(1);

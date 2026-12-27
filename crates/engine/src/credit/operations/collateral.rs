@@ -90,6 +90,13 @@ impl World {
         }
         let mut trial = self.clone();
         trial.credit_sync_actor(actor_id, now_ms);
+        for id in &request.instance_ids {
+            if trial.interbank_loan_holds_instance(actor_id, id) {
+                return Err(WorldError::CollateralLocked {
+                    item_id: id.clone(),
+                });
+            }
+        }
         let Some(account) = trial.credit.accounts.get(actor_id) else {
             return Err(WorldError::CreditNoLoan);
         };
@@ -181,7 +188,7 @@ impl World {
                         stack.origin_source.clone()
                     };
                     let freed =
-                        trial.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+                        trial.construct_stack_with_metadata(crate::inventory::StackMintSpec {
                             owner_id: actor_id.to_string(),
                             sku: sku.clone(),
                             qty: take,

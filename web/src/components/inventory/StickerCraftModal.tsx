@@ -18,6 +18,10 @@ import { formatQty, formatUsd, pluralize } from '../../lib/format'
 import { invalidateItemSystems } from '../../lib/invalidation'
 import { isAvailableForNonMarket } from '../../lib/locks'
 import { itemDisplayName } from '../../lib/skuDisplay'
+import {
+  stickerIneligibleReason,
+  stickerSlotsAllowed,
+} from '../../lib/stickerSlots'
 import { StickerCraftSummary } from './StickerCraftSummary'
 import { StickerSlotPreview } from './StickerSlotPreview'
 import { StickerSuccessView } from './StickerSuccessView'
@@ -29,13 +33,11 @@ import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, InlineError } from '../ui/States'
 import { useToast } from '../ui/ToastContext'
 
-const TOTAL_SLOTS = 4
-
 /**
- * Sticker craft modal: apply 1–4 stickers from owned stacks to empty slots of
- * an unlocked unique instance. Preview shows slot plan, basis change and
- * collector uplift; applied stickers can only be removed by destructive
- * scraping from the item inspect panel (destroyed with no refund).
+ * Sticker craft modal: apply 1–5 stickers from owned stacks to empty slots of
+ * an unlocked eligible weapon skin instance. Preview shows slot plan, basis
+ * change and collector uplift; applied stickers can only be removed by
+ * destructive scraping from the item inspect panel (destroyed with no refund).
  */
 export function StickerCraftModal({
   open,
@@ -50,8 +52,10 @@ export function StickerCraftModal({
   const toast = useToast()
   const instanceId = instance?.instance_id ?? instance?.id ?? ''
   const existingStickers = instance?.stickers ?? []
-  const [slotsTotal, setSlotsTotal] = useState(TOTAL_SLOTS)
-  const freeSlots = Math.max(0, slotsTotal - existingStickers.length)
+  const allowedSlots = stickerSlotsAllowed(instance ?? {})
+  const ineligibleReason = instance ? stickerIneligibleReason(instance) : null
+  const [slotsTotal, setSlotsTotal] = useState(allowedSlots)
+  const freeSlots = slotsTotal <= 0 ? 0 : Math.max(0, slotsTotal - existingStickers.length)
   const [search, setSearch] = useState('')
   const [selection, setSelection] = useState<Record<string, number>>({})
   const [submitting, setSubmitting] = useState(false)
@@ -62,7 +66,7 @@ export function StickerCraftModal({
     { group_by: 'none', kind: 'stack', category: 'stickers' },
     open && Boolean(instance),
   )
-  const stickerStacks = useMemo(
+  const searchableStacks = useMemo(
     () =>
       (stacksQuery.data?.items ?? [])
         .filter(
@@ -75,13 +79,24 @@ export function StickerCraftModal({
         .sort((a, b) => a.name.localeCompare(b.name)),
     [stacksQuery.data?.items],
   )
+  const stickerStacks = searchableStacks
+  const stickerNames = useMemo(
+    () =>
+      Object.fromEntries(
+        stickerStacks.map((stack) => [
+          stack.sku,
+          itemDisplayName({ name: stack.name, base_name: stack.base_name, sku: stack.sku }),
+        ]),
+      ),
+    [stickerStacks],
+  )
 
-  useResetOnChange(`${open}:${instanceId}`, () => {
+  useResetOnChange(`${open}:${instanceId}:${allowedSlots}`, () => {
     setSelection({})
     setSearch('')
     setApplyError(null)
     setSuccess(null)
-    setSlotsTotal(TOTAL_SLOTS)
+    setSlotsTotal(allowedSlots)
   })
 
   const requestLines = useMemo(
@@ -105,7 +120,7 @@ export function StickerCraftModal({
     previewKey,
     () => itemSystemsApi.stickerPreview(instanceId, { stickers: requestLines }),
     0,
-    (data) => setSlotsTotal(data.slots_total || TOTAL_SLOTS),
+    (data) => setSlotsTotal(data.slots_total > 0 ? data.slots_total : allowedSlots),
   )
   const previewFresh = preview != null && !previewLoading
   const activePreview = previewFresh ? preview : null
@@ -196,7 +211,9 @@ export function StickerCraftModal({
       description={
         success
           ? undefined
-          : `${instance.name} · ${existingStickers.length}/${slotsTotal} slots used · ${freeSlots} free slot${freeSlots === 1 ? '' : 's'}`
+          : slotsTotal <= 0
+            ? `${instance.name} · ${ineligibleReason ?? 'Stickers cannot be applied to this item.'}`
+            : `${instance.name} · ${existingStickers.length}/${slotsTotal} slots used · ${freeSlots} free slot${freeSlots === 1 ? '' : 's'}`
       }
       size="lg"
       footer={
@@ -214,6 +231,7 @@ export function StickerCraftModal({
               onClick={() => void apply()}
               loading={submitting || (previewLoading && totalSelected > 0)}
               disabled={
+                slotsTotal <= 0 ||
                 totalSelected === 0 ||
                 totalSelected > freeSlots ||
                 !activePreview ||
@@ -230,7 +248,13 @@ export function StickerCraftModal({
       }
     >
       {success ? (
-        <StickerSuccessView result={success} existingStickers={existingStickers} slotsTotal={slotsTotal} />
+        <StickerSuccessView
+          result={success}
+          existingStickers={existingStickers}
+          slotsTotal={slotsTotal}
+          stickerPreviews={instance.sticker_previews}
+          stickerNames={stickerNames}
+        />
       ) : (
         <div className="space-y-4">
           <StickerSlotPreview
@@ -240,9 +264,15 @@ export function StickerCraftModal({
             totalSelected={totalSelected}
             freeSlots={freeSlots}
             slotsTotal={slotsTotal}
+            stickerPreviews={instance.sticker_previews}
+            stickerNames={stickerNames}
           />
 
-          {freeSlots <= 0 ? (
+          {slotsTotal <= 0 ? (
+            <p className="rounded-card border border-warn/25 bg-warn/8 p-3 text-xs text-warn">
+              {ineligibleReason ?? 'Stickers cannot be applied to this item.'}
+            </p>
+          ) : freeSlots <= 0 ? (
             <p className="rounded-card border border-warn/25 bg-warn/8 p-3 text-xs text-warn">
               All {slotsTotal} sticker slots on this instance are already filled. Scrape an applied
               sticker from the item inspect Overview to free a slot — scraping destroys it with no
@@ -354,6 +384,8 @@ export function StickerCraftModal({
                 previewLoading={previewLoading}
                 activePreview={activePreview}
                 previewError={previewError}
+                stickerPreviews={instance.sticker_previews}
+                stickerNames={stickerNames}
               />
             </div>
           )}

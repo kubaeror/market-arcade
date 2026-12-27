@@ -40,6 +40,7 @@ impl World {
     /// Legacy snapshots pick up newly added campaign/boom templates, hero
     /// campaigns and a bootstrap boom without resetting the world.
     pub fn hydrate_world_content(&mut self, content: &domain::content::ContentBundle) {
+        self.agent_identities = content.agent_identities.clone().into();
         if let Some(value) = content.raw("events") {
             let parsed = super::content::parse_events_content(value);
             // Content templates are static definitions: refresh stale snapshots

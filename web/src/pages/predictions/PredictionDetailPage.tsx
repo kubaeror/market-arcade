@@ -1,8 +1,10 @@
+import { useMemo } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft, ChevronRight, Clock3, Droplets, Gavel, Scale, TrendingUp } from 'lucide-react'
 
 import { isApiError } from '../../api/client'
 import { useMe } from '../../hooks/queries'
+import { useCatalogNames } from '../../hooks/useCatalogNames'
 import {
   usePredictionDetail,
   usePredictionHistory,
@@ -46,6 +48,20 @@ export function PredictionDetailPage() {
   const positionsQuery = usePredictionPositions(true)
   const meQuery = useMe(true)
   const worldNow = useWorldNow()
+  const paramSkus = useMemo(() => {
+    const params = detailQuery.data?.market.params
+    if (!params) {
+      return []
+    }
+    const skus: string[] = []
+    for (const [key, value] of Object.entries(params)) {
+      if ((key === 'sku' || key.endsWith('_sku')) && typeof value === 'string' && value.trim()) {
+        skus.push(value.trim())
+      }
+    }
+    return skus
+  }, [detailQuery.data?.market.params])
+  const paramNames = useCatalogNames(paramSkus)
 
   if (detailQuery.isLoading && !detailQuery.data) {
     return (
@@ -280,7 +296,7 @@ export function PredictionDetailPage() {
                 {market.params && Object.keys(market.params).length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {Object.entries(market.params)
-                      .map(([key, value]) => [key, formatPredictionParam(key, value)] as const)
+                      .map(([key, value]) => [key, formatPredictionParam(key, value, paramNames)] as const)
                       .filter(([, value]) => value != null)
                       .slice(0, 8)
                       .map(([key, value]) => (

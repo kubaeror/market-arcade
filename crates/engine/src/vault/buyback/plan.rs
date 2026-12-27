@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::BuybackRequest;
 use crate::error::WorldError;
 use crate::vault::intake::QuotaSummary;
+use crate::vault::offers::{VaultBuybackSelection, validate_offer_generation};
 use crate::vault::pricing::{instance_quote, sku_quote};
 use crate::vault::state::IntakeState;
 
@@ -21,6 +22,62 @@ pub(super) struct PlannedBuybackLine {
     pub(super) retail_sale_cents: i64,
     pub(super) intake_state: IntakeState,
     pub(super) category_state: IntakeState,
+    pub(super) selected_offer_id: Option<u32>,
+}
+
+fn validate_selection_line(
+    world: &crate::world::World,
+    profile_id: &str,
+    sku: &str,
+    index: usize,
+    selection: &VaultBuybackSelection,
+    qty: u64,
+    unit_price_cents: i64,
+) -> Result<Option<u32>, WorldError> {
+    let Some(line) = selection.line(index) else {
+        return Ok(None);
+    };
+    let book = world.vault_offer_book(sku, Some(profile_id))?;
+    let requested = line.offer_id.unwrap_or(0);
+    validate_offer_generation(book.generation, line.expected_generation, requested)?;
+    if let Some(offer_id) = line.offer_id {
+        let Some(level) = book
+            .bid_levels
+            .iter()
+            .find(|level| level.offer_id == offer_id)
+        else {
+            return Err(WorldError::VaultOfferStale {
+                offer_id,
+                reason: "unknown_offer".to_string(),
+            });
+        };
+        if qty > level.qty {
+            return Err(WorldError::VaultOfferStale {
+                offer_id,
+                reason: "insufficient_level_qty".to_string(),
+            });
+        }
+        if line
+            .min_price_cents
+            .is_some_and(|min| unit_price_cents < min)
+        {
+            return Err(WorldError::VaultOfferStale {
+                offer_id,
+                reason: "price_below_limit".to_string(),
+            });
+        }
+        return Ok(Some(offer_id));
+    }
+    if line
+        .min_price_cents
+        .is_some_and(|min| unit_price_cents < min)
+    {
+        return Err(WorldError::VaultOfferStale {
+            offer_id: book.bid_levels.first().map_or(0, |level| level.offer_id),
+            reason: "price_below_limit".to_string(),
+        });
+    }
+    Ok(None)
 }
 
 pub(super) struct BuybackPlan {
@@ -35,6 +92,7 @@ pub(super) fn plan_buyback(
     world: &crate::world::World,
     profile_id: &str,
     request: &BuybackRequest,
+    selection: &VaultBuybackSelection,
 ) -> Result<BuybackPlan, WorldError> {
     if request.items.is_empty() {
         return Err(WorldError::InvalidQty(
@@ -163,6 +221,15 @@ pub(super) fn plan_buyback(
                     sku: instance.sku.clone(),
                 });
             }
+            let selected_offer_id = validate_selection_line(
+                world,
+                profile_id,
+                &instance.sku,
+                index,
+                selection,
+                1,
+                unit_price,
+            )?;
             *planned_sku_units.entry(instance.sku.clone()).or_insert(0) += 1;
             lines.push((
                 index,
@@ -177,6 +244,7 @@ pub(super) fn plan_buyback(
                     retail_sale_cents: quote.sale_cents,
                     intake_state: availability.intake_state,
                     category_state: availability.category_state,
+                    selected_offer_id,
                 },
             ));
         } else {
@@ -294,6 +362,9 @@ pub(super) fn plan_buyback(
             {
                 return Err(WorldError::VaultIntakeFull { sku });
             }
+            let selected_offer_id = validate_selection_line(
+                world, profile_id, &sku, index, selection, qty, unit_price,
+            )?;
             *planned_sku_units.entry(sku.clone()).or_insert(0) += qty;
             lines.push((
                 index,
@@ -309,6 +380,7 @@ pub(super) fn plan_buyback(
                     retail_sale_cents: quote.sale_cents,
                     intake_state: availability.intake_state,
                     category_state: availability.category_state,
+                    selected_offer_id,
                 },
             ));
         }

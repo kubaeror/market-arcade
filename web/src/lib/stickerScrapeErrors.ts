@@ -5,6 +5,8 @@ import { itemDisplayName, skuDisplayName } from './skuDisplay'
 export interface StickerScrapeErrorContext {
   entry: Pick<InventoryItem, 'name' | 'base_name' | 'sku' | 'base_id'>
   stickerSku: string
+  /** Optional catalog/preview display name resolved by the caller. */
+  stickerName?: string | null
   /** Zero-based slot used by the API; user-facing copy is 1-based. */
   slot: number
 }
@@ -23,7 +25,7 @@ const STALE_SCRAPE_ERROR_CODES = new Set([
  */
 export function stickerScrapeErrorMessage(
   error: unknown,
-  { entry, stickerSku, slot }: StickerScrapeErrorContext,
+  { entry, stickerSku, stickerName: resolvedStickerName, slot }: StickerScrapeErrorContext,
 ): string {
   const instanceName = itemDisplayName({
     name: entry.name,
@@ -31,7 +33,7 @@ export function stickerScrapeErrorMessage(
     sku: entry.sku,
     base_id: entry.base_id,
   })
-  const stickerName = skuDisplayName(stickerSku)
+  const stickerName = resolvedStickerName?.trim() || skuDisplayName(stickerSku)
   const slotNumber = slot + 1
 
   if (isApiError(error)) {
@@ -39,6 +41,9 @@ export function stickerScrapeErrorMessage(
       case 'invalid_sticker_scrape':
         return `${stickerName} is no longer in slot ${slotNumber} of ${instanceName}. The item may have changed — refresh and try again.`
       case 'invalid_sticker_craft':
+        if (/cannot hold stickers/i.test(error.message)) {
+          return 'Knives, gloves and agents cannot hold stickers.'
+        }
         return `${instanceName} cannot have stickers changed right now. Refresh the item and try again.`
       case 'item_locked':
         return `${instanceName} is locked on Vault/Trade, so its stickers cannot be scraped. Refresh the item to see its current status.`

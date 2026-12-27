@@ -109,6 +109,12 @@ impl World {
     ///
     /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
     pub fn indicative_book(&self, sku: &str) -> Result<Option<IndicativeBook>, WorldError> {
+        if self.rules.simulation.population.enabled {
+            // Account-backed executable liquidity replaces the display-only
+            // indicative fallback whenever simulation is enabled.
+            self.market.require_seed(sku)?;
+            return Ok(None);
+        }
         build_indicative_book(self, sku)
     }
 }
@@ -222,12 +228,10 @@ pub(crate) fn compute_quote_anchor(
     let seed = world.market.require_seed(sku)?;
     let config = &world.rules.market_maker;
     let state = world.market.skus.get(sku);
-    // Anchor the synthetic ladder on the effective stored FVM (no order-book
-    // rescan): persisted SkuMarketState::fvm_cents when materialized, else
-    // the effective seeded catalog/PriceBook price (seeded FVM).
-    let fvm_anchor_cents = state
-        .map_or(seed.seed_price_cents, |state| state.fvm_cents)
-        .max(1);
+    let derived = world.derived_market_state(sku)?;
+    // Anchor the synthetic ladder on the effective FVM (touched precedence,
+    // else derived all-SKU process) without any order-book rescan.
+    let fvm_anchor_cents = derived.fvm_cents.max(1);
     let persisted_tier = world.market.supply_tiers.get(sku).copied();
     let tier_index = persisted_tier.map_or_else(
         || fallback_tier_index(&seed.liquidity_tier),
@@ -247,8 +251,13 @@ pub(crate) fn compute_quote_anchor(
         .copied()
         .map_or(0, |value| i64::try_from(value).unwrap_or(i64::MAX));
     let (confidence, confidence_penalty) = confidence_for(world, sku, config);
+    let volatility_cap = i64::try_from(config.volatility_spread_bps)
+        .unwrap_or(i64::MAX)
+        .max(0);
     let volatility_penalty =
-        volatility_component_bps(world, state, fvm_anchor_cents, config.volatility_spread_bps);
+        volatility_component_bps(world, state, fvm_anchor_cents, config.volatility_spread_bps)
+            .max(derived.volatility_bps.max(0))
+            .clamp(0, volatility_cap);
     let raw_spread = base_spread
         .saturating_add(supply_penalty)
         .saturating_add(confidence_penalty)

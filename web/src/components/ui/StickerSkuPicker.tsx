@@ -6,7 +6,7 @@ import { marketApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useSkuLookup } from '../../hooks/useSkuLookup'
-import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { Button } from './Button'
 import { ItemImage } from './ItemImage'
 import { SearchInput } from './SearchInput'
@@ -48,8 +48,7 @@ export function StickerSkuPicker({
   const lookup = useSkuLookup(value ? [value] : [], undefined, Boolean(value))
   const selected = value ? lookup.get(value) : undefined
   const selectedLabel = value
-    ? itemDisplayName({ name: selected?.name, base_name: selected?.base_name, sku: value }) ||
-      skuDisplayName(value)
+    ? itemDisplayName({ name: selected?.name, base_name: selected?.base_name, sku: value })
     : ''
   const results = useMemo(() => resultsQuery.data?.items ?? [], [resultsQuery.data?.items])
 

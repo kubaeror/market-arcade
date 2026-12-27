@@ -145,9 +145,10 @@ pub struct HallCraftEntry {
     pub pattern_tier: Option<String>,
     /// Number of applied stickers.
     pub sticker_count: usize,
-    /// Configured sticker slots per instance (`1..=4`).
+    /// Configured sticker slots per instance (`5` on eligible weapon skins,
+    /// `0` on knives, gloves and agents).
     pub sticker_slots_total: u8,
-    /// True when every configured slot is filled with the same sticker SKU
+    /// True when every allowed slot is filled with the same sticker SKU
     /// (the engine grants a full-set bonus for this shape).
     pub full_set_bonus: bool,
     /// True when at least four stickers are applied (4-sticker combo).

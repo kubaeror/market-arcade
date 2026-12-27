@@ -120,21 +120,31 @@ impl World {
         if code.remaining_redemptions() == 0 {
             return Err(WorldError::CodeLimitReached);
         }
-        let current_balance = profile.balance(code.wallet);
-        let new_balance = current_balance
+        profile
+            .balance(code.wallet)
             .checked_add(code.amount_cents)
             .ok_or_else(|| WorldError::InvalidAmount("balance overflow".to_string()))?;
-        let external_total = profile
+        profile
             .external_inflow_cents
             .checked_add(code.amount_cents)
             .ok_or_else(|| WorldError::InvalidAmount("external inflow overflow".to_string()))?;
         let world_time_ms = self.world_time_ms;
+        let ledger_entry_id = crate::economy::fund_external_contribution_with_ledger(
+            self,
+            profile_id,
+            code.wallet,
+            code.amount_cents,
+            crate::economy::ExternalFundingKind::Other,
+            LedgerKind::CodeRedeem,
+            Some(code.code.clone()),
+            "Code redeemed",
+            now_ms,
+        )?
+        .unwrap_or(0);
         let notification_id = {
             let profile = self
                 .profile_mut(profile_id)
                 .ok_or(WorldError::ProfileNotFound)?;
-            *profile.balances.get_mut(code.wallet) = new_balance;
-            profile.external_inflow_cents = external_total;
             let notification_id = profile.push_notification(
                 now_ms,
                 world_time_ms,
@@ -153,16 +163,6 @@ impl World {
             );
             notification_id
         };
-        let ledger_entry_id = self.push_ledger(
-            profile_id,
-            code.wallet,
-            code.amount_cents,
-            new_balance,
-            LedgerKind::CodeRedeem,
-            Some(code.code.clone()),
-            "Code redeemed",
-            now_ms,
-        );
         let remaining_redemptions = {
             let stored = self
                 .codes

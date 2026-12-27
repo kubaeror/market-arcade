@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Package, RotateCcw } from 'lucide-react'
 
@@ -9,6 +9,8 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import { applyInventoryChips } from '../../lib/inventory'
+import { isAvailableForMarket, isAvailableForNonMarket } from '../../lib/locks'
+import { isItemTradable } from '../../lib/tradability'
 import {
   DEFAULT_INVENTORY_FILTERS,
   inventoryFiltersToApiParams,
@@ -91,9 +93,9 @@ export function InventoryPage() {
     certifyOpen,
     setCertifyOpen,
     certifyEntry,
-    bulkLinksOpen,
-    setBulkLinksOpen,
-    bulkLinks,
+    bulkListOpen,
+    setBulkListOpen,
+    bulkListEntries,
     cancelOpen,
     setCancelOpen,
     cancelEntries,
@@ -101,6 +103,7 @@ export function InventoryPage() {
     basketBusy,
     openSell,
     openMove,
+    openBulkList,
     openSellFromDrawer,
     openMoveFromDrawer,
     openStickerFromDrawer,
@@ -112,7 +115,6 @@ export function InventoryPage() {
     openCancelOrders,
   } = useInventoryActions()
 
-  const filterSignature = searchParams.toString()
   const {
     selectMode,
     selectedIds,
@@ -120,9 +122,113 @@ export function InventoryPage() {
     selectedEntries,
     toggleEntry,
     toggleTile,
+    setGroupSelection,
     selectAllFiltered,
     handleSelectMode,
-  } = useInventorySelection(filterSignature, items, filteredEntries)
+  } = useInventorySelection(items, filteredEntries)
+
+  const modalOpen =
+    filtersOpen ||
+    detailEntry != null ||
+    sellOpen ||
+    moveOpen ||
+    stickerOpen ||
+    certifyOpen ||
+    rulesOpen ||
+    bulkListOpen ||
+    cancelOpen
+
+  useEffect(() => {
+    if (!selectMode) {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (modalOpen) {
+        return
+      }
+      const key = event.key.toLowerCase()
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && key === 'a') {
+        event.preventDefault()
+        selectAllFiltered()
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        if (selectedEntries.length > 0) {
+          setSelectedIds(new Set())
+        } else {
+          handleSelectMode()
+        }
+        return
+      }
+      if (!event.altKey || event.ctrlKey || event.metaKey) {
+        return
+      }
+      if (key === 'l') {
+        event.preventDefault()
+        if (
+          selectedEntries.length > 0 &&
+          selectedEntries.every(
+            (entry) => isItemTradable(entry) && isAvailableForMarket(entry, worldTimeMs),
+          )
+        ) {
+          openBulkList(selectedEntries)
+        }
+        return
+      }
+      if (key === 'm') {
+        event.preventDefault()
+        if (selectedEntries.length > 0) {
+          openMove(selectedEntries)
+        }
+        return
+      }
+      if (key === 'v') {
+        event.preventDefault()
+        if (
+          selectedEntries.length > 0 &&
+          selectedEntries.every(
+            (entry) =>
+              isItemTradable(entry) && isAvailableForNonMarket(entry, worldTimeMs),
+          )
+        ) {
+          openSell(selectedEntries)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    bulkListOpen,
+    cancelOpen,
+    certifyOpen,
+    detailEntry,
+    filtersOpen,
+    handleSelectMode,
+    modalOpen,
+    moveOpen,
+    openBulkList,
+    openMove,
+    openSell,
+    rulesOpen,
+    selectAllFiltered,
+    selectMode,
+    selectedEntries,
+    sellOpen,
+    setSelectedIds,
+    stickerOpen,
+    worldTimeMs,
+  ])
 
   const summary = useMemo(
     () => buildInventorySummary(data, filteredEntries, filters.chips.length),
@@ -248,6 +354,7 @@ export function InventoryPage() {
                   onToggleTile={toggleTile}
                   onOpenEntry={setDetailEntry}
                   worldTimeMs={worldTimeMs}
+                  onSelectSubset={setGroupSelection}
                 />
               ) : (
                 <InventoryGroupedSections
@@ -259,6 +366,7 @@ export function InventoryPage() {
                   onToggleTile={toggleTile}
                   onOpenEntry={setDetailEntry}
                   worldTimeMs={worldTimeMs}
+                  onSelectSubset={setGroupSelection}
                 />
               )}
             </div>
@@ -274,7 +382,7 @@ export function InventoryPage() {
               onSellToVault={openSell}
               onMove={openMove}
               onSellToMarket={sellToMarket}
-              onList={sellToMarket}
+              onList={openBulkList}
               onOpenContainers={(entries) => {
                 const skus = new Set(entries.map((entry) => entry.sku))
                 navigate(
@@ -341,9 +449,9 @@ export function InventoryPage() {
         rulesOpen={rulesOpen}
         onCloseRules={() => setRulesOpen(false)}
         items={items}
-        bulkLinksOpen={bulkLinksOpen}
-        onCloseBulkLinks={() => setBulkLinksOpen(false)}
-        bulkLinks={bulkLinks}
+        bulkListOpen={bulkListOpen}
+        onCloseBulkList={() => setBulkListOpen(false)}
+        bulkListEntries={bulkListEntries}
         cancelOpen={cancelOpen}
         onCloseCancel={() => setCancelOpen(false)}
         onConfirmCancelOrders={() => void confirmCancelOrders()}

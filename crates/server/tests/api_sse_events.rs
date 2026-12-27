@@ -483,6 +483,97 @@ async fn sse_slow_lagged_client_receives_resync_required() {
 }
 
 #[tokio::test]
+async fn sse_coalesces_revision_burst_delivers_final_revision_and_resumes_without_loss() {
+    let (app, state) = test_app(206).await;
+    let revision = state.world.lock().await.revision;
+    let mut reader = SseReader::open(&app, None).await;
+    let initial = reader.next_frame().await;
+    let epoch = initial.epoch();
+
+    // Burst of 100 coalescible revision events buffered before the subscriber reads.
+    for index in 1..=100_u64 {
+        state.broadcast(json!({
+            "type": "revision",
+            "revision": revision + index,
+            "reason": format!("burst_{index}"),
+            "coalesce": true
+        }));
+    }
+    let coalesced = reader.next_frame().await;
+    assert_eq!(coalesced.id_str(), format!("{epoch}-100"));
+    assert_eq!(coalesced.data["revision"], revision + 100);
+    assert_eq!(coalesced.data["reason"], "burst_100");
+    let coalesced_total = state.event_hub.coalesced_events_total();
+    assert!(coalesced_total >= 99, "coalesced {coalesced_total}");
+
+    // Resume from the final delivered revision: no duplicate, next event exact.
+    drop(reader);
+    let mut resumed = SseReader::open(&app, Some(&format!("{epoch}-100"))).await;
+    state.broadcast(json!({
+        "type": "revision",
+        "revision": revision + 101,
+        "reason": "after_burst",
+        "coalesce": true
+    }));
+    let next = resumed.next_frame().await;
+    assert_eq!(next.id_str(), format!("{epoch}-101"));
+    assert_eq!(next.data["reason"], "after_burst");
+    assert_eq!(next.data["revision"], revision + 101);
+
+    // Non-coalescible events between revisions are never dropped/reordered.
+    drop(resumed);
+    let mut mixed = SseReader::open(&app, None).await;
+    let mixed_epoch = mixed.next_frame().await.epoch();
+    state.broadcast(json!({
+        "type": "revision",
+        "revision": revision + 102,
+        "reason": "mixed_first",
+        "coalesce": true
+    }));
+    state.broadcast(json!({
+        "type": "notification",
+        "revision": revision + 102,
+        "profile_id": "p_0001",
+        "notification": {"id": 9, "kind": "test", "title": "T", "message": "M"}
+    }));
+    state.broadcast(json!({
+        "type": "revision",
+        "revision": revision + 103,
+        "reason": "mixed_mid",
+        "coalesce": true
+    }));
+    state.broadcast(json!({
+        "type": "revision",
+        "revision": revision + 104,
+        "reason": "mixed_last",
+        "coalesce": true
+    }));
+    let first = mixed.next_frame().await;
+    assert_eq!(first.id_str(), format!("{mixed_epoch}-102"));
+    assert_eq!(first.data["reason"], "mixed_first");
+    let notification = mixed.next_frame().await;
+    assert_eq!(notification.id_str(), format!("{mixed_epoch}-103"));
+    assert_eq!(notification.data["type"], "notification");
+    assert_eq!(notification.data["notification"]["id"], 9);
+    let last = mixed.next_frame().await;
+    assert_eq!(last.id_str(), format!("{mixed_epoch}-105"));
+    assert_eq!(last.data["reason"], "mixed_last");
+    assert_eq!(last.data["revision"], revision + 104);
+
+    // Replay ring still contains every published event (resume from before burst).
+    let mut replay = SseReader::open(&app, Some(&format!("{mixed_epoch}-102"))).await;
+    let replayed_notification = replay.next_frame().await;
+    assert_eq!(replayed_notification.id_str(), format!("{mixed_epoch}-103"));
+    assert_eq!(replayed_notification.data["type"], "notification");
+    let replayed_mid = replay.next_frame().await;
+    assert_eq!(replayed_mid.id_str(), format!("{mixed_epoch}-104"));
+    assert_eq!(replayed_mid.data["reason"], "mixed_mid");
+    let replayed_last = replay.next_frame().await;
+    assert_eq!(replayed_last.id_str(), format!("{mixed_epoch}-105"));
+    assert_eq!(replayed_last.data["reason"], "mixed_last");
+}
+
+#[tokio::test]
 async fn sse_replay_ring_is_bounded_and_eviction_resyncs() {
     let store = Arc::new(MemoryWorldStore::new());
     let (app, state) = test_app_with_store(205, Arc::clone(&store)).await;

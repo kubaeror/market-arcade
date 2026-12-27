@@ -215,18 +215,18 @@ export function buildAutoBuyRequest(
   if (minStickers === 'invalid' || maxStickers === 'invalid') {
     return { error: 'Sticker counts must be whole numbers.' }
   }
-  if (minStickers != null && minStickers > 4) {
-    return { error: 'Min stickers cannot exceed 4.' }
+  if (minStickers != null && minStickers > 5) {
+    return { error: 'Min stickers cannot exceed 5.' }
   }
-  if (maxStickers != null && maxStickers > 4) {
-    return { error: 'Max stickers cannot exceed 4.' }
+  if (maxStickers != null && maxStickers > 5) {
+    return { error: 'Max stickers cannot exceed 5.' }
   }
   if (minStickers != null && maxStickers != null && minStickers > maxStickers) {
     return { error: 'Min stickers cannot exceed max stickers.' }
   }
   const stickerSlot = parseOptionalInt(form.requiredStickerSlot)
-  if (stickerSlot === 'invalid' || (stickerSlot != null && stickerSlot > 3)) {
-    return { error: 'Sticker slot must be 0, 1, 2 or 3.' }
+  if (stickerSlot === 'invalid' || (stickerSlot != null && stickerSlot > 4)) {
+    return { error: 'Sticker slot must be 0, 1, 2, 3 or 4.' }
   }
   let expiresAtMs: number | null = null
   const expiresTrimmed = form.expiresHours.trim()

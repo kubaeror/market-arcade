@@ -32,21 +32,32 @@ fn hash_range(seed: u64, label: &str, a: u64, b: u64, low: i64, high: i64) -> i6
     low.saturating_add(i64::try_from(offset).unwrap_or(0))
 }
 
-struct SeedFirm {
-    id: String,
-    name: String,
-    archetype: String,
-    initials: String,
-    color: String,
-    home_categories: Vec<String>,
-    risk_profile: String,
-    capital_tier: u8,
+pub(crate) struct SeedFirm {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) archetype: String,
+    pub(crate) initials: String,
+    pub(crate) color: String,
+    pub(crate) slug: String,
+    pub(crate) tagline: String,
+    pub(crate) bio: String,
+    pub(crate) strategy_traits: Vec<String>,
+    pub(crate) home_categories: Vec<String>,
+    pub(crate) risk_profile: String,
+    pub(crate) capital_tier: u8,
+    pub(crate) strategy_style: String,
+    pub(crate) risk_tolerance_bps: i64,
+    pub(crate) horizon_ticks: u32,
 }
 
 mod budget;
 mod firms;
 mod inventory;
+mod population;
 mod register;
+
+pub(crate) use firms::BotFocusPool;
+pub use population::{population_targets, try_population_targets};
 
 fn seed_firm_from_profile(firm: &crate::world_events::content::FirmProfile) -> SeedFirm {
     SeedFirm {
@@ -55,9 +66,16 @@ fn seed_firm_from_profile(firm: &crate::world_events::content::FirmProfile) -> S
         archetype: firm.archetype.clone(),
         initials: firm.initials.clone(),
         color: firm.avatar_color.clone(),
+        slug: String::new(),
+        tagline: String::new(),
+        bio: String::new(),
+        strategy_traits: Vec::new(),
         home_categories: firm.home_categories.clone(),
         risk_profile: firm.risk_profile.clone(),
         capital_tier: firm.capital_tier.max(1),
+        strategy_style: String::new(),
+        risk_tolerance_bps: 0,
+        horizon_ticks: 0,
     }
 }
 

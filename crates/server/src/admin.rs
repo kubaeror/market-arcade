@@ -163,10 +163,7 @@ pub async fn reset_database(options: &ResetOptions) -> anyhow::Result<ResetSumma
             }
             None => None,
         };
-        let value = world
-            .to_snapshot_value()
-            .map_err(|err| anyhow::anyhow!("serialize world: {err}"))?;
-        let snapshot = StoredWorld::from_world_value(value, now)
+        let snapshot = StoredWorld::from_world(&world, now)
             .map_err(|err| anyhow::anyhow!("snapshot: {err}"))?;
         let revision = snapshot.revision;
         write_reset_snapshot(&store, writer_guard.as_ref(), snapshot).await?;
@@ -245,8 +242,11 @@ mod tests {
     use super::{ResetContext, initialize_reset_world, write_reset_snapshot};
 
     fn snapshot(revision: u64) -> StoredWorld {
-        StoredWorld::from_world_value(json!({ "revision": revision }), 1_000)
-            .expect("valid test snapshot")
+        StoredWorld::from_world_value(
+            json!({ "schema_version": engine::world::WORLD_SCHEMA_VERSION, "revision": revision }),
+            1_000,
+        )
+        .expect("valid test snapshot")
     }
 
     struct FakeGuard {

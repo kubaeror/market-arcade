@@ -43,6 +43,40 @@ export function marketBestAskQtyLabel(item: MarketBookFields): string | null {
   return `${formatQty(qty)} available at best ask ${formatUsd(item.best_ask_cents)}`
 }
 
+interface MarketBulkFields {
+  stackable?: boolean
+  floatless?: boolean
+  bulk_purchasable?: boolean
+}
+
+/**
+ * Mirrors the server bulk-buy predicate for Market cards: stackables and
+ * floatless uniques are quantity-buyable; other unique SKUs route to the
+ * detail/instance picker. Legacy payloads without `bulk_purchasable` fall
+ * back to `stackable || floatless`.
+ */
+export function marketItemBulkBuyable(item: MarketBulkFields): boolean {
+  if (typeof item.bulk_purchasable === 'boolean') {
+    return item.bulk_purchasable
+  }
+  return item.stackable === true || item.floatless === true
+}
+
+/**
+ * Maximum quick-buy quantity on a Market card: the live best-ask depth when
+ * provided, else 1 for a live ask; 0 when there is no live ask (unavailable).
+ */
+export function marketCardMaxQty(item: MarketBookFields): number {
+  if (item.best_ask_cents == null) {
+    return 0
+  }
+  const qty = marketBestAskQty(item)
+  if (qty == null) {
+    return 1
+  }
+  return Math.max(0, Math.floor(qty))
+}
+
 interface VaultPromoFields {
   promo?: PromoView | null
   promo_available_units?: number | null

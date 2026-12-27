@@ -76,6 +76,7 @@ impl crate::world::World {
         now_ms: i64,
         actor_mode: bool,
     ) -> Result<ExchangeOffer, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let validated = if actor_mode {
             validate_and_quote_actor(self, profile_id, request)?
         } else {
@@ -164,6 +165,7 @@ impl crate::world::World {
         request: &ExchangeOfferRequest,
         now_ms: i64,
     ) -> Result<ExchangeOffer, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let validated = validate_and_quote(self, profile_id, request)?;
         let preview = validated.preview;
         if preview.partner.is_profile() {

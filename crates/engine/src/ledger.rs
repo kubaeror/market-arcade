@@ -61,6 +61,28 @@ pub enum LedgerKind {
     LiquidationProceeds,
     /// Operator adjustment.
     Adjustment,
+    /// Interbank credit principal transfer between agents.
+    InterbankLending,
+    /// Interbank loan repayment transfer.
+    InterbankRepayment,
+    /// Interbank loan interest transfer.
+    InterbankInterest,
+    /// Credit insurance premium transfer into the guarantee pool.
+    InsurancePremium,
+    /// Credit insurance claim payout from the guarantee pool.
+    InsuranceClaim,
+    /// Defaulted-collateral auction proceeds routed to borrower/creditor.
+    DefaultAuctionProceeds,
+    /// Agent operating cost paid to the house/external sector.
+    OperatingCost,
+    /// Agent payroll paid to an employee/account.
+    Payroll,
+    /// Dividend paid to an owner/shareholder.
+    Dividend,
+    /// External investor contribution into an agent.
+    InvestorContribution,
+    /// External investor capital buyback out of an agent.
+    InvestorBuyback,
     /// Any other movement.
     Other,
 }
@@ -73,8 +95,56 @@ impl LedgerKind {
     pub const fn is_external_inflow(self) -> bool {
         matches!(
             self,
-            Self::StartingBalance | Self::CodeRedeem | Self::QuestCashReward | Self::ExternalFlow
+            Self::StartingBalance
+                | Self::CodeRedeem
+                | Self::QuestCashReward
+                | Self::ExternalFlow
+                | Self::InvestorContribution
         )
+    }
+
+    /// Parses a `snake_case` ledger kind key for API filters.
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        let kind = match key {
+            "starting_balance" => Self::StartingBalance,
+            "code_redeem" => Self::CodeRedeem,
+            "quest_cash_reward" => Self::QuestCashReward,
+            "external_flow" => Self::ExternalFlow,
+            "market_settlement" => Self::MarketSettlement,
+            "vault_purchase" => Self::VaultPurchase,
+            "vault_buyback" => Self::VaultBuyback,
+            "exchange_settlement" => Self::ExchangeSettlement,
+            "wanted_settlement" => Self::WantedSettlement,
+            "otc_settlement" => Self::OtcSettlement,
+            "quiet_settlement" => Self::QuietSettlement,
+            "lot_settlement" => Self::LotSettlement,
+            "armory_pass" => Self::ArmoryPass,
+            "fee" => Self::Fee,
+            "prediction_trade" => Self::PredictionTrade,
+            "prediction_payout" => Self::PredictionPayout,
+            "credit_disbursement" => Self::CreditDisbursement,
+            "credit_repayment" => Self::CreditRepayment,
+            "credit_fee" => Self::CreditFee,
+            "game_case_open" => Self::GameCaseOpen,
+            "game_battle_entry" => Self::GameBattleEntry,
+            "liquidation_proceeds" => Self::LiquidationProceeds,
+            "adjustment" => Self::Adjustment,
+            "interbank_lending" => Self::InterbankLending,
+            "interbank_repayment" => Self::InterbankRepayment,
+            "interbank_interest" => Self::InterbankInterest,
+            "insurance_premium" => Self::InsurancePremium,
+            "insurance_claim" => Self::InsuranceClaim,
+            "default_auction_proceeds" => Self::DefaultAuctionProceeds,
+            "operating_cost" => Self::OperatingCost,
+            "payroll" => Self::Payroll,
+            "dividend" => Self::Dividend,
+            "investor_contribution" => Self::InvestorContribution,
+            "investor_buyback" => Self::InvestorBuyback,
+            "other" => Self::Other,
+            _ => return None,
+        };
+        Some(kind)
     }
 }
 
@@ -101,6 +171,9 @@ pub struct LedgerEntry {
     pub reference: Option<String>,
     /// Short human-readable note.
     pub note: String,
+    /// Public label of the counterparty when known (never a raw actor id).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_label: Option<String>,
 }
 
 impl LedgerEntry {

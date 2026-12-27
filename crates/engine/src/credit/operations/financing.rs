@@ -1,6 +1,7 @@
 #![allow(clippy::wildcard_imports)]
 
 use super::*;
+use domain::format_usd_cents;
 
 impl World {
     /// Opens a collateralized loan paying simple daily interest. Principal is
@@ -85,7 +86,8 @@ impl World {
         let serial = self.credit.next_loan_serial;
         self.credit.next_loan_serial = serial.saturating_add(1);
         let loan_id = format!("loan_{serial:06}");
-        self.credit_venue_wallet(
+        crate::economy::fund_external_credit_issuance(
+            self,
             actor_id,
             Wallet::Vault,
             request.principal_cents,
@@ -93,7 +95,7 @@ impl World {
             Some(loan_id.clone()),
             "Credit principal disbursement",
             now_ms,
-        );
+        )?;
         if fee > 0 {
             self.debit_venue_wallet(
                 actor_id,
@@ -104,7 +106,14 @@ impl World {
                 "Credit origination fee",
                 now_ms,
             )?;
-            self.house_record_fee(fee);
+            crate::economy::house_collect_fee(
+                self,
+                fee,
+                Some(loan_id.clone()),
+                "Credit origination fee",
+                now_ms,
+            )?;
+            self.record_fee_paid(actor_id, fee);
         }
         self.credit.house_credit_outstanding_cents = self
             .credit
@@ -148,8 +157,10 @@ impl World {
                 "credit_borrowed",
                 "Loan disbursed",
                 &format!(
-                    "Borrowed {} cents to Vault Balance at {} bps/day (fee {} cents).",
-                    request.principal_cents, rate, fee
+                    "Borrowed {} to Vault Balance at {} bps/day (fee {}).",
+                    format_usd_cents(request.principal_cents),
+                    rate,
+                    format_usd_cents(fee)
                 ),
             );
             profile.push_journal(
@@ -157,8 +168,9 @@ impl World {
                 world_time_ms,
                 "credit_borrow",
                 &format!(
-                    "Opened credit loan {} for {} cents",
-                    loan.id, request.principal_cents
+                    "Opened credit loan {} for {}",
+                    loan.id,
+                    format_usd_cents(request.principal_cents)
                 ),
             );
         }
@@ -193,6 +205,7 @@ impl World {
         request: &CreditRepayRequest,
         now_ms: i64,
     ) -> Result<CreditRepayResult, WorldError> {
+        self.ensure_actor_can_act(actor_id)?;
         self.credit_validate_actor(actor_id)?;
         let exists = self
             .credit
@@ -237,15 +250,23 @@ impl World {
             "Credit repayment",
             now_ms,
         )?;
-        let interest_paid = amount.min(loan.accrued_interest_cents);
+        let interest_paid = amount.min(loan.accrued_interest_cents.max(0));
         let principal_paid = amount.saturating_sub(interest_paid);
+        crate::economy::repay_external_credit_principal(&mut trial, principal_paid);
         trial.credit.house_credit_outstanding_cents = trial
             .credit
             .house_credit_outstanding_cents
             .saturating_sub(principal_paid)
             .max(0);
         if interest_paid > 0 {
-            trial.house_record_fee(interest_paid);
+            crate::economy::house_collect_fee(
+                &mut trial,
+                interest_paid,
+                Some(loan.id.clone()),
+                "Credit interest",
+                now_ms,
+            )?;
+            trial.record_fee_paid(actor_id, interest_paid);
             trial.credit.total_interest_collected_cents = trial
                 .credit
                 .total_interest_collected_cents
@@ -306,7 +327,10 @@ impl World {
                 "credit_repay",
                 "Loan payment applied",
                 &format!(
-                    "Paid {amount} cents ({interest_paid} interest, {principal_paid} principal)."
+                    "Paid {} ({} interest, {} principal).",
+                    format_usd_cents(amount),
+                    format_usd_cents(interest_paid),
+                    format_usd_cents(principal_paid)
                 ),
             );
             if loan_closed {

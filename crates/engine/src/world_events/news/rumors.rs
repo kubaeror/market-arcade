@@ -149,6 +149,15 @@ impl World {
             let overflow = self.world_events.rumors.len() - MAX_RUMORS;
             self.world_events.rumors.drain(0..overflow);
         }
+        let direction_sign = if direction == "up" { 1 } else { -1 };
+        self.publish_rumor_signal(
+            &record.id,
+            record.target_sku.as_deref(),
+            record.target_category.as_deref(),
+            record.credibility_bps,
+            direction_sign,
+            now_ms,
+        );
         Some(record)
     }
 

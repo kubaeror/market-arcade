@@ -15,7 +15,8 @@ use domain::content::ContentBundle;
 use domain::content::config::GameConfig;
 use engine::games::GamesCatalog;
 use engine::idempotency::{IdempotencyEntry, IdempotencyState};
-use engine::world::World;
+use engine::world::WORLD_SCHEMA_VERSION;
+use engine::world::{World, WorldMarker};
 use persistence::{StoreError, StoredWorld, WorldStore, WriterGuard};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -26,9 +27,10 @@ use tracing::{debug, warn};
 use crate::observability::Observability;
 pub use crate::snapshot::snapshot_fingerprint;
 use crate::snapshot::{
-    PersistenceStats, PersistenceStatsSnapshot, PreparedSnapshot, SnapshotPrepOutcome,
-    patch_idempotency_snapshot, prepare_checkpoint_snapshot_off_executor,
-    prepare_snapshot_off_executor, prepare_unconditional_snapshot_off_executor,
+    DeltaPrepOutcome, PersistenceStats, PersistenceStatsSnapshot, PreparedDelta, PreparedSnapshot,
+    SnapshotPrepOutcome, patch_idempotency_snapshot, prepare_checkpoint_snapshot_off_executor,
+    prepare_delta_off_executor, prepare_snapshot_off_executor,
+    prepare_unconditional_snapshot_off_executor,
 };
 
 /// Stored chunked catch-up task handle keyed by owning session token.
@@ -88,6 +90,7 @@ pub const DEFAULT_TICK_PERSIST_INTERVAL_MS: u64 = 1500;
 pub const MAX_TICK_PERSIST_RETRY_BACKOFF_MS: u64 = 30_000;
 use crate::error::ApiError;
 use crate::hardening::HardeningState;
+use crate::projection::{ProjectionCache, ProjectionSnapshot};
 use crate::sse::SseHub;
 
 /// Whole-second-free real UTC clock in milliseconds since the Unix epoch.
@@ -154,6 +157,7 @@ struct PreparedWorld {
     fingerprint: u64,
     snapshot: StoredWorld,
     serialized_bytes: u64,
+    stored_bytes: u64,
     serialize_ms: u64,
     bumped_revision: bool,
 }
@@ -165,6 +169,7 @@ impl From<PreparedSnapshot> for PreparedWorld {
             fingerprint: prepared.fingerprint,
             snapshot: prepared.snapshot,
             serialized_bytes: prepared.serialized_bytes,
+            stored_bytes: prepared.stored_bytes,
             serialize_ms: prepared.serialize_ms,
             bumped_revision: prepared.bumped_revision,
         }
@@ -249,6 +254,64 @@ impl ScreenerCache {
             viewer: viewer.map(str::to_string),
             rows,
             consensus_count,
+        });
+    }
+
+    /// Clears all cached snapshots (operator world replacement).
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+/// Bounded revision-keyed cache of operator economy aggregate metrics. At
+/// most two revision/time snapshots are retained so repeated operator reads in
+/// one revision avoid rebuilding the aggregate while memory stays bounded.
+#[derive(Debug, Default)]
+pub struct EconomyMetricsCache {
+    entries: VecDeque<EconomyMetricsCacheEntry>,
+}
+
+#[derive(Debug)]
+struct EconomyMetricsCacheEntry {
+    revision: u64,
+    world_time_ms: i64,
+    snapshot: Arc<crate::dto::OperatorEconomyMetricsSnapshot>,
+}
+
+impl EconomyMetricsCache {
+    /// Maximum retained revision snapshots.
+    pub const MAX_ENTRIES: usize = 2;
+
+    /// Returns a cached snapshot for the exact revision and world time.
+    pub(crate) fn get(
+        &self,
+        revision: u64,
+        world_time_ms: i64,
+    ) -> Option<Arc<crate::dto::OperatorEconomyMetricsSnapshot>> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|entry| entry.revision == revision && entry.world_time_ms == world_time_ms)
+            .map(|entry| Arc::clone(&entry.snapshot))
+    }
+
+    /// Stores a newly built snapshot, replacing an identical key and evicting
+    /// the oldest entry when full.
+    pub(crate) fn insert(
+        &mut self,
+        revision: u64,
+        world_time_ms: i64,
+        snapshot: Arc<crate::dto::OperatorEconomyMetricsSnapshot>,
+    ) {
+        self.entries
+            .retain(|entry| !(entry.revision == revision && entry.world_time_ms == world_time_ms));
+        while self.entries.len() >= Self::MAX_ENTRIES {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(EconomyMetricsCacheEntry {
+            revision,
+            world_time_ms,
+            snapshot,
         });
     }
 
@@ -346,6 +409,20 @@ impl AppState {
             .unwrap_or_else(PoisonError::into_inner) = fingerprint;
     }
 
+    fn saved_marker(&self) -> Option<WorldMarker> {
+        self.last_saved_marker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set_saved_marker(&self, marker: Option<WorldMarker>) {
+        *self
+            .last_saved_marker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = marker;
+    }
+
     /// Current retry cadence for coalesced tick persistence. Successful saves
     /// use `TICK_PERSIST_INTERVAL_MS`; consecutive failed coalesced saves
     /// back off exponentially (base, 2×, 4×, …) up to
@@ -421,6 +498,15 @@ pub struct AppState {
     /// Accessed only while holding `save_lock`, so a standard mutex avoids an
     /// extra async cancellation point after a successful store write.
     pub last_saved_fingerprint: Arc<StdMutex<Option<u64>>>,
+    /// Cheap COW partition marker of the last successfully persisted world
+    /// state. Used to skip full serialization for unchanged worlds while still
+    /// detecting direct mutations (generation/raw comparison).
+    pub last_saved_marker: Arc<StdMutex<Option<WorldMarker>>>,
+    /// Whether the persisted snapshot baseline uses the current snapshot
+    /// schema version. Legacy snapshots hydrated in memory to the current
+    /// schema cannot accept new-schema journal deltas until a full checkpoint
+    /// replaces the old-schema baseline row.
+    pub journal_schema_ready: Arc<AtomicBool>,
     /// Set when the most recent snapshot save failed; cleared only after a
     /// subsequent successful store save (not by replays/no-ops/probes).
     /// Drives `GET /api/ready`.
@@ -449,6 +535,10 @@ pub struct AppState {
     pub read_model_builds: Arc<AtomicU64>,
     /// Bounded revision-keyed compact Screener row cache.
     pub(crate) screener_cache: Arc<StdMutex<ScreenerCache>>,
+    /// Bounded revision-keyed operator economy aggregate cache.
+    pub(crate) economy_metrics_cache: Arc<StdMutex<EconomyMetricsCache>>,
+    /// Bounded revision-keyed projection cache (serialized list read models).
+    pub projections: Arc<ProjectionCache>,
     /// Runtime hardening state: trusted-proxy/session/lifetime config,
     /// bounded rate limiters and active SSE subscriber counter.
     pub hardening: Arc<HardeningState>,
@@ -470,6 +560,38 @@ impl AppState {
     /// Records one expensive read-model build (conditional-GET miss).
     pub fn record_read_model_build(&self) {
         self.read_model_builds.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Looks up a cached serialized projection for `(key, revision, world_time)`.
+    #[must_use]
+    pub fn projection_get(
+        &self,
+        key: &str,
+        revision: u64,
+        world_time_ms: i64,
+    ) -> Option<Arc<[u8]>> {
+        self.projections.get(key, revision, world_time_ms)
+    }
+
+    /// Serializes and caches a projection body outside the world lock.
+    ///
+    /// # Errors
+    ///
+    /// Returns a structured internal error when serialization fails.
+    pub fn projection_put<T: serde::Serialize>(
+        &self,
+        key: &str,
+        revision: u64,
+        world_time_ms: i64,
+        value: &T,
+    ) -> Result<Arc<[u8]>, ApiError> {
+        self.projections.put(key, revision, world_time_ms, value)
+    }
+
+    /// Snapshot of projection cache/read counters.
+    #[must_use]
+    pub fn projection_metrics(&self) -> ProjectionSnapshot {
+        self.projections.snapshot()
     }
 
     /// Snapshot of the shared persistence counters.
@@ -578,6 +700,7 @@ impl AppState {
                     revision,
                     duration_ms = self.persistence_metrics().last_save_duration_ms,
                     bytes = self.persistence_metrics().last_serialized_bytes,
+                    stored_bytes = self.persistence_metrics().last_stored_bytes,
                     "coalesced tick snapshot persisted"
                 );
             }
@@ -909,9 +1032,11 @@ impl AppState {
                 .record_world_lock_wait(world_wait.elapsed());
             let hold_start = Instant::now();
             let captured = world.clone();
+            let saved_marker = Some(captured.persistence_marker());
             self.persistence_stats
                 .record_world_lock_hold(hold_start.elapsed());
             drop(world);
+            self.persistence_stats.record_full_snapshot_serialize();
             let prep =
                 prepare_checkpoint_snapshot_off_executor(captured, last_revision, last_fingerprint)
                     .await;
@@ -925,6 +1050,7 @@ impl AppState {
                 }
             };
             let Some(prepared) = prepared else {
+                self.set_saved_marker(saved_marker);
                 self.persistence_stats.record_skipped_unchanged();
                 return Ok(last_revision);
             };
@@ -932,8 +1058,11 @@ impl AppState {
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
-            self.persistence_stats
-                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            self.persistence_stats.record_prepared(
+                prepared.serialize_ms,
+                prepared.serialized_bytes,
+                prepared.stored_bytes,
+            );
             let store_start = Instant::now();
             let save_result = if prepared.revision == last_revision {
                 self.store.save_checkpoint(prepared.snapshot).await
@@ -951,6 +1080,8 @@ impl AppState {
             self.last_saved_revision
                 .store(prepared.revision, Ordering::SeqCst);
             self.set_saved_fingerprint(Some(prepared.fingerprint));
+            self.set_saved_marker(saved_marker);
+            self.journal_schema_ready.store(true, Ordering::SeqCst);
             self.mark_persistence_ok();
             self.persistence_stats
                 .record_success(attempt_start.elapsed(), now_ms());
@@ -1001,6 +1132,8 @@ impl AppState {
             let value = apply(&mut trial)?;
             let world_time_ms = trial.world_time_ms;
             let trial_revision = trial.revision;
+            let saved_marker = Some(trial.persistence_marker());
+            self.persistence_stats.record_full_snapshot_serialize();
             let prep = prepare_checkpoint_snapshot_off_executor(
                 trial.clone(),
                 last_revision,
@@ -1018,6 +1151,7 @@ impl AppState {
             };
             let Some(prepared) = prepared else {
                 self.persistence_stats.record_skipped_unchanged();
+                self.set_saved_marker(saved_marker);
                 let wait = Instant::now();
                 let mut world = self.world.lock().await;
                 self.persistence_stats
@@ -1032,8 +1166,11 @@ impl AppState {
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
-            self.persistence_stats
-                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            self.persistence_stats.record_prepared(
+                prepared.serialize_ms,
+                prepared.serialized_bytes,
+                prepared.stored_bytes,
+            );
             let store_start = Instant::now();
             let save_result = if prepared.revision == last_revision {
                 self.store.save_checkpoint(prepared.snapshot).await
@@ -1051,6 +1188,8 @@ impl AppState {
             self.last_saved_revision
                 .store(prepared.revision, Ordering::SeqCst);
             self.set_saved_fingerprint(Some(prepared.fingerprint));
+            self.set_saved_marker(saved_marker.clone());
+            self.journal_schema_ready.store(true, Ordering::SeqCst);
             self.mark_persistence_ok();
             self.persistence_stats
                 .record_success(attempt_start.elapsed(), now_ms());
@@ -1081,12 +1220,28 @@ impl AppState {
             let world = self.world.lock().await;
             self.persistence_stats
                 .record_world_lock_wait(world_wait.elapsed());
+            let current_marker = world.persistence_marker();
+            let saved_marker = self.saved_marker();
+            let marker_matches = saved_marker.as_ref() == Some(&current_marker);
+            let captured_revision = world.revision;
+            if marker_matches && conflict_policy == ConflictPolicy::Strict {
+                drop(world);
+                self.persistence_stats.record_skipped_unchanged();
+                return Ok(PersistOutcome::Unchanged(captured_revision));
+            }
             let hold_start = Instant::now();
             let captured = world.clone();
-            let captured_revision = world.revision;
             self.persistence_stats
                 .record_world_lock_hold(hold_start.elapsed());
             drop(world);
+            if marker_matches && self.store.journal_len().await.unwrap_or(0) == 0 {
+                self.persistence_stats.record_skipped_unchanged();
+                if conflict_policy == ConflictPolicy::CoalescedTick {
+                    debug!(captured_revision, "coalesced tick snapshot unchanged");
+                }
+                return Ok(PersistOutcome::Unchanged(captured_revision));
+            }
+            self.persistence_stats.record_full_snapshot_serialize();
             let prep =
                 prepare_snapshot_off_executor(captured, last_revision, last_fingerprint).await;
             let SnapshotPrepOutcome {
@@ -1107,6 +1262,7 @@ impl AppState {
                 } else {
                     captured_revision
                 };
+                self.set_saved_marker(Some(captured.persistence_marker()));
                 self.persistence_stats.record_skipped_unchanged();
                 if conflict_policy == ConflictPolicy::CoalescedTick {
                     debug!(revision, "coalesced tick snapshot unchanged");
@@ -1116,9 +1272,13 @@ impl AppState {
             self.ensure_writer_lock_healthy()?;
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
+            let saved_marker = Some(captured.persistence_marker());
             self.persistence_stats.record_attempt();
-            self.persistence_stats
-                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            self.persistence_stats.record_prepared(
+                prepared.serialize_ms,
+                prepared.serialized_bytes,
+                prepared.stored_bytes,
+            );
             let store_start = Instant::now();
             let save_result = self.store.save(prepared.snapshot).await;
             self.persistence_stats
@@ -1132,6 +1292,8 @@ impl AppState {
                     self.last_saved_revision
                         .store(prepared.revision, Ordering::SeqCst);
                     self.set_saved_fingerprint(Some(prepared.fingerprint));
+                    self.set_saved_marker(saved_marker);
+                    self.journal_schema_ready.store(true, Ordering::SeqCst);
                     self.mark_persistence_ok();
                     self.persistence_stats
                         .record_success(attempt_start.elapsed(), now_ms());
@@ -1159,6 +1321,7 @@ impl AppState {
                     {
                         self.last_saved_revision.store(stored, Ordering::SeqCst);
                         self.set_saved_fingerprint(None);
+                        self.set_saved_marker(None);
                     }
                     debug!(
                         attempted = prepared.revision,
@@ -1235,11 +1398,23 @@ impl AppState {
                 .record_save_lock_wait(save_wait.elapsed());
             let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
             let last_fingerprint = self.saved_fingerprint();
+            let saved_marker = self.saved_marker();
             let world_wait = Instant::now();
             let world_guard = self.world.lock().await;
             self.persistence_stats
                 .record_world_lock_wait(world_wait.elapsed());
             let hold_start = Instant::now();
+            let current_marker = world_guard.persistence_marker();
+            let journal_marker = if self.store.supports_journal()
+                && self.journal_schema_ready.load(Ordering::SeqCst)
+                && world_guard.revision == last_revision
+                && saved_marker.as_ref() == Some(&current_marker)
+            {
+                Some(current_marker)
+            } else {
+                None
+            };
+            let cow_bytes_before = engine::cow::partition_copy_bytes();
             let mut trial = world_guard.clone();
             let base_revision = world_guard.revision;
             let base_world_time = world_guard.world_time_ms;
@@ -1250,6 +1425,76 @@ impl AppState {
             if !changed {
                 return Ok((value, base_revision, base_world_time));
             }
+            if let Some(marker) = journal_marker {
+                let prep =
+                    prepare_delta_off_executor(trial, marker, last_revision, WORLD_SCHEMA_VERSION)
+                        .await;
+                let DeltaPrepOutcome {
+                    world: trial,
+                    prepared,
+                } = match prep {
+                    Ok(outcome) => outcome,
+                    Err(message) => {
+                        self.mark_persistence_failed();
+                        self.persistence_stats
+                            .record_journal_failure(attempt_start.elapsed());
+                        return Err(persistence_error(message));
+                    }
+                };
+                let Some(prepared) = prepared else {
+                    self.persistence_stats.record_journal_skipped_unchanged();
+                    return Ok((value, trial.revision, trial.world_time_ms));
+                };
+                let PreparedDelta {
+                    stored,
+                    serialize_ms,
+                    uncompressed_bytes,
+                    stored_bytes,
+                    changed_cow_partitions,
+                    raw_fields_written,
+                    ..
+                } = prepared;
+                let world_time_ms = trial.world_time_ms;
+                let persisted_revision = stored.revision;
+                let cow_copy_bytes =
+                    engine::cow::partition_copy_bytes().saturating_sub(cow_bytes_before);
+                self.persistence_stats.record_journal_prepared(
+                    serialize_ms,
+                    uncompressed_bytes,
+                    stored_bytes,
+                    changed_cow_partitions,
+                    raw_fields_written,
+                    cow_copy_bytes,
+                );
+                self.ensure_writer_lock_healthy()?;
+                self.probe_writer_lock_writable().await?;
+                let append_result = self.store.append_delta(stored).await;
+                if let Err(err) = append_result {
+                    self.mark_persistence_failed();
+                    self.persistence_stats
+                        .record_journal_failure(attempt_start.elapsed());
+                    return Err(persistence_error(err.to_string()));
+                }
+                let saved_marker = Some(trial.persistence_marker());
+                self.last_saved_revision
+                    .store(persisted_revision, Ordering::SeqCst);
+                self.set_saved_fingerprint(None);
+                self.set_saved_marker(saved_marker);
+                self.mark_persistence_ok();
+                self.persistence_stats
+                    .record_journal_success(attempt_start.elapsed(), uncompressed_bytes);
+                let wait = Instant::now();
+                let mut world_guard = self.world.lock().await;
+                self.persistence_stats
+                    .record_world_lock_wait(wait.elapsed());
+                let hold = Instant::now();
+                *world_guard = trial;
+                self.persistence_stats
+                    .record_world_lock_hold(hold.elapsed());
+                drop(world_guard);
+                return Ok((value, persisted_revision, world_time_ms));
+            }
+            self.persistence_stats.record_full_snapshot_serialize();
             let prep = prepare_snapshot_off_executor(trial, last_revision, last_fingerprint).await;
             let SnapshotPrepOutcome {
                 world: trial,
@@ -1271,8 +1516,11 @@ impl AppState {
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
-            self.persistence_stats
-                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            self.persistence_stats.record_prepared(
+                prepared.serialize_ms,
+                prepared.serialized_bytes,
+                prepared.stored_bytes,
+            );
             let world_time_ms = trial.world_time_ms;
             let store_start = Instant::now();
             let save_result = self.store.save(prepared.snapshot).await;
@@ -1289,9 +1537,12 @@ impl AppState {
             // is cancelled during that lock wait, the next save sees the new
             // last_saved revision and bumps past it (bounded single-process
             // healing; see docs/ARCHITECTURE cancellation note).
+            let saved_marker = Some(trial.persistence_marker());
             self.last_saved_revision
                 .store(prepared.revision, Ordering::SeqCst);
             self.set_saved_fingerprint(Some(prepared.fingerprint));
+            self.set_saved_marker(saved_marker);
+            self.journal_schema_ready.store(true, Ordering::SeqCst);
             self.mark_persistence_ok();
             self.persistence_stats
                 .record_success(attempt_start.elapsed(), now_ms());
@@ -1358,6 +1609,7 @@ impl AppState {
                 .record_save_lock_wait(save_wait.elapsed());
             let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
             let last_fingerprint = self.saved_fingerprint();
+            let saved_marker = self.saved_marker();
             let world_wait = Instant::now();
             let world_guard = self.world.lock().await;
             self.persistence_stats
@@ -1382,13 +1634,157 @@ impl AppState {
                 });
             }
             let hold_start = Instant::now();
+            let current_marker = world_guard.persistence_marker();
+            let journal_marker = if self.store.supports_journal()
+                && self.journal_schema_ready.load(Ordering::SeqCst)
+                && world_guard.revision == last_revision
+                && saved_marker.as_ref() == Some(&current_marker)
+            {
+                Some(current_marker)
+            } else {
+                None
+            };
+            let cow_bytes_before = engine::cow::partition_copy_bytes();
             let mut trial = world_guard.clone();
             self.persistence_stats
                 .record_world_lock_hold(hold_start.elapsed());
             drop(world_guard);
             let value = apply(&mut trial)?;
+            if let Some(marker) = journal_marker {
+                let mut trial = trial;
+                if trial.revision <= last_revision {
+                    let precheck = prepare_delta_off_executor(
+                        trial,
+                        marker.clone(),
+                        last_revision,
+                        WORLD_SCHEMA_VERSION,
+                    )
+                    .await;
+                    let DeltaPrepOutcome {
+                        world: returned_world,
+                        prepared,
+                    } = match precheck {
+                        Ok(outcome) => outcome,
+                        Err(message) => {
+                            self.mark_persistence_failed();
+                            self.persistence_stats
+                                .record_journal_failure(attempt_start.elapsed());
+                            return Err(persistence_error(message));
+                        }
+                    };
+                    trial = returned_world;
+                    if prepared.is_none() {
+                        let body = build(value, trial.revision, trial.world_time_ms)?;
+                        self.persistence_stats.record_journal_skipped_unchanged();
+                        return Ok(IdempotentCommit {
+                            status,
+                            body,
+                            replayed: false,
+                            revision: trial.revision,
+                            world_time_ms: trial.world_time_ms,
+                        });
+                    }
+                }
+                let revision = trial.revision;
+                let world_time_ms = trial.world_time_ms;
+                let body = build(value, revision, world_time_ms)?;
+                if let Some(key) = key {
+                    let map_key = IdempotencyState::map_key(profile_id, scope, key);
+                    trial.idempotency.insert(
+                        map_key,
+                        IdempotencyEntry {
+                            profile_id: profile_id.to_string(),
+                            scope: scope.to_string(),
+                            request_hash,
+                            status: status.as_u16(),
+                            response: body.clone(),
+                            revision,
+                            world_time_ms,
+                            created_at_ms: now_ms(),
+                        },
+                    );
+                }
+                let prep =
+                    prepare_delta_off_executor(trial, marker, last_revision, WORLD_SCHEMA_VERSION)
+                        .await;
+                let DeltaPrepOutcome {
+                    world: trial,
+                    prepared,
+                } = match prep {
+                    Ok(outcome) => outcome,
+                    Err(message) => {
+                        self.mark_persistence_failed();
+                        self.persistence_stats
+                            .record_journal_failure(attempt_start.elapsed());
+                        return Err(persistence_error(message));
+                    }
+                };
+                let Some(prepared) = prepared else {
+                    self.persistence_stats.record_journal_skipped_unchanged();
+                    return Ok(IdempotentCommit {
+                        status,
+                        body,
+                        replayed: false,
+                        revision: trial.revision,
+                        world_time_ms: trial.world_time_ms,
+                    });
+                };
+                let PreparedDelta {
+                    stored,
+                    serialize_ms,
+                    uncompressed_bytes,
+                    stored_bytes,
+                    changed_cow_partitions,
+                    raw_fields_written,
+                    ..
+                } = prepared;
+                let persisted_revision = stored.revision;
+                let cow_copy_bytes =
+                    engine::cow::partition_copy_bytes().saturating_sub(cow_bytes_before);
+                self.persistence_stats.record_journal_prepared(
+                    serialize_ms,
+                    uncompressed_bytes,
+                    stored_bytes,
+                    changed_cow_partitions,
+                    raw_fields_written,
+                    cow_copy_bytes,
+                );
+                self.ensure_writer_lock_healthy()?;
+                self.probe_writer_lock_writable().await?;
+                if let Err(err) = self.store.append_delta(stored).await {
+                    self.mark_persistence_failed();
+                    self.persistence_stats
+                        .record_journal_failure(attempt_start.elapsed());
+                    return Err(persistence_error(err.to_string()));
+                }
+                let saved_marker = Some(trial.persistence_marker());
+                self.last_saved_revision
+                    .store(persisted_revision, Ordering::SeqCst);
+                self.set_saved_fingerprint(None);
+                self.set_saved_marker(saved_marker);
+                self.mark_persistence_ok();
+                self.persistence_stats
+                    .record_journal_success(attempt_start.elapsed(), uncompressed_bytes);
+                let wait = Instant::now();
+                let mut world_guard = self.world.lock().await;
+                self.persistence_stats
+                    .record_world_lock_wait(wait.elapsed());
+                let hold = Instant::now();
+                *world_guard = trial;
+                self.persistence_stats
+                    .record_world_lock_hold(hold.elapsed());
+                drop(world_guard);
+                return Ok(IdempotentCommit {
+                    status,
+                    body,
+                    replayed: false,
+                    revision: persisted_revision,
+                    world_time_ms,
+                });
+            }
             let mut precomputed: Option<PreparedSnapshot> = None;
             if trial.revision <= last_revision {
+                self.persistence_stats.record_full_snapshot_serialize();
                 let prep =
                     prepare_snapshot_off_executor(trial, last_revision, last_fingerprint).await;
                 match prep {
@@ -1455,6 +1851,7 @@ impl AppState {
                 }
                 Some(prepared)
             } else {
+                self.persistence_stats.record_full_snapshot_serialize();
                 let prep =
                     prepare_snapshot_off_executor(trial, last_revision, last_fingerprint).await;
                 let SnapshotPrepOutcome {
@@ -1486,8 +1883,11 @@ impl AppState {
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
-            self.persistence_stats
-                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            self.persistence_stats.record_prepared(
+                prepared.serialize_ms,
+                prepared.serialized_bytes,
+                prepared.stored_bytes,
+            );
             let store_start = Instant::now();
             let save_result = self.store.save(prepared.snapshot).await;
             self.persistence_stats
@@ -1501,6 +1901,8 @@ impl AppState {
             self.last_saved_revision
                 .store(prepared.revision, Ordering::SeqCst);
             self.set_saved_fingerprint(Some(prepared.fingerprint));
+            self.set_saved_marker(Some(trial.persistence_marker()));
+            self.journal_schema_ready.store(true, Ordering::SeqCst);
             self.mark_persistence_ok();
             self.persistence_stats
                 .record_success(attempt_start.elapsed(), now_ms());
@@ -1554,6 +1956,7 @@ impl AppState {
             self.ensure_writer_lock_healthy()?;
             self.persistence_stats
                 .record_save_lock_wait(save_wait.elapsed());
+            self.persistence_stats.record_full_snapshot_serialize();
             let (new_world, prepared) =
                 match prepare_unconditional_snapshot_off_executor(new_world).await {
                     Ok(pair) => pair,
@@ -1568,8 +1971,11 @@ impl AppState {
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
-            self.persistence_stats
-                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            self.persistence_stats.record_prepared(
+                prepared.serialize_ms,
+                prepared.serialized_bytes,
+                prepared.stored_bytes,
+            );
             let store_start = Instant::now();
             let replace_result = self.store.replace(prepared.snapshot).await;
             self.persistence_stats
@@ -1584,9 +1990,12 @@ impl AppState {
             // held, so a concurrent mutation/tick/reset cannot invert the
             // marker ordering. The world swap follows without holding the lock
             // across store I/O.
+            let saved_marker = Some(new_world.persistence_marker());
             self.last_saved_revision
                 .store(prepared.revision, Ordering::SeqCst);
             self.set_saved_fingerprint(Some(prepared.fingerprint));
+            self.set_saved_marker(saved_marker);
+            self.journal_schema_ready.store(true, Ordering::SeqCst);
             self.mark_persistence_ok();
             self.clear_catchup_failed();
             self.persistence_stats
@@ -1603,6 +2012,11 @@ impl AppState {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clear();
+            self.economy_metrics_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+            self.projections.clear();
             drop(world);
             Ok(prepared.revision)
         })

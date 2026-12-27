@@ -50,7 +50,9 @@ export function QuietGivePanel({
 }) {
   const indicationName = indication
     ? itemDisplayName({
-        name: indicationInventory.find((item) => item.sku === indication.sku)?.name,
+        name:
+          indication.display_name ??
+          indicationInventory.find((item) => item.sku === indication.sku)?.name,
         sku: indication.sku,
       })
     : null
@@ -66,7 +68,7 @@ export function QuietGivePanel({
       action={
         !lockedForIndication ? (
           <Button variant="ghost" size="xs" onClick={onClear}>
-            Clear
+            Reset deal
           </Button>
         ) : null
       }

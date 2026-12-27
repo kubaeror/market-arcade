@@ -1,6 +1,64 @@
 #![allow(clippy::wildcard_imports)]
 
+use std::collections::BTreeMap;
+
 use super::*;
+
+/// Precomputed tradable-SKU focus pools used when seeding large populations so
+/// 1k/2k initialization never rescans/sorts the full catalog per agent.
+pub(crate) struct BotFocusPool {
+    by_category: BTreeMap<String, Vec<String>>,
+    all: Vec<String>,
+    pub(crate) containers: Vec<String>,
+}
+
+impl BotFocusPool {
+    fn from_world(world: &World) -> Self {
+        let mut by_category: BTreeMap<String, Vec<(u8, String)>> = BTreeMap::new();
+        let mut all: Vec<(u8, String)> = Vec::new();
+        let mut containers = Vec::new();
+        for (sku, meta) in &world.catalog.skus {
+            if !world.is_sku_tradable(sku) {
+                continue;
+            }
+            let rank = match meta.liquidity_tier.as_str() {
+                "high" => 0_u8,
+                "medium" => 1_u8,
+                _ => 2_u8,
+            };
+            by_category
+                .entry(meta.category.clone())
+                .or_default()
+                .push((rank, sku.clone()));
+            all.push((rank, sku.clone()));
+            if meta.stackable && meta.category == "cases_capsules" {
+                containers.push(sku.clone());
+            }
+        }
+        let finalize = |mut items: Vec<(u8, String)>| -> Vec<String> {
+            items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            items.into_iter().map(|(_, sku)| sku).collect()
+        };
+        let by_category = by_category
+            .into_iter()
+            .map(|(category, items)| (category, finalize(items)))
+            .collect();
+        containers.sort();
+        Self {
+            by_category,
+            all: finalize(all),
+            containers,
+        }
+    }
+}
+
+fn focus_sku_count(archetype: &str) -> usize {
+    match archetype {
+        "market_maker" | "flipper" | "sniper" | "collector_fund" | "casual_cohort" => 5,
+        "unboxer_alchemist" => 6,
+        _ => 4,
+    }
+}
 
 impl World {
     pub(super) fn bots_seed_firms_for_difficulty(&self, difficulty: &str) -> Vec<SeedFirm> {
@@ -80,14 +138,92 @@ impl World {
                 archetype: "analyst".to_string(),
                 initials: analyst.initials.clone(),
                 color: analyst.avatar_color.clone(),
+                slug: String::new(),
+                tagline: String::new(),
+                bio: String::new(),
+                strategy_traits: Vec::new(),
                 home_categories: analyst.home_categories.clone(),
                 risk_profile: "balanced".to_string(),
                 capital_tier: 1,
+                strategy_style: String::new(),
+                risk_tolerance_bps: 0,
+                horizon_ticks: 0,
             });
         }
         // Deterministic order by archetype then id keeps JSON/state stable.
         selected.sort_by(|a, b| a.archetype.cmp(&b.archetype).then_with(|| a.id.cmp(&b.id)));
         selected
+    }
+
+    pub(crate) fn bot_focus_pool(&self) -> BotFocusPool {
+        BotFocusPool::from_world(self)
+    }
+
+    fn select_focus_candidates(
+        &self,
+        picks: &mut Vec<String>,
+        candidates: &[String],
+        want: usize,
+        actor_id: &str,
+        label: &str,
+    ) {
+        if candidates.is_empty() || picks.len() >= want {
+            return;
+        }
+        // Sample deterministically from the top-ranked bounded window instead
+        // of hashing/sorting the whole catalog for every agent.
+        let window_len = candidates.len().min(96);
+        let upper = i64::try_from(window_len.saturating_sub(1)).unwrap_or(0);
+        let start = usize::try_from(hash_range(
+            self.seed,
+            "bot_focus_pool",
+            fnv1a(actor_id.as_bytes()),
+            fnv1a(label.as_bytes()),
+            0,
+            upper,
+        ))
+        .unwrap_or(0)
+        .min(window_len.saturating_sub(1));
+        for step in 0..window_len {
+            if picks.len() >= want {
+                break;
+            }
+            let index = (start + step) % window_len;
+            let sku = &candidates[index];
+            if !picks.iter().any(|existing| existing == sku) {
+                picks.push(sku.clone());
+            }
+        }
+    }
+
+    pub(super) fn bot_focus_skus_from_pool(
+        &self,
+        actor_id: &str,
+        home_categories: &[String],
+        archetype: &str,
+        pool: &BotFocusPool,
+        compact: bool,
+    ) -> Vec<String> {
+        // Generated 1k/2k agents keep a compact two-SKU focus so snapshots and
+        // per-tick scans stay bounded; curated founders keep full focus.
+        let want = if compact {
+            focus_sku_count(archetype).min(2)
+        } else {
+            focus_sku_count(archetype)
+        };
+        let mut picks: Vec<String> = Vec::with_capacity(want);
+        for category in home_categories {
+            if picks.len() >= want {
+                break;
+            }
+            if let Some(candidates) = pool.by_category.get(category) {
+                self.select_focus_candidates(&mut picks, candidates, want, actor_id, category);
+            }
+        }
+        if picks.len() < want {
+            self.select_focus_candidates(&mut picks, &pool.all, want, actor_id, "all");
+        }
+        picks
     }
 
     pub(super) fn bot_focus_skus(
@@ -96,11 +232,7 @@ impl World {
         home_categories: &[String],
         archetype: &str,
     ) -> Vec<String> {
-        let want = match archetype {
-            "market_maker" | "flipper" | "sniper" | "collector_fund" | "casual_cohort" => 5,
-            "unboxer_alchemist" => 6,
-            _ => 4,
-        };
+        let want = focus_sku_count(archetype);
         let mut pool: Vec<(u8, String)> = self
             .catalog
             .skus

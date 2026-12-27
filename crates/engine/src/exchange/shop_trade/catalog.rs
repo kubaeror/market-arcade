@@ -396,9 +396,11 @@ pub fn query_shop_catalog(
         }
         candidates.push(sku);
     }
-    let page = query.page.max(1);
     let per_page = query.per_page.clamp(1, 60);
-    let start = (page - 1).saturating_mul(per_page);
+    let start = query
+        .offset
+        .unwrap_or_else(|| query.page.max(1).saturating_sub(1).saturating_mul(per_page));
+    let page = start / per_page + 1;
     let needs_price = query.min_price_cents.is_some()
         || query.max_price_cents.is_some()
         || query.min_discount_bps.is_some()

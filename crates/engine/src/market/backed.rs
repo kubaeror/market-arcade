@@ -6,6 +6,10 @@
 //! ordinary resting Market limit orders through the standard escrow and
 //! matching pipeline. No orders are synthetic or unbacked; curated worlds
 //! (< `6_000` SKUs) never seed or trade this venue.
+//!
+//! T35 retirement note: executable seeding is disabled; retained state is
+//! migrated to Disabled and existing open orders are cancelled during
+//! hydration. Account-backed liquidity comes from `market::liquidity`.
 
 use domain::enums::{LockKind, LockScope, TradePlatform};
 use std::collections::{BTreeMap, BTreeSet};
@@ -221,6 +225,7 @@ fn current_tick(world: &World) -> u64 {
     quote_tick(world, world.world_time_ms)
 }
 
+#[allow(dead_code)]
 fn effective_seed_price(world: &World, sku: &str) -> i64 {
     world
         .market
@@ -277,7 +282,10 @@ impl World {
     /// (large virtual-stock catalog only, same threshold as virtual stock).
     #[must_use]
     pub fn market_maker_backed_enabled(&self) -> bool {
-        self.vault_virtual_stock_enabled() && self.rules.market_maker.backed_enabled
+        // T35: the legacy single-actor backed venue (`market_maker_core`) is
+        // retired from executable paths. Retained only for summary/migration
+        // compatibility; executable liquidity comes from T28 desks.
+        false
     }
 
     /// Deterministic bounded active SKU selection from the full catalog.
@@ -347,40 +355,63 @@ impl World {
     /// Returns engine errors only for impossible inventory/order failures.
     pub fn hydrate_market_maker(&mut self) -> Result<(), WorldError> {
         self.inventory.ensure_owner_index();
-        let full = self.vault_virtual_stock_enabled();
-        let enabled = full && self.rules.market_maker.backed_enabled;
-        if !enabled {
-            if self.market_maker.seeded {
-                self.market_maker.status = MarketMakerVenueStatus::Disabled;
-                self.cancel_market_maker_quotes(self.world_time_ms);
+        // T35 migration/cleanup: legacy single-actor venue seeding is retired.
+        // Any persisted legacy venue state is switched to Disabled and all of
+        // its open executable order escrow is cancelled/returned once.
+        if self.market_maker.seeded {
+            let actor = if self.market_maker.actor_id.trim().is_empty() {
+                MARKET_MAKER_ACTOR_ID.to_string()
+            } else {
+                self.market_maker.actor_id.clone()
+            };
+            let mut ids: Vec<String> = self
+                .market
+                .book_index
+                .open_ids_for_owner(&actor)
+                .cloned()
+                .collect();
+            ids.sort();
+            for id in ids {
+                let open = self
+                    .market
+                    .orders
+                    .get(&id)
+                    .is_some_and(|order| order.owner_id == actor && order.status.is_open());
+                if open {
+                    let _ = self.cancel_order_internal(&actor, &id, self.world_time_ms, false);
+                }
             }
-            return Ok(());
+            self.market_maker.quote_order_ids.clear();
+            self.market_maker.active_skus.clear();
+            self.market_maker.requote_pending = false;
+            self.market_maker.status = MarketMakerVenueStatus::Disabled;
+            // Fully clear the retired legacy marker so summaries/reloads do
+            // not report a seeded executable venue.
+            self.market_maker.replace(MarketMakerVenueState::default());
         }
-        if !self.market_maker.seeded {
-            self.seed_market_maker()?;
-            return Ok(());
-        }
-        self.reconcile_market_maker_hydration();
         Ok(())
     }
 
+    #[allow(dead_code)]
     #[allow(clippy::too_many_lines)]
     fn seed_market_maker(&mut self) -> Result<(), WorldError> {
         let config = self.rules.market_maker.clone();
         let actor = MARKET_MAKER_ACTOR_ID.to_string();
         let active = self.select_market_maker_active_skus();
-        // The venue wallet is funded exactly once with configured capital.
-        self.venue_accounts.accounts.insert(
-            actor.clone(),
-            ActorVenueAccount {
-                market_cents: config.capital_cents.max(0),
-                vault_cents: 0,
-            },
-        );
-        self.market
-            .actor_cash
-            .insert(actor.clone(), config.capital_cents.max(0));
-        self.market_maker = MarketMakerVenueState {
+        // The venue wallet is funded explicitly through the tracked external
+        // macro ledger exactly once with configured capital.
+        crate::economy::open_venue_account(self, &actor)?;
+        crate::economy::fund_external_contribution(
+            self,
+            &actor,
+            domain::enums::Wallet::Market,
+            config.capital_cents.max(0),
+            crate::economy::ExternalFundingKind::VenueSeed,
+            Some("backed_market_maker_capital".to_string()),
+            "Backed Market Maker initial capital",
+            self.world_time_ms,
+        )?;
+        self.market_maker.replace(MarketMakerVenueState {
             seeded: true,
             actor_id: actor.clone(),
             active_skus: active.clone(),
@@ -394,7 +425,7 @@ impl World {
             status: MarketMakerVenueStatus::Active,
             requote_pending: false,
             last_quote_at_ms: self.world_time_ms,
-        };
+        });
         for sku in &active {
             self.market.ensure_state(sku)?;
         }
@@ -408,6 +439,7 @@ impl World {
         Ok(())
     }
 
+    #[allow(dead_code)]
     #[allow(clippy::too_many_lines)]
     fn seed_market_maker_inventory(
         &mut self,
@@ -500,6 +532,7 @@ impl World {
         Ok(total_basis)
     }
 
+    #[allow(dead_code)]
     #[allow(clippy::too_many_lines)]
     fn reconcile_market_maker_hydration(&mut self) {
         let actor = if self.market_maker.actor_id.trim().is_empty() {
@@ -576,14 +609,10 @@ impl World {
         let tracked: BTreeSet<String> = ids.iter().cloned().collect();
         let mut stray: Vec<String> = self
             .market
-            .orders
-            .values()
-            .filter(|order| {
-                order.owner_id == actor
-                    && order.status.is_open()
-                    && (!status_active || !tracked.contains(&order.id))
-            })
-            .map(|order| order.id.clone())
+            .book_index
+            .open_ids_for_owner(&actor)
+            .filter(|id| !status_active || !tracked.contains(*id))
+            .cloned()
             .collect();
         stray.sort();
         if !status_active {
@@ -683,11 +712,11 @@ impl World {
             .iter()
             .map(String::as_str)
             .collect();
-        let untracked_open = self.market.orders.values().any(|order| {
-            order.owner_id == self.market_maker.actor_id
-                && order.status.is_open()
-                && !tracked_ids.contains(order.id.as_str())
-        });
+        let untracked_open = self
+            .market
+            .book_index
+            .open_ids_for_owner(&self.market_maker.actor_id)
+            .any(|id| !tracked_ids.contains(id.as_str()));
         let force = self.market_maker.requote_pending
             || any_expired
             || quote_for_removed_sku
@@ -737,10 +766,9 @@ impl World {
         self.market_maker.quote_order_ids.clear();
         let mut ids: Vec<String> = self
             .market
-            .orders
-            .values()
-            .filter(|order| order.owner_id == actor && order.status.is_open())
-            .map(|order| order.id.clone())
+            .book_index
+            .open_ids_for_owner(&actor)
+            .cloned()
             .collect();
         ids.sort();
         let mut cancelled = 0usize;
@@ -773,8 +801,9 @@ impl World {
                 .fold(0u64, u64::saturating_add);
             let escrowed: u64 = self
                 .market
-                .orders
-                .values()
+                .book_index
+                .open_ids_for_owner(actor)
+                .filter_map(|id| self.market.orders.get(id))
                 .filter(|order| {
                     order.owner_id == actor
                         && order.status.is_open()
@@ -890,7 +919,7 @@ impl World {
     /// active MM buy quotes above the promo-aware cap are re-priced (or marked
     /// pending inside a tick). Unrelated or non-binding promos do not churn
     /// quotes.
-    pub(crate) fn market_maker_on_promo_change(&mut self, sku: &str, now_ms: i64) {
+    pub(crate) fn market_maker_on_promo_change(&mut self, sku: &str, _now_ms: i64) {
         if !self.market_maker.seeded
             || !self.market_maker_backed_enabled()
             || self.market_maker.status != MarketMakerVenueStatus::Active
@@ -905,15 +934,20 @@ impl World {
             return;
         }
         let actor = self.market_maker.actor_id.clone();
-        let affected = self.market.orders.values().any(|order| {
-            order.owner_id == actor
-                && order.sku == sku
-                && order.side == OrderSide::Buy
-                && order.status.is_open()
-                && order.price_cents.is_some_and(|price| {
-                    price > self.promo_aware_max_buy_price_at(sku, price, now_ms)
-                })
-        });
+        let affected = self
+            .market
+            .book_index
+            .open_ids_for_owner(&actor)
+            .filter_map(|id| self.market.orders.get(id))
+            .any(|order| {
+                order.owner_id == actor
+                    && order.sku == sku
+                    && order.side == OrderSide::Buy
+                    && order.status.is_open()
+                    && order
+                        .price_cents
+                        .is_some_and(|price| price > self.automated_max_buy_price(sku, price))
+            });
         if !affected {
             return;
         }
@@ -979,7 +1013,12 @@ impl World {
     fn market_maker_cash_and_open_orders(&self, actor: &str) -> (i64, usize) {
         let mut escrow_cash = 0i64;
         let mut open = 0usize;
-        for order in self.market.orders.values() {
+        for order in self
+            .market
+            .book_index
+            .open_ids_for_owner(actor)
+            .filter_map(|id| self.market.orders.get(id))
+        {
             if order.owner_id == actor && order.status.is_open() && order.remaining_qty > 0 {
                 open = open.saturating_add(1);
                 escrow_cash = escrow_cash.saturating_add(order.escrow.cash_cents.max(0));
@@ -1016,7 +1055,12 @@ impl World {
             let entry = by_category.entry(category).or_insert(0);
             *entry = entry.saturating_add(item_value);
         }
-        for order in self.market.orders.values() {
+        for order in self
+            .market
+            .book_index
+            .open_ids_for_owner(actor)
+            .filter_map(|id| self.market.orders.get(id))
+        {
             if order.owner_id != actor || !order.status.is_open() {
                 continue;
             }
@@ -1071,7 +1115,12 @@ impl World {
             let entry = by_category.entry(category).or_insert(0);
             *entry = entry.saturating_add(unit.saturating_mul(qty));
         }
-        for order in self.market.orders.values() {
+        for order in self
+            .market
+            .book_index
+            .open_ids_for_owner(actor)
+            .filter_map(|id| self.market.orders.get(id))
+        {
             if order.owner_id != actor || !order.status.is_open() || order.side != OrderSide::Sell {
                 continue;
             }
@@ -1096,36 +1145,15 @@ impl World {
         &self,
         actor: &str,
     ) -> BTreeMap<String, (Option<i64>, Option<i64>)> {
-        let mut books: BTreeMap<String, (Option<i64>, Option<i64>)> = BTreeMap::new();
-        for order in self.market.orders.values() {
-            if order.owner_id == actor
-                || !order.status.is_open()
-                || order.remaining_qty == 0
-                || order.kind != crate::market::OrderKind::Limit
-            {
-                continue;
-            }
-            let Some(price) = order.price_cents else {
-                continue;
-            };
-            if let Some(entry) = books.get_mut(&order.sku) {
-                match order.side {
-                    OrderSide::Buy => {
-                        entry.0 = Some(entry.0.map_or(price, |best| best.max(price)));
-                    }
-                    OrderSide::Sell => {
-                        entry.1 = Some(entry.1.map_or(price, |best| best.min(price)));
-                    }
-                }
-            } else {
-                let entry = match order.side {
-                    OrderSide::Buy => (Some(price), None),
-                    OrderSide::Sell => (None, Some(price)),
-                };
-                books.insert(order.sku.clone(), entry);
-            }
-        }
-        books
+        crate::valuation::top_of_book_by_sku_excluding(&self.market, actor)
+            .into_iter()
+            .map(|(sku, (bid, ask))| {
+                (
+                    sku,
+                    (bid.map(|(price, _)| price), ask.map(|(price, _)| price)),
+                )
+            })
+            .collect()
     }
 
     /// Cancels existing MM quotes and posts fresh real limit orders around
@@ -1232,7 +1260,7 @@ impl World {
             bid_prices = bid_prices
                 .into_iter()
                 .filter_map(|price| {
-                    let capped = self.promo_aware_max_buy_price(sku, price);
+                    let capped = self.automated_max_buy_price(sku, price);
                     (capped > 0).then_some(price.min(capped))
                 })
                 .collect();
@@ -1332,8 +1360,13 @@ impl World {
                     qty: qty_i64,
                     ..OrderRequest::default()
                 };
-                if let Ok(outcome) = self.place_order_internal(&actor, &request, now_ms, false)
-                    && outcome.order.status.is_open()
+                if let Ok(outcome) = self.place_order_internal(
+                    &actor,
+                    &request,
+                    &crate::market::MarketOrderSelection::default(),
+                    now_ms,
+                    false,
+                ) && outcome.order.status.is_open()
                     && outcome.order.remaining_qty > 0
                 {
                     self.market_maker
@@ -1361,8 +1394,13 @@ impl World {
                     qty: qty_i64,
                     ..OrderRequest::default()
                 };
-                if let Ok(outcome) = self.place_order_internal(&actor, &request, now_ms, false)
-                    && outcome.order.status.is_open()
+                if let Ok(outcome) = self.place_order_internal(
+                    &actor,
+                    &request,
+                    &crate::market::MarketOrderSelection::default(),
+                    now_ms,
+                    false,
+                ) && outcome.order.status.is_open()
                     && outcome.order.remaining_qty > 0
                 {
                     self.market_maker

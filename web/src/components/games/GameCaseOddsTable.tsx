@@ -49,11 +49,8 @@ export function GameCaseOddsTable({ entries, lookup }: GameCaseOddsTableProps) {
                       <ItemImage image={image} alt={name} className="size-full p-1" />
                     </span>
                     <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-text" title={name}>
+                      <p className="truncate text-xs font-semibold text-text" title={`${name} · SKU ${entry.sku}`}>
                         {name}
-                      </p>
-                      <p className="num truncate text-[10px] text-text3" title={entry.sku}>
-                        {entry.sku}
                       </p>
                     </div>
                   </div>

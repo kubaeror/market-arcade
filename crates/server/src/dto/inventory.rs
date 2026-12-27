@@ -75,6 +75,11 @@ pub struct InventoryEntryDto {
     pub stickers: Vec<AppliedSticker>,
     /// Display previews of applied stickers (slot, SKU, name, image).
     pub sticker_previews: Vec<engine::items::stickers::StickerPreview>,
+    /// Sticker slots allowed on this SKU (5 for eligible weapon skins; 0 for
+    /// knives, gloves, agents, stacks and every other item).
+    pub sticker_slots: u8,
+    /// Remaining legal sticker slots (`max(0, sticker_slots - used)`).
+    pub sticker_slots_free: u8,
     /// Whether the entry is locked now (any active lock, legacy flag).
     pub locked: bool,
     /// Stored lock platform scope (`market`, `non_market`, `both`). `both`
@@ -141,6 +146,10 @@ pub struct InventoryEntryDto {
     /// True when the entry was bought from VAULT730 at a promo price and
     /// still carries the capped-buyback promo-purchase marker.
     pub promo_purchase: bool,
+    /// Effective Vault buyback quote in cents for this entry (`None` when
+    /// Vault is not buying, the entry is non-tradable, or its promo-capped
+    /// quote is below the minimum).
+    pub buyback_cents: Option<i64>,
     /// Whether the SKU is tradable at player venues (false for keys,
     /// collectibles and souvenir-only stickers; legacy owned items are still
     /// returned in inventory).

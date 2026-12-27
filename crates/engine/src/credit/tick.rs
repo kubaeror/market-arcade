@@ -183,5 +183,7 @@ impl World {
                 self.refresh_prediction_marks_for(&profile_id);
             }
         }
+        self.on_interbank_tick(tick_end_ms);
+        self.on_insurance_tick(tick_end_ms);
     }
 }

@@ -233,22 +233,29 @@ pub fn render_games_doc(artifact: &GamesArtifact, summary: &GamesValidationSumma
            catalog with SKU fallback. History is bounded to `{GAME_HISTORY_LIMIT}` records per\n  \
            profile, newest first, and remains readable without the artifact via denormalized\n  \
            fallback keys/values. The persisted `World.games` state is omitted while empty so\n  \
-           legacy snapshots without game usage serialize byte-identically\n  \
-           (`WORLD_SCHEMA_VERSION` stays `1`).\n"
+           legacy snapshots without game usage serialize unchanged at the JSON\n  \
+           layer (`WORLD_SCHEMA_VERSION` is `2`).\n"
     );
 
     let _ = writeln!(
         out,
         "## Result actions and sell-below batch\n\n\
-         Result actions offered after outcomes are **Keep**, **Sell to VAULT**, **List on\n\
-         Market** and **Sell all below $X**. Single Sell/List reuse the existing Vault\n\
-         buyback/Market listing endpoints, guards, fees, margins and locks.\n\n\
+         Outcomes and result actions are grouped by SKU: `GameOutcomeGrid` renders\n\
+         `Name ×N` cards with image, count, unique float range and total estimated value,\n\
+         expandable to individual outcome details (single outcomes keep the old card);\n\
+         `GameResultActions` shows the grouped summary before actions with per-group\n\
+         `Sell all ×N`, batch **Sell all**, **Sell all below $X** and explicit\n\
+         **Auto-sell groups below $X**, plus **Keep**, **Sell to VAULT** (single) and\n\
+         **List on Market**. Single Sell/List reuse the existing Vault buyback/Market\n\
+         listing endpoints, guards, fees, margins and locks. Grouped names always come\n\
+         from catalog display names, never raw SKUs.\n\n\
          The batch sell-to-vault endpoints (`POST /api/games/result-actions/sell-to-vault/preview`\n\
          and `POST /api/games/result-actions/sell-to-vault`) accept at most\n\
          `{GAME_RESULT_ACTION_MAX_ITEMS}` item refs and one required idempotency key. They select\n\
          returned outcomes whose estimated intrinsic value is **strictly `< threshold_cents`**\n\
-         (strict comparator) and whose Vault buyback is available. Preview shows each buyback\n\
-         quote and total. Execution is **all-or-nothing atomic**: every selected item is\n\
+         (strict comparator) and whose Vault buyback is available. Preview shows each grouped\n\
+         buyback quote and total; the grouped confirmation preview lists `Name ×N` rows and\n\
+         totals. Execution is **all-or-nothing atomic**: every selected item is\n\
          validated (game-origin ref, ownership, unlocked, non-promo, tradable, buyback\n\
          available/state) before delegating to existing buyback execution; non-tradable\n\
          items report line error `item_not_tradable` in preview and execute\n\
@@ -256,10 +263,23 @@ pub fn render_games_doc(artifact: &GamesArtifact, summary: &GamesValidationSumma
          returns exact `item_id`/`item_code` extras (plus `message`) and no mutation. Exact stack-lot semantics are preserved by\n\
          consuming the referenced stack lots through internal buyback `stack_id` with existing\n\
          half-up basis handling; missing usable price refs fail closed (`games_unavailable`,\n\
-         never zero). No buyback step-downs, margins or suspension are bypassed. Auto-sell\n\
-         threshold is only a default threshold for a user-triggered confirmed batch after\n\
-         results — never silent server auto-sell during settlement — and follow-up sales do\n\
-         not pollute game-result history.\n"
+         never zero). No buyback step-downs, margins or suspension are bypassed. Execute\n\
+         responses include grouped `sold_groups` (`sku`, `display_name`, `qty`,\n\
+         `proceeds_cents`) and `skipped_groups` (`sku`, `display_name`, `qty`, `reason`)\n\
+         summaries in addition to per-item exact refs.\n\n\
+         The saved profile preference `auto_sell_threshold_cents` is an explicit **opt-in**\n\
+         (default off / null). Only when set, result creation (`POST /api/games/cases/{{case_id}}/open`,\n\
+         Upgrader execute and player-won Case Battle execute) runs server-authoritative\n\
+         atomic batch auto-sell after the result is created for eligible outcome groups\n\
+         strictly below the threshold and returns an `auto_sell` summary\n\
+         (`threshold_cents`, `sold_groups`, `skipped_groups`, `total_proceeds_cents`,\n\
+         `wallet_vault_after_cents`). Promo-purchased, locked, collateral/escrowed,\n\
+         non-tradable or otherwise protected groups are skipped with explicit reasons\n\
+         (never sold), proceeds credit the recipient Vault balance immediately, and\n\
+         idempotency-key replay replays the identical response without re-selling or\n\
+         double-crediting. Clearing the preference disables auto-sell; explicit\n\
+         result-action sales remain user-triggered and follow-up sales do not pollute\n\
+         game-result history.\n"
     );
 
     let _ = writeln!(
@@ -433,10 +453,10 @@ pub fn render_games_doc(artifact: &GamesArtifact, summary: &GamesValidationSumma
            entries.\n\
          - Preferences/favorites: per-profile `GamesPreferences` with favorite case ids and\n  \
            target SKUs each at most `{GAME_PREFERENCES_MAX_FAVORITES}`, instant-resolve bool,\n  \
-           default battle mode and optional auto-sell threshold; bounds validated and cleared on\n  \
-           retire/purge. Saved filter/sort/pool views live in URL/local UI state only. Public\n  \
-           cached endpoints never embed per-profile favorite/preference flags; the client merges\n  \
-           preferences.\n"
+           default battle mode and optional opt-in `auto_sell_threshold_cents` (default off,\n  \
+           explicit null clears; bounds validated and cleared on retire/purge). Saved\n  \
+           filter/sort/pool views live in URL/local UI state only. Public cached endpoints\n  \
+           never embed per-profile favorite/preference flags; the client merges preferences.\n"
     );
 
     let _ = writeln!(

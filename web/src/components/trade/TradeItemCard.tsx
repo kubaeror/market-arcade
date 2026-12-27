@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 import { asSkinCardData } from '../../lib/skinCard'
 import { isListedOrEscrowed, isLockedOnAnyPlatform } from '../../lib/locks'
 import { itemDisplayName } from '../../lib/skuDisplay'
@@ -19,6 +21,10 @@ export interface TradeItemCardProps {
   onToggleFavorite?: () => void
   onInspect?: () => void
   bulkMode?: boolean
+  /** Count badge shown on a grouped unique-instance card (e.g. `×40`). */
+  badgeText?: string
+  /** Additional grouped controls rendered below the card body. */
+  extraContent?: ReactNode
 }
 
 /** CS.MONEY-style Trade card built on the shared SkinCard. */
@@ -36,6 +42,8 @@ export function TradeItemCard({
   onToggleFavorite,
   onInspect,
   bulkMode = false,
+  badgeText,
+  extraContent,
 }: TradeItemCardProps) {
   const isStack = item.kind === 'stack'
   const stepperMax = Math.max(0, maxQty ?? item.qty)
@@ -67,6 +75,16 @@ export function TradeItemCard({
       favorite={favorite}
       onToggleFavorite={onToggleFavorite}
       onInspect={onInspect}
+      imageTopRight={
+        badgeText ? (
+          <span
+            data-testid="trade-group-count"
+            className="num inline-flex items-center rounded-md border border-lavender/40 bg-black/70 px-1.5 py-0.5 text-micro font-bold text-lavender shadow-sm"
+          >
+            {badgeText}
+          </span>
+        ) : undefined
+      }
       tabIndex={0}
       onKeyDown={(event) => {
         if (event.key === 'i' || event.key === 'I') {
@@ -98,6 +116,7 @@ export function TradeItemCard({
           />
         </div>
       )}
+      {extraContent}
     </SkinCard>
   )
 }

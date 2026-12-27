@@ -9,6 +9,8 @@ use domain::pricebook::MAX_PRICE_CENTS;
 use serde::{Deserialize, Serialize};
 
 use crate::error::WorldError;
+use crate::games::prizes::OutcomeKind;
+use crate::games::state::GameOutcomeWire;
 use crate::games::value::{
     world_intrinsic_instance_value_cents, world_usable_reference_price_cents,
 };
@@ -63,6 +65,9 @@ pub struct GameResultItemError {
     pub item_id: String,
     /// Resolved SKU, when known.
     pub sku: Option<String>,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Stable `WorldError` code.
     pub code: String,
     /// Human-readable message.
@@ -78,6 +83,9 @@ pub struct GameResultSellLine {
     pub item_id: String,
     /// Resolved SKU (empty when the reference cannot be resolved).
     pub sku: String,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Units represented by this reference (`1` for instances; requested stack
     /// quantity for stack lines, aggregated across repeated refs).
     pub qty: u32,
@@ -130,6 +138,35 @@ pub struct GameResultSoldLine {
     pub ledger_entry_id: Option<u64>,
 }
 
+/// Sold lines aggregated by SKU for display/action summaries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameResultSoldGroup {
+    /// Sold SKU.
+    pub sku: String,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// Total units sold for this SKU.
+    pub qty: u32,
+    /// Total actual proceeds credited for this SKU in cents.
+    pub proceeds_cents: i64,
+}
+
+/// Skipped/protected lines aggregated by SKU and reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameResultSkippedGroup {
+    /// Skipped SKU.
+    pub sku: String,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// Total skipped units for this SKU/reason.
+    pub qty: u32,
+    /// Stable skip reason (for example `threshold_not_met`, `item_locked`,
+    /// `item_not_tradable`, `promo_purchase`).
+    pub reason: String,
+}
+
 /// Atomic batch Sell-below-to-Vault execute result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameResultSellResult {
@@ -141,6 +178,28 @@ pub struct GameResultSellResult {
     pub total_proceeds_cents: i64,
     /// Vault Balance after all sales in cents.
     pub wallet_vault_after_cents: i64,
+    /// Sold lines grouped by SKU for grouped UI summaries.
+    #[serde(default)]
+    pub sold_groups: Vec<GameResultSoldGroup>,
+    /// Skipped lines grouped by SKU/reason.
+    #[serde(default)]
+    pub skipped_groups: Vec<GameResultSkippedGroup>,
+}
+
+/// Server-authoritative opt-in auto-sell summary returned after result creation
+/// when the profile has a saved `auto_sell_threshold_cents` preference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameAutoSellResult {
+    /// Saved opt-in threshold in cents; eligible outcomes strictly below it sell.
+    pub threshold_cents: i64,
+    /// Actually sold groups aggregated by SKU.
+    pub sold_groups: Vec<GameResultSoldGroup>,
+    /// Protected/threshold-skipped groups aggregated by SKU and reason.
+    pub skipped_groups: Vec<GameResultSkippedGroup>,
+    /// Total proceeds credited to the recipient Vault balance immediately.
+    pub total_proceeds_cents: i64,
+    /// Vault Balance after auto-sell in cents.
+    pub wallet_vault_after_cents: i64,
 }
 
 struct ResolvedRef {
@@ -149,6 +208,85 @@ struct ResolvedRef {
     sku: String,
     qty: u32,
     value_cents: i64,
+}
+
+struct OutcomeRefGroup {
+    kind: GameResultItemKind,
+    item_id: String,
+    sku: String,
+    display_name: Option<String>,
+    qty: u32,
+}
+
+struct AutoSellCandidate {
+    kind: GameResultItemKind,
+    item_id: String,
+    sku: String,
+    display_name: Option<String>,
+    qty: u32,
+}
+
+fn push_sold_group(
+    groups: &mut Vec<GameResultSoldGroup>,
+    sku: &str,
+    display_name: Option<String>,
+    qty: u32,
+    proceeds_cents: i64,
+) {
+    if let Some(existing) = groups.iter_mut().find(|group| group.sku == sku) {
+        existing.qty = existing.qty.saturating_add(qty);
+        existing.proceeds_cents = existing.proceeds_cents.saturating_add(proceeds_cents);
+        if existing.display_name.is_none() {
+            existing.display_name = display_name;
+        }
+        return;
+    }
+    groups.push(GameResultSoldGroup {
+        sku: sku.to_string(),
+        display_name,
+        qty,
+        proceeds_cents,
+    });
+}
+
+fn push_skipped_group(
+    groups: &mut Vec<GameResultSkippedGroup>,
+    sku: &str,
+    display_name: Option<String>,
+    qty: u32,
+    reason: &str,
+) {
+    if let Some(existing) = groups
+        .iter_mut()
+        .find(|group| group.sku == sku && group.reason == reason)
+    {
+        existing.qty = existing.qty.saturating_add(qty);
+        if existing.display_name.is_none() {
+            existing.display_name = display_name;
+        }
+        return;
+    }
+    groups.push(GameResultSkippedGroup {
+        sku: sku.to_string(),
+        display_name,
+        qty,
+        reason: reason.to_string(),
+    });
+}
+
+fn auto_sell_skip_reason(error: &WorldError) -> String {
+    match error {
+        WorldError::InvalidGameRequest(detail) if detail.contains("promo purchase") => {
+            "promo_purchase".to_string()
+        }
+        WorldError::InvalidGameRequest(detail) if detail.contains("escrowed") => {
+            "escrowed".to_string()
+        }
+        WorldError::InvalidGameRequest(detail) if detail.contains("not a game-origin result") => {
+            "not_game_origin".to_string()
+        }
+        other => other.code().to_string(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,18 +320,68 @@ impl RefError {
     }
 }
 
+fn result_action_error_message(world: &World, sku: Option<&str>, error: &WorldError) -> String {
+    let item = sku.map_or_else(
+        || "Item".to_string(),
+        |sku| {
+            let name = world.player_item_name(sku);
+            if name.trim().is_empty() || name == sku {
+                "Item".to_string()
+            } else {
+                name
+            }
+        },
+    );
+    match error {
+        WorldError::InstanceNotFound { .. } => "Item instance not found".to_string(),
+        WorldError::ItemNotTradable { .. } => format!("{item} is not tradable"),
+        WorldError::InsufficientItems {
+            requested,
+            available,
+            ..
+        } => format!("Only {available} of {requested} requested units are available"),
+        WorldError::CollateralLocked { .. } => format!("{item} is pledged as credit collateral"),
+        WorldError::ItemLocked { .. } => format!("{item} is locked"),
+        WorldError::InvalidGameRequest(detail) => {
+            if detail.contains("not a game-origin result") {
+                format!("{item} is not a game-origin result")
+            } else if detail.contains("escrowed") {
+                format!("{item} is escrowed in an order")
+            } else if detail.contains("promo purchase") {
+                format!("{item} is a promo purchase")
+            } else {
+                "Item cannot be used for this action".to_string()
+            }
+        }
+        WorldError::VaultIntakeFull { .. } => {
+            "VAULT730 is not buying this item right now".to_string()
+        }
+        WorldError::VaultBuybackSuspended { .. } => {
+            "VAULT730 buyback for this item is temporarily suspended".to_string()
+        }
+        WorldError::VaultOutOfStock {
+            requested,
+            available,
+            ..
+        } => {
+            format!("VAULT730 stock is insufficient: {requested} requested, {available} available")
+        }
+        WorldError::VaultQuotaExceeded { remaining, .. } => {
+            format!("VAULT730 intake quota would be exceeded ({remaining} units remaining)")
+        }
+        other => other.to_string(),
+    }
+}
+
 fn is_game_origin_source(source: &str) -> bool {
     matches!(source, "game_case" | "upgrader" | "game_battle")
 }
 
-fn ensure_active_profile(world: &World, profile_id: &str) -> Result<(), WorldError> {
-    let profile = world
-        .profile(profile_id)
-        .ok_or(WorldError::ProfileNotFound)?;
-    if profile.retired {
-        return Err(WorldError::ProfileRetired);
-    }
-    Ok(())
+fn ensure_active_actor(
+    world: &World,
+    actor_id: &str,
+) -> Result<crate::games::GameActor, WorldError> {
+    world.resolve_game_actor(actor_id)
 }
 
 fn validate_result_request(
@@ -460,19 +648,21 @@ impl World {
     /// Returns profile/artifact errors, [`WorldError::InvalidGameRequest`] for
     /// invalid request shape, and only internal preview failures (per-item
     /// validation/pricing/buyback problems are returned as line errors).
+    #[allow(clippy::too_many_lines)]
     pub fn sell_game_results_preview(
         &self,
         profile_id: &str,
         request: &GameResultSellRequest,
     ) -> Result<GameResultSellPreview, WorldError> {
-        ensure_active_profile(self, profile_id)?;
+        let actor = ensure_active_actor(self, profile_id)?;
+        let actor_id = actor.id.as_str();
         if !self.games_catalog.is_available() {
             return Err(WorldError::GamesUnavailable);
         }
         let normalized = validate_result_request(request)?;
         let mut lines = Vec::with_capacity(normalized.len());
         for item in &normalized {
-            match self.resolve_result_ref(profile_id, item) {
+            match self.resolve_result_ref(actor_id, item) {
                 Ok(resolved) => {
                     let selected = request
                         .threshold_cents
@@ -480,6 +670,7 @@ impl World {
                     lines.push(GameResultSellLine {
                         kind: resolved.kind,
                         item_id: resolved.item_id,
+                        display_name: self.catalog.display_name_for_sku(&resolved.sku),
                         sku: resolved.sku,
                         qty: resolved.qty,
                         current_intrinsic_value_cents: Some(resolved.value_cents),
@@ -494,6 +685,10 @@ impl World {
                     lines.push(GameResultSellLine {
                         kind: item.kind,
                         item_id: item.item_id.clone(),
+                        display_name: ref_error
+                            .sku
+                            .as_deref()
+                            .and_then(|sku| self.catalog.display_name_for_sku(sku)),
                         sku: ref_error.sku.clone().unwrap_or_default(),
                         qty: item.qty,
                         current_intrinsic_value_cents: None,
@@ -503,9 +698,17 @@ impl World {
                         buyback_total_cents: None,
                         error: Some(GameResultItemError {
                             item_id: item.item_id.clone(),
+                            display_name: ref_error
+                                .sku
+                                .as_deref()
+                                .and_then(|sku| self.catalog.display_name_for_sku(sku)),
+                            message: result_action_error_message(
+                                self,
+                                ref_error.sku.as_deref(),
+                                &ref_error.error,
+                            ),
                             sku: ref_error.sku,
                             code: ref_error.error.code().to_string(),
-                            message: ref_error.error.to_string(),
                         }),
                     });
                 }
@@ -527,7 +730,7 @@ impl World {
                     line.qty,
                 )],
             };
-            match trial.execute_buyback(profile_id, &request, simulated_at_ms) {
+            match trial.execute_buyback(actor_id, &request, simulated_at_ms) {
                 Ok(result) => {
                     let unit_cents = match line.kind {
                         GameResultItemKind::Stack => result
@@ -541,11 +744,13 @@ impl World {
                     total_proceeds_cents = total_proceeds_cents.saturating_add(result.total_cents);
                 }
                 Err(err) => {
+                    let sku = (!line.sku.is_empty()).then(|| line.sku.clone());
                     line.error = Some(GameResultItemError {
                         item_id: line.item_id.clone(),
-                        sku: (!line.sku.is_empty()).then(|| line.sku.clone()),
+                        display_name: self.catalog.display_name_for_sku(&line.sku),
+                        message: result_action_error_message(self, sku.as_deref(), &err),
+                        sku,
                         code: err.code().to_string(),
-                        message: err.to_string(),
                     });
                 }
             }
@@ -553,7 +758,7 @@ impl World {
         let selected_count =
             u32::try_from(lines.iter().filter(|line| line.selected).count()).unwrap_or(u32::MAX);
         let can_execute = selected_count > 0 && lines.iter().all(|line| line.error.is_none());
-        let wallet_vault_cents = self.venue_balance(profile_id, Wallet::Vault);
+        let wallet_vault_cents = self.venue_balance(actor_id, Wallet::Vault);
         Ok(GameResultSellPreview {
             lines,
             selected_count,
@@ -579,22 +784,24 @@ impl World {
         request: &GameResultSellRequest,
         now_ms: i64,
     ) -> Result<GameResultSellResult, WorldError> {
-        ensure_active_profile(self, profile_id)?;
+        let actor = ensure_active_actor(self, profile_id)?;
+        let actor_id = actor.id.clone();
         if !self.games_catalog.is_available() {
             return Err(WorldError::GamesUnavailable);
         }
         let normalized = validate_result_request(request)?;
         let mut resolved = Vec::with_capacity(normalized.len());
-        let mut first_validation_error: Option<(String, WorldError)> = None;
+        let mut first_validation_error: Option<(String, Option<String>, WorldError)> = None;
         let mut any_missing_price = false;
         for item in &normalized {
-            match self.resolve_result_ref(profile_id, item) {
+            match self.resolve_result_ref(&actor_id, item) {
                 Ok(value) => resolved.push(Some(value)),
                 Err(ref_error) => {
                     if ref_error.missing_price {
                         any_missing_price = true;
                     } else if first_validation_error.is_none() {
-                        first_validation_error = Some((item.item_id.clone(), ref_error.error));
+                        first_validation_error =
+                            Some((item.item_id.clone(), ref_error.sku, ref_error.error));
                     }
                     resolved.push(None);
                 }
@@ -603,11 +810,11 @@ impl World {
         if any_missing_price {
             return Err(WorldError::GamesUnavailable);
         }
-        if let Some((item_id, error)) = first_validation_error {
+        if let Some((item_id, sku, error)) = first_validation_error {
             return Err(WorldError::GameResultActionFailed {
                 item_id,
                 code: error.code().to_string(),
-                message: error.to_string(),
+                message: result_action_error_message(self, sku.as_deref(), &error),
             });
         }
 
@@ -629,6 +836,7 @@ impl World {
                 skipped.push(GameResultSellLine {
                     kind: item.kind,
                     item_id: value.item_id.clone(),
+                    display_name: self.catalog.display_name_for_sku(&value.sku),
                     sku: value.sku.clone(),
                     qty: value.qty,
                     current_intrinsic_value_cents: Some(value.value_cents),
@@ -661,11 +869,11 @@ impl World {
                 )],
             };
             let result = trial
-                .execute_buyback(profile_id, &buyback_request, now_ms)
+                .execute_buyback(&actor_id, &buyback_request, now_ms)
                 .map_err(|err| WorldError::GameResultActionFailed {
                     item_id: resolved.item_id.clone(),
                     code: err.code().to_string(),
-                    message: err.to_string(),
+                    message: result_action_error_message(self, Some(&resolved.sku), &err),
                 })?;
             let proceeds_cents = result.total_cents;
             total_proceeds_cents = total_proceeds_cents.saturating_add(proceeds_cents);
@@ -679,14 +887,263 @@ impl World {
                 ledger_entry_id: (result.ledger_entry_id > 0).then_some(result.ledger_entry_id),
             });
         }
-        let wallet_vault_after_cents = trial.venue_balance(profile_id, Wallet::Vault);
+        let wallet_vault_after_cents = trial.venue_balance(&actor_id, Wallet::Vault);
+        let mut sold_groups = Vec::new();
+        for line in &sold {
+            push_sold_group(
+                &mut sold_groups,
+                &line.sku,
+                self.catalog.display_name_for_sku(&line.sku),
+                line.qty,
+                line.proceeds_cents,
+            );
+        }
+        let mut skipped_groups = Vec::new();
+        for line in &skipped {
+            let reason = line.skip_reason.as_deref().unwrap_or("skipped");
+            push_skipped_group(
+                &mut skipped_groups,
+                &line.sku,
+                line.display_name
+                    .clone()
+                    .or_else(|| self.catalog.display_name_for_sku(&line.sku)),
+                line.qty,
+                reason,
+            );
+        }
         *self = trial;
         Ok(GameResultSellResult {
             sold,
             skipped,
             total_proceeds_cents,
             wallet_vault_after_cents,
+            sold_groups,
+            skipped_groups,
         })
+    }
+
+    /// Opt-in auto-sell of newly created game outcome items (T24).
+    ///
+    /// Returns `Ok(None)` unless the profile saved a positive
+    /// `auto_sell_threshold_cents` preference (default off) and outcomes are
+    /// non-empty. Protected outcomes (promo, locked, escrowed/collateral,
+    /// non-tradable, non-game-origin or unavailable buyback) are skipped with
+    /// structured reasons; eligible outcomes strictly below the threshold are
+    /// sold atomically through the existing exact-ref batch sell path and
+    /// proceeds credit the recipient Vault balance immediately.
+    ///
+    /// # Errors
+    ///
+    /// Returns profile errors; per-outcome validation and buyback failures are
+    /// reported as skipped groups instead of failing result creation.
+    #[allow(clippy::too_many_lines)]
+    pub fn auto_sell_game_results(
+        &mut self,
+        profile_id: &str,
+        outcomes: &[GameOutcomeWire],
+        now_ms: i64,
+    ) -> Result<Option<GameAutoSellResult>, WorldError> {
+        let actor = ensure_active_actor(self, profile_id)?;
+        if !actor.is_profile() {
+            return Ok(None);
+        }
+        let actor_id = actor.id.clone();
+        let preferences = self.game_preferences(&actor_id)?;
+        let Some(threshold_cents) = preferences.auto_sell_threshold_cents else {
+            return Ok(None);
+        };
+        if outcomes.is_empty() {
+            return Ok(None);
+        }
+
+        let mut ref_groups: Vec<OutcomeRefGroup> = Vec::new();
+        for outcome in outcomes {
+            let kind = match outcome.kind {
+                OutcomeKind::Instance => GameResultItemKind::Instance,
+                OutcomeKind::Stack => GameResultItemKind::Stack,
+            };
+            if let Some(existing) = ref_groups
+                .iter_mut()
+                .find(|entry| entry.kind == kind && entry.item_id == outcome.item_id)
+            {
+                existing.qty = existing.qty.saturating_add(1);
+                if existing.display_name.is_none() {
+                    existing.display_name.clone_from(&outcome.display_name);
+                }
+                continue;
+            }
+            ref_groups.push(OutcomeRefGroup {
+                kind,
+                item_id: outcome.item_id.clone(),
+                sku: outcome.sku.clone(),
+                display_name: outcome.display_name.clone(),
+                qty: 1,
+            });
+        }
+
+        let mut candidates: Vec<AutoSellCandidate> = Vec::new();
+        let mut skipped_raw: Vec<(String, Option<String>, u32, String)> = Vec::new();
+        for group in &ref_groups {
+            let resolved_ref = NormalizedResultRef {
+                kind: group.kind,
+                item_id: group.item_id.clone(),
+                qty: group.qty,
+            };
+            match self.resolve_result_ref(&actor_id, &resolved_ref) {
+                Ok(resolved) => {
+                    let display_name = self
+                        .catalog
+                        .display_name_for_sku(&resolved.sku)
+                        .or_else(|| group.display_name.clone());
+                    if resolved.value_cents >= threshold_cents {
+                        skipped_raw.push((
+                            resolved.sku,
+                            display_name,
+                            resolved.qty,
+                            "threshold_not_met".to_string(),
+                        ));
+                    } else {
+                        candidates.push(AutoSellCandidate {
+                            kind: resolved.kind,
+                            item_id: resolved.item_id,
+                            sku: resolved.sku,
+                            display_name,
+                            qty: resolved.qty,
+                        });
+                    }
+                }
+                Err(ref_error) => {
+                    let sku = ref_error.sku.unwrap_or_else(|| group.sku.clone());
+                    let display_name = self
+                        .catalog
+                        .display_name_for_sku(&sku)
+                        .or_else(|| group.display_name.clone());
+                    skipped_raw.push((
+                        sku,
+                        display_name,
+                        group.qty,
+                        auto_sell_skip_reason(&ref_error.error),
+                    ));
+                }
+            }
+        }
+
+        let ref_for_candidate = |candidate: &AutoSellCandidate| GameResultItemRef {
+            kind: candidate.kind,
+            item_id: candidate.item_id.clone(),
+            qty: Some(match candidate.kind {
+                GameResultItemKind::Instance => 1,
+                GameResultItemKind::Stack => candidate.qty,
+            }),
+        };
+
+        if !candidates.is_empty() {
+            let preview_refs: Vec<GameResultItemRef> =
+                candidates.iter().map(ref_for_candidate).collect();
+            match self.sell_game_results_preview(
+                &actor_id,
+                &GameResultSellRequest {
+                    items: preview_refs,
+                    threshold_cents: None,
+                },
+            ) {
+                Ok(preview) => {
+                    let mut kept = Vec::new();
+                    for candidate in candidates {
+                        let line = preview
+                            .lines
+                            .iter()
+                            .find(|line| {
+                                line.kind == candidate.kind && line.item_id == candidate.item_id
+                            })
+                            .cloned();
+                        if let Some(line) = line {
+                            if let Some(error) = &line.error {
+                                skipped_raw.push((
+                                    candidate.sku,
+                                    candidate.display_name,
+                                    candidate.qty,
+                                    error.code.clone(),
+                                ));
+                                continue;
+                            }
+                            if !line.selected {
+                                skipped_raw.push((
+                                    candidate.sku,
+                                    candidate.display_name,
+                                    candidate.qty,
+                                    line.skip_reason.unwrap_or_else(|| "skipped".to_string()),
+                                ));
+                                continue;
+                            }
+                        }
+                        kept.push(candidate);
+                    }
+                    candidates = kept;
+                }
+                Err(err) => {
+                    let reason = auto_sell_skip_reason(&err);
+                    for candidate in candidates.drain(..) {
+                        skipped_raw.push((
+                            candidate.sku,
+                            candidate.display_name,
+                            candidate.qty,
+                            reason.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+
+        let mut sold_groups = Vec::new();
+        let mut total_proceeds_cents = 0_i64;
+        let mut wallet_vault_after_cents = self.venue_balance(&actor_id, Wallet::Vault);
+        if !candidates.is_empty() {
+            let sell_refs: Vec<GameResultItemRef> =
+                candidates.iter().map(ref_for_candidate).collect();
+            match self.sell_game_results_to_vault(
+                &actor_id,
+                &GameResultSellRequest {
+                    items: sell_refs,
+                    threshold_cents: None,
+                },
+                now_ms,
+            ) {
+                Ok(result) => {
+                    sold_groups.extend(result.sold_groups);
+                    skipped_raw.extend(
+                        result
+                            .skipped_groups
+                            .into_iter()
+                            .map(|group| (group.sku, group.display_name, group.qty, group.reason)),
+                    );
+                    total_proceeds_cents = result.total_proceeds_cents;
+                    wallet_vault_after_cents = result.wallet_vault_after_cents;
+                }
+                Err(err) => {
+                    let reason = auto_sell_skip_reason(&err);
+                    for candidate in candidates {
+                        skipped_raw.push((
+                            candidate.sku,
+                            candidate.display_name,
+                            candidate.qty,
+                            reason.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        let mut skipped_groups = Vec::new();
+        for (sku, display_name, qty, reason) in skipped_raw {
+            push_skipped_group(&mut skipped_groups, &sku, display_name, qty, &reason);
+        }
+        Ok(Some(GameAutoSellResult {
+            threshold_cents,
+            sold_groups,
+            skipped_groups,
+            total_proceeds_cents,
+            wallet_vault_after_cents,
+        }))
     }
 }
 

@@ -43,6 +43,46 @@ describe('sellCandidateFromInventory', () => {
     } as unknown as InventoryItem)
     expect(candidate.variantLine).not.toContain('0.0000')
   })
+
+  it('preserves the promo-purchase marker so capped buyback is explained', () => {
+    const candidate = sellCandidateFromInventory({
+      kind: 'stack',
+      id: 'stk_promo',
+      sku: 'crate-1_stack',
+      name: 'Promo Case',
+      image: 'case.png',
+      rarity_color: '#4b69ff',
+      qty: 2,
+      unit_value_cents: 100,
+      edition: null,
+      wear_name: null,
+      float_micro: null,
+      locked: false,
+      status: 'available',
+      promo_purchase: true,
+    } as unknown as InventoryItem)
+    expect(candidate.promoPurchase).toBe(true)
+  })
+
+  it('maps the server inventory buyback quote into buybackCents for sell ordering', () => {
+    const candidate = sellCandidateFromInventory({
+      kind: 'instance',
+      id: 'inst_buyback',
+      sku: 'skin-ak-redline_ft_normal',
+      name: 'AK-47 | Redline',
+      image: 'ak.png',
+      rarity_color: '#8847ff',
+      qty: 1,
+      unit_value_cents: 1_000,
+      buyback_cents: 321,
+      edition: 'normal',
+      wear_name: 'Field-Tested',
+      float_micro: 123_456,
+      locked: false,
+      status: 'available',
+    } as unknown as InventoryItem)
+    expect(candidate.buybackCents).toBe(321)
+  })
 })
 
 describe('sellToVaultCtaLabel', () => {

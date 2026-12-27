@@ -4,12 +4,14 @@
 pub mod backed;
 pub mod basket;
 pub mod book;
+pub mod book_index;
 pub mod candles;
 pub mod escrow;
 pub mod iceberg;
 pub mod indicative;
 pub mod ladder;
 mod ladder_parse;
+pub mod liquidity;
 pub mod matching;
 pub mod order_state;
 pub mod orders;
@@ -29,11 +31,18 @@ pub use backed::{
     MarketMakerVenueSummary,
 };
 pub use book::{
-    aggregate_levels, best_bid_ask, iceberg_view, ladder_view, mid_and_spread, order_view,
+    aggregate_levels, aggregate_levels_with_stats, best_bid_ask, iceberg_view, ladder_view,
+    level_order_ids, level_owners, mid_and_spread, order_view,
 };
+pub use book_index::{BookLevelOwner, BookQueryStats, MarketBookIndex, OrderSource};
 pub use indicative::{
     INDICATIVE_SOURCE, IndicativeBook, IndicativeConfidence, IndicativeLevel, IndicativeSide,
     MAX_INDICATIVE_LEVELS,
+};
+pub use liquidity::{
+    LIQUIDITY_DESK_SOURCE, LiquidityBackingSummary, LiquidityBook, LiquidityDesk,
+    LiquidityQuoteLevel, LiquidityRequoteReport, LiquidityState, QuoteMandate,
+    is_liquidity_quote_id,
 };
 pub use pricebook::{
     AppliedPriceBook, PRICEBOOK_STALE_AFTER_MS, PriceBookApplyOutcome, PriceBookFallbackCounts,
@@ -41,10 +50,12 @@ pub use pricebook::{
 };
 pub use query_views::*;
 pub use requests::{
-    BasketLegRequest, BasketRequest, LadderRequest, OrderRequest, RequestOrderKind,
+    BasketLegRequest, BasketRequest, LadderRequest, MarketOrderSelection, OrderRequest,
+    RequestOrderKind,
 };
 pub use state::{
-    Candle, Iceberg, IcebergStatus, Ladder, LadderDistribution, MarketState, Order, OrderEscrow,
-    OrderKind, OrderSide, OrderStatus, RecentTrade, SeedInfo, SkuMarketState,
+    Candle, Iceberg, IcebergStatus, Ladder, LadderDistribution, MAX_INDEX_UNIVERSE,
+    MAX_TOUCHED_SKU_STATES, MarketState, Order, OrderEscrow, OrderKind, OrderSide, OrderStatus,
+    RecentTrade, SeedInfo, SkuMarketState,
 };
 pub use views::*;

@@ -1130,6 +1130,7 @@ fn reward_loot_minting_is_deterministic_with_reward_lock() {
         rarity: Some("rarity_rare".to_string()),
         base_id: None,
         sku: None,
+        loot_name: None,
         quantity: 2,
         note: None,
     };
@@ -1802,7 +1803,8 @@ fn claim_and_choice_failures_rollback_and_retry_never_duplicates() {
 fn armory_bot_actor_participation_quotas_and_profile_compat() {
     let mut world = new_world();
     let bot = "bot_flipper_armory";
-    world.ensure_venue_account(bot);
+    engine::economy::ensure_funded_venue_seed_account(&mut world, bot, T0)
+        .expect("explicit bot funding");
     let vault_before = world.venue_balance(bot, Wallet::Vault);
     let treasury_before = world.vault.house.treasury.reserve_cents;
     // XP before activation is not banked for bot actors either.
@@ -1837,7 +1839,8 @@ fn armory_bot_actor_participation_quotas_and_profile_compat() {
     ));
     // Configurable bot redemption quotas (per offer and per rotation).
     let bot2 = "bot_sniper_armory";
-    world.ensure_venue_account(bot2);
+    engine::economy::ensure_funded_venue_seed_account(&mut world, bot2, T0)
+        .expect("explicit bot funding");
     armory::grant_armory_credits(&mut world, bot2, 10_000, "test", T0);
     world.rules.armory.bot_redemption_limit_per_offer = 2;
     world.rules.armory.bot_redemption_limit_per_rotation = 3;

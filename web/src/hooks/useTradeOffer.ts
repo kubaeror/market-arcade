@@ -13,6 +13,7 @@ import type {
 import { useToast } from '../components/ui/ToastContext'
 import { useKeyedAsync } from './useKeyedAsync'
 import { useResetOnChange } from './useResetOnChange'
+import { centsToInput } from '../lib/format'
 import { invalidateVenues } from '../lib/invalidation'
 import {
   clearSelection,
@@ -161,7 +162,7 @@ export function useTradeOffer(
   if (autoCover && preview && preview.decision === 'counter') {
     const counter = preview.counter_profile_topup_cents
     if (counter != null && parseTopupInput(profileTopup).cents !== counter) {
-      setProfileTopup((counter / 100).toFixed(2))
+      setProfileTopup(centsToInput(counter))
     }
   }
 
@@ -268,7 +269,7 @@ export function useTradeOffer(
     requestBody,
     canSubmit,
     clearOffer,
-    coverCounter: (cents: number) => setProfileTopup((cents / 100).toFixed(2)),
+    coverCounter: (cents: number) => setProfileTopup(centsToInput(cents)),
     message,
     setMessage,
     counterId,

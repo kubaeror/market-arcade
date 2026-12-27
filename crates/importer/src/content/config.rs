@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use domain::content::config::{InsuranceConfig, InterbankConfig, SimulationConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::content::{
@@ -44,6 +45,9 @@ pub struct Config {
     pub valuation: ValuationRules,
     pub market_maker: MarketMakerRules,
     pub crafting: CraftingRules,
+    /// Staged full-simulation configuration contract (reuses the domain
+    /// schema so importer and runtime validation cannot drift).
+    pub simulation: SimulationConfig,
     pub comments: BTreeMap<String, String>,
 }
 
@@ -408,6 +412,8 @@ pub struct CreditRules {
     pub liquidation_discount_bps: u64,
     pub house_credit_budget_cents: i64,
     pub utilization_tighten_threshold_bps: u64,
+    pub interbank: InterbankConfig,
+    pub insurance: InsuranceConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -85,12 +85,8 @@ pub(crate) fn plan_upgrade_stake(
     profile_id: &str,
     request: &UpgradeRequest,
 ) -> Result<UpgradeStakePlan, WorldError> {
-    let profile = world
-        .profile(profile_id)
-        .ok_or(WorldError::ProfileNotFound)?;
-    if profile.retired {
-        return Err(WorldError::ProfileRetired);
-    }
+    let actor = world.resolve_game_actor(profile_id)?;
+    let owner_id = actor.id.as_str();
 
     let requested_units_u64 = request.instance_ids.len() as u64
         + request
@@ -159,9 +155,9 @@ pub(crate) fn plan_upgrade_stake(
         let instance = world.inventory.instances.get(instance_id).ok_or_else(|| {
             WorldError::UpgradeItemUnavailable(format!("instance `{instance_id}` was not found"))
         })?;
-        if instance.owner_id != profile_id {
+        if instance.owner_id != owner_id {
             return Err(WorldError::UpgradeItemUnavailable(format!(
-                "instance `{instance_id}` is not owned by the profile"
+                "instance `{instance_id}` is not owned by the actor"
             )));
         }
         if !world.is_sku_tradable(&instance.sku) {
@@ -219,13 +215,13 @@ pub(crate) fn plan_upgrade_stake(
             .stacks
             .values()
             .filter(|stack| {
-                stack.owner_id == profile_id
+                stack.owner_id == owner_id
                     && stack.sku == stack_request.sku
                     && stack.qty > 0
                     && !stack.is_locked_for(now, TradePlatform::NonMarket)
                     && !stack.is_collateral()
                     && !stack.promo_purchase
-                    && !stack_lot_reserved(world, profile_id, stack)
+                    && !stack_lot_reserved(world, owner_id, stack)
             })
             .collect();
         lots.sort_by(|left, right| {
@@ -317,9 +313,52 @@ pub(crate) fn plan_upgrade_stake(
 #[allow(clippy::unnecessary_wraps)]
 pub(crate) fn apply_upgrade_stake_consumption(
     world: &mut World,
-    _profile_id: &str,
+    profile_id: &str,
     plan: &UpgradeStakePlan,
 ) -> Result<(), WorldError> {
+    let bucket = world.supply_owner_bucket(profile_id);
+    let mut next_ledger = world.supply_ledger.clone();
+    for instance_id in &plan.instance_ids {
+        if let Some(instance) = world.inventory.instances.get(instance_id) {
+            next_ledger
+                .record_burn(
+                    &instance.sku,
+                    1,
+                    bucket,
+                    Some(&instance.id),
+                    "game_upgrade_consume",
+                )
+                .map_err(WorldError::from)?;
+        }
+    }
+    for take in &plan.stack_takes {
+        if let Some(stack) = world.inventory.stacks.get(&take.stack_id) {
+            next_ledger
+                .record_burn(&stack.sku, take.qty, bucket, None, "game_upgrade_consume")
+                .map_err(WorldError::from)?;
+        }
+    }
+    world.supply_ledger = next_ledger;
+    for instance_id in &plan.instance_ids {
+        if let Some(sku) = world
+            .inventory
+            .instances
+            .get(instance_id)
+            .map(|instance| instance.sku.clone())
+        {
+            world.record_fundamental_flow(&sku, 0, 1, 0);
+        }
+    }
+    for take in &plan.stack_takes {
+        if let Some(sku) = world
+            .inventory
+            .stacks
+            .get(&take.stack_id)
+            .map(|stack| stack.sku.clone())
+        {
+            world.record_fundamental_flow(&sku, 0, take.qty, take.cost_basis_cents);
+        }
+    }
     for instance_id in &plan.instance_ids {
         if let Some(instance) = world.inventory.instances.remove(instance_id) {
             world
@@ -408,7 +447,7 @@ pub(crate) fn validate_upgrade_target_sku(world: &World, sku: &str) -> Result<i6
     let meta = world
         .catalog
         .sku(sku)
-        .ok_or_else(|| WorldError::UpgradeTargetInvalid(format!("unknown target SKU `{sku}`")))?;
+        .ok_or_else(|| WorldError::UpgradeTargetInvalid("unknown upgrade target".to_string()))?;
     if !world.is_sku_tradable(sku) {
         return Err(WorldError::ItemNotTradable {
             sku: sku.to_string(),
@@ -421,14 +460,12 @@ pub(crate) fn validate_upgrade_target_sku(world: &World, sku: &str) -> Result<i6
         )));
     }
     if !meta.stackable && unique_authored_bounds(meta).is_err() {
-        return Err(WorldError::UpgradeTargetInvalid(format!(
-            "target SKU `{sku}` is a vanilla/no-float unique"
-        )));
+        return Err(WorldError::UpgradeTargetInvalid(
+            "target item is a vanilla/no-float unique".to_string(),
+        ));
     }
     let reference = world_usable_reference_price_cents(world, sku).ok_or_else(|| {
-        WorldError::UpgradeTargetInvalid(format!(
-            "target SKU `{sku}` has no usable reference price"
-        ))
+        WorldError::UpgradeTargetInvalid("target item has no usable reference price".to_string())
     })?;
     if meta.stackable {
         return Ok(reference);

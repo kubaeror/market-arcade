@@ -199,6 +199,19 @@ async fn quests_list_claim_choice_track_and_non_mutating_reads() {
         claimed.json["rewards"]["loot"][0]["sku"],
         "crate-4090_stack"
     );
+    let quest_rewards = claimed.json["quest"]["rewards"]
+        .as_array()
+        .expect("quest rewards");
+    let loot_reward = quest_rewards
+        .iter()
+        .find(|reward| reward["kind"] == "loot")
+        .expect("loot reward view");
+    assert_eq!(loot_reward["loot"]["sku"], "crate-4090_stack");
+    let loot_name = loot_reward["loot"]["loot_name"]
+        .as_str()
+        .expect("additive loot_name");
+    assert!(!loot_name.is_empty());
+    assert_ne!(loot_name, "crate-4090_stack");
     assert_eq!(claimed.json["rewards"]["xp"], 120);
     assert!(claimed.json["revision"].as_u64().unwrap_or(0) > revision_before);
     let me = get_cookie(&app, "/api/me", &cookie).await;

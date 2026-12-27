@@ -33,6 +33,23 @@ const COLLECTOR_MAX_OPEN_WANTED: usize = 5;
 /// Maximum open targeted buy orders a whale keeps.
 const WHALE_MAX_OPEN_TARGET_ORDERS: usize = 3;
 
+/// Result of one bounded container-opening demand action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct ContainerDeepOutcome {
+    /// Containers actually opened (bulk opens may exceed 1).
+    pub opened_qty: u64,
+    /// Total outcome items minted by the open
+    pub outcomes: u64,
+}
+
+impl ContainerDeepOutcome {
+    /// Whether at least one container opened.
+    #[must_use]
+    pub(crate) const fn opened(self) -> bool {
+        self.opened_qty > 0
+    }
+}
+
 #[derive(Debug, Clone)]
 struct DemandTarget {
     sku: String,
@@ -85,54 +102,69 @@ impl World {
             recent_seen.insert(order.sku.clone());
             cache.recent_sell_skus.push(order.sku.clone());
         }
-        for order in self.market.orders.values() {
-            if order.kind != OrderKind::Limit
-                || !order.status.is_open()
-                || order.remaining_qty == 0
-                || order.sku.is_empty()
-            {
+        for sku in self.market.book_index.indexed_skus() {
+            if sku.is_empty() {
                 continue;
             }
-            let Some(price) = order.price_cents else {
-                continue;
-            };
-            if price <= 0 {
-                continue;
-            }
-            match order.side {
-                OrderSide::Buy => {
-                    cache
-                        .open_buy_skus
-                        .entry(order.owner_id.clone())
-                        .or_default()
-                        .insert(order.sku.clone());
-                    let count = cache
-                        .open_buy_counts
-                        .entry(order.owner_id.clone())
-                        .or_insert(0);
-                    *count = count.saturating_add(1);
-                }
-                OrderSide::Sell => {
-                    cache
-                        .open_sell_skus
-                        .entry(order.owner_id.clone())
-                        .or_default()
-                        .insert(order.sku.clone());
-                    let count = cache
-                        .open_sell_counts
-                        .entry(order.owner_id.clone())
-                        .or_insert(0);
-                    *count = count.saturating_add(1);
-                    cache
-                        .asks
-                        .entry(order.sku.clone())
-                        .or_default()
-                        .push(BotBestAsk {
-                            price_cents: price,
-                            seq: order.seq,
-                            order_id: order.id.clone(),
-                            owner_id: order.owner_id.clone(),
-                        });
+            for side in [OrderSide::Buy, OrderSide::Sell] {
+                let Some(levels) = self.market.book_index.side_levels(sku, side) else {
+                    continue;
+                };
+                for level in levels.values() {
+                    for queued in &level.orders {
+                        let Some(order) = self.market.orders.get(&queued.order_id) else {
+                            continue;
+                        };
+                        if order.kind != OrderKind::Limit
+                            || !order.status.is_open()
+                            || order.remaining_qty == 0
+                            || order.sku.is_empty()
+                        {
+                            continue;
+                        }
+                        let Some(price) = order.price_cents else {
+                            continue;
+                        };
+                        if price <= 0 {
+                            continue;
+                        }
+                        match side {
+                            OrderSide::Buy => {
+                                cache
+                                    .open_buy_skus
+                                    .entry(order.owner_id.clone())
+                                    .or_default()
+                                    .insert(order.sku.clone());
+                                let count = cache
+                                    .open_buy_counts
+                                    .entry(order.owner_id.clone())
+                                    .or_insert(0);
+                                *count = count.saturating_add(1);
+                            }
+                            OrderSide::Sell => {
+                                cache
+                                    .open_sell_skus
+                                    .entry(order.owner_id.clone())
+                                    .or_default()
+                                    .insert(order.sku.clone());
+                                let count = cache
+                                    .open_sell_counts
+                                    .entry(order.owner_id.clone())
+                                    .or_insert(0);
+                                *count = count.saturating_add(1);
+                                cache
+                                    .asks
+                                    .entry(order.sku.clone())
+                                    .or_default()
+                                    .push(BotBestAsk {
+                                        price_cents: price,
+                                        seq: order.seq,
+                                        order_id: order.id.clone(),
+                                        owner_id: order.owner_id.clone(),
+                                    });
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -324,6 +356,34 @@ impl World {
         }
     }
 
+    /// Fundamental blend of current FVM and the T42 fundamental anchor
+    /// (`75% FVM + 25% anchor`), bounded to `[0.5x, 2x]` FVM so agent
+    /// valuations stay finite and never rely on FVM alone. Returns plain FVM
+    /// when `simulation.fundamentals.enabled` is false.
+    #[must_use]
+    pub(crate) fn bot_fundamental_fair_cents(&self, sku: &str) -> i64 {
+        let fvm = self.sku_fvm_cents(sku).max(1);
+        if !self.rules.simulation.fundamentals.enabled {
+            return fvm;
+        }
+        let anchor = self.fundamental_anchor(sku).anchor_cents.max(1);
+        let blended = mul_div_sat(fvm, 7_500, 10_000)
+            .saturating_add(mul_div_sat(anchor, 2_500, 10_000))
+            .max(1);
+        blended.clamp((fvm / 2).max(1), fvm.saturating_mul(2))
+    }
+
+    /// Extra edge guard in bps derived from absolute sparse supply-chain flow
+    /// pressure; zero on untouched/disabled SKUs so fresh-world agent behavior
+    /// is unchanged while tracked supply-chain actions tighten decisions.
+    #[must_use]
+    pub(crate) fn bot_fundamental_pressure_guard_bps(&self, sku: &str) -> i64 {
+        if !self.rules.simulation.fundamentals.enabled {
+            return 0;
+        }
+        self.fundamental_pressure_bps(sku).abs().clamp(0, 300)
+    }
+
     /// Extra edge guard in bps for tighter `PriceBook` supply tiers on
     /// specialist market buys (tier 0 finite also demands a deeper discount).
     #[must_use]
@@ -488,17 +548,20 @@ impl World {
             };
             return map.get(actor_id).cloned().unwrap_or_default();
         }
-        self.market
-            .orders
-            .values()
-            .filter(|order| {
-                order.owner_id == actor_id
-                    && order.side == side
-                    && order.status.is_open()
-                    && order.remaining_qty > 0
-            })
-            .map(|order| order.sku.clone())
-            .collect()
+        let mut skus = BTreeSet::new();
+        for order_id in self.market.book_index.open_ids_for_owner(actor_id) {
+            let Some(order) = self.market.orders.get(order_id) else {
+                continue;
+            };
+            if order.owner_id == actor_id
+                && order.side == side
+                && order.status.is_open()
+                && order.remaining_qty > 0
+            {
+                skus.insert(order.sku.clone());
+            }
+        }
+        skus
     }
 
     fn bot_open_order_count(&self, actor_id: &str, side: Option<OrderSide>) -> usize {
@@ -513,8 +576,9 @@ impl World {
             };
         }
         self.market
-            .orders
-            .values()
+            .book_index
+            .open_ids_for_owner(actor_id)
+            .filter_map(|order_id| self.market.orders.get(order_id))
             .filter(|order| {
                 order.owner_id == actor_id
                     && order.status.is_open()
@@ -589,7 +653,12 @@ impl World {
         include_book: bool,
         limit: usize,
     ) -> Vec<String> {
-        let limit = limit.max(1);
+        let limit = if self.rules.simulation.agent_models.enabled {
+            let attention = usize::from(self.bot_behavior_profile(firm).attention_limit).max(1);
+            limit.max(1).min(attention)
+        } else {
+            limit.max(1)
+        };
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         let allowed = |sku: &str| {
@@ -739,34 +808,32 @@ impl World {
             }
             return None;
         }
-        // Dirty/uncached SKU: direct sku-filtered scan matching the engine's
+        // Dirty/uncached SKU: direct indexed scan matching the engine's
         // price/seq/id maker selection and skipping the taker's own asks.
+        let levels = self.market.book_index.side_levels(sku, OrderSide::Sell)?;
         let mut best: Option<&crate::market::Order> = None;
-        for order in self.market.orders.values() {
-            if order.sku != sku
-                || order.side != OrderSide::Sell
-                || order.kind != OrderKind::Limit
-                || !order.status.is_open()
-                || order.remaining_qty == 0
-                || order.owner_id == taker_actor
-            {
+        'levels: for (&level_price, level) in levels {
+            if level_price <= 0 {
                 continue;
             }
-            let Some(price) = order.price_cents.filter(|price| *price > 0) else {
-                continue;
-            };
-            let better = match best {
-                None => true,
-                Some(current) => {
-                    let current_price = current.price_cents.unwrap_or(i64::MAX);
-                    price < current_price
-                        || (price == current_price
-                            && (order.seq < current.seq
-                                || (order.seq == current.seq && order.id < current.id)))
+            for queued in &level.orders {
+                let Some(order) = self.market.orders.get(&queued.order_id) else {
+                    continue;
+                };
+                if order.sku != sku
+                    || order.side != OrderSide::Sell
+                    || order.kind != OrderKind::Limit
+                    || !order.status.is_open()
+                    || order.remaining_qty == 0
+                    || order.owner_id == taker_actor
+                {
+                    continue;
                 }
-            };
-            if better {
+                if order.price_cents != Some(level_price) || level_price <= 0 {
+                    continue;
+                }
                 best = Some(order);
+                break 'levels;
             }
         }
         let order = best?;
@@ -779,14 +846,22 @@ impl World {
         None
     }
 
-    fn bot_variant_value(&self, _firm: &BotFirm, instance: &ItemInstance) -> VariantValue {
+    fn bot_variant_value(&self, firm: &BotFirm, instance: &ItemInstance) -> VariantValue {
         let fair = crate::vault::pricing::instance_value_cents(self, instance).max(1);
         let cashout = crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1);
         let valuation_cap = fair.min(cashout).max(1);
         let risk = regime_risk_multiplier_bps(&self.sim_regime_label()).max(1);
+        let profile = self.bot_behavior_profile(firm);
+        let profile_edge = if self.rules.simulation.agent_models.enabled {
+            ((profile.risk_aversion_bps - 5_000) / 50).clamp(0, 150)
+        } else {
+            0
+        };
         let edge_bps = mul_div_sat(500, 10_000, risk)
             .clamp(250, 1_400)
-            .saturating_add(self.bot_confidence_guard_bps(&instance.sku));
+            .saturating_add(self.bot_confidence_guard_bps(&instance.sku))
+            .saturating_add(profile_edge)
+            .clamp(250, 1_400);
         let max_buy = mul_div_sat(valuation_cap, (10_000 - edge_bps).max(5_000), 10_000).max(1);
         let max_buy = self.bot_promo_aware_max_buy_price(&instance.sku, max_buy);
         let target = mul_div_sat(fair, 10_350, 10_000).max(1);
@@ -947,11 +1022,12 @@ impl World {
                 let prorated_basis =
                     Self::bot_prorated_basis_cents(stack.cost_basis_total_cents, qty, stack.qty);
                 let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, prorated_basis);
-                let target = self.bot_fee_aware_target(
-                    &firm.actor_id,
-                    mul_div_sat(fvm, 10_350, 10_000).max(fee_floor),
-                    prorated_basis,
-                );
+                let desired_target = self
+                    .bot_model_quote(firm, &stack.sku, stack.qty, 6, now_ms, 0)
+                    .map_or_else(|| mul_div_sat(fvm, 10_350, 10_000), |model| model.ask_cents)
+                    .max(fee_floor);
+                let target =
+                    self.bot_fee_aware_target(&firm.actor_id, desired_target, prorated_basis);
                 if target <= fvm && prorated_basis > 0 && target <= prorated_basis {
                     continue;
                 }
@@ -971,33 +1047,40 @@ impl World {
         listed
     }
 
-    fn bot_unboxer_container_candidates(
+    pub(crate) fn bot_unboxer_container_candidates(
         &self,
         firm: &BotFirm,
         hot: &[String],
         tick: u64,
     ) -> Vec<String> {
+        let attention = if self.rules.simulation.agent_models.enabled {
+            usize::from(self.bot_behavior_profile(firm).attention_limit).clamp(1, 4)
+        } else {
+            4
+        };
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         let push = |sku: &str, out: &mut Vec<String>, seen: &mut BTreeSet<String>| {
-            if out.len() >= 4 || seen.contains(sku) || self.catalog.container_by_sku(sku).is_none()
+            if out.len() >= attention
+                || seen.contains(sku)
+                || self.catalog.container_by_sku(sku).is_none()
             {
                 return;
             }
             seen.insert(sku.to_string());
             out.push(sku.to_string());
         };
-        for sku in firm.focus_skus.iter().take(4) {
+        for sku in firm.focus_skus.iter().take(attention) {
             push(sku, &mut out, &mut seen);
         }
-        for sku in hot.iter().take(3) {
+        for sku in hot.iter().take(attention.min(3)) {
             push(sku, &mut out, &mut seen);
         }
-        for sku in self.bot_owned_skus_bounded(&firm.actor_id, 3) {
+        for sku in self.bot_owned_skus_bounded(&firm.actor_id, attention.min(3)) {
             push(&sku, &mut out, &mut seen);
         }
         let containers = self.catalog.container_sku_ids();
-        if !containers.is_empty() && out.len() < 4 {
+        if !containers.is_empty() && out.len() < attention {
             let mix = domain::rng::splitmix64(
                 self.seed
                     ^ fnv1a_local(firm.id.as_bytes())
@@ -1005,8 +1088,8 @@ impl World {
             );
             let start =
                 usize::try_from(mix % u64::try_from(containers.len()).unwrap_or(1)).unwrap_or(0);
-            for offset in 0..4 {
-                if out.len() >= 4 {
+            for offset in 0..attention {
+                if out.len() >= attention {
                     break;
                 }
                 let index = (start + offset * 17) % containers.len();
@@ -1018,7 +1101,7 @@ impl World {
         out
     }
 
-    fn bot_container_cost_cents(&self, sku: &str) -> i64 {
+    pub(crate) fn bot_container_cost_cents(&self, sku: &str) -> i64 {
         crate::vault::pricing::sku_normal_sale_cents(self, sku, None)
             .unwrap_or_else(|_| self.sku_fvm_cents(sku).max(1))
             .max(1)
@@ -1035,7 +1118,7 @@ impl World {
         hot: &[String],
         tick: u64,
         now_ms: i64,
-    ) -> bool {
+    ) -> ContainerDeepOutcome {
         let candidates = self.bot_unboxer_container_candidates(firm, hot, tick);
         let frenzy_any = hot.iter().any(|sku| self.boom_opening_frenzy_for(sku));
         for sku in candidates {
@@ -1061,9 +1144,18 @@ impl World {
                     .as_deref()
                     .is_some_and(|key| self.bot_finite_supply(key));
             let confidence_guard = self.bot_confidence_guard_bps(&sku).clamp(0, 400);
+            let fundamental_guard = self.bot_fundamental_pressure_guard_bps(&sku);
+            let risk_guard = if self.rules.simulation.agent_models.enabled {
+                let profile = self.bot_behavior_profile(firm);
+                ((profile.risk_aversion_bps - 5_000) / 50).clamp(-100, 100)
+            } else {
+                0
+            };
             let frenzy = self.boom_opening_frenzy_for(&sku) || frenzy_any;
             let threshold_bps: i64 = if frenzy { 9_800_i64 } else { 10_400_i64 }
                 .saturating_add(confidence_guard / 2)
+                .saturating_add(fundamental_guard / 2)
+                .saturating_add(risk_guard)
                 .saturating_add(if finite { 1_500 } else { 0 });
             let required_ev = mul_div_sat(replacement_cost, threshold_bps, 10_000).max(1);
             if preview.ev_per_open_cents < required_ev {
@@ -1143,11 +1235,13 @@ impl World {
                     crate::progression::armory::XP_CONTAINER_OPEN * result.opened_qty,
                     now_ms,
                 );
-                self.bot_note_action(&firm.id, now_ms);
-                return true;
+                return ContainerDeepOutcome {
+                    opened_qty: result.opened_qty,
+                    outcomes: u64::try_from(result.results.len()).unwrap_or(u64::MAX),
+                };
             }
         }
-        false
+        ContainerDeepOutcome::default()
     }
 
     /// Specialist market buying for stickers/charms/agents/collectibles
@@ -1196,11 +1290,32 @@ impl World {
             let Some(ask) = quote.best_ask_cents else {
                 continue;
             };
-            let fair = quote.fvm_cents.max(1);
+            let fair = self.bot_fundamental_fair_cents(&sku);
             let guard = self.bot_confidence_guard_bps(&sku);
             let tier_guard = self.bot_supply_tier_guard_bps(&sku);
-            let edge_bps = (600 + guard + tier_guard).clamp(300, 2_500);
-            let max_buy = mul_div_sat(fair, (10_000 - edge_bps).max(1_000), 10_000).max(1);
+            let fundamental_guard = self.bot_fundamental_pressure_guard_bps(&sku);
+            let owned = self.bot_owned_units_indexed(&firm.actor_id, &sku);
+            let model_quote = self.bot_model_quote(firm, &sku, owned, 6, now_ms, 0);
+            // Model signals may only tighten the shared safety guards, never
+            // loosen them past the conservative fee/tier/confidence bounds.
+            let model_edge = model_quote.map_or(0, |model| (model.signal_bps / 40).clamp(0, 150));
+            let risk_edge = if self.rules.simulation.agent_models.enabled {
+                self.bot_behavior_profile(firm)
+                    .risk_aversion_bps
+                    .saturating_sub(5_000)
+                    / 100
+            } else {
+                0
+            };
+            let edge_bps = (600
+                + guard
+                + tier_guard
+                + fundamental_guard
+                + model_edge
+                + risk_edge.clamp(0, 150))
+            .clamp(300, 2_700);
+            let legacy_max = mul_div_sat(fair, (10_000 - edge_bps).max(1_000), 10_000).max(1);
+            let max_buy = model_quote.map_or(legacy_max, |model| legacy_max.min(model.bid_cents));
             let max_buy = self.bot_promo_aware_max_buy_price(&sku, max_buy);
             if max_buy <= 0 || ask > max_buy {
                 continue;
@@ -1247,11 +1362,15 @@ impl World {
             let prorated_basis =
                 Self::bot_prorated_basis_cents(stack.cost_basis_total_cents, qty, stack.qty);
             let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, prorated_basis);
-            let target = self.bot_fee_aware_target(
-                &firm.actor_id,
-                mul_div_sat(fvm, 10_300, 10_000).max(fee_floor),
-                prorated_basis,
-            );
+            let fundamental_bias = self.fundamental_pressure_bps(&stack.sku).clamp(-200, 200);
+            let desired = self
+                .bot_model_quote(firm, &stack.sku, stack.qty, 6, now_ms, 0)
+                .map_or_else(
+                    || mul_div_sat(fvm, 10_300 + fundamental_bias, 10_000),
+                    |model| model.ask_cents,
+                )
+                .max(fee_floor);
+            let target = self.bot_fee_aware_target(&firm.actor_id, desired, prorated_basis);
             let request = OrderRequest {
                 kind: "limit".to_string(),
                 side: "sell".to_string(),
@@ -1270,16 +1389,25 @@ impl World {
                 if listed >= 2
                     || open_sells.contains(&instance.sku)
                     || !self.is_sku_tradable(&instance.sku)
+                    || (self.sku_is_provenance_eligible(&instance.sku)
+                        && instance.provenance.certificate.is_none())
                 {
                     continue;
                 }
                 let fair = crate::vault::pricing::instance_value_cents(self, &instance).max(1);
                 let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, instance.cost_basis_cents);
-                let target = self.bot_fee_aware_target(
-                    &firm.actor_id,
-                    mul_div_sat(fair, 10_300, 10_000).max(fee_floor),
-                    instance.cost_basis_cents,
-                );
+                let fundamental_bias = self
+                    .fundamental_pressure_bps(&instance.sku)
+                    .clamp(-200, 200);
+                let desired = self
+                    .bot_model_quote(firm, &instance.sku, 1, 2, now_ms, 0)
+                    .map_or_else(
+                        || mul_div_sat(fair, 10_300 + fundamental_bias, 10_000),
+                        |model| model.ask_cents,
+                    )
+                    .max(fee_floor);
+                let target =
+                    self.bot_fee_aware_target(&firm.actor_id, desired, instance.cost_basis_cents);
                 let request = OrderRequest {
                     kind: "limit".to_string(),
                     side: "sell".to_string(),
@@ -1297,9 +1425,15 @@ impl World {
         listed
     }
 
-    fn bot_target_price_cents(&self, _firm: &BotFirm, sku: &str, premium_bps: i64) -> i64 {
-        let fair = self.sku_fvm_cents(sku).max(1);
-        let scarce = self.bot_scarcity_premium_bps(sku);
+    fn bot_target_price_cents(&self, firm: &BotFirm, sku: &str, premium_bps: i64) -> i64 {
+        let fvm = self.sku_fvm_cents(sku).max(1);
+        let scarce = self
+            .bot_scarcity_premium_bps(sku)
+            .saturating_add(self.fundamental_pressure_bps(sku).clamp(-200, 200));
+        let owned = self.bot_owned_units_indexed(&firm.actor_id, sku);
+        let fair = self
+            .bot_model_quote(firm, sku, owned, 2, self.world_time_ms, 0)
+            .map_or(fvm, |model| model.fair_cents.max(1));
         let desired = mul_div_sat(fair, premium_bps.saturating_add(scarce), 10_000).max(1);
         self.bot_promo_aware_max_buy_price(sku, desired).max(0)
     }
@@ -1707,14 +1841,20 @@ impl World {
                 )
             })
             .collect();
-        if open_ads.len() >= COLLECTOR_MAX_OPEN_WANTED {
+        let max_ads = if self.rules.simulation.agent_models.enabled {
+            let profile = self.bot_behavior_profile(firm);
+            COLLECTOR_MAX_OPEN_WANTED.min(usize::from(profile.attention_limit).max(1))
+        } else {
+            COLLECTOR_MAX_OPEN_WANTED
+        };
+        if open_ads.len() >= max_ads {
             return false;
         }
         let targets = self.bot_demand_targets(firm, hot, tick, true);
         let mut created = 0usize;
         let mut any = false;
         for target in targets {
-            if created >= 2 || open_ads.len() >= COLLECTOR_MAX_OPEN_WANTED {
+            if created >= 2 || open_ads.len() >= max_ads {
                 break;
             }
             if open_ads.iter().any(|(sku, title)| {
@@ -1779,11 +1919,11 @@ impl World {
             let prorated_basis =
                 Self::bot_prorated_basis_cents(stack.cost_basis_total_cents, qty, stack.qty);
             let fee_floor = self.bot_fee_floor_cents(&firm.actor_id, prorated_basis);
-            let target = self.bot_fee_aware_target(
-                &firm.actor_id,
-                mul_div_sat(fvm, 10_400, 10_000).max(fee_floor),
-                prorated_basis,
-            );
+            let desired = self
+                .bot_model_quote(firm, &stack.sku, stack.qty, 6, now_ms, 0)
+                .map_or_else(|| mul_div_sat(fvm, 10_400, 10_000), |model| model.ask_cents)
+                .max(fee_floor);
+            let target = self.bot_fee_aware_target(&firm.actor_id, desired, prorated_basis);
             let request = OrderRequest {
                 kind: "limit".to_string(),
                 side: "sell".to_string(),
@@ -1821,7 +1961,7 @@ impl World {
             if open_buys.contains(&target.sku) {
                 continue;
             }
-            let fair = self.sku_fvm_cents(&target.sku).max(1);
+            let fvm = self.sku_fvm_cents(&target.sku).max(1);
             let mut premium = if target.goal == "booster" {
                 9_800
             } else if target.goal == "souvenir" {
@@ -1834,6 +1974,9 @@ impl World {
             if self.bot_finite_supply(&target.sku) && target.goal != "booster" {
                 premium += self.bot_scarcity_premium_bps(&target.sku);
             }
+            let fair = self
+                .bot_model_quote(firm, &target.sku, 0, 2, now_ms, 0)
+                .map_or(fvm, |model| model.fair_cents.max(1));
             let price = mul_div_sat(fair, premium, 10_000).max(1);
             let price = self.bot_promo_aware_max_buy_price(&target.sku, price);
             if price <= 0 {
@@ -1969,6 +2112,48 @@ mod tests {
     }
 
     #[test]
+    fn bot_target_price_responds_to_fundamental_pressure_deterministically() {
+        let mut world = load_world();
+        let firm = BotFirm::default();
+        let sku = unique_sku(&world);
+        let before = world.bot_target_price_cents(&firm, &sku, 10_500);
+        assert!(before > 0);
+        assert_eq!(before, world.bot_target_price_cents(&firm, &sku, 10_500));
+        world.record_fundamental_flow(&sku, 0, 2, 0);
+        let pressure = world.fundamental_pressure_bps(&sku);
+        assert!(pressure > 0);
+        let after = world.bot_target_price_cents(&firm, &sku, 10_500);
+        assert!(
+            after >= before,
+            "scarcity pressure must not lower bot targets"
+        );
+        assert!(world.bot_fundamental_pressure_guard_bps(&sku) > 0);
+
+        // Disabled fundamentals are fully neutral: fair value is plain FVM,
+        // guards are zero and flow recording is skipped.
+        let mut disabled = load_world();
+        disabled.rules.simulation.fundamentals.enabled = false;
+        let disabled_sku = unique_sku(&disabled);
+        let fvm = disabled.sku_fvm_cents(&disabled_sku).max(1);
+        assert_eq!(disabled.bot_fundamental_fair_cents(&disabled_sku), fvm);
+        let target_before = disabled.bot_target_price_cents(&firm, &disabled_sku, 10_500);
+        disabled.record_fundamental_flow(&disabled_sku, 0, 2, 0);
+        assert!(disabled.fundamental_flow(&disabled_sku).is_none());
+        assert_eq!(disabled.fundamental_pressure_bps(&disabled_sku), 0);
+        assert_eq!(
+            disabled.bot_fundamental_pressure_guard_bps(&disabled_sku),
+            0
+        );
+        assert_eq!(
+            disabled.bot_target_price_cents(&firm, &disabled_sku, 10_500),
+            target_before
+        );
+        let anchor = disabled.fundamental_anchor(&disabled_sku);
+        assert_eq!(anchor.anchor_cents, anchor.market_fvm_cents);
+        assert_eq!(anchor.inputs.market_weight_bps, 10_000);
+    }
+
+    #[test]
     fn bot_book_cache_tracks_all_asks_cancellations_fills_and_own_asks() {
         let mut world = load_world();
         let seller_a = profile(&mut world, "SellerA");
@@ -2065,9 +2250,11 @@ mod tests {
         let mut firm = sniper.clone();
         firm.focus_skus = vec![];
         firm.weekly_budget_cents = 500_000_000;
+        firm.weekly_budget_overridden = true;
         firm.weekly_spent_cents = 0;
         if let Some(bot) = world.bots.bots.get_mut(&sniper.id) {
             bot.weekly_budget_cents = firm.weekly_budget_cents;
+            bot.weekly_budget_overridden = true;
             bot.weekly_spent_cents = 0;
         }
         let _ = world.credit_venue_wallet(

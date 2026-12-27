@@ -604,10 +604,11 @@ async fn snapshot_persists_across_restart_and_recovers_active_session_offline() 
     assert_eq!(status.json["active_profile_id"], alice);
     let stored = store.peek().await.expect("snapshot persisted");
     assert_eq!(stored.revision, revision);
-    assert_eq!(stored.state["revision"], json!(revision));
-    assert_eq!(stored.state["profiles"][0]["name"], "Alice");
-    assert!(stored.state["codes"].get("PERSIST-ME").is_some());
-    assert_eq!(stored.state["active_session"]["profile_id"], json!(alice));
+    let stored_value = stored.decoded_value().expect("decode persisted snapshot");
+    assert_eq!(stored_value["revision"], json!(revision));
+    assert_eq!(stored_value["profiles"][0]["name"], "Alice");
+    assert!(stored_value["codes"].get("PERSIST-ME").is_some());
+    assert_eq!(stored_value["active_session"]["profile_id"], json!(alice));
 
     // Simulated restart with the same store (different seed is ignored).
     let (restarted_app, restarted_state) = test_app_with_store(999, store.clone()).await;
@@ -623,7 +624,8 @@ async fn snapshot_persists_across_restart_and_recovers_active_session_offline() 
     }
     let stored = store.peek().await.expect("recovered snapshot persisted");
     assert_eq!(stored.revision, revision + 1);
-    assert_eq!(stored.state["active_session"], json!(null));
+    let stored_value = stored.decoded_value().expect("decode recovered snapshot");
+    assert_eq!(stored_value["active_session"], json!(null));
 
     let status = send_json(&restarted_app, Method::GET, "/api/world/status", &[], None).await;
     assert_eq!(status.status, StatusCode::OK);

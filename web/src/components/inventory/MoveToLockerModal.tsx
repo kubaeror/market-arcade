@@ -8,7 +8,7 @@ import { useResetOnChange } from '../../hooks/useResetOnChange'
 import type { InventoryLockerSummary } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatQty, pluralize } from '../../lib/format'
-import { buildMovePayload, type MoveSource } from '../../lib/inventory'
+import { MAX_BULK_MOVE_ITEMS, buildMovePayload, type MoveSource } from '../../lib/inventory'
 import { invalidateInventoryState } from '../../lib/invalidation'
 import { LockerIcon } from '../../lib/lockerIcons'
 import { Button } from '../ui/Button'
@@ -73,6 +73,7 @@ export function MoveToLockerModal({
   })
 
   const targetLocker = lockers.find((locker) => locker.id === lockerId)
+  const overCap = sources.length > MAX_BULK_MOVE_ITEMS
   const payload = useMemo(
     () =>
       buildMovePayload(
@@ -104,7 +105,7 @@ export function MoveToLockerModal({
   })()
 
   const submit = async () => {
-    if (submitting || !lockerId || sources.length === 0) {
+    if (submitting || !lockerId || sources.length === 0 || overCap) {
       return
     }
     setSubmitting(true)
@@ -149,7 +150,7 @@ export function MoveToLockerModal({
             variant="primary"
             onClick={() => void submit()}
             loading={submitting}
-            disabled={!lockerId || sources.length === 0}
+            disabled={!lockerId || sources.length === 0 || overCap}
           >
             {confirmLabel}
           </Button>
@@ -158,6 +159,16 @@ export function MoveToLockerModal({
     >
       <div className="space-y-4">
         {error != null && <InlineError error={error} />}
+        {overCap && (
+          <p
+            role="alert"
+            data-testid="move-cap-error"
+            className="rounded-control border border-loss/30 bg-loss/8 px-2.5 py-2 text-xs text-loss"
+          >
+            Batch move limit is {MAX_BULK_MOVE_ITEMS} entries — {sources.length} selected. Choose
+            fewer entries and try again; no move request was sent.
+          </p>
+        )}
 
         <div>
           <label htmlFor="move-locker-target" className="mb-1.5 block text-[11px] font-medium text-text2">

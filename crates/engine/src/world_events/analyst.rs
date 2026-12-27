@@ -95,8 +95,71 @@ impl World {
         let noise = signed_noise(self.seed, "analyst_estimate", salt, ANALYST_NOISE_BPS);
         // Lag: models keep a small fraction of yesterday's view.
         let lag_anchor = signed_noise(self.seed, "analyst_lag", salt.wrapping_add(1), 120);
-        (style_bias + noise / 2 + lag_anchor)
+        let event_bias =
+            (self.event_shock_bps_for_sku(sku).clamp(-1_500, 1_500) / 3).clamp(-500, 500);
+        (style_bias + noise / 2 + lag_anchor + event_bias)
             .clamp(-ANALYST_TARGET_BOUND_BPS, ANALYST_TARGET_BOUND_BPS)
+    }
+
+    /// Active analyst personas for consensus/sentiment views: active analyst
+    /// agents from the registry (preserving curated persona style metadata
+    /// when ids match), or content personas before population initialization.
+    #[must_use]
+    pub fn active_analyst_personas(&self) -> Vec<super::content::AnalystPersona> {
+        let mut personas: Vec<super::content::AnalystPersona> = self
+            .bots
+            .bots
+            .values()
+            .filter(|bot| {
+                bot.is_active()
+                    && (bot.is_analyst
+                        || bot.archetype == "analyst"
+                        || bot.id.starts_with("analyst_"))
+            })
+            .map(|bot| {
+                if let Some(content) = self
+                    .leagues
+                    .content
+                    .analysts
+                    .iter()
+                    .find(|analyst| analyst.id == bot.id)
+                {
+                    return content.clone();
+                }
+                let styles = ["bullish", "bearish", "value", "momentum"];
+                let hash =
+                    usize::try_from(crate::sim::bots::fnv1a_local(bot.id.as_bytes())).unwrap_or(0);
+                let style = bot
+                    .strategy_traits
+                    .iter()
+                    .find_map(|trait_name| {
+                        styles
+                            .iter()
+                            .find(|style| trait_name.to_ascii_lowercase().contains(**style))
+                            .map(|style| (*style).to_string())
+                    })
+                    .unwrap_or_else(|| styles[hash % styles.len()].to_string());
+                super::content::AnalystPersona {
+                    id: bot.id.clone(),
+                    name: bot.name.clone(),
+                    initials: bot.initials.clone(),
+                    avatar_color: bot.avatar_color.clone(),
+                    style,
+                    home_categories: bot.home_categories.clone(),
+                    tagline: bot.tagline.clone(),
+                }
+            })
+            .collect();
+        personas.sort_by(|a, b| a.id.cmp(&b.id));
+        if personas.is_empty()
+            && self.bots.bots.is_empty()
+            && self.bots.former_agents.is_empty()
+            && !self.bots.initialized
+        {
+            personas.clone_from(&self.leagues.content.analysts);
+            personas.sort_by(|a, b| a.id.cmp(&b.id));
+        }
+        personas
     }
 
     /// Deterministic analyst expected 7-day return in bps for one analyst, SKU
@@ -109,12 +172,8 @@ impl World {
         analyst_id: &str,
     ) -> Option<i64> {
         self.catalog.sku(sku)?;
-        let analyst = self
-            .leagues
-            .content
-            .analysts
-            .iter()
-            .find(|analyst| analyst.id == analyst_id)?;
+        let analysts = self.active_analyst_personas();
+        let analyst = analysts.iter().find(|analyst| analyst.id == analyst_id)?;
         Some(self.analyst_expected_bps(sku, day, analyst))
     }
 
@@ -136,7 +195,7 @@ impl World {
             || self.sku_fvm_cents(sku),
             |state| state.reference_price_cents.max(1),
         );
-        let analysts = &self.leagues.content.analysts;
+        let analysts = self.active_analyst_personas();
         if analysts.is_empty() {
             return None;
         }
@@ -172,7 +231,7 @@ impl World {
         let mut targets = Vec::with_capacity(analysts.len());
         let mut bullish = 0usize;
         let mut bearish = 0usize;
-        for analyst in analysts {
+        for analyst in &analysts {
             let home = analyst.home_categories.iter().any(|c| c == &meta.category);
             let home_bias = if home { 90 } else { 0 };
             let style_bias = match analyst.style.as_str() {
@@ -187,7 +246,9 @@ impl World {
             );
             let noise = signed_noise(self.seed, "analyst_estimate", salt, ANALYST_NOISE_BPS);
             let lag_anchor = signed_noise(self.seed, "analyst_lag", salt.wrapping_add(1), 120);
-            let expected = (style_bias + noise / 2 + lag_anchor)
+            let event_bias =
+                (self.event_shock_bps_for_sku(sku).clamp(-1_500, 1_500) / 3).clamp(-500, 500);
+            let expected = (style_bias + noise / 2 + lag_anchor + event_bias)
                 .clamp(-ANALYST_TARGET_BOUND_BPS, ANALYST_TARGET_BOUND_BPS);
             let target = crate::valuation::mul_div_sat(reference, 10_000 + expected, 10_000).max(1);
             targets.push(target);
@@ -255,7 +316,7 @@ impl World {
         consensus: &BTreeMap<String, ConsensusSnapshot>,
         now_ms: i64,
     ) -> SentimentPoll {
-        let firms = &self.leagues.content.firms;
+        let firms = self.active_firm_profiles();
         if firms.is_empty() {
             return SentimentPoll {
                 day,
@@ -276,7 +337,7 @@ impl World {
                     .map(|meta| (meta.category.as_str(), snapshot.expected_change_bps))
             })
             .collect();
-        for firm in firms {
+        for firm in &firms {
             let mut sum = 0i64;
             let mut count = 0i64;
             for (category, expected) in &snapshots_by_category {
@@ -359,7 +420,14 @@ impl World {
         let mut signals = Vec::new();
         for (_, sku) in movers.into_iter().take(5) {
             if let Some(snapshot) = consensus.get(&sku) {
-                signals.push((sku, snapshot.expected_change_bps));
+                signals.push((
+                    sku,
+                    snapshot.expected_change_bps,
+                    snapshot.confidence_bps,
+                    self.catalog
+                        .sku(&snapshot.sku)
+                        .map(|meta| meta.category.clone()),
+                ));
             }
         }
         let sentiment = self.compute_sentiment_poll(day, &consensus, now_ms);
@@ -368,13 +436,27 @@ impl World {
             consensus,
             sentiment: Some(sentiment),
         };
-        for (sku, expected_bps) in signals {
+        for (sku, expected_bps, confidence_bps, category) in signals {
             self.emit_mib(crate::mib::MibSignal::AttentionSignal {
-                sku: Some(sku),
+                sku: Some(sku.clone()),
                 score_bps: expected_bps.clamp(-5_000, 5_000),
                 reason: "analyst_consensus".to_string(),
                 related_id: Some(format!("day:{day}")),
             });
+            if expected_bps != 0 {
+                let _ = self.publish_world_signal_at(
+                    now_ms,
+                    super::state::SignalStream::Analyst,
+                    &format!("analyst_day_{day}"),
+                    Some(sku.as_str()),
+                    category.as_deref(),
+                    expected_bps.clamp(-2_000, 2_000),
+                    6_000,
+                    confidence_bps,
+                    now_ms,
+                    0,
+                );
+            }
         }
     }
 

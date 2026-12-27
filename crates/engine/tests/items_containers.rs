@@ -134,6 +134,9 @@ fn open_consumes_inputs_inherits_basis_locks_and_emits_signals() {
     let result = world
         .open_containers(&profile, &request(CASE_SKU, Some(1), false), T0)
         .expect("open");
+    world
+        .validate_supply_ledger()
+        .expect("ledger valid after container open");
     assert_eq!(result.opened_qty, 1);
     assert_eq!(result.consumed_containers, 1);
     assert_eq!(result.consumed_keys, 1);

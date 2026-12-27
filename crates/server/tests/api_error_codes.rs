@@ -678,7 +678,7 @@ async fn representative_error_envelopes_preserve_json_contract() {
         serde_json::json!({
             "error": {
                 "code": "insufficient_funds",
-                "message": "insufficient funds: 1500 cents required, 400 available",
+                "message": "insufficient funds: $15.00 required, $4.00 available",
                 "required_cents": 1500,
                 "available_cents": 400,
             }
@@ -711,7 +711,7 @@ async fn game_result_action_failed_envelope_pins_exact_item_extras() {
     let err = WorldError::GameResultActionFailed {
         item_id: "inst_000123".to_string(),
         code: "vault_buyback_suspended".to_string(),
-        message: "VAULT730 buyback for `sku` is temporarily suspended".to_string(),
+        message: "VAULT730 buyback for this item is temporarily suspended".to_string(),
     };
     assert_eq!(err.code(), "game_result_action_failed");
     let response = ApiError::from(err).into_response();
@@ -725,7 +725,7 @@ async fn game_result_action_failed_envelope_pins_exact_item_extras() {
         serde_json::json!({
             "error": {
                 "code": "game_result_action_failed",
-                "message": "VAULT730 buyback for `sku` is temporarily suspended",
+                "message": "VAULT730 buyback for this item is temporarily suspended",
                 "item_id": "inst_000123",
                 "item_code": "vault_buyback_suspended",
             }

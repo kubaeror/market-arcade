@@ -5,8 +5,19 @@ import { ArrowRight, ExternalLink } from 'lucide-react'
 import type { LeaderboardItem } from '../../../api/types'
 import { useRivalProfile } from '../../../hooks/portfolioQueries'
 import { cn } from '../../../lib/cn'
+import {
+  agentStatusLabel,
+  isActiveAgentStatus,
+  rivalNoPrintsCopy,
+} from '../../../lib/agents'
 import { difficultyLabel, venueLabel } from '../../../lib/enumLabels'
-import { formatSignedUsd, formatUsd, formatWorldTime, humanizeKey } from '../../../lib/format'
+import {
+  formatSignedUsd,
+  formatUsd,
+  formatWorldTime,
+  humanizeKey,
+} from '../../../lib/format'
+import { AgentStatusBadge } from '../../agents/AgentStatusBadge'
 import { Avatar } from '../../ui/Avatar'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
@@ -34,6 +45,7 @@ export function ProfilePreviewModal({
     [rival],
   )
   const printLookup = useSkuLookup(printSkus)
+  const botStatus = rival?.firm.status ?? selected?.status
   return (
     <Modal
       open={Boolean(selected)}
@@ -52,13 +64,22 @@ export function ProfilePreviewModal({
                 <ExternalLink className="size-3.5" aria-hidden /> Visit office
               </Link>
             ) : (
-              <Link
-                to="/portfolio?tab=rivals"
-                onClick={onClose}
-                className={buttonClasses('secondary', 'sm')}
-              >
-                <ArrowRight className="size-3.5" aria-hidden /> Open Rivals
-              </Link>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link
+                  to={`/directory/${encodeURIComponent(selected.participant_id)}`}
+                  onClick={onClose}
+                  className={buttonClasses('primary', 'sm')}
+                >
+                  <ExternalLink className="size-3.5" aria-hidden /> Open agent profile
+                </Link>
+                <Link
+                  to="/portfolio?tab=rivals"
+                  onClick={onClose}
+                  className={buttonClasses('secondary', 'sm')}
+                >
+                  <ArrowRight className="size-3.5" aria-hidden /> Open Rivals
+                </Link>
+              </div>
             )}
             <Button variant="ghost" size="sm" onClick={onClose}>
               Close
@@ -82,7 +103,10 @@ export function ProfilePreviewModal({
                 {selected.participant_type === 'profile' ? (
                   <Badge tone="info">{difficultyLabel(selected.difficulty)}</Badge>
                 ) : (
-                  <Badge tone="warn">{humanizeKey(selected.archetype ?? 'bot firm')}</Badge>
+                  <>
+                    <Badge tone="warn">{humanizeKey(selected.archetype ?? 'bot firm')}</Badge>
+                    <AgentStatusBadge status={botStatus} />
+                  </>
                 )}
               </div>
               {rival?.firm && (
@@ -92,6 +116,15 @@ export function ProfilePreviewModal({
               )}
             </div>
           </div>
+
+          {isBot && !isActiveAgentStatus(botStatus) && (
+            <div className="rounded-card border border-line bg-bg/40 px-3 py-2 text-[11px] text-text2">
+              <span className="font-semibold text-text">
+                {agentStatusLabel(botStatus)} firm — public record preserved.
+              </span>{' '}
+              This firm is no longer active; its public profile and prints remain available.
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <MiniStat label="Rank" value={`#${selected.rank}`} />
@@ -130,13 +163,40 @@ export function ProfilePreviewModal({
           </div>
 
           {rival?.firm && (
-            <div className="rounded-card border border-line bg-bg/40 p-3 text-[11px]">
-              <p className="font-display text-xs font-semibold text-text">About {rival.firm.name}</p>
-              <p className="mt-1 leading-relaxed text-text2">{rival.firm.bio}</p>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                <Badge tone="neutral">Path {humanizeKey(rival.firm.path)}</Badge>
-                <Badge tone="info">Risk {humanizeKey(rival.firm.risk_profile)}</Badge>
-                <Badge tone="lavender">Capital tier {rival.firm.capital_tier}</Badge>
+            <div className="space-y-3 rounded-card border border-line bg-bg/40 p-3 text-[11px]">
+              <div>
+                <p className="font-display text-xs font-semibold text-text">
+                  About {rival.firm.name}
+                </p>
+                <p className="mt-1 leading-relaxed text-text2">{rival.firm.bio}</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <Badge tone="neutral">Path {humanizeKey(rival.firm.path)}</Badge>
+                  <Badge tone="info">Risk {humanizeKey(rival.firm.risk_profile)}</Badge>
+                  <Badge tone="lavender">Capital tier {rival.firm.capital_tier}</Badge>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <MiniStat label="Public prints" value={String(rival.firm.public_prints)} />
+                <MiniStat
+                  label="Public volume"
+                  value={formatUsd(rival.firm.public_volume_cents)}
+                />
+                <MiniStat
+                  label="Net worth"
+                  value={
+                    rival.firm.net_worth_cents != null
+                      ? formatUsd(rival.firm.net_worth_cents)
+                      : '—'
+                  }
+                />
+                <MiniStat
+                  label="Realized P/L"
+                  value={
+                    rival.firm.realized_pnl_cents != null
+                      ? formatSignedUsd(rival.firm.realized_pnl_cents)
+                      : '—'
+                  }
+                />
               </div>
             </div>
           )}
@@ -157,7 +217,9 @@ export function ProfilePreviewModal({
                 <TBody>
                   {rival.recent_public_prints.slice(0, 6).map((print) => (
                     <TR key={print.id}>
-                      <TD className="num text-[10px] text-text3">{formatWorldTime(print.world_time_ms)}</TD>
+                      <TD className="num text-[10px] text-text3">
+                        {formatWorldTime(print.world_time_ms)}
+                      </TD>
                       <TD
                         className="max-w-[180px] truncate text-[11px]"
                         title={`${itemDisplayName({ name: printLookup.get(print.sku)?.name, sku: print.sku })} · ${print.sku}`}
@@ -177,6 +239,11 @@ export function ProfilePreviewModal({
                 </TBody>
               </Table>
             </div>
+          )}
+          {isBot && rival && rival.recent_public_prints.length === 0 && (
+            <p className="rounded-card border border-dashed border-line px-3 py-4 text-center text-[11px] text-text3">
+              {rivalNoPrintsCopy(botStatus)}
+            </p>
           )}
           {isBot && !rival && !rivalQuery.isLoading && (
             <p className="text-[11px] text-text3">

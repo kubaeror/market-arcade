@@ -3,8 +3,8 @@
 use domain::content::config::MarketConfig;
 
 use crate::error::WorldError;
-use crate::market::requests::{OrderRequest, RequestOrderKind};
-use crate::market::state::{Order, OrderKind, OrderSide};
+use crate::market::requests::{MarketOrderSelection, OrderRequest, RequestOrderKind};
+use crate::market::state::{OrderKind, OrderSide};
 
 /// Parsed and basic-validated order request.
 #[derive(Debug, Clone)]
@@ -19,6 +19,36 @@ pub(crate) struct ParsedOrder {
     pub(crate) max_price_per_unit_cents: Option<i64>,
     pub(crate) min_price_per_unit_cents: Option<i64>,
     pub(crate) stackable: bool,
+    pub(crate) quote_id: Option<String>,
+    pub(crate) max_slippage_bps: Option<i64>,
+    pub(crate) max_price_cents: Option<i64>,
+    pub(crate) min_price_cents: Option<i64>,
+}
+
+/// Resolves the effective price limit incorporating optional selection caps.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidPrice`] for invalid/missing confirm prices.
+pub(crate) fn order_price_limit_with_selection(
+    parsed: &ParsedOrder,
+    require_confirm: bool,
+) -> Result<Option<i64>, WorldError> {
+    let base = order_price_limit(parsed, require_confirm)?;
+    match parsed.side {
+        OrderSide::Buy => Ok(match (base, parsed.max_price_cents) {
+            (Some(limit), Some(cap)) => Some(limit.min(cap)),
+            (Some(limit), None) => Some(limit),
+            (None, Some(cap)) => Some(cap),
+            (None, None) => None,
+        }),
+        OrderSide::Sell => Ok(match (base, parsed.min_price_cents) {
+            (Some(limit), Some(floor)) => Some(limit.max(floor)),
+            (Some(limit), None) => Some(limit),
+            (None, Some(floor)) => Some(floor),
+            (None, None) => None,
+        }),
+    }
 }
 
 /// Resolves the effective price limit for a parsed order request.
@@ -111,6 +141,27 @@ impl crate::world::World {
         &self,
         request: &OrderRequest,
     ) -> Result<ParsedOrder, WorldError> {
+        self.parse_order_request_with_selection(request, &MarketOrderSelection::default())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn parse_order_request_with_selection(
+        &self,
+        request: &OrderRequest,
+        selection: &MarketOrderSelection,
+    ) -> Result<ParsedOrder, WorldError> {
+        if selection.max_price_cents.is_some_and(|value| value <= 0)
+            || selection.min_price_cents.is_some_and(|value| value <= 0)
+        {
+            return Err(WorldError::InvalidPrice(
+                "selection price cap must be positive".to_string(),
+            ));
+        }
+        if selection.max_slippage_bps.is_some_and(|value| value < 0) {
+            return Err(WorldError::InvalidPrice(
+                "max_slippage_bps must not be negative".to_string(),
+            ));
+        }
         let kind = RequestOrderKind::parse(&request.kind)?;
         let side = OrderSide::parse(&request.side)?;
         let sku = request.sku.trim().to_string();
@@ -167,6 +218,45 @@ impl crate::world::World {
         } else {
             None
         };
+        let selected_quote = if let Some(quote_id) = request.quote_id.as_deref() {
+            Some(self.validate_liquidity_quote_id(&sku, side, quote_id)?)
+        } else {
+            None
+        };
+        if let Some(expected_generation) = selection.expected_generation {
+            if !self.liquidity_executable_enabled() {
+                return Err(WorldError::MarketQuoteStale {
+                    quote_id: request.quote_id.clone().unwrap_or_default(),
+                    reason: "liquidity_disabled".to_string(),
+                });
+            }
+            let book = self.liquidity_book(&sku)?;
+            let generation = selected_quote
+                .as_ref()
+                .map_or(book.generation, |quote| quote.generation);
+            if generation != expected_generation {
+                return Err(WorldError::MarketQuoteStale {
+                    quote_id: request.quote_id.clone().unwrap_or_default(),
+                    reason: "generation_mismatch".to_string(),
+                });
+            }
+        }
+        if let Some(quote) = selected_quote.as_ref() {
+            let outside_cap = match side {
+                OrderSide::Buy => selection
+                    .max_price_cents
+                    .is_some_and(|cap| quote.price_cents > cap),
+                OrderSide::Sell => selection
+                    .min_price_cents
+                    .is_some_and(|floor| quote.price_cents < floor),
+            };
+            if outside_cap {
+                return Err(WorldError::MarketQuoteStale {
+                    quote_id: quote.quote_id.clone(),
+                    reason: "price_limit_exceeded".to_string(),
+                });
+            }
+        }
         Ok(ParsedOrder {
             kind,
             side,
@@ -178,6 +268,10 @@ impl crate::world::World {
             max_price_per_unit_cents: request.max_price_per_unit_cents,
             min_price_per_unit_cents: request.min_price_per_unit_cents,
             stackable: seed.stackable,
+            quote_id: request.quote_id.clone(),
+            max_slippage_bps: selection.max_slippage_bps,
+            max_price_cents: selection.max_price_cents,
+            min_price_cents: selection.min_price_cents,
         })
     }
 
@@ -193,14 +287,7 @@ impl crate::world::World {
     }
 
     pub(crate) fn open_order_count(&self, owner_id: &str) -> u64 {
-        u64::try_from(
-            self.market
-                .orders
-                .values()
-                .filter(|order| order.owner_id == owner_id && order.status.is_open())
-                .count(),
-        )
-        .unwrap_or(u64::MAX)
+        self.market.book_index.open_order_count_for_owner(owner_id)
     }
 
     pub(crate) fn find_best_maker(
@@ -211,58 +298,99 @@ impl crate::world::World {
         price_limit: Option<i64>,
         taker_promo_sell: bool,
     ) -> Option<String> {
-        let mut best: Option<&Order> = None;
-        for order in self.market.orders.values() {
-            if order.sku != sku
-                || order.side != opposite_side
-                || !order.status.is_open()
-                || order.remaining_qty == 0
-                || order.kind != OrderKind::Limit
-                || order.owner_id == taker_owner
-            {
-                continue;
-            }
-            let Some(price) = order.price_cents else {
-                continue;
-            };
-            let allowed = match (opposite_side, price_limit) {
-                (_, None) => true,
-                (OrderSide::Sell, Some(limit)) => price <= limit,
-                (OrderSide::Buy, Some(limit)) => price >= limit,
-            };
-            if !allowed {
-                continue;
-            }
-            if opposite_side == OrderSide::Buy
-                && self.is_automated_market_actor(&order.owner_id)
-                && (taker_promo_sell || price > self.promo_aware_max_buy_price(&order.sku, price))
-            {
-                continue;
-            }
-            if opposite_side == OrderSide::Sell
-                && self.is_automated_market_actor(taker_owner)
-                && self.escrow_touches_promo(&order.escrow)
-            {
-                continue;
-            }
-            let better = match best {
-                None => true,
-                Some(current) => {
-                    let current_price = current.price_cents.unwrap_or(price);
-                    let price_better = match opposite_side {
-                        OrderSide::Sell => price < current_price,
-                        OrderSide::Buy => price > current_price,
-                    };
-                    price_better
-                        || (price == current_price
-                            && (order.seq < current.seq
-                                || (order.seq == current.seq && order.id < current.id)))
+        let levels = self.market.book_index.side_levels(sku, opposite_side)?;
+        match opposite_side {
+            OrderSide::Sell => {
+                for (&price, level) in levels {
+                    if price_limit.is_some_and(|limit| price > limit) {
+                        break;
+                    }
+                    if let Some(id) = best_maker_in_level(
+                        self,
+                        sku,
+                        opposite_side,
+                        price,
+                        level,
+                        taker_owner,
+                        price_limit,
+                        taker_promo_sell,
+                    ) {
+                        return Some(id);
+                    }
                 }
-            };
-            if better {
-                best = Some(order);
+            }
+            OrderSide::Buy => {
+                for (&price, level) in levels.iter().rev() {
+                    if price_limit.is_some_and(|limit| price < limit) {
+                        break;
+                    }
+                    if let Some(id) = best_maker_in_level(
+                        self,
+                        sku,
+                        opposite_side,
+                        price,
+                        level,
+                        taker_owner,
+                        price_limit,
+                        taker_promo_sell,
+                    ) {
+                        return Some(id);
+                    }
+                }
             }
         }
-        best.map(|order| order.id.clone())
+        None
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn best_maker_in_level(
+    world: &crate::world::World,
+    sku: &str,
+    opposite_side: OrderSide,
+    level_price: i64,
+    level: &crate::market::book_index::SideLevel,
+    taker_owner: &str,
+    price_limit: Option<i64>,
+    taker_promo_sell: bool,
+) -> Option<String> {
+    for queued in &level.orders {
+        let Some(order) = world.market.orders.get(&queued.order_id) else {
+            continue;
+        };
+        if order.sku != sku
+            || order.side != opposite_side
+            || !order.status.is_open()
+            || order.remaining_qty == 0
+            || order.kind != OrderKind::Limit
+            || order.owner_id == taker_owner
+        {
+            continue;
+        }
+        let Some(price) = order.price_cents.filter(|price| *price == level_price) else {
+            continue;
+        };
+        let allowed = match (opposite_side, price_limit) {
+            (_, None) => true,
+            (OrderSide::Sell, Some(limit)) => price <= limit,
+            (OrderSide::Buy, Some(limit)) => price >= limit,
+        };
+        if !allowed {
+            continue;
+        }
+        if opposite_side == OrderSide::Buy
+            && world.is_automated_market_actor(&order.owner_id)
+            && (taker_promo_sell || price > world.automated_max_buy_price(&order.sku, price))
+        {
+            continue;
+        }
+        if opposite_side == OrderSide::Sell
+            && world.is_automated_market_actor(taker_owner)
+            && world.escrow_touches_promo(&order.escrow)
+        {
+            continue;
+        }
+        return Some(order.id.clone());
+    }
+    None
 }

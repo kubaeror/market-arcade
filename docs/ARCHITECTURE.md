@@ -25,7 +25,7 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 | --- | --- | --- |
 | `crates/domain` | Zero-I/O vocabulary and parsing: `Money` (i64 cents), `Bps`/`Micro` checked integer math, seeded `RngState`/`StreamRng`, enums (`Difficulty`, `Wallet`, `Venue`, `ContactId`, lock/objective/venue kinds), catalog/content/pricebook/games JSON schemas and validators, structured `DomainError`. No filesystem or network access. | `money.rs`, `rng.rs`, `catalog.rs`, `pricebook.rs`, `games.rs`, `config.rs`, `content/` (config, contacts, quests, events, office, firms schema), `enums/`, `error.rs` |
 | `crates/engine` | Pure deterministic game systems over one serializable `World`. All economic rules, matching, valuation, progression, bots and world events live here; every mutation is a public engine operation returning typed results/errors. | `world/` (`init.rs` world rules + initialization, `profiles.rs`, `session.rs`, `codes.rs`, `mod.rs`), `market/` (book/orders/ladder/iceberg/basket/matching/settlement/valuation hooks, candles, tape), `vault/` (pricing, intake, meta, promos, house, checkout, buyback, seed), `inventory/` (instances/stacks/escrow/locks/lockers/moves/rules/watchlist), `items/` (containers, trade-up, stickers, provenance/certification), `exchange/` (offers/OTC/partners/trade inventory query/shop trade, rich seed/backfill), `wanted/`, `quiet/` (books/indications/deals/leak/tick), `lots/` (bundle/auction/liquidation settlement), `contacts.rs`, `progression/` (contacts/trust/perks, campaign/paths, quests evaluators/rewards, achievements, Armory, events), `world_events/` (director/calendar/macro, news/Gazette/wires/rumors, rivals/challenges, analyst, leagues), `predictions/` (CPMM/tick/resolve/trade), `credit/` (Lombard/accrual/margin/liquidation), `office/`, `games/` (catalog, state, cases, upgrader, battles, results, progression, leaderboards, alerts, prizes, read_models, validation, value), `sim.rs` + `sim/` (bots, regimes/whale/float, catch-up, offline report, watchlist), `mib.rs`, `tape.rs`, `valuation*.rs`, `venues*.rs`, `catalog_index.rs`, `subsystems.rs`, `profile.rs`, `ledger.rs`, `codes.rs`, `error.rs` |
-| `crates/persistence` | Versioned JSONB world snapshot store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`, `acquire_writer_guard`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state JSONB)`; `PgWriterLock` / `WriterGuard` enforce one PostgreSQL writer via a fixed database-scoped session advisory lock on a dedicated pooled connection held for the process lifetime (health probe/keepalive, release/close-on-drop). Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `db.rs`, `postgres.rs`, `store.rs`, `writer_lock.rs`, `migrations/`, `error.rs` |
+| `crates/persistence` | Versioned compact snapshot store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`, `acquire_writer_guard`, plus the durable delta journal extension `supports_journal`/`append_delta`/`load_journal`/`journal_len`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state BYTEA)` storing the deterministic compressed snapshot envelope and `world_journal(revision, base_revision, saved_at, state BYTEA)` storing `V730DLTA` delta envelopes; `codec.rs` owns the `V730SNAP` format header (envelope format/schema version, revision, lengths, FNV-1a fingerprint, CRC-32 checksum, zstd payload) and `delta.rs` the delta envelope; `PgWriterLock` / `WriterGuard` enforce one PostgreSQL writer via a fixed database-scoped session advisory lock on a dedicated pooled connection held for the process lifetime (health probe/keepalive, release/close-on-drop). Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `codec.rs`, `delta.rs`, `db.rs`, `postgres.rs`, `store.rs`, `writer_lock.rs`, `migrations/`, `error.rs` |
 | `crates/server` | Thin Axum transport: fail-closed bootstrap (a configured `DATABASE_URL` must connect, acquire the exclusive writer guard and migrate or startup aborts; `MemoryWorldStore` only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` dev/E2E opt-in and has no cross-process guard), env validation/config (`config.rs`), runtime hardening (`hardening.rs`), structured logs/request IDs/access logs and public `/api/metrics` + `/api/client-errors` (`observability.rs`, `trace.rs`), wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, writer-lock keepalive, off-lock snapshot serialization and coalesced tick persistence (`snapshot.rs`), revisioned SSE hub with epoch IDs/replay/resync (`sse.rs`), static `/images/*`, optional offline PriceBook loader (`pricebook.rs`; fail-closed validation, no network, no hot reload), operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`; `reset` takes the same writer lock), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `pricebook.rs`, `config.rs`, `hardening.rs`, `observability.rs`, `trace.rs`, `app.rs`, `state.rs`, `snapshot.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, market_data, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, games, operator, world, profiles, portfolio, session, codes, health, metrics, client_errors, test_helpers) |
 | `crates/importer` | Developer/runtime-free tooling: CS2 catalog builder and image cache, content pack generator, PriceBook offline importer/validator (`import-pricebook`, `validate-pricebook`; see `docs/PRICEBOOK.md`), games artifact generator/validator/docs (`gen-games`, `validate-games`; see `docs/GAMES.md`), validators (`validate`, `validate-content`), docs generators, and the headless balance harness (`harness`). Network access exists only in `import-catalog` and `import-pricebook`. | `import.rs`, `source.rs`, `selection.rs`, `builder/`, `pricing.rs`, `drop_tables.rs`, `images.rs`, `fetch.rs`, `pricebook.rs`, `games/` (blueprint/generate/validate/docs/progression), `docs.rs`, `validate/`, `content/` (generate/validate), `harness/` (agent/stress/report) |
 | `web/` | Frontend (Tasks 13–17) React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + React Router; renders API data only, formats USD on the client, SSE live updates, route-level code splitting. Pages for Market, VAULT730, Inventory/Container Bay/Lockers/Trade-Up/Stickers/Provenance, Exchange/Wanted/Quiet/Lot House, Network/Quests/Paths/Jobs/Armory, Predictions/Credit/Office, Newsroom/Gazette/Wires, Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Games Arcade (hub/cases/upgrader/battles/history/progression/leaderboards), Operator Control Room and Offline Report. Vitest component tests in `web/src/`, Playwright specs in `web/e2e/`. | `web/src/` |
@@ -35,7 +35,7 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 1. The server binary parses optional CLI subcommand (`serve` default, `migrate`,
    `reset`). Data is loaded from `DATA_DIR` (`data/` locally, `/data` in
    compose): `catalog.json` through `domain::catalog::parse_catalog` and the
-   six `content/*.json` files through `domain::content::parse_content`.
+   seven `content/*.json` files through `domain::content::parse_content`.
    `GameConfig` is embedded in the content bundle. Optional
    `DATA_DIR/pricebook.json` is loaded (`server::pricebook`) and fully
    validated via `domain::pricebook::validate_pricebook`: absent is valid,
@@ -208,6 +208,50 @@ they are kept in memory only and never serialized. Snapshots use serde
 defaults so newer fields hydrate older snapshots; server bootstrap hydrates
 derived catalog/seeds and legacy market anchors/content definitions.
 
+### Conserved supply ledger (T41a/T41b)
+
+`World.supply_ledger` (`inventory/supply_ledger.rs`, sparse
+`BTreeMap<String, SkuSupply>` + global unique-instance registry) records
+`minted - burned = live` and
+`player + agent + house + venue = live` per SKU. Escrow/lock/collateral states
+are subsets within an owner bucket, never additive buckets, and unique concrete
+instances are globally registered by id (live + burned tombstones) while
+remaining a `unique_units` subset of live units; stack burns/transfers reject
+attempts that would abandon live unique records. Central inventory mint helpers
+(`mint_stack_with_metadata`/`mint_instance_scoped`) record true issuance
+atomically; internal moves/splits/collateral/escrow construction use the
+non-minting `construct_stack_with_metadata` path, and owner-changing stack or
+instance sales/buybacks record explicit ledger transfers. Burn paths (container
+open/key consume, trade-up inputs, sticker craft, upgrader stake consume,
+profile purge) validate/commit the ledger burn atomically with storage removal;
+stack sale/buyback plan helpers validate the complete ledger transfer on a clone
+before removing source stacks and roll back stacks on plan failure. Deterministic
+`ensure_lazy_house_supply_baseline` reuses virtual stock tier/config helpers per
+effective baseline inputs (seed, version, SKU, stackable/category, supply tier,
+vault rules) and refreshes the plan whenever the derived baseline changes (for
+example `PriceBook` tier growth); the plan-only phase never increments
+minted/live buckets. T41b `ensure_vault_house_supply` materializes the touched
+SKU's current deterministic house allocation into concrete house stacks/unique
+offers (u32 slot ids `vinst_<u32>_<sku>`, no 255-slot cap) via ledger mints,
+keeping all other SKUs sparse. Vault checkout/buyback, Shop trade,
+campaigns/booms and profiles move existing concrete units via ledger transfers
+(no phantom sale or re-mint); `PriceBook` tier reconciliation retracts/extends
+only lazy baseline mints (concrete buyback/event stock preserved; previously
+sold slots never reissued), propagates house-supply errors, and rolls back a
+failed `PriceBook` application atomically. Hydration captures ledger absence
+before venue seeding/backfill: absent/empty ledgers rebuild via reconciliation
+after seeding, while persisted non-empty ledgers are validated against all
+storage (inventory/stacks, Market order/iceberg escrow, live lot items, Quiet
+escrow, unique registry) with `validate_supply_ledger` and fail closed with a
+structured `Snapshot` error on mismatch; `reconcile_supply_ledger_from_world`
+remains available for deterministic repair. Real ledger-derived supply/float
+views are exposed by `World::supply_float_view`/`supply_float_views_for_skus`
+and `supply_ledger_summary` (with escrow/locked/collateral storage subsets) and
+served additively through the public float estimate endpoint; contact/rival
+float-share thresholds and Quiet ticket limits use ledger supply, and Vault
+purchasable stack previews count unlocked materialized house inventory plus
+synthetic baseline only for genuinely unmaterialized SKUs.
+
 ### VAULT730 Games Arcade
 
 - **Modules:** `crates/domain/src/games.rs` owns the artifact schema, constants
@@ -253,7 +297,8 @@ derived catalog/seeds and legacy market anchors/content definitions.
   `GamesState::validate_invariants` checks bounds, monotonic record serials,
   unique ids, non-negative values, preference/claim shapes and record byte
   budgets on snapshot load (`validate_against_catalog` calls
-  `validate_stored_game_refs`). `WORLD_SCHEMA_VERSION` stays `1` with no
+  `validate_stored_game_refs`). `WORLD_SCHEMA_VERSION` is `2` (T46 compact
+  snapshot format; games fields remain additive under serde defaults/hydration)
   migration; legacy snapshots without a `games` field decode to empty state and
   serialize byte-identically (empty games usage never changes the golden
   snapshot), while hydrated/restarted worlds reattach the transient catalog.
@@ -323,25 +368,169 @@ derived catalog/seeds and legacy market anchors/content definitions.
 ### Snapshot schema versioning and migrations
 
 - **Ownership and version:** `engine::world::snapshot` owns
-  `WORLD_SCHEMA_VERSION` (currently `1`), `SNAPSHOT_MIGRATIONS` (ordered
-  `SnapshotMigrationStep { from, to, name, migrate }` entries, currently
-  empty), `migrate_snapshot` and the optional `World::snapshot_meta`
+  `WORLD_SCHEMA_VERSION` (currently `2`), `OLDEST_SUPPORTED_SCHEMA_VERSION`
+  (`1`), `SNAPSHOT_MIGRATIONS` (ordered `SnapshotMigrationStep { from, to,
+  name, migrate }` entries; currently the single contiguous `v1_to_v2` step),
+  `migrate_snapshot` and the optional `World::snapshot_meta`
   (`SnapshotMetadata`). The persisted `schema_version` field is checked
-  before deserialization.
+  before deserialization. Persistence independently owns the envelope codec
+  (`crates/persistence/src/codec.rs`, envelope format version `1`, zstd
+  codec id `1`, magic `V730SNAP`); the envelope carries the snapshot schema
+  version, revision, uncompressed/compressed lengths, FNV-1a fingerprint and
+  CRC-32 checksum. `StoredWorld.state` holds encoded envelope bytes and the
+  PostgreSQL row stores them in `BYTEA`.
+- **Envelope codec and SQL column migration:** `persistence::codec` encodes
+  deterministic canonical JSON (`serde_json::to_vec`) into a `V730SNAP`
+  header (`52` bytes: magic, envelope format version `1`, zstd codec id `1`,
+  flags `0`, snapshot schema version, revision, uncompressed length,
+  compressed length, FNV-1a fingerprint, CRC-32 checksum) plus a fixed-level
+  zstd payload; re-encoding the same snapshot is byte-identical and no
+  timestamps/random headers are included. Decoding validates header/length
+  bounds (`512 MiB` uncompressed / `128 MiB` compressed), checksum, zstd
+  stream, uncompressed length, fingerprint, JSON shape, header/payload schema
+  and revision consistency, and returns structured `StoreError::SnapshotCodec`
+  errors without panicking. SQLx migration
+  `crates/persistence/migrations/0002_world_state_bytes.sql` implements the
+  approved full-wipe policy for the column change: it deletes any existing
+  legacy JSONB row, drops the JSONB `state` column, and adds `state BYTEA NOT
+  NULL CHECK (octet_length(state) > 0)`; fresh installs run `0001` then
+  `0002` with an empty table. Snapshot schema v1 JSON remains decodable via
+  the engine migration (`v1_to_v2`) for fixture/codec tests, while legacy raw
+  JSONB rows are not converted by the SQL migration.
 - **Migration behavior:** `migrate_snapshot` is deterministic and pure.
   Current-version snapshots pass through unchanged; older versions apply
   contiguous `N -> N+1` steps in order (updating `schema_version` after each
-  step); future versions fail with `DomainError::UnsupportedSchema` mapped to
-  `WorldError::Domain`; snapshots with missing, invalid or zero
-  `schema_version` fail with a clear `WorldError::Snapshot` error (the stored
-  format has always included `schema_version` since v1). Malformed payloads
-  fail at decode with a structured snapshot error. `World::from_snapshot_value`
+  step). The `v1_to_v2` step (T46 compact snapshot schema bump) drops legacy
+  derived `catalog` and `market.seeds` maps that are already ignored by serde
+  and rebuilt by hydration, producing the canonical v2 shape. Future versions
+  fail with `DomainError::UnsupportedSchema` mapped to `WorldError::Domain`;
+  snapshots with missing, invalid or zero `schema_version` fail with a clear
+  `WorldError::Snapshot` error (the stored format has always included
+  `schema_version` since v1). Malformed payloads fail at decode with a
+  structured snapshot error. The envelope codec rejects truncated headers,
+  bad magic, unknown envelope format/codec/flags, unknown snapshot schema
+  versions outside `OLDEST_SUPPORTED_SCHEMA_VERSION..=WORLD_SCHEMA_VERSION`,
+  header/payload schema or revision mismatches, payload length mismatches
+  and trailing bytes, declared/actual lengths above the `512 MiB`
+  uncompressed / `128 MiB` compressed decompression-bomb bounds, CRC-32
+  checksum corruption, zstd corruption, FNV-1a fingerprint mismatch and
+  invalid JSON with structured `StoreError::SnapshotCodec(CodecError)` values;
+  decoding never panics. `World::from_snapshot_value`
   also validates lightweight intrinsic invariants (positive tick/locks,
   ascending speed presets including 1, offline speed 1, heartbeat bounds,
   required difficulties, unique profile ids, active-session profile/speed
   consistency, and lock-scope consistency: concrete `market`/`non_market`
   scopes require a complete lock record; legacy missing `lock_scope` decodes
   as `both` and is omitted on serialize to preserve previous snapshot bytes).
+### Transactional COW commits and durable delta journal (T47)
+
+- **Copy-on-write world partitions:** `engine::cow::CowSlot<T>` wraps every
+  persisted top-level `World` collection/subsystem state in `Arc<T>` with a
+  mutation generation counter and a globally unique, never-reused slot
+  lineage id (process atomic counter); `World::clone` is a shallow
+  reference-count copy and `DerefMut` copies only the touched partition
+  (`Arc::make_mut`-style) and bumps its generation. Wholesale replacements
+  (`.into()`/`From<T>`) allocate a new lineage, so replacement after load or
+  at generation 0 is always detected even if address memory is reused.
+  `World::persistence_marker` captures each slot identity (lineage +
+  generation + backing address) plus a clone of the scalar header fields;
+  `World::delta_since` compares a trial against the marker without serializing
+  the full world. `WorldDelta` is a deterministic top-level JSON object patch
+  (`sets`/`removes`, `base_revision`/`revision`) and `World::apply_delta_value`
+  validates all header/revision invariants before mutating the value.
+  Only changed scalar raw header fields are included (revision always); a
+  small trade-journal delta is ~235 bytes instead of ~987 bytes. Transient
+  `#[serde(skip)]` fields are excluded from journal deltas.
+- **Hot commit path:** `commit_mutation_if` / `commit_idempotent_mutation`
+  clone the trial shallowly under `save_lock`, release the world mutex, apply
+  the command, build/encode the delta on Tokio's blocking pool
+  (`server/src/snapshot/delta.rs`), then call `WorldStore::append_delta`.
+  The journal fast path requires both `world.revision == last_saved_revision`
+  and `saved_marker == live_marker`; any unsaved direct live state or
+  cancellation/revision mismatch forces the full-snapshot fallback so a delta
+  never omits live-only changes. The durable journal append is the commit
+  point: it is atomic and optimistic-revision checked (`base_revision` must
+  equal the latest checkpoint/journal revision, `revision` must be strictly
+  newer); on failure the trial is discarded so live balances/orders/profiles/
+  revision and the idempotency cache remain byte-identical to the pre-request
+  state and readiness fails. Only after a successful append are bookkeeping,
+  readiness and the world swap updated. Readers keep observing the prior live
+  world until swap; a cancelled post-append task heals on the next commit
+  because live/stored revision mismatch falls back to a full snapshot save.
+  Stores that do not implement `supports_journal` (test wrappers, custom
+  backends) transparently keep the legacy path.
+- **Delta envelope and journal table:** `persistence::delta` owns the
+  deterministic compressed `V730DLTA` envelope (60-byte header: magic,
+  envelope format `1`, zstd codec `1`, flags `0`, snapshot schema version,
+  revision, base revision, uncompressed/compressed lengths, FNV-1a
+  fingerprint, CRC-32; zstd payload). SQLx migration
+  `0003_world_journal.sql` adds `world_journal` keyed by `revision` with
+  `base_revision`, `saved_at` and `state BYTEA`. PostgreSQL store transactions
+  take a dedicated transaction-scoped advisory lock (`STORE_TX_LOCK_KEY`)
+  before touching `world_state`/`world_journal`, so empty-table initial
+  saves/checkpoints, appends, clear, replace and load are serialized even
+  without the API writer guard; upserts restore `WHERE revision < / <=
+  EXCLUDED.revision` guards, `clear` deletes checkpoint then journal in one
+  locked transaction (no orphan journal race), and `load` reads checkpoint +
+  journal inside one locked transaction. `MemoryWorldStore` implements the
+  identical chain semantics for tests/dev.
+- **Materialization, crash recovery, schema and compaction:**
+  `WorldStore::load` materializes the latest `world_state` checkpoint plus
+  journal rows newer than its revision in ascending order, validating
+  envelope checksum, row-vs-envelope revisions, contiguous
+  `base_revision == previous revision` and that every journal row + delta
+  payload shares the checkpoint's exact snapshot schema version; mixed-schema
+  chains are rejected with structured `StoreError::SnapshotCodec(
+  CodecError::SchemaMismatch)` before applying any raw patches (schema
+  upgrades must checkpoint/migrate before appending new-schema deltas).
+  Corrupt/truncated rows or chain gaps return structured
+  `StoreError::SnapshotCodec` / `StoreError::Journal` and fail bootstrap
+  closed without modifying durable rows. On bootstrap with pending journal
+  rows the in-memory fingerprint is left unknown so the next checkpoint
+  compacts. `persist_checkpoint` writes a revision-neutral compressed full
+  snapshot through `save_checkpoint` and atomically prunes journal rows
+  `<= revision` (also in `save`/`save_checkpoint`/`replace` transactions);
+  operator reset (`replace_world`/`WorldStore::replace`) replaces the
+  checkpoint and clears all journal rows atomically. `persist_world` remains
+  strict: an unchanged world (matching `last_saved_marker`) is a no-op that
+  does not rewrite the row, while coalesced tick persistence compacts a
+  pending journal on its bounded cadence (20 folded requests -> one full
+  snapshot serialize). Legacy stores still use off-executor full snapshots.
+  There is no hard journal row/byte cap; retention is bounded by the tick
+  checkpoint cadence (a future max-row/byte-triggered checkpoint is noted as
+  follow-up).
+- **Durability policy:** journal commits are synchronously durable before the
+  HTTP response returns or the live world swaps (no returned-mutation
+  durability window); full checkpoints are periodic/off-executor and
+  revision-neutral when compacting. Idempotency cache entries are part of the
+  same trial delta, so cache insert and mutation commit atomically and
+  survive restart; replays append nothing.
+- **Counters (`/api/metrics` persistence snapshot):**
+  `journal_attempted`, `journal_succeeded`, `journal_failed`,
+  `journal_skipped_unchanged`, `journal_delta_bytes_total`,
+  `last_journal_delta_bytes`, `last_journal_stored_bytes`,
+  `last_journal_serialize_ms`, `last_commit_latency_ms`,
+  `max_commit_latency_ms`, `last_commit_header_bytes` (shallow
+  `size_of::<World>()` control-block header copied by trial clone),
+  `last_commit_cow_partition_copy_bytes` (measured inline bytes copied by
+  actual COW partition clones during the commit),
+  `last_commit_changed_cow_partitions` (real changed COW partitions only),
+  `last_commit_raw_fields_written` (changed scalar header fields written;
+  revision included) and `full_snapshot_serializes` (full encodes only),
+  alongside existing save/lock/tick counters for checkpoints and fallbacks.
+- **Extension contract:** later tasks adding persisted `World` state must add
+  the field to the COW partition list in `engine/src/world/delta.rs`
+  (`with_persisted_cow_partitions!`) with its serde skip predicate, or to the
+  raw header snapshot + `insert_raw_patches` + `persisted_snapshot_field_names`
+  for scalar fields; engine inventory tests cover the fixture keys plus
+  skipped/default fields and `transaction_perf` asserts serialized keys are
+  declared. Journal replay requires matching snapshot schema versions; a
+  future schema bump must migrate/replace the checkpoint before appending
+  new-schema deltas. New large state should use `CowSlot` so trial clones stay
+  shallow and only changed partitions are serialized/appended.
+
+### Platform-scoped trade locks
+
 - **Platform-scoped trade locks:** Platform 1 is the Market order book;
   Platform 2 is VAULT730 and every other venue (Vault checkout/buyback, Shop
   trade, Exchange/Trade, OTC, Quiet Desk, Lot House, Wanted Board, Credit,
@@ -401,22 +590,26 @@ derived catalog/seeds and legacy market anchors/content definitions.
   run a safe Trade Desk stackable-only backfill, preserving existing/sold
   showcase uniques. Decoded snapshots start with empty derived catalog/seeds
   maps, hydrate idempotently, and preserve existing actor/market
-  state/revision. Hydration also seeds the sparse backed Market Maker venue
-  once in large virtual-stock worlds (`World.market_maker`, omitted for
-  unseeded curated worlds) and reconciles persisted quote ids idempotently
-  without resetting venue cash or inventory. Bootstrap
+  state/revision. Hydration cancels any legacy sparse backed Market Maker
+  open-order escrow and clears the retired `World.market_maker` marker
+  (`seeded:false`; omitted for fresh/unseeded worlds) without re-seeding;
+  executable liquidity comes from T35 account-backed desks. Bootstrap
   then validates the hydrated catalog index and seeds against the loaded
   catalog. Legacy snapshots that still contain the old serialized `catalog` or
   market `seeds` fields decode with those fields ignored and hydrate the same
   way.
 - **Golden fixtures:** `crates/engine/tests/fixtures/snapshots/` contains
-  `v1_current.json` (canonical current-schema world with metadata, omitting
-  derived catalog/seeds),
+  `v2_current.json` (canonical current-schema world with metadata, omitting
+  derived catalog/seeds), `v1_pre_bump.json` (pre-v2 golden exercising the
+  `v1_to_v2` migration, legacy derived-map removal and hydration),
   `legacy_v1_minimal.json` (pre-metadata/newer-field snapshot exercising
   serde defaults and hydration), `future_v99.json` (future version rejection),
   `malformed_missing_version.json` and `malformed_v1_truncated.json`.
   Tests: `crates/engine/tests/snapshot_migrations.rs`,
-  `crates/server/tests/api_snapshot_migrations.rs` and domain parser tests.
+  `crates/persistence/tests/codec.rs` (golden/full/legacy codec roundtrip,
+  corruption/bomb errors, deterministic re-encode and synthetic 1k/2k account
+  compressed size budgets below 32 MiB), `crates/server/tests/api_snapshot_migrations.rs`
+  and domain parser tests.
 - **Version bump procedure:** additive optional fields with `#[serde(default)]`
   plus hydration do **not** require a version bump. Bump
   `WORLD_SCHEMA_VERSION` and add a contiguous `from -> to` step to
@@ -431,9 +624,11 @@ derived catalog/seeds and legacy market anchors/content definitions.
   snapshots; restore the pre-upgrade dump to roll back). Coordinate snapshot
   field additions with persistence lifecycle changes (atomicity/catch-up).
   Any additive field that is serialized in the canonical snapshot changes
-  `v1_current.json`'s roundtrip shape: regenerate the current golden fixture
-  (and add a legacy fixture missing the field if hydration/default behavior
-  matters) even when no schema-version bump is needed.
+  the current golden fixture's roundtrip shape (now `v2_current.json`):
+  regenerate the current golden fixture (and add a legacy fixture missing the
+  field if hydration/default behavior matters) even when no schema-version
+  bump is needed. Envelope format changes bump `SNAPSHOT_FORMAT_VERSION` in
+  `crates/persistence/src/codec.rs` independently of `WORLD_SCHEMA_VERSION`.
 
 ### Runtime data validation
 
@@ -445,7 +640,7 @@ derived catalog/seeds and legacy market anchors/content definitions.
   containers without key fields), non-positive drop probabilities / invalid
   StatTrak chances rejected and drop probability sums = 10 000 bps. Full
   text/image/curated-count validation remains in the importer validators.
-- `domain::content::parse_content` validates all six content envelopes share
+- `domain::content::parse_content` validates all seven content envelopes share
   `schema_version`/`content_version`, config validates, runtime-consumed raw
   sections exist with the expected shapes (quests/paths/flags/campaign, events
   arrays/news channels, office themes/slots/guestbook, firms arrays/voices/
@@ -771,6 +966,27 @@ Snapshot save/load and tick performance are measured in release mode by
   loads one filtered page per query instead of paging the entire catalog
   through `/api/market/items`, `/api/analyst/consensus` and
   `/api/vault/intake`; conditional GETs still avoid cache builds on 304.
+- **Operator economy observability & controls (T50):**
+  `GET /api/operator/economy/metrics` builds one aggregate snapshot
+  (population, money supply/conservation/issuance, fees, wealth Gini/percentiles,
+  venue fills/volume, SKU coverage/spread/depth/volatility, supply/float,
+  rivalry/news/NPC games/seasonality, snapshot codec bytes, tick/commit latency,
+  scheduler starvation/deadlines and deterministic alerts) cached per
+  `(revision, world_time_ms)` in a two-entry `EconomyMetricsCache` and cleared on
+  world reset; responses are aggregate-only (`aggregate_only_no_pii`).
+  Persistence byte/save counters inside `runtime.snapshot` share that cache
+  key, so same-revision coalesced saves may lag in repeated cached reads until
+  the next revision/time cache entry. The
+  operator controls `pause`/`step`/`population` persist through the same
+  `commit_idempotent_mutation` single-writer path (typed confirm, optional
+  `X-Idempotency-Key`, writer-lock fail-closed, audit log + SSE). `World`
+  persists an additive `operator_paused` flag that freezes wall-clock ticks,
+  offline catch-up and idle timeout while reads stay safe; manual stepping is
+  bounded (1..=240 ticks) and only allowed while paused; population seed/scale
+  validates T28a bands/max_active via `try_population_targets` and never wipes
+  existing agents (destructive full wipe remains the guarded world reset).
+  The operator dashboard tab renders these tables/charts/alerts with typed
+  confirmation dialogs and reduced-motion-safe bars.
 - **SSE ids/replay/resync:** `SseHub` embeds a per-process boot epoch in every
   event id (`<boot-epoch>-<seq>`) and a monotonic sequence within that epoch,
   assigns ids to every broadcast payload (all existing event kinds), appends to
@@ -877,6 +1093,39 @@ inside each tick is set to the tick boundary timestamp, then restored to the
 batch end. `advance_ticks` is used by the clock ticker, offline catch-up, the
 `/api/test/ticks` helper and the harness.
 
+**Deterministic deadline pipeline (T48).** Every stage below runs through
+`World::run_deadline_stage(crate::sim::deadlines::DeadlineStage::…)` with the
+exact `tick_end_ms`, independently of the bounded agent action budget. The
+persisted `World::deadlines` state records `ticks`, per-stage last tick,
+`stage_runs`, `late_skips` and skipped-tick `missed_stage_ticks`; duplicate or
+out-of-order stage invocations are counted as late skips and their idempotent
+hook is not executed. Transient `World::deadline_last_tick_stats()` exposes
+per-tick stage order and the configured `tick_deadline_ms` for T50/T58.
+Deadlines (interest/loans/margin grace, offers/wanted/Quiet/lots, promos,
+booms, predictions, Armory rotation) therefore fire on the first tick whose
+boundary meets the deadline at x1, x1000 and chunked catch-up. Catch-up steps
+apply at most `simulation.scheduler.max_catchup_ticks_per_batch` ticks per
+batch (restart recovery loops batches within its tick budget). The T30
+scheduler maintains a persisted incremental active-agent index
+(`active_by_archetype` queues, `unserved_order`/`turn_order` fairness sets,
+`first_seen_tick` baseline and persistent `agent_cursor`) updated on
+initialization, births, splits, retire/bankrupt and rival bankruptcy hooks;
+per-tick selection inspects only budget-bounded slots
+(`scheduler_agents_visited`; `active_agents_scanned` is zero outside legacy
+index rebuilds) using the deterministic level-major archetype-interleaved
+order without rebuilding/cloning all active agents. Cap-saturated or fully
+selected archetypes are excluded before ordinal math, overdue scanning uses a
+persisted per-tick lower cursor and underflow-safe window math (`tick < window`
+has no overdue agents), and each pick has a constant candidate-visit bound
+with stale/cap-blocked skips counted toward the bounded stale budget. New agents accumulate the
+fairness window from first activation, preventing birth false positives.
+`speed`-scaled budgets
+(`SpeedSemantics::scheduler_action_budget_bps`: x1 10 000 bps, x1000 3 076 bps
+with a fairness window floor); `bot_scheduler_counters()` exposes cumulative
+actions/starved/late-skip/fairness/max-gap/index counters and
+`SpeedSemantics::replay_key`/`World::speed_replay_key()` bind seed, active
+speed and `World::speed_epoch`.
+
 For each history index `h` from 1 (oldest crossed tick) to `ticks`:
 
 1. **Calendar boundaries** — `run_boundaries(tick_end_ms)`: week boundary
@@ -914,17 +1163,16 @@ For each history index `h` from 1 (oldest crossed tick) to `ticks`:
    forced liquidation, bad debt and collateral marks.
 6. **Market** — `on_market_tick(tick_end_ms)`: reference/FVM drift and mean
    reversion, event shock hooks, MIB collection/drain and attention/capital
-   flow effects, plus the bounded backed Market Maker tick hook (Phase MM-2,
-   large virtual-stock worlds only): health/drawdown/reserve checks and
-   interval/TTL-gated cancel/replace of `market_maker_core`'s own real
-   escrowed limit quotes (with per-SKU owned unit/instance caps + stack-lot
-   consolidation, promo-aware bid clamps/fill guards, inactive/stray order
-   cleanup and non-crossing external-book clamping). Fresh full-world boot and
-   reset apply the loaded PriceBook before backed venue selection/seeding.
+   flow effects, plus the T35 sparse liquidity requote hook (refreshes only
+   touched/expired mandates with unchanged quote ids preserved) and legacy
+   backed Market Maker retirement/cleanup. The old `market_maker_core` venue
+   and display-only `indicative_market_maker` no longer provide executable
+   liquidity in enabled simulation worlds; disabled-mode indicative fallback
+   stays marked `executable:false`.
 7. **World events** — `on_world_events_tick(tick_end_ms)`: event director
    scheduling/selection/macro state, active-event-kind synchronization (R10),
    newsroom/Gazette/wires/rumors, rivals, analyst desk and league tick/settle
-   hooks.
+   hooks (including config-gated T33 narrative daily refresh).
 8. **Predictions** — `on_predictions_tick(tick_end_ms)`: ensure active markets
    from templates, observe resolver inputs against snapshotted targets (R13),
    close trading at close time, resolve once and settle payouts/solvency.
@@ -948,6 +1196,78 @@ settlements never append public tape entries, never move public reference/FVM
 directly, and never broadcast SSE price data; deterministic QuietLeak records
 (R9) are the only path to public newsroom rumor/whale-watch/exposé output.
 
+**Heterogeneous information diffusion (T53):** `WorldEventsState::signals`
+holds a bounded `SignalBoardState` (512 retained signal records, 4096 pending
+deliveries hard caps plus config `simulation.news_diffusion` limits for
+per-tick publishing `max_signals_per_tick`, separate fan-out/delivery
+`max_deliveries_per_tick`, recipients, per-agent queue/attention, delay range,
+noise bps and TTL). Events, newsroom articles (tone/neutral hash slices),
+analyst consensus updates, wires and rumors publish structured signals with a
+reveal tick; fan-out builds a 64-shard deterministic subscriber index once per
+tick and selects bounded recipient subsets per signal with a bounded visit
+budget (no full active-agent clone/sort per signal), applies per-agent
+stream/seed hash delay, archetype attention weighting, private noise that
+preserves sign and credibility scaling that preserves nonzero magnitude, and
+delivers only due signals into the existing bounded T43 `AgentModelState`
+signal queue. Pending-delivery overflow retains the earliest-due,
+highest-attention priority prefix and drops the tail; per-agent and per-tick
+delivery caps use the dedicated delivery config. Public reads
+(`signal_board_overview`, `revealed_signals`, `signal_board` API field) expose
+only revealed records plus last-tick route/delivery counters; future signals
+never enter agent memory, quotes, forecasts or predictions before their
+reveal. NPC rivalry stats (`LeaguesState::npc_rivalries`, max 256 pairs / 12
+shared SKUs / 8 history snapshots) derive from real windowed tape fills plus
+open/derived desk quotes using one explicitly ranked, deduplicated SKU list
+capped at 64 (top 24 ranked quote SKUs plus deterministic quote-only sample,
+max 8 firms/SKU), so quote-only standoffs create pairs and lexicographic key
+order never drives selection. Compact bounded per-pair daily guards
+(`npc_rivalry_daily_guards`, max 4096, retained across record eviction/churn)
+keep reputation effects and stories at most once per pair per day. Pairs drive
+bounded reputation, bid-side spread tightening (rivalry raises bid-side quote
+pressure, narrowing spreads while preserving ask-side display) and partner
+priority (rivals whose competition score reaches the documented intense
+threshold `NPC_RIVALRY_PARTNER_MIN_SCORE = 2000` reorder peers even with ≤6
+peers; bonus bounded 0..=500), archive inactive firms' pairs as tombstones, and
+feed generated-firm `rivalry_watch` newsroom stories (leader and top contested
+SKU attributed from actual shares/overlap weights; feed-only, no duplicate
+spam and no extra agent signal spool) and Gazette NPC Rival Watch rows without
+duplicate spam.
+
+**Firm realism metadata and NPC challenges (T32):** each generated firm
+carries additive identity metadata (`strategy_style`, `risk_tolerance_bps`,
+`horizon_ticks`) distinct from T43 behavioral model parameters, plus bounded
+career state (`career_tier` 1..=5, `promotions`, `demotions`,
+`career_history[<=8]`), reputation/trust scalars (`reputation` -1000..=1000,
+`trust_bps` 0..=10,000 neutral 5,000) updated deterministically per game day
+from realized outcomes with bounded decay, rebrand history/aliases
+(`former_names`/`former_slugs`/`rebrand_history[<=8]`; stable id/actor kept and
+old refs resolve), and spin-off lineage (`parent_firm_id`/`lineage_root_id`/
+`spin_off_generation` with bounded trait/metadata inheritance and separate
+funded accounts). Older aliases beyond the bounded 8-per-type history are
+evicted deterministically oldest-first; the public DTO exposes at most 16
+combined aliases and at most 8 career/rebrand history rows. Snapshot hydration
+(`hydrate_agent_realism`) clamps all T32 scalar bounds, prunes/dedupes histories
+and aliases, clears future daily markers, and bounds NPC challenges/guards.
+Reputation/trust feed bounded partner priority, interbank
+credit risk pricing and order-flow spread tightening. NPC-vs-NPC challenges
+(`LeaguesState::npc_challenges`, max 128, max 2 active per firm) derive from
+active rivalry records, resolve on liquidity-share lead or 7-day TTL, archive
+when a firm retires/bankrupts, and surface on public profile/rival views.
+
+**Config-gated narratives/factions/legacy hall (T33):**
+`simulation.narratives_enabled` gates `LeaguesState::narratives` (omitted while
+empty): bounded deterministic faction/syndicate metadata (max 8 factions,
+64 active/128 archived members each; metadata groupings only, every member
+keeps its own ledger account and no pooled wallet exists), real cross-faction
+tape flow aggregates (max 64), seasonal narrative arcs (max 32, aligned with
+T55 season metadata) and legacy hall entries (max 128 with archived former
+public stats, aliases, obituaries and faction links). Public
+`GET /api/narratives` and `GET /api/legacy-hall` read models stay empty with
+`enabled:false` when disabled. Disabling at runtime deterministically clears any
+populated narrative state on the next refresh/tick (already-clean disabled
+worlds do not bump revision), `to_snapshot_value` omits the key while disabled,
+and re-enabling rebuilds metadata from current state.
+
 ### Matching, valuation and atomicity highlights
 
 - Market matching is price-time priority; incoming taker orders execute at
@@ -959,6 +1279,87 @@ directly, and never broadcast SSE price data; deterministic QuietLeak records
   daily drift/mean reversion, per-print tape impact bounded by notional/liquidity
   weight/cap and venue weights, robust FVM target blending reference/market
   top-of-book/Vault quote/attribute premium with per-tick movement bounds.
+- **All-SKU speed-aware dynamics (T40):** `valuation::dynamics::derived_market_state`
+  is a pure O(1) deterministic function of seed/SKU/catalog anchor/liquidity and
+  supply tiers, game time and integrated speed-time (`market.dynamics_speed_time_ms`).
+  It combines slow 6h drift, 1h tick noise, per-tick jitter, causal momentum,
+  volatility clustering, bounded pressure/event shocks (T42/T53 hooks) and
+  `simulation.volatility` collars/per-tick caps. Untouched SKUs never enter
+  `market.skus`; quotes, FVM, candles/stats, indicative depth, Vault pricing,
+  regime volatility and the bounded 256-SKU V730 index sample derive on demand.
+  T53 adds a bounded public event-shock hook (`event_shock_bps_for_sku`, direct
+  active event targets only, already-started events only) and fundamental flow
+  recording for event supply injection; event application is idempotent per
+  event id (`applied_event_ids`, public `apply_event_channels_once` guard), so
+  retries/duplicate ticks cannot double-mint or double-apply effects. The
+  derived-pricing shock uses named constants: demand projection
+  `EVENT_SHOCK_DEMAND_DIVISOR = 10`, derived attenuation
+  `EVENT_SHOCK_DERIVED_SCALE_DIVISOR = 10`, and cap
+  `EVENT_SHOCK_DERIVED_CAP_BPS = 500`, preserving small nonzero totals at
+  ±1 bps and remaining speed-continuous at the same game time.
+  Touched states (`market.skus`, hard-capped at 256, oldest non-quoted pruned)
+  keep reference/FVM precedence and revert toward the derived baseline each tick.
+  `SpeedSemantics::volatility_multiplier_bps` (bounded monotonic, 3.25x at x1000
+  default) and `diffusion_multiplier_bps` (`sqrt(ticks)`) are shared with T48;
+  speed changes are continuous because phase is speed-integrated. Single-tick
+  advancement is linear phase-time and chunk invariant, while explicit
+  multi-tick skipped-boundary jumps advance phase by bounded `sqrt(delta_ticks)`
+  diffusion and the pure waveform amplitude is scaled to an analytic worst-case
+  per-tick slope bound so `max_tick_move_bps` holds strictly for every
+  seed/tier/speed (x1 and x1000). Touched references are clamped to derived
+  collars; touched FVM keeps its separate valuation bounds.
+- **Supply-chain fundamentals (T42):** `valuation::fundamental::{FundamentalInputs,
+  FundamentalAnchor}` and `World::{fundamental_inputs, fundamental_anchor}` combine
+  container/key drop EV (`container_ev_per_open_with_price`), trade-up output
+  parity (`expected_trade_up_output_with_price`), sticker single-slot uplift
+  (`sticker_single_slot_uplift_cents`), game intrinsic expected value
+  (`expected_intrinsic_sku_value_cents`), Armory pass/credit cost only for SKUs
+  actually in the cached current rotation membership
+  (`armory_credit_cost_for_sku`/`armory_credit_value_cents`) and ledger
+  supply/floats into a bounded `[0.5x, 2x]` anchor; EV/odds helpers remain the
+  single source of truth. Trade-up output pools and variant lookups use
+  precomputed `CatalogIndex` indexes (no per-anchor catalog scans/sorts).
+  Container opens, trade-ups, sticker crafts/scrapes, Armory redemptions, game
+  prizes and game upgrade stakes record sparse `World.fundamentals` flow
+  counters (omitted from snapshots while empty) that drive
+  `World::fundamental_pressure_bps` into T40's existing pressure hook and agent
+  decisions (unboxer/alchemist/collector/market targets); planned lazy house
+  baseline capacity counts as future supply (negative scarcity). Rollback uses
+  targeted undo records (touched stacks/instances, affected ledger entries and
+  unique ids, bounded queues/serials) rather than full-inventory clones.
+  `simulation.fundamentals.enabled = false` fully gates anchors to market-only
+  FVM, skips sparse flow recording/pressure and keeps agent fundamental helpers
+  neutral; sparse flow state hydrates via serde defaults and stays
+  O(active supply-chain SKUs).
+- **Account-backed liquidity desks (T35):** `market::liquidity` reuses the
+  active T28 `market_maker` firm accounts as deterministic sharded desks
+  (`simulation.liquidity.desk_shards` / `min_desks_per_sku`), covering every
+  tradable SKU with >=`min_desks_per_sku` distinct owners and none for
+  non-tradables. Exotic multi-level bid/ask ladders are derived lazily from
+  sparse persisted `QuoteMandate` records (no resting `Order` per derived
+  quote; `market.orders` does not scale with catalog size), using T40 derived
+  mid/volatility/spread, T42 fundamental pressure, promo-aware bid caps and
+  per-desk inventory skew. Each level has deterministic `quote_id`, public
+  owner label/source `liquidity_desk`, TTL/generation/revision and finite
+  reserved cash (bids partitioned across assigned SKUs) or lazy ask units
+  (T41-consistent concrete materialization only on fill, total ladder notional
+  capped); fully issued lazy ask ladders restock deterministically at the sparse
+  requote boundary so every tradable SKU keeps executable two-sided coverage
+  over long simulations (each refill keeps generation/revision semantics and
+  concrete minting per fill). Matching, preview, quote/book views merge derived liquidity with
+  real book levels and enforce a globally non-crossing best bid < best ask
+  across all desks/owners after skew/requote; fills use one frozen per-SKU
+  ladder snapshot for the whole preview/execution walk (mandate skew/generation
+  updates deferred until the atomic batch commits), settle atomically through
+  Market settlement (desk wallet/inventory, supply ledger, tape/candles/FVM/
+  PnL/public stats) with prevalidation/rollback-safe trial transaction,
+  self-trade skipping and negative balance/inventory prevention. Requote
+  preserves unchanged mandate ids and bumps whole-mandate generation/revision
+  on changed/risky/expired levels (documented granularity). Opt-in `OrderRequest.quote_id` validates current
+  quote ids and returns `market_quote_stale` (409) for expired/revision-stale
+  ids. Vault house retail/buyback exposes concrete T41b house-account backing
+  via `vault::vault_house_backing`. Sparse `World.liquidity` snapshots omit
+  default state and hydrate/rebuild deterministically.
 - VAULT730 pricing derives retail sale and buyback quotes with a hard guard
   `buyback <= sale × (1 − min_buyback_margin)` including active promos
   (suspending buyback if rounding cannot satisfy it), dynamic intake caps/quota
@@ -980,8 +1381,8 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
 - **R1 (§0.3)**: Modular monolith — one `api` container hosts Axum plus the
   in-process engine behind a Tokio mutex; `engine` remains a pure crate with no
   HTTP/DB dependencies so a later process split is mechanical. PostgreSQL 18
-  JSONB snapshot + single service (no TimescaleDB/Valkey). REST + SSE instead of
-  WebSocket. Full catalog (17,985 base items across 17 categories, 38,346 SKUs, 482
+  compact compressed `BYTEA` snapshot envelope + single service (no TimescaleDB/Valkey). REST + SSE instead of
+  WebSocket. Full catalog (17,969 base items across 17 categories, 38,330 SKUs, 473
   containers) with cached WebP images.
 - **R2**: Task 5 owns inventory instance/stack primitives, escrow and locks;
   Task 6 extends with lockers/containers/trade-up/stickers/provenance without
@@ -1088,6 +1489,31 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   is `#[serde(default)]` for older snapshots.
 
 ### Other implementation invariants
+
+- Shared invariant registry (`engine::invariants`) exposes stable check ids for
+  balances, inventory, supply-ledger partition/storage, exact money
+  conservation, escrow/locks/collateral, market-book integrity (including
+  executable account-owned bid/ask coverage on every scoped tradable SKU),
+  Vault pricing/offers, promo-aware caps, quote capacity, cross-venue
+  no-riskless-cross, self-trade/fill bounds, credit/deadline state, account
+  isolation/eligibility (unique actors/accounts and no open obligations on
+  inactive actors), and tape/ledger attribution. T58 runs it through
+  `full_sim_invariants`, `full_sim_soak`, and the importer harness (deep cash/
+  ledger/snapshot/deadline/archive/wealth bounds + machine-readable JSON
+  summary); heavy 7-day soak, 1k/2k scale and 1k/2k compressed snapshot
+  budgets are `#[ignore]` release nightly tests inside the existing budgets.
+  Touched-SKU tick reversion distributes sub-cent fractional steps
+  deterministically across ticks (honoring configured tick bps instead of
+  forcing a cent every tick), the world-events tick refreshes derived desk
+  quotes and cancels stale overpriced automated bids/wanted ads plus
+  undervalued automated asks (below Vault buyback) after reference/promo-cap
+  shocks,
+  reference-derived promo Vault retail prints stay on tape/candles/volume
+  without feeding `apply_tape_print` (no self-referential discount devaluation),
+  and Armory redemptions keep a 2x bounded armory-weighted shock on the minted
+  SKU reference and theme meta while category/collection reference peers
+  receive standard bounded supply pressure (so repeated bot redemptions
+  cannot repeatedly shock a whole theme).
 
 - One world, one active session; offline time at x1 equals online x1 replay
   (same seed/commands/time) apart from session/catch-up metadata.

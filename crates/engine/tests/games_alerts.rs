@@ -188,13 +188,12 @@ fn watchlist_exact_sku_match_emits_one_aggregated_notification_per_mutation() {
         "message must be bounded: {} chars",
         notification.message.chars().count()
     );
-    assert!(notification.message.contains("sticker-"));
-    assert!(
-        outcomes
-            .iter()
-            .take(5)
-            .any(|(item_id, _)| notification.message.contains(item_id))
-    );
+    assert!(!notification.message.contains("sticker-"));
+    assert!(!notification.message.to_ascii_lowercase().contains("cents"));
+    let mut watched_names = BTreeSet::new();
+    for (_, sku) in &outcomes {
+        watched_names.insert(world.player_item_name(sku));
+    }
     // Repeated drops of the same SKU merge into one canonical stack id and
     // quantity; the summary lists each unique canonical outcome once.
     let unique_ids: BTreeSet<&str> = outcomes
@@ -207,12 +206,14 @@ fn watchlist_exact_sku_match_emits_one_aggregated_notification_per_mutation() {
         "cheap case should have at most five distinct canonical stacks"
     );
     assert!(!notification.message.contains("more)"));
-    for item_id in &unique_ids {
+    for name in &watched_names {
         assert!(
-            notification.message.contains(item_id),
-            "watchlist summary lists canonical stack {item_id}: {}",
+            notification.message.contains(name),
+            "watchlist summary lists catalog name {name}: {}",
             notification.message
         );
+    }
+    for item_id in &unique_ids {
         let minted_units = outcomes
             .iter()
             .filter(|(outcome_id, _)| outcome_id == item_id)
@@ -250,8 +251,10 @@ fn watchlist_exact_sku_match_emits_one_aggregated_notification_per_mutation() {
         .collect();
     assert_eq!(unique_matches.len(), 1);
     assert_eq!(unique_matches[0].title, "Watchlist match");
-    assert!(unique_matches[0].message.contains(&unique_outcomes[0].1));
-    assert!(unique_matches[0].message.contains(&unique_outcomes[0].0));
+    let unique_name = world.player_item_name(&unique_outcomes[0].1);
+    assert!(unique_matches[0].message.contains(&unique_name));
+    assert!(!unique_matches[0].message.contains(&unique_outcomes[0].1));
+    assert!(!unique_matches[0].message.contains(&unique_outcomes[0].0));
     assert!(!unique_matches[0].message.contains("more)"));
 
     // Un-watched SKU produces no watchlist notification.
@@ -276,7 +279,7 @@ fn wanted_active_unexpired_match_emits_one_summary_and_no_mutation() {
 
     // Stack SKU criteria: every outcome of this case matches one of the two
     // active ads, so a bulk 100 yields exactly one aggregated notification.
-    let active_a = create_ad(
+    let _active_a = create_ad(
         &mut world,
         &poster,
         WantedCriteria {
@@ -285,7 +288,7 @@ fn wanted_active_unexpired_match_emits_one_summary_and_no_mutation() {
         },
         "Need A",
     );
-    let active_b = create_ad(
+    let _active_b = create_ad(
         &mut world,
         &poster,
         WantedCriteria {
@@ -343,20 +346,30 @@ fn wanted_active_unexpired_match_emits_one_summary_and_no_mutation() {
     assert_eq!(notification.world_time_ms, world.world_time_ms);
     assert!(notification.message.chars().count() <= 256);
     let message = &notification.message;
-    assert!(message.contains(&active_a.id) || message.contains(&active_b.id));
     assert!(message.contains("Need A") || message.contains("Need B"));
-    assert!(message.contains("sticker-"));
-    assert!(
-        outcomes
-            .iter()
-            .any(|(item_id, _)| message.contains(item_id)),
-        "message lists outcome id: {message}"
-    );
+    assert!(!message.contains("sticker-"));
+    assert!(!message.contains("cents"));
     let unique_ids: BTreeSet<&str> = outcomes
         .iter()
         .map(|(item_id, _)| item_id.as_str())
         .collect();
     let unique_skus: BTreeSet<&str> = outcomes.iter().map(|(_, sku)| sku.as_str()).collect();
+    let unique_names: BTreeSet<String> = unique_skus
+        .iter()
+        .map(|sku| world.player_item_name(sku))
+        .collect();
+    for name in &unique_names {
+        assert!(
+            message.contains(name),
+            "wanted summary lists catalog name {name}: {message}"
+        );
+    }
+    assert!(
+        outcomes
+            .iter()
+            .all(|(item_id, _)| !message.contains(item_id)),
+        "wanted summary omits raw item ids: {message}"
+    );
     let expected_matches = unique_ids.len();
     let matched_ads = [STACK_SKU_A, STACK_SKU_B]
         .iter()
@@ -377,10 +390,6 @@ fn wanted_active_unexpired_match_emits_one_summary_and_no_mutation() {
     );
     assert!(!message.contains("more)"));
     for item_id in &unique_ids {
-        assert!(
-            message.contains(item_id),
-            "wanted summary lists canonical stack {item_id}: {message}"
-        );
         let minted_units = outcomes
             .iter()
             .filter(|(outcome_id, _)| outcome_id == item_id)
@@ -446,9 +455,11 @@ fn wanted_active_unexpired_match_emits_one_summary_and_no_mutation() {
     assert_eq!(unique_matches.len(), 1);
     let unique_message = &unique_matches[0].message;
     assert!(unique_message.chars().count() <= 256);
-    assert!(unique_message.contains(&unique_outcomes[0].0));
-    assert!(unique_message.contains(&unique_outcomes[0].1));
-    assert!(unique_ad_ids.iter().any(|id| unique_message.contains(id)));
+    let unique_name = world.player_item_name(&unique_outcomes[0].1);
+    assert!(unique_message.contains(&unique_name));
+    assert!(!unique_message.contains(&unique_outcomes[0].1));
+    assert!(!unique_message.contains(&unique_outcomes[0].0));
+    assert!(!unique_ad_ids.iter().any(|id| unique_message.contains(id)));
     assert!(unique_message.contains('1'));
 }
 
@@ -512,13 +523,14 @@ fn no_alerts_for_non_matching_bot_winner_or_traded_items_and_cap_respected() {
         canonical_qty_before.saturating_add(1),
         "only the fresh unit was added"
     );
+    let fresh_name = world.player_item_name(&fresh[0].1);
     assert!(
-        matches[0]
-            .message
-            .contains(&format!("{} ({})", fresh[0].1, canonical_stack_id)),
-        "notification lists fresh SKU and canonical stack id: {}",
+        matches[0].message.contains(&fresh_name),
+        "notification lists catalog name: {}",
         matches[0].message
     );
+    assert!(!matches[0].message.contains(&fresh[0].1));
+    assert!(!matches[0].message.contains(&canonical_stack_id));
 
     // Bot winner: player drops/opens items but all minted outcomes are
     // bot-owned, so the player gets no watchlist/wanted alert.
@@ -536,6 +548,7 @@ fn no_alerts_for_non_matching_bot_winner_or_traded_items_and_cap_respected() {
             avatar_color: "#123456".to_string(),
             status: "active".to_string(),
             weekly_budget_cents: 10_000_000,
+            weekly_budget_overridden: true,
             weekly_spent_cents: 0,
             week_index: week_index(world.world_time_ms),
             is_analyst: false,

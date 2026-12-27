@@ -6,6 +6,34 @@ use crate::error::WorldError;
 use crate::venues::StackLine;
 
 impl crate::world::World {
+    fn wanted_ad_view(
+        &self,
+        ad: &super::state::WantedAd,
+        match_units: u64,
+        for_you: bool,
+    ) -> WantedAdView {
+        WantedAdView {
+            ad: ad.clone(),
+            sku_display_name: ad
+                .criteria
+                .sku
+                .as_deref()
+                .and_then(|sku| self.catalog.display_name_for_sku(sku)),
+            base_display_name: ad
+                .criteria
+                .base_id
+                .as_deref()
+                .and_then(|base| self.catalog.display_name_for_sku(base)),
+            required_sticker_display_name: ad
+                .criteria
+                .required_sticker_sku
+                .as_deref()
+                .and_then(|sku| self.catalog.display_name_for_sku(sku)),
+            match_units,
+            for_you,
+        }
+    }
+
     ///
     /// # Errors
     ///
@@ -28,11 +56,7 @@ impl crate::world::World {
         let for_you = match_units > 0
             && ad.status == WantedStatus::Open
             && ad.poster_profile_id.as_deref() != viewer;
-        Ok(WantedAdView {
-            ad: ad.clone(),
-            match_units,
-            for_you,
-        })
+        Ok(self.wanted_ad_view(ad, match_units, for_you))
     }
 
     /// Lists Wanted ads with filters and viewer match counts.
@@ -104,11 +128,7 @@ impl crate::world::World {
             if filter.for_you && !for_you {
                 continue;
             }
-            views.push(WantedAdView {
-                ad: ad.clone(),
-                match_units,
-                for_you,
-            });
+            views.push(self.wanted_ad_view(ad, match_units, for_you));
         }
         views.sort_by(|a, b| {
             b.ad.created_at_ms

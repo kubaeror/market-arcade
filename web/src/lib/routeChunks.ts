@@ -13,6 +13,8 @@ export type RoutePageKey =
   | 'gamesLeaderboards'
   | 'marketDetail'
   | 'collections'
+  | 'directory'
+  | 'legacyHall'
   | 'hallOfFame'
   | 'vault'
   | 'vaultDetail'
@@ -35,6 +37,7 @@ export type RoutePageKey =
   | 'screener'
   | 'journal'
   | 'replay'
+  | 'ledger'
   | 'operator'
 
 type PageModule = Record<string, unknown>
@@ -52,6 +55,8 @@ const pageLoaders: Record<RoutePageKey, PageLoader> = {
   market: () => import('../pages/market/MarketPage'),
   marketDetail: () => import('../pages/market/MarketDetailPage'),
   collections: () => import('../pages/collections/CollectionsPage'),
+  directory: () => import('../pages/directory/AgentDirectoryPage'),
+  legacyHall: () => import('../pages/directory/LegacyHall'),
   hallOfFame: () => import('../pages/hallOfFame/HallOfFamePage'),
   vault: () => import('../pages/vault/VaultPage'),
   vaultDetail: () => import('../pages/vault/VaultDetailPage'),
@@ -74,6 +79,7 @@ const pageLoaders: Record<RoutePageKey, PageLoader> = {
   screener: () => import('../pages/screener/ScreenerPage'),
   journal: () => import('../pages/journal/JournalPage'),
   replay: () => import('../pages/replay/ReplayPage'),
+  ledger: () => import('../pages/economy/LedgerPage'),
   operator: () => import('../pages/operator/OperatorPage'),
 }
 

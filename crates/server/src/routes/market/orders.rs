@@ -7,10 +7,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use engine::market::OrderStatusFilter;
-use engine::market::requests::OrderRequest;
 
 use crate::dto::market::{
-    CancelOrderResponse, MyOrdersResponse, OrderPreviewResponse, PlaceOrderResponse,
+    CancelOrderResponse, MarketOrderRequestDto, MyOrdersResponse, OrderPreviewResponse,
+    PlaceOrderResponse,
 };
 use crate::error::ApiError;
 use crate::extract::ApiJson;
@@ -29,13 +29,13 @@ use crate::state::{AppState, now_ms};
 pub async fn preview_order(
     State(state): State<AppState>,
     headers: HeaderMap,
-    ApiJson(request): ApiJson<OrderRequest>,
+    ApiJson(request): ApiJson<MarketOrderRequestDto>,
 ) -> Result<Json<OrderPreviewResponse>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
     let owner = verified_owner(&world, &claims)?;
     let preview = world
-        .preview_order(&owner, &request)
+        .preview_order_with_selection(&owner, &request.order, &request.selection())
         .map_err(ApiError::from)?;
     Ok(Json(OrderPreviewResponse {
         revision: world.revision,
@@ -53,7 +53,7 @@ pub async fn preview_order(
 pub async fn place_order(
     State(state): State<AppState>,
     headers: HeaderMap,
-    ApiJson(request): ApiJson<OrderRequest>,
+    ApiJson(request): ApiJson<MarketOrderRequestDto>,
 ) -> Result<Response, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let key = idempotency_key(&headers)?;
@@ -73,7 +73,7 @@ pub async fn place_order(
             |world| {
                 let owner = verified_owner(world, &claims)?;
                 world
-                    .place_order(&owner, &request, now)
+                    .place_order_with_selection(&owner, &request.order, &request.selection(), now)
                     .map_err(ApiError::from)
             },
             |outcome, revision, world_time_ms| {
@@ -152,9 +152,18 @@ pub async fn my_orders(
     };
     let world = state.world.lock().await;
     let owner = verified_read_owner(&world, &claims)?;
-    let items = world.orders_for_owner(&owner, filter);
-    let ladders = world.ladders_for_owner(&owner);
-    let icebergs = world.icebergs_for_owner(&owner);
+    let mut items = world.orders_for_owner(&owner, filter);
+    for item in &mut items {
+        item.display_name = world.catalog.display_name_for_sku(&item.sku);
+    }
+    let mut ladders = world.ladders_for_owner(&owner);
+    for ladder in &mut ladders {
+        ladder.display_name = world.catalog.display_name_for_sku(&ladder.sku);
+    }
+    let mut icebergs = world.icebergs_for_owner(&owner);
+    for iceberg in &mut icebergs {
+        iceberg.display_name = world.catalog.display_name_for_sku(&iceberg.sku);
+    }
     Ok(Json(MyOrdersResponse {
         total: items.len(),
         items,

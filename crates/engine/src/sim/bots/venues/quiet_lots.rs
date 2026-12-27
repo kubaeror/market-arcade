@@ -1,19 +1,48 @@
 #![allow(clippy::wildcard_imports)]
 
+use super::super::fnv1a_local;
+use super::super::scheduler::{BotActionOutcome, BotOpportunityQueues};
 use super::*;
+use crate::quiet::{QuietDealRequest, QuietDealStatus, QuietDecision};
 use domain::enums::TradePlatform;
 
 impl World {
-    pub(super) fn bot_quiet_activity(&mut self, firm: &BotFirm, round: u64, now_ms: i64) -> bool {
-        let Ok(indications) = self.quiet_indications(&firm.actor_id) else {
-            return false;
-        };
-        if indications.is_empty() {
+    pub(crate) fn bot_circle_venue_action(
+        &mut self,
+        firm: &BotFirm,
+        now_ms: i64,
+    ) -> BotActionOutcome {
+        if !firm.is_active() {
+            return BotActionOutcome::Skipped;
+        }
+        if self.bot_circle_certify_activity(firm, now_ms) {
+            BotActionOutcome::Success
+        } else {
+            BotActionOutcome::Skipped
+        }
+    }
+
+    fn bot_quiet_take_indication(
+        &mut self,
+        firm: &BotFirm,
+        opp: &BotOpportunityQueues,
+        round: u64,
+        now_ms: i64,
+    ) -> bool {
+        let ids = &opp.quiet_indication_ids;
+        if ids.is_empty() {
             return false;
         }
-        let start = usize::try_from(round).unwrap_or(0) % indications.len();
-        for offset in 0..indications.len().min(6) {
-            let indication = indications[(start + offset) % indications.len()].clone();
+        let start = usize::try_from(round).unwrap_or(0) % ids.len();
+        for offset in 0..ids.len().min(6) {
+            let Some(indication) = self
+                .quiet
+                .indications
+                .get(&ids[(start + offset) % ids.len()])
+                .cloned()
+            else {
+                continue;
+            };
             if indication.qty_remaining == 0 || indication.expires_at_ms <= self.world_time_ms {
                 continue;
             }
@@ -35,23 +64,26 @@ impl World {
                     }
                     request.give_stacks = vec![StackLine { sku, qty }];
                 } else {
-                    let Some((id, sku)) = self
-                        .inventory
-                        .instances
-                        .values()
-                        .filter(|instance| {
-                            instance.owner_id == firm.actor_id
-                                && instance.sku == indication.sku
-                                && !instance.is_escrowed()
-                                && !instance
-                                    .is_locked_for(self.world_time_ms, TradePlatform::NonMarket)
+                    let Some((id, _sku)) = self
+                        .indexed_owned_instance_ids(&firm.actor_id)
+                        .and_then(|ids| {
+                            ids.take(64)
+                                .filter_map(|id| self.inventory.instances.get(id))
+                                .filter(|instance| {
+                                    instance.owner_id == firm.actor_id
+                                        && instance.sku == indication.sku
+                                        && !instance.is_escrowed()
+                                        && !instance.is_locked_for(
+                                            self.world_time_ms,
+                                            TradePlatform::NonMarket,
+                                        )
+                                })
+                                .min_by(|a, b| a.id.cmp(&b.id))
+                                .map(|instance| (instance.id.clone(), instance.sku.clone()))
                         })
-                        .min_by(|a, b| a.id.cmp(&b.id))
-                        .map(|instance| (instance.id.clone(), instance.sku.clone()))
                     else {
                         continue;
                     };
-                    let _ = sku;
                     request.give_instances = vec![id];
                 }
             }
@@ -71,7 +103,14 @@ impl World {
             }
             match self.execute_quiet_indication(&firm.actor_id, &request, now_ms) {
                 Ok(deal) => {
-                    if deal.status == crate::quiet::QuietDealStatus::Settled {
+                    if deal.status == QuietDealStatus::Settled {
+                        let _ = crate::progression::armory::earn_armory_xp(
+                            self,
+                            &firm.actor_id,
+                            "trade",
+                            crate::progression::armory::XP_VAULT_TRADE,
+                            now_ms,
+                        );
                         return true;
                     }
                     self.bot_refund_budget(&firm.id, charge);
@@ -82,7 +121,287 @@ impl World {
         false
     }
 
-    pub(super) fn bot_bundle_create_activity(&mut self, firm: &BotFirm, now_ms: i64) -> bool {
+    #[allow(clippy::too_many_lines)]
+    fn bot_quiet_build_request(
+        &mut self,
+        firm: &BotFirm,
+        opp: &BotOpportunityQueues,
+        counter: bool,
+    ) -> Option<QuietDealRequest> {
+        let (give_sku, _) = self.bot_unlocked_stack(&firm.actor_id, None)?;
+        let give_qty = 1u64;
+        for candidate in opp.quiet_counterparty_items.iter().take(8) {
+            if candidate.fvm_cents <= 0 {
+                continue;
+            }
+            let mut topup = 0i64;
+            for _ in 0..6 {
+                let request = QuietDealRequest {
+                    counterparty_id: Some(candidate.counterparty_id.clone()),
+                    give_stacks: vec![StackLine {
+                        sku: give_sku.clone(),
+                        qty: give_qty,
+                    }],
+                    receive_instances: candidate.receive_instance.iter().cloned().collect(),
+                    receive_stacks: candidate.receive_stack.as_ref().map_or_default(
+                        |(sku, qty)| {
+                            vec![StackLine {
+                                sku: sku.clone(),
+                                qty: *qty,
+                            }]
+                        },
+                    ),
+                    profile_topup_cents: topup,
+                    ..Default::default()
+                };
+                let Ok(preview) = self.preview_quiet_deal(&firm.actor_id, &request) else {
+                    break;
+                };
+                if matches!(
+                    preview.decision,
+                    QuietDecision::Accept | QuietDecision::Counter
+                ) && (counter || preview.decision == QuietDecision::Accept)
+                {
+                    let mut selected = request;
+                    if counter && preview.decision == QuietDecision::Accept {
+                        // Leave a real countered deal to exercise the counter/accept path.
+                        let lower = selected
+                            .profile_topup_cents
+                            .saturating_sub(preview.receive_value_cents / 6)
+                            .max(0);
+                        if lower != selected.profile_topup_cents {
+                            selected.profile_topup_cents = lower;
+                            return Some(selected);
+                        }
+                    }
+                    return Some(selected);
+                }
+                if let Some(counter_topup) = preview.counter_profile_topup_cents
+                    && counter_topup > topup
+                {
+                    topup = counter_topup;
+                } else {
+                    let desired = preview
+                        .receive_value_cents
+                        .saturating_add(preview.receive_value_cents / 5)
+                        .saturating_sub(preview.give_value_cents)
+                        .max(1);
+                    let next = topup.saturating_add(desired.saturating_sub(topup).max(1));
+                    if next <= topup {
+                        break;
+                    }
+                    topup = next;
+                }
+            }
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn bot_quiet_create_or_counter(
+        &mut self,
+        firm: &BotFirm,
+        opp: &BotOpportunityQueues,
+        tick_index: u64,
+        now_ms: i64,
+    ) -> BotActionOutcome {
+        let mut open_own: Vec<String> = Vec::new();
+        for deal_id in opp.quiet_open_deal_ids.iter().take(16) {
+            if let Some(deal) = self.quiet.deals.get(deal_id)
+                && deal.profile_id == firm.actor_id
+                && deal.status.is_open()
+                && deal.expires_at_ms > self.world_time_ms
+            {
+                open_own.push(deal_id.clone());
+            }
+        }
+        if !open_own.is_empty() {
+            for deal_id in open_own {
+                let Some(deal) = self.quiet.deals.get(&deal_id).cloned() else {
+                    continue;
+                };
+                if deal.status != QuietDealStatus::Countered {
+                    continue;
+                }
+                let counter_mode = tick_index
+                    .wrapping_add(fnv1a_local(firm.id.as_bytes()))
+                    .is_multiple_of(2);
+                if !counter_mode {
+                    // Accept the counterparty's counteroffer.
+                    let request = QuietDealRequest {
+                        counterparty_id: Some(deal.counterparty_id.clone()),
+                        give_instances: deal.give_instances.clone(),
+                        give_stacks: deal.give_stacks.clone(),
+                        receive_instances: deal.receive_instances.clone(),
+                        receive_stacks: deal.receive_stacks.clone(),
+                        give_pct_bps: Some(deal.give_pct_bps),
+                        receive_pct_bps: Some(deal.receive_pct_bps),
+                        profile_topup_cents: deal.effective_profile_topup_cents(),
+                        counterparty_topup_cents: deal.counterparty_topup_cents,
+                        message: Some("agent accepts quiet counter".to_string()),
+                    };
+                    let Ok(preview) = self.preview_quiet_deal(&firm.actor_id, &request) else {
+                        continue;
+                    };
+                    let charge = preview.profile_required_vault_cents.max(0);
+                    let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
+                    let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
+                    if charge > remaining || balance < charge {
+                        continue;
+                    }
+                    if charge > 0 && !self.bot_charge_budget(&firm.id, charge) {
+                        continue;
+                    }
+                    return match self.accept_quiet_deal(&firm.actor_id, &deal_id, now_ms) {
+                        Ok(settled) if settled.status == QuietDealStatus::Settled => {
+                            let _ = crate::progression::armory::earn_armory_xp(
+                                self,
+                                &firm.actor_id,
+                                "trade",
+                                crate::progression::armory::XP_VAULT_TRADE,
+                                now_ms,
+                            );
+                            BotActionOutcome::Success
+                        }
+                        Ok(_) | Err(_) => {
+                            self.bot_refund_budget(&firm.id, charge);
+                            BotActionOutcome::Failed
+                        }
+                    };
+                }
+                // Send a counter offer with an improved profile top-up.
+                let improved_topup = deal
+                    .effective_profile_topup_cents()
+                    .saturating_add((deal.effective_profile_topup_cents() / 10).max(100));
+                let request = QuietDealRequest {
+                    counterparty_id: Some(deal.counterparty_id.clone()),
+                    give_instances: deal.give_instances.clone(),
+                    give_stacks: deal.give_stacks.clone(),
+                    receive_instances: deal.receive_instances.clone(),
+                    receive_stacks: deal.receive_stacks.clone(),
+                    give_pct_bps: Some(deal.give_pct_bps),
+                    receive_pct_bps: Some(deal.receive_pct_bps),
+                    profile_topup_cents: improved_topup,
+                    counterparty_topup_cents: deal.counterparty_topup_cents,
+                    message: Some("agent quiet counter".to_string()),
+                };
+                let Ok(preview) = self.preview_quiet_deal(&firm.actor_id, &request) else {
+                    continue;
+                };
+                if preview.decision == QuietDecision::Decline {
+                    continue;
+                }
+                let charge = preview.profile_required_vault_cents.max(0);
+                let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
+                let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
+                if charge > remaining || balance < charge {
+                    continue;
+                }
+                if charge > 0 && !self.bot_charge_budget(&firm.id, charge) {
+                    continue;
+                }
+                return match self.counter_quiet_deal(&firm.actor_id, &deal_id, &request, now_ms) {
+                    Ok(new_deal)
+                        if matches!(
+                            new_deal.status,
+                            QuietDealStatus::Settled | QuietDealStatus::Countered
+                        ) =>
+                    {
+                        let _ = crate::progression::armory::earn_armory_xp(
+                            self,
+                            &firm.actor_id,
+                            "trade",
+                            crate::progression::armory::XP_VAULT_TRADE,
+                            now_ms,
+                        );
+                        BotActionOutcome::Success
+                    }
+                    Ok(_) | Err(_) => {
+                        self.bot_refund_budget(&firm.id, charge);
+                        BotActionOutcome::Failed
+                    }
+                };
+            }
+            return BotActionOutcome::Skipped;
+        }
+        let counter_mode = (tick_index
+            .wrapping_add(fnv1a_local(firm.id.as_bytes()))
+            .wrapping_add(1))
+        .is_multiple_of(3);
+        let Some(request) = self.bot_quiet_build_request(firm, opp, counter_mode) else {
+            return BotActionOutcome::Skipped;
+        };
+        let Ok(preview) = self.preview_quiet_deal(&firm.actor_id, &request) else {
+            return BotActionOutcome::Skipped;
+        };
+        if preview.decision == QuietDecision::Decline {
+            return BotActionOutcome::Skipped;
+        }
+        let charge = preview.profile_required_vault_cents.max(0);
+        let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
+        let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
+        if charge > remaining || balance < charge {
+            return BotActionOutcome::Skipped;
+        }
+        if charge > 0 && !self.bot_charge_budget(&firm.id, charge) {
+            return BotActionOutcome::Skipped;
+        }
+        match self.create_quiet_deal(&firm.actor_id, &request, now_ms) {
+            Ok(deal)
+                if matches!(
+                    deal.status,
+                    QuietDealStatus::Settled | QuietDealStatus::Countered
+                ) =>
+            {
+                let _ = crate::progression::armory::earn_armory_xp(
+                    self,
+                    &firm.actor_id,
+                    "trade",
+                    crate::progression::armory::XP_VAULT_TRADE,
+                    now_ms,
+                );
+                BotActionOutcome::Success
+            }
+            Ok(_) | Err(_) => {
+                self.bot_refund_budget(&firm.id, charge);
+                BotActionOutcome::Skipped
+            }
+        }
+    }
+
+    pub(crate) fn bot_quiet_venue_action(
+        &mut self,
+        firm: &BotFirm,
+        opp: &BotOpportunityQueues,
+        tick_index: u64,
+        now_ms: i64,
+    ) -> BotActionOutcome {
+        if !firm.is_active() {
+            return BotActionOutcome::Skipped;
+        }
+        let phase = tick_index
+            .wrapping_add(fnv1a_local(firm.id.as_bytes()))
+            .wrapping_rem(5);
+        if matches!(phase, 2 | 3) {
+            let out = self.bot_quiet_create_or_counter(firm, opp, tick_index, now_ms);
+            if out != BotActionOutcome::Skipped {
+                return out;
+            }
+        }
+        if matches!(phase, 0 | 1 | 4)
+            && self.bot_quiet_take_indication(
+                firm,
+                opp,
+                tick_index.wrapping_add(fnv1a_local(firm.id.as_bytes())),
+                now_ms,
+            )
+        {
+            return BotActionOutcome::Success;
+        }
+        self.bot_quiet_create_or_counter(firm, opp, tick_index, now_ms)
+    }
+
+    pub(crate) fn bot_bundle_create_activity(&mut self, firm: &BotFirm, now_ms: i64) -> bool {
         let mut request = CreateBundleRequest {
             price_cents: 0,
             duration_days: 1,
@@ -93,7 +412,7 @@ impl World {
         if let Some((sku, qty)) = self.bot_unlocked_stack(&firm.actor_id, None) {
             request.stacks = vec![StackLine {
                 sku,
-                qty: qty.min(2),
+                qty: qty.clamp(1, 2),
             }];
         } else if let Some((id, _)) = self.bot_unlocked_instance(&firm.actor_id) {
             request.instances = vec![id];
@@ -109,49 +428,88 @@ impl World {
             .is_ok()
     }
 
-    pub(super) fn bot_bundle_buy_activity(&mut self, firm: &BotFirm, now_ms: i64) -> bool {
-        let lots: Vec<Lot> = self
-            .lots
-            .lots
-            .values()
-            .filter(|lot| {
-                lot.kind == LotKind::BundleBuyNow
-                    && lot.status == LotStatus::Live
-                    && lot.owner_id != firm.actor_id
-            })
-            .cloned()
-            .collect();
-        for lot in lots {
-            if lot
+    fn bot_lot_buy_now(
+        &mut self,
+        firm: &BotFirm,
+        lot: &Lot,
+        max_multiplier_bps: i64,
+        now_ms: i64,
+    ) -> bool {
+        if lot.owner_id == firm.actor_id
+            || lot
                 .items
                 .iter()
                 .any(|item| !self.is_sku_tradable(&item.sku))
-            {
-                continue;
-            }
-            let Some(price) = lot.price_cents.or(lot.buy_now_cents) else {
-                continue;
-            };
-            if price <= 0 {
-                continue;
-            }
-            if self.lot_fvm_total(&lot) <= 0 || price > self.bot_lot_max_buy_price(&lot, 11_000) {
-                continue;
-            }
-            let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
-            let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
-            if remaining < price || balance < price || !self.bot_charge_budget(&firm.id, price) {
-                continue;
-            }
-            match self.buy_lot_now(&firm.actor_id, &lot.id, now_ms) {
-                Ok(_) => return true,
-                Err(_) => self.bot_refund_budget(&firm.id, price),
-            }
+        {
+            return false;
         }
-        false
+        let Some(price) = lot.price_cents.or(lot.buy_now_cents) else {
+            return false;
+        };
+        if price <= 0 || self.bot_lot_max_buy_price(lot, max_multiplier_bps) < price {
+            return false;
+        }
+        let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
+        let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
+        if remaining < price || balance < price || !self.bot_charge_budget(&firm.id, price) {
+            return false;
+        }
+        if self.buy_lot_now(&firm.actor_id, &lot.id, now_ms).is_ok() {
+            true
+        } else {
+            self.bot_refund_budget(&firm.id, price);
+            false
+        }
     }
 
-    pub(super) fn bot_auction_consign_activity(&mut self, firm: &BotFirm, now_ms: i64) -> bool {
+    fn bot_lot_bid_or_buy(
+        &mut self,
+        firm: &BotFirm,
+        lot: &Lot,
+        bid_cap_bps: i64,
+        buy_cap_bps: i64,
+        now_ms: i64,
+    ) -> bool {
+        if lot.owner_id == firm.actor_id
+            || !lot.is_live()
+            || lot
+                .items
+                .iter()
+                .any(|item| !self.is_sku_tradable(&item.sku))
+        {
+            return false;
+        }
+        let fvm = self.lot_fvm_total(lot);
+        if fvm <= 0 {
+            return false;
+        }
+        if let Some(buy_now) = lot.buy_now_cents
+            && buy_now <= self.bot_lot_max_buy_price(lot, buy_cap_bps)
+            && self.bot_lot_buy_now(firm, lot, buy_cap_bps, now_ms)
+        {
+            return true;
+        }
+        let next = self.lot_min_next_bid(lot);
+        if next > self.bot_lot_max_buy_price(lot, bid_cap_bps) {
+            return false;
+        }
+        let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
+        let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
+        if remaining < next || balance < next || !self.bot_charge_budget(&firm.id, next) {
+            return false;
+        }
+        if self
+            .place_lot_bid(&firm.actor_id, &lot.id, next, now_ms)
+            .is_ok()
+        {
+            true
+        } else {
+            self.bot_refund_budget(&firm.id, next);
+            false
+        }
+    }
+
+    fn bot_auction_consign_activity(&mut self, firm: &BotFirm, now_ms: i64) -> bool {
         let Some((id, sku)) = self.bot_unlocked_instance(&firm.actor_id) else {
             return false;
         };
@@ -171,7 +529,7 @@ impl World {
         }
         let request = CreateAuctionRequest {
             title: "Collector consignment".to_string(),
-            description: "Bot consigned collector auction lot".to_string(),
+            description: "Agent consigned collector auction lot".to_string(),
             instances: vec![id],
             stacks: Vec::new(),
             start_price_cents: mul_div_sat(fvm, 8_000, 10_000).max(1),
@@ -190,122 +548,76 @@ impl World {
         }
     }
 
-    pub(super) fn bot_auction_bid_activity(&mut self, firm: &BotFirm, now_ms: i64) -> bool {
-        let lots: Vec<Lot> = self
-            .lots
-            .lots
-            .values()
-            .filter(|lot| {
-                lot.kind == LotKind::CollectorAuction
-                    && lot.status == LotStatus::Live
-                    && lot.owner_id != firm.actor_id
-            })
-            .cloned()
-            .collect();
-        for lot in lots {
-            if lot
-                .items
-                .iter()
-                .any(|item| !self.is_sku_tradable(&item.sku))
-            {
-                continue;
-            }
-            let fvm = self.lot_fvm_total(&lot);
-            if fvm <= 0 {
-                continue;
-            }
-            let buy_now_cap = self.bot_lot_max_buy_price(&lot, 11_000);
-            let bid_cap = self.bot_lot_max_buy_price(&lot, 9_500);
-            if let Some(buy_now) = lot.buy_now_cents
-                && buy_now <= buy_now_cap
-            {
-                let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
-                let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
-                if remaining >= buy_now
-                    && balance >= buy_now
-                    && self.bot_charge_budget(&firm.id, buy_now)
-                {
-                    match self.buy_lot_now(&firm.actor_id, &lot.id, now_ms) {
-                        Ok(_) => return true,
-                        Err(_) => self.bot_refund_budget(&firm.id, buy_now),
+    pub(crate) fn bot_lots_venue_action(
+        &mut self,
+        firm: &BotFirm,
+        opp: &BotOpportunityQueues,
+        tick_index: u64,
+        now_ms: i64,
+    ) -> BotActionOutcome {
+        if !firm.is_active() {
+            return BotActionOutcome::Skipped;
+        }
+        let phase = tick_index
+            .wrapping_add(fnv1a_local(firm.id.as_bytes()))
+            .wrapping_rem(5);
+        let result = match phase {
+            0 => self.bot_bundle_create_activity(firm, now_ms),
+            1 => {
+                let mut acted = false;
+                for lot_id in opp.live_lot_ids.iter().take(16) {
+                    let Some(lot) = self.lots.lots.get(lot_id).cloned() else {
+                        continue;
+                    };
+                    if lot.kind == LotKind::BundleBuyNow
+                        && lot.status == LotStatus::Live
+                        && self.bot_lot_buy_now(firm, &lot, 11_000, now_ms)
+                    {
+                        acted = true;
+                        break;
                     }
                 }
-                continue;
+                acted
             }
-            let next = self.lot_min_next_bid(&lot);
-            if next > bid_cap {
-                continue;
-            }
-            let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
-            let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
-            if remaining < next || balance < next || !self.bot_charge_budget(&firm.id, next) {
-                continue;
-            }
-            match self.place_lot_bid(&firm.actor_id, &lot.id, next, now_ms) {
-                Ok(_) => return true,
-                Err(_) => self.bot_refund_budget(&firm.id, next),
-            }
-        }
-        false
-    }
-
-    pub(super) fn bot_liquidation_bid_activity(&mut self, firm: &BotFirm, now_ms: i64) -> bool {
-        let lots: Vec<Lot> = self
-            .lots
-            .lots
-            .values()
-            .filter(|lot| {
-                lot.kind == LotKind::Liquidation
-                    && lot.status == LotStatus::Live
-                    && lot.owner_id != firm.actor_id
-            })
-            .cloned()
-            .collect();
-        for lot in lots {
-            if lot
-                .items
-                .iter()
-                .any(|item| !self.is_sku_tradable(&item.sku))
-            {
-                continue;
-            }
-            let fvm = self.lot_fvm_total(&lot);
-            if fvm <= 0 {
-                continue;
-            }
-            let buy_now_cap = self.bot_lot_max_buy_price(&lot, 9_000);
-            let bid_cap = self.bot_lot_max_buy_price(&lot, 8_500);
-            if let Some(buy_now) = lot.buy_now_cents
-                && buy_now <= buy_now_cap
-            {
-                let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
-                let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
-                if remaining >= buy_now
-                    && balance >= buy_now
-                    && self.bot_charge_budget(&firm.id, buy_now)
-                {
-                    match self.buy_lot_now(&firm.actor_id, &lot.id, now_ms) {
-                        Ok(_) => return true,
-                        Err(_) => self.bot_refund_budget(&firm.id, buy_now),
+            2 => self.bot_auction_consign_activity(firm, now_ms),
+            3 => {
+                let mut acted = false;
+                for lot_id in opp.live_lot_ids.iter().take(16) {
+                    let Some(lot) = self.lots.lots.get(lot_id).cloned() else {
+                        continue;
+                    };
+                    if lot.kind == LotKind::CollectorAuction
+                        && lot.is_live()
+                        && self.bot_lot_bid_or_buy(firm, &lot, 9_500, 11_000, now_ms)
+                    {
+                        acted = true;
+                        break;
                     }
                 }
-                continue;
+                acted
             }
-            let next = self.lot_min_next_bid(&lot);
-            if next > bid_cap {
-                continue;
+            _ => {
+                let mut acted = false;
+                for lot_id in opp.live_lot_ids.iter().take(16) {
+                    let Some(lot) = self.lots.lots.get(lot_id).cloned() else {
+                        continue;
+                    };
+                    if lot.kind == LotKind::Liquidation
+                        && lot.is_live()
+                        && self.bot_lot_bid_or_buy(firm, &lot, 8_500, 9_000, now_ms)
+                    {
+                        acted = true;
+                        break;
+                    }
+                }
+                acted
             }
-            let remaining = self.bot_budget_remaining_fresh(&firm.id, now_ms);
-            let balance = self.venue_balance(&firm.actor_id, Wallet::Vault);
-            if remaining < next || balance < next || !self.bot_charge_budget(&firm.id, next) {
-                continue;
-            }
-            match self.place_lot_bid(&firm.actor_id, &lot.id, next, now_ms) {
-                Ok(_) => return true,
-                Err(_) => self.bot_refund_budget(&firm.id, next),
-            }
+        };
+        if result {
+            BotActionOutcome::Success
+        } else {
+            BotActionOutcome::Skipped
         }
-        false
     }
 
     pub(super) fn bot_circle_certify_activity(&mut self, firm: &BotFirm, now_ms: i64) -> bool {

@@ -209,7 +209,7 @@ async fn notification_read_state_persists_is_profile_scoped_and_marks_all() {
         .await
         .expect("store load")
         .expect("stored world");
-    let persisted = engine::world::World::from_snapshot_value(snapshot.state).expect("decode");
+    let persisted = snapshot.decoded_world().expect("decode");
     let alice_profile = persisted.profile(&alice).expect("persisted alice");
     assert!(
         alice_profile

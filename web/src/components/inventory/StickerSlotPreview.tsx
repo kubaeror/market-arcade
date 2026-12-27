@@ -1,13 +1,14 @@
 import { Sparkles } from 'lucide-react'
 
-import type { InventoryItem, StickerCraftPreviewResponse } from '../../api/types'
+import type { InventoryItem, StickerCraftPreviewResponse, StickerPreview } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
-import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
+import { resolvedStickerName } from '../../lib/stickerSlots'
 import { Badge } from '../ui/Badge'
 import { ItemImage } from '../ui/ItemImage'
 
-/** Instance header + 4-slot sticker placement preview for the sticker craft modal. */
+/** Instance header + dynamic sticker placement preview for the sticker craft modal. */
 export function StickerSlotPreview({
   instance,
   existingStickers,
@@ -15,6 +16,8 @@ export function StickerSlotPreview({
   totalSelected,
   freeSlots,
   slotsTotal,
+  stickerPreviews,
+  stickerNames,
 }: {
   instance: InventoryItem
   existingStickers: InventoryItem['stickers']
@@ -22,8 +25,10 @@ export function StickerSlotPreview({
   totalSelected: number
   freeSlots: number
   slotsTotal: number
+  stickerPreviews?: StickerPreview[]
+  stickerNames?: Record<string, string>
 }) {
-  const slotIndexes = Array.from({ length: 4 }, (_, index) => index)
+  const slotIndexes = Array.from({ length: Math.max(0, slotsTotal) }, (_, index) => index)
   return (
     <>
       <div className="flex items-center gap-3 rounded-card border border-line bg-bg/45 p-3">
@@ -58,10 +63,16 @@ export function StickerSlotPreview({
         </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-2" aria-label="Sticker slot preview">
+      <div className="grid grid-cols-5 gap-2" aria-label="Sticker slot preview">
         {slotIndexes.map((slot) => {
           const existing = existingStickers.find((sticker) => sticker.slot === slot)
           const plannedSlot = planned?.find((plan) => plan.slot === slot)
+          const existingName = existing
+            ? resolvedStickerName(existing.sticker_sku, stickerPreviews, stickerNames)
+            : null
+          const plannedName = plannedSlot
+            ? resolvedStickerName(plannedSlot.sticker_sku, stickerPreviews, stickerNames)
+            : null
           return (
             <div
               key={slot}
@@ -77,19 +88,9 @@ export function StickerSlotPreview({
               <span className="micro-label text-micro text-text3">Slot {slot + 1}</span>
               <span
                 className="mt-1 line-clamp-2 break-all"
-                title={
-                  existing
-                    ? skuDisplayName(existing.sticker_sku)
-                    : plannedSlot
-                      ? skuDisplayName(plannedSlot.sticker_sku)
-                      : undefined
-                }
+                title={existingName ?? plannedName ?? undefined}
               >
-                {existing
-                  ? skuDisplayName(existing.sticker_sku)
-                  : plannedSlot
-                    ? skuDisplayName(plannedSlot.sticker_sku)
-                    : 'Open slot'}
+                {existingName ?? plannedName ?? 'Open slot'}
               </span>
               {plannedSlot && (
                 <span className="num mt-0.5 text-micro text-text3">

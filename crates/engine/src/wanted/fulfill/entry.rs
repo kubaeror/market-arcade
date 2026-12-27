@@ -20,6 +20,7 @@ impl crate::world::World {
         request: &WantedFulfillRequest,
         now_ms: i64,
     ) -> Result<WantedFulfillResult, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let profile = self
             .profile(profile_id)
             .ok_or(WorldError::ProfileNotFound)?;
@@ -42,6 +43,7 @@ impl crate::world::World {
         request: &WantedFulfillRequest,
         now_ms: i64,
     ) -> Result<WantedFulfillResult, WorldError> {
+        self.ensure_actor_can_act(seller_id)?;
         if let Some(ad) = self.wanted.ads.get(ad_id)
             && ad.status == WantedStatus::Open
             && ad.expires_at_ms <= self.world_time_ms
@@ -50,6 +52,17 @@ impl crate::world::World {
             return Err(WorldError::WantedAdClosed);
         }
         let mut trial = self.clone();
+        if trial.profile(seller_id).is_none()
+            && !trial.venue_accounts.accounts.contains_key(seller_id)
+        {
+            // Non-profile sellers must have an explicit venue account to
+            // receive payouts; register a zero-balance wallet here (never
+            // funded) so settlement credits an existing account.
+            trial.venue_accounts.accounts.insert(
+                seller_id.to_string(),
+                crate::venues::ActorVenueAccount::default(),
+            );
+        }
         let result = trial.fulfill_wanted_ad_as_inner(seller_id, ad_id, request, now_ms)?;
         *self = trial;
         Ok(result)
@@ -75,7 +88,8 @@ impl crate::world::World {
                 );
             }
         } else if refund > 0 {
-            self.credit_venue_wallet(
+            let _ = crate::economy::credit_existing_account(
+                self,
                 &ad.poster_id,
                 Wallet::Vault,
                 refund,

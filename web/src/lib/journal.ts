@@ -7,13 +7,17 @@ import type {
   TapeEntry,
   TradeJournalAnnotation,
 } from '../api/types'
-import { skuDisplayName } from './skuDisplay'
+import { centsToPlainDollar } from './format'
+import { csvExportCell, exportItemName, toCsv } from './exportSanitize'
+import type { SkuNameSource } from './itemNames'
 
 export interface JournalEntryModel {
   id: string
   atMs: number
   venue: string
   sku: string
+  /** Catalog-resolved item name when available (never a raw id). */
+  itemName: string
   side: 'buy' | 'sell' | 'deal' | 'other'
   qty: number
   priceCents: number | null
@@ -35,6 +39,7 @@ export function buildJournalEntries(
   profileId: string,
   tapeEntries: TapeEntry[],
   quietEntries: QuietLedgerEntry[],
+  names?: SkuNameSource,
 ): JournalEntryModel[] {
   const entries: JournalEntryModel[] = []
   for (const tape of tapeEntries) {
@@ -43,11 +48,13 @@ export function buildJournalEntries(
     if (!isBuy && !isSell) {
       continue
     }
+    const itemName = exportItemName(tape.sku, names)
     entries.push({
       id: `tape-${tape.id}`,
       atMs: tape.world_time_ms,
       venue: tape.venue,
       sku: tape.sku,
+      itemName,
       side: isBuy ? 'buy' : 'sell',
       qty: tape.qty,
       priceCents: tape.unit_price_cents,
@@ -55,7 +62,7 @@ export function buildJournalEntries(
       feeCents: tape.fee_cents ?? null,
       pnlCents: null,
       costCents: tape.gross_cents,
-      summary: `${isBuy ? 'Bought' : 'Sold'} ${tape.qty} × ${skuDisplayName(tape.sku)} on ${tape.venue}`,
+      summary: `${isBuy ? 'Bought' : 'Sold'} ${tape.qty} × ${itemName} on ${tape.venue}`,
       isPrivate: false,
     })
   }
@@ -67,11 +74,15 @@ export function buildJournalEntries(
       quiet.receive_instances.length +
       stacks.reduce((total, stack) => total + stack.qty, 0)
     const value = quiet.give_value_cents || quiet.receive_value_cents
+    const itemName = stacks[0]?.sku
+      ? exportItemName(stacks[0].sku, names)
+      : (quiet.label || 'Quiet Desk deal')
     entries.push({
       id: `quiet-${quiet.id}`,
       atMs: quiet.at_ms,
       venue: 'quiet',
       sku,
+      itemName,
       side: 'deal',
       qty,
       priceCents: qty > 0 ? Math.round(value / qty) : null,
@@ -246,32 +257,11 @@ export function computeJournalStats(entries: JournalEntryView[]): {
   }
 }
 
-/** Prevents spreadsheet formula injection in user-entered text cells. */
-function csvGuardUserText(value: string): string {
-  if (/^[=+\-@]/.test(value)) {
-    return `'${value}`
-  }
-  return value
-}
-
-function csvEscape(value: string): string {
-  if (/[",\n\r]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`
-  }
-  return value
-}
-
-function centsToDecimal(cents: number | null | undefined): string {
-  if (cents == null || !Number.isFinite(cents)) {
-    return ''
-  }
-  return (cents / 100).toFixed(2)
-}
-
 export const JOURNAL_CSV_HEADER = [
   'world_or_event_time_ms',
   'entry_id',
   'venue',
+  'item_name',
   'sku',
   'side',
   'qty',
@@ -285,24 +275,21 @@ export const JOURNAL_CSV_HEADER = [
 ] as const
 
 export function journalEntriesToCsv(entries: JournalEntryView[]): string {
-  const rows = entries.map((entry) =>
-    [
-      String(entry.atMs),
-      entry.id,
-      entry.venue,
-      entry.sku,
-      entry.side,
-      String(entry.qty),
-      centsToDecimal(entry.priceCents),
-      centsToDecimal(entry.valueCents),
-      centsToDecimal(entry.feeCents),
-      centsToDecimal(entry.pnlCents),
-      csvGuardUserText(entry.tags.join('; ')),
-      csvGuardUserText(entry.note),
-      csvGuardUserText(entry.thesis),
-    ]
-      .map((cell) => csvEscape(cell))
-      .join(','),
-  )
-  return [JOURNAL_CSV_HEADER.join(','), ...rows].join('\r\n')
+  const rows = entries.map((entry) => [
+    csvExportCell(entry.atMs, false),
+    csvExportCell(entry.id, false),
+    csvExportCell(entry.venue, false),
+    csvExportCell(entry.itemName, false),
+    csvExportCell(entry.sku, false),
+    csvExportCell(entry.side, false),
+    csvExportCell(entry.qty, false),
+    csvExportCell(centsToPlainDollar(entry.priceCents), false),
+    csvExportCell(centsToPlainDollar(entry.valueCents), false),
+    csvExportCell(centsToPlainDollar(entry.feeCents), false),
+    csvExportCell(centsToPlainDollar(entry.pnlCents), false),
+    csvExportCell(entry.tags.join('; ')),
+    csvExportCell(entry.note),
+    csvExportCell(entry.thesis),
+  ])
+  return toCsv(JOURNAL_CSV_HEADER, rows)
 }

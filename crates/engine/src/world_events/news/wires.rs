@@ -98,6 +98,7 @@ impl World {
             let overflow = self.world_events.wires.len() - MAX_WIRE_ENTRIES;
             self.world_events.wires.drain(0..overflow);
         }
+        self.publish_wire_signal(&entry, now_ms);
         entry
     }
 

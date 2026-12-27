@@ -230,12 +230,13 @@ async fn curated_without_games_artifact_bootstraps_and_reports_unavailable() {
     }
     assert!(state.games_catalog.is_none());
     let snapshot = store.load().await.expect("load").expect("snapshot");
+    let snapshot_value = snapshot.decoded_value().expect("decode snapshot");
     assert!(
-        snapshot.state.get("games").is_none(),
+        snapshot_value.get("games").is_none(),
         "empty games state must stay omitted from snapshots"
     );
     assert!(
-        snapshot.state.get("games_catalog").is_none(),
+        snapshot_value.get("games_catalog").is_none(),
         "transient games catalog must never serialize"
     );
 }
@@ -478,11 +479,12 @@ async fn absent_artifact_preserves_persisted_games_state_in_snapshot() {
     drop(app);
     drop(state);
     let stored = store.load().await.expect("load").expect("stored snapshot");
+    let stored_value = stored.decoded_value().expect("decode stored snapshot");
     assert!(
-        stored.state.get("games").is_some(),
+        stored_value.get("games").is_some(),
         "non-empty games state must persist"
     );
-    assert!(stored.state.get("games_catalog").is_none());
+    assert!(stored_value.get("games_catalog").is_none());
 
     let state = bootstrap_with_store(test_config(31), store)
         .await
@@ -618,6 +620,7 @@ async fn seed_full_smoke_bots(state: &AppState) {
             for (firm_id, actor_id) in updates {
                 if let Some(bot) = world.bots.bots.get_mut(&firm_id) {
                     bot.weekly_budget_cents = bot.weekly_budget_cents.max(100_000_000);
+                    bot.weekly_budget_overridden = true;
                     bot.weekly_spent_cents = 0;
                     bot.week_index = week;
                     bot.status = "active".to_string();
@@ -910,6 +913,30 @@ async fn full_catalog_games_smoke_cases_upgrader_battles_results_progression_and
     assert_eq!(
         preferences_fetch.json["auto_sell_threshold_cents"],
         json!(500)
+    );
+    // Clear the opt-in auto-sell threshold before the bulk-open smoke so it
+    // observes all delivered outcomes in inventory (auto-sell itself is
+    // covered by dedicated server result-action tests).
+    let preferences_clear = send_json(
+        &app,
+        Method::PATCH,
+        "/api/games/preferences",
+        &[
+            ("Cookie", cookie.as_str()),
+            ("X-Idempotency-Key", "smoke-preferences-clear"),
+        ],
+        Some(json!({ "auto_sell_threshold_cents": null })),
+    )
+    .await;
+    assert_eq!(
+        preferences_clear.status,
+        StatusCode::OK,
+        "{:?}",
+        preferences_clear.json
+    );
+    assert_eq!(
+        preferences_clear.json["auto_sell_threshold_cents"],
+        Value::Null
     );
 
     // 3. Bulk 100 compact wire/history + atomic debit.

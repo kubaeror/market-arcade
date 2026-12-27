@@ -4,6 +4,7 @@ import type { CheckoutPreviewResponse } from '../api/types'
 import {
   addInstanceLine,
   addStackLine,
+  buildBuyNowLinesRequest,
   buildBuyNowRequest,
   buildCheckoutRequest,
   cartEstimatedTotalCents,
@@ -179,6 +180,34 @@ describe('checkout request building and conflict state', () => {
     ).toEqual({
       items: [{ instance_id: 'inst_1', qty: 1, expected_unit_price_cents: 2_500 }],
       expected_total_cents: 2_500,
+      accept_changed: false,
+    })
+  })
+
+  it('builds multi-line buy-now requests with exact ids and summed expected total', () => {
+    expect(
+      buildBuyNowLinesRequest(
+        [
+          { sku: 'skin-ak', instanceId: 'inst_a', qty: 1, unitPriceCents: 150 },
+          { sku: 'skin-ak', instanceId: 'inst_b', qty: 1, unitPriceCents: 200 },
+          { sku: 'skin-ak', instanceId: 'inst_c', qty: 1, unitPriceCents: 250 },
+        ],
+        { acceptChanged: true, expectedTotalCents: 610 },
+      ),
+    ).toEqual({
+      items: [
+        { instance_id: 'inst_a', qty: 1, expected_unit_price_cents: 150 },
+        { instance_id: 'inst_b', qty: 1, expected_unit_price_cents: 200 },
+        { instance_id: 'inst_c', qty: 1, expected_unit_price_cents: 250 },
+      ],
+      expected_total_cents: 610,
+      accept_changed: true,
+    })
+    expect(
+      buildBuyNowLinesRequest([{ sku: 'sticker-34_stack', qty: 3, unitPriceCents: 37 }]),
+    ).toEqual({
+      items: [{ sku: 'sticker-34_stack', qty: 3, expected_unit_price_cents: 37 }],
+      expected_total_cents: 111,
       accept_changed: false,
     })
   })

@@ -18,6 +18,7 @@ use crate::error::ApiError;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
 };
+use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, paginate_query, parse_filter_query};
 use crate::state::AppState;
 
 /// Contacts sub-router (paths relative to `/api`).
@@ -207,16 +208,14 @@ async fn list_contacts(
     State(state): State<AppState>,
     headers: HeaderMap,
     Query(query): Query<BTreeMap<String, String>>,
-) -> Json<serde_json::Value> {
+) -> Result<Json<serde_json::Value>, ApiError> {
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
-    let only_unlocked = query
-        .get("unlocked")
-        .is_some_and(|value| matches!(value.as_str(), "true" | "1"));
-    let path_filter = query.get("path").map(|value| value.trim().to_lowercase());
-    let service_filter = query
-        .get("service")
-        .map(|value| value.trim().to_lowercase());
+    let only_unlocked = crate::routes::market::query_bool(&query, "unlocked")?;
+    let path_filter = parse_filter_query(&query, "path", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_lowercase());
+    let service_filter = parse_filter_query(&query, "service", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_lowercase());
     let mut items = Vec::new();
     for contact_id in ContactId::ALL {
         let Some(definition) = world.contacts.get(&contact_id) else {
@@ -239,12 +238,15 @@ async fn list_contacts(
         }
         items.push(view);
     }
-    Json(json!({
-        "items": items,
-        "total": items.len(),
+    let page = paginate_query(items, &query, 50, 200)?;
+    Ok(Json(json!({
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
-    }))
+    })))
 }
 
 fn parse_contact_id(raw: &str) -> Result<ContactId, ApiError> {

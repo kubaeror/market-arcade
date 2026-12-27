@@ -8,12 +8,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::market::OrderSide;
 use domain::enums::{LockKind, TradePlatform, Venue, Wallet};
+use domain::format_usd_cents;
 
 use crate::error::WorldError;
 use crate::ledger::LedgerKind;
 use crate::mib::MibSignal;
 use crate::vault::intake::QuotaSummary;
-use crate::vault::state::{HOUSE_RETAIL_ACTOR, IntakeState};
+use crate::vault::offers::{VAULT_BUYBACK_SOURCE, VaultBuybackSelection, vault_offer_schedule};
+use crate::vault::state::{HOUSE_RETAIL_ACTOR, HOUSE_TREASURY_ACTOR, IntakeState};
 
 /// One buyback line: unique instance id or stackable SKU + qty.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,6 +52,9 @@ pub struct BuybackLineQuote {
     pub instance_id: Option<String>,
     /// SKU id.
     pub sku: String,
+    /// Resolved catalog display name for the SKU when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Units sold.
     pub qty: u64,
     /// Unit buyback quote in cents.
@@ -62,6 +67,24 @@ pub struct BuybackLineQuote {
     pub intake_state: IntakeState,
     /// Category intake state.
     pub category_state: IntakeState,
+    /// Selected buyback bid level offer id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_offer_id: Option<u32>,
+    /// Offer generation used by the preview.
+    #[serde(default)]
+    pub offer_generation: u64,
+    /// Tick when the offer generation expires.
+    #[serde(default)]
+    pub offer_expires_tick: u64,
+    /// Game timestamp of offer expiry in milliseconds.
+    #[serde(default)]
+    pub offer_expires_at_ms: i64,
+    /// Offer lifetime in ticks.
+    #[serde(default)]
+    pub offer_ttl_ticks: u64,
+    /// Offer source tag (`vault_house_buyback`).
+    #[serde(default)]
+    pub offer_source: String,
 }
 
 /// Buyback preview response.
@@ -83,6 +106,27 @@ pub struct BuybackPreview {
     pub balance_cents: i64,
     /// Quota reset timestamp after this sale, if any.
     pub quota_reset_at_ms: Option<i64>,
+    /// Offer generation used by the preview.
+    #[serde(default)]
+    pub offer_generation: u64,
+    /// World revision when read.
+    #[serde(default)]
+    pub offer_revision: u64,
+    /// Tick when the offer generation expires.
+    #[serde(default)]
+    pub offer_expires_tick: u64,
+    /// Game timestamp of offer expiry in milliseconds.
+    #[serde(default)]
+    pub offer_expires_at_ms: i64,
+    /// Offer lifetime in ticks.
+    #[serde(default)]
+    pub offer_ttl_ticks: u64,
+    /// Offer source tag (`vault_house_buyback`).
+    #[serde(default)]
+    pub offer_source: String,
+    /// Executable buyback bid depth units at the current quote.
+    #[serde(default)]
+    pub bid_depth_units: u64,
 }
 
 /// One sold stack line result.
@@ -107,6 +151,9 @@ pub struct BuybackResult {
     pub sold_stacks: Vec<BuybackStackSold>,
     /// Total credited to Vault Balance in cents.
     pub total_cents: i64,
+    /// Vault Balance before payout.
+    #[serde(default)]
+    pub balance_before_cents: i64,
     /// Vault Balance after payout.
     pub balance_after_cents: i64,
     /// House reserve after payout.
@@ -117,6 +164,34 @@ pub struct BuybackResult {
     pub quota: QuotaSummary,
     /// Human-readable English message.
     pub message: String,
+    /// Resolved public label of the counterparty (VAULT730 house).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_label: Option<String>,
+    /// Signed Vault Balance change for the profile (positive payout).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_balance_delta_cents: Option<i64>,
+    /// Signed Vault Balance change for the house counterparty (negative
+    /// payout).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_balance_delta_cents: Option<i64>,
+    /// Selected/executed buyback bid offer ids.
+    #[serde(default)]
+    pub sold_offer_ids: Vec<u32>,
+    /// Cash/bid counterparty account actor id (`vault_treasury`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_actor_id: Option<String>,
+    /// Buyback bid/settlement counterparty source tag (`vault_house_buyback`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_source: Option<String>,
+    /// Bid-level offer owner actor id (`vault_treasury`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_owner_actor_id: Option<String>,
+    /// Bid-level offer owner public label (`VAULT730 Treasury`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_owner_label: Option<String>,
+    /// Bid-level offer source tag (`vault_house_buyback`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offer_source: Option<String>,
 }
 
 mod plan;
@@ -154,10 +229,33 @@ impl crate::world::World {
         profile_id: &str,
         request: &BuybackRequest,
     ) -> Result<BuybackPreview, WorldError> {
-        let plan = plan_buyback(self, profile_id, request)?;
+        self.preview_buyback_with_selection(profile_id, request, &VaultBuybackSelection::default())
+    }
+
+    /// Previews a buyback with additive T36 bid-level selection/guards.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same buyback errors as [`World::preview_buyback`] plus
+    /// `vault_offer_stale` selection conflicts.
+    pub fn preview_buyback_with_selection(
+        &self,
+        profile_id: &str,
+        request: &BuybackRequest,
+        selection: &VaultBuybackSelection,
+    ) -> Result<BuybackPreview, WorldError> {
+        let plan = plan_buyback(self, profile_id, request, selection)?;
         let reserve = self.vault_reserve_cents();
         let quota_reset_at_ms = plan.quota_before.reset_at_ms;
         let balance_cents = self.venue_balance(profile_id, domain::Wallet::Vault);
+        let (generation, issued, expires_tick, ttl_ticks, _cur, expires_at_ms) =
+            vault_offer_schedule(self);
+        let _ = issued;
+        let first_sku = plan.lines.first().map(|line| line.sku.clone());
+        let bid_depth_units = first_sku
+            .as_deref()
+            .and_then(|sku| self.vault_offer_book(sku, Some(profile_id)).ok())
+            .map_or(0, |book| book.buyback_depth_units);
         let lines = plan
             .lines
             .iter()
@@ -167,12 +265,19 @@ impl crate::world::World {
                 kind: line.kind.clone(),
                 instance_id: line.instance_id.clone(),
                 sku: line.sku.clone(),
+                display_name: self.catalog.display_name_for_sku(&line.sku),
                 qty: line.qty,
                 unit_price_cents: line.unit_price_cents,
                 line_total_cents: line.line_total_cents,
                 retail_sale_cents: line.retail_sale_cents,
                 intake_state: line.intake_state,
                 category_state: line.category_state,
+                selected_offer_id: line.selected_offer_id,
+                offer_generation: generation,
+                offer_expires_tick: expires_tick,
+                offer_expires_at_ms: expires_at_ms,
+                offer_ttl_ticks: ttl_ticks,
+                offer_source: VAULT_BUYBACK_SOURCE.to_string(),
             })
             .collect();
         Ok(BuybackPreview {
@@ -184,6 +289,13 @@ impl crate::world::World {
             reserve_after_cents: reserve.saturating_sub(plan.total_cents),
             balance_cents,
             quota_reset_at_ms,
+            offer_generation: generation,
+            offer_revision: self.revision,
+            offer_expires_tick: expires_tick,
+            offer_expires_at_ms: expires_at_ms,
+            offer_ttl_ticks: ttl_ticks,
+            offer_source: VAULT_BUYBACK_SOURCE.to_string(),
+            bid_depth_units,
         })
     }
 
@@ -202,13 +314,91 @@ impl crate::world::World {
         request: &BuybackRequest,
         now_ms: i64,
     ) -> Result<BuybackResult, WorldError> {
-        let plan = plan_buyback(self, profile_id, request)?;
+        self.execute_buyback_with_selection(
+            profile_id,
+            request,
+            &VaultBuybackSelection::default(),
+            now_ms,
+        )
+    }
+
+    /// Executes a buyback with additive T36 bid-level selection/guards.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`World::execute_buyback`] plus
+    /// `vault_offer_stale` selection conflicts.
+    #[allow(clippy::too_many_lines)]
+    pub fn execute_buyback_with_selection(
+        &mut self,
+        profile_id: &str,
+        request: &BuybackRequest,
+        selection: &VaultBuybackSelection,
+        now_ms: i64,
+    ) -> Result<BuybackResult, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
+        let plan = plan_buyback(self, profile_id, request, selection)?;
         let total = plan.total_cents;
+        let balance_before = self.venue_balance(profile_id, Wallet::Vault);
         let reserve_before = self.vault_reserve_cents();
         if total > reserve_before {
             return Err(WorldError::VaultReserveLow);
         }
-        self.credit_venue_wallet(
+        // Prevalidate every ledger transfer for all buyback lines on a ledger
+        // clone before materialization/cash payout/inventory mutation.
+        {
+            let mut next_ledger = self.supply_ledger.clone();
+            let house_bucket = self.supply_owner_bucket(HOUSE_RETAIL_ACTOR);
+            for line in &plan.lines {
+                if line.kind == "instance" {
+                    let instance_id = line
+                        .instance_id
+                        .clone()
+                        .ok_or_else(|| WorldError::InvalidQty("missing instance id".to_string()))?;
+                    let owner = self
+                        .inventory
+                        .instances
+                        .get(&instance_id)
+                        .map(|instance| instance.owner_id.clone())
+                        .ok_or_else(|| WorldError::InstanceNotFound {
+                            instance_id: instance_id.clone(),
+                        })?;
+                    let from_bucket = self.supply_owner_bucket(&owner);
+                    next_ledger
+                        .record_transfer(
+                            &line.sku,
+                            1,
+                            from_bucket,
+                            house_bucket,
+                            Some(&instance_id),
+                        )
+                        .map_err(WorldError::from)?;
+                } else {
+                    let from_bucket = self.supply_owner_bucket(profile_id);
+                    next_ledger
+                        .record_transfer(&line.sku, line.qty, from_bucket, house_bucket, None)
+                        .map_err(WorldError::from)?;
+                }
+            }
+        }
+        {
+            let mut skus = std::collections::BTreeSet::new();
+            for line in &request.items {
+                if let Some(sku) = &line.sku {
+                    skus.insert(sku.clone());
+                } else if let Some(instance_id) = &line.instance_id
+                    && let Some(instance) = self.inventory.instances.get(instance_id)
+                {
+                    skus.insert(instance.sku.clone());
+                }
+            }
+            for sku in skus {
+                self.ensure_vault_house_supply(&sku)?;
+            }
+        }
+        crate::economy::post_transfer(
+            self,
+            crate::vault::state::HOUSE_TREASURY_ACTOR,
             profile_id,
             Wallet::Vault,
             total,
@@ -216,9 +406,9 @@ impl crate::world::World {
             Some("vault_buyback".to_string()),
             "VAULT730 buyback",
             now_ms,
-        );
+        )?;
         let balance_after = self.venue_balance(profile_id, Wallet::Vault);
-        let ledger_entry_id = if self.profile(profile_id).is_some() {
+        let ledger_entry_id = if self.profile(profile_id).is_some() && total > 0 {
             self.next_ledger_id.saturating_sub(1)
         } else {
             0
@@ -260,6 +450,15 @@ impl crate::world::World {
                         .instances
                         .get(&instance_id)
                         .map(|instance| instance.owner_id.clone());
+                    if let Some(old_owner_id) = old_owner.as_deref() {
+                        self.record_supply_transfer(
+                            &sku,
+                            1,
+                            old_owner_id,
+                            HOUSE_RETAIL_ACTOR,
+                            Some(&instance_id),
+                        )?;
+                    }
                     let instance =
                         self.inventory
                             .instances
@@ -368,17 +567,25 @@ impl crate::world::World {
                     }
                     sources
                 };
-                self.apply_stack_plan(profile_id, &sku, &takes)?;
-                let _ = self.mint_stack_with_origin_scoped(
-                    HOUSE_RETAIL_ACTOR,
+                self.transfer_stack_plan_with_metadata(
+                    profile_id,
                     &sku,
-                    line.qty,
-                    line.line_total_cents,
-                    "vault_buyback",
-                    sold_sources.first().map_or("vault", String::as_str),
-                    Some(lock_until_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                    &takes,
+                    crate::inventory::StackMintSpec {
+                        owner_id: HOUSE_RETAIL_ACTOR.to_string(),
+                        sku: sku.clone(),
+                        qty: line.qty,
+                        cost_basis_total_cents: line.line_total_cents,
+                        source: "vault_buyback".to_string(),
+                        origin_source: sold_sources
+                            .first()
+                            .map_or("vault", String::as_str)
+                            .to_string(),
+                        unlock_at_ms: Some(lock_until_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        ..crate::inventory::StackMintSpec::default()
+                    },
                 )?;
                 self.vault_adjust_stock(&sku, i64::try_from(line.qty).unwrap_or(i64::MAX));
                 let _ = self.record_venue_print(
@@ -494,29 +701,47 @@ impl crate::world::World {
                     "vault_buyback",
                     "VAULT730 buyback complete",
                     &format!(
-                        "Sold {} item(s) for {} cents; Vault Balance {} cents.",
-                        plan.item_count, total, balance_after
+                        "Sold {} item(s) for {}; Vault Balance {}.",
+                        plan.item_count,
+                        format_usd_cents(total),
+                        format_usd_cents(balance_after)
                     ),
                 );
                 profile.push_journal(
                     now_ms,
                     world_time_ms,
                     "vault_buyback",
-                    &format!("VAULT730 buyback: +{total} cents"),
+                    &format!("VAULT730 buyback: +{}", format_usd_cents(total)),
                 );
             }
         }
         let quota = self.vault_quota_limits(profile_id);
+        let sold_offer_ids = plan
+            .lines
+            .iter()
+            .filter_map(|line| line.selected_offer_id)
+            .collect::<Vec<_>>();
+        let counterparty_label = crate::economy::public_actor_label(self, HOUSE_TREASURY_ACTOR);
         self.revision = self.revision.saturating_add(1);
         Ok(BuybackResult {
             sold_instances,
             sold_stacks,
             total_cents: total,
+            balance_before_cents: balance_before,
             balance_after_cents: balance_after,
             reserve_after_cents: self.vault_reserve_cents(),
             ledger_entry_id,
             quota,
             message: format!("Sold {} item(s)", plan.item_count),
+            counterparty_label: Some(counterparty_label.clone()),
+            profile_balance_delta_cents: Some(total),
+            counterparty_balance_delta_cents: Some(total.saturating_neg()),
+            sold_offer_ids,
+            counterparty_actor_id: Some(HOUSE_TREASURY_ACTOR.to_string()),
+            counterparty_source: Some(VAULT_BUYBACK_SOURCE.to_string()),
+            offer_owner_actor_id: Some(HOUSE_TREASURY_ACTOR.to_string()),
+            offer_owner_label: Some(counterparty_label),
+            offer_source: Some(VAULT_BUYBACK_SOURCE.to_string()),
         })
     }
 }

@@ -1,9 +1,11 @@
 //! Profile-scoped trade journal annotation routes: tags, notes and thesis
 //! persisted per profile. Purely cosmetic annotations — no economic rules.
 
+use std::collections::BTreeMap;
+
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, put};
 use engine::trade_journal::TradeJournalNoteRequest;
@@ -14,6 +16,7 @@ use crate::extract::ApiJson;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, verified_owner, verified_read_owner,
 };
+use crate::routes::pagination::paginate_query;
 use crate::state::{AppState, now_ms};
 
 pub fn router() -> Router<AppState> {
@@ -28,18 +31,21 @@ pub fn router() -> Router<AppState> {
 async fn list_notes(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
     let owner = verified_read_owner(&world, &claims)?;
     let items = world.trade_journal_notes(&owner);
-    let total = items.len();
+    let page = paginate_query(items, &query, 50, 200)?;
     Ok(Json(json!({
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
         "profile_id": owner,
-        "items": items,
-        "total": total,
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
     })))
 }
 

@@ -4,6 +4,131 @@ use serde::{Deserialize, Serialize};
 
 use crate::market::views::OrderView;
 
+/// Maximum executable depth levels returned per side (payload cap).
+pub const MARKET_DEPTH_MAX_LEVELS: usize = 20;
+/// Maximum offers included per executable price level (payload cap).
+pub const MARKET_DEPTH_MAX_OFFERS_PER_LEVEL: usize = 8;
+/// Maximum total executable offers included in one book payload cap.
+pub const MARKET_DEPTH_MAX_OFFERS: usize = 64;
+/// Source tag for executable derived account-backed desk quotes.
+pub const MARKET_DEPTH_SOURCE_PREFIX: &str = "liquidity_desk";
+
+/// One executable account-owned offer inside a Market depth price level.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketDepthOffer {
+    /// Deterministic quote id for derived desk liquidity (`None` for resting orders).
+    #[serde(default)]
+    pub quote_id: Option<String>,
+    /// Resting order id for real book liquidity (`None` for derived quotes).
+    #[serde(default)]
+    pub order_id: Option<String>,
+    /// Owning account actor id (raw internal/DTO id).
+    pub owner_actor_id: String,
+    /// Public owner display label (never a raw internal id).
+    pub owner_label: String,
+    /// Stable source tag (`liquidity_desk`, `order_book`, …).
+    pub source: String,
+    /// Execution price in cents.
+    pub price_cents: i64,
+    /// Executable quantity at this offer.
+    pub qty: u64,
+    /// Whether the offer is executable.
+    pub executable: bool,
+    /// Quote mandate generation (0 for real orders).
+    pub generation: u64,
+    /// Quote mandate revision (0 for real orders).
+    pub revision: u64,
+    /// Tick the quote generation was issued (0 for real orders).
+    pub issued_tick: u64,
+    /// Tick the quote expires (0 for real orders).
+    pub expires_tick: u64,
+    /// Quote TTL in ticks (0 for real orders).
+    pub ttl_ticks: u64,
+    /// Quote expiry game timestamp in ms (0 for real orders).
+    pub expires_at_ms: i64,
+    /// 1-based price level index best-first.
+    pub level: u8,
+}
+
+/// One executable Market depth price level with bounded concrete offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketDepthLevel {
+    /// 1-based level index best-first.
+    pub level: u8,
+    /// Price in cents.
+    pub price_cents: i64,
+    /// Aggregate executable quantity at this price.
+    pub qty: u64,
+    /// Cumulative quantity from best level down to this level.
+    pub cumulative_qty: u64,
+    /// Number of open offers/orders aggregated at this level.
+    pub order_count: usize,
+    /// Concrete offers (capped by payload limits).
+    pub offers: Vec<MarketDepthOffer>,
+}
+
+/// Bounded executable Market depth book with account-owned offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketDepthBook {
+    /// SKU id.
+    pub sku: String,
+    /// Whether executable offers exist on either side.
+    pub executable: bool,
+    /// Primary source tag (`liquidity_desk`, `order_book` or `none`).
+    pub source: String,
+    /// Quote generation.
+    pub generation: u64,
+    /// World revision when read.
+    pub revision: u64,
+    /// Mid price in cents.
+    pub mid_cents: Option<i64>,
+    /// Spread in bps of mid.
+    pub spread_bps: Option<i64>,
+    /// Bid levels best-first.
+    pub bids: Vec<MarketDepthLevel>,
+    /// Ask levels best-first.
+    pub asks: Vec<MarketDepthLevel>,
+}
+
+/// Compact executable depth summary used by Market card/list summaries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarketDepthSummary {
+    /// Best bid price in cents.
+    pub best_bid_cents: Option<i64>,
+    /// Aggregate executable quantity at best bid.
+    pub best_bid_qty: Option<u64>,
+    /// Best bid source tag.
+    pub best_bid_source: Option<String>,
+    /// Best ask price in cents.
+    pub best_ask_cents: Option<i64>,
+    /// Aggregate executable quantity at best ask.
+    pub best_ask_qty: Option<u64>,
+    /// Best ask source tag.
+    pub best_ask_source: Option<String>,
+    /// Total executable bid depth units across capped levels.
+    pub bid_depth_units: u64,
+    /// Total executable ask depth units across capped levels.
+    pub ask_depth_units: u64,
+    /// Number of executable bid levels returned.
+    pub bid_level_count: u64,
+    /// Number of executable ask levels returned.
+    pub ask_level_count: u64,
+    /// Number of executable offers returned across both sides.
+    pub offer_count: u64,
+    /// Mid price in cents.
+    pub mid_cents: Option<i64>,
+    /// Spread in bps of mid.
+    pub spread_bps: Option<i64>,
+    /// Whether executable depth exists.
+    pub executable: bool,
+    /// Primary source tag.
+    pub source: String,
+    /// Quote generation.
+    pub generation: u64,
+    /// World revision.
+    pub revision: u64,
+}
+
 /// Aggregated order-book price level.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderBookLevel {
@@ -92,6 +217,15 @@ pub struct MarketQuote {
     pub low_24h_cents: Option<i64>,
     /// Liquidity tier (`high`, `medium`, `low`).
     pub liquidity_tier: String,
+    /// Derived volatility estimate in bps (speed/clustering aware).
+    #[serde(default)]
+    pub volatility_bps: i64,
+    /// Advisory derived spread hint in bps.
+    #[serde(default)]
+    pub spread_hint_bps: i64,
+    /// Derived reference offset from the catalog anchor in bps.
+    #[serde(default)]
+    pub mid_offset_bps: i64,
 }
 
 /// Compact quote view without the recent-close sparkline. Used by list/mover
@@ -127,6 +261,12 @@ pub struct MarketQuoteLite {
     pub high_24h_cents: Option<i64>,
     /// 24h low in cents.
     pub low_24h_cents: Option<i64>,
+    /// Derived volatility estimate in bps (speed/clustering aware).
+    pub volatility_bps: i64,
+    /// Advisory derived spread hint in bps.
+    pub spread_hint_bps: i64,
+    /// Derived reference offset from the catalog anchor in bps.
+    pub mid_offset_bps: i64,
 }
 
 /// Candle aggregation interval.

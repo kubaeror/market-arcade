@@ -115,6 +115,9 @@ pub enum WorldError {
     /// Invalid game preferences patch or stored preference shape.
     #[error("invalid game preferences: {0}")]
     InvalidGamePreferences(String),
+    /// Invalid profile preferences patch or stored preference shape.
+    #[error("invalid profile preferences: {0}")]
+    InvalidProfilePreferences(String),
     /// Malformed Upgrader plan shape.
     #[error("invalid upgrade plan: {0}")]
     InvalidUpgradePlan(String),
@@ -165,7 +168,7 @@ pub enum WorldError {
     StaleSeasonClaim,
     /// The SKU is known but is not tradable anywhere (keys, collectibles and
     /// souvenir-only stickers).
-    #[error("item `{sku}` is not tradable")]
+    #[error("item is not tradable")]
     ItemNotTradable {
         /// Rejected SKU id.
         sku: String,
@@ -195,7 +198,11 @@ pub enum WorldError {
     #[error("invalid ladder distribution `{0}`")]
     InvalidDistribution(String),
     /// Buyer lacks available Market Balance for the required cash.
-    #[error("insufficient funds: {required_cents} cents required, {available_cents} available")]
+    #[error(
+        "insufficient funds: {} required, {} available",
+        domain::format_usd_cents(*required_cents),
+        domain::format_usd_cents(*available_cents)
+    )]
     InsufficientFunds {
         /// Cash required in cents (immediate fills + resting escrow).
         required_cents: i64,
@@ -203,7 +210,7 @@ pub enum WorldError {
         available_cents: i64,
     },
     /// Seller lacks enough unlocked, unescrowed units of the SKU.
-    #[error("insufficient items for `{sku}`: {requested} requested, {available} available")]
+    #[error("insufficient items: {requested} requested, {available} available")]
     InsufficientItems {
         /// Requested SKU.
         sku: String,
@@ -213,7 +220,7 @@ pub enum WorldError {
         available: u64,
     },
     /// A selected unit is locked by a trade lock.
-    #[error("item `{item_id}` is locked until {unlock_at_ms}")]
+    #[error("item is locked until {unlock_at_ms}")]
     ItemLocked {
         /// Locked instance or stack id.
         item_id: String,
@@ -231,6 +238,14 @@ pub enum WorldError {
     /// Order id does not exist or is not owned by the acting profile.
     #[error("order not found")]
     OrderNotFound,
+    /// A selected liquidity quote id is expired, unknown or revision-stale.
+    #[error("market quote `{quote_id}` is stale: {reason}")]
+    MarketQuoteStale {
+        /// Requested quote id.
+        quote_id: String,
+        /// Deterministic stale reason tag.
+        reason: String,
+    },
     /// Order or ladder is already terminal.
     #[error("order is not open")]
     OrderNotOpen,
@@ -243,8 +258,17 @@ pub enum WorldError {
         /// Maximum pending orders.
         max: u64,
     },
+    /// A selected Vault offer/level id is expired, unknown, generation-stale
+    /// or outside the requested price/slippage cap.
+    #[error("vault offer `{offer_id}` is stale: {reason}")]
+    VaultOfferStale {
+        /// Requested u32 offer/level id (0 for request-level guard).
+        offer_id: u32,
+        /// Deterministic stale reason tag.
+        reason: String,
+    },
     /// VAULT730 intake is FULL or otherwise not buying this SKU.
-    #[error("VAULT730 is not buying `{sku}` right now")]
+    #[error("VAULT730 is not buying this item right now")]
     VaultIntakeFull {
         /// SKU rejected by intake.
         sku: String,
@@ -261,15 +285,13 @@ pub enum WorldError {
     #[error("VAULT730 buyback reserve is below its operating floor")]
     VaultReserveLow,
     /// Buyback is suspended because a sale-price rounding guard cannot hold.
-    #[error("VAULT730 buyback for `{sku}` is temporarily suspended")]
+    #[error("VAULT730 buyback for this item is temporarily suspended")]
     VaultBuybackSuspended {
         /// SKU suspended.
         sku: String,
     },
     /// Storefront stock cannot cover the requested quantity.
-    #[error(
-        "VAULT730 stock for `{sku}` is insufficient: {requested} requested, {available} available"
-    )]
+    #[error("VAULT730 stock is insufficient: {requested} requested, {available} available")]
     VaultOutOfStock {
         /// SKU requested.
         sku: String,
@@ -288,7 +310,9 @@ pub enum WorldError {
     },
     /// Give-side value exceeds receive-side value in a Vault Shop trade.
     #[error(
-        "give-side value {give_value_cents} cents exceeds receive-side value {receive_value_cents} cents"
+        "give-side value {} exceeds receive-side value {}",
+        domain::format_usd_cents(*give_value_cents),
+        domain::format_usd_cents(*receive_value_cents)
     )]
     InsufficientShopValue {
         /// Give-side `TradeDesk` receive valuation in cents.
@@ -309,7 +333,7 @@ pub enum WorldError {
         required_topup_cents: i64,
     },
     /// A key-required container lacks enough matching keys.
-    #[error("not enough keys for container `{container_sku}`: need {required}, have {available}")]
+    #[error("not enough keys for container: need {required}, have {available}")]
     MissingKeys {
         /// Container SKU being opened.
         container_sku: String,
@@ -406,19 +430,19 @@ pub enum WorldError {
     #[error("invalid sticker scrape: {0}")]
     InvalidStickerScrape(String),
     /// Item is not eligible for provenance/certification.
-    #[error("item `{sku}` is not provenance eligible")]
+    #[error("item is not provenance eligible")]
     ProvenanceIneligible {
         /// SKU of the rejected item.
         sku: String,
     },
     /// Required contact is locked.
-    #[error("contact `{contact}` is locked")]
+    #[error("contact is locked")]
     ContactLocked {
         /// Contact id.
         contact: String,
     },
     /// Contact trust level is below the required threshold.
-    #[error("contact `{contact}` trust level {current} is below required level {required}")]
+    #[error("contact trust level {current} is below required level {required}")]
     TrustTooLow {
         /// Contact id.
         contact: String,
@@ -428,7 +452,7 @@ pub enum WorldError {
         current: u8,
     },
     /// This instance already carries a curator certificate.
-    #[error("instance `{instance_id}` is already certified")]
+    #[error("item is already certified")]
     AlreadyCertified {
         /// Certified instance id.
         instance_id: String,
@@ -535,7 +559,7 @@ pub enum WorldError {
     #[error("lot is not open")]
     LotNotOpen,
     /// Bid is below the current minimum next bid.
-    #[error("bid too low: minimum is {minimum_cents} cents")]
+    #[error("bid too low: minimum is {}", domain::format_usd_cents(*minimum_cents))]
     LotBidTooLow {
         /// Minimum acceptable bid in cents.
         minimum_cents: i64,
@@ -559,6 +583,9 @@ pub enum WorldError {
     /// Unknown world event template or kind.
     #[error("world event `{0}` not found")]
     EventNotFound(String),
+    /// Unknown autonomous agent firm id.
+    #[error("agent `{0}` not found")]
+    AgentNotFound(String),
     /// Unknown rival firm id.
     #[error("rival `{0}` not found")]
     RivalNotFound(String),
@@ -616,7 +643,9 @@ pub enum WorldError {
     },
     /// Global House credit budget does not cover the requested loan.
     #[error(
-        "house credit budget exceeded: requested {requested_cents} cents, available {available_cents} cents"
+        "house credit budget exceeded: requested {}, available {}",
+        domain::format_usd_cents(*requested_cents),
+        domain::format_usd_cents(*available_cents)
     )]
     HouseCreditBudgetExceeded {
         /// Requested principal in cents.
@@ -625,7 +654,7 @@ pub enum WorldError {
         available_cents: i64,
     },
     /// Item is pledged as credit collateral and cannot be used elsewhere.
-    #[error("item `{item_id}` is locked as credit collateral")]
+    #[error("item is locked as credit collateral")]
     CollateralLocked {
         /// Collateral instance/stack id or SKU.
         item_id: String,
@@ -642,8 +671,38 @@ pub enum WorldError {
     /// Invalid credit request amount.
     #[error("invalid credit amount: {0}")]
     InvalidCreditAmount(String),
+    /// Interbank credit is disabled in world configuration.
+    #[error("interbank credit is disabled")]
+    InterbankDisabled,
+    /// Interbank offer does not exist or is no longer active.
+    #[error("interbank offer not found")]
+    InterbankOfferNotFound,
+    /// Interbank loan does not exist.
+    #[error("interbank loan not found")]
+    InterbankLoanNotFound,
+    /// Interbank request violates configured caps/tenor/rate/ownership rules.
+    #[error("invalid interbank credit request: {0}")]
+    InterbankRuleViolation(String),
+    /// Credit insurance/guarantee pool is disabled in world configuration.
+    #[error("credit insurance is disabled")]
+    InsuranceDisabled,
+    /// Insurance policy does not exist.
+    #[error("insurance policy not found")]
+    InsurancePolicyNotFound,
+    /// Insurance request violates coverage/term/ownership/claim rules.
+    #[error("invalid insurance request: {0}")]
+    InsuranceRuleViolation(String),
+    /// Insurance pool cannot cover a claim right now.
+    #[error("insurance pool is insolvent for this claim")]
+    InsuranceInsolvent,
+    /// Agent business costs/dividends/investors are disabled in config.
+    #[error("agent business operations are disabled")]
+    BusinessDisabled,
+    /// Agent business request violates caps/ownership/interval rules.
+    #[error("invalid agent business request: {0}")]
+    BusinessRuleViolation(String),
     /// Office catalog item is not unlocked for this profile.
-    #[error("office item `{item_id}` is locked")]
+    #[error("office item is locked")]
     OfficeItemLocked {
         /// Office catalog item id.
         item_id: String,
@@ -652,7 +711,7 @@ pub enum WorldError {
     #[error("invalid office layout: {0}")]
     InvalidOfficeLayout(String),
     /// Office layout references an inventory item not owned by the profile.
-    #[error("office display item `{item_id}` is not owned")]
+    #[error("office display item is not owned")]
     OfficeItemNotOwned {
         /// Displayed inventory id.
         item_id: String,
@@ -710,6 +769,7 @@ impl WorldError {
             Self::InvalidGameRequest(_) => "invalid_game_request",
             Self::GamesUnavailable => "games_unavailable",
             Self::InvalidGamePreferences(_) => "invalid_game_preferences",
+            Self::InvalidProfilePreferences(_) => "invalid_profile_preferences",
             Self::InvalidUpgradePlan(_) => "invalid_upgrade_plan",
             Self::UpgradeTargetInvalid(_) => "upgrade_target_invalid",
             Self::UpgradeTargetTooCheap => "upgrade_target_too_cheap",
@@ -737,9 +797,11 @@ impl WorldError {
             Self::SelfMatch => "self_match",
             Self::NoLiquidity => "no_liquidity",
             Self::OrderNotFound => "order_not_found",
+            Self::MarketQuoteStale { .. } => "market_quote_stale",
             Self::OrderNotOpen => "order_not_open",
             Self::LadderNotFound => "ladder_not_found",
             Self::OrderLimit { .. } => "order_limit",
+            Self::VaultOfferStale { .. } => "vault_offer_stale",
             Self::VaultIntakeFull { .. } => "vault_intake_full",
             Self::VaultQuotaExceeded { .. } => "vault_quota_exceeded",
             Self::VaultReserveLow => "vault_reserve_low",
@@ -807,6 +869,7 @@ impl WorldError {
             Self::LotHasBids => "lot_has_bids",
             Self::LotLimit { .. } => "lot_limit",
             Self::EventNotFound(_) => "event_not_found",
+            Self::AgentNotFound(_) => "agent_not_found",
             Self::RivalNotFound(_) => "rival_not_found",
             Self::ChallengeNotFound(_) => "challenge_not_found",
             Self::ChallengeNotAvailable(_) => "challenge_not_available",
@@ -827,6 +890,16 @@ impl WorldError {
             Self::InvalidCollateral(_) => "invalid_collateral",
             Self::MarginGraceActive { .. } => "margin_grace_active",
             Self::InvalidCreditAmount(_) => "invalid_credit_amount",
+            Self::InterbankDisabled => "interbank_disabled",
+            Self::InterbankOfferNotFound => "interbank_offer_not_found",
+            Self::InterbankLoanNotFound => "interbank_loan_not_found",
+            Self::InterbankRuleViolation(_) => "invalid_interbank_request",
+            Self::InsuranceDisabled => "insurance_disabled",
+            Self::InsurancePolicyNotFound => "insurance_policy_not_found",
+            Self::InsuranceRuleViolation(_) => "invalid_insurance_request",
+            Self::InsuranceInsolvent => "insurance_insolvent",
+            Self::BusinessDisabled => "business_disabled",
+            Self::BusinessRuleViolation(_) => "invalid_business_request",
             Self::OfficeItemLocked { .. } => "office_item_locked",
             Self::InvalidOfficeLayout(_) => "invalid_office_layout",
             Self::OfficeItemNotOwned { .. } => "office_item_not_owned",

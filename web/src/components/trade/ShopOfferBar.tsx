@@ -4,6 +4,7 @@ import { Calculator, SlidersHorizontal, Wallet } from 'lucide-react'
 import type { ShopTradePreview } from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatQty, formatUsd } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import {
   isShopRevalidatable,
   shopCardIssueReason,
@@ -38,6 +39,7 @@ export interface ShopOfferBarProps {
   onSubmit: () => void
   worldTimeMs: number
   nameForLine?: (line: { sku: string; instance_id?: string | null }) => string
+  nameForSku?: (sku: string) => string | undefined
 }
 
 export function ShopOfferBar({
@@ -59,6 +61,7 @@ export function ShopOfferBar({
   onSubmit,
   worldTimeMs,
   nameForLine,
+  nameForSku,
 }: ShopOfferBarProps) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   const yourOffer = preview ? preview.give_value_cents : hasTerms ? null : 0
@@ -73,6 +76,15 @@ export function ShopOfferBar({
   const issues = preview?.issues ?? []
   const revalidatable = isShopRevalidatable(preview)
   const ready = Boolean(preview?.can_execute) && !previewLoading && previewError == null
+  const resolvedLineName = (
+    line: { sku: string; instance_id?: string | null },
+    fallback: () => string,
+  ) =>
+    nameForLine?.(line) ??
+    (() => {
+      const mapped = nameForSku?.(line.sku)
+      return mapped ? itemDisplayName({ name: mapped, sku: line.sku }) : fallback()
+    })()
 
   return (
     <section
@@ -247,7 +259,7 @@ export function ShopOfferBar({
               <ul className="list-disc space-y-0.5 pl-4">
                 {changedLines.map((change, index) => (
                   <li key={`${change.reason}:${change.index}:${change.sku}:${index}`}>
-                    {shopChangeText(change)}
+                    {shopChangeText(change, nameForSku)}
                   </li>
                 ))}
               </ul>
@@ -275,7 +287,7 @@ export function ShopOfferBar({
                   key={`${issue.code}:${issue.sku ?? ''}:${issue.instance_id ?? ''}:${index}`}
                   data-issue-code={issue.code}
                 >
-                  {shopIssueLabel(issue)}
+                  {shopIssueLabel(issue, nameForSku)}
                 </li>
               ))}
             </ul>
@@ -301,7 +313,7 @@ export function ShopOfferBar({
                       >
                         <span className="min-w-0">
                           <span className="block truncate text-text2">
-                            {nameForLine?.(line) ?? shopGiveLineLabel(line)}
+                            {resolvedLineName(line, () => shopGiveLineLabel(line))}
                           </span>
                           <span className="num text-text3">
                             ×{formatQty(line.qty)} · {formatUsd(line.unit_value_cents)} each
@@ -338,7 +350,7 @@ export function ShopOfferBar({
                         <div className="flex items-start justify-between gap-2">
                           <span className="min-w-0">
                             <span className="block truncate text-text2">
-                              {nameForLine?.(line) ?? shopReceiveLineLabel(line)}
+                              {resolvedLineName(line, () => shopReceiveLineLabel(line))}
                             </span>
                             <span className="num text-text3">
                               ×{formatQty(line.qty)} · {formatUsd(line.unit_price_cents)} each

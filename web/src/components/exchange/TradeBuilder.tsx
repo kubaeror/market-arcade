@@ -9,6 +9,7 @@ import { useTradeOffer } from '../../hooks/useTradeOffer'
 import { useExchangePartners, useTradeItems } from '../../hooks/venueQueries'
 import { isAvailableForNonMarket } from '../../lib/locks'
 import { filterTradableItems } from '../../lib/tradability'
+import { centsToInput } from '../../lib/format'
 import {
   DEFAULT_TRADE_FILTERS,
   parseTradeFilters,
@@ -198,10 +199,10 @@ export function TradeBuilder({
     offer.setGive(sanitizeGiveSelection(rawGive, inventoryQuery.data.items ?? [], nowMs))
     offer.setReceive(receive)
     offer.setProfileTopup(
-      existing.profile_topup_cents > 0 ? (existing.profile_topup_cents / 100).toFixed(2) : '',
+      existing.profile_topup_cents > 0 ? centsToInput(existing.profile_topup_cents) : '',
     )
     offer.setPartnerTopup(
-      existing.partner_topup_cents > 0 ? (existing.partner_topup_cents / 100).toFixed(2) : '',
+      existing.partner_topup_cents > 0 ? centsToInput(existing.partner_topup_cents) : '',
     )
     offer.setAutoCover(false)
     offer.setMessage(existing.message ?? '')

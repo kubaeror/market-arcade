@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Eye, EyeOff, Gavel, History, Layers, RefreshCw } from 'lucide-react'
 
 import { errorMessage } from '../../api/client'
 import { lotsApi } from '../../api/endpoints'
 import type { LotView } from '../../api/types'
+import { useCatalogNames } from '../../hooks/useCatalogNames'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { useMyLots } from '../../hooks/venueQueries'
 import { lotTitle, shortRef } from '../../lib/actorLabels'
@@ -42,6 +43,14 @@ export function MyLotsPanel({
   const [tab, setTab] = useState<MyTab>('lots')
   const myQuery = useMyLots()
   const data = myQuery.data
+  const lotSkus = useMemo(
+    () => [
+      ...(data?.lots ?? []).flatMap((lot) => (lot.items ?? []).map((item) => item.sku)),
+      ...(data?.watching ?? []).flatMap((lot) => (lot.items ?? []).map((item) => item.sku)),
+    ],
+    [data?.lots, data?.watching],
+  )
+  const lotNames = useCatalogNames(lotSkus)
 
   const unwatchMutation = useMutation({
     mutationFn: async (lot: LotView) => lotsApi.watch(lot.id, false),
@@ -103,7 +112,7 @@ export function MyLotsPanel({
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
             {lots.map((lot) => (
-              <MyLotCard key={lot.id} lot={lot} profileId={profileId} nowMs={worldTimeMs} onOpen={() => onOpenLot(lot.id)} />
+              <MyLotCard key={lot.id} lot={lot} names={lotNames} profileId={profileId} nowMs={worldTimeMs} onOpen={() => onOpenLot(lot.id)} />
             ))}
           </div>
         ))}
@@ -196,7 +205,7 @@ export function MyLotsPanel({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="truncate font-display text-xs font-semibold text-text">
-                        {lotTitle(lot)}
+                        {lotTitle(lot, lotNames)}
                       </p>
                       <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
                       <Badge tone="outline">{lotKindLabel(lot.kind)}</Badge>
@@ -242,11 +251,13 @@ export function MyLotsPanel({
 
 function MyLotCard({
   lot,
+  names,
   profileId,
   nowMs,
   onOpen,
 }: {
   lot: LotView
+  names: ReadonlyMap<string, string>
   profileId: string
   nowMs: number
   onOpen: () => void
@@ -257,7 +268,7 @@ function MyLotCard({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <p className="truncate font-display text-xs font-semibold text-text">{lotTitle(lot)}</p>
+            <p className="truncate font-display text-xs font-semibold text-text">{lotTitle(lot, names)}</p>
             <Badge tone={lotStatusTone(lot.status)}>{lotStatusLabel(lot.status)}</Badge>
             <Badge tone="outline">{lotKindLabel(lot.kind)}</Badge>
           </div>

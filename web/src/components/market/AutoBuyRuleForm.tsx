@@ -65,10 +65,11 @@ export function AutoBuyRuleForm({
     [itemsQuery.data?.items],
   )
   const targetLabel =
+    (lookupItem
+      ? itemDisplayName({ name: lookupItem.name, base_name: lookupItem.base_name, sku: lookupItem.sku })
+      : '') ||
     form.targetLabel ||
-    (lookupItem ? itemDisplayName({ name: lookupItem.name, base_name: lookupItem.base_name, sku: lookupItem.sku }) : '') ||
-    form.sku ||
-    form.baseId
+    (form.sku ? 'Loading target…' : form.baseId ? 'All variants · Loading item…' : '')
 
   const chooseSku = (item: MarketItemSummary) => {
     patch({
@@ -422,7 +423,7 @@ export function AutoBuyRuleForm({
             <input
               type="number"
               min="0"
-              max="4"
+              max="5"
               step="1"
               inputMode="numeric"
               value={form.minStickers}
@@ -435,7 +436,7 @@ export function AutoBuyRuleForm({
             <input
               type="number"
               min="0"
-              max="4"
+              max="5"
               step="1"
               inputMode="numeric"
               value={form.maxStickers}
@@ -460,11 +461,11 @@ export function AutoBuyRuleForm({
               Sticker that must be applied to the instance.
             </span>
           </div>
-          <FilterField label="Required sticker slot" hint="Optional 0–3.">
+          <FilterField label="Required sticker slot" hint="Optional 0–4.">
             <input
               type="number"
               min="0"
-              max="3"
+              max="4"
               step="1"
               inputMode="numeric"
               value={form.requiredStickerSlot}

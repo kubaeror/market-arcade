@@ -2,6 +2,7 @@
 //! signals and profile notifications.
 
 use domain::enums::{LockKind, TradePlatform, Venue};
+use domain::format_usd_cents;
 
 use crate::error::WorldError;
 use crate::market::candles::update_candle;
@@ -58,6 +59,7 @@ struct SkuTradeUpdate<'a> {
 }
 
 impl crate::world::World {
+    #[allow(clippy::too_many_lines)]
     fn transfer_sold_units(
         &mut self,
         params: &FillParams<'_>,
@@ -72,6 +74,17 @@ impl crate::world::World {
                         .instances
                         .get(&id)
                         .map(|instance| instance.owner_id.clone());
+                    if let Some(old_owner) = old_owner.as_deref()
+                        && old_owner != params.buyer_id
+                    {
+                        self.record_supply_transfer(
+                            params.sku,
+                            1,
+                            old_owner,
+                            params.buyer_id,
+                            Some(&id),
+                        )?;
+                    }
                     let instance = self.inventory.instances.get_mut(&id).ok_or_else(|| {
                         WorldError::InsufficientItems {
                             sku: params.sku.to_string(),
@@ -90,7 +103,6 @@ impl crate::world::World {
                     instance.cost_basis_cents = params.unit_price_cents;
                     instance.preserve_origin_before_transfer();
                     instance.source = "market".to_string();
-                    instance.promo_purchase = false;
                     if let Some(old_owner) = old_owner {
                         self.inventory.on_instance_owner_changed(&id, &old_owner);
                     }
@@ -109,18 +121,63 @@ impl crate::world::World {
                     .first()
                     .map(|lot| lot.origin_source.as_str())
                     .filter(|origin| !origin.is_empty())
-                    .unwrap_or("market");
-                self.mint_stack_with_origin_scoped(
-                    params.buyer_id,
+                    .unwrap_or("market")
+                    .to_string();
+                // Escrowed stack units were already minted and remain live
+                // while in the order escrow; a fill transfers their ownership
+                // bucket instead of minting new supply. Preserve the permanent
+                // promo-purchase taint so a promo unit resold through Market can
+                // never be flipped back to Vault buyback for a riskless profit.
+                self.record_supply_transfer(
                     params.sku,
                     params.qty,
-                    params.gross_cents,
-                    "market",
-                    origin,
-                    Some(unlock_at_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::Market.acquisition_lock_scope(),
+                    params.seller_id,
+                    params.buyer_id,
+                    None,
                 )?;
+                let mut groups: Vec<(bool, Vec<crate::inventory::StackLot>)> = Vec::new();
+                for lot in lots {
+                    if let Some((_, group)) = groups
+                        .iter_mut()
+                        .find(|(promo, _)| *promo == lot.promo_purchase)
+                    {
+                        group.push(lot);
+                    } else {
+                        groups.push((lot.promo_purchase, vec![lot]));
+                    }
+                }
+                let total_qty = params.qty.max(1);
+                let mut allocated_basis = 0_i64;
+                for (index, (promo_purchase, group)) in groups.iter().enumerate() {
+                    let group_qty: u64 = group.iter().map(|lot| lot.qty).sum();
+                    if group_qty == 0 {
+                        continue;
+                    }
+                    let basis = if index + 1 == groups.len() {
+                        params.gross_cents.saturating_sub(allocated_basis)
+                    } else {
+                        let share = crate::valuation::mul_div_sat(
+                            params.gross_cents,
+                            i64::try_from(group_qty).unwrap_or(i64::MAX),
+                            i64::try_from(total_qty).unwrap_or(i64::MAX),
+                        );
+                        allocated_basis = allocated_basis.saturating_add(share);
+                        share
+                    };
+                    self.construct_stack_with_metadata(crate::inventory::StackMintSpec {
+                        owner_id: params.buyer_id.to_string(),
+                        sku: params.sku.to_string(),
+                        qty: group_qty,
+                        cost_basis_total_cents: basis,
+                        source: "market".to_string(),
+                        origin_source: origin.clone(),
+                        unlock_at_ms: Some(unlock_at_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::Market.acquisition_lock_scope(),
+                        promo_purchase: *promo_purchase,
+                        ..crate::inventory::StackMintSpec::default()
+                    })?;
+                }
             }
         }
         Ok(())
@@ -141,23 +198,43 @@ impl crate::world::World {
         sold_units: SoldUnits,
     ) -> Result<TradeView, WorldError> {
         let fee_cents = self.seller_fee_cents(params.seller_id, params.gross_cents);
+        let order_ref = params.order_id.map(str::to_string);
         if params.maker_buy {
             self.consume_maker_buy_escrow(params.buyer_id, params.gross_cents);
-        } else {
-            self.debit_taker_cash(
-                params.buyer_id,
+            crate::economy::credit_existing_account(
+                self,
+                params.seller_id,
+                domain::enums::Wallet::Market,
                 params.gross_cents,
-                params.order_id.map(str::to_string),
+                crate::ledger::LedgerKind::MarketSettlement,
+                order_ref.clone(),
+                "Market sell fill",
+                params.now_ms,
+            )?;
+        } else {
+            crate::economy::post_transfer(
+                self,
+                params.buyer_id,
+                params.seller_id,
+                domain::enums::Wallet::Market,
+                params.gross_cents,
+                crate::ledger::LedgerKind::MarketSettlement,
+                order_ref.clone(),
+                "Market fill",
                 params.now_ms,
             )?;
         }
-        self.credit_seller(
-            params.seller_id,
-            params.gross_cents,
-            fee_cents,
-            params.order_id.map(str::to_string),
-            params.now_ms,
-        );
+        if fee_cents > 0 {
+            crate::economy::post_fee_to_house(
+                self,
+                params.seller_id,
+                domain::enums::Wallet::Market,
+                fee_cents,
+                order_ref,
+                "Market seller fee",
+                params.now_ms,
+            )?;
+        }
         let unlock_at_ms = self.purchase_unlock_at_ms();
         let sold_basis_cents = match &sold_units {
             SoldUnits::Instances(ids) => ids
@@ -233,6 +310,8 @@ impl crate::world::World {
         self.emit_fill_signals(&entry, params, fee_cents, trade_id);
         self.notify_fill_profiles(params, &entry, fee_cents, params.now_ms);
         self.record_fill_progress(params, &entry, fee_cents, sold_basis_cents, &sold_sources);
+        self.refresh_agent_accounting_if_bot(params.buyer_id);
+        self.refresh_agent_accounting_if_bot(params.seller_id);
         Ok(TradeView {
             tape_id: entry.id,
             trade_id,
@@ -243,7 +322,9 @@ impl crate::world::World {
             gross_cents: entry.gross_cents,
             fee_cents,
             buyer_id: entry.buyer_id,
+            buyer_label: entry.buyer_label,
             seller_id: entry.seller_id,
+            seller_label: entry.seller_label,
             side: params.side,
             order_id: entry.order_id,
             maker_order_id: entry.maker_order_id,
@@ -360,11 +441,12 @@ impl crate::world::World {
         now_ms: i64,
     ) {
         let world_time_ms = self.world_time_ms;
+        let item_name = self.player_item_name(params.sku);
         let text = format!(
-            "Traded {} x {} at {} cents (order {}).",
+            "Traded {} x {} at {} (order {}).",
             params.qty,
-            params.sku,
-            params.unit_price_cents,
+            item_name,
+            format_usd_cents(params.unit_price_cents),
             params.order_id.unwrap_or("-")
         );
         if let Some(profile) = self.profile_mut(params.buyer_id) {
@@ -374,8 +456,10 @@ impl crate::world::World {
                 "market_fill",
                 "Purchase filled",
                 &format!(
-                    "Bought {} x {} at {} cents.",
-                    entry.qty, entry.sku, entry.unit_price_cents
+                    "Bought {} x {} at {}.",
+                    entry.qty,
+                    item_name,
+                    format_usd_cents(entry.unit_price_cents)
                 ),
             );
             profile.push_journal(now_ms, world_time_ms, "market_trade", &text);
@@ -387,8 +471,11 @@ impl crate::world::World {
                 "market_fill",
                 "Sale filled",
                 &format!(
-                    "Sold {} x {} at {} cents (fee {} cents).",
-                    entry.qty, entry.sku, entry.unit_price_cents, fee_cents
+                    "Sold {} x {} at {} (fee {}).",
+                    entry.qty,
+                    item_name,
+                    format_usd_cents(entry.unit_price_cents),
+                    format_usd_cents(fee_cents)
                 ),
             );
             profile.push_journal(now_ms, world_time_ms, "market_trade", &text);
@@ -416,6 +503,7 @@ impl crate::world::World {
             .max(1);
         let seed = self.market.require_seed(update.sku)?.clone();
         let state = self.market.ensure_state(update.sku)?;
+        state.last_dynamics_tick = tick_index;
         state.last_price_cents = Some(update.unit_price_cents);
         state.last_trade_time_ms = Some(world_time_ms);
         state.volume_qty = state.volume_qty.saturating_add(update.qty);

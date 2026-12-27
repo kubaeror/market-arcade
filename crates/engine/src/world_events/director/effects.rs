@@ -9,6 +9,25 @@ mod effects_kinds;
 mod effects_market;
 
 impl World {
+    /// Public idempotent event-channel application hook: applies an existing
+    /// event instance at most once. Returns `true` only when channels were
+    /// newly applied (used by tests/replay guards).
+    pub fn apply_event_channels_once(&mut self, event_id: &str) -> bool {
+        if !self
+            .world_events
+            .events
+            .iter()
+            .any(|event| event.id == event_id)
+        {
+            return false;
+        }
+        if self.world_events.applied_event_ids.contains(event_id) {
+            return false;
+        }
+        self.apply_event_instance(event_id);
+        true
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn apply_event_instance(&mut self, event_id: &str) {
         let Some(event) = self
@@ -20,8 +39,20 @@ impl World {
         else {
             return;
         };
+        // Double-application guard: event channels (supply minting, shocks,
+        // promo creation, signals) must apply at most once per event instance.
+        if !self
+            .world_events
+            .applied_event_ids
+            .insert(event_id.to_string())
+        {
+            return;
+        }
         if event.tier == "world" {
             self.apply_world_event(&event);
+            if let Some(updated) = self.world_events.active_event(event_id).cloned() {
+                self.publish_event_signal(&updated);
+            }
             return;
         }
         let serial = self
@@ -79,6 +110,7 @@ impl World {
             .cloned();
         if let Some(updated_event) = updated {
             let _ = self.publish_event_article(&updated_event, event.start_at_ms);
+            self.publish_event_signal(&updated_event);
         }
     }
 }

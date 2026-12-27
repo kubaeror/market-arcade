@@ -110,10 +110,13 @@ pub struct TradeQuery {
     pub favorite_skus: Option<Vec<String>>,
     /// Sort key.
     pub sort: TradeSort,
-    /// 1-based page number.
+    /// 1-based page number (derived from `offset`/`per_page` when offset set).
     pub page: usize,
     /// Page size.
     pub per_page: usize,
+    /// Explicit zero-based item offset (shared opaque cursor offset); when
+    /// `None`, legacy `(page - 1) * per_page` is used.
+    pub offset: Option<usize>,
 }
 
 impl Default for TradeQuery {
@@ -141,6 +144,7 @@ impl Default for TradeQuery {
             sort: TradeSort::Default,
             page: 1,
             per_page: 24,
+            offset: None,
         }
     }
 }
@@ -214,6 +218,13 @@ pub struct TradeInventoryItem {
     pub stickers: Vec<TradeStickerPreview>,
     /// Number of applied stickers.
     pub sticker_count: usize,
+    /// Sticker slots allowed on this SKU (5 for eligible weapon skins; 0 for
+    /// knives, gloves, agents and stacks).
+    #[serde(default)]
+    pub sticker_slots: u8,
+    /// Remaining legal sticker slots.
+    #[serde(default)]
+    pub sticker_slots_free: u8,
     /// Fair value per unit in cents.
     pub fvm_cents: i64,
     /// Simulated Steam reference price per unit in cents.

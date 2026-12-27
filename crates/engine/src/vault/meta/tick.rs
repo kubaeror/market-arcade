@@ -121,14 +121,18 @@ impl crate::world::World {
         self.ensure_vault_meta_initialized();
         self.apply_vault_meta_events();
         // Mean reversion across popularity maps (no allocation per SKU).
-        for map in [
-            &mut self.vault.meta.category_bps,
-            &mut self.vault.meta.collection_bps,
-            &mut self.vault.meta.family_bps,
-            &mut self.vault.meta.weapon_bps,
-        ] {
-            for value in map.values_mut() {
-                *value = mean_revert_popularity(*value);
+        {
+            let vault = &mut *self.vault;
+            let meta = &mut vault.meta;
+            for map in [
+                &mut meta.category_bps,
+                &mut meta.collection_bps,
+                &mut meta.family_bps,
+                &mut meta.weapon_bps,
+            ] {
+                for value in map.values_mut() {
+                    *value = mean_revert_popularity(*value);
+                }
             }
         }
         let now = self.world_time_ms;
@@ -143,9 +147,9 @@ impl crate::world::World {
         let market = &self.market;
         let seed = self.seed;
         let vault_rules = &self.rules.vault;
-        let vault = &mut self.vault;
-        let meta = &vault.meta;
+        let vault = &mut *self.vault;
         let skus = &mut vault.skus;
+        let meta = &vault.meta;
         // All popularity components (category, collection, family, weapon)
         // are determined by the base item, so compute one composite per base
         // (~550) instead of four lookups per SKU (~4k).

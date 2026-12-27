@@ -6,10 +6,17 @@ use axum::Router;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
-use engine::credit::{CreditBorrowRequest, CreditCollateralRequest, CreditRepayRequest};
+use engine::credit::{
+    CreditBorrowRequest, CreditCollateralRequest, CreditRepayRequest, InterbankDrawRequest,
+    InterbankLoan, InterbankOffer, InterbankOfferRequest, InterbankRepayRequest, InterbankState,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::dto::credit::{
+    InterbankLoanResponse, InterbankLoanView, InterbankOfferResponse, InterbankOfferView,
+    InterbankView, InterbankViewResponse,
+};
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
 use crate::extract::ApiJson;
@@ -32,6 +39,14 @@ pub fn router() -> Router<AppState> {
         .route("/credit/collateral/add", post(collateral_add))
         .route("/credit/collateral/remove", post(collateral_remove))
         .route("/credit/history", get(get_history))
+        .route("/credit/interbank", get(get_interbank))
+        .route("/credit/interbank/offer", post(open_interbank_offer))
+        .route(
+            "/credit/interbank/offer/cancel",
+            post(cancel_interbank_offer),
+        )
+        .route("/credit/interbank/draw", post(draw_interbank_loan))
+        .route("/credit/interbank/repay", post(repay_interbank_loan))
 }
 
 #[derive(Debug, Deserialize)]
@@ -325,4 +340,224 @@ async fn collateral_remove(
 async fn broadcast_revision(state: &AppState, reason: &str) {
     let world = state.world.lock().await;
     broadcast_market_revision(state, &world, reason);
+}
+
+fn interbank_offer_view(
+    world: &engine::world::World,
+    offer: &InterbankOffer,
+) -> InterbankOfferView {
+    InterbankOfferView {
+        id: offer.id.clone(),
+        lender_label: engine::economy::public_actor_label(world, &offer.lender_actor),
+        original_amount_cents: offer.original_amount_cents,
+        remaining_cents: offer.remaining_cents,
+        daily_rate_bps: offer.daily_rate_bps,
+        tenor_days: offer.tenor_days,
+        max_ltv_bps: offer.max_ltv_bps,
+        created_at_ms: offer.created_at_ms,
+        active: offer.active,
+    }
+}
+
+fn interbank_loan_view(world: &engine::world::World, loan: &InterbankLoan) -> InterbankLoanView {
+    let (collateral_value_cents, _) = world.interbank_loan_collateral_value(loan);
+    InterbankLoanView {
+        id: loan.id.clone(),
+        lender_label: engine::economy::public_actor_label(world, &loan.lender_actor),
+        borrower_label: engine::economy::public_actor_label(world, &loan.borrower_actor),
+        principal_cents: loan.principal_cents,
+        accrued_interest_cents: loan.accrued_interest_cents,
+        debt_cents: loan.debt_cents(),
+        daily_rate_bps: loan.daily_rate_bps,
+        opened_at_ms: loan.opened_at_ms,
+        due_at_ms: loan.due_at_ms,
+        status: loan.status.clone(),
+        collateral_instance_count: loan.collateral_instances.len(),
+        collateral_stack_count: loan.collateral_stacks.len(),
+        collateral_value_cents,
+        written_off_cents: loan.written_off_cents,
+        closed_at_ms: loan.closed_at_ms,
+    }
+}
+
+/// Builds a session-scoped interbank view (public labels only; loans filtered
+/// to the requesting actor as lender or borrower).
+fn interbank_view_for(world: &engine::world::World, viewer: &str) -> InterbankView {
+    let cfg = &world.rules.credit.interbank;
+    let state: &InterbankState = &world.credit.interbank;
+    let mut offers: Vec<InterbankOfferView> = state
+        .offers
+        .values()
+        .filter(|offer| offer.active && offer.remaining_cents > 0)
+        .map(|offer| interbank_offer_view(world, offer))
+        .collect();
+    offers.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut loans: Vec<InterbankLoanView> = state
+        .loans
+        .values()
+        .filter(|loan| loan.lender_actor == viewer || loan.borrower_actor == viewer)
+        .map(|loan| interbank_loan_view(world, loan))
+        .collect();
+    loans.sort_by(|a, b| a.id.cmp(&b.id));
+    InterbankView {
+        enabled: cfg.enabled,
+        agent_hooks_enabled: cfg.agent_hooks_enabled,
+        require_collateral: cfg.require_collateral,
+        min_daily_rate_bps: i64::try_from(cfg.min_daily_rate_bps).unwrap_or(10),
+        max_daily_rate_bps: i64::try_from(cfg.max_daily_rate_bps).unwrap_or(1_000),
+        max_risk_premium_bps: i64::try_from(cfg.max_risk_premium_bps).unwrap_or(300),
+        max_ltv_bps: i64::try_from(cfg.max_ltv_bps).unwrap_or(6_000),
+        liquidation_ltv_bps: i64::try_from(cfg.liquidation_ltv_bps).unwrap_or(8_000),
+        max_tenor_days: cfg.max_tenor_days,
+        min_principal_cents: cfg.min_principal_cents,
+        max_principal_cents: cfg.max_principal_cents,
+        house_fee_bps: i64::try_from(cfg.house_fee_bps).unwrap_or(0),
+        offers,
+        loans,
+        total_principal_lent_cents: state.total_principal_lent_cents,
+        total_interest_paid_cents: state.total_interest_paid_cents,
+        total_house_fees_cents: state.total_house_fees_cents,
+        total_repayments_cents: state.total_repayments_cents,
+        total_defaults: state.total_defaults,
+        total_liquidations: state.total_liquidations,
+        total_bad_debt_cents: state.total_bad_debt_cents,
+    }
+}
+
+async fn get_interbank(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<InterbankViewResponse>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let world = state.world.lock().await;
+    let owner = verified_read_owner(&world, &claims)?;
+    Ok(Json(InterbankViewResponse {
+        revision: world.revision,
+        world_time_ms: world.world_time_ms,
+        interbank: interbank_view_for(&world, &owner),
+    }))
+}
+
+async fn open_interbank_offer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<InterbankOfferRequest>,
+) -> Result<Json<InterbankOfferResponse>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let now = now_ms();
+    let (offer, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let offer = world
+                .open_interbank_offer(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(offer)
+        })
+        .await?;
+    broadcast_revision(&state, "credit_interbank_offer").await;
+    let world = state.world.lock().await;
+    let view = interbank_offer_view(&world, &offer);
+    drop(world);
+    Ok(Json(InterbankOfferResponse {
+        revision,
+        world_time_ms,
+        offer: view,
+        cancelled_offer_id: None,
+    }))
+}
+
+async fn cancel_interbank_offer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<serde_json::Value>,
+) -> Result<Json<InterbankOfferResponse>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let offer_id = request
+        .get("offer_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| ApiError::bad_request("invalid_request", "offer_id is required"))?
+        .to_string();
+    let now = now_ms();
+    let (cancelled, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            world
+                .cancel_interbank_offer(&owner, &offer_id, now)
+                .map_err(ApiError::from)?;
+            let offer = world
+                .credit
+                .interbank
+                .offers
+                .get(&offer_id)
+                .cloned()
+                .ok_or_else(ApiError::not_found)?;
+            Ok(offer)
+        })
+        .await?;
+    broadcast_revision(&state, "credit_interbank_offer_cancel").await;
+    let world = state.world.lock().await;
+    let view = interbank_offer_view(&world, &cancelled);
+    drop(world);
+    Ok(Json(InterbankOfferResponse {
+        revision,
+        world_time_ms,
+        offer: view,
+        cancelled_offer_id: Some(offer_id),
+    }))
+}
+
+async fn draw_interbank_loan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<InterbankDrawRequest>,
+) -> Result<Json<InterbankLoanResponse>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let now = now_ms();
+    let (loan, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let loan = world
+                .draw_interbank_loan(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(loan)
+        })
+        .await?;
+    broadcast_revision(&state, "credit_interbank_draw").await;
+    let world = state.world.lock().await;
+    let view = interbank_loan_view(&world, &loan);
+    drop(world);
+    Ok(Json(InterbankLoanResponse {
+        revision,
+        world_time_ms,
+        loan: view,
+    }))
+}
+
+async fn repay_interbank_loan(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<InterbankRepayRequest>,
+) -> Result<Json<InterbankLoanResponse>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let now = now_ms();
+    let (loan, revision, world_time_ms) = state
+        .commit_mutation(|world| {
+            let owner = verified_owner(world, &claims)?;
+            let loan = world
+                .repay_interbank_loan(&owner, &request, now)
+                .map_err(ApiError::from)?;
+            Ok(loan)
+        })
+        .await?;
+    broadcast_revision(&state, "credit_interbank_repay").await;
+    let world = state.world.lock().await;
+    let view = interbank_loan_view(&world, &loan);
+    drop(world);
+    Ok(Json(InterbankLoanResponse {
+        revision,
+        world_time_ms,
+        loan: view,
+    }))
 }

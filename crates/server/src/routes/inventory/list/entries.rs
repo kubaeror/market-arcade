@@ -32,6 +32,59 @@ fn container_ev_per_open(state: &AppState, world: &engine::world::World, sku: &s
     Some(ev)
 }
 
+fn promo_capped_buyback(
+    world: &engine::world::World,
+    quoted_cents: i64,
+    cost_basis_cents: i64,
+    qty: u64,
+) -> Option<i64> {
+    let min_margin = i64::try_from(world.rules.vault.min_buyback_margin_bps)
+        .unwrap_or(300)
+        .clamp(0, 9_999);
+    let min_buyback = world.rules.vault.pricing.min_buyback_cents.max(1);
+    let total_cap = engine::vault::buyback_guard_cap(cost_basis_cents, min_margin);
+    let units = i64::try_from(qty.max(1)).unwrap_or(1);
+    let cap_unit = total_cap / units;
+    let capped = quoted_cents.min(cap_unit);
+    if capped < min_buyback {
+        None
+    } else {
+        Some(capped)
+    }
+}
+
+fn instance_buyback_cents(
+    world: &engine::world::World,
+    profile_id: &str,
+    instance_id: &str,
+) -> Option<i64> {
+    let item = world.inventory.instances.get(instance_id)?;
+    let quoted = engine::vault::instance_quote(world, item, Some(profile_id))
+        .ok()?
+        .buyback_cents?;
+    if item.promo_purchase {
+        promo_capped_buyback(world, quoted, item.cost_basis_cents, 1)
+    } else {
+        Some(quoted)
+    }
+}
+
+fn stack_buyback_cents(
+    world: &engine::world::World,
+    profile_id: &str,
+    stack_id: &str,
+) -> Option<i64> {
+    let stack = world.inventory.stacks.get(stack_id)?;
+    let quoted = engine::vault::sku_quote(world, &stack.sku, Some(profile_id))
+        .ok()?
+        .buyback_cents?;
+    if stack.promo_purchase {
+        promo_capped_buyback(world, quoted, stack.cost_basis_total_cents, stack.qty)
+    } else {
+        Some(quoted)
+    }
+}
+
 #[allow(clippy::too_many_lines)]
 pub(super) fn build_entries(
     state: &AppState,
@@ -83,6 +136,19 @@ pub(super) fn build_entries(
         };
         let effective_locker_id = item.locker_id.clone().or_else(|| main_locker_id.clone());
         let meta = world.catalog.sku(&item.sku);
+        let sticker_slots =
+            engine::items::stickers::sticker_slots_for_sku(&world.catalog, &item.sku);
+        let sticker_slots_used =
+            engine::items::stickers::sticker_slots_used_for(sticker_slots, &item.stickers);
+        let sticker_slots_free = sticker_slots.saturating_sub(sticker_slots_used);
+        let legal_stickers: Vec<engine::inventory::AppliedSticker> = {
+            let mut seen = std::collections::BTreeSet::new();
+            item.stickers
+                .iter()
+                .filter(|sticker| sticker.slot < sticker_slots && seen.insert(sticker.slot))
+                .cloned()
+                .collect()
+        };
         let float_view = FloatViewFields::for_sku(
             Some(item.float_micro),
             meta,
@@ -119,11 +185,13 @@ pub(super) fn build_entries(
             edition: item.edition.clone(),
             pattern_label: item.pattern_label.clone(),
             pattern_tier: item.pattern_tier.clone(),
-            stickers: item.stickers.clone(),
+            stickers: legal_stickers.clone(),
             sticker_previews: engine::items::stickers::sticker_previews_for_instance(
                 world,
-                &item.stickers,
+                &legal_stickers,
             ),
+            sticker_slots,
+            sticker_slots_free,
             locked: item.locked,
             lock_scope: item.lock_scope.as_str().to_string(),
             locked_market: item.locked_market,
@@ -154,6 +222,7 @@ pub(super) fn build_entries(
             container_opens_available: None,
             container_ev_per_open_cents: None,
             promo_purchase: item.promo_purchase,
+            buyback_cents: instance_buyback_cents(world, profile_id, &item.id),
             tradable: item.tradable,
         });
     }
@@ -230,6 +299,8 @@ pub(super) fn build_entries(
             pattern_tier: None,
             stickers: Vec::new(),
             sticker_previews: Vec::new(),
+            sticker_slots: 0,
+            sticker_slots_free: 0,
             locked: stack.locked,
             lock_scope: stack.lock_scope.as_str().to_string(),
             locked_market: stack.locked_market,
@@ -260,6 +331,7 @@ pub(super) fn build_entries(
             container_opens_available: opens_available,
             container_ev_per_open_cents: ev,
             promo_purchase: stack.promo_purchase,
+            buyback_cents: stack_buyback_cents(world, profile_id, &stack.id),
             tradable: stack.tradable,
         });
     }

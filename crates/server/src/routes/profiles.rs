@@ -43,7 +43,7 @@ pub async fn list_profiles(State(state): State<AppState>) -> Json<ProfilesRespon
             .profiles
             .iter()
             .filter(|profile| !profile.retired)
-            .map(profile_summary)
+            .map(|profile| profile_summary(&world, profile))
             .collect::<Vec<_>>();
         (items, session_info(&world), world.revision)
     };
@@ -108,7 +108,11 @@ pub async fn create_profile(
                 }
                 Err(err) => return Err(err.into()),
             };
-            Ok((profile.id.clone(), profile_summary(&profile)))
+            let (profile_id, profile) = {
+                let view = profile_summary(world, &profile);
+                (profile.id.clone(), view)
+            };
+            Ok((profile_id, profile))
         })
         .await?;
     state.broadcast(json!({

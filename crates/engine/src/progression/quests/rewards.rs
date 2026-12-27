@@ -111,26 +111,17 @@ pub fn apply_reward(
             let scaled =
                 crate::valuation::mul_div_sat(base, cash_multiplier(world, profile_id), 1_000_000)
                     .max(1);
-            let balance_after = {
-                let profile = world
-                    .profile_mut(profile_id)
-                    .ok_or(WorldError::ProfileNotFound)?;
-                let slot = profile.balances.get_mut(wallet);
-                *slot = slot.saturating_add(scaled);
-                profile.external_inflow_cents =
-                    profile.external_inflow_cents.saturating_add(scaled);
-                *slot
-            };
-            world.push_ledger(
+            crate::economy::fund_external_contribution_with_ledger(
+                world,
                 profile_id,
                 wallet,
                 scaled,
-                balance_after,
+                crate::economy::ExternalFundingKind::Other,
                 LedgerKind::QuestCashReward,
                 Some(source_id.to_string()),
                 "Quest cash reward",
                 now_ms,
-            );
+            )?;
             crate::progression::emit_progression_signal(
                 world,
                 MibSignal::CapitalFlow {
@@ -333,7 +324,7 @@ pub fn apply_rewards(
         let mut parts = Vec::new();
         if !summary.cash.is_empty() {
             let total: i64 = summary.cash.iter().map(|grant| grant.amount_cents).sum();
-            parts.push(format!("cash {total} cents"));
+            parts.push(format!("cash {}", domain::format_usd_cents(total)));
         }
         if summary.xp > 0 {
             parts.push(format!("{} XP", summary.xp));

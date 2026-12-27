@@ -105,6 +105,7 @@ pub struct SseHub {
     connections_total: AtomicU64,
     resyncs_total: AtomicU64,
     replayed_events_total: AtomicU64,
+    coalesced_events_total: AtomicU64,
 }
 
 /// What the hub should send immediately for a new SSE connection.
@@ -168,6 +169,7 @@ impl SseHub {
             connections_total: AtomicU64::new(0),
             resyncs_total: AtomicU64::new(0),
             replayed_events_total: AtomicU64::new(0),
+            coalesced_events_total: AtomicU64::new(0),
         }
     }
 
@@ -252,6 +254,18 @@ impl SseHub {
             self.replayed_events_total
                 .fetch_add(u64::try_from(count).unwrap_or(u64::MAX), Ordering::Relaxed);
         }
+    }
+
+    /// Records one buffered coalescible event dropped in favour of a newer one
+    /// for a live subscriber (the final revision is always delivered).
+    pub fn record_coalesced_event(&self) {
+        self.coalesced_events_total.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Total buffered coalescible events merged for live subscribers.
+    #[must_use]
+    pub fn coalesced_events_total(&self) -> u64 {
+        self.coalesced_events_total.load(Ordering::Relaxed)
     }
 
     fn lock_inner(&self) -> std::sync::MutexGuard<'_, HubInner> {
@@ -439,6 +453,41 @@ struct LiveState {
     state: AppState,
     last_sent_seq: u64,
     skip_until_seq: u64,
+    pending: Option<StampedEvent>,
+}
+
+/// Revision/tick events explicitly marked `"coalesce": true` may be collapsed
+/// for a live subscriber when a burst is already buffered in its receiver.
+/// Non-revision events and unmarked legacy events are always delivered
+/// individually, and the replay ring keeps every published event.
+fn is_coalescible(event: &StampedEvent) -> bool {
+    event
+        .payload
+        .get("coalesce")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        && matches!(
+            event.payload.get("type").and_then(Value::as_str),
+            Some("revision" | "tick")
+        )
+}
+
+async fn lag_resync(live: &mut LiveState, reason: &str) -> Event {
+    let (fresh_receiver, latest_seq) = live.state.event_hub.subscribe_live();
+    let target_seq = latest_seq.max(live.last_sent_seq);
+    let boundary_id = live.state.event_hub.event_id(target_seq);
+    live.state.event_hub.record_resync();
+    tracing::debug!(
+        reason,
+        latest_event_id = %boundary_id,
+        "sse resync_required"
+    );
+    let snapshot = resync_snapshot(&live.state, reason, &boundary_id).await;
+    live.receiver = fresh_receiver;
+    live.skip_until_seq = target_seq;
+    live.last_sent_seq = target_seq;
+    live.pending = None;
+    resync_event(&boundary_id, &snapshot)
 }
 
 fn live_stream(
@@ -451,36 +500,53 @@ fn live_stream(
         state,
         last_sent_seq: start_after_seq,
         skip_until_seq: start_after_seq,
+        pending: None,
     };
     stream::unfold(initial_state, |mut live| async move {
         loop {
-            match live.receiver.recv().await {
-                Ok(event) => {
-                    if event.seq <= live.skip_until_seq || event.seq <= live.last_sent_seq {
-                        continue;
+            let mut current = if let Some(event) = live.pending.take() {
+                event
+            } else {
+                match live.receiver.recv().await {
+                    Ok(event) => event,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let resync = lag_resync(&mut live, "client_lagged").await;
+                        return Some((Ok(resync), live));
                     }
-                    live.last_sent_seq = event.seq;
-                    return Some((Ok(stamped_event(&event)), live));
+                    Err(broadcast::error::RecvError::Closed) => return None,
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => {
-                    let (fresh_receiver, latest_seq) = live.state.event_hub.subscribe_live();
-                    let target_seq = latest_seq.max(live.last_sent_seq);
-                    let boundary_id = live.state.event_hub.event_id(target_seq);
-                    live.state.event_hub.record_resync();
-                    tracing::debug!(
-                        reason = "client_lagged",
-                        latest_event_id = %boundary_id,
-                        "sse resync_required"
-                    );
-                    let snapshot =
-                        resync_snapshot(&live.state, "client_lagged", &boundary_id).await;
-                    live.receiver = fresh_receiver;
-                    live.skip_until_seq = target_seq;
-                    live.last_sent_seq = target_seq;
-                    return Some((Ok(resync_event(&boundary_id, &snapshot)), live));
-                }
-                Err(broadcast::error::RecvError::Closed) => return None,
+            };
+            if current.seq <= live.skip_until_seq || current.seq <= live.last_sent_seq {
+                continue;
             }
+            if is_coalescible(&current) {
+                loop {
+                    match live.receiver.try_recv() {
+                        Ok(next) => {
+                            if next.seq <= live.skip_until_seq || next.seq <= live.last_sent_seq {
+                                continue;
+                            }
+                            if is_coalescible(&next) {
+                                live.state.event_hub.record_coalesced_event();
+                                current = next;
+                                continue;
+                            }
+                            live.pending = Some(next);
+                            break;
+                        }
+                        Err(
+                            broadcast::error::TryRecvError::Empty
+                            | broadcast::error::TryRecvError::Closed,
+                        ) => break,
+                        Err(broadcast::error::TryRecvError::Lagged(_)) => {
+                            let resync = lag_resync(&mut live, "client_lagged").await;
+                            return Some((Ok(resync), live));
+                        }
+                    }
+                }
+            }
+            live.last_sent_seq = current.seq;
+            return Some((Ok(stamped_event(&current)), live));
         }
     })
 }

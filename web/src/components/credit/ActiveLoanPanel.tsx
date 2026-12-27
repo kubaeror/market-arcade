@@ -4,7 +4,7 @@ import { AlertTriangle, CheckCircle2, Clock3, Wallet } from 'lucide-react'
 import type { CreditRepayPreview, CreditSummaryView } from '../../api/types'
 import { shortRef } from '../../lib/actorLabels'
 import { cn } from '../../lib/cn'
-import { formatRateBps, formatUsd, formatWorldTime, parseUsdToCents } from '../../lib/format'
+import { centsToInput, formatRateBps, formatUsd, formatWorldTime, parseUsdToCents } from '../../lib/format'
 import { creditErrorGuidance, formatLtvPercent, ltvTone } from '../../lib/credit'
 import { useCreditPreview, useCreditRepay } from '../../hooks/creditQueries'
 import { useDebouncedValue } from '../../hooks/useDebouncedValue'
@@ -222,7 +222,7 @@ export function ActiveLoanPanel({
                       setAmountInput(event.target.value)
                       setActionError(null)
                     }}
-                    placeholder={(loan.debt_cents / 100).toFixed(2)}
+                    placeholder={centsToInput(loan.debt_cents)}
                     className="num h-10 w-full bg-transparent px-2 text-sm text-text outline-none placeholder:text-text3"
                   />
                 </div>

@@ -4,12 +4,14 @@ use super::*;
 
 impl World {
     #[allow(clippy::too_many_lines)]
-    pub(super) fn bot_seed_inventory(
+    pub(super) fn bot_seed_inventory_with_containers(
         &mut self,
         actor_id: &str,
         archetype: &str,
         focus: &[String],
         goods_budget_cents: i64,
+        cached_containers: Option<&[String]>,
+        compact_initial: bool,
     ) -> (i64, i64) {
         // Returns (market_basis, vault_basis) spent from the goods budget.
         let mut remaining = goods_budget_cents.max(0);
@@ -21,16 +23,25 @@ impl World {
             // Keys are non-tradable (Vault retail/Armory only) and are never
             // seeded into bot inventories; unboxer bots buy them from Vault
             // retail when opening cases.
-            let mut containers: Vec<String> = self
-                .catalog
-                .skus
-                .iter()
-                .filter(|(sku, meta)| {
-                    meta.stackable && meta.category == "cases_capsules" && self.is_sku_tradable(sku)
-                })
-                .map(|(sku, _)| sku.clone())
-                .collect();
-            containers.sort();
+            let containers_owned;
+            let containers: &[String] = if let Some(cached) = cached_containers {
+                cached
+            } else {
+                let mut scanned: Vec<String> = self
+                    .catalog
+                    .skus
+                    .iter()
+                    .filter(|(sku, meta)| {
+                        meta.stackable
+                            && meta.category == "cases_capsules"
+                            && self.is_sku_tradable(sku)
+                    })
+                    .map(|(sku, _)| sku.clone())
+                    .collect();
+                scanned.sort();
+                containers_owned = scanned;
+                &containers_owned
+            };
             if let Some(sku) =
                 containers.get(usize::try_from(rng.below(containers.len() as u64)).unwrap_or(0))
             {
@@ -78,9 +89,8 @@ impl World {
                     }
                 }
             } else {
-                let count = if archetype == "market_maker"
-                    || archetype == "collector_fund"
-                    || archetype == "whale"
+                let count = if !compact_initial
+                    && matches!(archetype, "market_maker" | "collector_fund" | "whale")
                 {
                     2
                 } else {
@@ -139,37 +149,5 @@ impl World {
             }
         }
         (market_basis, vault_basis)
-    }
-
-    pub(super) fn bot_existing_inventory_basis(&self, actor_id: &str) -> i64 {
-        let mut total = 0i64;
-        for instance in self.inventory.instances.values() {
-            if instance.owner_id == actor_id {
-                total = total.saturating_add(instance.cost_basis_cents.max(0));
-            }
-        }
-        for stack in self.inventory.stacks.values() {
-            if stack.owner_id == actor_id && stack.qty > 0 {
-                total = total.saturating_add(stack.cost_basis_total_cents.max(0));
-            }
-        }
-        total
-    }
-
-    pub(super) fn bot_seeded_partner_actor(&self, archetype: &str) -> Option<String> {
-        let candidate = match archetype {
-            "collector_fund" => "bot_collector",
-            "flipper" => "bot_flipper",
-            "whale" => "bot_whale",
-            "sniper" => "bot_sniper",
-            _ => return None,
-        };
-        if self.venue_accounts.accounts.contains_key(candidate)
-            && !self.bots.bots.values().any(|bot| bot.actor_id == candidate)
-        {
-            Some(candidate.to_string())
-        } else {
-            None
-        }
     }
 }

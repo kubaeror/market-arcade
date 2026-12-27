@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "revision": 7,
+  "seed": 730,
+  "rng": {
+    "draws": 0,
+    "seed": 730
+  },
+  "created_at_ms": 1000000000000,
+  "world_time_ms": 1000000000000,
+  "last_clock_real_ms": 1000000000000,
+  "rules": {
+    "tick_ms": 300000,
+    "speed_presets": [
+      1,
+      5
+    ],
+    "default_speed": 1,
+    "offline_catchup_speed": 1,
+    "heartbeat_seconds": 10,
+    "inactive_end_seconds": 30,
+    "purchase_lock_ms": 1800000,
+    "reward_lock_ms": 21600000,
+    "offer_expiry_ms": 43200000,
+    "trade_lock_multiplier_default_bps": 10000,
+    "max_profiles": 12,
+    "difficulties": {
+      "casual": {
+        "starting_market_cents": 100000,
+        "starting_vault_cents": 100000,
+        "trust_multiplier_micro": 800000,
+        "quest_cash_reward_multiplier_micro": 1250000
+      },
+      "hardcore": {
+        "starting_market_cents": 10000,
+        "starting_vault_cents": 10000,
+        "trust_multiplier_micro": 1200000,
+        "quest_cash_reward_multiplier_micro": 800000
+      },
+      "standard": {
+        "starting_market_cents": 35000,
+        "starting_vault_cents": 35000,
+        "trust_multiplier_micro": 1000000,
+        "quest_cash_reward_multiplier_micro": 1000000
+      }
+    },
+    "lockers": {
+      "default_lockers": [],
+      "max_lockers": 12,
+      "max_auto_file_rules": 20
+    }
+  },
+  "catalog_version": "1.0.0",
+  "catalog_schema_version": 1,
+  "content_version": "1.0.0",
+  "profiles": [],
+  "next_profile_serial": 1,
+  "next_session_serial": 1,
+  "active_session": null,
+  "catalog": {
+    "legacy_derived_catalog": true
+  },
+  "market": {
+    "seeds": {
+      "legacy_derived_seed": {
+        "seed_price_cents": 100
+      }
+    }
+  }
+}

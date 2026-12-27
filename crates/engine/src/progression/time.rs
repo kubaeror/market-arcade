@@ -41,6 +41,50 @@ pub fn week_start_ms(world_time_ms: i64) -> i64 {
         .saturating_mul(DAY_MS.saturating_mul(WEEK_DAYS))
 }
 
+/// Milliseconds elapsed since the current game day boundary (`0..DAY_MS`).
+#[must_use]
+pub fn ms_into_day(world_time_ms: i64) -> i64 {
+    world_time_ms.rem_euclid(DAY_MS)
+}
+
+/// Fixed game-epoch weekday index (Monday = 0 .. Sunday = 6).
+///
+/// The game epoch is aligned with Unix UTC midnight where day 0 is Thursday
+/// (1970-01-01), so no host wall clock or local timezone participates.
+#[must_use]
+pub fn weekday_index(world_time_ms: i64) -> u8 {
+    let day_mod = world_time_ms.div_euclid(DAY_MS).rem_euclid(7);
+    u8::try_from((day_mod + 3).rem_euclid(7)).unwrap_or(0)
+}
+
+/// Whether the fixed game-epoch weekday is Saturday or Sunday.
+#[must_use]
+pub fn is_weekend(world_time_ms: i64) -> bool {
+    weekday_index(world_time_ms) >= 5
+}
+
+/// Season index for `season_days`-long fixed game seasons (0-based).
+#[must_use]
+pub fn season_index(world_time_ms: i64, season_days: u64) -> u64 {
+    let days = u64::try_from(world_time_ms.div_euclid(DAY_MS).max(0)).unwrap_or(0);
+    days / season_days.max(1)
+}
+
+/// Start timestamp of season `index` in milliseconds.
+#[must_use]
+pub fn season_start_ms(index: u64, season_days: u64) -> i64 {
+    let days = index.saturating_mul(season_days.max(1));
+    i64::try_from(days)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(DAY_MS)
+}
+
+/// End timestamp (exclusive) of season `index` in milliseconds.
+#[must_use]
+pub fn season_end_ms(index: u64, season_days: u64) -> i64 {
+    season_start_ms(index.saturating_add(1), season_days)
+}
+
 /// Rotation length in milliseconds for `rotation_weeks` weeks (min 1).
 #[must_use]
 pub fn rotation_ms(rotation_weeks: u8) -> i64 {

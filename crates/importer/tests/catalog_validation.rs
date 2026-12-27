@@ -34,10 +34,10 @@ fn assert_invalid(catalog: &Catalog, dir: &Path, needle: &str) {
 #[test]
 fn committed_catalog_validates_with_required_counts() {
     let summary = validate_data_dir(&data_dir()).unwrap();
-    assert_eq!(summary.base_items, 17_985);
-    assert_eq!(summary.skus, 38_346);
-    assert_eq!(summary.containers, 482);
-    assert_eq!(summary.images_referenced, 17_985);
+    assert_eq!(summary.base_items, 17_969);
+    assert_eq!(summary.skus, 38_330);
+    assert_eq!(summary.containers, 473);
+    assert_eq!(summary.images_referenced, 17_969);
     assert!(summary.keyless_containers >= 1);
     assert!(summary.key_required_cases >= 1);
     for (category, minimum) in importer::validate::MIN_CATEGORY_COUNTS {

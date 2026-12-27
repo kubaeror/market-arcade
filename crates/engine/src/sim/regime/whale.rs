@@ -130,6 +130,7 @@ impl World {
         skus.sort();
         skus.dedup();
         let selected: Vec<String> = skus.into_iter().take(MAX_FLOAT_ESTIMATES).collect();
+        let views = self.supply_float_views_for_skus(&selected);
         let index_map: std::collections::HashMap<&str, usize> = selected
             .iter()
             .enumerate()
@@ -156,14 +157,26 @@ impl World {
             }
         }
         for (sku, flow) in selected.into_iter().zip(flows) {
-            let estimated_float = self
-                .catalog
-                .sku(&sku)
-                .map_or(25, |meta| if meta.stackable { 500 } else { 25 });
+            let Some(supply) = views.get(&sku) else {
+                continue;
+            };
             let estimate = crate::sim::bots::FloatEstimate {
                 sku: sku.clone(),
-                estimated_float_units: estimated_float,
+                estimated_float_units: supply.float_units,
                 vault_stock_units: self.vault_stock_units(&sku),
+                minted_units: supply.minted_units,
+                burned_units: supply.burned_units,
+                live_units: supply.live_units,
+                player_units: supply.player_units,
+                agent_units: supply.agent_units,
+                house_units: supply.house_units,
+                venue_units: supply.venue_units,
+                unique_units: supply.unique_units,
+                escrowed_units: supply.escrowed_units,
+                locked_units: supply.locked_units,
+                collateral_units: supply.collateral_units,
+                float_units: supply.float_units,
+                lazy_baseline_units: supply.lazy_baseline_units,
                 recent_buy_units: flow.0,
                 recent_sell_units: flow.1,
                 volume_24h_cents: flow.2,

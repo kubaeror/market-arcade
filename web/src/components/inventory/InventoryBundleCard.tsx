@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   ChevronDown,
   ChevronUp,
   Clock3,
   ListChecks,
+  Minus,
+  Plus,
   ShieldCheck,
 } from 'lucide-react'
 
@@ -18,7 +20,13 @@ import {
   formatUsd,
 } from '../../lib/format'
 import type { InventoryTile } from '../../lib/inventory'
-import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
+import {
+  groupBySku,
+  selectGroupSubset,
+  type GroupSelectionMode,
+} from '../../lib/grouping'
+import { itemDisplayName } from '../../lib/skuDisplay'
+import { shortRef } from '../../lib/actorLabels'
 import {
   NON_TRADABLE_REASON,
   NOT_TRADABLE_LABEL,
@@ -41,6 +49,8 @@ export function InventoryBundleCard({
   onToggleTile,
   onOpenEntry,
   worldTimeMs,
+  onSelectSubset,
+  selectionMode = 'sell',
 }: {
   tile: InventoryTile
   layout: 'grid' | 'list'
@@ -50,12 +60,33 @@ export function InventoryBundleCard({
   onToggleTile: (tile: InventoryTile) => void
   onOpenEntry: (entry: InventoryItem) => void
   worldTimeMs: number
+  onSelectSubset?: (groupEntries: InventoryItem[], subset: InventoryItem[]) => void
+  selectionMode?: GroupSelectionMode
 }) {
   const [expanded, setExpanded] = useState(false)
   const first = tile.entries[0]
   const firstName = itemDisplayName({ name: first.name, base_name: first.base_name, sku: first.sku, base_id: first.base_id })
+  const group = useMemo(
+    () => groupBySku(tile.entries, { nowMs: worldTimeMs })[0],
+    [tile.entries, worldTimeMs],
+  )
+  const maxSelectable = useMemo(
+    () =>
+      group
+        ? selectGroupSubset(group, group.qty, selectionMode, { nowMs: worldTimeMs }).qty
+        : 0,
+    [group, selectionMode, worldTimeMs],
+  )
   const allSelected = tile.entries.every((entry) => selectedIds.has(entry.id))
   const someSelected = tile.entries.some((entry) => selectedIds.has(entry.id))
+  const selectedCount = tile.entries.reduce(
+    (count, entry) => count + (selectedIds.has(entry.id) ? 1 : 0),
+    0,
+  )
+  const selectedValueCents = tile.entries.reduce(
+    (sum, entry) => sum + (selectedIds.has(entry.id) ? entry.value_cents : 0),
+    0,
+  )
   const pnlPositive = tile.pnlCents > 0
   const pnlNegative = tile.pnlCents < 0
   const lock = tileLockSummary(tile, worldTimeMs)
@@ -66,6 +97,17 @@ export function InventoryBundleCard({
     tile.minUnitValueCents === tile.maxUnitValueCents
       ? formatUsd(tile.minUnitValueCents)
       : `${formatUsd(tile.minUnitValueCents)} – ${formatUsd(tile.maxUnitValueCents)}`
+
+  const changeSelectedQty = (next: number) => {
+    if (!group || !onSelectSubset) {
+      return
+    }
+    const target = Math.max(0, Math.min(maxSelectable, Math.floor(next)))
+    const selection = selectGroupSubset(group, target, selectionMode, {
+      nowMs: worldTimeMs,
+    })
+    onSelectSubset(tile.entries, selection.instances)
+  }
 
   return (
     <article
@@ -177,6 +219,43 @@ export function InventoryBundleCard({
               )}
             </div>
 
+            {selectMode && onSelectSubset && (
+              <div
+                className="relative z-20 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-lavender/25 bg-lavender/[0.05] px-2 py-1.5"
+                data-testid="bundle-select-stepper"
+                data-no-open="true"
+              >
+                <span className="text-micro text-text3">
+                  Select{' '}
+                  <span className="num font-semibold text-text">{selectedCount}</span> of{' '}
+                  <span className="num font-semibold text-text">{tile.qty}</span>
+                </span>
+                <span className="num text-micro font-medium text-lavender">
+                  {formatUsd(selectedValueCents)} selected
+                </span>
+                <div className="ml-auto flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label={`Select fewer ${firstName} instances`}
+                    disabled={selectedCount <= 0}
+                    onClick={() => changeSelectedQty(selectedCount - 1)}
+                    className="flex size-6 items-center justify-center rounded-md border border-line bg-raised text-text2 transition-colors hover:border-line-strong hover:text-text disabled:opacity-40"
+                  >
+                    <Minus className="size-3" aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Select more ${firstName} instances`}
+                    disabled={selectedCount >= maxSelectable}
+                    onClick={() => changeSelectedQty(selectedCount + 1)}
+                    className="flex size-6 items-center justify-center rounded-md border border-line bg-raised text-text2 transition-colors hover:border-line-strong hover:text-text disabled:opacity-40"
+                  >
+                    <Plus className="size-3" aria-hidden />
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
               <div>
                 <p className="text-micro tracking-wide text-text3 uppercase">
@@ -257,7 +336,7 @@ export function InventoryBundleCard({
                   <span className="relative z-20" data-no-open>
                     <SelectCheckbox
                       checked={selected}
-                      label={`Select ${itemDisplayName({ name: entry.name, sku: entry.sku })}${entry.instance_id ? ` · ${instanceDisplayName(entry.instance_id)}` : ''}`}
+                      label={`Select ${itemDisplayName({ name: entry.name, sku: entry.sku })}${entry.instance_id ? ` (instance ${shortRef(entry.instance_id)})` : ''}`}
                       onChange={() => onToggleEntry(entry)}
                     />
                   </span>

@@ -11,6 +11,71 @@ use engine::exchange::{
 
 const T0: i64 = 1_700_006_400_000;
 
+fn trim_actor_stacks(
+    world: &mut engine::world::World,
+    actor: &str,
+    keep_skus: &std::collections::BTreeSet<String>,
+) {
+    let removed: Vec<(String, String, u64)> = world
+        .inventory
+        .stacks
+        .values()
+        .filter(|stack| stack.owner_id == actor && !keep_skus.contains(&stack.sku))
+        .map(|stack| (stack.id.clone(), stack.sku.clone(), stack.qty))
+        .collect();
+    for (_id, sku, qty) in removed {
+        world
+            .record_supply_burn(&sku, qty, actor, None, "test_trim")
+            .expect("burn removed legacy stack");
+    }
+    world
+        .inventory
+        .stacks
+        .retain(|_, stack| stack.owner_id != actor || keep_skus.contains(&stack.sku));
+}
+
+fn remove_actor_instances(
+    world: &mut engine::world::World,
+    actor: &str,
+    keep_ids: &std::collections::BTreeSet<String>,
+) {
+    let removed: Vec<(String, String)> = world
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| instance.owner_id == actor && !keep_ids.contains(&instance.id))
+        .map(|instance| (instance.id.clone(), instance.sku.clone()))
+        .collect();
+    for (id, sku) in removed {
+        world
+            .record_supply_burn(&sku, 1, actor, Some(&id), "test_trim")
+            .expect("burn removed legacy instance");
+    }
+    world
+        .inventory
+        .instances
+        .retain(|id, instance| instance.owner_id != actor || keep_ids.contains(id));
+}
+
+fn move_instance_owner(world: &mut engine::world::World, instance_id: &str, from: &str, to: &str) {
+    let sku = world
+        .inventory
+        .instances
+        .get(instance_id)
+        .expect("instance")
+        .sku
+        .clone();
+    world
+        .record_supply_transfer(&sku, 1, from, to, Some(instance_id))
+        .expect("ledger ownership transfer");
+    world
+        .inventory
+        .instances
+        .get_mut(instance_id)
+        .expect("instance")
+        .owner_id = to.to_string();
+}
+
 fn setup() -> (engine::world::World, String) {
     let (mut world, _) = common::market_world(T0);
     let id = world
@@ -295,14 +360,9 @@ fn trade_desk_seed_backfill_is_idempotent_and_never_mints_to_profiles() {
     // Simulate a legacy world with only starter stacks: clear desk stock and
     // backfill again; counts return to the rich assortment, profiles untouched.
     let actor = partner.actor_id.clone();
-    world
-        .inventory
-        .instances
-        .retain(|_, instance| instance.owner_id != actor);
-    world
-        .inventory
-        .stacks
-        .retain(|_, stack| stack.owner_id != actor);
+    let empty = std::collections::BTreeSet::new();
+    remove_actor_instances(&mut world, &actor, &empty);
+    trim_actor_stacks(&mut world, &actor, &empty);
     world.venue_accounts.trade_desk_assortment_seeded = false;
     ensure_trade_desk_assortment(&mut world).expect("backfill");
     let backfilled = query_trade_inventory(&world, &partner, Some(&alice), &query()).total;
@@ -823,14 +883,10 @@ fn legacy_world_hydration_backfills_deterministically_and_retry_after_time_does_
             (sku.clone(), qty)
         })
         .collect();
-    world
-        .inventory
-        .stacks
-        .retain(|_, stack| stack.owner_id != actor || !keep_skus.contains(&stack.sku));
-    world
-        .inventory
-        .instances
-        .retain(|_, instance| instance.owner_id != actor);
+    let keep_set: std::collections::BTreeSet<String> = keep_skus.iter().cloned().collect();
+    trim_actor_stacks(&mut world, &actor, &keep_set);
+    let empty = std::collections::BTreeSet::new();
+    remove_actor_instances(&mut world, &actor, &empty);
     world.venue_accounts.trade_desk_assortment_seeded = false;
     let snapshot = world.to_snapshot_value().expect("snapshot");
     let mut legacy = engine::world::World::from_snapshot_value(snapshot).expect("decode");
@@ -908,10 +964,8 @@ fn legacy_catalog_upgrade_rebuilds_index_seeds_and_trade_desk_backfills() {
         .into_iter()
         .take(2)
         .collect();
-    world
-        .inventory
-        .stacks
-        .retain(|_, stack| stack.owner_id != actor || keep_stack_skus.contains(&stack.sku));
+    let keep_set: std::collections::BTreeSet<String> = keep_stack_skus.iter().cloned().collect();
+    trim_actor_stacks(&mut world, &actor, &keep_set);
     let sold_unique = world
         .inventory
         .instances
@@ -919,12 +973,7 @@ fn legacy_catalog_upgrade_rebuilds_index_seeds_and_trade_desk_backfills() {
         .find(|instance| instance.owner_id == actor)
         .cloned()
         .expect("seeded trade desk unique");
-    world
-        .inventory
-        .instances
-        .get_mut(&sold_unique.id)
-        .expect("sold instance")
-        .owner_id = alice.clone();
+    move_instance_owner(&mut world, &sold_unique.id, &actor, &alice);
     world.venue_accounts.trade_desk_assortment_seeded = true;
     world.venue_accounts.partner_bots_assortment_seeded = true;
 
@@ -1023,12 +1072,7 @@ fn metadata_only_catalog_change_does_not_remint_sold_trade_desk_unique() {
         .find(|instance| instance.owner_id == actor)
         .cloned()
         .expect("seeded trade desk unique");
-    world
-        .inventory
-        .instances
-        .get_mut(&sold_unique.id)
-        .expect("sold instance")
-        .owner_id = alice.clone();
+    move_instance_owner(&mut world, &sold_unique.id, &actor, &alice);
     let uniques_before = world
         .inventory
         .instances
@@ -1124,12 +1168,7 @@ fn structural_catalog_expansion_backfills_new_stackable_without_reminting_sold_u
         .find(|instance| instance.owner_id == actor)
         .cloned()
         .expect("seeded trade desk unique");
-    world
-        .inventory
-        .instances
-        .get_mut(&sold_unique.id)
-        .expect("sold instance")
-        .owner_id = alice.clone();
+    move_instance_owner(&mut world, &sold_unique.id, &actor, &alice);
     let uniques_before = world
         .inventory
         .instances

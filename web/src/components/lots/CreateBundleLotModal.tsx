@@ -1,4 +1,4 @@
-import { lotTitle } from '../../lib/actorLabels'
+import { lotTitle, shortRef } from '../../lib/actorLabels'
 import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Check, Tag } from 'lucide-react'
@@ -9,8 +9,8 @@ import type { BundlePreview, InventoryItem } from '../../api/types'
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { cn } from '../../lib/cn'
-import { formatQty, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
-import { instanceDisplayName, itemDisplayName } from '../../lib/skuDisplay'
+import { centsToInput, formatQty, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { invalidateVenues } from '../../lib/invalidation'
 import {
   clearSelection,
@@ -37,7 +37,7 @@ function selectionItems(selection: ItemSelection, items: InventoryItem[]): Array
     rows.push({
       label: instance
         ? itemDisplayName({ name: instance.name, base_name: instance.base_name, sku: instance.sku, base_id: instance.base_id })
-        : instanceDisplayName(id),
+        : `Unavailable item (instance ${shortRef(id)})`,
       qty: 1,
     })
   }
@@ -118,7 +118,7 @@ export function CreateBundleLotModal({
           return current
         }
         return response.suggested_price_cents > 0
-          ? (response.suggested_price_cents / 100).toFixed(2)
+          ? centsToInput(response.suggested_price_cents)
           : current
       })
     },
@@ -137,8 +137,13 @@ export function CreateBundleLotModal({
     onSuccess: (lot) => {
       invalidateVenues(queryClient)
       setConfirmOpen(false)
+      const names = new Map(
+        inventory
+          .filter((item) => item.sku && item.name)
+          .map((item) => [item.sku, item.name]),
+      )
       toast.success(
-        `${lotTitle(lot)} is live with ${pluralize(lot.item_count, 'position')}.`,
+        `${lotTitle(lot, names)} is live with ${pluralize(lot.item_count, 'position')}.`,
         'Bundle lot listed',
       )
       reset()
@@ -285,7 +290,7 @@ export function CreateBundleLotModal({
               previewError={previewError}
               onUseSuggestedPrice={() =>
                 setPriceInput((preview?.suggested_price_cents ?? 0) > 0
-                  ? ((preview?.suggested_price_cents ?? 0) / 100).toFixed(2)
+                  ? centsToInput(preview?.suggested_price_cents)
                   : priceInput)
               }
               durationDays={durationDays}

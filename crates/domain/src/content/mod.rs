@@ -1,11 +1,12 @@
 //! Runtime view of the content data pack under `data/content/`.
 //!
-//! Parsers decode the six JSON documents supplied by the caller (never
+//! Parsers decode the seven JSON documents supplied by the caller (never
 //! touching the filesystem). Typed models exist for the parts Task 4 consumes
 //! (config anchors, contacts, titles); the full documents stay available as
 //! raw [`serde_json::Value`] in [`ContentBundle::raw`] so later tasks can add
 //! typed sections without re-reading files.
 
+pub mod agent;
 pub mod config;
 pub mod contacts;
 pub mod crafting_config;
@@ -22,11 +23,24 @@ use serde_json::Value;
 
 use crate::error::DomainError;
 
+pub use agent::{
+    AGENT_ARCHETYPES, AGENT_TEMPLATE_PLACEHOLDERS, AgentIdentityConfig, BANNED_IDENTITY_TOKENS,
+    MIN_ARCHETYPE_LABELS, MIN_BIO_TEMPLATES, MIN_FIRST_NAME_PARTS, MIN_NAME_PREFIXES,
+    MIN_NAME_SUFFIXES, MIN_SECOND_NAME_PARTS, MIN_TAGLINE_TEMPLATES, MIN_TRAIT_VOCABULARY,
+};
 pub use config::{
-    ArmoryConfig, BotsConfig, CapitalTierConfig, ClockConfig, DifficultyProfile, FeeRules, FeeTier,
-    FvmValuation, GameConfig, LeagueDivisionConfig, LeaguesConfig, LockerRules, LockerTemplate,
-    LocksConfig, MarketConfig, MarketMakerConfidencePenalty, MarketMakerConfig, ReferenceValuation,
-    RiskCapsConfig, SessionConfig, TapeImpactValuation, ValuationConfig,
+    ArmoryConfig, BotsConfig, CALENDAR_VENUE_IDS, CapitalTierConfig, ClockConfig,
+    DEFAULT_POPULATION_BANDS, DifficultyProfile, FeeRules, FeeTier, FvmValuation, GameConfig,
+    LeagueDivisionConfig, LeaguesConfig, LockerRules, LockerTemplate, LocksConfig,
+    MAX_CALENDAR_MULTIPLIER_BPS, MAX_CALENDAR_MULTIPLIER_KEYS, MarketConfig,
+    MarketMakerConfidencePenalty, MarketMakerConfig, ReferenceValuation, RiskCapsConfig,
+    SessionConfig, SimulationAgentBusinessConfig, SimulationAgentModelsConfig,
+    SimulationCalendarConfig, SimulationConfig, SimulationFundamentalsConfig,
+    SimulationGameDemandConfig, SimulationLiquidityConfig, SimulationNewsDiffusionConfig,
+    SimulationOrderProfileConfig, SimulationPopulationConfig, SimulationRfqConfig,
+    SimulationRivalryConfig, SimulationScenarioConfig, SimulationSchedulerConfig,
+    SimulationStreamConfig, SimulationTelemetryConfig, SimulationVolatilityConfig,
+    TRADE_HOLD_PROFILES, TapeImpactValuation, ValuationConfig, default_population_bands,
 };
 pub use contacts::{Contact, ContactAvatar, ContactsDoc, TrustLevel, UnlockCondition, UnlockRule};
 pub use crafting_config::{
@@ -38,7 +52,7 @@ pub use quests::{
     ObjectiveDef, ObjectiveFilters, PathDef, Prerequisites, QuestDef, QuestsDoc, RewardDef,
     TrustPrerequisite,
 };
-pub use special_config::{CreditConfig, PredictionsConfig};
+pub use special_config::{CreditConfig, InsuranceConfig, InterbankConfig, PredictionsConfig};
 pub use vault_config::{
     BoomsConfig, BuybackStepDownConfig, CategoryCapConfig, HouseTreasuryConfig, InitialStockConfig,
     IntakeQuotaConfig, IntakeStatesConfig, PromoConfig, VaultConfig, VaultIntakeConfig,
@@ -49,8 +63,16 @@ pub use venue_config::{
     VenueFeesConfig,
 };
 
-/// File stems of the six content documents.
-pub const CONTENT_FILES: [&str; 6] = ["config", "contacts", "quests", "events", "office", "firms"];
+/// File stems of the seven content documents.
+pub const CONTENT_FILES: [&str; 7] = [
+    "config",
+    "contacts",
+    "quests",
+    "events",
+    "office",
+    "firms",
+    "agent_identities",
+];
 /// Runtime content envelope schema version supported by this build.
 pub const CONTENT_SCHEMA_VERSION: u32 = 1;
 
@@ -105,6 +127,8 @@ pub struct ContentBundle {
     pub titles: Vec<Title>,
     /// Typed quests, paths, flags and campaign metadata (Task 8).
     pub quests: QuestsDoc,
+    /// Generated-agent name/brand/label/template/trait pools.
+    pub agent_identities: AgentIdentityConfig,
     /// Content schema version (shared envelope).
     pub schema_version: u32,
     /// Content semantic version (shared envelope).
@@ -116,7 +140,7 @@ pub struct ContentBundle {
 
 impl ContentBundle {
     /// Raw JSON document for one content file stem (`config`, `contacts`,
-    /// `quests`, `events`, `office`, `firms`).
+    /// `quests`, `events`, `office`, `firms`, `agent_identities`).
     #[must_use]
     pub fn raw(&self, stem: &str) -> Option<&Value> {
         self.raw.get(stem)
@@ -141,9 +165,9 @@ impl ContentBundle {
     }
 }
 
-/// Parses all six content documents from raw JSON text keyed by file stem
-/// (`config`, `contacts`, `quests`, `events`, `office`, `firms`), without
-/// performing any I/O.
+/// Parses all seven content documents from raw JSON text keyed by file stem
+/// (`config`, `contacts`, `quests`, `events`, `office`, `firms`,
+/// `agent_identities`), without performing any I/O.
 ///
 /// # Errors
 ///
@@ -165,9 +189,9 @@ pub fn parse_content(
     content_from_raw(raw)
 }
 
-/// Parses all six content documents from decoded JSON values keyed by file
-/// stem (`config`, `contacts`, `quests`, `events`, `office`, `firms`), without
-/// performing any I/O.
+/// Parses all seven content documents from decoded JSON values keyed by file
+/// stem (`config`, `contacts`, `quests`, `events`, `office`, `firms`,
+/// `agent_identities`), without performing any I/O.
 ///
 /// # Errors
 ///
@@ -209,6 +233,11 @@ fn content_from_raw(raw: BTreeMap<String, Value>) -> Result<ContentBundle, Domai
         )));
     }
     config.validate()?;
+
+    let agent_identities_value = raw.get("agent_identities").cloned().ok_or_else(|| {
+        DomainError::Validation("missing content document `agent_identities.json`".into())
+    })?;
+    let agent_identities = agent::parse_agent_identities(&agent_identities_value)?;
 
     let contacts_value = raw.get("contacts").cloned().ok_or_else(|| {
         DomainError::Validation("missing content document `contacts.json`".into())
@@ -271,6 +300,7 @@ fn content_from_raw(raw: BTreeMap<String, Value>) -> Result<ContentBundle, Domai
         contacts: contacts_doc.contacts,
         titles,
         quests,
+        agent_identities,
         schema_version,
         content_version,
         counts,

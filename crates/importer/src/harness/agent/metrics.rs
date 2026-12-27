@@ -2,13 +2,20 @@
 
 use std::collections::BTreeMap;
 
+use crate::harness::invariants::{
+    HARNESS_INVARIANT_SAMPLE_LIMIT, HarnessDeepMetrics, HarnessInvariantMetrics,
+    assert_harness_invariants,
+};
 use domain::enums::Difficulty;
 use engine::world::World;
 
 use super::AgentMetrics;
 use super::actions::{ScriptProfile, theme_average_fvm};
 
-pub(super) fn assert_invariants(world: &World, state: &ScriptProfile) -> Result<(), String> {
+pub(super) fn assert_invariants(
+    world: &World,
+    state: &ScriptProfile,
+) -> Result<(HarnessInvariantMetrics, HarnessDeepMetrics), String> {
     for profile in &world.profiles {
         if profile.balances.market_cents < 0 || profile.balances.vault_cents < 0 {
             return Err(format!("profile {} has negative balance", profile.id));
@@ -53,7 +60,10 @@ pub(super) fn assert_invariants(world: &World, state: &ScriptProfile) -> Result<
     {
         return Err("primary profile negative vault balance".to_string());
     }
-    Ok(())
+    let invariants =
+        assert_harness_invariants(world, "agent simulation", HARNESS_INVARIANT_SAMPLE_LIMIT)?;
+    let deep = crate::harness::invariants::check_deep_invariants(world, "agent simulation")?;
+    Ok((invariants, deep))
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -67,6 +77,9 @@ pub(super) fn collect_metrics(
     sim_ms: u128,
     catchup_7d_estimated_ms: u128,
     non_open_samples: u64,
+    invariants: HarnessInvariantMetrics,
+    deep: HarnessDeepMetrics,
+    inflation_supply_growth_bps: i64,
 ) -> Result<AgentMetrics, String> {
     let profile = world
         .profile(&state.primary)
@@ -184,6 +197,36 @@ pub(super) fn collect_metrics(
     let snapshot_bytes = serde_json::to_vec(&snapshot)
         .map_err(|err| err.to_string())?
         .len();
+    let population_bands = world.active_agent_band_counts();
+    let mut venue_fills: BTreeMap<String, u64> = BTreeMap::new();
+    let mut venue_volume_cents: BTreeMap<String, i64> = BTreeMap::new();
+    for entry in &world.tape.entries {
+        let key = entry.venue.as_str().to_string();
+        let fills = venue_fills.entry(key.clone()).or_insert(0);
+        *fills = fills.saturating_add(1);
+        let volume = venue_volume_cents.entry(key).or_insert(0);
+        *volume = volume.saturating_add(entry.gross_cents.max(0));
+    }
+    let mut tape_fills_total = u64::try_from(world.tape.entries.len()).unwrap_or(u64::MAX);
+    for deal in world.quiet.deals.values() {
+        if deal.status != engine::quiet::QuietDealStatus::Settled {
+            continue;
+        }
+        let Some(settlement) = &deal.settlement else {
+            continue;
+        };
+        let key = "quiet".to_string();
+        let fills = venue_fills.entry(key.clone()).or_insert(0);
+        *fills = fills.saturating_add(1);
+        tape_fills_total = tape_fills_total.saturating_add(1);
+        let volume = venue_volume_cents.entry(key).or_insert(0);
+        *volume = volume.saturating_add(
+            settlement
+                .give_value_cents
+                .max(settlement.receive_value_cents)
+                .max(0),
+        );
+    }
     let active_events = world.active_event_instances(world.world_time_ms).len();
     let campaigns_active = world
         .vault_active_campaign_views(None)
@@ -244,5 +287,15 @@ pub(super) fn collect_metrics(
         booms_seen,
         active_boom_kinds,
         snapshot_bytes,
+        snapshot_compressed_bytes: deep.snapshot_compressed_bytes,
+        snapshot_uncompressed_bytes: deep.snapshot_uncompressed_bytes,
+        snapshot_roundtrip_equal: deep.snapshot_roundtrip_equal,
+        population_bands,
+        venue_fills,
+        venue_volume_cents,
+        tape_fills_total,
+        inflation_supply_growth_bps,
+        deep,
+        invariants,
     })
 }

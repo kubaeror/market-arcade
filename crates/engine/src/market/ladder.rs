@@ -178,15 +178,12 @@ impl crate::world::World {
         request: &LadderRequest,
         now_ms: i64,
     ) -> Result<PlaceLadderOutcome, WorldError> {
-        if let Some(profile) = self.profile(owner_id) {
-            if profile.retired {
-                return Err(WorldError::ProfileRetired);
-            }
-        } else if owner_id.trim().is_empty() {
+        if owner_id.trim().is_empty() {
             return Err(WorldError::InvalidQty(
                 "owner id must not be empty".to_string(),
             ));
         }
+        self.ensure_actor_can_act(owner_id)?;
         let parsed = parse_ladder_request(self, request)?;
         self.validate_ladder_resources(owner_id, &parsed)?;
         let preview = self.simulate_ladder_children(owner_id, &parsed)?;
@@ -260,6 +257,18 @@ impl crate::world::World {
         ladder_id: &str,
         now_ms: i64,
     ) -> Result<CancelLadderOutcome, WorldError> {
+        self.ensure_actor_can_act(owner_id)?;
+        self.cancel_ladder_internal(owner_id, ladder_id, now_ms)
+    }
+
+    /// Cancels all open children of a ladder without the public inactivity
+    /// guard (used by internal cleanup/lifecycle cancellation paths).
+    pub(crate) fn cancel_ladder_internal(
+        &mut self,
+        owner_id: &str,
+        ladder_id: &str,
+        now_ms: i64,
+    ) -> Result<CancelLadderOutcome, WorldError> {
         let Some(ladder) = self.market.ladders.get(ladder_id).cloned() else {
             return Err(WorldError::LadderNotFound);
         };
@@ -286,7 +295,7 @@ impl crate::world::World {
             if !is_open {
                 continue;
             }
-            if let Ok(outcome) = self.cancel_order(owner_id, child_id, now_ms) {
+            if let Ok(outcome) = self.cancel_order_internal(owner_id, child_id, now_ms, true) {
                 cancelled_orders = cancelled_orders.saturating_add(1);
                 released_cents = released_cents.saturating_add(outcome.released_cents);
                 released_units = released_units.saturating_add(outcome.released_units);

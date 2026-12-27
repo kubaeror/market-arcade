@@ -6,7 +6,7 @@ import type { BuybackPreviewResponse } from '../../api/types'
 import { intakeStateLabel } from '../../lib/enumLabels'
 import { formatCountdown, formatPercentBps, formatUsd } from '../../lib/format'
 import type { SellCandidate } from '../../lib/sell'
-import { itemDisplayName, skuDisplayName } from '../../lib/skuDisplay'
+import { itemDisplayName } from '../../lib/skuDisplay'
 import { quotaRemainingUnits, quotaRemainingValueCents } from '../../lib/vault'
 import { Button } from '../ui/Button'
 import { InlineError } from '../ui/States'
@@ -32,6 +32,7 @@ export function SellPreviewSection({
   shownReserveMultiplierBps,
   now,
   onRetryPreview,
+  nameForSku,
 }: {
   intakeError: boolean
   selectedCount: number
@@ -52,6 +53,7 @@ export function SellPreviewSection({
   shownReserveMultiplierBps: number | null
   now: number
   onRetryPreview: () => void
+  nameForSku?: (sku: string, instanceId?: string | null) => string | undefined
 }) {
   const previewQuota = preview?.quota
   const primaryName = primaryCandidate
@@ -162,13 +164,19 @@ export function SellPreviewSection({
               )}
 
               {preview && (
-                <div className="space-y-2.5 rounded-card border border-lavender/25 bg-lavender/[0.035] p-3">
+                <div
+                  data-testid="buyback-preview"
+                  className="space-y-2.5 rounded-card border border-lavender/25 bg-lavender/[0.035] p-3"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="micro-label text-lavender">Buyback preview</p>
                     <div className="flex flex-wrap items-center gap-2 text-micro text-text3">
                       <span className="num">
                         Total{' '}
-                        <span className="text-sm font-bold text-lavender">
+                        <span
+                          data-testid="buyback-preview-total"
+                          className="text-sm font-bold text-lavender"
+                        >
                           {formatUsd(preview.total_cents)}
                         </span>
                       </span>
@@ -189,13 +197,20 @@ export function SellPreviewSection({
                       </TR>
                     </THead>
                     <TBody>
-                      {preview.lines.map((line) => (
+                      {preview.lines.map((line) => {
+                        const displayName = itemDisplayName({
+                          display_name: line.display_name,
+                          name: nameForSku?.(line.sku, line.instance_id),
+                          sku: line.sku,
+                        })
+                        return (
                         <TR key={`${line.index}-${line.sku}-${line.instance_id ?? ''}`}>
                           <TD
                             className="max-w-[180px] truncate px-2 py-1.5 text-text2"
-                            title={`${skuDisplayName(line.sku)} · ${line.sku}`}
+                            title={displayName}
+                            data-sku={line.sku}
                           >
-                            {skuDisplayName(line.sku)}
+                            {displayName}
                             <span className="ml-1.5 text-micro text-text3 uppercase">
                               {intakeStateLabel(line.intake_state)}
                             </span>
@@ -211,7 +226,8 @@ export function SellPreviewSection({
                             {formatUsd(line.retail_sale_cents)}
                           </TD>
                         </TR>
-                      ))}
+                        )
+                      })}
                     </TBody>
                   </Table>
 

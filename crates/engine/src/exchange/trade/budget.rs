@@ -103,8 +103,11 @@ pub(crate) fn actor_trade_items(
             .map(str::to_string);
         item.edition = instance.edition.clone().or(item.edition);
         item.stickers =
-            crate::items::stickers::sticker_previews_for_instance(world, &instance.stickers);
-        item.sticker_count = instance.stickers.len();
+            crate::items::stickers::sticker_previews_for_legal_instance(world, instance);
+        item.sticker_slots = crate::items::stickers::sticker_slots_for_instance(world, instance);
+        let used = crate::items::stickers::sticker_slots_used(world, instance);
+        item.sticker_count = usize::from(used);
+        item.sticker_slots_free = item.sticker_slots.saturating_sub(used);
         item.locked = locked;
         item.unlock_at_ms = instance.unlock_at_ms;
         item.lock_scope = instance.lock_scope;
@@ -152,6 +155,8 @@ pub(crate) fn actor_trade_items(
         item.qty = qty;
         item.stickers.clear();
         item.sticker_count = 0;
+        item.sticker_slots = 0;
+        item.sticker_slots_free = 0;
         item.locked_market = locked_market;
         item.lock_scope = lock_scope;
         item.lock_kind = lock_kind;

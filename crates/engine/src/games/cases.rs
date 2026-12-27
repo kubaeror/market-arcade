@@ -1,6 +1,7 @@
 //! Game case read models and atomic case-opening execution.
 
 use domain::enums::Wallet;
+use domain::format_usd_cents;
 use domain::games::{
     GAME_CASE_BULK_MAX, GAME_FEED_MIN_VALUE_CENTS, GAME_HISTORY_RECORD_MAX_BYTES, GameCaseDef,
     GameDropEntry,
@@ -86,12 +87,8 @@ impl World {
         request: &OpenGameCasesRequest,
         now_ms: i64,
     ) -> Result<OpenGameCasesResult, WorldError> {
-        let profile = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?;
-        if profile.retired {
-            return Err(WorldError::ProfileRetired);
-        }
+        let actor = self.resolve_game_actor(profile_id)?;
+        let actor_id = actor.id.clone();
         if !self.games_catalog.is_available() {
             return Err(WorldError::GamesUnavailable);
         }
@@ -142,7 +139,7 @@ impl World {
             .ok_or_else(|| {
                 WorldError::InvalidGameRequest("case open total cost overflow".to_string())
             })?;
-        let available_cents = self.venue_balance(profile_id, Wallet::Vault);
+        let available_cents = self.venue_balance(&actor_id, Wallet::Vault);
         if available_cents < total_cost_cents {
             return Err(WorldError::InsufficientFunds {
                 required_cents: total_cost_cents,
@@ -154,9 +151,7 @@ impl World {
         let world_time_ms = trial.world_time_ms;
         let serial = trial.games.next_serial;
         let record_id = format!("game_{serial:06}");
-        let actor_name = trial
-            .profile(profile_id)
-            .map_or_default(|profile| profile.name.clone());
+        let actor_name = actor.name.clone();
         let mut rng = StreamRng::derive(trial.seed, "games_case_open", serial);
         let unique_skus: Vec<String> = case
             .drop_table
@@ -172,7 +167,7 @@ impl World {
         let mut collisions = UniqueCollisionSet::from_inventory_for_skus(&trial, unique_skus);
 
         trial.debit_venue_wallet(
-            profile_id,
+            &actor_id,
             Wallet::Vault,
             total_cost_cents,
             LedgerKind::GameCaseOpen,
@@ -180,10 +175,17 @@ impl World {
             "game case open",
             now_ms,
         )?;
-        trial.house_record_fee(total_cost_cents);
+        crate::economy::house_collect_fee(
+            &mut trial,
+            total_cost_cents,
+            Some(record_id.clone()),
+            "game case open",
+            now_ms,
+        )?;
+        trial.record_fee_paid(&actor_id, total_cost_cents);
 
         let big_pull_threshold = Some(trial.rules.crafting.containers.big_pull_threshold_cents);
-        let provenance_note = format!("{profile_id} opened {}", case.id);
+        let provenance_note = format!("{actor_id} opened {}", case.id);
         let mut outcomes: Vec<GameOutcomeWire> = Vec::with_capacity(qty as usize);
         let mut outcome_big_pull: Vec<bool> = Vec::with_capacity(qty as usize);
         let mut outcome_values: Vec<i64> = Vec::with_capacity(qty as usize);
@@ -198,14 +200,14 @@ impl World {
             let prize = mint_exact_sku_prize(
                 &mut trial,
                 &mut rng,
-                profile_id,
+                &actor_id,
                 &entry.sku,
                 case.price_cents,
                 "game_case",
                 "game_case",
                 &provenance_note,
                 big_pull_threshold,
-                false,
+                actor.bot_safe(),
                 &mut collisions,
             )?;
             total_value_i128 = total_value_i128
@@ -219,10 +221,12 @@ impl World {
             }
             outcome_values.push(prize.estimated_value_cents);
             outcome_big_pull.push(prize.big_pull);
+            let display_name = trial.catalog.display_name_for_sku(&prize.sku);
             outcomes.push(GameOutcomeWire {
                 kind: prize.kind,
                 item_id: prize.item_id,
                 sku: prize.sku,
+                display_name,
                 estimated_value_cents: prize.estimated_value_cents,
                 roll_bps,
                 float_micro: prize.float_micro,
@@ -257,55 +261,83 @@ impl World {
             )));
         }
         trial.games.next_serial = serial.saturating_add(1);
-        trial.games.push_history(profile_id, record);
-        let games_profile = trial.games.profile_mut_or_insert(profile_id);
-        crate::games::progression::ensure_current_season_on_write(games_profile, world_time_ms);
-        games_profile.record_case_open(
-            case.family,
-            case.pool_type,
-            qty,
-            total_cost_cents,
-            &outcome_values,
-            world_time_ms,
-        );
-        let _ = crate::games::progression::sync_lifetime_achievements(
-            &mut trial,
-            profile_id,
-            world_time_ms,
-        );
-        for (index, (wire, big_pull)) in outcomes.iter().zip(&outcome_big_pull).enumerate() {
-            if wire.estimated_value_cents >= GAME_FEED_MIN_VALUE_CENTS {
-                trial.games.push_feed(GameFeedEntry {
-                    id: format!("game_feed_{serial}_{index}"),
-                    at_ms: now_ms,
-                    world_time_ms,
-                    kind: "case_open".to_string(),
-                    actor_id: profile_id.to_string(),
-                    actor_kind: "profile".to_string(),
-                    actor_name: actor_name.clone(),
-                    case_id: Some(case.id.clone()),
-                    case_rarity: Some(case.rarity),
-                    pool_type: Some(case.pool_type),
-                    sku: Some(wire.sku.clone()),
-                    value_cents: wire.estimated_value_cents,
-                    mode: None,
-                    big_pull: *big_pull,
-                });
-            }
+        let history_pushed = if actor.is_profile() {
+            trial.games.push_history(&actor_id, record)
+        } else {
+            trial.games.prune_inactive_npc_actors(&trial.bots);
+            trial.games.push_npc_history(&actor_id, record)
+        };
+        if !history_pushed {
+            return Err(WorldError::InvalidGameRequest(format!(
+                "case-open history record exceeds {GAME_HISTORY_RECORD_MAX_BYTES} bytes"
+            )));
         }
-        if let Some(profile) = trial.profile_mut(profile_id) {
-            let summary = format!(
-                "Opened {qty} x {} ({}) for {total_cost_cents} cents",
-                case.id, case.name
-            );
-            profile.push_notification(
-                now_ms,
+        if actor.is_profile() {
+            let games_profile = trial.games.profile_mut_or_insert(&actor_id);
+            crate::games::progression::ensure_current_season_on_write(games_profile, world_time_ms);
+            games_profile.record_case_open(
+                case.family,
+                case.pool_type,
+                qty,
+                total_cost_cents,
+                &outcome_values,
                 world_time_ms,
-                "game_case_open",
-                "Game cases opened",
-                &summary,
             );
-            profile.push_journal(now_ms, world_time_ms, "game_case_open", &summary);
+            let _ = crate::games::progression::sync_lifetime_achievements(
+                &mut trial,
+                &actor_id,
+                world_time_ms,
+            );
+        } else {
+            let npc = trial
+                .games
+                .ensure_npc_actor_for_write(&actor_id, &trial.bots);
+            npc.stats.record_case_open(
+                case.family,
+                case.pool_type,
+                qty,
+                total_cost_cents,
+                outcome_values.iter().copied().sum(),
+                &outcome_values,
+                world_time_ms,
+            );
+        }
+        if actor.is_profile() {
+            for (index, (wire, big_pull)) in outcomes.iter().zip(&outcome_big_pull).enumerate() {
+                if wire.estimated_value_cents >= GAME_FEED_MIN_VALUE_CENTS {
+                    trial.games.push_feed(GameFeedEntry {
+                        id: format!("game_feed_{serial}_{index}"),
+                        at_ms: now_ms,
+                        world_time_ms,
+                        kind: "case_open".to_string(),
+                        actor_id: actor_id.clone(),
+                        actor_kind: "profile".to_string(),
+                        actor_name: actor_name.clone(),
+                        case_id: Some(case.id.clone()),
+                        case_rarity: Some(case.rarity),
+                        pool_type: Some(case.pool_type),
+                        sku: Some(wire.sku.clone()),
+                        value_cents: wire.estimated_value_cents,
+                        mode: None,
+                        big_pull: *big_pull,
+                    });
+                }
+            }
+            if let Some(profile) = trial.profile_mut(&actor_id) {
+                let summary = format!(
+                    "Opened {qty} x {} for {}",
+                    case.name,
+                    format_usd_cents(total_cost_cents)
+                );
+                profile.push_notification(
+                    now_ms,
+                    world_time_ms,
+                    "game_case_open",
+                    "Game cases opened",
+                    &summary,
+                );
+                profile.push_journal(now_ms, world_time_ms, "game_case_open", &summary);
+            }
         }
         let alerts: Vec<GamePrizeAlert> = outcomes
             .iter()
@@ -315,7 +347,14 @@ impl World {
                 sku: outcome.sku.clone(),
             })
             .collect();
-        emit_game_alerts(&mut trial, profile_id, &alerts, now_ms);
+        if actor.is_profile() {
+            emit_game_alerts(&mut trial, &actor_id, &alerts, now_ms);
+        }
+        let auto_sell = if actor.is_profile() {
+            trial.auto_sell_game_results(&actor_id, &outcomes, now_ms)?
+        } else {
+            None
+        };
         trial.revision = trial.revision.saturating_add(1);
         *self = trial;
 
@@ -330,7 +369,12 @@ impl World {
             total_estimated_value_cents,
             best_value_cents,
             big_pull_count,
-            message: format!("Opened {qty} x {} for {total_cost_cents} cents", case.id),
+            message: format!(
+                "Opened {qty} x {} for {}",
+                case.name,
+                format_usd_cents(total_cost_cents)
+            ),
+            auto_sell,
         })
     }
 }
@@ -369,6 +413,9 @@ pub struct OpenGameCasesResult {
     pub big_pull_count: u32,
     /// Bounded summary message.
     pub message: String,
+    /// Opt-in saved-preference auto-sell summary, absent when off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_sell: Option<crate::games::GameAutoSellResult>,
 }
 
 /// Selects the first drop-table entry whose cumulative probability strictly

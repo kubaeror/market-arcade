@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
-import { formatApiError } from '../../../api/client'
+import { formatApiError, isApiError } from '../../../api/client'
 import { marketApi } from '../../../api/endpoints'
 import type { OrderPreviewResponse, OrderRequest, PlaceOrderResponse } from '../../../api/types'
 import { useResetOnChange } from '../../../hooks/useResetOnChange'
@@ -57,6 +57,12 @@ export function useOrderSubmission(sku: string) {
     onError: (err) => {
       setPrepared(null)
       setError(err)
+      if (
+        isApiError(err) &&
+        (err.code === 'market_quote_stale' || err.code === 'market_quote_expired')
+      ) {
+        invalidate()
+      }
       toast.error(
         formatApiError(err),
         'Preview rejected',

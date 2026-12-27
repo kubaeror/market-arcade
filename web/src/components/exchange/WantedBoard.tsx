@@ -5,6 +5,7 @@ import { Plus, RefreshCw, Search, Target } from 'lucide-react'
 import { errorMessage } from '../../api/client'
 import { wantedApi } from '../../api/endpoints'
 import type { WantedAdView } from '../../api/types'
+import { useCatalogNames } from '../../hooks/useCatalogNames'
 import { useContacts, useMe } from '../../hooks/queries'
 import { useMyWantedAds, useWantedAds } from '../../hooks/venueQueries'
 import { useWorldNow } from '../../hooks/useWorldNow'
@@ -64,6 +65,17 @@ export function WantedBoard() {
   const ads = useMemo(() => activeQuery.data?.items ?? [], [activeQuery.data?.items])
   const contacts = useMemo(() => contactsQuery.data?.items ?? [], [contactsQuery.data?.items])
   const profileId = me.data?.id ?? ''
+  const adSkus = useMemo(
+    () =>
+      ads.flatMap((ad) =>
+        [ad.criteria.sku, ad.criteria.base_id, ad.criteria.required_sticker_sku].filter(
+          (sku): sku is string => Boolean(sku),
+        ),
+      ),
+    [ads],
+  )
+  const catalogNames = useCatalogNames(adSkus)
+  const nameForSku = (sku: string) => catalogNames.get(sku)
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase()
@@ -95,7 +107,7 @@ export function WantedBoard() {
       setBusyId(null)
       setCancelTarget(null)
       toast.info(
-        `${wantedAdTitle(ad)} (${shortRef(ad.id)}) cancelled — remaining escrow returned to your Vault Balance.`,
+        `${wantedAdTitle(ad, nameForSku)} (${shortRef(ad.id)}) cancelled — remaining escrow returned to your Vault Balance.`,
         'Wanted ad cancelled',
       )
     },
@@ -226,6 +238,7 @@ export function WantedBoard() {
                 contacts={contacts}
                 nowMs={worldTimeMs}
                 busy={busyId === ad.id || cancelMutation.isPending}
+                nameForSku={nameForSku}
                 onFulfill={(target) => setFulfillTarget(target)}
                 onCancel={(target) => setCancelTarget(target)}
               />
@@ -242,6 +255,7 @@ export function WantedBoard() {
       <WantedFulfillModal
         ad={fulfillTarget}
         open={fulfillTarget != null}
+        nameForSku={nameForSku}
         onClose={() => setFulfillTarget(null)}
       />
       <ConfirmDialog
@@ -265,7 +279,7 @@ export function WantedBoard() {
         {cancelTarget && (
           <div className="space-y-1 text-xs text-text2">
             <p className="num text-text3" title={cancelTarget.id}>
-              {wantedAdTitle(cancelTarget)} · {shortRef(cancelTarget.id)}
+              {wantedAdTitle(cancelTarget, nameForSku)} · {shortRef(cancelTarget.id)}
             </p>
             <p>
               Remaining units: <span className="num text-text">{cancelTarget.remaining}</span>

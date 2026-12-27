@@ -14,6 +14,7 @@ use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::routes::market::{mutation_claims, verified_owner, verified_read_owner};
+use crate::routes::pagination::paginate_query;
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -89,9 +90,12 @@ async fn counterparties(
     let items = world
         .quiet_counterparty_inventories(&owner)
         .map_err(ApiError::from)?;
+    let page = paginate_query(items, &query, 50, 200)?;
     Ok(Json(json!({
-        "items": items,
-        "total": items.len(),
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))
@@ -107,9 +111,12 @@ async fn indications(
     let owner = verified_read_owner(&world, &claims)?;
     check_foreign_query(&query, &owner)?;
     let items = world.quiet_indications(&owner).map_err(ApiError::from)?;
+    let page = paginate_query(items, &query, 50, 200)?;
     Ok(Json(json!({
-        "items": items,
-        "total": items.len(),
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))
@@ -142,9 +149,12 @@ async fn history(
     let owner = verified_read_owner(&world, &claims)?;
     check_foreign_query(&query, &owner)?;
     let items = world.quiet_history(&owner).map_err(ApiError::from)?;
+    let page = paginate_query(items, &query, 50, 200)?;
     Ok(Json(json!({
-        "items": items,
-        "total": items.len(),
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))
@@ -165,9 +175,12 @@ async fn deals(
         .filter(|value| !value.is_empty());
     let filter = QuietHistoryFilter { status };
     let items = world.quiet_deals(&owner, &filter).map_err(ApiError::from)?;
+    let page = paginate_query(items, &query, 50, 200)?;
     Ok(Json(json!({
-        "items": items,
-        "total": items.len(),
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))

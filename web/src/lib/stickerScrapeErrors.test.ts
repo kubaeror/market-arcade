@@ -32,6 +32,12 @@ describe('stickerScrapeErrorMessage', () => {
       forbidden: /inst_|slot 0/,
     },
     {
+      code: 'invalid_sticker_craft',
+      message: 'invalid sticker craft: knives, gloves and agents cannot hold stickers',
+      expected: /Knives, gloves and agents cannot hold stickers/,
+      forbidden: /inst_|slot 0|invalid sticker craft/,
+    },
+    {
       code: 'item_locked',
       message: 'item `inst_abcdef` is locked until 1766210001000',
       expected: /AK-47 \| Redline is locked on Vault\/Trade, so its stickers cannot be scraped/,

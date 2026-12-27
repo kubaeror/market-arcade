@@ -509,6 +509,47 @@ fn otc_negotiated_sell_band_preserves_cooling_headroom_within_cap() {
 }
 
 #[test]
+fn promo_vault_checkout_print_does_not_drag_reference() {
+    let mut world = base_world();
+    let sku = "sticker-103_stack";
+    ensure_house_stack(&mut world, sku, 10);
+    let alice = world
+        .create_profile("Promo Buyer", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    world
+        .profile_mut(&alice)
+        .expect("profile")
+        .balances
+        .vault_cents = 5_000_000;
+    let promo = create_promo(&mut world, sku, 5_000, 10, 1);
+    let before = world
+        .quote(sku, None)
+        .expect("quote before")
+        .reference_price_cents;
+    let (_, sale) = buy_stack(&mut world, &alice, sku, 1);
+    assert!(
+        sale < before,
+        "promo sale {sale} must be below reference {before}"
+    );
+    let after = world
+        .quote(sku, None)
+        .expect("quote after")
+        .reference_price_cents;
+    assert_eq!(
+        after, before,
+        "reference-derived promo checkout print must not move reference ({before} -> {after})"
+    );
+    assert!(
+        world.tape.entries.iter().any(|entry| {
+            entry.venue == domain::enums::Venue::VaultRetail
+                && entry.related_ids.contains(&promo.id)
+        }),
+        "promo tape print must remain recorded"
+    );
+}
+
+#[test]
 fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
     let mut world = base_world();
     let sku = "sticker-103_stack";
@@ -722,6 +763,7 @@ fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
             label: cp.label.clone(),
             side: QuietIndicationSide::Bid,
             sku: sku.to_string(),
+            display_name: None,
             stackable: true,
             qty_total: 1,
             qty_remaining: 1,
@@ -805,6 +847,7 @@ fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
             label: cp.label.clone(),
             side: QuietIndicationSide::Bid,
             sku: sku.to_string(),
+            display_name: None,
             stackable: true,
             qty_total: 1,
             qty_remaining: 1,
@@ -1182,15 +1225,34 @@ fn promo_buy_wanted_and_exchange_pay_at_most_promo_aware_value() {
     assert_eq!(purchased.purchased_instances.len(), 2);
     let bought_instance = purchased.purchased_instances[0].clone();
     let second_instance = purchased.purchased_instances[1].clone();
+    let per_instance_basis: Vec<i64> = purchased
+        .purchased_instances
+        .iter()
+        .map(|id| {
+            world
+                .inventory
+                .instances
+                .get(id)
+                .map_or(sale, |instance| instance.cost_basis_cents)
+        })
+        .collect();
+    assert_eq!(per_instance_basis.len(), 2);
     advance_ticks_by(&mut world, 60);
     assert!(
         world
             .vault_active_promo_at(&unique, world.world_time_ms)
             .is_some()
     );
-    assert!(world.wanted.ads.values().all(|ad| {
-        ad.criteria.sku.as_deref() != Some(unique.as_str()) || ad.price_per_unit_cents <= sale
-    }));
+    let current_sale = sku_quote(&world, &unique, Some(&alice))
+        .expect("current promo quote")
+        .sale_cents;
+    assert!(
+        world.wanted.ads.values().all(|ad| {
+            ad.criteria.sku.as_deref() != Some(unique.as_str())
+                || ad.price_per_unit_cents <= current_sale
+        }),
+        "bot wanted ads must respect the current active promo sale"
+    );
     let ad = world
         .wanted
         .ads
@@ -1224,10 +1286,9 @@ fn promo_buy_wanted_and_exchange_pay_at_most_promo_aware_value() {
         )
         .expect("fulfill bot wanted ad");
     assert!(
-        fill.payout_cents <= sale,
-        "wanted resale payout {} must not beat promo unit cost {}",
-        fill.payout_cents,
-        sale
+        fill.payout_cents <= per_instance_basis[0].max(sale),
+        "wanted resale payout {} must not beat promo unit cost",
+        fill.payout_cents
     );
 
     // After expiry the collector recreates a wanted ad under the cooling cap.
@@ -1253,9 +1314,31 @@ fn promo_buy_wanted_and_exchange_pay_at_most_promo_aware_value() {
         "promo must be expired in the wanted cooling probe"
     );
     let cooling_cap = world.promo_aware_max_buy_price(&unique, world.sku_fvm_cents(&unique).max(1));
-    assert!(
-        cooling_cap <= sale,
-        "cooling wanted cap {cooling_cap} must not exceed promo cost {sale}"
+    // T40 reference moves over time, so the cooling promo-aware cap tracks the
+    // current reference-based promo sale plus the bounded overhang ramp toward
+    // desired demand (not the original purchase-time sale).
+    let promo_pay_bps =
+        10_000i64.saturating_sub(i64::try_from(promo.discount_bps).unwrap_or(6_000));
+    let cooling_sale = engine::vault::pricing::round_bps(
+        world
+            .market_reference_price(&unique)
+            .expect("reference")
+            .max(1),
+        promo_pay_bps.max(1),
+    )
+    .max(1);
+    let desired = world.sku_fvm_cents(&unique).max(1);
+    let window = i64::try_from(world.rules.promos.promo_overhang_ms).unwrap_or(0);
+    let elapsed = world.world_time_ms.saturating_sub(promo.end_at_ms).max(0);
+    let ramp = if window > 0 {
+        engine::valuation::mul_div_sat(desired.saturating_sub(cooling_sale), elapsed, window)
+    } else {
+        desired.saturating_sub(cooling_sale)
+    };
+    let expected_cooling_cap = desired.min(cooling_sale.saturating_add(ramp));
+    assert_eq!(
+        cooling_cap, expected_cooling_cap,
+        "cooling wanted cap must equal current reference promo sale + bounded ramp"
     );
     let ad_after = world
         .wanted
@@ -1274,7 +1357,7 @@ fn promo_buy_wanted_and_exchange_pay_at_most_promo_aware_value() {
         ad_after.price_per_unit_cents,
         cooling_cap
     );
-    assert!(ad_after.price_per_unit_cents <= sale);
+    assert!(ad_after.price_per_unit_cents <= cooling_sale.saturating_add(ramp).max(1));
     let fill_after = world
         .fulfill_wanted_ad(
             &alice,
@@ -1286,7 +1369,12 @@ fn promo_buy_wanted_and_exchange_pay_at_most_promo_aware_value() {
             world.world_time_ms,
         )
         .expect("fulfill cooling wanted ad");
-    assert!(fill_after.payout_cents <= sale);
+    assert!(
+        fill_after.payout_cents <= per_instance_basis[1].max(sale),
+        "cooling payout {} must not beat paid basis {}",
+        fill_after.payout_cents,
+        per_instance_basis[1]
+    );
 
     // Exchange partner valuation of a promo-bought stack is capped too.
     let mut world = base_world();
@@ -1313,9 +1401,12 @@ fn promo_buy_wanted_and_exchange_pay_at_most_promo_aware_value() {
         1,
         PartnerItemSide::PartnerReceives,
     );
+    let current_sale = sku_quote(&world, sku, Some(&bob))
+        .expect("current promo quote")
+        .sale_cents;
     assert!(
-        normal <= sale,
-        "exchange partner valuation {normal} must be capped at promo cost {sale}"
+        normal <= current_sale,
+        "exchange partner valuation {normal} must be capped at current sale {current_sale} (purchase cost {sale})"
     );
     let request = ExchangeOfferRequest {
         partner_id: "trade_desk".to_string(),

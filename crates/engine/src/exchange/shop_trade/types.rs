@@ -161,6 +161,9 @@ pub struct ShopTradeIssue {
     /// Related SKU, if any.
     #[serde(default)]
     pub sku: Option<String>,
+    /// Resolved catalog display name for `sku` when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Related unique instance id, if any.
     #[serde(default)]
     pub instance_id: Option<String>,
@@ -332,6 +335,16 @@ pub struct ShopTradeResult {
     pub receive_item_count: u64,
     /// Human-readable English message.
     pub message: String,
+    /// Resolved public label of the counterparty (VAULT730 house).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_label: Option<String>,
+    /// Signed Vault Balance change for the profile (negative top-up paid).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_balance_delta_cents: Option<i64>,
+    /// Signed Vault Balance change for the house counterparty (positive
+    /// top-up received).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterparty_balance_delta_cents: Option<i64>,
 }
 
 /// Sort keys accepted by `GET /api/exchange/shop/items`.
@@ -406,10 +419,13 @@ pub struct ShopCatalogQuery {
     pub min_discount_bps: Option<i64>,
     /// Sort key.
     pub sort: ShopCatalogSort,
-    /// 1-based page number.
+    /// 1-based page number (derived from `offset`/`per_page` when offset set).
     pub page: usize,
     /// Page size (clamped to 1..=60).
     pub per_page: usize,
+    /// Explicit zero-based item offset (shared opaque cursor offset); when
+    /// `None`, legacy `(page - 1) * per_page` is used.
+    pub offset: Option<usize>,
 }
 
 impl Default for ShopCatalogQuery {
@@ -429,6 +445,7 @@ impl Default for ShopCatalogQuery {
             sort: ShopCatalogSort::NameAsc,
             page: 1,
             per_page: 24,
+            offset: None,
         }
     }
 }

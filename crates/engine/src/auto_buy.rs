@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 
 use domain::catalog::{EDITION_CODES, WEAR_CODES};
+use domain::format_usd_cents;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::error::WorldError;
@@ -44,7 +45,7 @@ pub const MAX_AUTO_BUY_COOLDOWN_MS: i64 = 7 * 86_400_000;
 /// Maximum expiry horizon from the current world time (30 game days).
 pub const MAX_AUTO_BUY_EXPIRY_HORIZON_MS: i64 = 30 * 86_400_000;
 /// Maximum sticker slots accepted by sticker count predicates.
-pub const MAX_AUTO_BUY_STICKERS: u8 = 4;
+pub const MAX_AUTO_BUY_STICKERS: u8 = 5;
 /// Recognized deterministic pattern tier keys for predicate validation.
 pub const PATTERN_TIER_CODES: [&str; 8] = [
     "ruby",
@@ -187,7 +188,7 @@ pub struct AutoBuyRule {
     /// Require at least one applied sticker with this sticker SKU.
     #[serde(default)]
     pub required_sticker_sku: Option<String>,
-    /// Require an applied sticker in this slot (`0..=3`).
+    /// Require an applied sticker in this slot (`0..=4`).
     #[serde(default)]
     pub required_sticker_slot: Option<u8>,
     /// Require a Curator certificate.
@@ -287,7 +288,7 @@ pub struct AutoBuyRuleRequest {
     /// Required sticker SKU.
     #[serde(default)]
     pub required_sticker_sku: Option<String>,
-    /// Required sticker slot (`0..=3`).
+    /// Required sticker slot (`0..=4`).
     #[serde(default)]
     pub required_sticker_slot: Option<u8>,
     /// Require Curator certificate.
@@ -929,44 +930,11 @@ impl crate::world::World {
         Ok(())
     }
 
-    fn build_auto_buy_ask_index(&self) -> BTreeMap<String, Vec<String>> {
-        let mut grouped: BTreeMap<String, Vec<(i64, u64, String)>> = BTreeMap::new();
-        for order in self.market.orders.values() {
-            if order.side != OrderSide::Sell
-                || order.kind != OrderKind::Limit
-                || !order.status.is_open()
-                || order.remaining_qty == 0
-            {
-                continue;
-            }
-            let Some(price) = order.price_cents else {
-                continue;
-            };
-            if price <= 0 || !self.is_sku_tradable(&order.sku) {
-                continue;
-            }
-            grouped.entry(order.sku.clone()).or_default().push((
-                price,
-                order.seq,
-                order.id.clone(),
-            ));
-        }
-        grouped
-            .into_iter()
-            .map(|(sku, mut rows)| {
-                rows.sort();
-                rows.dedup_by(|left, right| left.2 == right.2);
-                (sku, rows.into_iter().map(|row| row.2).collect())
-            })
-            .collect()
-    }
-
     #[allow(clippy::too_many_lines)]
     fn select_auto_buy_candidate(
         &self,
         profile_id: &str,
         rule: &AutoBuyRule,
-        ask_index: &BTreeMap<String, Vec<String>>,
     ) -> Option<AutoBuyChoice> {
         let candidate_skus: Vec<String> = if let Some(sku) = &rule.sku {
             vec![sku.clone()]
@@ -988,10 +956,14 @@ impl crate::world::World {
             if !self.is_sku_tradable(sku) {
                 continue;
             }
-            let Some(order_ids) = ask_index.get(sku) else {
+            let Some(levels) = self.market.book_index.side_levels(sku, OrderSide::Sell) else {
                 continue;
             };
-            for order_id in order_ids {
+            for order_id in levels
+                .values()
+                .flat_map(|level| level.orders.iter())
+                .map(|queued| &queued.order_id)
+            {
                 let Some(order) = self.market.orders.get(order_id) else {
                     continue;
                 };
@@ -1151,7 +1123,6 @@ impl crate::world::World {
             return;
         }
         self.auto_buy.last_tick_index = Some(tick_index);
-        let ask_index = self.build_auto_buy_ask_index();
         let profile_ids: Vec<String> = self.auto_buy.profiles.keys().cloned().collect();
         let mut changed = false;
         for profile_id in profile_ids {
@@ -1199,8 +1170,7 @@ impl crate::world::World {
                 {
                     continue;
                 }
-                let Some(choice) = self.select_auto_buy_candidate(&profile_id, &rule, &ask_index)
-                else {
+                let Some(choice) = self.select_auto_buy_candidate(&profile_id, &rule) else {
                     continue;
                 };
                 let request = AutoBuyFillRequest {
@@ -1213,7 +1183,7 @@ impl crate::world::World {
                 let Ok(trade) = self.execute_auto_buy_fill(&request) else {
                     continue;
                 };
-                let display_name = self.item_display_name(&trade.sku);
+                let display_name = self.player_item_name(&trade.sku);
                 let world_time_ms = self.world_time_ms;
                 let notice = {
                     let Some(stored) = self
@@ -1260,20 +1230,20 @@ impl crate::world::World {
                         ""
                     };
                     let message = format!(
-                        "Auto-buy \"{label}\" bought {} x {} at {} cents ({} gross). Remaining budget {} cents, remaining quantity {}.{}",
+                        "Auto-buy \"{label}\" bought {} x {} at {} ({} gross). Remaining budget {}, remaining quantity {}.{}",
                         trade.qty,
                         display_name,
-                        trade.unit_price_cents,
-                        trade.gross_cents,
-                        remaining_budget,
+                        format_usd_cents(trade.unit_price_cents),
+                        format_usd_cents(trade.gross_cents),
+                        format_usd_cents(remaining_budget),
                         remaining_qty,
                         disabled_note
                     );
                     let journal = format!(
-                        "Sniper rule \"{label}\" bought {} x {} at {} cents (order {}).",
+                        "Sniper rule \"{label}\" bought {} x {} at {} (order {}).",
                         trade.qty,
-                        trade.sku,
-                        trade.unit_price_cents,
+                        display_name,
+                        format_usd_cents(trade.unit_price_cents),
                         trade.order_id.as_deref().unwrap_or("-")
                     );
                     (format!("Auto-buy filled: {display_name}"), message, journal)
@@ -1666,6 +1636,7 @@ fn apply_auto_buy_update(rule: &mut AutoBuyRule, update: &AutoBuyRuleUpdate) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn auto_buy_instance_matches(
     world: &crate::world::World,
     meta: &crate::catalog_index::SkuMeta,
@@ -1732,7 +1703,8 @@ fn auto_buy_instance_matches(
     {
         return false;
     }
-    let sticker_count = instance.stickers.len();
+    let legal_stickers = crate::items::stickers::legal_stickers(world, instance);
+    let sticker_count = legal_stickers.len();
     if let Some(min) = rule.min_stickers
         && sticker_count < usize::from(min)
     {
@@ -1744,7 +1716,7 @@ fn auto_buy_instance_matches(
         return false;
     }
     if rule.required_sticker_sku.is_some() || rule.required_sticker_slot.is_some() {
-        let matches = instance.stickers.iter().any(|sticker| {
+        let matches = legal_stickers.iter().any(|sticker| {
             rule.required_sticker_sku
                 .as_deref()
                 .is_none_or(|required| sticker.sticker_sku == required)

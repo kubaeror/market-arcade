@@ -8,6 +8,24 @@ use super::state::{QuietCounterparty, QuietDeal, QuietLeak, QuietLeakTier};
 use crate::mib::MibSignal;
 
 impl crate::world::World {
+    /// Player-facing item name for quiet-leak copy: catalog display name when
+    /// known, otherwise a readable variant name; never a raw SKU id.
+    pub(super) fn quiet_leak_display_name(&self, sku: &str) -> String {
+        let trimmed = sku.trim();
+        if trimmed.is_empty() {
+            return "an undisclosed item".to_string();
+        }
+        if let Some(name) = self.catalog.display_name_for_sku(trimmed) {
+            return name;
+        }
+        let fallback = self.item_display_name(trimmed);
+        if !fallback.is_empty() && fallback != trimmed {
+            fallback
+        } else {
+            "an undisclosed item".to_string()
+        }
+    }
+
     /// Updates exposure and resolves the deterministic leak for a settled deal.
     /// Returns `(exposure_before, exposure_after, leak_id?, leak_tier?)`.
     #[allow(clippy::too_many_lines)]
@@ -103,14 +121,15 @@ impl crate::world::World {
                 } else {
                     (String::new(), 0, 0, 10_000)
                 };
+            let primary_name = self.quiet_leak_display_name(&primary_sku);
             let profile_name = self
                 .profile(profile_id)
                 .map_or_else(|| profile_id.to_string(), |profile| profile.name.clone());
             let (headline, body, profile_ref) = match tier {
                 QuietLeakTier::Rumor => (
-                    format!("Rumor: quiet size moved in {primary_sku}"),
+                    format!("Rumor: quiet size moved in {primary_name}"),
                     format!(
-                        "An unconfirmed rumor says somebody moved size in {primary_sku} quietly off the public tape. No price or counterparty has been confirmed."
+                        "An unconfirmed rumor says somebody moved size in {primary_name} quietly off the public tape. No price or counterparty has been confirmed."
                     ),
                     None,
                 ),
@@ -118,20 +137,19 @@ impl crate::world::World {
                     let low = primary_pct.saturating_sub(150) / 100;
                     let high = primary_pct.saturating_add(150) / 100;
                     (
-                        format!("Whale Watch: confirmed quiet block in {primary_sku}"),
+                        format!("Whale Watch: confirmed quiet block in {primary_name}"),
                         format!(
-                            "A confirmed large quiet transfer moved {primary_qty} x {primary_sku} near {low}–{high}% of FVM. Counterparties remain anonymous."
+                            "A confirmed large quiet transfer moved {primary_qty} x {primary_name} near {low}–{high}% of FVM. Counterparties remain anonymous."
                         ),
                         None,
                     )
                 }
                 QuietLeakTier::Expose => (
-                    format!("Exposé: {profile_name} moved {primary_sku} quietly"),
+                    format!("Exposé: {profile_name} moved {primary_name} quietly"),
                     format!(
-                        "{profile_name} quietly traded {primary_qty} x {primary_sku} near {}% of FVM (about ${}.{:02}); the trade never printed on the Global Tape.",
+                        "{profile_name} quietly traded {primary_qty} x {primary_name} near {}% of FVM (about {}); the trade never printed on the Global Tape.",
                         primary_pct / 100,
-                        primary_value / 100,
-                        primary_value % 100
+                        domain::format_usd_cents(primary_value)
                     ),
                     Some(profile_id.to_string()),
                 ),

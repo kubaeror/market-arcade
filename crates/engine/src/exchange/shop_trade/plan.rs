@@ -4,6 +4,7 @@
 //! detection.
 
 use domain::enums::TradePlatform;
+use domain::format_usd_cents;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -66,13 +67,18 @@ fn checked_i64_qty(qty: u64) -> Result<i64, WorldError> {
     i64::try_from(qty).map_err(|_| overflow_qty())
 }
 
-fn price_message(reason: &str, sku: &str, current: i64, available: u64) -> String {
+fn price_message(reason: &str, item_name: &str, current: i64, available: u64) -> String {
     match reason {
-        "price_changed" => format!("Price for {sku} changed to {current} cents"),
-        "out_of_stock" => format!("Only {available} available for {sku}"),
-        "promo_changed" => format!("Promo stock changed for {sku} (only {available} available)"),
+        "price_changed" => format!(
+            "Price for {item_name} changed to {}",
+            format_usd_cents(current)
+        ),
+        "out_of_stock" => format!("Only {available} available for {item_name}"),
+        "promo_changed" => {
+            format!("Promo stock changed for {item_name} (only {available} available)")
+        }
         "instance_unavailable" => {
-            format!("Instance offer for {sku} is no longer available")
+            format!("Instance offer for {item_name} is no longer available")
         }
         other => other.to_string(),
     }
@@ -657,18 +663,21 @@ pub(super) fn plan_shop_trade(
             None
         };
         if let Some(reason) = reason {
-            let message = price_message(&reason, &line.sku, line.unit_price_cents, line.available);
+            let item_name = world.player_item_name(&line.sku);
+            let message = price_message(&reason, &item_name, line.unit_price_cents, line.available);
             if !line.valid {
                 issues.push(ShopTradeIssue {
                     code: reason.clone(),
                     message: message.clone(),
                     sku: Some(line.sku.clone()),
+                    display_name: world.catalog.display_name_for_sku(&line.sku),
                     instance_id: line.instance_id.clone(),
                 });
             }
             changed_lines.push(CheckoutChange {
                 index: line.index,
                 sku: line.sku.clone(),
+                display_name: world.catalog.display_name_for_sku(&line.sku),
                 instance_id: line.instance_id.clone(),
                 expected_unit_price_cents: item.expected_unit_price_cents,
                 current_unit_price_cents: line.unit_price_cents,
@@ -685,13 +694,16 @@ pub(super) fn plan_shop_trade(
         changed_lines.push(CheckoutChange {
             index: line_count,
             sku: "total".to_string(),
+            display_name: None,
             instance_id: None,
             expected_unit_price_cents: Some(expected),
             current_unit_price_cents: receive_value_cents,
             available: 0,
             reason: "total_changed".to_string(),
             message: format!(
-                "Shop trade total changed from {expected} to {receive_value_cents} cents"
+                "Shop trade total changed from {} to {}",
+                format_usd_cents(expected),
+                format_usd_cents(receive_value_cents)
             ),
         });
     }
@@ -701,13 +713,16 @@ pub(super) fn plan_shop_trade(
         changed_lines.push(CheckoutChange {
             index: line_count.saturating_add(1),
             sku: "give_value".to_string(),
+            display_name: None,
             instance_id: None,
             expected_unit_price_cents: Some(expected),
             current_unit_price_cents: give_value_cents,
             available: 0,
             reason: "give_value_changed".to_string(),
             message: format!(
-                "Shop trade give value changed from {expected} to {give_value_cents} cents"
+                "Shop trade give value changed from {} to {}",
+                format_usd_cents(expected),
+                format_usd_cents(give_value_cents)
             ),
         });
     }
@@ -717,13 +732,16 @@ pub(super) fn plan_shop_trade(
         changed_lines.push(CheckoutChange {
             index: line_count.saturating_add(2),
             sku: "topup".to_string(),
+            display_name: None,
             instance_id: None,
             expected_unit_price_cents: Some(expected),
             current_unit_price_cents: required_topup_cents,
             available: 0,
             reason: "topup_changed".to_string(),
             message: format!(
-                "Shop trade top-up changed from {expected} to {required_topup_cents} cents"
+                "Shop trade top-up changed from {} to {}",
+                format_usd_cents(expected),
+                format_usd_cents(required_topup_cents)
             ),
         });
     }
@@ -754,6 +772,7 @@ pub(super) fn plan_shop_trade(
             code: "shop_trade_conflict".to_string(),
             message,
             sku: None,
+            display_name: None,
             instance_id: None,
         });
     }
@@ -761,9 +780,12 @@ pub(super) fn plan_shop_trade(
         issues.push(ShopTradeIssue {
             code: "insufficient_shop_value".to_string(),
             message: format!(
-                "Give-side value {give_value_cents} cents exceeds receive-side value {receive_value_cents} cents; excess value is not paid out"
+                "Give-side value {} exceeds receive-side value {}; excess value is not paid out",
+                format_usd_cents(give_value_cents),
+                format_usd_cents(receive_value_cents)
             ),
             sku: None,
+            display_name: None,
             instance_id: None,
         });
     }
@@ -771,9 +793,12 @@ pub(super) fn plan_shop_trade(
         issues.push(ShopTradeIssue {
             code: "insufficient_funds".to_string(),
             message: format!(
-                "Vault Balance {wallet_vault_cents} cents is short of the {required_topup_cents}-cent top-up"
+                "Vault Balance {} is short of the {} top-up",
+                format_usd_cents(wallet_vault_cents),
+                format_usd_cents(required_topup_cents)
             ),
             sku: None,
+            display_name: None,
             instance_id: None,
         });
     }

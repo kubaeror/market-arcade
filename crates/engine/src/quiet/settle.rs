@@ -31,7 +31,7 @@ fn guarded_give_value_cap(
         };
         let fvm = world.venue_unit_fvm_cents(&instance.sku, Some(id)).max(1);
         let desired = crate::valuation::mul_div_sat(fvm, pct_bps, 10_000).max(1);
-        let mut cap = world.promo_aware_max_buy_price(&instance.sku, desired);
+        let mut cap = world.automated_max_buy_price(&instance.sku, desired);
         if instance.promo_purchase {
             cap = cap.min(world.promo_purchase_guard_cap(instance.cost_basis_cents));
         }
@@ -43,7 +43,7 @@ fn guarded_give_value_cap(
     for lot in &escrow.stack_lots {
         let fvm = world.venue_unit_fvm_cents(&lot.sku, None).max(1);
         let desired = crate::valuation::mul_div_sat(fvm, pct_bps, 10_000).max(1);
-        let cap = world.promo_aware_max_buy_price(&lot.sku, desired);
+        let cap = world.automated_max_buy_price(&lot.sku, desired);
         if cap < desired {
             any_capped = true;
         }
@@ -231,81 +231,94 @@ impl crate::world::World {
         }
 
         // --- Cash ---------------------------------------------------------
+        // Release the consumed escrow back to the payer, then move every cash
+        // leg through explicit existing accounts so recipients are credited
+        // immediately and the house receives only its explicit cut.
         let consume_amount = escrow_required;
         if self.profile(&profile_id).is_some() {
-            let consumed = self.consume_profile_vault_escrow(&profile_id, consume_amount);
-            if consumed != consume_amount {
+            let escrow_balance = self
+                .profile(&profile_id)
+                .map_or(0, |profile| profile.escrow.vault_cents);
+            if escrow_balance < consume_amount {
                 return Err(WorldError::InvalidQuietDeal(
                     "escrow cash mismatch".to_string(),
                 ));
             }
+            self.release_profile_vault_escrow(
+                &profile_id,
+                consume_amount,
+                LedgerKind::QuietSettlement,
+                Some(deal.id.clone()),
+                "Quiet deal escrow release",
+                now_ms,
+            );
+        } else {
+            crate::economy::credit_existing_account(
+                self,
+                &profile_id,
+                Wallet::Vault,
+                consume_amount,
+                LedgerKind::QuietSettlement,
+                Some(deal.id.clone()),
+                "Quiet deal escrow release",
+                now_ms,
+            )?;
         }
+        let deal_ref = Some(deal.id.clone());
         if original_topup > 0 {
-            self.credit_venue_wallet(
+            crate::economy::post_transfer(
+                self,
+                &profile_id,
                 &counterparty_actor,
                 Wallet::Vault,
                 original_topup,
                 LedgerKind::QuietSettlement,
-                Some(deal.id.clone()),
-                "Quiet deal top-up received",
+                deal_ref.clone(),
+                "Quiet deal top-up",
                 now_ms,
-            );
+            )?;
         }
         if extra_topup > 0 {
-            self.debit_venue_wallet(
+            crate::economy::post_transfer(
+                self,
                 &profile_id,
+                &counterparty_actor,
                 Wallet::Vault,
                 extra_topup,
                 LedgerKind::QuietSettlement,
-                Some(deal.id.clone()),
+                deal_ref.clone(),
                 "Quiet deal counter top-up",
                 now_ms,
             )?;
-            self.credit_venue_wallet(
-                &counterparty_actor,
-                Wallet::Vault,
-                extra_topup,
-                LedgerKind::QuietSettlement,
-                Some(deal.id.clone()),
-                "Quiet deal counter top-up received",
-                now_ms,
-            );
         }
         if deal.cut_cents > 0 {
-            if cut_paid_by_profile {
-                self.house_record_fee(deal.cut_cents);
+            let cut_payer = if cut_paid_by_profile {
+                profile_id.as_str()
             } else {
-                self.debit_venue_wallet(
-                    &counterparty_actor,
-                    Wallet::Vault,
-                    deal.cut_cents,
-                    LedgerKind::Fee,
-                    Some(deal.id.clone()),
-                    "Quiet Desk cut",
-                    now_ms,
-                )?;
-                self.house_record_fee(deal.cut_cents);
-            }
-        }
-        if deal.counterparty_topup_cents > 0 {
-            self.debit_venue_wallet(
-                &counterparty_actor,
+                counterparty_actor.as_str()
+            };
+            crate::economy::post_fee_to_house(
+                self,
+                cut_payer,
                 Wallet::Vault,
-                deal.counterparty_topup_cents,
-                LedgerKind::QuietSettlement,
-                Some(deal.id.clone()),
-                "Quiet deal top-up paid",
+                deal.cut_cents,
+                deal_ref.clone(),
+                "Quiet Desk cut",
                 now_ms,
             )?;
-            self.credit_venue_wallet(
+        }
+        if deal.counterparty_topup_cents > 0 {
+            crate::economy::post_transfer(
+                self,
+                &counterparty_actor,
                 &profile_id,
                 Wallet::Vault,
                 deal.counterparty_topup_cents,
                 LedgerKind::QuietSettlement,
-                Some(deal.id.clone()),
-                "Quiet deal top-up received",
+                deal_ref,
+                "Quiet deal top-up",
                 now_ms,
-            );
+            )?;
         }
 
         // --- Cost basis pools --------------------------------------------
@@ -346,6 +359,13 @@ impl crate::world::World {
         let mut basis_given = 0i64;
         let mut sold_sources: Vec<String> = Vec::new();
         let marker = format!("quiet:{}", deal.id);
+        let mut give_stack_promo_by_sku = BTreeMap::<String, bool>::new();
+        for lot in &escrow.stack_lots {
+            let entry = give_stack_promo_by_sku
+                .entry(lot.sku.clone())
+                .or_insert(false);
+            *entry = *entry || lot.promo_purchase;
+        }
         for (index, id) in deal.give_instances.iter().enumerate() {
             let alloc = give_allocs.get(index).copied().unwrap_or(0);
             let old_owner = self
@@ -353,6 +373,22 @@ impl crate::world::World {
                 .instances
                 .get(id)
                 .map(|instance| instance.owner_id.clone());
+            let give_sku = self
+                .inventory
+                .instances
+                .get(id)
+                .map_or_default(|instance| instance.sku.clone());
+            if let Some(old_owner) = old_owner.as_deref()
+                && old_owner != counterparty_actor
+            {
+                self.record_supply_transfer(
+                    &give_sku,
+                    1,
+                    old_owner,
+                    &counterparty_actor,
+                    Some(id),
+                )?;
+            }
             let Some(instance) = self.inventory.instances.get_mut(id) else {
                 return Err(WorldError::InstanceNotFound {
                     instance_id: id.clone(),
@@ -376,7 +412,6 @@ impl crate::world::World {
             );
             instance.cost_basis_cents = alloc;
             instance.source = "quiet".to_string();
-            instance.promo_purchase = false;
             instance.locker_id = None;
             if let Some(old_owner) = old_owner {
                 self.inventory.on_instance_owner_changed(id, &old_owner);
@@ -398,16 +433,26 @@ impl crate::world::World {
                 sold_sources.push(origin.to_string());
             }
             if lot.qty > 0 {
-                self.mint_stack_with_origin_scoped(
-                    &counterparty_actor,
-                    &lot.sku,
-                    lot.qty,
-                    alloc,
-                    "quiet",
-                    origin,
-                    Some(unlock_at_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                let promo_purchase = give_stack_promo_by_sku
+                    .get(&lot.sku)
+                    .copied()
+                    .unwrap_or(lot.promo_purchase);
+                self.transfer_stack_with_metadata(
+                    &profile_id,
+                    crate::inventory::StackMintSpec {
+                        owner_id: counterparty_actor.clone(),
+                        sku: lot.sku.clone(),
+                        qty: lot.qty,
+                        cost_basis_total_cents: alloc,
+                        source: "quiet".to_string(),
+                        origin_source: origin.to_string(),
+                        unlock_at_ms: Some(unlock_at_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        acquired_at_ms: Some(self.world_time_ms),
+                        promo_purchase,
+                        ..crate::inventory::StackMintSpec::default()
+                    },
                 )?;
             }
         }
@@ -438,6 +483,16 @@ impl crate::world::World {
                 .instances
                 .get(id)
                 .map(|instance| instance.owner_id.clone());
+            let receive_sku = self
+                .inventory
+                .instances
+                .get(id)
+                .map_or_default(|instance| instance.sku.clone());
+            if let Some(old_owner) = old_owner.as_deref()
+                && old_owner != profile_id
+            {
+                self.record_supply_transfer(&receive_sku, 1, old_owner, &profile_id, Some(id))?;
+            }
             let Some(instance) = self.inventory.instances.get_mut(id) else {
                 return Err(WorldError::InstanceNotFound {
                     instance_id: id.clone(),
@@ -454,7 +509,6 @@ impl crate::world::World {
             );
             instance.cost_basis_cents = alloc;
             instance.source = "quiet".to_string();
-            instance.promo_purchase = false;
             instance.locker_id = None;
             if let Some(old_owner) = old_owner {
                 self.inventory.on_instance_owner_changed(id, &old_owner);
@@ -482,22 +536,34 @@ impl crate::world::World {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
+            let promo_purchase = takes.iter().any(|take| {
+                self.inventory
+                    .stacks
+                    .get(&take.stack_id)
+                    .is_some_and(|stack| stack.promo_purchase)
+            });
             let lots = self.apply_stack_plan(&counterparty_actor, &line.sku, &takes)?;
             let origin = lots
                 .first()
                 .map(|lot| lot.origin_source.as_str())
                 .filter(|origin| !origin.is_empty())
                 .unwrap_or("quiet");
-            self.mint_stack_with_origin_scoped(
-                &profile_id,
-                &line.sku,
-                line.qty,
-                alloc,
-                "quiet",
-                origin,
-                Some(unlock_at_ms),
-                Some(LockKind::Purchase),
-                TradePlatform::NonMarket.acquisition_lock_scope(),
+            self.transfer_stack_with_metadata(
+                &counterparty_actor,
+                crate::inventory::StackMintSpec {
+                    owner_id: profile_id.clone(),
+                    sku: line.sku.clone(),
+                    qty: line.qty,
+                    cost_basis_total_cents: alloc,
+                    source: "quiet".to_string(),
+                    origin_source: origin.to_string(),
+                    unlock_at_ms: Some(unlock_at_ms),
+                    lock_kind: Some(LockKind::Purchase),
+                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                    acquired_at_ms: Some(self.world_time_ms),
+                    promo_purchase,
+                    ..crate::inventory::StackMintSpec::default()
+                },
             )?;
         }
         let realized_pnl_cents = give_value.saturating_sub(basis_given);
@@ -525,6 +591,20 @@ impl crate::world::World {
 
         let (exposure_before, exposure_after, leak_id, leak_tier_key) =
             self.resolve_quiet_leak(&profile_id, &counterparty, &deal);
+        let profile_cut = if cut_paid_by_profile {
+            deal.cut_cents
+        } else {
+            0
+        };
+        let counterparty_cut = deal.cut_cents.saturating_sub(profile_cut);
+        let profile_balance_delta_cents = deal
+            .counterparty_topup_cents
+            .saturating_sub(effective_topup)
+            .saturating_sub(profile_cut);
+        let counterparty_balance_delta_cents = effective_topup
+            .saturating_sub(deal.counterparty_topup_cents)
+            .saturating_sub(counterparty_cut);
+        let counterparty_label = deal.label.clone();
         let settlement = QuietDealSettlement {
             deal_id: deal.id.clone(),
             give_fvm_cents: deal.give_fvm_cents,
@@ -539,10 +619,15 @@ impl crate::world::World {
             received_cost_basis_cents: allocated_basis_total,
             exposure_after,
             leak_id: leak_id.clone(),
+            counterparty_label: Some(counterparty_label.clone()),
+            profile_balance_delta_cents: Some(profile_balance_delta_cents),
+            counterparty_balance_delta_cents: Some(counterparty_balance_delta_cents),
             settled_at_ms: self.world_time_ms,
         };
         let ledger_serial = self.quiet.next_ledger_serial;
         self.quiet.next_ledger_serial = ledger_serial.saturating_add(1);
+        let give_instance_summaries = self.quiet_instance_summaries(&deal.give_instances);
+        let receive_instance_summaries = self.quiet_instance_summaries(&deal.receive_instances);
         self.quiet.ledger.push(QuietLedgerEntry {
             id: format!("qled_{ledger_serial:06}"),
             deal_id: deal.id.clone(),
@@ -552,8 +637,10 @@ impl crate::world::World {
             archetype: deal.archetype,
             initiator: deal.initiator.clone(),
             give_instances: deal.give_instances.clone(),
+            give_instance_summaries,
             give_stacks: deal.give_stacks.clone(),
             receive_instances: deal.receive_instances.clone(),
+            receive_instance_summaries,
             receive_stacks: deal.receive_stacks.clone(),
             give_fvm_cents: deal.give_fvm_cents,
             receive_fvm_cents: deal.receive_fvm_cents,
@@ -577,6 +664,9 @@ impl crate::world::World {
             } else {
                 None
             },
+            counterparty_label: Some(counterparty_label),
+            profile_balance_delta_cents: Some(profile_balance_delta_cents),
+            counterparty_balance_delta_cents: Some(counterparty_balance_delta_cents),
             at_ms: self.world_time_ms,
         });
         if self.quiet.ledger.len() > 1_000 {

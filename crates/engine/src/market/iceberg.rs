@@ -25,6 +25,7 @@ impl crate::world::World {
     ///
     /// Returns [`WorldError::OrderNotFound`] for unknown/foreign groups or
     /// [`WorldError::OrderNotOpen`] when the group is already terminal.
+    #[allow(clippy::too_many_lines)]
     pub fn cancel_iceberg_group(
         &mut self,
         owner_id: &str,
@@ -44,6 +45,9 @@ impl crate::world::World {
         let active_order_id = target_order_id
             .map(str::to_string)
             .or_else(|| group.current_order_id.clone());
+        let active_before = active_order_id
+            .as_deref()
+            .and_then(|id| self.market.orders.get(id).cloned());
         let mut combined = group.hidden_escrow.clone();
         if let Some(active_id) = &active_order_id
             && let Some(active) = self.market.orders.get(active_id)
@@ -76,6 +80,9 @@ impl crate::world::World {
             active.remaining_qty = 0;
             active.updated_at_ms = self.world_time_ms;
             active.escrow = OrderEscrow::default();
+        }
+        if let Some(before) = &active_before {
+            self.market.sync_order_index(before);
         }
         if let Some(stored) = self.market.icebergs.get_mut(iceberg_id) {
             stored.status = IcebergStatus::Cancelled;

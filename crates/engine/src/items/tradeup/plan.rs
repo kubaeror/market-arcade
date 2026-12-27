@@ -66,7 +66,7 @@ fn base_supports_edition(base: &BaseMeta, edition: &str) -> bool {
 }
 
 /// Normalizes an input float against its SKU variant range (0..=1 000 000).
-fn normalized_input_micro(
+pub(crate) fn normalized_input_micro(
     float_micro: i64,
     min_float_micro: Option<i64>,
     max_float_micro: Option<i64>,
@@ -77,12 +77,40 @@ fn normalized_input_micro(
     mul_div_sat((float_micro - min).clamp(0, span), 1_000_000, span).clamp(0, 1_000_000)
 }
 
-fn base_range(base: &BaseMeta) -> Option<(i64, i64)> {
+pub(crate) fn base_range(base: &BaseMeta) -> Option<(i64, i64)> {
     let min = base.min_float_micro?;
     let max = base.max_float_micro?;
     let min = min.clamp(0, 1_000_000);
     let max = max.clamp(min, 1_000_000);
     Some((min, max))
+}
+
+/// Resolves the concrete output variant SKU and its value using `price_of` as
+/// the price basis. Shared by trade-up planning (current FVM) and the T42
+/// fundamental anchor (non-recursive catalog price basis).
+pub(crate) fn resolve_variant_with_price(
+    world: &crate::world::World,
+    base: &BaseMeta,
+    wear: &str,
+    edition: &str,
+    price_of: &dyn Fn(&str) -> i64,
+) -> (String, i64) {
+    if let Some(sku) = world.catalog.variant_sku(&base.id, wear, edition) {
+        return (sku.to_string(), price_of(sku).max(1));
+    }
+    let base_skus = world.catalog.skus_for_base(&base.id);
+    if let Some(sku) = base_skus.iter().find(|sku_id| {
+        world
+            .catalog
+            .sku(sku_id)
+            .is_some_and(|meta| meta.edition.as_deref() == Some(edition))
+    }) {
+        return (sku.clone(), price_of(sku).max(1));
+    }
+    if let Some(sku) = base_skus.first() {
+        return (sku.clone(), price_of(sku).max(1));
+    }
+    (format!("{}_unknown", base.id), 1)
 }
 
 fn resolve_variant(
@@ -91,42 +119,115 @@ fn resolve_variant(
     wear: &str,
     edition: &str,
 ) -> (String, i64) {
-    if let Some(sku) = world.catalog.variant_sku(&base.id, wear, edition) {
-        let value = world.sku_fvm_cents(sku).max(1);
-        return (sku.to_string(), value);
-    }
-    let mut fallback: Vec<(&String, &crate::catalog_index::SkuMeta)> = world
-        .catalog
-        .skus
-        .iter()
-        .filter(|(_, meta)| meta.base_id == base.id && meta.edition.as_deref() == Some(edition))
-        .collect();
-    fallback.sort_by(|a, b| a.0.cmp(b.0));
-    if let Some((sku, _)) = fallback.first() {
-        let value = world.sku_fvm_cents(sku).max(1);
-        return ((*sku).clone(), value);
-    }
-    let mut any: Vec<(&String, &crate::catalog_index::SkuMeta)> = world
-        .catalog
-        .skus
-        .iter()
-        .filter(|(_, meta)| meta.base_id == base.id)
-        .collect();
-    any.sort_by(|a, b| a.0.cmp(b.0));
-    if let Some((sku, _)) = any.first() {
-        let value = world.sku_fvm_cents(sku).max(1);
-        return ((*sku).clone(), value);
-    }
-    (format!("{}_unknown", base.id), 1)
+    resolve_variant_with_price(world, base, wear, edition, &|sku| world.sku_fvm_cents(sku))
 }
 
-fn eligible_output_bases(
+/// Deterministically splits `total_bps` evenly across `parts` rows with the
+/// remainder assigned to earlier rows (matches the trade-up probability table).
+pub(crate) fn split_bps_even(total_bps: i64, parts: usize) -> Vec<i64> {
+    if parts == 0 {
+        return Vec::new();
+    }
+    let count = i64::try_from(parts).unwrap_or(i64::MAX).max(1);
+    let base = total_bps / count;
+    let remainder = total_bps - base * count;
+    let mut out = vec![base; parts];
+    for value in out
+        .iter_mut()
+        .take(usize::try_from(remainder.max(0)).unwrap_or(0))
+    {
+        *value += 1;
+    }
+    out
+}
+
+/// Required trade-up input count and covert flag for `rarity`, using the
+/// configured contract sizes. Returns `None` when the rarity cannot enter a
+/// contract.
+pub(crate) fn required_trade_up_inputs(
+    world: &crate::world::World,
+    rarity: &str,
+) -> Option<(u64, bool)> {
+    let tier = world.catalog.rarity_tier(rarity)?;
+    if tier == 6 {
+        Some((world.rules.crafting.trade_up.covert_inputs, true))
+    } else if (1..=5).contains(&tier) {
+        Some((world.rules.crafting.trade_up.standard_inputs, false))
+    } else {
+        None
+    }
+}
+
+/// Catalog-only expected trade-up output value in cents for one input SKU
+/// rarity/collection/edition, at a deterministic normalized input midpoint.
+///
+/// Reuses the same eligibility, probability split, float mapping and variant
+/// resolution as [`plan_trade_up`]; the fundamental anchor supplies a
+/// non-recursive `price_of` basis to avoid valuation recursion. Returns
+/// `(expected_output_value_cents, output_rarity, required_inputs)`.
+pub(crate) fn expected_trade_up_output_with_price(
+    world: &crate::world::World,
+    rarity: &str,
+    collection: Option<&str>,
+    stat_trak: bool,
+    price_of: &dyn Fn(&str) -> i64,
+) -> Option<(i64, String, u64)> {
+    let (required_inputs, is_covert) = required_trade_up_inputs(world, rarity)?;
+    let tier = world.catalog.rarity_tier(rarity)?;
+    let output_tier = if is_covert { 6 } else { tier + 1 };
+    let output_rarity = if is_covert {
+        "rarity_ancient_weapon".to_string()
+    } else {
+        output_rarity_for_tier(world, output_tier)?
+    };
+    let bases = eligible_output_bases(world, collection, &output_rarity, is_covert, stat_trak);
+    if bases.is_empty() {
+        return None;
+    }
+    let probabilities = split_bps_even(10_000, bases.len());
+    let edition = if stat_trak { "stattrak" } else { "normal" };
+    let normalized_micro = 500_000i64;
+    let mut expected = 0i64;
+    for (base, probability_bps) in bases.iter().zip(probabilities) {
+        if probability_bps <= 0 {
+            continue;
+        }
+        let (min, max) = base_range(base)?;
+        let float_micro = min.saturating_add(mul_div_sat(
+            normalized_micro,
+            max.saturating_sub(min),
+            1_000_000,
+        ));
+        let wear = crate::vault::pricing::wear_from_float(float_micro).to_string();
+        let (_, value) = resolve_variant_with_price(world, base, &wear, edition, price_of);
+        expected = expected.saturating_add(mul_div_sat(value, probability_bps, 10_000));
+    }
+    Some((expected, output_rarity, required_inputs))
+}
+
+pub(crate) fn eligible_output_bases(
     world: &crate::world::World,
     collection: Option<&str>,
     output_rarity: &str,
     is_covert: bool,
     stat_trak: bool,
 ) -> Vec<BaseMeta> {
+    let indexed = !world.catalog.trade_up_output_bases.is_empty();
+    if indexed {
+        let tier = if is_covert {
+            0
+        } else {
+            world.catalog.rarity_tier(output_rarity).unwrap_or(i64::MIN)
+        };
+        let ids = world
+            .catalog
+            .trade_up_output_base_ids(is_covert, collection, tier, stat_trak);
+        return ids
+            .iter()
+            .filter_map(|id| world.catalog.base(id).cloned())
+            .collect();
+    }
+    crate::catalog_index::record_catalog_fallback_scan();
     let mut bases: Vec<BaseMeta> = Vec::new();
     if is_covert {
         let blade_collections_missing = world
@@ -324,12 +425,7 @@ pub(super) fn plan_trade_up(
         .catalog
         .rarity_tier(&rarity)
         .ok_or_else(|| WorldError::InvalidTradeUp(format!("unknown rarity `{rarity}`")))?;
-    let is_covert = tier == 6;
-    let required_inputs = if is_covert {
-        world.rules.crafting.trade_up.covert_inputs
-    } else if (1..=5).contains(&tier) {
-        world.rules.crafting.trade_up.standard_inputs
-    } else {
+    let Some((required_inputs, is_covert)) = required_trade_up_inputs(world, &rarity) else {
         return Err(WorldError::InvalidTradeUp(format!(
             "rarity `{rarity}` cannot be used in a trade-up"
         )));
@@ -415,15 +511,7 @@ pub(super) fn plan_trade_up(
             probability_bps: share_bps,
             eligible_outputs: bases.len(),
         });
-        let count_bases = i64::try_from(bases.len().max(1)).unwrap_or(1);
-        let mut per_base: Vec<i64> = vec![share_bps / count_bases; bases.len()];
-        let base_remainder = share_bps - per_base.iter().sum::<i64>();
-        for value in per_base
-            .iter_mut()
-            .take(usize::try_from(base_remainder.max(0)).unwrap_or(0))
-        {
-            *value += 1;
-        }
+        let per_base = split_bps_even(share_bps, bases.len());
         for (base, probability_bps) in bases.into_iter().zip(per_base) {
             if probability_bps <= 0 {
                 continue;

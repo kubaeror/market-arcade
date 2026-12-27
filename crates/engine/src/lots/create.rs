@@ -509,6 +509,7 @@ impl crate::world::World {
         request: &CreateBundleRequest,
         _now_ms: i64,
     ) -> Result<Lot, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         self.preview_bundle_lot(request)?;
         if request.price_cents <= 0 {
             return Err(WorldError::InvalidPrice(

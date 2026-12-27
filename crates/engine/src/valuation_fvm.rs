@@ -5,7 +5,7 @@ use domain::content::config::ValuationConfig;
 use crate::error::WorldError;
 use crate::market::order_state::OrderSide;
 use crate::market::state::{MarketState, SkuMarketState};
-use crate::valuation::{FvmTarget, mul_div_sat, scale_bps};
+use crate::valuation::{DerivedMarketState, FvmTarget, mul_div_sat, scale_bps};
 
 /// Clamps a quote price to the configured deviation band around `reference`.
 fn clamp_quote(quote: i64, reference: i64, deviation_bps: i64) -> i64 {
@@ -161,76 +161,26 @@ pub fn update_fvm_target(
 /// Best price and aggregate quantity on one book side.
 pub type BookSide = Option<(i64, u64)>;
 
-/// Updates one book side from a candidate resting order.
-fn consider_side(slot: &mut BookSide, side: OrderSide, price: i64, qty: u64) {
-    match side {
-        OrderSide::Buy => match slot {
-            Some((best_price, best_qty)) => {
-                if price > *best_price {
-                    *best_price = price;
-                    *best_qty = qty;
-                } else if price == *best_price {
-                    *best_qty = best_qty.saturating_add(qty);
-                }
-            }
-            None => *slot = Some((price, qty)),
-        },
-        OrderSide::Sell => match slot {
-            Some((best_price, best_qty)) => {
-                if price < *best_price {
-                    *best_price = price;
-                    *best_qty = qty;
-                } else if price == *best_price {
-                    *best_qty = best_qty.saturating_add(qty);
-                }
-            }
-            None => *slot = Some((price, qty)),
-        },
-    }
-}
-
-/// Single-pass scan returning public best bid/ask and best bid/ask excluding
-/// one owner's quotes.
+/// Returns public best bid/ask and best bid/ask excluding one owner's quotes
+/// from the indexed per-SKU book levels.
 fn scan_top_of_book(
     market: &MarketState,
     sku: &str,
     exclude_owner: Option<&str>,
 ) -> (BookSide, BookSide, BookSide, BookSide) {
-    let mut public_bid: BookSide = None;
-    let mut public_ask: BookSide = None;
-    let mut excl_bid: BookSide = None;
-    let mut excl_ask: BookSide = None;
-    for order in market.orders.values() {
-        if order.sku != sku
-            || !order.status.is_open()
-            || order.remaining_qty == 0
-            || order.kind != crate::market::state::OrderKind::Limit
-        {
-            continue;
-        }
-        let Some(price) = order.price_cents else {
-            continue;
-        };
-        let excluded = exclude_owner.is_some_and(|owner| order.owner_id == owner);
-        match order.side {
-            OrderSide::Buy => {
-                consider_side(&mut public_bid, order.side, price, order.remaining_qty);
-                if !excluded {
-                    consider_side(&mut excl_bid, order.side, price, order.remaining_qty);
-                }
-            }
-            OrderSide::Sell => {
-                consider_side(&mut public_ask, order.side, price, order.remaining_qty);
-                if !excluded {
-                    consider_side(&mut excl_ask, order.side, price, order.remaining_qty);
-                }
-            }
-        }
-    }
-    if exclude_owner.is_none() {
-        excl_bid = public_bid;
-        excl_ask = public_ask;
-    }
+    let public_bid = market.book_index.best_level(sku, OrderSide::Buy);
+    let public_ask = market.book_index.best_level(sku, OrderSide::Sell);
+    let (excl_bid, excl_ask) = match exclude_owner {
+        None => (public_bid, public_ask),
+        Some(owner) => (
+            market
+                .book_index
+                .best_level_excluding_owner(sku, OrderSide::Buy, owner),
+            market
+                .book_index
+                .best_level_excluding_owner(sku, OrderSide::Sell, owner),
+        ),
+    };
     (public_bid, public_ask, excl_bid, excl_ask)
 }
 
@@ -240,22 +190,25 @@ fn top_of_book_filtered(
 ) -> std::collections::HashMap<String, (BookSide, BookSide)> {
     let mut out: std::collections::HashMap<String, (BookSide, BookSide)> =
         std::collections::HashMap::new();
-    for order in market.orders.values() {
-        if !order.status.is_open()
-            || order.remaining_qty == 0
-            || order.kind != crate::market::state::OrderKind::Limit
-            || exclude_owner.is_some_and(|owner| order.owner_id == owner)
-        {
-            continue;
-        }
-        let Some(price) = order.price_cents else {
-            continue;
+    for sku in market.book_index.indexed_skus() {
+        let (bid, ask) = match exclude_owner {
+            None => (
+                market.book_index.best_level(sku, OrderSide::Buy),
+                market.book_index.best_level(sku, OrderSide::Sell),
+            ),
+            Some(owner) => (
+                market
+                    .book_index
+                    .best_level_excluding_owner(sku, OrderSide::Buy, owner),
+                market
+                    .book_index
+                    .best_level_excluding_owner(sku, OrderSide::Sell, owner),
+            ),
         };
-        let entry = out.entry(order.sku.clone()).or_insert((None, None));
-        match order.side {
-            OrderSide::Buy => consider_side(&mut entry.0, order.side, price, order.remaining_qty),
-            OrderSide::Sell => consider_side(&mut entry.1, order.side, price, order.remaining_qty),
+        if exclude_owner.is_some() && bid.is_none() && ask.is_none() {
+            continue;
         }
+        out.insert(sku.clone(), (bid, ask));
     }
     out
 }
@@ -385,6 +338,118 @@ fn fvm_from_state(
         .filter(|start| *start > 0)
         .unwrap_or(current);
     bounded_fvm_move(current, premium, start, config).max(min_cents)
+}
+
+fn fvm_result_for_derived(
+    market: &MarketState,
+    sku: &str,
+    derived: &DerivedMarketState,
+    excl_bid: BookSide,
+    excl_ask: BookSide,
+    config: &ValuationConfig,
+) -> Result<(i64, i64), WorldError> {
+    let seed = market.require_seed(sku)?;
+    let state = market.skus.get(sku);
+    let min_cents = config.fvm.min_cents.max(1);
+    let reference_price_cents = derived.reference_cents.max(1);
+    let target = fvm_target(
+        reference_price_cents,
+        &seed.liquidity_tier,
+        excl_bid,
+        excl_ask,
+        state.and_then(|s| s.vault_quote_cents),
+        config,
+    );
+    let premium = apply_attribute_premium(
+        target.target_cents,
+        state.map_or(0, |s| s.attribute_premium_bps),
+        config,
+    );
+    let (current, start) = if let Some(state) = state {
+        let current = state.fvm_cents.max(min_cents);
+        let start = if state.fvm_tick_start_cents > 0 {
+            state.fvm_tick_start_cents.max(min_cents)
+        } else {
+            current
+        };
+        (current, start)
+    } else {
+        let current = derived.fvm_cents.max(min_cents);
+        (current, current)
+    };
+    let fvm = bounded_fvm_move(current, premium, start, config).max(min_cents);
+    Ok((fvm, target.confidence_bps))
+}
+
+/// Viewer-excluded FVM for a SKU using a precomputed derived state.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+pub fn fvm_for_viewer_derived(
+    market: &MarketState,
+    sku: &str,
+    exclude_owner: Option<&str>,
+    derived: &DerivedMarketState,
+    config: &ValuationConfig,
+) -> Result<i64, WorldError> {
+    let (_, _, excl_bid, excl_ask) = scan_top_of_book(market, sku, exclude_owner);
+    let (fvm, _) = fvm_result_for_derived(market, sku, derived, excl_bid, excl_ask, config)?;
+    Ok(fvm)
+}
+
+/// FVM and public top-of-book using a precomputed derived state.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+pub fn fvm_and_public_book_for_viewer_derived(
+    market: &MarketState,
+    sku: &str,
+    exclude_owner: Option<&str>,
+    derived: &DerivedMarketState,
+    config: &ValuationConfig,
+) -> Result<(i64, i64, Option<i64>, Option<i64>), WorldError> {
+    let (public_bid, public_ask, excl_bid, excl_ask) = scan_top_of_book(market, sku, exclude_owner);
+    let (fvm, confidence) =
+        fvm_result_for_derived(market, sku, derived, excl_bid, excl_ask, config)?;
+    Ok((
+        fvm,
+        confidence,
+        public_bid.map(|(price, _)| price),
+        public_ask.map(|(price, _)| price),
+    ))
+}
+
+/// FVM and public top-of-book using a precomputed derived state and
+/// [`TopOfBookSnapshot`].
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+pub fn fvm_and_public_book_for_viewer_with_book_derived(
+    market: &MarketState,
+    sku: &str,
+    exclude_owner: Option<&str>,
+    derived: &DerivedMarketState,
+    config: &ValuationConfig,
+    books: &TopOfBookSnapshot,
+) -> Result<(i64, i64, Option<i64>, Option<i64>), WorldError> {
+    let (public_bid, public_ask) = books.public_book(sku);
+    let (excl_bid, excl_ask) = if let Some(levels) = books.viewer_book(sku, exclude_owner) {
+        levels
+    } else {
+        let (_, _, excl_bid, excl_ask) = scan_top_of_book(market, sku, exclude_owner);
+        (excl_bid, excl_ask)
+    };
+    let (fvm, confidence) =
+        fvm_result_for_derived(market, sku, derived, excl_bid, excl_ask, config)?;
+    Ok((
+        fvm,
+        confidence,
+        public_bid.map(|(price, _)| price),
+        public_ask.map(|(price, _)| price),
+    ))
 }
 
 /// Public viewer-independent FVM query: recomputes the target excluding

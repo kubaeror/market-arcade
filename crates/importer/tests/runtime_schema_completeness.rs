@@ -229,6 +229,20 @@ fn committed_content_matches_runtime_schema_and_counts() {
         imp_config.market_maker.min_reserve_cents,
         rt_config.market_maker.min_reserve_cents
     );
+    assert_eq!(imp_config.simulation, rt_config.simulation);
+    assert_eq!(
+        imp_config.simulation.population.bands,
+        rt_config.simulation.population.bands
+    );
+    assert!(!imp_config.simulation.population.enabled);
+    assert_eq!(
+        imp_config.simulation.volatility.collar_min_bps,
+        rt_config.simulation.volatility.collar_min_bps
+    );
+    assert_eq!(
+        imp_config.simulation.order_profile.trade_hold_profile,
+        rt_config.simulation.order_profile.trade_hold_profile
+    );
 
     // Contacts: ids/avatars/trust ladders plus raw perks consumed by engine.
     assert_eq!(

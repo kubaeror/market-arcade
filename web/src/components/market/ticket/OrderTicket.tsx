@@ -13,6 +13,7 @@ import { LimitTicket } from './LimitTicket'
 import { MarketTicket } from './MarketTicket'
 import { SideToggle } from './TicketParts'
 import { useOwnedInventory } from './useOwnedInventory'
+import type { TicketPrefill } from './types'
 
 export type TicketMode = 'limit' | 'market' | 'ladder' | 'iceberg'
 
@@ -24,6 +25,7 @@ export function OrderTicket({
   initialMode,
   initialSide,
   worldTimeMs = 0,
+  prefill,
 }: {
   item: MarketItemSummary
   bestBidCents: number | null
@@ -32,9 +34,14 @@ export function OrderTicket({
   initialMode?: TicketMode
   initialSide?: OrderSide
   worldTimeMs?: number
+  prefill?: TicketPrefill | null
 }) {
-  const [mode, setMode] = useState<TicketMode>(initialMode ?? 'limit')
-  const [side, setSide] = useState<OrderSide>(initialSide ?? 'buy')
+  const [mode, setMode] = useState<TicketMode>(
+    prefill ? 'limit' : (initialMode ?? 'limit'),
+  )
+  const [side, setSide] = useState<OrderSide>(
+    prefill?.side ?? initialSide ?? 'buy',
+  )
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const owned = useOwnedInventory(item.sku, side === 'sell', worldTimeMs)
 
@@ -53,6 +60,7 @@ export function OrderTicket({
     owned,
     selectedIds,
     onSelectedIdsChange: setSelectedIds,
+    prefill: prefill && prefill.side === side ? prefill : null,
   }
 
   return (
@@ -147,10 +155,16 @@ export function OrderTicket({
         />
 
         {mode === 'limit' && (
-          <LimitTicket key={`limit-${side}-${item.sku}`} {...common} />
+          <LimitTicket
+            key={`limit-${side}-${item.sku}-${prefill?.nonce ?? 0}`}
+            {...common}
+          />
         )}
         {mode === 'market' && (
-          <MarketTicket key={`market-${side}-${item.sku}`} {...common} />
+          <MarketTicket
+            key={`market-${side}-${item.sku}-${prefill?.nonce ?? 0}`}
+            {...common}
+          />
         )}
         {mode === 'ladder' && (
           <LadderTicket key={`ladder-${side}-${item.sku}`} {...common} />

@@ -10,9 +10,12 @@ mod resolve;
 mod types;
 mod valuation;
 
-pub use queries::{list_partners, partner_info, partner_inventory};
+pub use queries::{list_partners, list_partners_page, partner_info, partner_inventory};
 pub use resolve::{partner_name, resolve_partner};
-pub use types::{PARTNER_RECEIVE_CAP_BPS, PartnerInfo, PartnerInventoryItem, PartnerItemSide};
+pub use types::{
+    PARTNER_INVENTORY_MAX_ITEMS, PARTNER_PAGE_DEFAULT_LIMIT, PARTNER_PAGE_MAX_LIMIT,
+    PARTNER_RECEIVE_CAP_BPS, PartnerInfo, PartnerInventoryItem, PartnerItemSide, PartnerPage,
+};
 pub use valuation::{
     model_multiplier_bps, partner_line_value_cents, partner_line_value_cents_for_owner,
 };

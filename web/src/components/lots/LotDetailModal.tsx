@@ -91,7 +91,7 @@ export function LotDetailModal({
       setConfirm(null)
       setActionError(null)
       toast.success(
-        `${lotTitle(updated)} bought for ${formatUsd(updated.settlement?.hammer_cents ?? updated.current_price_cents)}. Items delivered with a 30-minute Market lock (available on Vault/Trade immediately).`,
+        `${lotTitle(updated, { lookup })} bought for ${formatUsd(updated.settlement?.hammer_cents ?? updated.current_price_cents)}. Items delivered with a 30-minute Market lock (available on Vault/Trade immediately).`,
         'Lot purchased',
       )
     },
@@ -157,7 +157,7 @@ export function LotDetailModal({
             onClose()
           }
         }}
-        title={lot ? lotTitle(lot) : 'Lot details'}
+        title={lot ? lotTitle(lot, { lookup }) : 'Lot details'}
         description={lot ? `Lot ${shortRef(lot.id)} · ${lotKindLabel(lot.kind)}` : undefined}
         size="xl"
         footer={

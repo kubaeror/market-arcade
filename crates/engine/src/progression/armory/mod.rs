@@ -22,7 +22,8 @@ use super::time::{day_index, rotation_index, rotation_start_ms};
 use crate::mib::MibSignal;
 use crate::world::World;
 
-pub use offers::{ArmoryOffer, armory_offer_by_id, armory_offers};
+pub(crate) use offers::ArmoryOfferMembership;
+pub use offers::{ArmoryOffer, armory_credit_cost_for_sku, armory_offer_by_id, armory_offers};
 pub use passes::buy_armory_pass;
 pub use redeem::redeem_armory_offer;
 pub use views::{
@@ -68,6 +69,29 @@ pub fn pass_xp_target(world: &World) -> u32 {
     let credits = u32::from(world.rules.armory.credits_per_pass.max(1));
     let xp_per_credit = u32::try_from(world.rules.armory.xp_per_credit.max(1)).unwrap_or(100);
     credits.saturating_mul(xp_per_credit)
+}
+
+/// Implied procurement value of one Armory credit in cents from the pass
+/// price and credits earned per completed pass (`pass_price / credits_per_pass`,
+/// integer half-up). Shared by the T42 fundamental anchor and armory economics.
+#[must_use]
+pub fn armory_credit_value_cents(world: &World) -> i64 {
+    let pass_price = world.rules.armory.pass_price_cents.max(1);
+    let credits = i64::from(world.rules.armory.credits_per_pass.max(1));
+    crate::valuation::mul_div_sat(pass_price, 1, credits).max(1)
+}
+
+impl World {
+    /// Refreshes the sparse current-rotation Armory offer membership cache.
+    /// Called at world init/hydration and on rotation rollover ticks.
+    pub(crate) fn refresh_armory_offer_cache(&mut self) {
+        if self.catalog.skus.is_empty() {
+            self.armory_offer_cache = ArmoryOfferMembership::default().into();
+            return;
+        }
+        let next = offers::build_current_armory_membership(self);
+        self.armory_offer_cache = next.into();
+    }
 }
 
 /// Grants actor XP (profile XP plus active Armory pass XP) for `actor_id`;

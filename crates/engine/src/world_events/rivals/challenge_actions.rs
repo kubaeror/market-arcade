@@ -30,7 +30,7 @@ impl World {
         if self.profile(profile_id).is_none() {
             return Err(WorldError::ProfileNotFound);
         }
-        if self.leagues.content.firm(rival_id).is_none() {
+        if !self.firm_is_active(rival_id) {
             return Err(WorldError::RivalNotFound(rival_id.to_string()));
         }
         let template = self
@@ -130,15 +130,13 @@ impl World {
         rival_id: &str,
     ) -> String {
         let category = self
-            .leagues
-            .content
-            .firm(rival_id)
-            .and_then(|firm| firm.home_categories.first())
+            .firm_home_categories(rival_id)
+            .first()
             .cloned()
             .unwrap_or_else(|| "skins".to_string());
         let mut ctx = BTreeMap::new();
         ctx.insert("category".to_string(), category);
-        ctx.insert("rival".to_string(), rival_id.to_string());
+        ctx.insert("rival".to_string(), self.firm_display_name(rival_id));
         Self::render_placeholders(template_desc, &ctx)
     }
 
@@ -371,26 +369,17 @@ impl World {
                         Some("market") => Wallet::Market,
                         _ => Wallet::Vault,
                     };
-                    let balance_after = {
-                        let Some(profile) = self.profile_mut(profile_id) else {
-                            continue;
-                        };
-                        let slot = profile.balances.get_mut(wallet);
-                        *slot = slot.saturating_add(amount);
-                        profile.external_inflow_cents =
-                            profile.external_inflow_cents.saturating_add(amount);
-                        *slot
-                    };
-                    self.push_ledger(
+                    crate::economy::fund_external_contribution_with_ledger(
+                        self,
                         profile_id,
                         wallet,
                         amount,
-                        balance_after,
+                        crate::economy::ExternalFundingKind::Other,
                         LedgerKind::ExternalFlow,
                         Some(challenge.id.clone()),
                         "Rivalry challenge sponsor reward",
                         now_ms,
-                    );
+                    )?;
                     self.emit_mib(crate::mib::MibSignal::ExternalFlow {
                         profile_id: Some(profile_id.to_string()),
                         sku: None,

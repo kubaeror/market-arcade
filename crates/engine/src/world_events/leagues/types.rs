@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::super::calendar::SeasonNarrativeView;
 use super::super::content::DivisionRewardTier;
 use super::super::state::{
     GazetteLeagueTable, LeagueRow, LeagueSeasonRecord, LeagueTrophy, LeagueWeekRecord, WeekSnapshot,
@@ -64,6 +65,10 @@ pub struct LeagueView {
     pub last_settled_week: Option<LeagueWeekRecord>,
     pub seasons: Vec<LeagueSeasonRecord>,
     pub trophies: Vec<LeagueTrophy>,
+    /// Current deterministic season metadata/title/campaign (T55).
+    pub current_season: SeasonNarrativeView,
+    /// Bounded archive of deterministic season narratives (T55).
+    pub season_narratives: Vec<SeasonNarrativeView>,
     pub joined: bool,
 }
 
@@ -83,6 +88,22 @@ pub struct LeaderboardItem {
     pub change_7d_cents: Option<i64>,
     pub week_score_cents: Option<i64>,
     pub external_inflow_cents: i64,
+    /// Live realized `PnL` in cents (immediate, not maintenance-cached).
+    #[serde(default)]
+    pub realized_pnl_cents: i64,
+    /// Live unrealized `PnL` in cents.
+    #[serde(default)]
+    pub unrealized_pnl_cents: i64,
+    /// Cumulative fees paid in cents.
+    #[serde(default)]
+    pub fees_cents: i64,
+    /// Lifecycle status (`active`, `former`, `bankrupt`, `retired`).
+    #[serde(default = "default_leaderboard_status")]
+    pub status: String,
+}
+
+fn default_leaderboard_status() -> String {
+    "active".to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

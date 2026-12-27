@@ -14,15 +14,33 @@ import type {
   GameLeaderboardQueryParams,
   UpgraderTargetRequest,
 } from './games'
+import type {
+  NormalizedAgentDirectoryQuery,
+  NormalizedLeaderboardQuery,
+  NormalizedNotificationsQuery,
+} from '../lib/cursorPagination'
 
 export const queryKeys = {
   bootstrap: ['bootstrap'] as const,
   status: ['world', 'status'] as const,
   actors: ['actors'] as const,
+  agents: {
+    all: ['agents'] as const,
+    directory: (params: NormalizedAgentDirectoryQuery) =>
+      ['agents', 'directory', params] as const,
+    profile: (id: string) => ['agents', 'profile', id] as const,
+    narratives: ['agents', 'narratives'] as const,
+    legacyHall: ['agents', 'legacy-hall'] as const,
+  },
   profiles: ['profiles'] as const,
   calendar: ['calendar'] as const,
   me: ['me'] as const,
+  profilePreferences: ['me', 'preferences'] as const,
+  notifications: (params: NormalizedNotificationsQuery) =>
+    ['me', 'notifications', params] as const,
   portfolioHistory: ['portfolio', 'history'] as const,
+  portfolioHistoryPage: (params: { limit?: number; cursor?: string }) =>
+    ['portfolio', 'history', params] as const,
   offlineReport: ['offline-report'] as const,
   contacts: ['contacts'] as const,
   contact: (id: string) => ['contacts', id] as const,
@@ -110,6 +128,8 @@ export const queryKeys = {
   predictionPositions: ['predictions', 'positions'] as const,
   credit: ['credit'] as const,
   creditHistory: ['credit', 'history'] as const,
+  economyLedger: (mode: string, params: Record<string, unknown>) =>
+    ['economy', 'ledger', mode, params] as const,
   office: ['office'] as const,
   officePublic: (profileId: string) => ['office', 'public', profileId] as const,
   news: ['news'] as const,
@@ -126,7 +146,7 @@ export const queryKeys = {
   rival: (id: string) => ['rivals', id] as const,
   challenges: ['challenges'] as const,
   league: ['league'] as const,
-  leaderboard: (type: string, division: string) => ['leaderboard', type, division] as const,
+  leaderboard: (params: NormalizedLeaderboardQuery) => ['leaderboard', params] as const,
   tradeJournal: ['trade-journal'] as const,
   operator: (scope: string) => ['operator', scope] as const,
   screener: ['screener'] as const,

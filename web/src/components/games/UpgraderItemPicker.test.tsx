@@ -94,7 +94,7 @@ describe('UpgraderItemPicker', () => {
     await waitFor(() => {
       expect(screen.getAllByTestId('upgrader-inventory-item')).toHaveLength(5)
     })
-    expect(screen.getByRole('checkbox', { name: /inst_1/ })).toBeEnabled()
+    expect(screen.getByRole('checkbox', { name: /\(instance #1\)$/ })).toBeEnabled()
     for (const [id, pattern] of [
       ['inst_locked', /Locked/i],
       ['inst_promo', /Promo purchase/i],
@@ -138,12 +138,12 @@ describe('UpgraderItemPicker', () => {
     await waitFor(() => {
       expect(screen.getAllByTestId('upgrader-inventory-item')).toHaveLength(2)
     })
-    expect(screen.getByRole('checkbox', { name: /inst_market/ })).toBeEnabled()
+    expect(screen.getByRole('checkbox', { name: /\(instance #market\)$/ })).toBeEnabled()
     const marketRow = screen
       .getAllByTestId('upgrader-inventory-item')
       .find((node) => node.getAttribute('data-item-id') === 'inst_market')!
     expect(marketRow).toHaveTextContent(/Locked on Market/)
-    expect(screen.getByRole('checkbox', { name: /inst_vault/ })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /\(instance #vault\)$/ })).toBeDisabled()
     const vaultRow = screen
       .getAllByTestId('upgrader-inventory-item')
       .find((node) => node.getAttribute('data-item-id') === 'inst_vault')!
@@ -205,7 +205,7 @@ describe('UpgraderItemPicker', () => {
       expect(screen.getAllByTestId('upgrader-inventory-item')).toHaveLength(20)
     })
 
-    await user.click(screen.getByRole('checkbox', { name: /\(inst_1\)$/ }))
+    await user.click(screen.getByRole('checkbox', { name: /\(instance #1\)$/ }))
     expect(onChange).toHaveBeenLastCalledWith({
       instance_ids: ['inst_1'],
       stacks: [],
@@ -221,7 +221,7 @@ describe('UpgraderItemPicker', () => {
       stacks: [{ sku: 'sticker-34_stack', qty: 19 }],
     })
     expect(screen.getByTestId('upgrader-stake-units')).toHaveTextContent('20 / 20 units')
-    expect(screen.getByRole('checkbox', { name: /\(inst_2\)$/ })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /\(instance #2\)$/ })).toBeDisabled()
 
     const selected = screen.getByTestId('upgrader-selected-stake')
     expect(selected).toHaveTextContent('Skin 1')
@@ -231,9 +231,110 @@ describe('UpgraderItemPicker', () => {
     expect(selected).toHaveTextContent('$2.00')
     expect(selected).toHaveTextContent('$38.00')
 
-    await user.click(screen.getByRole('button', { name: 'Clear selection' }))
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
     expect(onChange).toHaveBeenLastCalledWith({ instance_ids: [], stacks: [] })
     expect(screen.getByTestId('upgrader-selected-stake')).toHaveTextContent(/No stake selected/i)
+  })
+
+  it('selects all eligible whole groups up to the 20-unit cap, reports count/value, excludes blocked items and clears', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const a = makeInventoryItem({
+      id: 'inst_a',
+      instance_id: 'inst_a',
+      sku: 'skin-ak-redline_ft_normal',
+      unit_value_cents: 1_000,
+      value_cents: 1_000,
+    })
+    const b = makeInventoryItem({
+      id: 'inst_b',
+      instance_id: 'inst_b',
+      sku: 'skin-ak-redline_ft_normal',
+      name: 'AK-47 | Redline (second)',
+      unit_value_cents: 1_200,
+      value_cents: 1_200,
+      float_micro: 120_000,
+    })
+    const stack = makeStackInventoryItem({
+      id: 'stk_1',
+      stack_id: 'stk_1',
+      sku: 'sticker-34_stack',
+      name: 'Sticker | Mystery',
+      qty: 5,
+      unit_value_cents: 100,
+      value_cents: 500,
+    })
+    const locked = makeInventoryItem({
+      id: 'inst_locked',
+      instance_id: 'inst_locked',
+      sku: 'skin-locked',
+      locked: true,
+      status: 'locked',
+    })
+    const promo = makeInventoryItem({
+      id: 'inst_promo',
+      instance_id: 'inst_promo',
+      sku: 'skin-promo',
+      promo_purchase: true,
+    })
+    const nonTradable = makeInventoryItem({
+      id: 'inst_key',
+      instance_id: 'inst_key',
+      sku: 'key-cs20_stack',
+      tradable: false,
+    })
+    const capItems = Array.from({ length: 19 }, (_, index) =>
+      makeInventoryItem({
+        id: `inst_cap_${index}`,
+        instance_id: `inst_cap_${index}`,
+        sku: `skin-cap-${index}`,
+        name: `Cap Skin ${index}`,
+        unit_value_cents: 1_000,
+        value_cents: 1_000,
+      }),
+    )
+    renderPicker([a, b, stack, locked, promo, nonTradable, ...capItems], onChange)
+    await waitFor(() => {
+      expect(screen.getAllByTestId('upgrader-inventory-item')).toHaveLength(25)
+    })
+
+    const selectAll = screen.getByRole('button', { name: 'Select all' })
+    expect(selectAll).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
+    await user.click(selectAll)
+
+    const last = onChange.mock.calls.at(-1)?.[0] as UpgraderStakeSelection
+    expect(last.instance_ids).toHaveLength(15)
+    expect(last.stacks).toEqual([{ sku: 'sticker-34_stack', qty: 5 }])
+    expect(last.instance_ids).not.toContain('inst_locked')
+    expect(last.instance_ids).not.toContain('inst_promo')
+    expect(last.instance_ids).not.toContain('inst_key')
+    expect(screen.getByTestId('upgrader-stake-units')).toHaveTextContent('20 / 20 units')
+    expect(screen.getByTestId('inventory-picker-toolbar')).toHaveTextContent('20 selected')
+    expect(screen.getByTestId('inventory-picker-toolbar')).toHaveTextContent('$157.00')
+    expect(screen.getByRole('button', { name: 'Select all' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(onChange).toHaveBeenLastCalledWith({ instance_ids: [], stacks: [] })
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled()
+  })
+
+  it('shows select all disabled when only blocked items exist', async () => {
+    renderPicker([
+      makeInventoryItem({
+        id: 'inst_locked',
+        instance_id: 'inst_locked',
+        locked: true,
+        status: 'locked',
+      }),
+      makeInventoryItem({
+        id: 'inst_promo',
+        instance_id: 'inst_promo',
+        promo_purchase: true,
+      }),
+    ])
+    await screen.findByTestId('upgrader-item-empty-state')
+    expect(screen.getByRole('button', { name: 'Select all' })).toBeDisabled()
   })
 
   it('shows empty state when inventory has no eligible stake items', async () => {

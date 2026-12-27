@@ -132,7 +132,10 @@ impl crate::world::World {
             let id = format!("qc_{serial}");
             let label = labels[index].to_string();
             let actor_id = format!("quiet_{id}");
-            self.ensure_venue_account(&actor_id);
+            let now_ms = self.world_time_ms;
+            if crate::economy::ensure_funded_venue_seed_account(self, &actor_id, now_ms).is_err() {
+                continue;
+            }
             let capital_cents = self.venue_balance(&actor_id, domain::enums::Wallet::Vault);
             let mut rng = StreamRng::derive(self.seed, "quiet_books", fnv1a(id.as_bytes()));
             if !stackables.is_empty() {
@@ -324,6 +327,7 @@ impl crate::world::World {
                         counterparty_id: counterparty.id.clone(),
                         label: counterparty.label.clone(),
                         side: QuietIndicationSide::Ask,
+                        display_name: self.catalog.display_name_for_sku(&sku),
                         sku,
                         stackable,
                         qty_total: qty,
@@ -355,6 +359,7 @@ impl crate::world::World {
                         counterparty_id: counterparty.id.clone(),
                         label: counterparty.label.clone(),
                         side: QuietIndicationSide::Bid,
+                        display_name: self.catalog.display_name_for_sku(&sku),
                         sku,
                         stackable: true,
                         qty_total: qty,
@@ -430,6 +435,7 @@ impl crate::world::World {
                 items.push(QuietCounterpartyItemView {
                     kind: "instance".to_string(),
                     instance_id: Some(instance.id.clone()),
+                    display_name: self.catalog.display_name_for_sku(&instance.sku),
                     sku: instance.sku.clone(),
                     qty: 1,
                     float_micro: if floatless {
@@ -445,7 +451,8 @@ impl crate::world::World {
                     } else {
                         instance.pattern_tier.clone()
                     },
-                    sticker_count: instance.stickers.len(),
+                    sticker_count: crate::items::stickers::sticker_slots_used(self, instance)
+                        .into(),
                     fvm_cents: fvm,
                 });
             }
@@ -465,6 +472,7 @@ impl crate::world::World {
                 items.push(QuietCounterpartyItemView {
                     kind: "stack".to_string(),
                     instance_id: None,
+                    display_name: self.catalog.display_name_for_sku(&sku),
                     sku: sku.clone(),
                     qty,
                     float_micro: None,

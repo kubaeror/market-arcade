@@ -46,30 +46,77 @@ impl crate::world::World {
             unlock_at_ms,
         } = validate_fulfill_request(self, seller_id, &ad, request, now)?;
         let buyer_id = ad.poster_id.clone();
+        // Preflight recipient accounts before any escrow/item mutation.
+        if !self.venue_account_exists(seller_id, Wallet::Vault)
+            || !self.venue_account_exists(crate::vault::state::HOUSE_TREASURY_ACTOR, Wallet::Vault)
+            || !self.venue_account_exists(&buyer_id, Wallet::Vault)
+        {
+            return Err(WorldError::ProfileNotFound);
+        }
         let mut tape_ids = Vec::new();
         let mut basis_given = 0i64;
         let fill_serial = self.wanted.next_fill_serial;
         self.wanted.next_fill_serial = fill_serial.saturating_add(1);
         let fill_id = format!("wfill_{fill_serial:06}");
 
-        // Pay the seller from the ad's escrow.
-        if let Some(poster_profile) = &ad.poster_profile_id
-            && poster_profile == &ad.poster_id
-        {
-            let _ = self.consume_profile_vault_escrow(poster_profile, payout);
+        // Pay the seller from the ad's escrow through explicit accounts:
+        // release the consumed escrow to the buyer, then transfer the net
+        // payout to the seller and the commission to the house Treasury.
+        let poster_is_profile = ad
+            .poster_profile_id
+            .as_deref()
+            .is_some_and(|poster| poster == ad.poster_id);
+        if poster_is_profile {
+            let escrow_balance = self
+                .profile(&buyer_id)
+                .map_or(0, |profile| profile.escrow.vault_cents);
+            if escrow_balance < payout {
+                return Err(WorldError::WantedAdClosed);
+            }
+            self.release_profile_vault_escrow(
+                &buyer_id,
+                payout,
+                LedgerKind::WantedSettlement,
+                Some(ad.id.clone()),
+                "Wanted ad fill escrow release",
+                now_ms,
+            );
+        } else {
+            crate::economy::credit_existing_account(
+                self,
+                &buyer_id,
+                Wallet::Vault,
+                payout,
+                LedgerKind::WantedSettlement,
+                Some(ad.id.clone()),
+                "Wanted ad fill escrow release",
+                now_ms,
+            )?;
+        }
+        if net_payout > 0 {
+            crate::economy::post_transfer(
+                self,
+                &buyer_id,
+                seller_id,
+                Wallet::Vault,
+                net_payout,
+                LedgerKind::WantedSettlement,
+                Some(ad.id.clone()),
+                "Wanted ad fill",
+                now_ms,
+            )?;
         }
         if commission_cents > 0 {
-            self.house_record_fee(commission_cents);
+            crate::economy::post_fee_to_house(
+                self,
+                &buyer_id,
+                Wallet::Vault,
+                commission_cents,
+                Some(ad.id.clone()),
+                "Wanted ad fill commission",
+                now_ms,
+            )?;
         }
-        self.credit_venue_wallet(
-            seller_id,
-            Wallet::Vault,
-            net_payout,
-            LedgerKind::WantedSettlement,
-            Some(ad.id.clone()),
-            "Wanted ad fill",
-            now_ms,
-        );
 
         let mut delivered_instance_ids = Vec::new();
         let mut sold_sources: Vec<String> = Vec::new();
@@ -93,6 +140,11 @@ impl crate::world::World {
                 .instances
                 .get(id)
                 .map(|instance| instance.owner_id.clone());
+            if let Some(old_owner) = old_owner.as_deref()
+                && old_owner != buyer_id
+            {
+                self.record_supply_transfer(&sku, 1, old_owner, &buyer_id, Some(id))?;
+            }
             {
                 let instance = self.inventory.instances.get_mut(id).ok_or_else(|| {
                     WorldError::InstanceNotFound {
@@ -110,7 +162,6 @@ impl crate::world::World {
                 );
                 instance.cost_basis_cents = price;
                 instance.source = "wanted".to_string();
-                instance.promo_purchase = false;
                 instance.locker_id = None;
             }
             if let Some(old_owner) = old_owner {
@@ -150,6 +201,12 @@ impl crate::world::World {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
+            let promo_purchase = takes.iter().any(|take| {
+                self.inventory
+                    .stacks
+                    .get(&take.stack_id)
+                    .is_some_and(|stack| stack.promo_purchase)
+            });
             basis_given = basis_given
                 .saturating_add(takes.iter().map(|take| take.cost_basis_cents).sum::<i64>());
             for take in &takes {
@@ -167,16 +224,23 @@ impl crate::world::World {
                 .filter(|origin| !origin.is_empty())
                 .or_else(|| sold_sources.first().map(String::as_str))
                 .unwrap_or("wanted");
-            self.mint_stack_with_origin_scoped(
-                &buyer_id,
-                &line.sku,
-                line.qty,
-                price.saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX)),
-                "wanted",
-                origin,
-                Some(unlock_at_ms),
-                Some(LockKind::Purchase),
-                TradePlatform::NonMarket.acquisition_lock_scope(),
+            self.transfer_stack_with_metadata(
+                seller_id,
+                crate::inventory::StackMintSpec {
+                    owner_id: buyer_id.clone(),
+                    sku: line.sku.clone(),
+                    qty: line.qty,
+                    cost_basis_total_cents: price
+                        .saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX)),
+                    source: "wanted".to_string(),
+                    origin_source: origin.to_string(),
+                    unlock_at_ms: Some(unlock_at_ms),
+                    lock_kind: Some(LockKind::Purchase),
+                    lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                    acquired_at_ms: Some(self.world_time_ms),
+                    promo_purchase,
+                    ..crate::inventory::StackMintSpec::default()
+                },
             )?;
             let gross = price.saturating_mul(i64::try_from(line.qty).unwrap_or(i64::MAX));
             let entry = self.print_secondary_fill(
@@ -238,6 +302,7 @@ impl crate::world::World {
             now_ms,
         );
         self.revision = self.revision.saturating_add(1);
+        let counterparty_label = crate::economy::public_actor_label(self, &buyer_id);
         Ok(WantedFulfillResult {
             ad_id: ad.id.clone(),
             qty: total_qty,
@@ -251,6 +316,9 @@ impl crate::world::World {
             status,
             delivered_instance_ids,
             message: "Wanted ad fulfilled".to_string(),
+            counterparty_label: Some(counterparty_label),
+            profile_balance_delta_cents: Some(net_payout),
+            counterparty_balance_delta_cents: Some(payout.saturating_neg()),
         })
     }
 }

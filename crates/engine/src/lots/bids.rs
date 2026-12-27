@@ -21,6 +21,7 @@ impl crate::world::World {
         amount_cents: i64,
         now_ms: i64,
     ) -> Result<Lot, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         if let Some(profile) = self.profile(profile_id) {
             if profile.retired {
                 return Err(WorldError::ProfileRetired);
@@ -206,6 +207,7 @@ impl crate::world::World {
         lot_id: &str,
         now_ms: i64,
     ) -> Result<Lot, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         if let Some(profile) = self.profile(profile_id) {
             if profile.retired {
                 return Err(WorldError::ProfileRetired);
@@ -369,9 +371,9 @@ impl crate::world::World {
             let _ = self.settle_due_lot(&lot_id, now);
         }
         // Keep the idempotency set bounded to currently live lots.
-        self.lots.ending_notified.retain(|id| {
-            self.lots
-                .lots
+        let lots = &mut *self.lots;
+        lots.ending_notified.retain(|id| {
+            lots.lots
                 .get(id)
                 .is_some_and(|lot| lot.status == LotStatus::Live)
         });

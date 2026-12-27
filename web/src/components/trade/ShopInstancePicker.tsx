@@ -6,6 +6,7 @@ import { cn } from '../../lib/cn'
 import { wearLabel } from '../../lib/enumLabels'
 import { floatView } from '../../lib/floatView'
 import { formatFloatMicro, formatUsd } from '../../lib/format'
+import { shortRef } from '../../lib/actorLabels'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -195,8 +196,8 @@ export function ShopInstancePicker({
                       }}
                       aria-label={
                         selected
-                          ? `Selected instance ${instance.id}`
-                          : `Select instance ${instance.id} for ${displayName}`
+                          ? `Selected ${displayName} instance ${shortRef(instance.id)}`
+                          : `Select ${displayName} instance ${shortRef(instance.id)}`
                       }
                     >
                       {selected ? 'Selected' : 'Select instance'}

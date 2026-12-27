@@ -48,6 +48,7 @@ impl crate::world::World {
         request: &QuietDealRequest,
         now_ms: i64,
     ) -> Result<QuietDeal, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         self.require_quiet_access(profile_id)?;
         self.ensure_quiet_books();
         let plan = self.plan_quiet_general(profile_id, request)?;
@@ -139,6 +140,7 @@ impl crate::world::World {
         request: &QuietIndicationRequest,
         now_ms: i64,
     ) -> Result<QuietDeal, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         self.require_quiet_access(profile_id)?;
         self.ensure_quiet_indications();
         let (plan, _indication) = self.plan_quiet_indication(profile_id, request)?;
@@ -199,6 +201,7 @@ impl crate::world::World {
         request: &QuietDealRequest,
         _now_ms: i64,
     ) -> Result<QuietDeal, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         self.require_quiet_access(profile_id)?;
         self.ensure_quiet_books();
         let plan = self.plan_quiet_general(profile_id, request)?;

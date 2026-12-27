@@ -22,9 +22,16 @@
 
 pub mod bots;
 pub mod catchup;
+pub mod deadlines;
 pub mod offline;
 pub mod regime;
+pub mod speed;
 pub mod watchlist;
+
+pub use deadlines::{DeadlineStage, DeadlineState, DeadlineTickStats};
+pub use speed::{
+    SPEED_BPS, SpeedSemantics, diffusion_multiplier_bps, replay_key, volatility_multiplier_bps,
+};
 
 use crate::progression::time::{day_index, week_index};
 use crate::world::World;
@@ -77,19 +84,48 @@ pub fn run_one_tick(world: &mut World, tick_index: u64) {
     let tick_end_ms = i64::try_from(tick_index.saturating_add(1))
         .unwrap_or(i64::MAX)
         .saturating_mul(tick_ms);
-    run_boundaries(world, tick_end_ms);
-    world.on_venues_tick(tick_end_ms);
-    world.on_sim_bots_actions(tick_end_ms);
-    world.on_vault_tick(tick_end_ms);
-    world.on_credit_tick(tick_end_ms);
-    world.on_market_tick(tick_end_ms);
-    world.on_world_events_tick(tick_end_ms);
-    world.on_predictions_tick(tick_end_ms);
-    world.on_sim_regime_tick(tick_end_ms);
-    world.on_sim_watchlist_tick(tick_end_ms);
-    world.on_sim_bots_maintenance(tick_end_ms);
-    world.on_office_tick(tick_end_ms);
-    world.on_progression_tick(tick_end_ms);
+    let run = |world: &mut World, stage: DeadlineStage, hook: &mut dyn FnMut(&mut World)| {
+        world.run_deadline_stage(stage, tick_index, |w| hook(w));
+    };
+    run(world, DeadlineStage::Calendar, &mut |w| {
+        run_boundaries(w, tick_end_ms);
+    });
+    run(world, DeadlineStage::Venues, &mut |w| {
+        w.on_venues_tick(tick_end_ms);
+    });
+    run(world, DeadlineStage::Bots, &mut |w| {
+        w.on_sim_bots_actions(tick_end_ms);
+    });
+    run(world, DeadlineStage::Vault, &mut |w| {
+        w.on_vault_tick(tick_end_ms);
+    });
+    run(world, DeadlineStage::Credit, &mut |w| {
+        w.on_credit_tick(tick_end_ms);
+    });
+    run(world, DeadlineStage::Market, &mut |w| {
+        w.on_market_tick(tick_end_ms);
+    });
+    run(world, DeadlineStage::WorldEvents, &mut |w| {
+        w.on_world_events_tick(tick_end_ms);
+    });
+    run(world, DeadlineStage::Predictions, &mut |w| {
+        w.on_predictions_tick(tick_end_ms);
+    });
+    run(world, DeadlineStage::Regime, &mut |w| {
+        w.on_sim_regime_tick(tick_end_ms);
+    });
+    run(world, DeadlineStage::Watchlist, &mut |w| {
+        w.on_sim_watchlist_tick(tick_end_ms);
+    });
+    run(world, DeadlineStage::Maintenance, &mut |w| {
+        w.on_sim_bots_maintenance(tick_end_ms);
+    });
+    run(world, DeadlineStage::Office, &mut |w| {
+        w.on_office_tick(tick_end_ms);
+    });
+    run(world, DeadlineStage::Progression, &mut |w| {
+        w.on_progression_tick(tick_end_ms);
+    });
     world.ticks_processed = world.ticks_processed.saturating_add(1);
 }
 

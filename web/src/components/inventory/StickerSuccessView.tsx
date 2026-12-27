@@ -1,21 +1,29 @@
 import { CheckCircle2 } from 'lucide-react'
 
-import type { AppliedSticker, StickerCraftResultResponse } from '../../api/types'
+import type {
+  AppliedSticker,
+  StickerCraftResultResponse,
+  StickerPreview,
+} from '../../api/types'
 import { cn } from '../../lib/cn'
 import { formatUsd } from '../../lib/format'
-import { skuDisplayName } from '../../lib/skuDisplay'
+import { resolvedStickerName } from '../../lib/stickerSlots'
 
 export function StickerSuccessView({
   result,
   existingStickers,
   slotsTotal,
+  stickerPreviews,
+  stickerNames,
 }: {
   result: StickerCraftResultResponse
   existingStickers: AppliedSticker[]
   slotsTotal: number
+  stickerPreviews?: StickerPreview[]
+  stickerNames?: Record<string, string>
 }) {
   const success = result
-  const slotIndexes = Array.from({ length: 4 }, (_, index) => index)
+  const slotIndexes = Array.from({ length: Math.max(0, slotsTotal) }, (_, index) => index)
   return (
         <div className="space-y-4" data-testid="sticker-success">
           <div className="mx-auto flex size-12 items-center justify-center rounded-full border border-profit/35 bg-profit/10 text-profit">
@@ -49,11 +57,14 @@ export function StickerSuccessView({
               <p className="num mt-0.5 text-lavender">{formatUsd(success.sticker_uplift_cents)}</p>
             </div>
           </div>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-5 gap-2">
             {slotIndexes.map((slot) => {
               const applied = success.applied.find((sticker) => sticker.slot === slot)
               const existing = existingStickers.find((sticker) => sticker.slot === slot)
               const item = applied ?? existing
+              const itemName = item
+                ? resolvedStickerName(item.sticker_sku, stickerPreviews, stickerNames)
+                : null
               return (
                 <div
                   key={slot}
@@ -69,9 +80,9 @@ export function StickerSuccessView({
                   <span className="micro-label text-micro text-text3">Slot {slot + 1}</span>
                   <span
                     className="mt-1 line-clamp-2 break-all"
-                    title={item ? skuDisplayName(item.sticker_sku) : undefined}
+                    title={itemName ?? undefined}
                   >
-                    {item ? skuDisplayName(item.sticker_sku) : 'Empty'}
+                    {itemName ?? 'Empty'}
                   </span>
                 </div>
               )

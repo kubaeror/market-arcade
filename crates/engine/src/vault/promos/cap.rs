@@ -56,4 +56,24 @@ impl crate::world::World {
     pub fn promo_aware_max_buy_price(&self, sku: &str, desired_max_cents: i64) -> i64 {
         self.promo_aware_max_buy_price_at(sku, desired_max_cents, self.world_time_ms)
     }
+
+    /// Cross-venue automated max buy price: combines the active-promo /
+    /// cooling cap with the current Vault retail ask (when the SKU is retail
+    /// sellable) so no automated bid/valuation can buy Vault stock and
+    /// instantly resell to an automated venue bid for a guaranteed profit.
+    #[must_use]
+    pub fn automated_max_buy_price(&self, sku: &str, desired_max_cents: i64) -> i64 {
+        let desired = desired_max_cents.max(0);
+        if desired == 0 {
+            return 0;
+        }
+        let promo_capped = self.promo_aware_max_buy_price(sku, desired);
+        if promo_capped <= 0 {
+            return 0;
+        }
+        match crate::vault::pricing::effective_retail_ask_cents(self, sku) {
+            Some(sale) if sale > 0 => promo_capped.min(sale),
+            _ => promo_capped,
+        }
+    }
 }

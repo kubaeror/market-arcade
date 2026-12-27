@@ -148,6 +148,9 @@ fn execute_consumes_inputs_mints_locked_output_and_is_deterministic() {
             T0,
         )
         .expect("execute");
+    world
+        .validate_supply_ledger()
+        .expect("ledger valid after trade-up");
     assert_eq!(result.consumed_instance_ids.len(), 10);
     for id in &ids {
         assert!(!world.inventory.instances.contains_key(id));
@@ -166,6 +169,13 @@ fn execute_consumes_inputs_mints_locked_output_and_is_deterministic() {
     assert!(output.is_locked(world.world_time_ms));
     assert_eq!(result.cost_basis_cents, 1_000);
     assert_eq!(result.edition, "normal");
+    let output_name = world
+        .catalog
+        .display_name_for_sku(&result.output_sku)
+        .expect("output catalog display name");
+    assert!(result.message.contains(&output_name));
+    assert!(!result.message.contains(&result.output_sku));
+    assert!(!result.message.contains("skin-"));
     let base = world
         .catalog
         .base(&result.output_base_id)

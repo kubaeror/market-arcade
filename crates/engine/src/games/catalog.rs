@@ -12,8 +12,8 @@ use std::sync::{Arc, RwLock};
 
 use domain::content::config::CraftingConfig;
 use domain::games::{
-    BattleMode, GameCaseDef, GameCaseFamily, GameCaseRarity, GameCaseTheme, GamesArtifact,
-    PoolType, SeasonDef, SeasonTheme, validate_games_artifact,
+    BattleMode, ELIGIBLE_GAME_CATEGORIES, GameCaseDef, GameCaseFamily, GameCaseRarity,
+    GameCaseTheme, GamesArtifact, PoolType, SeasonDef, SeasonTheme, validate_games_artifact,
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +21,7 @@ use crate::catalog_index::CatalogIndex;
 use crate::error::WorldError;
 use crate::games::value::{
     expected_float_premium_bps_exact, expected_intrinsic_value_cents_from_premiums,
-    expected_pattern_premium_bps_exact, world_usable_reference_price_cents,
+    expected_pattern_premium_bps_exact, unique_authored_bounds, world_usable_reference_price_cents,
 };
 use crate::progression::time::{DAY_MS, day_index};
 use crate::world::World;
@@ -29,6 +29,20 @@ use crate::world::World;
 type PremiumCacheKey = (String, i64, i64, i64);
 type PremiumCacheValue = (i128, i128, i128, i128);
 type PremiumCache = Arc<RwLock<BTreeMap<PremiumCacheKey, PremiumCacheValue>>>;
+
+/// Hard cap on the cached deterministic Upgrader demand target pool.
+pub(crate) const UPGRADER_DEMAND_POOL_LIMIT: usize = 512;
+
+/// One cached static Upgrader demand-target candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UpgraderDemandCandidate {
+    /// Candidate target SKU.
+    pub sku: String,
+    /// Static catalog seed price used for deterministic stratified sampling.
+    pub seed_price_cents: i64,
+}
+
+type UpgraderDemandPoolCache = Arc<RwLock<Option<Arc<Vec<UpgraderDemandCandidate>>>>>;
 
 /// Supported case catalog sort keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -322,6 +336,10 @@ pub struct GamesCatalog {
     catalog: Arc<RwLock<Option<Arc<CatalogIndex>>>>,
     expected_premium_cache: PremiumCache,
     expected_premium_computes: Arc<AtomicU64>,
+    upgrader_demand_pool: UpgraderDemandPoolCache,
+    upgrader_demand_pool_builds: Arc<AtomicU64>,
+    upgrader_demand_catalog_scans: Arc<AtomicU64>,
+    upgrader_demand_candidate_checks: Arc<AtomicU64>,
 }
 
 impl PartialEq for GamesCatalog {
@@ -363,6 +381,10 @@ impl GamesCatalog {
             catalog: Arc::new(RwLock::new(None)),
             expected_premium_cache: Arc::new(RwLock::new(BTreeMap::new())),
             expected_premium_computes: Arc::new(AtomicU64::new(0)),
+            upgrader_demand_pool: Arc::new(RwLock::new(None)),
+            upgrader_demand_pool_builds: Arc::new(AtomicU64::new(0)),
+            upgrader_demand_catalog_scans: Arc::new(AtomicU64::new(0)),
+            upgrader_demand_candidate_checks: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -449,7 +471,135 @@ impl GamesCatalog {
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clear();
+            *self
+                .upgrader_demand_pool
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         }
+    }
+
+    /// Returns the bounded cached Upgrader demand-target pool for the
+    /// attached catalog. Built once via a single catalog pass (counted by
+    /// `upgrader_demand_catalog_scans`) and deterministically stratified across
+    /// seed-price ranks into at most [`UPGRADER_DEMAND_POOL_LIMIT`] entries.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::GamesUnavailable`] when no catalog index is
+    /// bound.
+    pub(crate) fn upgrader_demand_pool(
+        &self,
+    ) -> Result<Arc<Vec<UpgraderDemandCandidate>>, WorldError> {
+        if let Some(pool) = self
+            .upgrader_demand_pool
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .cloned()
+        {
+            return Ok(pool);
+        }
+        let catalog = self
+            .catalog
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .cloned()
+            .ok_or(WorldError::GamesUnavailable)?;
+        self.upgrader_demand_catalog_scans
+            .fetch_add(1, Ordering::Relaxed);
+        let mut all: Vec<(i64, String)> = Vec::new();
+        for (sku, meta) in &catalog.skus {
+            if !ELIGIBLE_GAME_CATEGORIES.contains(&meta.category.as_str()) {
+                continue;
+            }
+            if !meta.stackable && unique_authored_bounds(meta).is_err() {
+                continue;
+            }
+            all.push((meta.seed_price_cents.max(0), sku.clone()));
+        }
+        all.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        let mut pool = Vec::with_capacity(all.len().min(UPGRADER_DEMAND_POOL_LIMIT));
+        if all.len() <= UPGRADER_DEMAND_POOL_LIMIT {
+            pool.extend(
+                all.into_iter()
+                    .map(|(seed_price_cents, sku)| UpgraderDemandCandidate {
+                        sku,
+                        seed_price_cents,
+                    }),
+            );
+        } else {
+            let last = all.len() - 1;
+            let denom = UPGRADER_DEMAND_POOL_LIMIT - 1;
+            for slot in 0..UPGRADER_DEMAND_POOL_LIMIT {
+                let index = if slot == 0 {
+                    0
+                } else if slot == denom {
+                    last
+                } else {
+                    slot.saturating_mul(last) / denom
+                };
+                if let Some((seed_price_cents, sku)) = all.get(index) {
+                    pool.push(UpgraderDemandCandidate {
+                        sku: sku.clone(),
+                        seed_price_cents: *seed_price_cents,
+                    });
+                }
+            }
+        }
+        let pool = Arc::new(pool);
+        {
+            let mut guard = self
+                .upgrader_demand_pool
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(existing) = guard.as_ref() {
+                return Ok(existing.clone());
+            }
+            *guard = Some(pool.clone());
+        }
+        self.upgrader_demand_pool_builds
+            .fetch_add(1, Ordering::Relaxed);
+        Ok(pool)
+    }
+
+    /// Number of full-catalog scans performed to build demand target pools.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn upgrader_demand_catalog_scans(&self) -> u64 {
+        self.upgrader_demand_catalog_scans.load(Ordering::Relaxed)
+    }
+
+    /// Number of demand target pools built for this catalog instance.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn upgrader_demand_pool_builds(&self) -> u64 {
+        self.upgrader_demand_pool_builds.load(Ordering::Relaxed)
+    }
+
+    /// Current bounded demand target pool length (0 before first build).
+    #[doc(hidden)]
+    #[must_use]
+    pub fn upgrader_demand_pool_len(&self) -> usize {
+        self.upgrader_demand_pool
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map_or(0, |pool| pool.len())
+    }
+
+    /// Number of candidate target checks performed by demand planners.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn upgrader_demand_candidate_checks(&self) -> u64 {
+        self.upgrader_demand_candidate_checks
+            .load(Ordering::Relaxed)
+    }
+
+    /// Records one bounded candidate check performed by a demand planner.
+    pub(crate) fn note_upgrader_demand_candidate_check(&self) {
+        self.upgrader_demand_candidate_checks
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     /// Returns cached exact expected float/pattern premiums in bps as

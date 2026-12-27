@@ -19,8 +19,9 @@ pub use books_state::{QuietCounterpartyInventoryView, QuietCounterpartyItemView}
 pub use state::{
     QuietArchetype, QuietCounterparty, QuietDeal, QuietDealEscrow, QuietDealRequest,
     QuietDealSettlement, QuietDealStatus, QuietDecision, QuietExposureState, QuietExposureView,
-    QuietHistoryFilter, QuietIndication, QuietIndicationRequest, QuietIndicationSide, QuietLeak,
-    QuietLeakTier, QuietLedgerEntry, QuietQuotePreview, QuietState,
+    QuietHistoryFilter, QuietIndication, QuietIndicationRequest, QuietIndicationSide,
+    QuietInstanceSummary, QuietLeak, QuietLeakTier, QuietLedgerEntry, QuietQuotePreview,
+    QuietState,
 };
 
 pub use crate::venues::StackLine;

@@ -12,6 +12,10 @@ use crate::error::ApiError;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, query_bool, query_u64, verified_owner,
 };
+use crate::routes::pagination::{
+    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, parse_cursor, parse_filter_query,
+    parse_limit_aliases, parse_page_request,
+};
 use crate::state::AppState;
 
 pub fn router() -> axum::Router<AppState> {
@@ -25,31 +29,21 @@ pub fn router() -> axum::Router<AppState> {
         .route("/wires", get(list_wires))
 }
 
-fn query_string(query: &BTreeMap<String, String>, key: &str) -> Option<String> {
-    query
-        .get(key)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
 async fn list_news(
     State(state): State<AppState>,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
-    let page = usize::try_from(query_u64(&query, "page")?.unwrap_or(1).max(1)).unwrap_or(1);
-    let per_page = usize::try_from(
-        query_u64(&query, "per_page")?
-            .or(query_u64(&query, "limit")?)
-            .unwrap_or(20)
-            .clamp(1, 100),
-    )
-    .unwrap_or(20);
-    let category = query_string(&query, "category").map(|value| value.to_ascii_lowercase());
-    let channel = query_string(&query, "channel");
-    let section = query_string(&query, "section");
-    let sku = query_string(&query, "sku");
-    let event_id = query_string(&query, "event_id");
-    let search = query_string(&query, "q").map(|value| value.to_ascii_lowercase());
+    let page_request = parse_page_request(&query, 20, 100)?;
+    let page = page_request.page;
+    let per_page = page_request.limit;
+    let category = parse_filter_query(&query, "category", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_ascii_lowercase());
+    let channel = parse_filter_query(&query, "channel", MAX_FILTER_QUERY_BYTES)?;
+    let section = parse_filter_query(&query, "section", MAX_FILTER_QUERY_BYTES)?;
+    let sku = parse_filter_query(&query, "sku", MAX_FILTER_QUERY_BYTES)?;
+    let event_id = parse_filter_query(&query, "event_id", MAX_FILTER_QUERY_BYTES)?;
+    let search = parse_filter_query(&query, "q", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_ascii_lowercase());
     let rumors_only = query_bool(&query, "rumor")?;
     let world = state.world.lock().await;
     let mut matches: Vec<_> = world
@@ -87,18 +81,23 @@ async fn list_news(
     });
     let total = matches.len();
     let total_pages = total.div_ceil(per_page).max(1);
+    let start = page_request.offset.min(total);
+    let end = start.saturating_add(per_page).min(total);
+    let next_cursor = (end < total).then(|| crate::routes::pagination::encode_offset_cursor(end));
     let items: Vec<_> = matches
         .into_iter()
-        .skip(page.saturating_sub(1).saturating_mul(per_page))
-        .take(per_page)
+        .skip(start)
+        .take(end - start)
         .cloned()
         .collect();
     Ok(Json(json!({
         "items": items,
         "total": total,
+        "limit": per_page,
         "page": page,
         "per_page": per_page,
         "total_pages": total_pages,
+        "next_cursor": next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))
@@ -170,7 +169,10 @@ async fn mark_read(
     })))
 }
 
-async fn list_gazette(State(state): State<AppState>) -> Json<Value> {
+async fn list_gazette(
+    State(state): State<AppState>,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
     let world = state.world.lock().await;
     let now = world.world_time_ms;
     let items: Vec<Value> = world
@@ -190,6 +192,7 @@ async fn list_gazette(State(state): State<AppState>) -> Json<Value> {
             })
         })
         .collect();
+    let page = crate::routes::pagination::paginate_query(items, &query, 50, 200)?;
     let preview = world.current_gazette_preview(now);
     let current_preview = json!({
         "issue_number": preview.issue_number,
@@ -201,13 +204,15 @@ async fn list_gazette(State(state): State<AppState>) -> Json<Value> {
         "week_end_ms": preview.week_end_ms,
         "published": false,
     });
-    Json(json!({
-        "items": items,
-        "total": items.len(),
+    Ok(Json(json!({
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "current": current_preview,
         "revision": world.revision,
         "world_time_ms": now,
-    }))
+    })))
 }
 
 async fn gazette_detail(
@@ -245,7 +250,8 @@ async fn list_wires(
     State(state): State<AppState>,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
-    let channel = query_string(&query, "channel").map(|value| value.to_ascii_lowercase());
+    let channel = parse_filter_query(&query, "channel", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_ascii_lowercase());
     if let Some(channel) = &channel
         && !matches!(
             channel.as_str(),
@@ -257,15 +263,42 @@ async fn list_wires(
             "channel must be unboxing_wire, armory_wire, liquidation_wire or market_wire",
         ));
     }
-    let limit = usize::try_from(
-        query_u64(&query, "limit")?
-            .or(query_u64(&query, "per_page")?)
-            .unwrap_or(50)
-            .clamp(1, 200),
-    )
-    .unwrap_or(50);
-    let before_id = query_u64(&query, "before_id")?;
+    let limit = parse_limit_aliases(&query, &["limit", "per_page"], 50, 200)?;
+    let legacy_before = query_u64(&query, "before_id")?;
+    let cursor_before = parse_cursor(&query, "cursor", MAX_CURSOR_BYTES)?
+        .map(|raw| {
+            let digits = raw.strip_prefix("w:").unwrap_or(&raw);
+            if digits.is_empty()
+                || digits.len() > 20
+                || !digits.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return Err(ApiError::bad_request("invalid_request", "invalid cursor"));
+            }
+            digits
+                .parse::<u64>()
+                .map_err(|_| ApiError::bad_request("invalid_request", "invalid cursor"))
+        })
+        .transpose()?;
+    if let (Some(legacy), Some(cursor)) = (legacy_before, cursor_before)
+        && legacy != cursor
+    {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "`before_id` and `cursor` disagree",
+        ));
+    }
+    let before_id = cursor_before.or(legacy_before);
     let world = state.world.lock().await;
+    let total = world
+        .world_events
+        .wires
+        .iter()
+        .filter(|entry| {
+            channel
+                .as_deref()
+                .is_none_or(|value| entry.channel == value)
+        })
+        .count();
     let mut entries: Vec<_> = world
         .world_events
         .wires
@@ -278,21 +311,12 @@ async fn list_wires(
         })
         .collect();
     entries.sort_by_key(|entry| std::cmp::Reverse(entry.id));
-    let total = world
-        .world_events
-        .wires
-        .iter()
-        .filter(|entry| {
-            channel
-                .as_deref()
-                .is_none_or(|value| entry.channel == value)
-        })
-        .count();
+    let remaining = entries.len();
     let items: Vec<_> = entries.into_iter().take(limit).cloned().collect();
     let next_cursor = items
         .last()
         .map(|entry| entry.id)
-        .filter(|_| items.len() == limit);
+        .filter(|_| remaining > items.len());
     let channels: Vec<_> = world
         .world_events
         .content
@@ -305,6 +329,7 @@ async fn list_wires(
     Ok(Json(json!({
         "items": items,
         "total": total,
+        "limit": limit,
         "next_cursor": next_cursor,
         "channels": channels,
         "revision": world.revision,

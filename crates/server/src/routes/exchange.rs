@@ -11,6 +11,7 @@ use engine::exchange::{ExchangeOfferRequest, OtcQuoteRequest};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::dto::exchange::{ExchangeOfferView, OfferInstanceSummary};
 use crate::dto::vault::RevisionEnvelope;
 use crate::error::ApiError;
 use crate::extract::ApiJson;
@@ -18,6 +19,10 @@ use crate::idempotency::{idempotency_key, into_http_response, request_hash, resp
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
     verified_read_owner,
+};
+use crate::routes::pagination::{
+    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, paginate_query, parse_cursor, parse_filter_query,
+    parse_limit,
 };
 use crate::state::AppState;
 
@@ -28,6 +33,63 @@ mod trade;
 pub struct DeclineBody {
     #[serde(default)]
     pub reason: Option<String>,
+}
+
+fn offer_view(
+    world: &engine::world::World,
+    offer: engine::exchange::ExchangeOffer,
+) -> ExchangeOfferView {
+    let mut seen: Vec<&str> = Vec::new();
+    for id in offer
+        .profile_gives_instances
+        .iter()
+        .chain(offer.profile_receives_instances.iter())
+    {
+        if !seen.contains(&id.as_str()) {
+            seen.push(id.as_str());
+        }
+    }
+    let mut instance_details = Vec::with_capacity(seen.len());
+    for id in seen {
+        let Some(instance) = world.inventory.instances.get(id) else {
+            continue;
+        };
+        let sku = instance.sku.clone();
+        let meta = world.catalog.sku(&sku);
+        let display_name = world.catalog.display_name_for_sku(&sku);
+        let image = meta
+            .map(|meta| meta.image.clone())
+            .filter(|value| !value.trim().is_empty());
+        let rarity = meta
+            .map(|meta| meta.rarity.clone())
+            .filter(|value| !value.trim().is_empty());
+        let rarity_name = rarity
+            .as_deref()
+            .and_then(|rarity| world.catalog.rarity_name(rarity))
+            .map(str::to_string);
+        let rarity_color = rarity
+            .as_deref()
+            .and_then(|rarity| world.catalog.rarity_color(rarity))
+            .map(str::to_string);
+        instance_details.push(OfferInstanceSummary {
+            instance_id: instance.id.clone(),
+            sku,
+            display_name,
+            image,
+            rarity,
+            rarity_name,
+            rarity_color,
+            float_micro: Some(instance.float_micro),
+            wear: instance.wear.clone(),
+            edition: instance.edition.clone(),
+            pattern_tier: instance.pattern_tier.clone(),
+            pattern_label: instance.pattern_label.clone(),
+        });
+    }
+    ExchangeOfferView {
+        offer,
+        instance_details,
+    }
 }
 
 pub fn router() -> axum::Router<AppState> {
@@ -61,16 +123,36 @@ pub fn router() -> axum::Router<AppState> {
         .route("/otc/history", get(otc_history))
 }
 
-async fn list_partners(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
+async fn list_partners(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
+    let limit = parse_limit(
+        &query,
+        "limit",
+        engine::exchange::PARTNER_PAGE_DEFAULT_LIMIT,
+        engine::exchange::PARTNER_PAGE_MAX_LIMIT,
+    )?;
+    let search = parse_filter_query(&query, "query", MAX_FILTER_QUERY_BYTES)?;
+    let cursor = parse_cursor(&query, "cursor", MAX_CURSOR_BYTES)?;
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
-    let items = engine::exchange::list_partners(&world, viewer.as_deref());
-    Json(json!({
-        "items": items,
-        "total": items.len(),
+    let page = engine::exchange::list_partners_page(
+        &world,
+        viewer.as_deref(),
+        search.as_deref(),
+        Some(limit),
+        cursor.as_deref(),
+    );
+    Ok(Json(json!({
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
-    }))
+    })))
 }
 
 async fn partner_detail(
@@ -132,9 +214,10 @@ async fn create_offer(
             },
             |world| {
                 let owner = verified_owner(world, &claims)?;
-                world
+                let offer = world
                     .create_exchange_offer(&owner, &request, now)
-                    .map_err(ApiError::from)
+                    .map_err(ApiError::from)?;
+                Ok(offer_view(world, offer))
             },
             |result, revision, world_time_ms| {
                 response_value(&RevisionEnvelope {
@@ -172,10 +255,17 @@ async fn list_offers(
             "filter must be all, incoming, outgoing or open",
         ));
     }
-    let items = world.exchange_offers(&owner, filter.as_deref());
+    let items: Vec<_> = world
+        .exchange_offers(&owner, filter.as_deref())
+        .into_iter()
+        .map(|offer| offer_view(&world, offer))
+        .collect();
+    let page = paginate_query(items, &query, 50, 200)?;
     Ok(Json(json!({
-        "items": items,
-        "total": items.len(),
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))
@@ -191,7 +281,7 @@ async fn offer_detail(
     let owner = verified_read_owner(&world, &claims)?;
     let offer = world.exchange_offer(&owner, &id).map_err(ApiError::from)?;
     Ok(Json(json!({
-        "offer": offer,
+        "offer": offer_view(&world, offer),
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))
@@ -201,17 +291,21 @@ async fn accept_offer(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<Json<RevisionEnvelope<engine::exchange::ExchangeOffer>>, ApiError> {
+) -> Result<Json<RevisionEnvelope<ExchangeOfferView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
     let (outcome, revision, world_time_ms) = state
         .commit_mutation(|world| {
             let owner = verified_owner(world, &claims)?;
             let before = world.revision;
-            match world.accept_exchange_offer(&owner, &id, now) {
-                Ok(result) => Ok(Ok(result)),
-                Err(err) if world.revision != before => Ok(Err(err)),
-                Err(err) => Err(err.into()),
+            let result = match world.accept_exchange_offer(&owner, &id, now) {
+                Ok(result) => Ok(result),
+                Err(err) if world.revision != before => Err(err),
+                Err(err) => return Err(err.into()),
+            };
+            match result {
+                Ok(offer) => Ok(Ok(offer_view(world, offer))),
+                Err(err) => Ok(Err(err)),
             }
         })
         .await?;
@@ -235,15 +329,16 @@ async fn decline_offer(
     headers: HeaderMap,
     Path(id): Path<String>,
     ApiJson(body): ApiJson<DeclineBody>,
-) -> Result<Json<RevisionEnvelope<engine::exchange::ExchangeOffer>>, ApiError> {
+) -> Result<Json<RevisionEnvelope<ExchangeOfferView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let reason = body.reason;
     let (result, revision, world_time_ms) = state
         .commit_mutation(|world| {
             let owner = verified_owner(world, &claims)?;
-            world
+            let offer = world
                 .decline_exchange_offer(&owner, &id, reason.as_deref())
-                .map_err(ApiError::from)
+                .map_err(ApiError::from)?;
+            Ok(offer_view(world, offer))
         })
         .await?;
     {
@@ -262,15 +357,16 @@ async fn counter_offer(
     headers: HeaderMap,
     Path(id): Path<String>,
     ApiJson(request): ApiJson<ExchangeOfferRequest>,
-) -> Result<Json<RevisionEnvelope<engine::exchange::ExchangeOffer>>, ApiError> {
+) -> Result<Json<RevisionEnvelope<ExchangeOfferView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let now = crate::state::now_ms();
     let (result, revision, world_time_ms) = state
         .commit_mutation(|world| {
             let owner = verified_owner(world, &claims)?;
-            world
+            let offer = world
                 .counter_exchange_offer(&owner, &id, &request, now)
-                .map_err(ApiError::from)
+                .map_err(ApiError::from)?;
+            Ok(offer_view(world, offer))
         })
         .await?;
     {
@@ -288,14 +384,15 @@ async fn cancel_offer(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
-) -> Result<Json<RevisionEnvelope<engine::exchange::ExchangeOffer>>, ApiError> {
+) -> Result<Json<RevisionEnvelope<ExchangeOfferView>>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let (result, revision, world_time_ms) = state
         .commit_mutation(|world| {
             let owner = verified_owner(world, &claims)?;
-            world
+            let offer = world
                 .cancel_exchange_offer(&owner, &id)
-                .map_err(ApiError::from)
+                .map_err(ApiError::from)?;
+            Ok(offer_view(world, offer))
         })
         .await?;
     {
@@ -309,16 +406,23 @@ async fn cancel_offer(
     }))
 }
 
-async fn list_desks(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
+async fn list_desks(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<Value>, ApiError> {
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
     let items = world.otc_desks(viewer.as_deref());
-    Json(json!({
-        "items": items,
-        "total": items.len(),
+    let page = paginate_query(items, &query, 50, 200)?;
+    Ok(Json(json!({
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
-    }))
+    })))
 }
 
 async fn quote_otc(
@@ -366,14 +470,18 @@ async fn execute_otc(
 async fn otc_history(
     State(state): State<AppState>,
     headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
     let claims = mutation_claims(&state, &headers)?;
     let world = state.world.lock().await;
     let owner = verified_read_owner(&world, &claims)?;
     let items = world.otc_history(&owner);
+    let page = paginate_query(items, &query, 50, 200)?;
     Ok(Json(json!({
-        "items": items,
-        "total": items.len(),
+        "items": page.items,
+        "total": page.total,
+        "limit": page.limit,
+        "next_cursor": page.next_cursor,
         "revision": world.revision,
         "world_time_ms": world.world_time_ms,
     })))

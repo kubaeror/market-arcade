@@ -1,4 +1,4 @@
-//! Content generation orchestration: builds all six content envelopes,
+//! Content generation orchestration: builds all seven content envelopes,
 //! validates them against the catalog, then writes `data/content/*.json`.
 //!
 //! Output is fully deterministic for the fixed committed timestamp; the
@@ -9,19 +9,20 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 
-use crate::content::{config, contacts, events, firms, office, quests};
+use crate::content::{agent_identities, config, contacts, events, firms, office, quests};
 
-/// Names of the six generated content files.
-pub const CONTENT_FILES: [&str; 6] = [
+/// Names of the seven generated content files.
+pub const CONTENT_FILES: [&str; 7] = [
     "config.json",
     "contacts.json",
     "quests.json",
     "events.json",
     "office.json",
     "firms.json",
+    "agent_identities.json",
 ];
 
-/// The six content documents as typed envelopes.
+/// The seven content documents as typed envelopes.
 #[derive(Debug, Clone)]
 pub struct ContentBundle {
     pub config: crate::content::ContentEnvelope<config::Config>,
@@ -30,6 +31,7 @@ pub struct ContentBundle {
     pub events: crate::content::ContentEnvelope<events::Events>,
     pub office: crate::content::ContentEnvelope<office::Office>,
     pub firms: crate::content::ContentEnvelope<firms::Firms>,
+    pub agent_identities: crate::content::ContentEnvelope<domain::content::AgentIdentityConfig>,
 }
 
 impl ContentBundle {
@@ -43,6 +45,7 @@ impl ContentBundle {
             events: events::build(),
             office: office::build(),
             firms: firms::build(),
+            agent_identities: agent_identities::build(),
         }
     }
 
@@ -56,6 +59,7 @@ impl ContentBundle {
             ("events.json", events::to_json()),
             ("office.json", office::to_json()),
             ("firms.json", firms::to_json()),
+            ("agent_identities.json", agent_identities::to_json()),
         ]
     }
 }

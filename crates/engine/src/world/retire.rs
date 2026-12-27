@@ -187,8 +187,12 @@ impl World {
             return Vec::new();
         }
         let bot_stats_before = self.games.bot_stats.len();
+        let npc_actors_before = self.games.npc_actors.len();
         self.games.prune_inactive_bot_stats(&self.bots);
-        if self.games.bot_stats.len() != bot_stats_before {
+        self.games.prune_inactive_npc_actors(&self.bots);
+        if self.games.bot_stats.len() != bot_stats_before
+            || self.games.npc_actors.len() != npc_actors_before
+        {
             self.revision = self.revision.saturating_add(1);
         }
         let mut candidates: Vec<(i64, String)> = self
@@ -250,8 +254,12 @@ impl World {
         self.cleanup_profile_state_for_retirement(profile_id, cleanup_now);
         self.games.cleanup_profile(profile_id);
         let bot_stats_before = self.games.bot_stats.len();
+        let npc_actors_before = self.games.npc_actors.len();
         self.games.prune_inactive_bot_stats(&self.bots);
-        if self.games.bot_stats.len() != bot_stats_before {
+        self.games.prune_inactive_npc_actors(&self.bots);
+        if self.games.bot_stats.len() != bot_stats_before
+            || self.games.npc_actors.len() != npc_actors_before
+        {
             self.revision = self.revision.saturating_add(1);
         }
         if self.profile_has_open_references(profile_id) {
@@ -381,6 +389,7 @@ impl World {
                 stored.reason = Some("owner profile retired".to_string());
                 stored.closed_at_ms = Some(self.world_time_ms);
             }
+            self.route_default_auction_lot_closed(&lot_id, "cancelled", now_ms);
             self.revision = self.revision.saturating_add(1);
             changed = true;
         }
@@ -470,9 +479,11 @@ impl World {
             }
         }
 
-        // 7. Credit: close loans, repay from available balance, release
-        // collateral, book bounded bad debt; never liquidate/notify.
+        // 7. Credit: close house loans, repay from available balance, release
+        // house collateral, book bounded bad debt; never liquidate/notify.
         self.close_credit_for_retirement(profile_id, now_ms);
+        // Settle isolated interbank offers/loans before retirement finalizes.
+        self.settle_interbank_for_actor(profile_id, now_ms);
 
         // 8. Office.
         if self.office.offices.remove(profile_id).is_some() {
@@ -558,11 +569,14 @@ impl World {
         let games_profiles_before = self.games.profiles.len();
         let games_feed_before = self.games.feed.len();
         let bot_stats_before = self.games.bot_stats.len();
+        let npc_actors_before = self.games.npc_actors.len();
         self.games.cleanup_profile(profile_id);
         self.games.prune_inactive_bot_stats(&self.bots);
+        self.games.prune_inactive_npc_actors(&self.bots);
         if self.games.profiles.len() != games_profiles_before
             || self.games.feed.len() != games_feed_before
             || self.games.bot_stats.len() != bot_stats_before
+            || self.games.npc_actors.len() != npc_actors_before
         {
             changed = true;
         }
@@ -592,9 +606,9 @@ impl World {
         }
         if self
             .market
-            .orders
-            .values()
-            .any(|order| order.owner_id == profile_id && order.status.is_open())
+            .book_index
+            .open_order_count_for_owner(profile_id)
+            > 0
             || self
                 .market
                 .ladders
@@ -703,13 +717,6 @@ impl World {
             .filter(|(_, instance)| instance.owner_id == profile_id)
             .map(|(id, _)| id.clone())
             .collect();
-        for id in instance_ids {
-            removed_item_ids.insert(id.clone());
-            if let Some(removed) = self.inventory.instances.remove(&id) {
-                self.inventory
-                    .on_instance_removed(&removed.id, &removed.owner_id, &removed.sku);
-            }
-        }
         let stack_ids: Vec<String> = self
             .inventory
             .stacks
@@ -717,6 +724,34 @@ impl World {
             .filter(|(_, stack)| stack.owner_id == profile_id)
             .map(|(id, _)| id.clone())
             .collect();
+        // Validate and commit the complete burn ledger before removing items.
+        let bucket = self.supply_owner_bucket(profile_id);
+        let mut next_ledger = self.supply_ledger.clone();
+        for id in &instance_ids {
+            if let Some(instance) = self.inventory.instances.get(id)
+                && let Err(_err) =
+                    next_ledger.record_burn(&instance.sku, 1, bucket, Some(id), "profile_purge")
+            {
+                return;
+            }
+        }
+        for id in &stack_ids {
+            if let Some(stack) = self.inventory.stacks.get(id)
+                && stack.qty > 0
+                && let Err(_err) =
+                    next_ledger.record_burn(&stack.sku, stack.qty, bucket, None, "profile_purge")
+            {
+                return;
+            }
+        }
+        self.supply_ledger = next_ledger;
+        for id in instance_ids {
+            removed_item_ids.insert(id.clone());
+            if let Some(removed) = self.inventory.instances.remove(&id) {
+                self.inventory
+                    .on_instance_removed(&removed.id, &removed.owner_id, &removed.sku);
+            }
+        }
         for id in stack_ids {
             removed_item_ids.insert(id.clone());
             if let Some(removed) = self.inventory.stacks.remove(&id) {
@@ -730,9 +765,15 @@ impl World {
         }
 
         // Market records owned by the profile (terminal history).
-        self.market
-            .orders
-            .retain(|_, order| order.owner_id != profile_id);
+        let market_order_ids: Vec<String> = self
+            .market
+            .book_index
+            .all_ids_for_owner(profile_id)
+            .cloned()
+            .collect();
+        for order_id in market_order_ids {
+            self.market.remove_stored_order(&order_id);
+        }
         self.market
             .ladders
             .retain(|_, ladder| ladder.owner_id != profile_id);
@@ -871,9 +912,11 @@ impl World {
             }
         }
 
-        // Games profile state/history/stats/preferences/progression and feed.
+        // Games profile state/history/stats/preferences/progression, feed and
+        // isolated NPC actor records for retired/inactive agents.
         self.games.cleanup_profile(profile_id);
         self.games.prune_inactive_bot_stats(&self.bots);
+        self.games.prune_inactive_npc_actors(&self.bots);
 
         // Idempotency cache entries, MIB signals and private credentials are
         // removed; the append-only ledger is preserved as public history.

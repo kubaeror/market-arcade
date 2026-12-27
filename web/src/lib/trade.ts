@@ -9,6 +9,7 @@ import type {
 } from '../api/types'
 import { formatFloatMicro, formatQty, parseUsdToCents } from './format'
 import { formatLockRemaining } from './locks'
+import { itemDisplayName } from './skuDisplay'
 
 export interface TradeCardData {
   kind: string
@@ -35,6 +36,8 @@ export interface TradeCardData {
   pattern_seed?: number | null
   stickers: StickerPreview[]
   sticker_count: number
+  sticker_slots?: number
+  sticker_slots_free?: number
   price_cents: number
   fvm_cents?: number | null
   reference_price_cents?: number | null
@@ -106,6 +109,8 @@ export function cardFromTradeItem(item: TradeInventoryItem): TradeCardData {
     pattern_seed: item.pattern_seed ?? null,
     stickers: item.stickers ?? [],
     sticker_count: item.sticker_count ?? 0,
+    sticker_slots: item.sticker_slots,
+    sticker_slots_free: item.sticker_slots_free,
     price_cents: item.partner_value_cents,
     fvm_cents: item.fvm_cents,
     reference_price_cents: item.reference_price_cents,
@@ -126,7 +131,7 @@ export function cardFromInventoryItem(item: InventoryItem): TradeCardData {
     (item.stickers ?? []).map((sticker) => ({
       slot: sticker.slot,
       sticker_sku: sticker.sticker_sku,
-      name: sticker.sticker_sku,
+      name: itemDisplayName({ sku: sticker.sticker_sku }),
       image: '',
     }))
   return {
@@ -134,7 +139,7 @@ export function cardFromInventoryItem(item: InventoryItem): TradeCardData {
     instance_id: item.instance_id,
     sku: item.sku,
     qty: item.qty,
-    name: item.name,
+    name: item.name || itemDisplayName({ base_name: item.base_name, sku: item.sku }),
     base_name: item.base_name,
     image: item.image,
     rarity: item.rarity,
@@ -152,6 +157,8 @@ export function cardFromInventoryItem(item: InventoryItem): TradeCardData {
     pattern_label: item.pattern_label ?? null,
     stickers,
     sticker_count: stickers.length,
+    sticker_slots: item.sticker_slots,
+    sticker_slots_free: item.sticker_slots_free,
     price_cents: item.unit_value_cents,
     fvm_cents: item.unit_value_cents,
     locked: item.locked,

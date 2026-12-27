@@ -1580,15 +1580,18 @@ fn upcoming_campaign_activation_cancels_overpriced_bot_wanted_ads() {
         .expect("quote")
         .reference_price_cents;
     let poster = "bot_promo_poster";
-    world.credit_venue_wallet(
+    engine::economy::open_venue_account(&mut world, poster).expect("explicit poster account");
+    engine::economy::fund_external_contribution(
+        &mut world,
         poster,
         domain::enums::Wallet::Vault,
         reference.saturating_mul(4),
-        engine::ledger::LedgerKind::ExternalFlow,
-        None,
+        engine::economy::ExternalFundingKind::Other,
+        Some("test_promo_poster_funding".to_string()),
         "test funding",
         T0,
-    );
+    )
+    .expect("tracked poster funding");
     let ad = world
         .create_actor_wanted_ad(
             poster,

@@ -37,6 +37,7 @@ import {
   isBulkUnique,
   maxOrderableQty,
   vaultCartLineKind,
+  vaultOfferPricing,
   vaultVariantLine,
 } from './vaultCardHelpers'
 import { VaultQtySlider } from './VaultQtySlider'
@@ -70,6 +71,7 @@ export function VaultCard({
   const promoAvailable = effectivePromoUnits != null && effectivePromoUnits > 0
   const orderable = maxOrderableQty(item)
   const soldOut = orderable <= 0
+  const offerPricing = vaultOfferPricing(item)
   const bulkPurchasable = isBulkPurchasable(item)
   const bulkUnique = isBulkUnique(item)
   const [selectedQty, setSelectedQty] = useState(1)
@@ -150,7 +152,7 @@ export function VaultCard({
       worldTimeMs={worldTimeMs}
       variantLineOverride={variant}
       variantExtra={item.stackable ? item.category_name : null}
-      priceText={soldOut ? 'Sold out' : formatUsd(item.sale_cents)}
+      priceText={soldOut ? 'Sold out' : offerPricing ? offerPricing.rangeLabel : formatUsd(item.sale_cents)}
       showSteamLine={!soldOut}
       topBadges={
         !tradable || showBadges ? (
@@ -189,6 +191,14 @@ export function VaultCard({
           <p className="num mt-0.5">
             Stock <span className="text-text2">{formatQty(item.stock_units)}</span>
           </p>
+          {offerPricing && (
+            <p className="num mt-0.5 text-text3" data-testid="vault-offer-summary">
+              {offerPricing.offerCount} offers
+              {offerPricing.depthUnits != null
+                ? ` · ${formatQty(offerPricing.depthUnits)} units`
+                : ''}
+            </p>
+          )}
           <p
             className={cn(
               'mt-0.5 inline-flex items-center gap-1',

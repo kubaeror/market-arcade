@@ -30,7 +30,8 @@ fn attribute_bonus_bps(
         if instance.pattern_tier.is_some() {
             bonus += 600;
         }
-        let sticker_bonus = i64::try_from(instance.stickers.len())
+        let legal_stickers_count = crate::items::stickers::legal_stickers(world, instance).len();
+        let sticker_bonus = i64::try_from(legal_stickers_count)
             .unwrap_or(0)
             .saturating_mul(250)
             .min(1_000);
@@ -94,7 +95,7 @@ pub fn partner_line_value_cents(
     if side == PartnerItemSide::PartnerReceives && model != PartnerModel::Profile {
         let cap = crate::valuation::mul_div_sat(unit_fvm, PARTNER_RECEIVE_CAP_BPS, 10_000).max(1);
         unit_value = unit_value.min(cap).max(1);
-        unit_value = world.promo_aware_max_buy_price(sku, unit_value);
+        unit_value = world.automated_max_buy_price(sku, unit_value);
         // A-1 permanent guard: promo-purchased instances can never fetch more
         // than their purchase cost-basis cap, regardless of promo/overhang
         // expiry.

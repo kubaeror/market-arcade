@@ -444,6 +444,9 @@ fn preview_and_failed_execute_do_not_advance_serial_or_revision() {
         .execute_upgrade(&profile, &invalid_target, T0 + 2)
         .expect_err("invalid target");
     assert!(matches!(error, WorldError::UpgradeTargetInvalid(_)));
+    let target_error = error.to_string();
+    assert!(target_error.contains("unknown upgrade target"));
+    assert!(!target_error.contains("missing_target"));
     assert_eq!(
         serde_json::to_vec(&world).expect("snapshot"),
         snapshot_before

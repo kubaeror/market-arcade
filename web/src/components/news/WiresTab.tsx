@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -10,10 +10,11 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
+import { useCatalogNames } from '../../hooks/useCatalogNames'
 import { useWires } from '../../hooks/newsQueries'
 import { formatWorldTime, humanizeKey } from '../../lib/format'
+import { resolveSkuName } from '../../lib/itemNames'
 import { WIRE_CHANNELS } from '../../lib/news'
-import { skuDisplayName } from '../../lib/skuDisplay'
 import { Badge } from '../ui/Badge'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
@@ -37,6 +38,11 @@ export function WiresTab() {
   const [channel, setChannel] = useState<string>('unboxing_wire')
   const wiresQuery = useWires(channel, true)
   const items = wiresQuery.data?.items ?? []
+  const relatedSkus = useMemo(
+    () => (wiresQuery.data?.items ?? []).flatMap((entry) => entry.related_skus ?? []),
+    [wiresQuery.data?.items],
+  )
+  const skuNames = useCatalogNames(relatedSkus)
   const ActiveIcon = WIRE_ICONS[channel] ?? Radio
 
   return (
@@ -133,7 +139,7 @@ export function WiresTab() {
                               className="inline-flex items-center gap-0.5 rounded-full border border-line bg-surface px-2 py-0.5 text-lavender-dim hover:border-lavender-dim/40"
                               title={sku}
                             >
-                              {skuDisplayName(sku)}
+                              {resolveSkuName(sku, skuNames)}
                               <ArrowRight className="size-2.5" aria-hidden />
                             </Link>
                           ))}

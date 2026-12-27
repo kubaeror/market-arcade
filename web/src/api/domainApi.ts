@@ -2,6 +2,11 @@
  * analyst, rivals, league, journal annotations, operator, regime, screener). */
 
 import { api, request, type QueryParams } from './client'
+import {
+  normalizeLeaderboardQuery,
+  type LeaderboardQueryParams,
+  type NormalizedLeaderboardQuery,
+} from '../lib/cursorPagination'
 import type {
   ChallengeMutationResponse,
   ConsensusListResponse,
@@ -14,6 +19,7 @@ import type {
   CreditRatesResponse,
   CreditRepayResult,
   CreditSummaryResponse,
+  EconomyLedgerResponse,
   GazetteDetailResponse,
   GazetteListResponse,
   LeaderboardResponse,
@@ -35,6 +41,13 @@ import type {
   OperatorCreateCodeRequest,
   OperatorCreateCodeResponse,
   OperatorDeleteProfileResponse,
+  OperatorEconomyMetricsResponse,
+  OperatorEconomyPauseRequest,
+  OperatorEconomyPauseResponse,
+  OperatorEconomyPopulationRequest,
+  OperatorEconomyPopulationResponse,
+  OperatorEconomyStepRequest,
+  OperatorEconomyStepResponse,
   OperatorProfilesResponse,
   OperatorResetWorldResponse,
   OperatorRetireProfileResponse,
@@ -79,13 +92,20 @@ export interface ConsensusParams extends QueryParams {
 }
 
 export const predictionsApi = {
-  list: (status?: string) =>
-    api.get<PredictionsResponse>('/predictions', status && status !== 'all' ? { status } : {}),
+  list: (status?: string, pagination: QueryParams = {}) =>
+    api.get<PredictionsResponse>('/predictions', {
+      ...(status && status !== 'all' ? { status } : {}),
+      ...pagination,
+    }),
   detail: (id: string) =>
     api.get<PredictionDetailResponse>(`/predictions/${encodeURIComponent(id)}`),
-  history: (id: string) =>
-    api.get<PredictionHistoryResponse>(`/predictions/${encodeURIComponent(id)}/history`),
-  positions: () => api.get<PredictionPositionsResponse>('/predictions/positions'),
+  history: (id: string, pagination: QueryParams = {}) =>
+    api.get<PredictionHistoryResponse>(
+      `/predictions/${encodeURIComponent(id)}/history`,
+      pagination,
+    ),
+  positions: (pagination: QueryParams = {}) =>
+    api.get<PredictionPositionsResponse>('/predictions/positions', pagination),
   previewTrade: (body: PredictionTradeRequest) =>
     api.post<PredictionTradePreviewResponse>('/predictions/trade/preview', body),
   trade: (body: PredictionTradeRequest) =>
@@ -138,6 +158,19 @@ export const creditApi = {
     api.post<CreditCollateralResponse>('/credit/collateral/add', body),
   collateralRemove: (body: CreditCollateralRequest) =>
     api.post<CreditCollateralResponse>('/credit/collateral/remove', body),
+}
+
+export interface EconomyLedgerParams extends QueryParams {
+  limit?: number
+  cursor?: string
+  kind?: string
+  wallet?: string
+  profile_id?: string
+}
+
+export const economyApi = {
+  ledger: (params: EconomyLedgerParams = {}) =>
+    api.get<EconomyLedgerResponse>('/me/economy/ledger', params),
 }
 
 export const officeApi = {
@@ -234,8 +267,10 @@ export const leagueApi = {
   view: () => api.get<LeagueView>('/league'),
   join: () => api.post<LeagueJoinResponse>('/league/join', {}),
   leave: () => api.post<LeagueLeaveResponse>('/league/leave', {}),
-  leaderboard: (type: 'all' | 'profiles' | 'bots' = 'all', division?: string) =>
-    api.get<LeaderboardResponse>('/leaderboard', { type, division }),
+  leaderboard: (params: LeaderboardQueryParams = {}) => {
+    const safe: NormalizedLeaderboardQuery = normalizeLeaderboardQuery(params)
+    return api.get<LeaderboardResponse>('/leaderboard', safe as unknown as QueryParams)
+  },
 }
 
 export const tradeJournalApi = {
@@ -290,6 +325,33 @@ export const operatorApi = {
     }),
   resetWorld: (key: string, body: { confirm: string; seed?: number }) =>
     request<OperatorResetWorldResponse>('/operator/world/reset', {
+      method: 'POST',
+      body,
+      headers: operatorHeaders(key),
+    }),
+  economyMetrics: (key: string) =>
+    request<OperatorEconomyMetricsResponse>('/operator/economy/metrics', {
+      headers: operatorHeaders(key),
+    }),
+  economyLedger: (key: string, params: EconomyLedgerParams = {}) =>
+    request<EconomyLedgerResponse>('/operator/economy/ledger', {
+      headers: operatorHeaders(key),
+      query: params,
+    }),
+  pauseEconomy: (key: string, body: OperatorEconomyPauseRequest) =>
+    request<OperatorEconomyPauseResponse>('/operator/economy/pause', {
+      method: 'POST',
+      body,
+      headers: operatorHeaders(key),
+    }),
+  stepEconomy: (key: string, body: OperatorEconomyStepRequest) =>
+    request<OperatorEconomyStepResponse>('/operator/economy/step', {
+      method: 'POST',
+      body,
+      headers: operatorHeaders(key),
+    }),
+  populationControl: (key: string, body: OperatorEconomyPopulationRequest) =>
+    request<OperatorEconomyPopulationResponse>('/operator/economy/population', {
       method: 'POST',
       body,
       headers: operatorHeaders(key),

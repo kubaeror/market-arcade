@@ -655,6 +655,216 @@ export interface ActorDirectoryResponse {
   world_time_ms: number
 }
 
+export interface AgentPublicStats {
+  prints: number
+  volume_cents: number
+  buy_cents: number
+  sell_cents: number
+  last_print_ms: number | null
+  skus: string[]
+}
+
+export interface AgentPublicPrintView {
+  tape_id: number
+  world_time_ms: number
+  sku: string
+  item_name: string
+  qty: number
+  unit_price_cents: number
+  gross_cents: number
+  venue: string
+  role: string
+  counterparty_name: string
+}
+
+export interface AgentPublicProfileView {
+  id: string
+  slug: string
+  name: string
+  archetype: string
+  archetype_label: string
+  initials: string
+  avatar_color: string
+  tagline: string
+  bio: string
+  strategy_traits: string[]
+  home_categories: string[]
+  risk_profile: string
+  capital_tier: number
+  status: string
+  is_former: boolean
+  is_analyst: boolean
+  joined_at_ms: number
+  became_former_at_ms: number | null
+  tenure_ms: number
+  public_stats: AgentPublicStats
+  recent_prints: AgentPublicPrintView[]
+  strategy_style?: string
+  risk_tolerance_bps?: number
+  horizon_ticks?: number
+  career_tier?: number
+  promotions?: number
+  demotions?: number
+  reputation?: number
+  trust_bps?: number
+  parent_firm_id?: string | null
+  lineage_root_id?: string
+  aliases?: string[]
+  rebrand_history?: AgentRebrandRecord[]
+  career_history?: AgentCareerEvent[]
+  npc_rivalries?: NpcRivalryView[]
+  npc_challenges?: NpcChallengeView[]
+  faction_id?: string | null
+  faction_name?: string | null
+}
+
+export interface AgentCareerEvent {
+  at_ms: number
+  kind: string
+  from_tier: number
+  to_tier: number
+  note: string
+}
+
+export interface AgentRebrandRecord {
+  at_ms: number
+  old_name: string
+  old_slug: string
+  new_name: string
+  new_slug: string
+}
+
+export interface NpcChallengeView {
+  id: string
+  key: string
+  firm_a: string
+  firm_b: string
+  firm_a_name: string
+  firm_b_name: string
+  challenger: string
+  challenged: string
+  challenger_name: string
+  challenged_name: string
+  kind: string
+  status: string
+  target_bps: number
+  challenger_value_bps: number
+  challenged_value_bps: number
+  created_at_ms: number
+  resolved_at_ms: number | null
+  updated_at_ms: number
+  resolution: string
+}
+
+export interface FactionView {
+  id: string
+  name: string
+  kind: string
+  motto: string
+  alignment_traits: string[]
+  member_ids: string[]
+  archived_member_ids: string[]
+  member_count: number
+  active_member_count: number
+  archived_member_count: number
+  member_accounts: number
+  leader_id: string | null
+  public_volume_cents: number
+  public_prints: number
+  trade_count: number
+  influence_bps: number
+  created_at_ms: number
+  updated_at_ms: number
+}
+
+export interface InterFactionFlowView {
+  key: string
+  faction_a: string
+  faction_b: string
+  faction_a_name: string
+  faction_b_name: string
+  volume_cents: number
+  trade_count: number
+  last_trade_ms: number
+}
+
+export interface NarrativeArcView {
+  id: string
+  season_index: number
+  title: string
+  theme: string
+  rotation: string
+  campaign: string
+  leader_faction_id: string | null
+  leader_faction_name: string
+  summary: string
+  started_at_ms: number
+  updated_at_ms: number
+}
+
+export interface NarrativesResponse {
+  enabled: boolean
+  factions: FactionView[]
+  inter_faction_flows: InterFactionFlowView[]
+  arcs: NarrativeArcView[]
+  legacy_entry_count: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface LegacyHallEntryView {
+  firm_id: string
+  slug: string
+  name: string
+  archetype: string
+  status: string
+  career_tier: number
+  reputation: number
+  trust_bps: number
+  public_volume_cents: number
+  public_prints: number
+  aliases: string[]
+  parent_firm_id: string | null
+  archived_at_ms: number
+  obituary: string
+  faction_id: string | null
+  faction_name: string | null
+}
+
+export interface LegacyHallObituary {
+  id: number
+  firm_id: string
+  firm_name: string
+  archetype: string
+  closed_at_ms: number
+  lots_pending?: number
+  note?: string
+}
+
+export interface LegacyHallResponse {
+  enabled: boolean
+  entries: LegacyHallEntryView[]
+  obituaries: LegacyHallObituary[]
+  seasonal_arcs: NarrativeArcView[]
+  generated_at_ms: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface AgentPublicProfileResponse extends AgentPublicProfileView {
+  revision: number
+  world_time_ms: number
+}
+
+export interface AgentDirectoryResponse {
+  items: AgentPublicProfileView[]
+  total: number
+  limit: number
+  next_cursor: string | null
+  revision: number
+  world_time_ms: number
+}
+
 export interface ProfilesResponse {
   items: ProfileSummary[]
   total: number
@@ -842,11 +1052,23 @@ export interface PortfolioHistoryResponse {
   profile_id: string
   items: PortfolioHistorySample[]
   count: number
+  total?: number
   limit: number
+  next_cursor?: string | null
   realized_profit_cents: number
   inventory_cost_basis_cents: number
   inventory_value_cents: number
   unrealized_pnl_cents: number
+  revision: number
+  world_time_ms: number
+}
+
+export interface NotificationsResponse {
+  items: NotificationItem[]
+  total: number
+  limit: number
+  next_cursor?: string | null
+  unread_count: number
   revision: number
   world_time_ms: number
 }
@@ -908,6 +1130,9 @@ export interface TapeEntry {
   venue: string
   buyer_id: string
   seller_id: string
+  /** Resolved public buyer/seller labels (additive). */
+  buyer_label?: string | null
+  seller_label?: string | null
   side: OrderSide
   trade_id?: number
   order_id?: string
@@ -917,10 +1142,30 @@ export interface TapeEntry {
   fee_cents?: number
 }
 
+export interface TapeRollup {
+  bucket_start_ms: number
+  bucket_ms: number
+  prints: number
+  trades: number
+  qty: number
+  gross_cents: number
+  fee_cents: number
+  big_prints: number
+  buy_qty: number
+  sell_qty: number
+  open_price_cents: number
+  high_price_cents: number
+  low_price_cents: number
+  close_price_cents: number
+}
+
 export interface TapeResponse {
   items: TapeEntry[]
   total: number
   next_cursor: number | null
+  limit?: number
+  rollup_bucket_ms?: number | null
+  rollups?: TapeRollup[]
   revision: number
   world_time_ms: number
 }
@@ -949,6 +1194,8 @@ export interface MarketItemSummary {
   stackable: boolean
   /** Floatless unique SKU (suppress false 0.0000 floats/badges/percentiles). */
   floatless?: boolean
+  /** Additive server predicate: stackable or floatless unique (bulk-buyable). */
+  bulk_purchasable?: boolean
   image: string
   liquidity_tier: string
   tags: string[]
@@ -981,8 +1228,26 @@ export interface MarketItemSummary {
   preview_wear?: string | null
   preview_edition?: string | null
   preview_stickers?: StickerPreview[]
+  /** Sticker slots allowed on this SKU (5 for eligible weapon skins, including equipment; 0 for knives/gloves/agents and stacks). */
+  sticker_slots?: number
+  /** Remaining legal sticker slots. */
+  sticker_slots_free?: number
   delivery_lock_ms?: number
   promo_purchase?: boolean
+  /** Source tag of the best executable bid offer. */
+  best_bid_source?: string | null
+  /** Source tag of the best executable ask offer. */
+  best_ask_source?: string | null
+  /** Total executable bid depth units in the capped top depth. */
+  bid_depth_units?: number
+  /** Total executable ask depth units in the capped top depth. */
+  ask_depth_units?: number
+  /** Number of executable bid levels in the capped top depth. */
+  bid_level_count?: number
+  /** Number of executable ask levels in the capped top depth. */
+  ask_level_count?: number
+  /** Number of executable offers visible in the capped top depth. */
+  offer_count?: number
 }
 
 export interface MarketItemsResponse {
@@ -991,6 +1256,7 @@ export interface MarketItemsResponse {
   total_pages: number
   page: number
   per_page: number
+  next_cursor?: string | null
   revision: number
   world_time_ms: number
 }
@@ -1147,6 +1413,45 @@ export interface IndicativeBook {
   levels: IndicativeLevel[]
 }
 
+export interface MarketDepthOffer {
+  quote_id?: string | null
+  order_id?: string | null
+  owner_actor_id: string
+  owner_label: string
+  source: string
+  price_cents: number
+  qty: number
+  executable: boolean
+  generation: number
+  revision: number
+  issued_tick: number
+  expires_tick: number
+  ttl_ticks: number
+  expires_at_ms: number
+  level: number
+}
+
+export interface MarketDepthLevel {
+  level: number
+  price_cents: number
+  qty: number
+  cumulative_qty: number
+  order_count: number
+  offers: MarketDepthOffer[]
+}
+
+export interface MarketDepthBook {
+  sku: string
+  executable: boolean
+  source: string
+  generation: number
+  revision: number
+  mid_cents: number | null
+  spread_bps: number | null
+  bids: MarketDepthLevel[]
+  asks: MarketDepthLevel[]
+}
+
 export interface MarketItemDetail extends MarketItemSummary {
   description: string | null
   variants: MarketVariantSummary[]
@@ -1154,6 +1459,7 @@ export interface MarketItemDetail extends MarketItemSummary {
   stats: MarketQuote
   consensus: ConsensusSnapshot | null
   indicative_book?: IndicativeBook | null
+  executable_book?: MarketDepthBook | null
   revision: number
   world_time_ms: number
 }
@@ -1172,6 +1478,7 @@ export interface OrderView {
   id: string
   owner_id: string
   sku: string
+  display_name?: string | null
   side: OrderSide
   kind: OrderKind | string
   price_cents: number | null
@@ -1204,6 +1511,7 @@ export interface OrderBookResponse {
   fvm_cents: number
   own_orders: OrderView[]
   indicative_book?: IndicativeBook | null
+  executable_book?: MarketDepthBook | null
   revision: number
   world_time_ms: number
 }
@@ -1227,6 +1535,13 @@ export interface CandlesResponse {
   items: Candle[]
   reference_price_cents: number
   fvm_cents: number
+  limit?: number
+  next_cursor?: string | null
+  rollup_bucket_ticks?: number
+  source_count?: number
+  volume_qty?: number
+  volume_gross_cents?: number
+  trades?: number
   world_time_ms: number
 }
 
@@ -1240,12 +1555,22 @@ export interface OrderRequest {
   instance_ids?: string[] | null
   max_price_per_unit_cents?: number | null
   min_price_per_unit_cents?: number | null
+  quote_id?: string | null
+  expected_generation?: number | null
+  max_slippage_bps?: number | null
+  max_price_cents?: number | null
+  min_price_cents?: number | null
 }
 
 export interface OrderPreviewLevel {
+  level?: number
   price_cents: number
   qty: number
+  cumulative_qty?: number
   gross_cents: number
+  owner_labels?: string[]
+  quote_ids?: string[]
+  sources?: string[]
 }
 
 export interface OrderPreview {
@@ -1274,6 +1599,12 @@ export interface OrderPreview {
   available_cash_cents: number
   levels: OrderPreviewLevel[]
   self_match_skipped: boolean
+  weighted_average_price_cents?: number | null
+  partial_fill?: boolean
+  unfilled_qty?: number
+  selected_quote_id?: string | null
+  quote_generation?: number
+  book_source?: string
 }
 
 export interface OrderPreviewResponse extends OrderPreview {
@@ -1291,7 +1622,9 @@ export interface TradeView {
   gross_cents: number
   fee_cents: number
   buyer_id: string
+  buyer_label?: string | null
   seller_id: string
+  seller_label?: string | null
   side: OrderSide
   order_id: string
   maker_order_id: string | null
@@ -1303,6 +1636,7 @@ export interface IcebergView {
   id: string
   owner_id: string
   sku: string
+  display_name?: string | null
   side: OrderSide
   price_cents: number
   tip_qty: number
@@ -1346,6 +1680,7 @@ export interface LadderView {
   id: string
   owner_id: string
   sku: string
+  display_name?: string | null
   side: OrderSide
   total_qty: number
   start_price_cents: number
@@ -1578,6 +1913,10 @@ export interface InventoryItem {
   pattern_tier: string | null
   stickers: AppliedSticker[]
   sticker_previews?: StickerPreview[]
+  /** Sticker slots allowed on this SKU (5 for eligible weapon skins; 0 for knives/gloves/agents and stacks). */
+  sticker_slots?: number
+  /** Remaining legal sticker slots. */
+  sticker_slots_free?: number
   locked: boolean
   /** Stored lock platform scope (`market` | `non_market` | `both`; `both` is the neutral default). */
   lock_scope?: string | null
@@ -1611,6 +1950,8 @@ export interface InventoryItem {
   container_opens_available?: number | null
   container_ev_per_open_cents?: number | null
   promo_purchase?: boolean
+  /** Effective server buyback quote in cents (`null` when Vault is not buying). */
+  buyback_cents?: number | null
   tradable?: boolean
 }
 
@@ -2208,6 +2549,11 @@ export interface VaultItemSummary {
   demand_label: string
   promo: PromoView | null
   promo_available_units?: number | null
+  /** Additive offer-book summary (multi-offer ask range/count/depth; future T36). */
+  offer_count?: number | null
+  ask_min_cents?: number | null
+  ask_max_cents?: number | null
+  offer_depth_units?: number | null
   discount_vs_reference_bps: number
   preview_float_micro?: number | null
   preview_float_percentile_bps?: number | null
@@ -2227,6 +2573,7 @@ export interface VaultItemsResponse {
   page: number
   per_page: number
   total_pages: number
+  next_cursor?: string | null
   revision: number
   world_time_ms: number
 }
@@ -2260,10 +2607,83 @@ export interface VaultInstanceSummary {
   pattern_label: string | null
   pattern_tier: string | null
   stickers: AppliedSticker[]
+  /** Sticker slots allowed on this SKU (5 for eligible weapon skins; 0 for knives/gloves/agents). */
+  sticker_slots?: number
+  /** Remaining legal sticker slots. */
+  sticker_slots_free?: number
+  /** Display previews of applied stickers on this instance (server-resolved names/images). */
+  sticker_previews?: StickerPreview[]
   provenance: InstanceProvenance
   sale_cents: number
   buyback_cents: number | null
   promo_id: string | null
+  /** Deterministic u32 offer id for selection/validation. */
+  offer_id?: number
+  /** Slot/level id (u32, supports slots above 255). */
+  slot_id?: number
+  /** 1-based ask level index best-first. */
+  level?: number
+  /** Unit price in cents (same as sale_cents). */
+  price_cents?: number
+  /** Executable quantity at this offer (1 for unique instances). */
+  available_qty?: number
+  owner_actor_id?: string
+  owner_label?: string
+  source?: string
+  executable?: boolean
+  generation?: number
+  revision?: number
+  issued_tick?: number
+  expires_tick?: number
+  ttl_ticks?: number
+  expires_at_ms?: number
+}
+
+export interface VaultOfferSummary {
+  offer_id: number
+  slot_id: number
+  level: number
+  price_cents: number
+  available_qty: number
+  owner_actor_id: string
+  owner_label: string
+  source: string
+  executable: boolean
+  generation: number
+  revision: number
+  issued_tick: number
+  expires_tick: number
+  ttl_ticks: number
+  expires_at_ms: number
+  kind: 'instance' | 'stack_level' | string
+  instance_id?: string | null
+  float_micro?: number | null
+  floatless: boolean
+  wear: string | null
+  edition: string | null
+  pattern_seed?: number | null
+  pattern_label?: string | null
+  pattern_tier?: string | null
+  promo_id?: string | null
+}
+
+export interface VaultOfferLevel {
+  level: number
+  price_cents: number
+  qty: number
+  cumulative_qty: number
+  offer_id: number
+  owner_actor_id: string
+  owner_label: string
+  source: string
+  executable: boolean
+  generation: number
+  revision: number
+  issued_tick: number
+  expires_tick: number
+  ttl_ticks: number
+  expires_at_ms: number
+  promo_id?: string | null
 }
 
 export interface VaultSkuQuote {
@@ -2319,6 +2739,18 @@ export interface VaultItemDetail extends VaultItemSummary {
   quota: QuotaSummary | null
   history: VaultPricePoint[]
   recent_trades: TapeEntry[]
+  offers?: VaultOfferSummary[]
+  offers_truncated?: boolean
+  ask_levels?: VaultOfferLevel[]
+  bid_levels?: VaultOfferLevel[]
+  offer_generation?: number
+  offer_revision?: number
+  offer_issued_tick?: number
+  offer_expires_tick?: number
+  offer_expires_at_ms?: number
+  offer_ttl_ticks?: number
+  offer_source?: string
+  buyback_depth_units?: number
   revision: number
   world_time_ms: number
 }
@@ -2377,12 +2809,18 @@ export interface CheckoutLineRequest {
   sku?: string | null
   qty?: number | null
   expected_unit_price_cents?: number | null
+  offer_id?: number | null
+  offer_ids?: number[] | null
+  expected_generation?: number | null
+  max_price_cents?: number | null
 }
 
 export interface CheckoutRequest {
   items: CheckoutLineRequest[]
   expected_total_cents?: number | null
   accept_changed?: boolean
+  offer_generation?: number | null
+  max_slippage_bps?: number | null
 }
 
 export interface CheckoutLineView {
@@ -2401,11 +2839,20 @@ export interface CheckoutLineView {
   valid: boolean
   line_total_cents: number
   reason: string | null
+  selected_offer_ids?: number[]
+  offer_generation?: number
+  offer_expires_tick?: number
+  offer_expires_at_ms?: number
+  offer_ttl_ticks?: number
+  weighted_average_price_cents?: number
+  slippage_bps?: number
+  offer_source?: string
 }
 
 export interface CheckoutChange {
   index: number
   sku: string
+  display_name?: string | null
   instance_id: string | null
   expected_unit_price_cents: number | null
   current_unit_price_cents: number
@@ -2428,6 +2875,13 @@ export interface CheckoutPreviewResponse {
   shortfall_cents: number
   item_count: number
   requires_confirmation: boolean
+  offer_generation?: number
+  offer_revision?: number
+  offer_expires_tick?: number
+  offer_expires_at_ms?: number
+  offer_ttl_ticks?: number
+  offer_source?: string
+  max_slippage_bps?: number | null
 }
 
 export interface CheckoutStackResult {
@@ -2444,17 +2898,30 @@ export interface CheckoutResultResponse {
   purchased_instances: string[]
   purchased_stacks: CheckoutStackResult[]
   total_cents: number
+  balance_before_cents?: number
   balance_after_cents: number
   ledger_entry_id: number
   lock_until_ms: number
   item_count: number
   message: string
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
+  purchased_offer_ids?: number[]
+  counterparty_actor_id?: string | null
+  counterparty_source?: string | null
+  offer_owner_actor_id?: string | null
+  offer_owner_label?: string | null
+  offer_source?: string | null
 }
 
 export interface BuybackLineRequest {
   instance_id?: string | null
   sku?: string | null
   qty?: number | null
+  offer_id?: number | null
+  expected_generation?: number | null
+  min_price_cents?: number | null
 }
 
 export interface BuybackRequest {
@@ -2466,12 +2933,19 @@ export interface BuybackLineQuote {
   kind: string
   instance_id: string | null
   sku: string
+  display_name?: string | null
   qty: number
   unit_price_cents: number
   line_total_cents: number
   retail_sale_cents: number
   intake_state: IntakeState | string
   category_state: IntakeState | string
+  selected_offer_id?: number | null
+  offer_generation?: number
+  offer_expires_tick?: number
+  offer_expires_at_ms?: number
+  offer_ttl_ticks?: number
+  offer_source?: string
 }
 
 export interface BuybackPreviewResponse {
@@ -2485,6 +2959,13 @@ export interface BuybackPreviewResponse {
   reserve_after_cents: number
   balance_cents: number
   quota_reset_at_ms: number | null
+  offer_generation?: number
+  offer_revision?: number
+  offer_expires_tick?: number
+  offer_expires_at_ms?: number
+  offer_ttl_ticks?: number
+  offer_source?: string
+  bid_depth_units?: number
 }
 
 export interface BuybackStackSold {
@@ -2500,11 +2981,21 @@ export interface BuybackResultResponse {
   sold_instances: string[]
   sold_stacks: BuybackStackSold[]
   total_cents: number
+  balance_before_cents?: number
   balance_after_cents: number
   reserve_after_cents: number
   ledger_entry_id: number
   quota: QuotaSummary
   message: string
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
+  sold_offer_ids?: number[]
+  counterparty_actor_id?: string | null
+  counterparty_source?: string | null
+  offer_owner_actor_id?: string | null
+  offer_owner_label?: string | null
+  offer_source?: string | null
 }
 
 // ---------------------------------------------------------------------------
@@ -2916,6 +3407,8 @@ export interface PartnerInventoryItem {
   edition: string | null
   pattern_tier: string | null
   sticker_count: number
+  sticker_slots?: number
+  sticker_slots_free?: number
   fvm_cents: number
   partner_value_cents: number
   name?: string
@@ -2977,6 +3470,10 @@ export interface TradeInventoryItem {
   floatless?: boolean
   stickers: StickerPreview[]
   sticker_count: number
+  /** Sticker slots allowed on this SKU (5 for eligible weapon skins; 0 for knives/gloves/agents and stacks). */
+  sticker_slots?: number
+  /** Remaining legal sticker slots. */
+  sticker_slots_free?: number
   fvm_cents: number
   reference_price_cents: number
   partner_value_cents: number
@@ -3011,9 +3508,11 @@ export interface TradeItemsResponse {
   partner: PartnerInfo
   items: TradeInventoryItem[]
   total: number
+  limit?: number
   page: number
   per_page: number
   total_pages: number
+  next_cursor?: string | null
   facets: TradeFacets
   revision: number
   world_time_ms: number
@@ -3169,6 +3668,7 @@ export interface ExchangeLineQuote {
   side: 'give' | 'receive' | string
   instance_id: string | null
   sku: string
+  display_name?: string | null
   qty: number
   fvm_cents: number
   partner_value_cents: number
@@ -3194,6 +3694,10 @@ export interface ExchangePreview {
   decision: PartnerDecision
   counter_profile_topup_cents: number | null
   reason: string | null
+  /** Resolved public counterparty label and balance change if accepted (additive). */
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
   expires_at_ms: number
 }
 
@@ -3209,6 +3713,10 @@ export interface ExchangeSettlement {
   received_cost_basis_cents: number
   tape_ids: number[]
   ledger_ids: number[]
+  profile_label?: string | null
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
   settled_at_ms: number
 }
 
@@ -3219,6 +3727,21 @@ export type ExchangeOfferStatus =
   | 'declined'
   | 'cancelled'
   | 'expired'
+
+export interface OfferInstanceSummary {
+  instance_id: string
+  sku: string
+  display_name?: string | null
+  image?: string | null
+  rarity?: string | null
+  rarity_name?: string | null
+  rarity_color?: string | null
+  float_micro?: number | null
+  wear?: string | null
+  edition?: string | null
+  pattern_tier?: string | null
+  pattern_label?: string | null
+}
 
 export interface ExchangeOffer {
   id: string
@@ -3245,6 +3768,8 @@ export interface ExchangeOffer {
   created_at_ms: number
   expires_at_ms: number
   settlement: ExchangeSettlement | null
+  /** Resolved partner/profile unique-instance summaries for offer tiles. */
+  instance_details?: OfferInstanceSummary[]
 }
 
 export interface ExchangeOffersResponse {
@@ -3327,9 +3852,11 @@ export interface ShopCatalogItem {
 export interface ShopCatalogResponse {
   items: ShopCatalogItem[]
   total: number
+  limit?: number
   page: number
   per_page: number
   total_pages: number
+  next_cursor?: string | null
   facets: ShopFacets
   revision: number
   world_time_ms: number
@@ -3398,6 +3925,7 @@ export interface ShopTradeIssue {
   code: string
   message: string
   sku?: string | null
+  display_name?: string | null
   instance_id?: string | null
 }
 
@@ -3482,6 +4010,9 @@ export interface ShopTradeResult {
   give_item_count: number
   receive_item_count: number
   message: string
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
 }
 
 export interface WantedCriteria {
@@ -3532,6 +4063,9 @@ export interface WantedAd {
 }
 
 export interface WantedAdView extends WantedAd {
+  sku_display_name?: string | null
+  base_display_name?: string | null
+  required_sticker_display_name?: string | null
   match_units: number
   for_you: boolean
 }
@@ -3584,6 +4118,9 @@ export interface WantedFulfillResult {
   status: WantedStatus
   delivered_instance_ids: string[]
   message: string
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
 }
 
 export type QuietArchetype =
@@ -3599,6 +4136,8 @@ export interface QuietIndication {
   label: string
   side: 'bid' | 'ask'
   sku: string
+  /** Additive server-resolved catalog display name. */
+  display_name?: string | null
   stackable: boolean
   qty_total: number
   qty_remaining: number
@@ -3706,6 +4245,9 @@ export interface QuietDealSettlement {
   received_cost_basis_cents: number
   exposure_after: number
   leak_id: string | null
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
   settled_at_ms: number
 }
 
@@ -3718,6 +4260,13 @@ export type QuietDealStatus =
   | 'cancelled'
   | 'expired'
 
+export interface QuietInstanceSummary {
+  instance_id: string
+  sku: string
+  display_name?: string | null
+  qty: number
+}
+
 export interface QuietDeal {
   id: string
   serial: number
@@ -3729,8 +4278,10 @@ export interface QuietDeal {
   status: QuietDealStatus
   indication_id: string | null
   give_instances: string[]
+  give_instance_summaries?: QuietInstanceSummary[]
   give_stacks: StackLine[]
   receive_instances: string[]
+  receive_instance_summaries?: QuietInstanceSummary[]
   receive_stacks: StackLine[]
   give_pct_bps: number
   receive_pct_bps: number
@@ -3767,8 +4318,10 @@ export interface QuietLedgerEntry {
   archetype: QuietArchetype
   initiator: string
   give_instances: string[]
+  give_instance_summaries?: QuietInstanceSummary[]
   give_stacks: StackLine[]
   receive_instances: string[]
+  receive_instance_summaries?: QuietInstanceSummary[]
   receive_stacks: StackLine[]
   give_fvm_cents: number
   receive_fvm_cents: number
@@ -3788,6 +4341,9 @@ export interface QuietLedgerEntry {
   leaked: boolean
   leak_tier: string | null
   leaked_at_ms: number | null
+  counterparty_label?: string | null
+  profile_balance_delta_cents?: number | null
+  counterparty_balance_delta_cents?: number | null
   at_ms: number
 }
 
@@ -3802,6 +4358,8 @@ export interface QuietCounterpartyItem {
   kind: string
   instance_id: string | null
   sku: string
+  /** Additive server-resolved catalog display name. */
+  display_name?: string | null
   qty: number
   float_micro: number | null
   /** Floatless unique SKU (suppress false 0.0000 floats). */
@@ -3865,6 +4423,10 @@ export interface LotSettlement {
   listing_fee_cents: number
   allocations: LotAllocation[]
   tape_ids: number[]
+  buyer_label?: string | null
+  seller_label?: string | null
+  buyer_balance_delta_cents?: number | null
+  seller_balance_delta_cents?: number | null
   at_ms: number
 }
 
@@ -4026,6 +4588,8 @@ export interface LootSpec {
   rarity?: string | null
   base_id?: string | null
   sku?: string | null
+  /** Additive server-resolved catalog display name for the loot target. */
+  loot_name?: string | null
   quantity: number
   note?: string | null
 }
@@ -4436,6 +5000,8 @@ export interface PredictionsResponse {
   world_time_ms: number
   items: PredictionMarketItem[]
   total: number
+  limit?: number
+  next_cursor?: string | null
   prediction_tape: PredictionTapeEntry[]
   config: PredictionConfig
 }
@@ -4450,7 +5016,12 @@ export interface PredictionHistoryResponse {
   world_time_ms: number
   market_id: string
   price_history: PredictionPricePoint[]
+  price_history_total?: number
+  price_history_truncated?: boolean
   tape: PredictionTapeEntry[]
+  tape_total?: number
+  limit?: number
+  next_cursor?: string | null
 }
 
 export interface PredictionPositionView {
@@ -4474,6 +5045,8 @@ export interface PredictionPositionsResponse {
   world_time_ms: number
   items: PredictionPositionView[]
   total: number
+  limit?: number
+  next_cursor?: string | null
   total_value_cents: number
 }
 
@@ -5152,6 +5725,8 @@ export interface SentimentResponse {
 // Rivals, challenges, league and leaderboard (Task 9 API)
 // ---------------------------------------------------------------------------
 
+export type FirstSharedMove = 'profile' | 'rival' | 'none'
+
 export interface RivalryLedgerEntry {
   rival_id: string
   shared_skus: string[]
@@ -5163,7 +5738,7 @@ export interface RivalryLedgerEntry {
   rival_auction_wins: number
   profile_wanted_posts: number
   rival_wanted_posts: number
-  first_shared_move: string
+  first_shared_move: FirstSharedMove
   rivalry_score: number
   rivalry_label: string
   challenges_played: number
@@ -5225,11 +5800,60 @@ export interface RivalView {
   capital_condition: string
   public_volume_cents: number
   public_prints: number
+  net_worth_cents?: number
+  realized_pnl_cents?: number
+  unrealized_pnl_cents?: number
+  fees_cents?: number
+  weekly_budget_cents?: number
+  status?: string
+  strategy_style?: string
+  risk_tolerance_bps?: number
+  horizon_ticks?: number
+  career_tier?: number
+  reputation?: number
+  trust_bps?: number
+  parent_firm_id?: string | null
+  aliases?: string[]
+  faction_id?: string | null
+  faction_name?: string | null
   assigned_at_ms: number
   path: string
   ledger: RivalryLedgerEntry
   challenges: ChallengeProgressView[]
   messages: RivalMessageView[]
+}
+
+export interface NpcRivalryView {
+  key: string
+  firm_a: string
+  firm_b: string
+  firm_a_name: string
+  firm_b_name: string
+  shared_skus: string[]
+  shared_sku_names: string[]
+  top_sku?: string | null
+  top_sku_name: string
+  a_fills: number
+  b_fills: number
+  a_volume_cents: number
+  b_volume_cents: number
+  a_liquidity_share_bps: number
+  b_liquidity_share_bps: number
+  price_war_bps: number
+  competition_score: number
+  intensity_bps: number
+  status: string
+  first_seen_ms: number
+  last_updated_ms: number
+  history_points: number
+}
+
+export interface NpcRivalryStats {
+  total_pairs: number
+  active_pairs: number
+  archived_pairs: number
+  max_intensity_bps: number
+  tracked_shared_skus: number
 }
 
 export interface RivalChallengeTemplateView {
@@ -5250,6 +5874,9 @@ export interface RivalsResponse {
   challenges: ChallengeProgressView[]
   templates: RivalChallengeTemplateView[]
   inbox: RivalMessageView[]
+  npc_rivalries?: NpcRivalryView[]
+  npc_rivalry_stats?: NpcRivalryStats
+  npc_challenges?: NpcChallengeView[]
   revision: number
   world_time_ms: number
 }
@@ -5258,6 +5885,8 @@ export interface RivalProfileResponse {
   firm: RivalView
   recent_public_prints: TapeEntry[]
   ledger_with_profiles: RivalryLedgerEntry[]
+  npc_rivalries?: NpcRivalryView[]
+  npc_challenges?: NpcChallengeView[]
   revision: number
   world_time_ms: number
 }
@@ -5443,6 +6072,10 @@ export interface LeaderboardItem {
   change_7d_cents: number | null
   week_score_cents: number | null
   external_inflow_cents: number
+  realized_pnl_cents?: number
+  unrealized_pnl_cents?: number
+  fees_cents?: number
+  status?: string
 }
 
 export interface LeaderboardResponse {
@@ -5450,6 +6083,8 @@ export interface LeaderboardResponse {
   total: number
   profiles_count: number
   bots_count: number
+  limit?: number
+  next_cursor?: string | null
   revision: number
   world_time_ms: number
 }
@@ -5497,6 +6132,19 @@ export interface FloatEstimate {
   sku: string
   estimated_float_units: number
   vault_stock_units: number
+  minted_units?: number
+  burned_units?: number
+  live_units?: number
+  player_units?: number
+  agent_units?: number
+  house_units?: number
+  venue_units?: number
+  unique_units?: number
+  escrowed_units?: number
+  locked_units?: number
+  collateral_units?: number
+  float_units?: number
+  lazy_baseline_units?: number
   recent_buy_units: number
   recent_sell_units: number
   volume_24h_cents: number
@@ -5661,6 +6309,322 @@ export interface OperatorResetWorldResponse {
   server_time_ms: number
 }
 
+export interface OperatorEconomyCounters {
+  successful: number
+  failed: number
+  skipped: number
+  starved: number
+}
+
+export interface OperatorEconomySchedulerMetrics {
+  total_actions: number
+  starved: number
+  late_skips: number
+  fairness_violations: number
+  fairness_ticks: number
+  max_fairness_gap_ticks: number
+  agent_index_rebuilds: number
+  agent_slots_visited: number
+  active_agents: number
+  by_venue: Record<string, OperatorEconomyCounters>
+  last_tick: number | null
+  last_tick_total_actions: number
+  last_tick_effective_actions_per_tick: number
+  last_tick_fairness_overdue_agents: number
+  last_tick_fairness_overdue_served: number
+  last_tick_fairness_window_violations: number
+  last_tick_starvation_late_skips: number
+  last_tick_calendar_activity_multiplier_bps: number
+  last_tick_calendar_season_index: number
+  last_tick_calendar_burst_active: boolean
+}
+
+export interface OperatorEconomyDeadlinesMetrics {
+  ticks: number
+  stage_runs: number
+  late_skips: number
+  missed_stage_ticks: number
+  last_tick_index: number | null
+  stage_last_tick: Record<string, number>
+  last_tick_stages: string[]
+  last_tick_deadline_ms: number
+  tick_deadline_ms: number
+  catchup_deadline_ms: number
+  max_catchup_ticks_per_batch: number
+  fairness_window_ticks: number
+}
+
+export interface OperatorEconomySnapshotMetrics {
+  schema_version: number
+  codec_format_version: number
+  codec: string
+  header_bytes: number
+  size_target_bytes: number
+  last_serialized_bytes: number
+  last_stored_bytes: number
+  compression_ratio_bps: number
+  last_journal_delta_bytes: number
+  last_journal_stored_bytes: number
+  last_serialize_ms: number
+  last_store_save_ms: number
+  last_save_duration_ms: number
+  full_snapshot_serializes: number
+  journal_attempted: number
+  journal_succeeded: number
+  journal_failed: number
+  journal_skipped_unchanged: number
+  journal_delta_bytes_total: number
+  save_attempted: number
+  save_succeeded: number
+  save_failed: number
+  save_skipped_unchanged: number
+  save_skipped_stale: number
+  tick_persist_requests: number
+  tick_persist_coalesced: number
+  tick_persist_flushes: number
+  last_save_success_ms: number | null
+  last_save_failure_ms: number | null
+}
+
+export interface OperatorEconomyTickLatency {
+  batches_total: number
+  ticks_total: number
+  last_ms: number
+  max_ms: number
+  latency_ms_sum: number
+}
+
+export interface OperatorEconomyLatencyMetrics {
+  tick: OperatorEconomyTickLatency
+  commit_last_ms: number
+  commit_max_ms: number
+  save_last_ms: number
+  serialize_last_ms: number
+}
+
+export interface OperatorEconomySnapshotSection {
+  float_estimate_skus: number
+  estimated_float_units: number
+  [key: string]: number
+}
+
+export interface OperatorEconomyMarketQuality {
+  catalog_skus: number
+  tradable_skus: number
+  coverage_bps: number
+  touched_skus: number
+  quoted_skus: number
+  executable_skus: number
+  order_count: number
+  bid_depth_units: number
+  ask_depth_units: number
+  avg_spread_bps: number
+  median_spread_bps: number
+  max_spread_bps: number
+  volatility_bps: number
+  depth_score_bps: number
+  index_value_micros: number
+  index_change_24h_bps: number
+  index_change_7d_bps: number
+  breadth_bps: number
+  regime: string
+}
+
+export interface OperatorEconomyVenueActivity {
+  fills: number
+  qty: number
+  volume_cents: number
+  fees_cents: number
+}
+
+export interface OperatorEconomyAlert {
+  code: string
+  severity: string
+  metric: string
+  observed: number
+  threshold: number
+  message: string
+}
+
+export interface OperatorEconomyMetricsResponse {
+  revision: number
+  world_time_ms: number
+  server_time_ms: number
+  auth_class: string
+  redaction: string
+  cache: { key: string; hit: boolean; max_entries: number }
+  controls: {
+    paused: boolean
+    tick_ms: number
+    max_step_ticks: number
+    active_session: boolean
+    catching_up: boolean
+    catchup_failed: boolean
+    writer_lock_healthy: boolean
+    last_persistence_failed: boolean
+  }
+  population: {
+    profiles: { active: number; retired: number; total: number }
+    agents: {
+      active: number
+      archived: number
+      known: number
+      by_status: Record<string, number>
+      by_archetype: Record<string, number>
+      births_total: number
+      deaths_total: number
+      bankruptcies_total: number
+      pending_replenishes: number
+    }
+  }
+  money: {
+    conservation_ok: boolean
+    total_cents: number
+    by_wallet: { market_cents: number; vault_cents: number }
+    profiles_cents: number
+    agents_cents: number
+    prediction_pools_cents: number
+    house_cents: number
+    escrow_cents: number
+    external_net_inflow_cents: number
+    external_issuance_cents: number
+    external_remittance_cents: number
+    external_sector_balance_cents: number
+    house_fees_cents: number
+    minted_entrant_capital_cents: number
+    minted_entrant_inventory_basis_cents: number
+    minted_player_capital_cents: number
+    minted_venue_seed_capital_cents: number
+    minted_house_capital_cents: number
+    credit_net_issuance_cents: number
+    minted_investor_capital_cents?: number
+    investor_buybacks_cents?: number
+    conservation_residual_cents: number
+    wallet_count: number
+    active_agent_count: number
+  }
+  fees: {
+    house_fees_cents: number
+    profile_fees_cents: number
+    agent_fees_cents: number
+    predictions_fees_cents: number
+    tape_seller_fees_cents: number
+  }
+  wealth: {
+    participants: number
+    profiles: number
+    agents: number
+    total_net_worth_cents: number
+    mean_net_worth_cents: number
+    min_net_worth_cents: number
+    p10_net_worth_cents: number
+    p25_net_worth_cents: number
+    p50_net_worth_cents: number
+    p75_net_worth_cents: number
+    p90_net_worth_cents: number
+    p99_net_worth_cents: number
+    max_net_worth_cents: number
+    gini_bps: number
+    top_1_share_bps: number
+    top_10_share_bps: number
+    total_realized_pnl_cents: number
+    total_unrealized_pnl_cents: number
+    mean_realized_pnl_cents: number
+    profitable_count: number
+    losing_count: number
+  }
+  venues: {
+    window: string
+    total_fills: number
+    total_volume_cents: number
+    by_venue: Record<string, OperatorEconomyVenueActivity>
+  }
+  market_quality: OperatorEconomyMarketQuality
+  supply: OperatorEconomySnapshotSection
+  activity: {
+    rivalry: Record<string, number>
+    news: Record<string, number>
+    npc_games: Record<string, number | null>
+    seasonality: {
+      enabled: boolean
+      now_ms: number
+      day_index: number
+      weekday_index: number
+      is_weekend: boolean
+      bucket_index: number
+      buckets_per_day: number
+      is_peak: boolean
+      season_index: number
+      season_day: number
+      season_days: number
+      season_multiplier_bps: number
+      day_multiplier_bps: number
+      bucket_multiplier_bps: number
+      base_activity_multiplier_bps: number
+      activity_multiplier_bps: number
+      campaign_active: boolean
+      bursts_today: number
+      max_bursts_per_day: number
+      active_burst_reason: string | null
+      burst_actions_cap: number
+      schedule_fingerprint: string
+    }
+  }
+  runtime: {
+    snapshot: OperatorEconomySnapshotMetrics
+    latency: OperatorEconomyLatencyMetrics
+    scheduler: OperatorEconomySchedulerMetrics
+    deadlines: OperatorEconomyDeadlinesMetrics
+  }
+  alerts: {
+    thresholds: Record<string, number>
+    items: OperatorEconomyAlert[]
+  }
+}
+
+export interface OperatorEconomyPauseRequest {
+  paused: boolean
+  confirm: string
+}
+
+export interface OperatorEconomyPauseResponse {
+  revision: number
+  world_time_ms: number
+  paused: boolean
+  changed: boolean
+}
+
+export interface OperatorEconomyStepRequest {
+  ticks: number
+  confirm: string
+}
+
+export interface OperatorEconomyStepResponse {
+  revision: number
+  world_time_ms: number
+  ticks: number
+  ticks_processed: number
+  paused: boolean
+}
+
+export interface OperatorEconomyPopulationRequest {
+  mode: 'seed' | 'scale'
+  stress?: boolean
+  confirm: string
+}
+
+export interface OperatorEconomyPopulationResponse {
+  revision: number
+  world_time_ms: number
+  mode: string
+  stress: boolean
+  active_agents_before: number
+  active_agents_after: number
+  active_delta: number
+  by_archetype: Record<string, number>
+  warning: string
+}
+
 export interface AutoBuyRuleTrigger {
   at_ms: number
   tick_index: number
@@ -5751,4 +6715,29 @@ export interface AutoBuyRulesResponse {
   items: AutoBuyRule[]
   rule?: AutoBuyRule | null
   removed?: boolean | null
+}
+
+export interface EconomyLedgerEntryView {
+  id: number
+  at_ms: number
+  world_time_ms: number
+  wallet: Wallet
+  amount_cents: number
+  balance_after_cents: number
+  kind: string
+  note: string
+  counterparty: string | null
+  profile_id?: string
+  profile_name?: string | null
+}
+
+export interface EconomyLedgerResponse {
+  revision: number
+  world_time_ms: number
+  profile_id?: string
+  items: EconomyLedgerEntryView[]
+  total: number
+  limit: number
+  next_cursor: string | null
+  has_more: boolean
 }

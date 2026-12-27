@@ -36,6 +36,7 @@ function BulkAction({
   onClick,
   icon,
   tone,
+  shortcut,
 }: {
   label: string
   hint: string | null
@@ -43,6 +44,7 @@ function BulkAction({
   onClick: () => void
   icon: ReactNode
   tone?: 'lavender' | 'lavender-dim' | 'danger'
+  shortcut?: string
 }) {
   const button = (
     <Button
@@ -50,6 +52,7 @@ function BulkAction({
       size="sm"
       disabled={disabled}
       onClick={onClick}
+      aria-keyshortcuts={shortcut}
       leftIcon={icon}
       className={cn(
         tone === 'lavender' && 'border-lavender/35 text-lavender',
@@ -106,7 +109,10 @@ export function InventoryBulkBar({
 }: InventoryBulkBarProps) {
   if (selectedEntries.length === 0) {
     return (
-      <div className="sticky bottom-3 z-30 flex flex-wrap items-center justify-between gap-2 rounded-panel border border-lavender/25 bg-menu/95 px-3 py-2.5 shadow-pop backdrop-blur">
+      <div
+        className="sticky bottom-3 z-30 flex flex-wrap items-center justify-between gap-2 rounded-panel border border-lavender/25 bg-menu/95 px-3 py-2.5 shadow-pop backdrop-blur"
+        data-testid="inventory-bulk-bar"
+      >
         <p className="text-xs text-text2">
           Multi-select mode — tick tiles or instances to act on many items. Lockers stay separate from
           bulk actions.
@@ -120,7 +126,6 @@ export function InventoryBulkBar({
 
   const totalUnits = selectedEntries.reduce((sum, entry) => sum + entry.qty, 0)
   const totalValue = selectedEntries.reduce((sum, entry) => sum + entry.value_cents, 0)
-  const uniqueSkus = new Set(selectedEntries.map((entry) => entry.sku))
   const allMarketAvailable = selectedEntries.every((entry) =>
     isAvailableForMarket(entry, worldTimeMs),
   )
@@ -128,7 +133,6 @@ export function InventoryBulkBar({
     isAvailableForNonMarket(entry, worldTimeMs),
   )
   const allTradable = selectedEntries.every((entry) => isItemTradable(entry))
-  const singleSku = uniqueSkus.size === 1
   const allInstances = selectedEntries.every((entry) => entry.kind === 'instance')
   const allContainers = selectedEntries.every(
     (entry) =>
@@ -229,6 +233,7 @@ export function InventoryBulkBar({
           label="Sell to VAULT730"
           icon={<Tag className="size-3.5" />}
           tone="lavender"
+          shortcut="Alt+V"
           disabled={!allNonMarketAvailable || !allTradable}
           hint={nonMarketBlockedReason ?? nonMarketHint}
           onClick={() => onSellToVault(selectedEntries)}
@@ -236,14 +241,9 @@ export function InventoryBulkBar({
         <BulkAction
           label="List on Market"
           icon={<ListChecks className="size-3.5" />}
-          disabled={!allMarketAvailable || !allTradable || !singleSku}
-          hint={
-            !allTradable
-              ? NON_TRADABLE_REASON
-              : !allMarketAvailable
-                ? marketBlockedReason ?? marketHint
-                : 'Select items of a single SKU to list together.'
-          }
+          shortcut="Alt+L"
+          disabled={!allMarketAvailable || !allTradable}
+          hint={!allTradable ? NON_TRADABLE_REASON : marketBlockedReason ?? marketHint}
           onClick={() => onList(selectedEntries)}
         />
         <BulkAction
@@ -270,6 +270,7 @@ export function InventoryBulkBar({
         <BulkAction
           label="Move to locker"
           icon={<FolderInput className="size-3.5" />}
+          shortcut="Alt+M"
           disabled={false}
           hint={null}
           onClick={() => onMove(selectedEntries)}
@@ -285,14 +286,8 @@ export function InventoryBulkBar({
         <BulkAction
           label="Add to basket"
           icon={<ShoppingBasket className="size-3.5" />}
-          disabled={!allMarketAvailable || !allTradable || !singleSku}
-          hint={
-            !allTradable
-              ? NON_TRADABLE_REASON
-              : !allMarketAvailable
-                ? marketBlockedReason ?? marketHint
-                : 'Select items of a single SKU to add one Market sell leg to the basket.'
-          }
+          disabled={!allMarketAvailable || !allTradable}
+          hint={!allTradable ? NON_TRADABLE_REASON : marketBlockedReason ?? marketHint}
           onClick={() => onAddToBasket(selectedEntries)}
         />
       </div>
@@ -303,6 +298,10 @@ export function InventoryBulkBar({
           available.
         </p>
       )}
+      <p data-testid="bulk-shortcuts" className="text-[10px] leading-snug text-text3">
+        Keyboard: Ctrl/⌘+A select all shown · Esc clear selection · Alt+L list on Market ·
+        Alt+M move to locker · Alt+V sell to VAULT730
+      </p>
     </div>
   )
 }

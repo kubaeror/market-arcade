@@ -13,48 +13,26 @@ use crate::quiet::QuietIndicationRequest;
 use crate::valuation::mul_div_sat;
 use crate::world::World;
 
-impl World {
-    fn bot_venue_eligible_firms(&self, venue: usize) -> Vec<String> {
-        let archetypes: &[&str] = match venue {
-            0 => &[
-                "flipper",
-                "sniper",
-                "whale",
-                "collector_fund",
-                "market_maker",
-                "unboxer_alchemist",
-            ],
-            1 => &["whale", "collector_fund", "market_maker", "flipper"],
-            2 => &["whale", "collector_fund"],
-            3 => &[
-                "flipper",
-                "collector_fund",
-                "unboxer_alchemist",
-                "casual_cohort",
-            ],
-            4 => &["whale", "collector_fund", "flipper", "sniper"],
-            6 => &["collector_fund", "whale", "flipper", "sniper"],
-            7 => &["whale", "collector_fund", "sniper", "flipper"],
-            _ => &["collector_fund", "whale"],
-        };
-        self.bots
-            .bots
-            .values()
-            .filter(|bot| bot.is_active() && archetypes.contains(&bot.archetype.as_str()))
-            .map(|bot| bot.id.clone())
-            .collect()
-    }
+const BOT_OWNED_SCAN_LIMIT: usize = 64;
 
-    fn bot_unlocked_stack(&self, actor_id: &str, sku: Option<&str>) -> Option<(String, u64)> {
+impl World {
+    pub(crate) fn bot_unlocked_stack(
+        &self,
+        actor_id: &str,
+        sku: Option<&str>,
+    ) -> Option<(String, u64)> {
         let now = self.world_time_ms;
         let stacks: Vec<&crate::inventory::ItemStack> =
             if let Some(ids) = self.indexed_owned_stack_ids(actor_id) {
-                ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
+                ids.take(BOT_OWNED_SCAN_LIMIT)
+                    .filter_map(|id| self.inventory.stacks.get(id))
+                    .collect()
             } else {
                 self.inventory
                     .stacks
                     .values()
                     .filter(|stack| stack.owner_id == actor_id)
+                    .take(BOT_OWNED_SCAN_LIMIT)
                     .collect()
             };
         stacks
@@ -75,17 +53,19 @@ impl World {
             .map(|stack| (stack.sku.clone(), stack.qty))
     }
 
-    fn bot_unlocked_instance(&self, actor_id: &str) -> Option<(String, String)> {
+    pub(crate) fn bot_unlocked_instance(&self, actor_id: &str) -> Option<(String, String)> {
         let now = self.world_time_ms;
         let instances: Vec<&crate::inventory::ItemInstance> =
             if let Some(ids) = self.indexed_owned_instance_ids(actor_id) {
-                ids.filter_map(|id| self.inventory.instances.get(id))
+                ids.take(BOT_OWNED_SCAN_LIMIT)
+                    .filter_map(|id| self.inventory.instances.get(id))
                     .collect()
             } else {
                 self.inventory
                     .instances
                     .values()
                     .filter(|instance| instance.owner_id == actor_id)
+                    .take(BOT_OWNED_SCAN_LIMIT)
                     .collect()
             };
         instances
@@ -99,17 +79,19 @@ impl World {
             .map(|instance| (instance.id.clone(), instance.sku.clone()))
     }
 
-    fn bot_curatable_instance(&self, actor_id: &str) -> Option<String> {
+    pub(crate) fn bot_curatable_instance(&self, actor_id: &str) -> Option<String> {
         let now = self.world_time_ms;
         let instances: Vec<&crate::inventory::ItemInstance> =
             if let Some(ids) = self.indexed_owned_instance_ids(actor_id) {
-                ids.filter_map(|id| self.inventory.instances.get(id))
+                ids.take(BOT_OWNED_SCAN_LIMIT)
+                    .filter_map(|id| self.inventory.instances.get(id))
                     .collect()
             } else {
                 self.inventory
                     .instances
                     .values()
                     .filter(|instance| instance.owner_id == actor_id)
+                    .take(BOT_OWNED_SCAN_LIMIT)
                     .collect()
             };
         instances
@@ -172,47 +154,9 @@ impl World {
             base
         }
     }
-
-    /// Runs deterministic venue participation for one eligible bot every two
-    /// ticks, cycling Exchange, OTC, Quiet, Bundle create/buy, Auction
-    /// consign/bid, Liquidation bid and Collector Circle certification.
-    pub(crate) fn bot_venue_activity_for_tick(&mut self, tick_index: u64, now_ms: i64) {
-        if !tick_index.is_multiple_of(4) {
-            return;
-        }
-        let round = tick_index / 4;
-        let venue = usize::try_from(round % 9).unwrap_or(0);
-        let eligible = self.bot_venue_eligible_firms(venue);
-        if eligible.is_empty() {
-            return;
-        }
-        let pick =
-            usize::try_from((round / 9) % u64::try_from(eligible.len()).unwrap_or(1)).unwrap_or(0);
-        let Some(firm_id) = eligible.get(pick).cloned() else {
-            return;
-        };
-        let Some(firm) = self.bots.bots.get(&firm_id).cloned() else {
-            return;
-        };
-        if !firm.is_active() {
-            return;
-        }
-        let acted = match venue {
-            0 => self.bot_exchange_activity(&firm, round, now_ms),
-            1 => self.bot_otc_activity(&firm, round, now_ms),
-            2 => self.bot_quiet_activity(&firm, round, now_ms),
-            3 => self.bot_bundle_create_activity(&firm, now_ms),
-            4 => self.bot_bundle_buy_activity(&firm, now_ms),
-            5 => self.bot_auction_consign_activity(&firm, now_ms),
-            6 => self.bot_auction_bid_activity(&firm, now_ms),
-            7 => self.bot_liquidation_bid_activity(&firm, now_ms),
-            _ => self.bot_circle_certify_activity(&firm, now_ms),
-        };
-        if acted {
-            self.bot_note_action(&firm_id, now_ms);
-        }
-    }
 }
 
 mod exchange_otc;
+pub(crate) mod games;
 mod quiet_lots;
+mod wanted;

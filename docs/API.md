@@ -157,6 +157,63 @@ snapshots, catalog scans, quoting and card materialization), so a 304 avoids
 that work while `200` bodies remain byte-identical to unconditional GETs.
 `If-None-Match` is ignored on mutations.
 
+### Shared read pagination, projections and rollups (T49)
+
+List reads share one additive envelope and validation contract (implemented in
+`crates/server/src/routes/pagination.rs`):
+
+- Response fields: `items`, `total` (matching rows ignoring the cursor),
+  `limit` (effective capped page size) and `next_cursor` (opaque; omitted/null
+  when exhausted), alongside any legacy `page`/`per_page`/`total_pages`/
+  `before_id` fields. Routes that already used value/id cursors (`/api/agents`,
+  `/api/actors`, `/api/exchange/partners`, `/api/leaderboard`, `/api/rivals`)
+  keep stable deterministic key tie-breakers; offset routes use the opaque
+  `p:<offset>` cursor (deterministic given the documented sort tie-breakers).
+- `limit`/`per_page` defaults are route-specific and capped (`<=100`/`<=200`;
+  `limit=0` or non-integers return `400 invalid_request` with code
+  `invalid_request`). Oversized or malformed cursors (including non-ASCII/
+  whitespace cursors; opaque list cursors `<=160` bytes, rich leaderboard value
+  cursors `<=200` bytes) return structured `400 invalid_request` (`message:
+  "invalid cursor"`). Free-text filters (`query`/`q`/`search`/catalog search
+  and taxonomy strings, news `q`/filters, contact `path`/`service`,
+  notification `kind`, exchange search/filter ids) are capped at 100 UTF-8
+  bytes with structured `400 invalid_request` (`"<param> must be at most 100
+  bytes"`).
+- Covered reads include market books/list/detail/trades/candles, vault list/
+  detail, tape, leaderboard, directory/actors, rivals/challenges, exchange
+  partners/offers/desks/OTC history, Quiet indications/counterparties/deals/
+  history, Wanted, lots, predictions list/positions/history, news/gazette/
+  wires, notifications (`GET /api/me/notifications`), portfolio history,
+  trade journal, Vault intake and exchange Trade items (with additive
+  `limit`/`next_cursor`). `GET /api/tape` (and `/trades`) accepts
+  `cursor` as an alias for `before_id` (`<id>`, `b:<id>` or `id:<id>`) and
+  optional `rollup_ms` (a multiple of the base 5-minute bucket up to 7 days)
+  returning additive `limit`, `rollup_bucket_ms` and exact `rollups[]` buckets
+  (`prints`, `trades`, `qty`, `gross_cents`, `fee_cents`, `big_prints`,
+  `buy_qty`, `sell_qty`, OHLC `open/high/low/close_price_cents`,
+  `bucket_start_ms`, `bucket_ms`). Unfiltered requests read the bounded
+  4,032-bucket (5-minute) persisted base ring and stay exact after the
+  5,000-print tape tail evicts older prints; filtered requests (`sku`, `venue`,
+  `actor`, `big_only`, `from_ms`/`to_ms` inclusive print-time, `before_id`)
+  aggregate the retained bounded print ring with the identical filter scope so
+  rollups always match the filtered `items` page (legacy snapshots that
+  predate rollups start with empty rollups until new prints arrive; the
+  planned full DB wipe removes legacy state).
+- `GET /api/market/items/{sku}/candles` preserves OHLCV chart semantics and
+  accepts additive `cursor` (`t:<tick>`/numeric exclusive upper tick) and
+  `bucket_ticks`/`rollup_ticks` (1..=10000 exact rollup multiple; conflicting
+  values return `400 invalid_request`) with additive `limit`, `next_cursor`,
+  `rollup_bucket_ticks`, `source_count`, `volume_qty`, `volume_gross_cents`
+  and `trades` totals. `rollup_bucket_ticks` is expressed in base-interval
+  units (world ticks for `5m`/`1h` where `1h` native = `3600000/tick_ms`, day
+  index for `1d`).
+- Projection reads never clone or serialize the full `World`: serialized list
+  projections are cached by `(route/filter/viewer, revision, world_time_ms)`
+  in a bounded 128-entry / 4 MiB cache (`serialization` outside the world
+  lock). `GET /api/metrics` exposes additive `projection` counters (`cache_hits`,
+  `cache_misses`, `builds`, `evictions`, `invalidations`, `serializations`,
+  `bytes_serialized`, `entries`, `cached_bytes`).
+
 ### Authentication
 
 - **Session cookie:** `vault_session` is an HMAC-SHA256 signed, HttpOnly,
@@ -474,6 +531,10 @@ variable (otherwise `404 not_found`).
 | Method | Path | Auth | Handler |
 | --- | --- | --- | --- |
 | `GET` | `/api/actors` | public | `routes::actors::list_actors` |
+| `GET` | `/api/agents` | public | `routes::directory::list_agents` |
+| `GET` | `/api/agents/{id}` | public | `routes::directory::agent_profile` |
+| `GET` | `/api/narratives` | public | `routes::narratives::narratives` |
+| `GET` | `/api/legacy-hall` | public | `routes::narratives::legacy_hall` |
 | `GET` | `/api/analyst/consensus` | public | `consensus` |
 | `GET` | `/api/analyst/sentiment` | public | `sentiment` |
 | `GET` | `/api/armory` | optional cookie | `status` |
@@ -510,6 +571,11 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/credit/collateral/add` | session cookie | `collateral_add` |
 | `POST` | `/api/credit/collateral/remove` | session cookie | `collateral_remove` |
 | `GET` | `/api/credit/history` | session cookie | `get_history` |
+| `GET` | `/api/credit/interbank` | session cookie | `get_interbank` |
+| `POST` | `/api/credit/interbank/draw` | session cookie | `draw_interbank_loan` |
+| `POST` | `/api/credit/interbank/offer` | session cookie | `open_interbank_offer` |
+| `POST` | `/api/credit/interbank/offer/cancel` | session cookie | `cancel_interbank_offer` |
+| `POST` | `/api/credit/interbank/repay` | session cookie | `repay_interbank_loan` |
 | `GET` | `/api/credit/limit` | session cookie | `get_limit` |
 | `GET` | `/api/credit/loan` | session cookie | `get_loan` |
 | `POST` | `/api/credit/preview` | session cookie | `preview` |
@@ -616,7 +682,11 @@ variable (otherwise `404 not_found`).
 | `PATCH` | `/api/me/auto-buy-rules/{id}` | session cookie | `auto_buy::update_rule` |
 | `DELETE` | `/api/me/auto-buy-rules/{id}` | session cookie | `auto_buy::delete_rule` |
 | `POST` | `/api/me/auto-buy-rules/{id}/toggle` | session cookie | `auto_buy::toggle_rule` |
+| `GET` | `/api/me/economy/ledger` | session cookie | `player_ledger` |
+| `GET` | `/api/me/notifications` | session cookie | `routes::world::notifications` |
 | `POST` | `/api/me/notifications/read` | session cookie | `routes::world::mark_notifications_read` |
+| `GET` | `/api/me/preferences` | session cookie | `profile_preferences::preferences` |
+| `PATCH` | `/api/me/preferences` | session cookie | `profile_preferences::patch_preferences` |
 | `POST` | `/api/me/notifications/{id}/read` | session cookie | `routes::world::mark_notification_read` |
 | `GET` | `/api/metrics` | public | `routes::metrics::metrics` |
 | `GET` | `/api/news` | public | `list_news` |
@@ -632,6 +702,12 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/operator/codes` | Bearer operator | `list_codes` |
 | `POST` | `/api/operator/codes` | Bearer operator | `create_code` |
 | `POST` | `/api/operator/codes/{code}/revoke` | Bearer operator | `revoke_code` |
+| `GET` | `/api/operator/economy/ledger` | Bearer operator | `routes::economy::operator_ledger` |
+| `GET` | `/api/operator/economy/metrics` | Bearer operator | `routes::economy::metrics` |
+| `POST` | `/api/operator/economy/pause` | Bearer operator | `routes::economy::pause` |
+| `POST` | `/api/operator/economy/population` | Bearer operator | `routes::economy::population` |
+| `POST` | `/api/operator/economy/step` | Bearer operator | `routes::economy::step` |
+| `GET` | `/api/operator/economy/summary` | Bearer operator | `routes::economy::summary` |
 | `POST` | `/api/operator/lots/{id}/cancel` | Bearer operator | `crate::routes::lots::operator_cancel_lot` |
 | `GET` | `/api/operator/profiles` | Bearer operator | `list_profiles` |
 | `POST` | `/api/operator/profiles/purge` | Bearer operator | `purge_retired_profiles` |
@@ -749,11 +825,11 @@ server-side.
 
 | HTTP | `error.code` values |
 | --- | --- |
-| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_insurance_request`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_profile_preferences`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
-| 404 Not Found | `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `insurance_policy_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
@@ -778,7 +854,7 @@ Liveness, database reachability and loaded data versions/counts. No auth.
   "database": "ok",
   "catalog_version": "1.0.0",
   "content_version": "1.0.0",
-  "catalog_counts": { "categories": 17, "rarities": 19, "collections": 110, "base_items": 17985, "skus": 38346, "containers": 482 },
+  "catalog_counts": { "categories": 17, "rarities": 19, "collections": 110, "base_items": 17969, "skus": 38330, "containers": 473 },
   "content_counts": { "contacts": 12, "quests": 271, "titles": 28, "world_events": 5, "flash_events": 19, "macro_events": 6, "predictions": 9, "rival_challenges": 8, "firms": 28, "office_items": 28 }
 }
 ```
@@ -950,6 +1026,7 @@ released before the response is built; no game state is mutated.
     "last_serialize_ms": 2,
     "last_store_save_ms": 11,
     "last_serialized_bytes": 248320,
+    "last_stored_bytes": 57012,
     "last_save_lock_wait_ms": 0,
     "max_save_lock_wait_ms": 4,
     "last_world_lock_wait_ms": 0,
@@ -991,6 +1068,9 @@ released before the response is built; no game state is mutated.
   `tick_persist_*`, lock wait/hold and serialization/store-duration fields
   expose the full bounded tick-coalescing and readiness persistence counters
   (same source as `AppState::persistence_metrics()`).
+  `last_serialized_bytes` is the uncompressed canonical JSON length and
+  `last_stored_bytes` is the compressed encoded snapshot envelope length
+  persisted to `world_state.state`.
 - `sse.subscribers` and `sse.connections_total` come from the SSE hub
   (`SseHub::subscriber_count()`/`connections_total()`), not the legacy raw
   broadcast channel; `resyncs_total` counts emitted `resync_required` events,
@@ -1053,9 +1133,9 @@ Public config subset for the app shell and profile picker. No auth.
     "categories": 17,
     "rarities": 19,
     "collections": 110,
-    "base_items": 17985,
-    "skus": 38346,
-    "containers": 482
+    "base_items": 17969,
+    "skus": 38330,
+    "containers": 473
   },
   "content_counts": {
     "contacts": 12,
@@ -1184,18 +1264,90 @@ target_real_ms}` (or `null` when idle). Task 11 also adds `regime`,
 
 ## Profiles
 
+### `GET /api/agents`
+
+Public generated/registered agent directory (no auth; no private account,
+order, balance or raw actor-id fields). Query parameters: `query` (optional
+case-insensitive search over id/slug/name/archetype/tagline/bio/initials, max
+100 chars), `archetype` (optional canonical archetype id), `status` (optional
+`active` | `former` | `bankrupt` | `retired` | `all`; `former` matches every
+archived non-active agent), `limit` (default 20, clamped to 100), and `cursor`
+(exclusive id cursor, max 160 chars, for stable id-ascending tie-break
+pagination). Invalid parameters return `400 invalid_request`.
+
+**200 OK** — `items` holds public agent profiles: `id, slug, name, archetype,
+archetype_label, initials, avatar_color, tagline, bio, strategy_traits,
+home_categories, risk_profile, capital_tier, status, is_former, is_analyst,
+joined_at_ms, became_former_at_ms, tenure_ms, public_stats {prints,
+volume_cents, buy_cents, sell_cents, last_print_ms, skus[<=12]}` and
+`recent_prints[<=8]` (`tape_id, world_time_ms, sku, item_name, qty,
+unit_price_cents, gross_cents, venue, role, counterparty_name`). T32 additive
+public metadata fields: `strategy_style, risk_tolerance_bps, horizon_ticks,
+career_tier, promotions, demotions, reputation, trust_bps, parent_firm_id,
+lineage_root_id, aliases[<=16], rebrand_history[<=8], career_history[<=8],
+npc_rivalries[<=6], npc_challenges[<=6]`, plus T33 `faction_id/faction_name`
+when narratives are enabled. Old names/slugs in `aliases` resolve back to the
+stable firm id/actor and archived public stats; alias history evicts oldest
+entries past the bounded 8-per-type cap (DTO cap 16). Response
+envelope is `{items, total, limit, next_cursor, revision, world_time_ms}`.
+Archived former/bankrupt/retired agents remain listed and resolvable via
+bounded `FormerAgent` tombstones (capped by
+`simulation.population.max_archived`, deterministic oldest-first pruning).
+Pruned tombstones leave a compact durable frozen marker so their actor/status
+stays inactive and never falls back to static content; residual account cash
+and inventory are swept to House Treasury / House Liquidation with matching
+ledger transfers at prune time.
+
+### `GET /api/agents/{id}`
+
+Public agent profile for any active or archived agent id (no auth; same
+non-private fields as the directory item, flattened under the response root
+with `revision` and `world_time_ms`). Unknown ids return
+`404 agent_not_found`; retired/bankrupt agents return their archived status,
+`is_former: true` and bounded public tape history.
+
+### `GET /api/narratives`
+
+Public config-gated faction/syndicate metadata read model (Task T33, no auth).
+Response fields: `enabled, factions[{id, name, kind, motto, alignment_traits,
+member_ids[<=64], archived_member_ids[<=128], member_count, active_member_count,
+archived_member_count, member_accounts, leader_id, public_volume_cents,
+public_prints, trade_count, influence_bps, created_at_ms, updated_at_ms}]`,
+`inter_faction_flows[{key, faction_a, faction_b, faction_a_name, faction_b_name,
+volume_cents, trade_count, last_trade_ms}]`, `arcs[{id, season_index, title,
+theme, rotation, campaign, leader_faction_id, leader_faction_name, summary,
+started_at_ms, updated_at_ms}]`, `legacy_entry_count, revision, world_time_ms`.
+Factions are metadata only: each member keeps its own separate ledger account
+(no shared/pooled wallet); stats are derived deterministically from the real
+public tape. With `simulation.narratives_enabled=false` returns
+`enabled:false` and empty arrays without mutating state or revision.
+
+### `GET /api/legacy-hall`
+
+Public legacy hall read model (Task T33, no auth): `enabled, entries[<=128]
+{firm_id, slug, name, archetype, status, career_tier, reputation, trust_bps,
+public_volume_cents, public_prints, aliases, parent_firm_id, archived_at_ms,
+obituary, faction_id, faction_name}`, `obituaries[<=200]`, `seasonal_arcs[<=32]`
+(same shape as `/api/narratives` arcs), `generated_at_ms, revision,
+world_time_ms`. Archived former stats and old aliases remain resolvable through
+`/api/agents/{id}`. Disabled config returns `enabled:false` with empty arrays
+and no state/API/revision delta.
+
 ### `GET /api/actors`
 
 Public actor display-name directory used by frontend feeds (Global Tape, Whale
 Watch, Prediction Tape, Pedigree, Wanted/Exchange history) so raw actor ids
 never need to be rendered as primary copy. No auth. Lists non-retired profiles,
-named bot firms, contacts (`contact_*`), house desks (`vault_trade_desk` /
-`trade_desk`, `vault_retail`, `vault_buyback`, `vault_treasury`,
-`vault_liquidation_desk`), the backed market maker (when seeded) and the legacy
-venue bots. Retired profiles and unknown actors are never included. Entries are
-sorted by id. Responses carry a strong `ETag` with
-`Cache-Control: public, no-cache, must-revalidate` and honor `If-None-Match`
-with `304 Not Modified` (no viewer-specific fields, no `Vary: Cookie`).
+active and archived bot/former firms, contacts (`contact_*`), house desks
+(`vault_trade_desk` / `trade_desk`, `vault_retail`, `vault_buyback`,
+`vault_treasury`, `vault_liquidation_desk`), the backed market maker (when
+seeded) and the legacy venue bots. Retired profiles and unknown actors are
+never included. Entries are sorted by id. Bounded query params: `limit`
+(default 100, clamped to 200), `cursor` (exclusive id), `query` (id/name
+search) and `kind` (`profile` | `bot` | `contact` | `venue`). Responses carry
+a strong `ETag` with `Cache-Control: public, no-cache, must-revalidate` and
+honor `If-None-Match` with `304 Not Modified` (no viewer-specific fields, no
+`Vary: Cookie`).
 
 **200 OK**
 
@@ -1207,6 +1359,8 @@ with `304 Not Modified` (no viewer-specific fields, no `Vary: Cookie`).
     { "id": "vault_retail", "name": "VAULT730 Store", "kind": "venue" }
   ],
   "total": 3,
+  "limit": 100,
+  "next_cursor": null,
   "revision": 2,
   "world_time_ms": 1766210000000
 }
@@ -1507,6 +1661,49 @@ bps.
 **Errors:** `401 unauthorized`; `409 no_active_session`, `409
 session_mismatch`, `409 profile_retired`.
 
+### `GET /api/me/preferences`
+
+Session cookie. Returns `RevisionEnvelope<ProfilePreferences>` — the profile's
+bounded T25/T26 bulk action presets and basket templates:
+`{ "schema_version": 1, "bulk_presets": [...], "basket_templates": [...] }`.
+Defaults are `schema_version: 1` with both arrays empty; unknown profiles return
+`404 profile_not_found`, retired profiles `409 profile_retired`, and missing
+sessions `401 unauthorized`. Preferences are per profile, carry no secrets, and
+never execute economic actions. Defaults are omitted from world snapshots so
+legacy snapshot bytes remain unchanged.
+
+- Bulk preset shape: `{id, name, kind: "listing"|"vault_sell",
+  price_offset_bps (-5000..=5000), sku_filters (≤20 unique safe SKUs, each
+  ≤96 chars), group_qty_cap (1..=10000), sort_by:
+  "value"|"float"|"rarity"|"liquidity", sort_dir: "asc"|"desc"}`.
+  `id` is `[A-Za-z0-9_-]{1,48}`; `name` is trimmed 1–48 characters; ids and
+  names per kind are unique. Applying a preset only fills bulk modal fields
+  (price offset, SKU filter, group qty cap, deterministic group sort) and still
+  requires the normal preview and explicit execution confirmation.
+- Basket template shape: `{id, name, legs: [{sku, qty (1..=1_000_000),
+  price_cents (1..=MAX_PRICE_CENTS)}]}` with `1..=10` unique-SKU legs. Each leg
+  is a guarded Market limit sell request that the client previews then executes
+  sequentially only after explicit confirmation; failures stop/report per leg.
+- Caps: max `20` presets and `10` templates per profile, max `32,768` serialized
+  bytes, all referenced SKUs validated against the loaded catalog.
+- Malformed/malformed-stored documents are rejected by snapshot validation; the
+  web client disables preset controls when the preference payload is malformed
+  rather than guessing.
+
+### `PATCH /api/me/preferences`
+
+Session cookie + required `X-Idempotency-Key` (scope
+`profile.preferences.patch`; canonical hash from the decoded patch). Accepts
+`ProfilePreferencesPatch` with optional `schema_version`, `bulk_presets`, and
+`basket_templates`; absent fields leave stored arrays unchanged, explicit JSON
+`null` is treated the same as absent (no change), and `[]` clears an array.
+Unknown fields return `422 invalid_request`; schema, cap, shape,
+size or unknown-catalog-SKU violations return `400
+invalid_profile_preferences` and are not cached. Success returns
+`RevisionEnvelope<ProfilePreferences>`, bumps revision and broadcasts
+`profile_preferences_patch`; replays return the original body/revision and key
+reuse with a different body returns `409 idempotency_key_reused`.
+
 ### `POST /api/me/notifications/read`
 
 Session-protected mutation marking profile notifications read. Body:
@@ -1575,8 +1772,8 @@ milliseconds):
   float, e.g. top 1% ≤ 100), `pattern_tier` (`ruby|sapphire|black_pearl|
   emerald|blue_gem|fade|crimson_web|gold`), `phase` (case-insensitive exact
   pattern label e.g. `Ruby` or `Phase 2`), `min_stickers` / `max_stickers`
-  (`0..=4`, min ≤ max), `required_sticker_sku` (validated existing sticker
-  SKU), optional `required_sticker_slot` (`0..=3`), `certified_only`, `featured_only`, `crafted_only`. Unique-only
+  (`0..=5`, min ≤ max), `required_sticker_sku` (validated existing sticker
+  SKU), optional `required_sticker_slot` (`0..=4`), `certified_only`, `featured_only`, `crafted_only`. Unique-only
   predicates never match stackable SKUs; stackable rules match by SKU.
 - Limits: `max_unit_price_cents` (1..=100000000000), optional
   `min_discount_bps` (1..=9000 versus the effective SKU reference price),
@@ -2011,6 +2208,205 @@ intact (no clear-then-save window).
 
 **Errors:** `400 confirmation_required`; `500 internal_error`.
 
+### `GET /api/operator/economy/summary`
+
+Read-only operator money-supply and macro-ledger summary. Requires
+`Authorization: Bearer <OPERATOR_KEY>`. Reports the total cash in profile,
+agent/venue and house wallets (including escrow), wallet splits, tracked
+external-sector net inflow/issuance/remittance, house fees, minted capital
+categories, prediction-pool and credit-issuance tracking, conservation residual (`total_cents - external_net_inflow_cents`,
+zero for a conserved fresh world), wallet/active-agent counts and macro-account
+mirrors. No secrets, profile names or PII are included.
+
+**200 OK** (fields flattened at top level)
+
+```json
+{
+  "revision": 5,
+  "world_time_ms": 1766210000000,
+  "server_time_ms": 1766210000000,
+  "conservation_ok": true,
+  "macro_accounts": { "external_sector": -131820000, "vault_treasury": 20000000 },
+  "total_cents": 131820000,
+  "by_wallet": { "market_cents": 74300000, "vault_cents": 57520000 },
+  "profiles_cents": 0,
+  "agents_cents": 104820000,
+  "prediction_pools_cents": 0,
+  "house_cents": 27000000,
+  "escrow_cents": 0,
+  "external_net_inflow_cents": 131820000,
+  "external_issuance_cents": 131820000,
+  "external_remittance_cents": 0,
+  "external_sector_balance_cents": -131820000,
+  "house_fees_cents": 0,
+  "minted_entrant_capital_cents": 0,
+  "minted_entrant_inventory_basis_cents": 0,
+  "minted_player_capital_cents": 0,
+  "minted_venue_seed_capital_cents": 104820000,
+  "minted_house_capital_cents": 27000000,
+  "credit_net_issuance_cents": 0,
+  "minted_investor_capital_cents": 0,
+  "investor_buybacks_cents": 0,
+  "conservation_residual_cents": 0,
+  "wallet_count": 38,
+  "active_agent_count": 0
+}
+```
+
+**Errors:** `401 unauthorized`, `403 forbidden`, `429 rate_limited` (operator
+auth failures), `500 internal_error`.
+
+### `GET /api/operator/economy/ledger`
+
+Operator-auth full ledger view. Query parameters: `limit` (default 50, capped
+200; `0`/malformed → `400 invalid_request`), opaque offset `cursor`
+(`p:<offset>`), `kind` (stable `snake_case` ledger kind from the error/index
+vocabulary; unknown → `400 invalid_request`), `wallet` (`market|vault`), and
+`profile_id` (bounded 64-byte profile filter). Returns `{revision,
+world_time_ms, items, total, limit, next_cursor, has_more}` sorted newest id
+first. Each item is `{id, at_ms, world_time_ms, wallet, amount_cents,
+balance_after_cents, kind, note, counterparty, profile_id, profile_name}`:
+operator rows include the profile id and public profile name, public
+counterparty labels and structured USD cents (transfer notes include USD;
+some system notes are label-only), but never raw ledger references,
+session cookies, secrets or private actor ids. The endpoint is behind the
+operator bearer middleware; player-facing reads use the session-scoped
+`GET /api/me/economy/ledger` below.
+
+### `GET /api/operator/economy/metrics`
+
+Operator-auth (`Authorization: Bearer <OPERATOR_KEY>`) revision-keyed aggregate
+economy observability read model. The response is cached in a bounded
+two-entry in-memory cache keyed by `(revision, world_time_ms)` (same pattern as
+the Screener cache); repeated reads in one revision return `cache.hit: true`
+without rebuilding and without incrementing `read_model_builds`. World resets
+clear the cache. Heavy aggregation is bounded (touched SKU states, retained
+tape, aggregate counters) and executes while holding the world lock only on a
+cache miss. Auth class is explicit (`auth_class: "operator_bearer"`) and the
+payload is aggregate-only (`redaction: "aggregate_only_no_pii"`): no profile
+names/ids, account labels, private profiles, cookies or secrets are returned.
+`runtime.snapshot` byte/save/persistence counters are part of the cached
+snapshot and are keyed by `(revision, world_time_ms)`; counters that advance
+on a same-revision coalesced save/checkpoint can therefore lag in repeated
+cached reads until the world enters a new revision/time cache entry (fresh
+`controls`, `server_time_ms`, tick/commit latency on a new step, and alerts
+still follow the cache contract).
+
+Top-level sections (all integers in cents/bps/counts; `server_time_ms` and
+`controls` are fresh per request, the rest is cached):
+
+- `cache`: `{ key, hit, max_entries: 2 }`; `controls`: `{ paused, tick_ms,
+  max_step_ticks: 240, active_session, catching_up, catchup_failed,
+  writer_lock_healthy, last_persistence_failed }`.
+- `population`: profile counts (`active`, `retired`, `total`) and agents
+  (`active`, `archived`, `known`, `by_status`, `by_archetype`,
+  `births_total`, `deaths_total`, `bankruptcies_total`,
+  `pending_replenishes`). Archived counts uniquely union retained former
+  tombstones and frozen markers; lifecycle birth/death counters are additive
+  persisted counters.
+- `money`: `conservation_ok` plus the full live money-supply snapshot
+  (`total_cents`, wallet split, external net inflow/issuance/remittance,
+  house fees, minted capital categories, credit net issuance, conservation
+  residual, wallet/active-agent counts).
+- `fees`: `house_fees_cents`, `profile_fees_cents`, `agent_fees_cents`,
+  `predictions_fees_cents`, `tape_seller_fees_cents`.
+- `wealth`: aggregate wealth/PnL distribution over non-retired profiles and
+  active agents (`participants`, `profiles`, `agents`, `total/mean/min/p10/
+  p25/p50/p75/p90/p99/max_net_worth_cents`, `gini_bps` 0..10000 over
+  nonnegative net worth, `top_1_share_bps`, `top_10_share_bps`,
+  `total/mean_realized_pnl_cents`, `total_unrealized_pnl_cents`,
+  `profitable_count`, `losing_count`). Percentiles are nearest-rank over
+  sorted nonnegative net worth.
+- `venues`: `{ window: "retained_tape", total_fills, total_volume_cents,
+  by_venue }` where each venue has `{ fills, qty, volume_cents, fees_cents }`.
+  All canonical venues are present; Market/Vault/other public fills come from
+  the retained tape window and `quiet` aggregates settled Quiet deals (count,
+  max side value, cut fees).
+- `market_quality`: catalog/tradable SKU counts, `coverage_bps` (tradable /
+  catalog), touched/quoted/executable SKU counts, offer count, aggregate
+  bid/ask executable depth units, regime `avg_spread_bps`, median/max spread
+  across executable touched SKUs, T40 `volatility_bps`, `depth_score_bps`, and
+  V730 index `index_value_micros/change_24h_bps/change_7d_bps/breadth_bps/regime`.
+- `supply`: supply-ledger summary flattened (`skus`, `minted_units`,
+  `burned_units`, `live_units`, ownership buckets, escrow/locked/collateral,
+  `float_units`) plus `float_estimate_skus` and `estimated_float_units`.
+- `activity`: `rivalry` (NPC pair stats, rivalry actions/challenges/messages/
+  bankrupt firms), `news` (articles, wires, rumors, Gazette issues, active
+  events/booms, pending wires/triggers, daily recaps, signal diffusion
+  retained/pending/delivered/dropped), `npc_games` (T54 game-demand counters
+  flattened with `last_tick`/`tick_actions`), and `seasonality` (deterministic
+  calendar/season multiplier fields, burst state and schedule fingerprint).
+- `runtime`: `snapshot` (schema version, codec `zstd` format/header bytes,
+  32 MiB target, last serialized/stored/journal bytes, compression ratio bps,
+  serialize/store/save ms, save/journal/tick-persist counters), `latency`
+  (`tick` batch counters `batches_total/ticks_total/last_ms/max_ms/
+  latency_ms_sum`, journal `commit_last_ms/max_ms`, save/serialize last ms),
+  `scheduler` (T30/T48 cumulative counters flattened plus `active_agents`,
+  per-venue counters and last-tick stats), `deadlines` (T48 stage runs/late/
+  missed counters, per-stage ticks, last tick stages/deadline and configured
+  tick/catch-up deadlines/fairness window).
+- `alerts`: constant thresholds (`conservation_residual_cents: 0`,
+  `gini_bps_warn: 6500`, `snapshot_stored_bytes_warn: 33554432`,
+  `scheduler_starvation_bps_warn: 1000` with `scheduler_min_actions: 100`,
+  `avg_spread_bps_warn: 1500`, `deadline_skips_warn: 1`,
+  `save_failure_total_warn: 1`) and sorted active `items`
+  (`{ code, severity, metric, observed, threshold, message }`). Alert codes:
+  `conservation_residual` (critical), `wealth_gini_high`,
+  `snapshot_size_high`, `scheduler_starvation_high`, `market_spread_wide`,
+  `deadline_pipeline_skips`, `tick_deadline_exceeded` (max tick latency over
+  configured `tick_deadline_ms`), `persistence_save_failed`.
+
+**Errors:** `401 unauthorized`, `403 forbidden`, `429 rate_limited` (operator
+auth failures), `500 internal_error`.
+
+### `POST /api/operator/economy/pause`
+
+Operator-auth pause/resume control. Request `{ "paused": true|false, "confirm":
+"PAUSE"|"RESUME" }` with the typed confirmation matching `paused` (mismatch
+returns `400 confirmation_required`); optional `X-Idempotency-Key` replays the
+original response (same key + different body returns `409
+idempotency_key_reused`). Pausing persists the world flag, freezes wall-clock
+tick advance, offline catch-up and idle timeout while reads remain safe, and
+resets the wall-clock anchor/heartbeat so resuming does not leap forward.
+Returns `{ revision, world_time_ms, paused, changed }`. Rejected with `409
+catching_up` while catch-up is in progress and `503 writer_lock_lost` when the
+single-writer guard is unhealthy. Broadcasts a `revision` SSE event with
+`reason: "operator_economy_pause"` and logs an audit line (no key/token).
+
+### `POST /api/operator/economy/step`
+
+Operator-auth bounded manual tick step while paused. Request `{ "ticks":
+1..=240, "confirm": "STEP" }` with optional `X-Idempotency-Key`. Invalid
+confirmation returns `400 confirmation_required`; out-of-range ticks return
+`400 invalid_ticks`; stepping while not paused returns `409 paused_required`;
+catch-up returns `409 catching_up`; writer-lock loss returns `503
+writer_lock_lost`. Advances exactly the requested ticks atomically, persists a
+new revision, records tick latency, refreshes the wall-clock anchor/heartbeat
+and broadcasts a `tick` SSE event with `reason: "operator_economy_step"`.
+Response: `{ revision, world_time_ms, ticks, ticks_processed, paused }`.
+
+### `POST /api/operator/economy/population`
+
+Operator-auth T28a-bounded population control. Request `{ "mode":
+"seed"|"scale", "stress": false, "confirm": "SEED"|"SCALE" }` with optional
+`X-Idempotency-Key`. Confirmation must match the mode (`400
+confirmation_required`); unknown mode returns `400 invalid_request`; `stress`
+is seed-only (`400 invalid_request` for scale). `seed` requires the
+configured `simulation.population.enabled` flag (`409 population_disabled`),
+an uninitialized population (`409 population_already_initialized`) and valid
+T28a bands/stress/max_active bounds (validated with `try_population_targets`,
+invalid config returns `400 invalid_request`); it initializes configured bands
+and respects `max_active`. `scale` requires an initialized enabled population
+(`409 population_not_initialized`) and runs bounded replenishment up to band
+targets, `max_births_per_tick` and `max_active`. Existing agents are never
+wiped; response includes a `warning` that destructive full wipe requires the
+separate guarded `POST /api/operator/world/reset` with `confirm: "RESET"`.
+Catch-up returns `409 catching_up`; writer-lock loss returns `503
+writer_lock_lost`. Response: `{ revision, world_time_ms, mode, stress,
+active_agents_before, active_agents_after, active_delta, by_archetype, warning
+}`. Broadcasts a `revision` SSE event with `reason:
+"operator_economy_population"` and logs an audit line.
+
 ### `GET /api/operator/world`
 
 Operator summary of the single world.
@@ -2020,7 +2416,7 @@ Operator summary of the single world.
 ```json
 {
   "revision": 5,
-  "schema_version": 1,
+  "schema_version": 2,
   "seed": 730,
   "world_time_ms": 1766210000000,
   "created_at_ms": 1766210000000,
@@ -2110,7 +2506,7 @@ current world). No secrets are returned.
     "unavailable": 162,
     "illiquid": 13032,
     "with_history": 21742,
-    "catalog_skus": 38346,
+    "catalog_skus": 38330,
     "mapped_skus": 36204,
     "resolved_entries": 31593,
     "applied_live": 23953
@@ -2208,7 +2604,7 @@ snapshot, broadcast a public `revision` SSE event, and include `revision` and
 `world_time_ms` alongside their result. Preview routes do not mutate or persist.
 
 Amounts are integer USD cents; prices/quantities are validated server-side
-(no floats). After the catalog loads, all 38,346 SKUs already report seed,
+(no floats). After the catalog loads, all 38,330 SKUs already report seed,
 reference and FVM prices even with an empty book.
 
 ### Market error codes
@@ -2222,6 +2618,7 @@ In addition to the shared auth/session/persistence codes:
 | 404 | `ladder_not_found` | Unknown ladder or ladder owned by another profile |
 | 409 | `order_not_open` | Cancelling an already filled/cancelled order (or skipped preview) |
 | 409 | `order_limit` | Owner reached `risk_caps.max_pending_orders` (ladder checks all children) |
+| 409 | `market_quote_stale` | Selected account-backed liquidity quote/level id or selection guard is expired, unknown, revision/generation-mismatched or outside the requested price/slippage cap; adds `quote_id`, `reason` (`expired`, `revision_mismatch`, `unknown_quote`, `side_mismatch`, `liquidity_disabled`, `generation_mismatch`, `price_limit_exceeded`, `slippage_exceeded`) |
 | 400 | `invalid_price` | Missing/non-positive/overflowing price or missing market confirm price |
 | 400 | `invalid_qty` | Zero/negative/excess quantity, malformed instance selection |
 | 400 | `invalid_side`, `invalid_order_kind`, `invalid_distribution` | Unknown vocabulary keyword |
@@ -2236,6 +2633,47 @@ In addition to the shared auth/session/persistence codes:
 | 400 | `invalid_venue` | Unknown `venue` filter on tape/trades |
 | 409 | `item_not_tradable` | Non-tradable SKU on Market preview/order/ladder/basket/auto-buy or another trading mutation (keys, all collectibles and souvenir-only stickers); adds `sku` |
 | 413/415 | `payload_too_large`/`unsupported_media_type` | Shared body/content-type rules |
+
+### Executable account-owned Market depth and selection (T36)
+
+All Market card/list/detail summaries add real executable depth fields:
+`bulk_purchasable` (`stackable || floatless`), `best_bid_cents`,
+`best_bid_qty`, `best_bid_source`, `best_ask_cents`, `best_ask_qty`,
+`best_ask_source`, `bid_depth_units`, `ask_depth_units`, `bid_level_count`,
+`ask_level_count` and `offer_count` (bounded executable offers in the capped
+top depth; `null` sources when a side is empty). `GET /api/market/items/{sku}`
+and `GET /api/market/items/{sku}/book` include `executable_book`:
+
+| Field | Meaning |
+| --- | --- |
+| `sku`, `executable`, `source` | SKU id; executable flag; primary source tag (`liquidity_desk`, `order_book` or `none`; derived desk quotes merge with real resting orders) |
+| `generation`, `revision` | Deterministic liquidity quote generation and world revision |
+| `mid_cents`, `spread_bps` | Derived mid/spread from best executable levels |
+| `bids[]`, `asks[]` | Up to 20 price levels per side (`level`, `price_cents`, `qty`, `cumulative_qty`, `order_count`, `offers[]`) |
+| `offers[]` | Up to 8 offers per level / 64 per book: `quote_id` (derived) or `order_id` (real), `owner_actor_id`, `owner_label` (public display label), `source`, `price_cents`, `qty`, `executable`, `generation`, `revision`, `issued_tick`, `expires_tick`, `ttl_ticks`, `expires_at_ms`, `level` |
+
+`indicative_book` is omitted whenever simulation-backed account liquidity is
+enabled; the non-executable display-only fallback remains only in degraded
+config and is always `executable:false`.
+
+`POST /api/market/orders/preview` and `POST /api/market/orders` keep the
+legacy request shape and add optional `quote_id`, `expected_generation`,
+`max_slippage_bps`, `max_price_cents` (buy cap) and `min_price_cents` (sell
+floor). Supplying `quote_id` binds execution to that concrete derived quote
+(price-time/self-trade/promo guards still apply; IOC remainder cancels).
+Previews walk account-owned depth with weighted-average/slippage/partial fills
+and add `weighted_average_price_cents`, `partial_fill`, `unfilled_qty`,
+`selected_quote_id`, `quote_generation`, `book_source` (derived from the actual
+matched fills: `liquidity_desk` when derived quotes filled, `order_book` when
+only resting orders filled), and per-level `level`, `cumulative_qty`,
+`owner_labels`, `quote_ids` and `sources`. `partial_fill`/`unfilled_qty` apply
+only to IOC `market` orders (remainder cancelled); resting limit/iceberg
+remainders are reported via `resting_qty`/`resting_notional_cents` with
+`partial_fill: false` and `unfilled_qty: 0`. Fills add public
+`buyer_label`/`seller_label` (tape entries already expose the same labels).
+Stale/expired/generation-mismatched or price/slippage-capped selections return
+`409 market_quote_stale` with `quote_id` and `reason`.
+`?depth=N` clamps to `1..=20` and payload caps above keep responses bounded.
 
 ### Non-tradable items (keys, collectibles and souvenir-only stickers)
 
@@ -2415,6 +2853,8 @@ souvenir-only stickers are non-tradable and excluded from `items`, `total`,
       "preview_wear": null,
       "preview_edition": null,
       "preview_stickers": [],
+      "sticker_slots": 0,
+      "sticker_slots_free": 0,
       "delivery_lock_ms": 1800000,
       "promo_purchase": false
     }
@@ -2445,7 +2885,11 @@ enrichment is resolved from one per-request cheapest-ask pass.
 Card enrichment fields: `preview_float_micro`, `preview_wear`,
 `preview_edition` and `preview_stickers[]` come from the cheapest open ask's
 escrowed instance (falling back to SKU wear/edition when no instance is
-attached); `preview_float_percentile_bps` is the half-up normalized position
+attached); `sticker_slots` is 5 for eligible weapon skins (including default
+equipment) and 0 for knives, gloves, agents and stacks, while
+`sticker_slots_free` is the remaining legal slot count for the preview
+instance (or the SKU maximum when no instance is attached);
+`preview_float_percentile_bps` is the half-up normalized position
 within the SKU variant `[min_float_micro, max_float_micro]` range
 (`0..=10_000`), `preview_float_tier` is the best rare-float tier key and
 `preview_float_badges[]` carries the deterministic achievement badge ids
@@ -2850,12 +3294,17 @@ iceberg groups:
 }
 ```
 
-`LadderView` includes `id`, `owner_id`, `sku`, `side`, `total_qty`,
+`LadderView` includes `id`, `owner_id`, `sku`, `display_name?` (additive catalog
+name), `side`, `total_qty`,
 `start_price_cents`, `end_price_cents`, `steps`, `distribution`,
 `created_at_ms`, `cancelled`, `cancelled_at_ms`, derived `status`
 (`open`|`partial`|`filled`|`cancelled`), `filled_qty`,
 `remaining_escrow_cents`, `remaining_escrow_units`, and `children[]`
 (`order_id`, `price_cents`, `qty`, `filled_qty`, `remaining_qty`, `status`).
+
+`LadderView` and `IcebergView` owner rows include additive `display_name?`
+resolved from the catalog; `OrderView` rows in this response carry the same
+additive `display_name?`.
 
 **Errors:** auth/session errors; `400 invalid_request` for unknown status.
 
@@ -3044,11 +3493,17 @@ print.
   `vault_buyback_size_reference_units` (high 8, medium 4, low 2) replaces
   `size_reference_units` and the venue weight is 10000 bps. Each tick pulls
   the reference toward a drifting anchor
-  by `tick_mean_reversion_bps`; once per game day the anchor mean-reverts toward
-  the catalog seed and receives a deterministic bounded drift from the world
-  seed/SKU/day. `World::apply_reference_shock(sku, delta_bps)` and
-  `ExternalFlow { sku, delta_bps }` MIB signals apply event shocks clamped to
-  `shock_max_bps`.
+  by `tick_mean_reversion_bps`; once per game day the anchor reverted toward
+  the catalog seed and received a deterministic bounded drift. T40 replaces the
+  materialized-only daily path with pure derived all-SKU dynamics driven by
+  `simulation.volatility` (slow/fast noise, momentum, clustering, collars,
+  per-tick caps, speed-amplified integrated phase); untouched SKUs derive
+  quotes/candles/stats/Vault prices/index entries without entering `market.skus`,
+  while touched SKUs keep reference/FVM precedence and evolve toward the derived
+  baseline. Quote responses add additive `volatility_bps`, `spread_hint_bps`
+  and `mid_offset_bps` fields. `World::apply_reference_shock(sku, delta_bps)`
+  and `ExternalFlow { sku, delta_bps }` MIB signals apply event shocks clamped
+  to `shock_max_bps`.
 - **FVM (Fair Value Mark):** robust blend of reference, top-of-book
   microprice/mid (liquidity-tier weighted, quote deviation clamped to
   `max_quote_deviation_bps`; one-sided quotes scaled by
@@ -3060,7 +3515,15 @@ print.
 - **Candles/stats:** each trade updates the current 5-minute tick candle,
   daily bucket, bounded recent trades, 24h/7d change, 24h volume/high/low and
   sparkline. Intraday history retains `market.tick_candle_history_ticks` (500)
-  candles per active SKU; daily history retains 32 days.
+  candles per active SKU; daily history retains 32 days. Untouched SKUs
+  synthesize bounded derived candles/sparkline/stats from the same pure price
+  process on read (zero volume/trades, no state materialization); intraday
+  buckets are aligned to touched aggregation labels/timestamps (hour bucket =
+  `floor(tick / ticks_per_hour) * ticks_per_hour`, `start_ms = bucket_tick *
+  tick_ms`) and daily buckets use touched `tick = day_index`, `start_ms =
+  day_index * day_ms`, emitting only intervals inside elapsed game time.
+  Untraded touched states with empty histories fall back to the same derived
+  stats/candles.
 - **Config additions:** `data/content/config.json` now carries
   `market.recent_trades_limit`, `market.tape_history_entries`,
   `market.iceberg_default_tip_bps`, `market.iceberg_min_tip_qty`, and the
@@ -3642,7 +4105,14 @@ The default `sort=name` path (without price/discount/promo filters) filters
 and sorts static SKU fields first and only quotes the requested page; dynamic
 sort/filter modes use compact per-SKU pricing keys and still build full
 summaries only for the page. Summary cards include `floatless` (floatless unique
-SKU) and `bulk_purchasable` (`stackable || floatless`). Card enrichment:
+SKU) and `bulk_purchasable` (`stackable || floatless`). Exact executable offer
+summary fields (T36): `offer_count` (distinct ask offers: available unique
+offers or stackable ask-level tranches; `0` sold out), `ask_min_cents` /
+`ask_max_cents` (lowest/highest executable ask price in cents including
+promo/pressure/instance premiums, `null` sold out) and `offer_depth_units`
+(total executable ask quantity; stackable promo depth is capped by remaining
+promo allocation, unique depth counts unlocked/unescrowed house offer
+instances). Card enrichment:
 `preview_float_micro`, `preview_wear`, `preview_edition` and `preview_stickers[]`
 come from a deterministic available house retail instance (lowest instance id
 not locked/escrowed) with SKU wear/edition fallback;
@@ -3682,9 +4152,30 @@ sibling `variants` (hidden collectibles and souvenir-only stickers excluded; key
 `instances` (`id`, `float_micro`, `floatless`, `min_float_micro`,
 `max_float_micro`, `float_percentile_bps`, `float_tier`, `float_badges`, `wear`,
 `edition`, `pattern_seed`, `pattern_label`, `pattern_tier`, `stickers`,
-`provenance`, `sale_cents`, `buyback_cents`, `promo_id`; floatless instances
+`sticker_previews` (resolved legal sticker names/images), `sticker_slots` (5 on
+eligible weapon skins, 0 on knives/gloves/agents), `sticker_slots_free`,
+`provenance`, `sale_cents`, `buyback_cents`, `promo_id`, plus additive T36
+offer metadata `offer_id` (deterministic u32, supports virtual slots above
+255), `slot_id`, `level` (`u32` 1-based ask price-level index best-first —
+distinct price rank, not saturated at 255 for >255 offer fixtures and matching
+`ask_levels[].level` for displayed levels), `price_cents`, `available_qty`,
+`owner_actor_id` (`vault_retail`), `owner_label` (`VAULT730 Store`), `source`
+(`vault_house_retail`), `executable`, `generation`, `revision`, `issued_tick`,
+`expires_tick`, `ttl_ticks`, `expires_at_ms`; floatless instances
 carry `floatless: true` and `float_micro: null` with suppressed
-percentile/tier/badges), full `quote` (`VaultSkuQuote` fields: caps,
+percentile/tier/badges), bounded T36 offer book `offers[]` (concrete unique
+offers or stack-level offers, max 512, `offers_truncated`), `ask_levels[]`
+and `bid_levels[]` (best-first `level: u32`, `price_cents`, `qty`,
+`cumulative_qty`, `offer_id`, `owner_actor_id`, `owner_label`, `source`,
+`executable`, `generation`, `revision`, `issued_tick`, `expires_tick`,
+`ttl_ticks`, `expires_at_ms`, `promo_id`; retail ask levels use
+`vault_retail`/"VAULT730 Store"/`vault_house_retail`; buyback bid depth is
+Treasury-backed with `vault_treasury`/"VAULT730 Treasury"/`vault_house_buyback`
+and level offer ids in reserved ranges `0x80000000|level` /
+`0xc0000000|level`),
+`offer_generation`, `offer_revision`, `offer_issued_tick`,
+`offer_expires_tick` (`5` tick deterministic TTL), `offer_expires_at_ms`,
+`offer_ttl_ticks`, `offer_source`, `buyback_depth_units`, full `quote` (`VaultSkuQuote` fields: caps,
 target, stock health, days of supply, demand, intake/category states, promo,
 `promo_available_units`, `tier_multiplier_bps`, `reserve_multiplier_bps`, margins, `sale_cents`,
 `buyback_cents`, `normal_buyback_cents`, `buyback_suspended`), `quota` (viewer
@@ -3718,7 +4209,7 @@ Each line has exactly one of `instance_id` (unique skin, qty 1) or `sku`
 change detection. Response fields (top level plus `revision`, `world_time_ms`):
 `lines` (`index`, `kind`, `instance_id`, `sku`, `qty`, `unit_price_cents`,
 `promo_id`, `promo_discount_bps`, `promo_available_units`, `promo_qty_limit`,
-`available`, `valid`, `line_total_cents`, `reason`), `changed_lines` (`index`, `sku`, `instance_id`,
+`available`, `valid`, `line_total_cents`, `reason`, additive `display_name?`), `changed_lines` (`index`, `sku`, `display_name?`, `instance_id`,
 `expected_unit_price_cents`, `current_unit_price_cents`, `available`, `reason`,
 `message`; reason codes `price_changed`, `out_of_stock`, `promo_changed`,
 `instance_unavailable`, `total_changed`), `total_cents`,
@@ -3747,8 +4238,33 @@ effective promo units for other offers), and `promo_qty_limit` carries the raw
 `qty_limit` for `X of Y` display. Raw `promo.remaining_qty` counters remain
 progress/lifecycle data, not the authoritative purchasable quantity.
 
+Additive T36 selection fields on `items[]` (`offer_id` for an instance line,
+`offer_ids` for a bulk unique/stack line, `expected_generation`,
+`max_price_cents`) and on the request (`offer_generation`,
+`max_slippage_bps`) select cheapest asks by default or exact chosen offers;
+stack-level ids must belong to current `ask_levels` and quantity cannot exceed
+selected level capacity. Preview lines add `selected_offer_ids`,
+`offer_generation`, `offer_expires_tick`, `offer_expires_at_ms`,
+`offer_ttl_ticks`, `weighted_average_price_cents`, `slippage_bps` and
+`offer_source`; the top level adds `offer_generation`, `offer_revision`,
+`offer_expires_tick`, `offer_expires_at_ms`, `offer_ttl_ticks`,
+`offer_source` and `max_slippage_bps`. Purchase locks, promo/intake/stock
+guards, idempotency and atomic settlement remain unchanged. Execute result
+adds `purchased_offer_ids` (exact concrete ids once each, in execution order,
+no duplicates on bulk unique lines), and the two-leg house attribution:
+cash-settlement `counterparty_actor_id` (`vault_treasury`), `counterparty_label`
+(`VAULT730 Treasury`) and `counterparty_source` (`vault_house_treasury`);
+inventory-offer `offer_owner_actor_id` (`vault_retail`), `offer_owner_label`
+(`VAULT730 Store`) and `offer_source` (`vault_house_retail`), alongside
+signed balance deltas and tape labels (`VAULT730 Store`).
+
 **Errors:** `401 unauthorized`, session/validation errors, `404 sku_not_found`
-/variant shape errors (`invalid_qty`).
+/variant shape errors (`invalid_qty`), `409 vault_offer_stale` (extras
+`offer_id`, `reason`: `expired` when a client `expected_generation` is older
+than the current 5-tick generation window, `generation_mismatch` when newer,
+plus `unknown_offer`, `insufficient_level_qty`, `price_above_limit`,
+`slippage_exceeded`). The same deterministic TTL/expiry validation is used by
+checkout and buyback selection paths through the shared offer validator.
 
 ### `POST /api/vault/checkout`
 
@@ -3759,9 +4275,12 @@ available) it debits Vault Balance, transfers stock/ownership, allocates cost
 basis equal to the price paid, applies the purchase lock (`purchase_unlock_at_ms`, `lock_kind: purchase`,
 `lock_scope: market`), auto-files acquisitions with the profile's rules,
 appends one `vault_retail` Global Tape print per line with promo id related
-ids, decrements promo `qty_sold`, updates stock/intake/house books, writes one
-`VaultPurchase` ledger entry, records public provenance trade entries for
-eligible instances, refreshes profile inventory FVM and notifies the profile.
+ids (promo-derived sale prices are recorded on tape/candles/volume but skip
+`apply_tape_print` reference impact because the promo price itself derives
+from reference), decrements promo `qty_sold`, updates stock/intake/house books,
+writes one `VaultPurchase` ledger entry, records public provenance trade
+entries for eligible instances, refreshes profile inventory FVM and notifies
+the profile.
 
 **200 OK** (flattened): `revision`, `world_time_ms`, `purchased_instances`
 (`string[]`), `purchased_stacks` (`stack_id`, `sku`, `qty`,
@@ -3781,12 +4300,13 @@ eligible instances, refreshes profile inventory FVM and notifies the profile.
       {
         "index": 0,
         "sku": "sticker-34_stack",
+        "display_name": "Sticker | Banana",
         "instance_id": null,
         "expected_unit_price_cents": 36,
         "current_unit_price_cents": 37,
         "available": 24,
         "reason": "price_changed",
-        "message": "Price for sticker-34_stack changed to 37 cents"
+        "message": "Price for Sticker | Banana changed to $0.37"
       }
     ]
   }
@@ -3823,7 +4343,8 @@ Requires active session cookie. Request body:
 Combine repeated SKUs into one stack line; unique lines require `qty` 1 (or
 omitted). Items must be owned, unlocked and not escrowed. Preview returns
 `revision`, `world_time_ms`, `lines` (`index`, `kind`, `instance_id`, `sku`,
-`qty`, `unit_price_cents`, `line_total_cents`, `retail_sale_cents`,
+`display_name?` (additive catalog name), `qty`, `unit_price_cents`,
+`line_total_cents`, `retail_sale_cents`,
 `intake_state`, `category_state`), `total_cents`, `item_count`, `quota`
 (`used_units`, `used_value_cents`, `used_sku_units`, `limit_units`,
 `limit_value_cents`, `per_sku_limit_units`, `mina_bonus_bps`, `window_ms`,
@@ -3838,9 +4359,25 @@ public provenance trades for eligible instances and returns `sold_instances`,
 `balance_after_cents`, `reserve_after_cents`, `ledger_entry_id`, `quota`,
 `message`.
 
+Additive T36 buyback line selection fields: `offer_id` (exact bid level),
+`expected_generation` and `min_price_cents` floor. Preview lines add
+`selected_offer_id`, `offer_generation`, `offer_expires_tick`,
+`offer_expires_at_ms`, `offer_ttl_ticks`, `offer_source`; preview adds
+`offer_generation`, `offer_revision`, `offer_expires_tick`,
+`offer_expires_at_ms`, `offer_ttl_ticks`, `offer_source`, `bid_depth_units`;
+result adds `sold_offer_ids` (explicit selected bid level ids), two-leg
+Treasury attribution (`counterparty_actor_id: "vault_treasury"`,
+`counterparty_label: "VAULT730 Treasury"`, `counterparty_source:
+"vault_house_buyback"`, `offer_owner_actor_id: "vault_treasury"`,
+`offer_owner_label: "VAULT730 Treasury"`, `offer_source:
+"vault_house_buyback"`). Stale/unknown/generation-mismatched or below-floor
+selections return `409 vault_offer_stale` (`offer_id`, `reason` including
+`expired` (older expected generation), `generation_mismatch`,
+`unknown_offer`, `insufficient_level_qty`, `price_below_limit`).
+
 **Errors:** `400 item_locked`, `400 insufficient_items`,
 `404 instance_not_found`, `409 item_not_tradable` (keys, collectibles and
-souvenir-only stickers), `409 vault_intake_full` (extra `sku`),
+souvenir-only stickers), `409 vault_offer_stale`, `409 vault_intake_full` (extra `sku`),
 `409 vault_quota_exceeded` (extras `scope` = `units|value|sku_units`,
 `remaining`), `409 vault_reserve_low`, `409 vault_buyback_suspended` (extra
 `sku`, e.g. keys have no buyback quote), `401 unauthorized`, validation errors.
@@ -4092,6 +4629,8 @@ excluded when set).
     "pattern_tier": null,
     "stickers": [],
     "sticker_previews": [],
+    "sticker_slots": 0,
+    "sticker_slots_free": 0,
     "locked": false,
     "lock_scope": "both",
     "locked_market": false,
@@ -4149,11 +4688,13 @@ certificate fields, plus variant range bounds and deterministic
 shared engine float helper (stack entries carry `null`/`[]`; floatless unique
 instances carry `floatless: true`, `float_micro: null` and suppressed
 percentile/tier/badges). `stickers` keeps the raw `AppliedSticker[]` contract
-(`slot`, `sticker_sku`, `applied_at_ms`, `cost_basis_cents`) and
-`sticker_previews` adds display previews
+(`slot`, `sticker_sku`, `applied_at_ms`, `cost_basis_cents`; legal entries only)
+and `sticker_previews` adds resolved display previews
 `[{ "slot": 0, "sticker_sku": "sticker-34_stack", "name": "Sticker | Banana", "image": "sticker-34.webp" }]`
 (empty for stacks) so Trade/Inventory cards render sticker thumbnails without
-N+1 lookups. Container stacks include key SKU, owned matching keys, available
+N+1 lookups. `sticker_slots` is 5 for eligible weapon skins (including default
+equipment) and 0 for knives, gloves, agents, stacks and other ineligible items;
+`sticker_slots_free` is the remaining legal slot count. Container stacks include key SKU, owned matching keys, available
 opens and EV per open. Lockers are not restrictions: moving items never
 changes ownership, locks/escrow or valuation. Every entry (instance or stack)
 carries `tradable`: `false` for non-tradable legacy keys, collectibles and
@@ -4354,10 +4895,11 @@ Requires active session cookie. Body:
 { "stickers": [{ "sku": "sticker-34_stack", "qty": 2 }] }
 ```
 
-Applies 1–4 total unapplied stickers from owned stacks into empty slots
-(4 slots max) of an unlocked, unescrowed unique skin instance; stickers are
-consumed from stacks and applying never removes existing stickers (use
-`/stickers/scrape` for removal). Preview returns `instance_id`,
+Applies 1–5 total unapplied stickers from owned stacks into empty slots
+(5 slots max) of an unlocked, unescrowed unique eligible weapon skin instance
+(weapon skins accept up to 5; knives, gloves and agents have 0 slots and reject
+craft/apply); stickers are consumed from stacks and applying never removes
+existing stickers (use `/stickers/scrape` for removal). Preview returns `instance_id`,
 `sku`, `slots_total`, `slots_used`, `slots_free`, `requested_qty`, `planned`
 (`slot`, `sticker_sku`, `cost_basis_cents`), `sticker_cost_basis_cents`,
 `current_basis_cents`, `new_basis_cents`, `current_value_cents`,
@@ -4367,10 +4909,11 @@ include server-resolved `display_name`/`image` fields, and preview odds include
 `instance_id`, `sku`, `applied` (`slot`, `sticker_sku`, `applied_at_ms`,
 `cost_basis_cents`), `applied_qty`, `sticker_cost_basis_cents`,
 `cost_basis_cents`, `slots_used`, `value_cents`, `sticker_uplift_cents`,
-`message` (plus revision/time). Uplift formula: slots 0–3 use weights 100/85/70/55% multiplied by an
-authored tier rate (elite Holo/Foil/Gold 75–90%, ordinary stickers 25–50%),
-plus a 10% full-set bonus for four identical stickers, capped strictly at 90%
-of the stickers' current reference sum. Display FVM includes this capped
+`message` (plus revision/time). Uplift formula: legal stickers only on eligible
+targets; slots 0–4 use weights 100/85/70/55/40% multiplied by an authored tier
+rate (elite Holo/Foil/Gold 75–90%, ordinary stickers 25–50%), plus a 10%
+full-set bonus for five identical stickers filling all five slots, capped
+strictly at 90% of the legal stickers' current reference sum. Display FVM includes this capped
 collector uplift; Vault buyback, credit collateral, liquidation and venue/bot
 valuations use a separate cash-out uplift capped at 90% of the recorded
 sticker cost basis, preventing buy-apply-cash-out loops.
@@ -4470,7 +5013,10 @@ rejected; the daily cap resets per game day.
 `scope`, `remaining`), `vault_reserve_low` (409), `vault_buyback_suspended`
 (409, extra `sku`), `vault_out_of_stock` (409, extras `sku`, `requested`,
 `available`), `vault_checkout_conflict` (409, extras `changed_lines`,
-`new_total_cents`), `missing_keys` (400, extras `container_sku`, `key_sku`,
+`new_total_cents`), `vault_offer_stale` (409, extras `offer_id`, `reason`
+including `expired`/`generation_mismatch`/`unknown_offer`/
+`insufficient_level_qty`/`price_above_limit`/`slippage_exceeded`/
+`price_below_limit`), `missing_keys` (400, extras `container_sku`, `key_sku`,
 `required`, `available`), `container_not_openable` (404), `invalid_trade_up`
 (400), `invalid_sticker_craft` (400), `provenance_ineligible` (400, extra
 `sku`), `contact_locked` (403, extra `contact`), `trust_too_low` (403, extras
@@ -4561,10 +5107,11 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   different canonical body returns `409 idempotency_key_reused`. All request
   DTOs/engine request structs use `#[serde(deny_unknown_fields)]`: unknown
   fields return `422 invalid_request` (never `invalid_upgrade_plan`).
-- **Legacy snapshots:** `WORLD_SCHEMA_VERSION` remains `1`. Persisted games
-  state is omitted while empty, so legacy snapshots without games usage stay
-  byte-identical and decode with empty games state; denormalized history/feed
-  remains readable without the artifact.
+- **Legacy snapshots:** `WORLD_SCHEMA_VERSION` is `2` (T46 compact snapshot
+  schema; v1 snapshots migrate via `SNAPSHOT_MIGRATIONS`). Persisted games
+  state is omitted while empty, so snapshots without games usage stay
+  byte-identical at the JSON layer and decode with empty games state;
+  denormalized history/feed remains readable without the artifact.
 
 ### Public reads and cache contract
 
@@ -4655,15 +5202,20 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
 - `GET /api/games/preferences` — session cookie. Returns
   `RevisionEnvelope<GamesPreferences>` (`favorite_case_ids`,
   `favorite_target_skus`, `instant_resolve`, `default_battle_mode`,
-  `auto_sell_threshold_cents`). Available without the artifact; never mutates
-  world state.
+  `auto_sell_threshold_cents`). `auto_sell_threshold_cents` is an explicit
+  opt-in preference, default `null` (off): only when set does result creation
+  auto-sell eligible outcome groups strictly below that threshold (same
+  protected-item guards; grouped `auto_sell` summary; immediate Vault credit).
+  Available without the artifact; never mutates world state.
 - `PATCH /api/games/preferences` — session cookie + required
   `X-Idempotency-Key` (scope `games.preferences.patch`; canonical request hash
   from the decoded patch). Accepts bounded `GamePreferencesPatch`:
   `favorite_case_ids` and `favorite_target_skus` (each at most `50` unique
   non-empty strings `<= 64` characters), `instant_resolve` (bool),
   `default_battle_mode` (`highest`|`underdog`) and `auto_sell_threshold_cents`
-  (`1..=MAX_PRICE_CENTS` or `null`). Each field is optional: an absent field
+  (`1..=MAX_PRICE_CENTS` or `null`, opt-in default off; setting it enables
+  server-authoritative grouped auto-sell after result creation, clearing it
+  turns auto-sell off). Each field is optional: an absent field
   leaves the stored value unchanged, while explicit `null` for
   `auto_sell_threshold_cents` clears the threshold (hash/patch canonical JSON
   preserves the distinction). Unknown fields return `422 invalid_request`;
@@ -4689,9 +5241,17 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   `RevisionEnvelope<OpenGameCasesResult>` (`record_id`, `serial`, `case_id`,
   `qty`, `price_per_open_cents`, `total_cost_cents`, `outcomes`,
   `total_estimated_value_cents`, `best_value_cents`, `big_pull_count`,
-  `message`) where each outcome is `{kind, item_id, sku,
-  estimated_value_cents, roll_bps, float_micro?, pattern_tier?,
-  pattern_seed?}`. The compact `qty=100` body is at most `32,768` bytes
+  `message`, optional `auto_sell?`) where each outcome is `{kind, item_id,
+  sku, display_name?, estimated_value_cents, roll_bps, float_micro?,
+  pattern_tier?, pattern_seed?}` (`display_name?` is the additive catalog
+  display name). When the saved opt-in `auto_sell_threshold_cents` preference
+  is set, eligible outcome groups strictly below it are sold atomically after
+  creation and `auto_sell` reports `{threshold_cents, sold_groups:
+  [{sku, display_name?, qty, proceeds_cents}], skipped_groups:
+  [{sku, display_name?, qty, reason}], total_proceeds_cents,
+  wallet_vault_after_cents}`; protected/promo/locked/non-tradable groups are
+  skipped with reasons and proceeds credit Vault immediately; the field is
+  absent when the preference is off. The compact `qty=100` body is at most `32,768` bytes
   (`GAME_WIRE_MAX_BYTES`). Errors: `400 insufficient_funds` (extras
   `required_cents`/`available_cents`), `400 invalid_game_request`,
   `404 game_case_not_found`, `409 game_case_unavailable_season`, `409
@@ -4821,8 +5381,11 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   `input_summaries`, `stake_value_cents`, `expected_basis_cents`,
   `consumed_basis_cents`, `steps`, `terminal_step`, `delivered`,
   `delivered_expected_value_cents`,
-  `delivered_actual_intrinsic_value_cents`, `message`) and broadcasts
-  `games_upgrader_execute`. Validation errors return `400` structured codes
+  `delivered_actual_intrinsic_value_cents`, `message`, optional `auto_sell?`)
+  and broadcasts `games_upgrader_execute`. The optional `auto_sell` grouped
+  summary follows the same saved opt-in `auto_sell_threshold_cents` rules as
+  case opening and is present only when the preference is set and a prize was
+  delivered. Validation errors return `400` structured codes
   (`upgrade_target_invalid`, `upgrade_target_too_cheap`,
   `upgrade_chance_too_low`, `upgrade_too_many_items`,
   `upgrade_item_unavailable`, `invalid_upgrade_plan`,
@@ -4896,8 +5459,11 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   (`record_id`, `serial`, `mode`, `case_ids`, `case_cards`, `entry_fee_cents`,
   `seats` with compact outcomes, `winner_seat`, `tie_break`,
   `player_net_cents`, `player_outcome_value_cents`,
-  `total_outcome_value_cents`, `message`) and broadcasts
-  `games_battle_execute`. Structured errors include `400 invalid_game_request`,
+  `total_outcome_value_cents`, `message`, optional `auto_sell?`) and broadcasts
+  `games_battle_execute`. On a player win with the saved opt-in
+  `auto_sell_threshold_cents` set, the player's won outcome groups strictly
+  below the threshold are auto-sold with the same grouped summary/protected
+  guards as case opening. Structured errors include `400 invalid_game_request`,
   `404 game_case_not_found`, `409 game_case_unavailable_season`,
   `409 game_case_unavailable_event`, `409 insufficient_battle_bots` (extras
   `requested`, `available`), `400 insufficient_funds` (extras
@@ -4928,10 +5494,11 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   strict comparator (`current_intrinsic_value_cents < threshold_cents`)
   when a threshold is provided (an absent threshold selects all valid items).
   HTTP 200 `RevisionEnvelope<GameResultSellPreview>` returns per-item `lines`
-  (`kind`, `item_id`, `sku`, `qty` = requested stack units / `1` for
+  (`kind`, `item_id`, `sku`, `display_name?`, `qty` = requested stack units / `1` for
   instances, per-unit `current_intrinsic_value_cents`, `selected`,
   `skip_reason` e.g. `threshold_not_met`, `buyback_unit_cents`,
-  `buyback_total_cents` = unit quote × `qty`, `error`), `selected_count`
+  `buyback_total_cents` = unit quote × `qty`, `error` with `code`, `message`,
+  optional `sku`/`display_name`), `selected_count`
   (selected lines), `total_proceeds_cents`, `wallet_vault_cents` and
   `can_execute`. Business-invalid/unpriced lines are reported inside the 200
   preview (`selected: false`, `error.code`, `can_execute: false`), including
@@ -4950,12 +5517,16 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   then delegate selected items to the existing VAULT buyback with exact
   internal `stack_id` lot identity + requested qty and existing half-up basis
   handling — no bypass of buyback step-downs, margins or suspension, and no
-  silent server auto-sell outside this user-triggered confirmed batch.
+  silent server auto-sell outside this user-triggered confirmed batch or the
+  explicit saved opt-in `auto_sell_threshold_cents` preference triggered after
+  result creation.
   Success returns `RevisionEnvelope<GameResultSellResult>` (`sold` lines with
   `qty` = sold stack units / `1` for instances, per-unit
   `current_intrinsic_value_cents`, `proceeds_cents`/`ledger_entry_id`,
-  `skipped` lines, `total_proceeds_cents`, `wallet_vault_after_cents`) where
-  `sold` proceeds sum exactly to actual Vault wallet credits; follow-up sales
+  `skipped` lines, `total_proceeds_cents`, `wallet_vault_after_cents`, plus
+  grouped summaries `sold_groups` [{sku, display_name?, qty, proceeds_cents}]
+  and `skipped_groups` [{sku, display_name?, qty, reason}]) where `sold`
+  proceeds sum exactly to actual Vault wallet credits; follow-up sales
   do not pollute game history. Any per-item validation or buyback failure
   (including `item_not_tradable` for non-tradable items and
   `insufficient_items` for stack qty overrun) returns `400
@@ -5025,7 +5596,16 @@ exactly once before continuing live; a reconnect at the current latest id
 replays nothing and waits for new events. Repeated duplicate `Last-Event-ID`
 headers resolve the same id; conflicting duplicates are malformed. The live
 broadcast queue is bounded too (derived from the ring capacity, min 256/max
-8192).
+8192). For live subscribers, revision/tick events published with the additive
+`"coalesce": true` marker (market/venue mutation revisions, tick boundaries)
+are coalesced when several are already buffered in that subscriber's
+receiver: intermediate frames are skipped, the final revision event in the
+burst is always delivered with its latest monotonic id, and non-revision
+events are never dropped or reordered. Every published event remains in the
+replay ring (so reconnect replay from an earlier id still sees the full
+sequence), and a subscriber resuming from the delivered final id receives the
+next event exactly once. `GET /api/metrics` reports additive
+`sse.coalesced_events_total`.
 
 If `Last-Event-ID` is malformed/non-UTF-8/negative (including legacy numeric
 ids without an epoch), refers to a different boot epoch, refers to a future
@@ -5282,8 +5862,15 @@ read via `GET /api/offline-report`.
   returning speed to x1, persisting and broadcasting an `idle_timeout` session
   event.
 - **Persistence:** PostgreSQL `world_state` table (single row `id = 1` with
-  `revision BIGINT`, `saved_at TIMESTAMPTZ`, `state JSONB`), migrations
-  embedded and run at startup. Normal saves are serialized and use an
+  `revision BIGINT`, `saved_at TIMESTAMPTZ`, `state BYTEA` holding the
+  deterministic compressed `V730SNAP` snapshot envelope from
+  `persistence::codec`: magic, envelope format version, zstd codec, snapshot
+  schema version, revision, uncompressed/compressed lengths, FNV-1a
+  fingerprint and CRC-32 checksum), migrations embedded and run at startup.
+  `StoredWorld.state` is encoded envelope bytes; malformed/truncated/bad
+  checksum/bad magic/unknown version or schema/decompression-bomb payloads
+  fail with structured `StoreError::SnapshotCodec` errors. Normal saves are
+  serialized and use an
   optimistic revision check (`WHERE world_state.revision < EXCLUDED.revision`);
   catch-up progress checkpoints persist revision-neutrally (same row revision
   while updating progress/time snapshot bookkeeping, never bumping
@@ -5393,14 +5980,23 @@ stackables + 56 unique variants = 284 available + 4 locked; non-tradable keys,
 collectibles and souvenir-only stickers are excluded; see
 `/api/exchange/trade/items`).
 
-- `GET /api/exchange/partners` — public list `{ items: PartnerInfo[], total,
-  revision, world_time_ms }`; `PartnerInfo` includes `id`, `actor_id`, `kind`,
-  `model`, `contact?`, `profile_id?`, `unlocked`, `name`, `margin_bps`,
+- `GET /api/exchange/partners` — public bounded page `{ items: PartnerInfo[],
+  total, limit, next_cursor, revision, world_time_ms }`. Query parameters:
+  `query` (case-insensitive id/name/archetype search, max 100 chars; longer →
+  `400 invalid_request`), `limit` (default 100, clamped to 200; `0`/malformed
+  → `400 invalid_request`) and `cursor` (exclusive id, max 160 chars; longer →
+  `400 invalid_request`). Active generated/founder agents are
+  first-class partners on their canonical actor accounts; archived/retired or
+  bankrupt agents are excluded. Deterministic id-ascending order/tie-break.
+  `PartnerInfo` includes `id`, `actor_id`, `kind`, `model`, `contact?`,
+  `profile_id?`, `unlocked`, `name`, `margin_bps`,
   `counter_max_shortfall_bps`, `vault_balance_cents`, `inventory_positions`.
 - `GET /api/exchange/partners/{partnerId}` — public `{ partner, inventory,
-  revision, world_time_ms }`. Inventory rows: `kind` (`instance`/`stack`),
+  revision, world_time_ms }`; inventory uses the transient owner index and is
+  capped to 500 deterministic rows. Inventory rows: `kind` (`instance`/`stack`),
   `instance_id?`, `sku`, `qty`, `float_micro?`, `wear?`, `edition?`,
-  `pattern_tier?`, `sticker_count`, `fvm_cents`, `partner_value_cents`
+  `pattern_tier?`, `sticker_count`, `sticker_slots`, `sticker_slots_free`,
+  `fvm_cents`, `partner_value_cents`
   (existing fields; stack totals unchanged), plus enrichment fields `name`,
   `base_name`, `image`, `category`, `category_name`, `rarity`, `rarity_name`,
   `rarity_color`, `collection?`, `collection_name?`, `wear_name?`,
@@ -5433,7 +6029,7 @@ collectibles and souvenir-only stickers are excluded; see
   `float_micro?` (with additive `floatless: bool`; floatless uniques expose
   `float_micro: null` and null pattern metadata),
   `stickers[{slot, sticker_sku, name, image, value_cents}]`,
-  `sticker_count`, `fvm_cents`, `reference_price_cents`,
+  `sticker_count`, `sticker_slots`, `sticker_slots_free`, `fvm_cents`, `reference_price_cents`,
   `partner_value_cents` (unit `PartnerGives` price), `discount_vs_reference_bps`,
   `below_steam`, `unlock_at_ms?`, `locked`, `lock_scope` (`market`,
   `non_market`, `both`; `both` is also the neutral default for unlocked
@@ -5454,7 +6050,7 @@ collectibles and souvenir-only stickers are excluded; see
   tradable current catalog categories after excluding non-tradable keys,
   collectibles and souvenir-only stickers: stackables (stickers, cases/capsules,
   charms, agents, music kits, pins, patches, graffiti) +
-  56 unique variants (52 unlocked + 4 locked showcase instances; some with 1–4 applied
+  56 unique variants (52 unlocked + 4 locked showcase instances; some with 1–5 applied
   stickers and cost-basis-accounted seed stickers), i.e. **284 available + 4
   locked** (counts grow with new tradable stackable catalog SKUs). Legacy worlds are backfilled idempotently without
   resetting state, duplicating items, or minting to profiles; hydration
@@ -5538,14 +6134,17 @@ collectibles and souvenir-only stickers are excluded; see
   `partner_id`, optional `give_instances[]`, `give_stacks[{sku,qty}]`,
   `receive_instances[]`, `receive_stacks[{sku,qty}]`, `profile_topup_cents`,
   `partner_topup_cents`, `message`. Returns `ExchangePreview` with quoted
-  give/receive lines, `profile_gives_value_cents`,
+  give/receive lines (each line carries additive `display_name?` resolved from
+  the catalog), `profile_gives_value_cents`,
   `partner_gives_value_cents`, `commission_bps/cents`, required/available
   Vault balances, affordability flags, `decision`
   (`accept|counter|decline|manual`), `counter_profile_topup_cents?`, `reason?`,
   `expires_at_ms`.
 - `POST /api/exchange/offers` — auth; creates an offer and returns
   `ExchangeOffer` (`id`, `status`: `pending|accepted|countered|declined|
-  cancelled|expired`, terms, `settlement?`). Non-profile partners evaluate
+  cancelled|expired`, terms, `settlement?`, additive `instance_details[]` for
+  partner unique instances with `instance_id`, `sku`, `display_name?`, float/
+  edition/pattern metadata). Non-profile partners evaluate
   immediately: acceptable offers settle atomically (`accepted`); close offers
   become `countered`; poor offers become `declined`; local-profile offers stay
   `pending` in the other profile's inbox and push one idempotent
@@ -5676,10 +6275,12 @@ or ETag/cache write).
     value does not exceed receive value; `can_execute` additionally requires no
     `changed_lines`, sufficient Vault Balance and positive receive value.
   - `give_lines[]`: `index`, `kind` (`instance|stack`), `instance_id?`, `sku`,
-    `qty`, `unit_fvm_cents`, `unit_value_cents`, `line_value_cents`,
+    `display_name?` (additive catalog name), `qty`, `unit_fvm_cents`,
+    `unit_value_cents`, `line_value_cents`,
     `promo_purchase`, `promo_guard_cap_cents?` (per-unit A-1 cap for unique
     instances, guarded line total for stacks; present when `promo_purchase`).
-  - `receive_lines[]`: `index`, `kind`, `instance_id?`, `sku`, `qty`, `valid`,
+  - `receive_lines[]`: `index`, `kind`, `instance_id?`, `sku`, `display_name?`
+    (additive catalog name), `qty`, `valid`,
     `reason?` (`out_of_stock|promo_changed|instance_unavailable`), `available`,
     `stock_units`, `normal_unit_price_cents`, `unit_price_cents`,
     `promo_savings_cents`, `line_total_cents`, `promo?` (`PromoView`),
@@ -5696,7 +6297,7 @@ or ETag/cache write).
     receive_lines.len()`, `+1`, `+2` and `sku` `"total"`, `"give_value"`,
     `"topup"` for expected total/give-value/top-up changes (`reason`
     `total_changed|give_value_changed|topup_changed`).
-  - `issues[]`: `{ code, message, sku?, instance_id? }` with codes `out_of_stock`,
+  - `issues[]`: `{ code, message, sku?, display_name?, instance_id? }` with codes `out_of_stock`,
     `promo_changed`, `instance_unavailable`, `shop_trade_conflict`,
     `insufficient_shop_value` (give > receive, no payout), `insufficient_funds`.
   - `required_topup_cents = max(0, receive_value_cents - give_value_cents)`;
@@ -5820,7 +6421,9 @@ unique instances get OTC pedigree. Desk cash/inventory never go negative.
   non-tradable SKUs/bases are excluded from the board, detail, matches and
   my-list (direct reads return `404 wanted_ad_not_found`); terminal
   filled/cancelled/expired ads remain visible as history. Each
-  `WantedAdView` flattens `WantedAd` and adds `match_units` and `for_you`
+  `WantedAdView` flattens `WantedAd`, adds `match_units`, `for_you` and
+  additive resolved display names `sku_display_name?`, `base_display_name?`,
+  `required_sticker_display_name?` (catalog names for criteria targets)
   (units in the viewer's inventory matching the criteria, respecting
   unlocked/unescrowed/locks). `poster` accepts `profile`, `contact`, `bot` or
   an exact poster id.
@@ -5892,14 +6495,16 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
 - `GET /api/quiet/indications` — auth; active indications `{ items:
   QuietIndication[], total, revision, world_time_ms }` (`id`,
   `counterparty_id`, anonymous `label`, `side: "bid"|"ask"`, `sku`,
-  `stackable`, `qty_total`, `qty_remaining`, `pct_bps`, timestamps). Only
+  `display_name?` (additive catalog name), `stackable`, `qty_total`,
+  `qty_remaining`, `pct_bps`, timestamps). Only
   active indications on tradable SKUs are returned; legacy non-tradable
   indications are ignored and removed on hydration.
 - `GET /api/quiet/counterparties` — auth; Cipher-gated private book list for the
   Quiet deal builder `{ items: QuietCounterpartyInventoryView[], total, revision,
   world_time_ms }`. Each row exposes opaque `id`, anonymous `label`, `archetype`,
   finite `capital_cents` and available `items` (`kind`, `instance_id?`, `sku`,
-  `qty`, `float_micro?`, additive `floatless: bool` with `float_micro: null` for
+  `display_name?` (additive catalog name), `qty`, `float_micro?`, additive
+  `floatless: bool` with `float_micro: null` for
   floatless uniques, `wear?`, `edition?`, `pattern_tier?`, `sticker_count`,
   `fvm_cents`). Own-profile only; `?profile_id=` for another profile returns
   `403 forbidden`.
@@ -5908,14 +6513,18 @@ per SKU = `max(1, estimated_float_units × max_ticket_float_share_bps[trust-1] /
   `resume_threshold` 70, `penalty_bps`, `leak_count`, `last_leak_tier?`).
 - `GET /api/quiet/history` — auth; own private ledger newest first
   (`items: QuietLedgerEntry[]`) with deal, counterparty label/archetype,
-  items, FVM/values, cut, top-ups, realized P&L, allocated basis, exposure
+  items, additive `give_instance_summaries?`/`receive_instance_summaries?`
+  rows (`instance_id`, `sku`, `display_name?`, `qty`), FVM/values, cut,
+  top-ups, realized P&L, allocated basis, exposure
   before/after, `leaked`, `leak_tier?`, `leaked_at_ms?`. Never returns other
   profiles.
 - `GET /api/quiet/deals?status=` — auth; own deals `{ items: QuietDeal[],
   total, revision, world_time_ms }`; open legacy deals containing non-tradable
   items/indications are hidden.
 - `GET /api/quiet/deals/{id}` — auth; own deal only (`QuietDeal` includes
-  terms, status, `escrow?`, `settlement?`); hidden legacy open non-tradable
+  terms, status, additive `give_instance_summaries?`/
+  `receive_instance_summaries?` rows (`instance_id`, `sku`, `display_name?`,
+  `qty`), `escrow?`, `settlement?`); hidden legacy open non-tradable
   deals return `404 quiet_deal_not_found`.
 - `POST /api/quiet/quote` and `POST /api/quiet/preview` — auth. Body is
   either an indication request `{ indication_id, qty, give_instances?,
@@ -6209,7 +6818,8 @@ resets trust/quests/flags/contacts.
 `QuestView` fields: `id, category, path, title, description, giver, chapter,
 act, status, visibility, reset_group, period_key, accepted_at_ms,
 completed_at_ms, claimed_at_ms, expires_at_ms, chosen_choice, objectives[],
-optional_objectives[], choices[], rewards[], prerequisites, time_limit_ms,
+optional_objectives[], choices[], rewards[] (loot rewards include additive
+`loot.loot_name?` resolved from the catalog), prerequisites, time_limit_ms,
 repeatable, precomplete_on_activate, requires_active_path, contact_questline,
 milestone, journal, tags[], tracked, optional_done, in_current_pool`.
 Each objective row is `{ kind, target_count, current_count,
@@ -6356,12 +6966,14 @@ actual minted quantity and update `armory_redeem` progress; old-rotation
 offers return `410 armory_offer_expired`. The Armory redemption supply signal
 is consumed by the live meta/valuation hooks on subsequent ticks: positive
 `SupplyChange` lowers the minted SKU's category/collection/family/weapon
-popularity (armory-weighted, bounded), feeding the smoothed demand score and
-Vault target, while the market tick applies bounded downward reference/FVM
-pressure via `valuation::apply_shock` (for armory signals across the offer's
-category/collection theme peers). Both profile and bot redemptions follow the
-same path; effects are deterministic and clamped by the meta popularity bounds,
-`reference.shock_max_bps`, and per-tick FVM move limits.
+popularity (2x standard armory-weighted per-unit/cap bounds), feeding the
+smoothed demand score and Vault target, while the market tick applies bounded
+downward reference/FVM pressure via `valuation::apply_shock` (2x standard
+armory-weighted bound on the minted SKU and standard supply pressure across
+the offer's category/collection theme peers). Both profile and bot
+redemptions follow the same path; effects are deterministic and clamped by
+the meta popularity bounds, `reference.shock_max_bps`, and per-tick FVM move
+limits.
 
 - `GET /api/armory` — optional cookie; `RevisionEnvelope<ArmoryStatusView>`:
   `rotation`, `passes`, `credits`, `xp_event_caps_per_day`, `preview_lead_days`
@@ -6565,6 +7177,8 @@ Real channels (all integer cents/bps/micros):
   "known_events": [{"template_id":"evt_weekly_reset","kind":"weekly_reset","name":"Weekly Reset","description":"...","starts_at_ms":0,"ends_at_ms":0,"active":false,"period_days":7,"offset_days":0,"related_skus":[]}],
   "active_events": [{"id":"wevt_000001","template_id":"evt_capsule_flood","kind":"capsule_flood","name":"Capsule Flood","tier":"flash","source":"director","start_at_ms":0,"end_at_ms":0,"targets":[],"categories":[],"summary":"...","effects":{...}}],
   "active_event_kinds": ["capsule_flood"],
+  "seasonality": {"enabled":true,"now_ms":0,"day_index":7000,"weekday_index":0,"is_weekend":false,"bucket_index":0,"buckets_per_day":24,"is_peak":false,"season_index":125,"season_day":0,"season_days":56,"season_phase_bps":-10000,"season_multiplier_bps":8000,"day_multiplier_bps":9500,"bucket_multiplier_bps":8000,"base_activity_multiplier_bps":6080,"activity_multiplier_bps":6080,"campaign_active":false,"active_campaigns":[],"active_event_kinds":[],"bursts_today":1,"max_bursts_per_day":6,"active_burst":null,"burst_actions_cap":0,"archetype_multipliers_bps":{...},"venue_multipliers_bps":{...},"schedule_fingerprint":"0123456789abcdef"},
+  "season": {"season_index":125,"rotation_index":1,"rotation":"Summer Surge","title":"Summer Surge Season 126","theme":"...","campaign":"...","season_days":56,"start_day_index":7000,"end_day_index":7056,"start_ms":0,"end_ms":0},
   "macro_state": {"external_demand_multiplier_bps":10000,"supply_multiplier_bps":10000,"trade_lock_multiplier_bps":10000,"market_fee_cut_bps":0,"exchange_fee_cut_bps":0,"intake_quota_multiplier_bps":10000,"bot_quote_multiplier_bps":10000,"sentiment_shift_bps":0,"liquidity_condition":"normal","season":"standard","active_macro_ids":[]},
   "macro_modifiers": {"trade_lock_multiplier_bps":10000,"market_fee_cut_bps":0,"exchange_fee_cut_bps":0,"external_demand_multiplier_bps":10000,"supply_multiplier_bps":10000,"intake_quota_multiplier_bps":10000,"bot_quote_multiplier_bps":10000,"sentiment_shift_bps":0},
   "rumors": [{"id":"rumor_000000","topic":"new_collection","credibility_tier":"low","credibility_bps":3500,"headline":"...","status":"open","created_at_ms":0,"resolved_at_ms":null}],
@@ -6575,6 +7189,19 @@ Real channels (all integer cents/bps/micros):
 `daily_recaps` holds up to 14 bounded recap cards written at each game-day
 boundary (also included in the Offline Report as `daily_recaps` when catch-up
 spans a day boundary) and rendered by the Newsroom front page.
+
+`seasonality` (T55) is a pure read model derived from game time/config/seed:
+`weekday_index` is fixed-epoch Monday=0..Sunday=6, `bucket_index` splits the
+day into `buckets_per_day` deterministic buckets with peak membership by bucket
+midpoint in 18:00–22:59,
+`archetype_multipliers_bps`/`venue_multipliers_bps` expose bounded
+per-archetype/venue activity multipliers, `active_burst`/`bursts_today`
+expose deterministic daily event/campaign burst windows capped by
+`max_bursts_per_day`/`max_burst_actions_per_tick`, and
+`schedule_fingerprint` is independent of host timezone, speed and catch-up
+batch size. `season` is the deterministic rotation/title/theme/campaign
+metadata for the current season. Both are read-only and add no persisted
+state.
 
 **Autonomous event cadence (Faza 4):** the deterministic director keeps its
 12-hour weighted slots (base fire chance 1 800 bps × difficulty
@@ -6617,7 +7244,14 @@ tier/bps, `featured_items`, `wire_id`, `gazette_issue` and `is_rumor`.
 Rumors are created once per day (weighted template + credibility tier/bps) and
 are confirmed or denied by `rumor_confirmed`/`rumor_denied` events, which mark
 `resolved_at_ms` and publish a verdict article; open rumors are included in
-the Calendar rumor mill.
+the Calendar rumor mill. Newsroom articles also feed the bounded T53 public
+signal board (`signal_board` read model): published event/news/analyst/wire/
+rumor signals carry a reveal tick, fan out deterministically to active agents
+with per-agent attention weight, delay and private noise, and never expose
+future/secret outcome data before reveal. Active NPC-vs-NPC rivalry pairs from
+real public quote/fill overlap publish bounded generated-firm stories with
+catalog display item names (section `rivalry_watch`, at most one story per
+pair per game day; no duplicate spam).
 
 QuietLeak consumption (R9): the news tick consumes only `QuietLeak` records
 (new serial cursor; never quiet ledger entries) and maps tiers to article
@@ -6647,6 +7281,9 @@ Each issue number is 1-based relative to world creation (`world_week_number`);
 volume, regime), `top_prints` (largest week tape prints with item/buyer/seller/
 venue), `top_flips` (public tape buy/sell flips by handle), `league_tables`,
 `obituaries`, `armory_review`, `rumor_verdicts`, `analyst_desk`, `rival_watch`,
+`npc_rivalries` (bounded NPC-vs-NPC competition rows derived from public
+quote/fill overlap with `firm_a`/`firm_b`, display names, `shared_skus`,
+`top_sku_name`, `competition_score`, `intensity_bps`, `price_war_bps`),
 `firm_reports` (Task 11 `submit_firm_report` hook or deterministic default),
 `quiet_leaks` (only actual leak records), `upcoming` (next known calendar
 events), `articles`, `featured_items`, `sections`. On persistence, eligible
@@ -6719,6 +7356,27 @@ Task 11 hooks `record_rival_outbid`, `record_rival_activity`,
 writes obituary + Liquidation Wire, next ensure replaces rival) and
 `clear_rival_bankrupt` update rivalry state; all use public observations.
 
+T53 NPC-vs-NPC competition (maintained by `refresh_npc_rivalries`/rivalry tick
+from the bounded `score_window_ticks` window): pairs of active firms are ranked
+only from real public Global Tape fills and open/derived executable quotes
+(shared quote/fill SKUs, volume/fill counts, liquidity share bps, price-war
+dispersion + quote overlap, intensity/competition score). SKU selection uses one
+explicitly ranked deduplicated list capped at 64 (top-ranked quote sample 24,
+max 8 firms per SKU, quote-only pairs supported and top SKU attributed by
+overlap/volume weight, not lexicographic order). Records are capped at 256
+pairs, 12 shared SKUs and 8 history snapshots per pair, with per-agent rival
+caps from `simulation.rivalry.max_tracked_rivals_per_agent`; retired or
+bankrupt firms keep archived/tombstone stats resolvable by profile/tape while
+no longer creating active pairs. Active pairs drive bounded reputation changes
+(once per pair/day, clamped ±1000, score >=120), bid-side liquidity-desk
+spread tightening (0..=120 bps, competition/price-war pressure while preserving
+ask-side display) and exchange partner priority (0..=500 bps bonus for intense
+pairs at competition_score >=2000; rivals reorder peers even when <=6 peers);
+no private/future data is read and repeated seeds are identical. Compact daily
+guards survive bounded record eviction so effects/stories fire at most once per
+pair per game day; `rivalry_watch` stories are feed-only (no extra agent
+signal spool).
+
 Endpoints:
 - `GET /api/rivals` — optional cookie; public without cookie returns
   `templates` (and null `profile_id`); with active session cookie returns
@@ -6731,11 +7389,26 @@ Endpoints:
   rival_auction_wins, profile_wanted_posts, rival_wanted_posts,
   first_shared_move, rivalry_score, rivalry_label, challenges_played,
   challenges_won}, challenges: [ChallengeProgressView], messages:
-  [RivalMessageView]}], challenges, templates, inbox, revision,
-  world_time_ms}`.
+  [RivalMessageView]}], challenges, templates, inbox, npc_rivalries:
+  [NpcRivalryView], npc_rivalry_stats: {total_pairs, active_pairs,
+  archived_pairs, max_intensity_bps, tracked_shared_skus}, revision,
+  world_time_ms}`. `NpcRivalryView` is additive (bounded top 12) and includes
+  pair ids/display names, shared SKUs + catalog names, fills, volumes,
+  liquidity shares, price-war bps, score/intensity, status, timestamps,
+  `top_sku`/`top_sku_name` and history_points.
 - `GET /api/rivals/{firm_id}` — public; `{firm: RivalView,
   recent_public_prints: TapeEntry[], ledger_with_profiles:
-  [RivalryLedgerEntry[]], revision, world_time_ms}`; `404 rival_not_found`.
+  [RivalryLedgerEntry[]], npc_rivalries: [NpcRivalryView], revision,
+  world_time_ms}`; `404 rival_not_found`. `firm.ledger` is a firm-level public
+  ledger summary (no viewer profile): `shared_skus` holds up to 12 traded
+  public SKUs, `rival_volume_cents` mirrors `firm.public_volume_cents`,
+  `rival_public_pnl_cents` is the public sell-minus-buy flow proxy (zero for
+  firms with no public prints), `rival_auction_wins`/`rival_wanted_posts` are
+  real public counts, and `challenges_played`/`challenges_won` aggregate
+  recorded profile-vs-firm challenges from the firm's perspective
+  (`challenges_won = played - profile-claimed`). Profile-relative fields
+  (`profile_*`, `first_shared_move`) remain neutral/zero and per-profile rows
+  are returned in `ledger_with_profiles`.
 - `GET /api/challenges` — optional cookie; `{items: [ChallengeProgressView],
   templates: [RivalChallengeTemplateView], inbox: [RivalMessageView],
   revision, world_time_ms}`.
@@ -6769,23 +7442,39 @@ data can influence estimates. `ConsensusSnapshot` fields: `sku`, `day`,
 `bullish_bps`/`bearish_bps`/`neutral_bps` (sum 10000), `confidence_bps`
 (1000..=9500 from liquidity confidence less dispersion), `analyst_count`,
 `estimates[]` (`analyst_id`, `analyst_name`, `style`, `target_cents`),
-`updated_at_ms`. Day boundaries store all SKU snapshots and emit bounded
-`AttentionSignal` consensus-change signals (top 5 movers) and update the daily
-`SentimentPoll` (`day`, `bullish_bps`, `bearish_bps`, `neutral_bps`,
-`sample_size`, `updated_at_ms`) from the named bot firms. On-demand
-reads compute current-day snapshots purely without mutating state.
+`updated_at_ms`. Day boundaries store all SKU snapshots, apply a bounded
+public event-shock adjustment (only active/started events, never future
+outcomes), emit bounded `AttentionSignal` consensus-change signals (top 5
+movers) plus T53 analyst stream signals, and update the daily `SentimentPoll`
+(`day`, `bullish_bps`, `bearish_bps`, `neutral_bps`, `sample_size`,
+`updated_at_ms`) from the named bot firms. On-demand reads compute current-day
+snapshots purely without mutating state. `signal_board` in analyst responses
+exposes `{retained_signals, revealed_signals_count, pending_deliveries,
+delivered_count, dropped_count, last_tick, last_tick_route_visits,
+last_tick_deliveries_created, last_tick_deliveries_delivered, recent_signals:
+[{id, stream, source_id, sku, category, delta_bps, attention_bps,
+credibility_bps, published_tick, reveal_tick, expires_tick}]}` with only
+revealed records. Signal delivery uses deterministic 64-shard subscriber
+buckets (bounded visits per signal, never a full active-agent scan/sort per
+pending signal); `max_signals_per_tick` caps publishing while
+`max_deliveries_per_tick` separately caps fan-out delivery records created and
+deliveries processed per tick. Pending-delivery overflow retains the
+earliest-due, highest-attention deliveries and drops the newest/lowest tail.
 
 Endpoints:
 - `GET /api/analyst/consensus` — public, read-only; query `sku` (optional;
   `404 sku_not_found` when unknown or non-tradable), `category`, `page`,
   `per_page`/`limit` (1..=500, default 100). Returns non-tradable-excluded
   `{items: [ConsensusSnapshot], total, page, per_page, total_pages, day,
-  analysts, revision, world_time_ms}` sorted by SKU. `GET
+  analysts, signal_board, revision, world_time_ms}` sorted by SKU. `analysts`
+  is resolved from active registered analyst agents (generated/founder) with
+  content persona fallback only before population initialization. `GET
   /api/market/items/{sku}` embeds `consensus: ConsensusSnapshot | null` for
   tradable SKUs.
 - `GET /api/analyst/sentiment` — public, read-only; flattened `{day,
   bullish_bps, bearish_bps, neutral_bps, sample_size, updated_at_ms,
-  analysts, revision, world_time_ms}`.
+  analysts, signal_board, revision, world_time_ms}`; sentiment samples active
+  registered firms (content fallback before initialization).
 
 ### Trader leagues, seasons and leaderboard
 
@@ -6831,8 +7520,15 @@ Endpoints:
   division_name, division_color, season_index, season_week, joined_week,
   joined_at_ms, current_snapshot, current_row} | null, current_tables:
   [GazetteLeagueTable], last_settled_week: LeagueWeekRecord | null, seasons:
-  [LeagueSeasonRecord], trophies: [LeagueTrophy], joined: bool, revision,
-  world_time_ms}`. Pure read; current tables are provisional until settled.
+  [LeagueSeasonRecord], trophies: [LeagueTrophy], current_season:
+  SeasonNarrativeView, season_narratives: [SeasonNarrativeView], joined: bool,
+  revision, world_time_ms}`. Pure read; current tables are provisional until
+  settled. `SeasonNarrativeView` carries deterministic `season_index`,
+  `rotation_index`, `rotation`, `title`, `theme`, `campaign`, `season_days`,
+  start/end day/ms bounds, `completed`, `completed_at_ms` and
+  `champion_headline`; `season_narratives` mirrors the bounded 16-season
+  archive and each completed `LeagueSeasonRecord`/`LeagueTrophy` carries the
+  season title/theme/campaign metadata (T55).
 - `POST /api/league/join` — session cookie; body `{}`; joins at the division
   matched to net worth tier, calls `record_league_join`, persists/broadcasts;
   returns `{revision, world_time_ms, joined:true, membership:
@@ -6842,12 +7538,26 @@ Endpoints:
   unranked with no penalty; returns `{revision, world_time_ms, left:true,
   membership: LeagueMembership}`; `409 not_in_league` if absent.
 - `GET /api/leaderboard` — public, read-only; query `type` (`all`/`profiles`/
-  `bots`, invalid → `400 invalid_request`), optional `division`. Returns
-  flattened `{items: [{rank, participant_id, participant_type, name,
-  initials, avatar_color, archetype, difficulty, division_id, titles,
-  net_worth_cents, change_7d_cents, week_score_cents, external_inflow_cents}],
-  total, profiles_count, bots_count, revision, world_time_ms}` sorted by net
-  worth; bots use Task 11 snapshots or deterministic tier values.
+  `bots`, invalid → `400 invalid_request`), optional `division`, `query`
+  (case-insensitive participant id/name search, max 100 chars), `archetype`
+  (optional canonical `AGENT_ARCHETYPES` id; filters bot firms and excludes
+  profiles; unknown → `400 invalid_request`), `status` (optional `active` |
+  `former` | `bankrupt` | `retired` | `all`; filters the row `status` field;
+  live rankings contain active participants only, so `former`/`retired`/
+  `bankrupt` return an empty ranked page and archived firms remain browsable
+  via `/api/agents`; invalid → `400 invalid_request`), `limit` (default 100,
+  clamped to 200; `0`/malformed → `400 invalid_request`) and `cursor` (opaque
+  `net_worth_cents:participant_type:participant_id` value cursor ordered by
+  `(net_worth desc, type asc, id asc)`; max 200 chars; malformed non-empty
+  cursor → `400 invalid_request`; no page-1 replay when the cursor participant
+  moved or retired). Returns flattened `{items: [{rank, participant_id,
+  participant_type, name, initials, avatar_color, archetype, difficulty,
+  division_id, titles, net_worth_cents, change_7d_cents, week_score_cents,
+  external_inflow_cents, realized_pnl_cents, unrealized_pnl_cents, fees_cents,
+  status}], total, limit, next_cursor, profiles_count, bots_count, revision,
+  world_time_ms}` sorted by net worth; generated/founder agents participate
+  via live agent accounts and archived former agents remain resolvable in
+  historical rows/obituaries.
 
 ### Task 9 error code additions
 
@@ -7020,6 +7730,181 @@ history rows and Offline Report entries.
 `400 invalid_collateral`, `409 margin_grace_active` (+ `deadline_ms`), `400
 invalid_credit_amount`, `400 insufficient_funds`, `400 item_locked`, `401
 unauthorized`.
+
+### Interbank agent credit market (Task T13, config-gated)
+
+Config section `credit.interbank` (all fields defaulted; `enabled: false`
+by default, tiny fixtures stay disabled): `agent_hooks_enabled`,
+`require_collateral`, `min_daily_rate_bps`, `max_daily_rate_bps`,
+`max_risk_premium_bps`, `max_ltv_bps`, `liquidation_ltv_bps`,
+`max_tenor_days`, `min_principal_cents`, `max_principal_cents`,
+`house_fee_bps`, `max_offers_per_lender`, `max_open_loans_per_lender`,
+`max_open_loans_per_borrower`. Validity bounds/rate-order/tenor/principal/caps
+are validated at config load.
+
+Engine: `crates/engine/src/credit/interbank.rs` exposes
+`open_interbank_offer`, `cancel_interbank_offer`, `draw_interbank_loan`,
+`repay_interbank_loan`, `on_interbank_tick` (called from `on_credit_tick`;
+gates internally on `credit.interbank.enabled`), `interbank_quote_risk_rate`,
+and scheduler-independent agent strategy hooks
+`interbank_agent_offer`/`interbank_agent_borrow`/`interbank_agent_repay`.
+Principal moves lender → borrower Vault via `post_transfer`
+(`interbank_lending`), never the house credit faucet; interest accrues
+deterministically at the loan's risk-priced daily rate, transfers borrower →
+lender (`interbank_interest`) and can route an explicit `house_fee_bps` share
+to the House Treasury (`Fee`). Risk pricing adds bounded
+LTV/equity/reputation premiums clamped to the configured rate bounds.
+Interbank collateral uses its own isolated registry (`collateral_id =
+"interbank"`) and is never stored in the house-credit account collateral
+lists: house collateral removal/borrow/liquidation/retirement cannot see,
+unpledge or reuse it, and interbank draw cannot reuse house-pledged collateral
+or open while a house credit loan is active (house borrow is symmetrically
+rejected while an active interbank loan exists). Full repayment releases the
+loan's exact collateral. Unsecured credit lines (`require_collateral = false`)
+have no LTV liquidation trigger and run to maturity. On due or secured
+liquidation-LTV ticks the borrower's available Vault cash is applied to debt
+first, then remaining loan collateral is seized in kind to the lender with
+matching supply-ledger ownership transfers (no negative wallets, no money
+creation, item supply conserved) and uncovered shortfall is booked as bounded
+bad debt. Profile retirement/bot lifecycle settlement cancels offers and
+settles active loans. State lives in `CreditState.interbank` (serde
+default/skip-empty) with deterministic offer and loan ids, bounded offer/loan
+retention and an idempotent per-tick index.
+
+Routes (session cookie; `401 unauthorized` without session):
+
+- `GET /api/credit/interbank` — `{revision, world_time_ms, interbank}` config
+  caps/totals, active public-label offers, and loans where the session actor is
+  lender or borrower (`InterbankOfferView`/`InterbankLoanView`; no raw actor
+  ids).
+- `POST /api/credit/interbank/offer` — `{amount_cents, daily_rate_bps,
+  tenor_days, max_ltv_bps?}`; opens a deterministic lending/deposit offer.
+- `POST /api/credit/interbank/offer/cancel` — `{offer_id}`; lender cancels.
+- `POST /api/credit/interbank/draw` — `{offer_id, principal_cents,
+  instance_ids?, stacks?}`; atomic draw with optional/new collateral.
+- `POST /api/credit/interbank/repay` — `{loan_id, amount_cents?}`; full or
+  partial repayment (interest first, then principal; full closes/releases).
+
+**Errors:** `409 interbank_disabled` (disabled config, no state/API delta),
+`400 invalid_interbank_request` (rate/tenor/LTV/principal/caps/self-borrow),
+`404 interbank_offer_not_found`, `404 interbank_loan_not_found`,
+`409 ltv_exceeded`, `400 invalid_collateral`, `400 insufficient_funds`, `403
+profile_retired`.
+
+### Credit insurance, guarantees and default auctions (Task T15, config-gated)
+
+Config section `credit.insurance` (all fields defaulted; `enabled: false` by
+default, omitted from serialized default rules and tiny fixtures): coverage
+bounds `min_coverage_cents`/`max_coverage_cents` (1,000–5,000,000¢),
+`premium_rate_bps` (500 bps per 30-day term), `min_premium_cents` (100¢),
+`default_term_days`/`max_term_days` (30/90), active/global policy caps,
+retained default-auction cap, `default_auction_duration_ms` (6 h) and
+`default_auction_discount_bps` (1500 bps). Validation rejects inverted or
+out-of-range bounds.
+
+Engine: `crates/engine/src/credit/insurance.rs` exposes
+`insurance_quote_premium`, `fund_insurance_pool_external`,
+`open_insurance_policy`, `renew_insurance_policy`, `cancel_insurance_policy`,
+`claim_insurance_policy`, `insurance_pool_balance_cents` and
+`on_insurance_tick` (called from `on_credit_tick`; gates internally on
+`credit.insurance.enabled`, idempotent per tick). The explicit pool account
+`credit_insurance_pool` is opened at zero balance only on enabled operations
+and is funded solely by real policyholder premium transfers
+(`insurance_premium`) or tracked external funding (`ExternalFlow` macro
+issuance, no faucet). Premiums are deterministic integer cents; policies are
+bounded by coverage <= active loan debt, one policy per loan, term/active/global
+caps, and policyholder must be the loan borrower or lender. Lifecycle states are
+`active`, `expired`, `cancelled` and `claimed`: cancel is policyholder-only,
+active-only and non-refundable; renewal charges the premium again and extends
+from the current expiry; expired policies can be renewed but not claimed.
+Claims are beneficiary-only, require an active unexpired policy and a verified
+default loss (`interbank` defaulted `written_off_cents`, or `house` recorded
+liquidation/retirement shortfall), pay `min(coverage, loss, pool balance)` via
+`post_transfer` (`insurance_claim`) and record any uncovered remainder without
+ever making the pool negative; an empty pool returns `409 insurance_insolvent`.
+Second claims never double-pay. Disabled config rejects explicit methods with
+`409 insurance_disabled` and leaves tick/state/pool account/snapshot unchanged
+(`CreditState.insurance` is serde default/skip-empty).
+
+Default auctions: when insurance is enabled and a secured interbank loan
+defaults, eligible tradable collateral is moved borrower -> lender with matching
+supply-ledger ownership transfers, cleared of its interbank collateral marker
+and escrowed into a `liquidation` lot owned by the lender (deterministic
+`defauction_*` record linked to the loan/lot, capturing guarded collateral value
+at creation; existing Lot House bids, buy-now, settlement, commissions, tape
+prints and locks are reused). On settlement, lot commission routes to House
+Treasury (`Fee`), seller proceeds repay the lender up to the defaulted debt,
+excess proceeds above debt are refunded lender -> borrower
+(`default_auction_proceeds`), and booked interbank bad debt / `written_off_cents`
+are reduced by the recovered amount. Settlement preflight requires the lender
+and (when surplus is due) borrower Vault accounts to be valid before any lot
+mutation; if the borrower account is missing, the purchase fails atomically and
+the lot remains live/cancellable (retired borrower profiles remain valid refund
+recipients; an unexpected post-commit transfer failure routes surplus to the
+House Treasury fallback rather than recording an unpaid refund). If an active
+guarantee policy matches the loan/lender, the remaining shortfall is paid from
+the pool bounded by coverage and pool balance (`insurance_claim`) exactly once.
+Expiry with no sale or operator cancel returns escrowed collateral to the
+lender, marks the auction closed (`unsold`/`cancelled`), and credits the
+captured collateral value against `written_off_cents` / interbank bad debt
+(bounded by the debt), so guarantee claims only cover the remaining unsecured
+shortfall and never double-recover retained collateral; direct-seizure fallback
+while insurance is enabled also credits seized collateral value before claims.
+Player cancellation of default auction lots is rejected. Policy renewal
+revalidates that the referenced interbank/house loan is still active (expired
+or active policies on defaulted/repaid/closed loans cannot be renewed then
+claimed). No new HTTP routes are added for T15; all operations are
+engine/config primitives.
+
+**Errors:** `409 insurance_disabled`, `400 invalid_insurance_request`,
+`404 insurance_policy_not_found`, `409 insurance_insolvent`.
+
+## Economy ledger and agent business flows (Task T14)
+
+Account ledger endpoint (session cookie): `GET /api/me/economy/ledger` returns
+only the active profile's own entries sorted newest id first, with the shared
+`{items, total, limit, next_cursor, has_more}` envelope (`limit` default 50,
+capped 200, `limit=0` invalid; flexible filters `wallet=market|vault`,
+`kind=<snake_case kind>`, cursor `p:<offset>`). Items expose `{id, at_ms,
+world_time_ms, wallet, amount_cents, balance_after_cents, kind, note,
+counterparty}` where `counterparty` is the public label of the other party,
+`note` is human-readable public copy (transfer notes include public names/USD;
+some system notes such as investor contributions are label-only while the USD
+amount is always in `amount_cents`), and raw references, other profiles'
+entries and private identifiers are never returned. Errors: `401
+unauthorized`, `400 invalid_request`, `409 no_active_session`/`session_mismatch`,
+`403 profile_retired`, `500 internal_error`. The `/ledger` web page and the
+operator Control Room `Ledger explorer` tab render
+`components/economy/LedgerExplorer.tsx` with formatted USD, kind/wallet
+filters, pagination, loading/empty/error states and accessible table semantics;
+the operator tab uses `mode="operator"` against the full ledger endpoint.
+
+Agent business flows (config-gated by `simulation.agent_business`, default
+`enabled: false`) live in `crates/engine/src/economy/business.rs`:
+deterministic scheduled operating costs, payroll, dividends and external
+investor contributions/buybacks. Costs/payroll/dividends are conserved
+transfers between existing accounts (or tracked external remittances for
+external holders); external contributions use tracked
+`ExternalFundingKind::InvestorContribution`/`LedgerKind::InvestorContribution`;
+buybacks use `LedgerKind::InvestorBuyback` bounded by remaining contributed
+capital and caps. A minimal per-agent share register
+(`BusinessState.ownership`, separate from T32 firm career/ownership metadata)
+drives dividend allocation; unallocated remainder (including self-held shares)
+stays with the agent and never creates fake self-transfer ledger entries.
+Scheduled dividends distribute `dividend_payout_bps` of the current positive
+realized `PnL` each interval (a fraction of remaining cumulative PnL because
+prior dividends reduce net worth/PnL); actor-keyed business maps are pruned
+deterministically to bounded sizes. `AgentFinancials` exposes live
+`operating_costs_cents`, `payroll_cents`,
+`dividends_cents`, `investor_contributions_cents` and
+`investor_buybacks_cents`; every cost/payroll/dividend/contribution/buyback
+flow immediately refreshes live wallets, PnL, stored risk budgets, leaderboard
+and rival snapshots, and ledger entries. Disabled config returns `409 business_disabled` for
+explicit operations and leaves tick/state/snapshot unchanged. New ledger kinds
+`operating_cost`, `payroll`, `dividend`, `investor_contribution`,
+`investor_buyback`, `interbank_lending`, `interbank_repayment`,
+`interbank_interest`, `insurance_premium`, `insurance_claim` and
+`default_auction_proceeds` are filterable in both ledger endpoints.
 
 ## Office / HQ (Task 10, cosmetic)
 
@@ -7207,9 +8092,14 @@ weights/discounts and newsroom editorial `tone`/daily pulse copy.
   whale_alerts, bots: {initialized, difficulty, active_count, total_actions,
   total_bankruptcies}}`.
 - `GET /api/float/{sku}` — public; `{revision, world_time_ms, float:
-  FloatEstimate}` (`estimated_float_units`, `vault_stock_units`,
-  `recent_buy_units`, `recent_sell_units`, `volume_24h_cents`, `updated_at_ms`);
-  unknown SKU → `404 sku_not_found`.
+  FloatEstimate}`. `estimated_float_units` and `float_units` are ledger-derived
+  live non-house circulating units (`live_units - house_units`); additive
+  ledger/supply fields are `minted_units`, `burned_units`, `live_units`,
+  `player_units`, `agent_units`, `house_units`, `venue_units`, `unique_units`,
+  `escrowed_units`, `locked_units`, `collateral_units` and
+  `lazy_baseline_units`, alongside `vault_stock_units`, `recent_buy_units`,
+  `recent_sell_units`, `volume_24h_cents`, `updated_at_ms`; unknown SKU →
+  `404 sku_not_found`.
 - SSE `/api/events` carries at most ~4 updates/second (`tick`, `session`,
   `revision`, `catchup_progress`, `offline_report` ready flag) with
   epoch-qualified monotonic `<boot-epoch>-<seq>` `id:` frames, bounded

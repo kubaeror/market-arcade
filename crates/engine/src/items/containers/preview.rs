@@ -100,17 +100,54 @@ fn entry_estimated_value(
     (normal, stattrak)
 }
 
-fn ev_of_entry(world: &crate::world::World, row: &crate::catalog_index::DropRow) -> i64 {
-    let (normal, stattrak) = entry_estimated_value(world, row);
-    let expected = match stattrak {
+/// Shared single-row expected drop value in cents for a container drop row.
+///
+/// Applies the `StatTrak` upgrade chance (when a target SKU exists) and the
+/// row probability using integer half-up scaling. Container preview and the
+/// T42 fundamental anchor both call this helper so odds/EV stay one formula.
+#[must_use]
+fn container_drop_ev_cents(
+    normal_value_cents: i64,
+    stattrak_value_cents: Option<i64>,
+    row: &crate::catalog_index::DropRow,
+) -> i64 {
+    let expected = match stattrak_value_cents {
         Some(st) if row.stat_trak_chance_bps > 0 => {
             let chance = row.stat_trak_chance_bps.clamp(0, 10_000);
-            mul_div_sat(normal, 10_000 - chance, 10_000)
+            mul_div_sat(normal_value_cents, 10_000 - chance, 10_000)
                 .saturating_add(mul_div_sat(st, chance, 10_000))
         }
-        _ => normal,
+        _ => normal_value_cents,
     };
     mul_div_sat(expected, row.probability_bps.clamp(0, 10_000), 10_000)
+}
+
+fn ev_of_entry(world: &crate::world::World, row: &crate::catalog_index::DropRow) -> i64 {
+    let (normal, stattrak) = entry_estimated_value(world, row);
+    container_drop_ev_cents(normal, stattrak, row)
+}
+
+/// Shared container EV per open in cents using a caller-supplied price basis.
+///
+/// Filters the container drop table to tradable rows exactly like preview/open
+/// and sums [`container_drop_ev_cents`]. Preview uses current FVM; the T42
+/// fundamental anchor passes a non-recursive catalog seed/price basis.
+#[must_use]
+pub(crate) fn container_ev_per_open_with_price(
+    world: &crate::world::World,
+    container: &crate::catalog_index::ContainerMeta,
+    mut price_of: impl FnMut(&str) -> i64,
+) -> i64 {
+    let mut total = 0i64;
+    for row in &container.drop_table {
+        if !world.is_sku_tradable(&row.target_sku) {
+            continue;
+        }
+        let normal = price_of(&row.target_sku).max(1);
+        let stattrak = row.stat_trak_sku.as_deref().map(|sku| price_of(sku).max(1));
+        total = total.saturating_add(container_drop_ev_cents(normal, stattrak, row));
+    }
+    total
 }
 
 impl crate::world::World {

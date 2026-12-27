@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { GameOutcomeRef } from '../../api/games'
+import type { GameAutoSellResult, GameOutcomeRef } from '../../api/games'
 import { errorResponse, jsonResponse, makeSellPreview, makeSellResult } from '../../test/gamesFixtures'
 import { GameResultActions } from './GameResultActions'
 
@@ -83,6 +83,8 @@ function renderActions(
     fetchImpl: (url: URL, init?: RequestInit) => Promise<Response> | Response
     onDone?: () => void
     worldTimeMs?: number
+    nameForSku?: (sku: string) => string | undefined
+    autoSell?: GameAutoSellResult | null
   },
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -108,6 +110,8 @@ function renderActions(
                     thresholdDefault={options.thresholdDefault}
                     worldTimeMs={options.worldTimeMs}
                     onDone={options.onDone}
+                    nameForSku={options.nameForSku}
+                    autoSell={options.autoSell}
                   />
                   <Probe />
                 </>
@@ -304,6 +308,7 @@ describe('GameResultActions', () => {
   it('shows per-item item_id and item_code errors and keeps positions on atomic failure', async () => {
     renderActions(multiple, {
       thresholdDefault: 5_000,
+      nameForSku: (sku) => (sku === 'skin-target' ? 'AK-47 | Target' : undefined),
       fetchImpl: (url) => {
         if (url.pathname === '/api/games/result-actions/sell-to-vault/preview') {
           return jsonResponse({ revision: 3, world_time_ms: 1_766_210_000_000, ...makeSellPreview() })
@@ -324,9 +329,120 @@ describe('GameResultActions', () => {
     })
     await user.click(screen.getByRole('button', { name: /Confirm sell/i }))
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('inst_2')
+    expect(alert).toHaveTextContent('AK-47 | Target')
+    expect(alert).not.toHaveTextContent('inst_2')
     expect(alert).toHaveTextContent('vault_buyback_suspended')
     expect(screen.getAllByTestId('game-sell-line')).toHaveLength(2)
+  })
+
+  it('resolves catalog names for outcome and sell preview labels without raw SKUs', async () => {
+    const named: GameOutcomeRef[] = [
+      {
+        kind: 'instance',
+        item_id: 'inst_1',
+        sku: 'crate-4669_stack',
+        display_name: 'CS20 Case',
+        estimated_value_cents: 1_900,
+      },
+    ]
+    renderActions(named, {
+      nameForSku: (sku) => (sku === 'crate-4669_stack' ? 'CS20 Case' : undefined),
+      fetchImpl: (url) => {
+        if (url.pathname === '/api/vault/buyback/preview') {
+          return jsonResponse({
+            ...buybackPreview(),
+            lines: [
+              {
+                ...buybackPreview().lines[0],
+                sku: 'crate-4669_stack',
+                display_name: 'CS20 Case',
+              },
+            ],
+          })
+        }
+        return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+      },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Sell to VAULT' }))
+    const dialog = await screen.findByRole('dialog', { name: /Sell to VAULT/i })
+    expect(within(dialog).getAllByText(/CS20 Case/).length).toBeGreaterThan(0)
+    expect(within(dialog).queryByText(/crate-4669_stack/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/Container #4669/)).not.toBeInTheDocument()
+  })
+
+  it('shows catalog names for batch sell preview lines and hide raw item ids/skus', async () => {
+    const named: GameOutcomeRef[] = [
+      {
+        kind: 'instance',
+        item_id: 'inst_container',
+        sku: 'crate-4669_stack',
+        display_name: 'CS20 Case',
+        estimated_value_cents: 1_900,
+      },
+      {
+        kind: 'stack',
+        item_id: 'stk_sticker',
+        sku: 'sticker-34_stack',
+        display_name: 'Sticker | Banana',
+        estimated_value_cents: 600,
+      },
+    ]
+    const previewLines = [
+      {
+        kind: 'instance',
+        item_id: 'inst_container',
+        sku: 'crate-4669_stack',
+        display_name: 'CS20 Case',
+        qty: 1,
+        current_intrinsic_value_cents: 1_900,
+        selected: true,
+        skip_reason: null,
+        buyback_unit_cents: 1_500,
+        buyback_total_cents: 1_500,
+        error: null,
+      },
+      {
+        kind: 'stack',
+        item_id: 'stk_sticker',
+        sku: 'sticker-34_stack',
+        display_name: null,
+        qty: 1,
+        current_intrinsic_value_cents: 600,
+        selected: false,
+        skip_reason: 'threshold_not_met',
+        buyback_unit_cents: null,
+        buyback_total_cents: null,
+        error: null,
+      },
+    ]
+    renderActions(named, {
+      nameForSku: (sku) => (sku === 'sticker-34_stack' ? 'Sticker | Banana' : undefined),
+      fetchImpl: (url) => {
+        if (url.pathname === '/api/games/result-actions/sell-to-vault/preview') {
+          return jsonResponse({
+            revision: 3,
+            world_time_ms: 1_766_210_000_000,
+            lines: previewLines,
+            selected_count: 1,
+            total_proceeds_cents: 1_500,
+            wallet_vault_cents: 100_000,
+            can_execute: true,
+          })
+        }
+        return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+      },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Sell all' }))
+    await waitFor(() => expect(screen.getAllByTestId('game-sell-line')).toHaveLength(2))
+    const lines = screen.getAllByTestId('game-sell-line')
+    expect(lines[0]).toHaveTextContent('CS20 Case')
+    expect(lines[0]).not.toHaveTextContent('crate-4669_stack')
+    expect(lines[0]).not.toHaveTextContent('inst_container')
+    expect(lines[1]).toHaveTextContent('Sticker | Banana')
+    expect(lines[1]).not.toHaveTextContent('sticker-34_stack')
+    expect(lines[1]).not.toHaveTextContent('stk_sticker')
   })
 
   it('reuses Market listing flow for single and multiple outcomes; disables blocked items', async () => {
@@ -341,16 +457,83 @@ describe('GameResultActions', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled()
   })
 
-  it('opens the shared multi-SKU Market links modal for multiple outcomes', async () => {
-    renderActions(multiple, {
-      fetchImpl: () => errorResponse('not_found', 'no api', 404),
+  it('opens the real shared bulk Market listing modal for multiple outcomes', async () => {
+    const { fetchMock } = renderActions(multiple, {
+      fetchImpl: (url, init) => {
+        if (url.pathname.startsWith('/api/market/items/')) {
+          const sku = decodeURIComponent(url.pathname.slice('/api/market/items/'.length))
+          return jsonResponse({
+            sku,
+            best_bid_cents: 100,
+            reference_price_cents: 100,
+            fvm_cents: 100,
+          })
+        }
+        if (url.pathname === '/api/market/baskets/preview') {
+          return jsonResponse({
+            revision: 2,
+            world_time_ms: 1_766_210_000_000,
+            stop_on_failure: false,
+            legs: [],
+            total_estimated_cost_cents: 0,
+            total_estimated_proceeds_cents: 0,
+            total_fees_cents: 0,
+            failure_count: 0,
+            all_ok: true,
+          })
+        }
+        void init
+        return errorResponse('not_found', 'no api', 404)
+      },
     })
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'List on Market' }))
     const dialog = await screen.findByRole('dialog', { name: /List on Market/i })
-    expect(dialog).toHaveTextContent('skin-target')
-    expect(dialog).toHaveTextContent('sticker-mystery')
-    expect(globalThis.fetch).not.toHaveBeenCalled()
+    const rows = await within(dialog).findAllByTestId('bulk-list-row')
+    expect(rows).toHaveLength(3)
+    expect(dialog).toHaveTextContent('AK-47 | Redline (Field-Tested) ×1')
+    expect(dialog).toHaveTextContent('Target ×1')
+    expect(dialog).toHaveTextContent('Sticker | Mystery ×1')
+    expect(dialog).not.toHaveTextContent('skin-target')
+    expect(dialog).not.toHaveTextContent('sticker-mystery')
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/market/items/'),
+      expect.anything(),
+    )
+    await waitFor(() => {
+      const previewCall = fetchMock.mock.calls.find(
+        ([url]) => String(url) === '/api/market/baskets/preview',
+      )
+      expect(previewCall).toBeTruthy()
+      const body = JSON.parse(String((previewCall?.[1] as RequestInit | undefined)?.body)) as {
+        legs: Array<Record<string, unknown>>
+      }
+      expect(body.legs).toEqual([
+        {
+          kind: 'limit',
+          side: 'sell',
+          sku: 'skin-ak47-redline_ft_normal',
+          price_cents: 100,
+          qty: 1,
+          instance_ids: ['inst_1'],
+        },
+        {
+          kind: 'limit',
+          side: 'sell',
+          sku: 'skin-target',
+          price_cents: 100,
+          qty: 1,
+          instance_ids: ['inst_2'],
+        },
+        {
+          kind: 'limit',
+          side: 'sell',
+          sku: 'sticker-mystery',
+          price_cents: 100,
+          qty: 1,
+        },
+      ])
+    })
   })
 
   it('disables sell/list actions for locked or promo outcomes with a clear reason', () => {
@@ -441,7 +624,7 @@ describe('GameResultActions', () => {
       },
     })
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Sell to VAULT' }))
+    await user.click(screen.getByRole('button', { name: 'Sell all' }))
     await waitFor(() => expect(bodies).toHaveLength(1))
     expect(bodies[0]?.body).toEqual({
       items: [
@@ -484,7 +667,7 @@ describe('GameResultActions', () => {
     const { unmount } = renderActions(repeated, {
       fetchImpl: () => errorResponse('not_found', 'no api', 404),
     })
-    expect(screen.getByText(/Sticker \| Mystery ×2/)).toBeInTheDocument()
+    expect(screen.getAllByText(/Sticker \| Mystery ×2/).length).toBeGreaterThan(0)
     unmount()
 
     renderActions(
@@ -497,8 +680,471 @@ describe('GameResultActions', () => {
     )
     await userEvent.setup().click(screen.getByRole('button', { name: 'List on Market' }))
     const dialog = await screen.findByRole('dialog', { name: /List on Market/i })
-    expect(within(dialog).getAllByText('Sticker | Mystery')).toHaveLength(1)
-    expect(within(dialog).getByText('Sticker | Other')).toBeInTheDocument()
+    const rows = await within(dialog).findAllByTestId('bulk-list-row')
+    expect(rows).toHaveLength(2)
+    expect(dialog).toHaveTextContent('Sticker | Mystery ×2')
+    expect(dialog).toHaveTextContent('Sticker | Other ×1')
+  })
+
+  it('shows grouped summary before actions and sells a single group via exact refs', async () => {
+    const outcomes: GameOutcomeRef[] = [
+      {
+        kind: 'instance',
+        item_id: 'inst_a1',
+        sku: 'skin-ak47-redline_ft_normal',
+        display_name: 'AK-47 | Redline (Field-Tested)',
+        estimated_value_cents: 2_000,
+        float_micro: 100_000,
+      },
+      {
+        kind: 'instance',
+        item_id: 'inst_a2',
+        sku: 'skin-ak47-redline_ft_normal',
+        display_name: 'AK-47 | Redline (Field-Tested)',
+        estimated_value_cents: 2_500,
+        float_micro: 150_000,
+      },
+      {
+        kind: 'stack',
+        item_id: 'stk_banana',
+        sku: 'sticker-34_stack',
+        display_name: 'Sticker | Banana',
+        estimated_value_cents: 600,
+      },
+    ]
+    const calls: Array<{ path: string; body: unknown }> = []
+    renderActions(outcomes, {
+      fetchImpl: (url, init) => {
+        if (url.pathname === '/api/games/result-actions/sell-to-vault/preview') {
+          calls.push({ path: url.pathname, body: JSON.parse(String(init?.body)) })
+          return jsonResponse({
+            revision: 3,
+            world_time_ms: 1_766_210_000_000,
+            lines: [
+              {
+                kind: 'instance',
+                item_id: 'inst_a1',
+                sku: 'skin-ak47-redline_ft_normal',
+                display_name: 'AK-47 | Redline (Field-Tested)',
+                qty: 1,
+                current_intrinsic_value_cents: 2_000,
+                selected: true,
+                skip_reason: null,
+                buyback_unit_cents: 1_500,
+                buyback_total_cents: 1_500,
+                error: null,
+              },
+              {
+                kind: 'instance',
+                item_id: 'inst_a2',
+                sku: 'skin-ak47-redline_ft_normal',
+                display_name: 'AK-47 | Redline (Field-Tested)',
+                qty: 1,
+                current_intrinsic_value_cents: 2_500,
+                selected: true,
+                skip_reason: null,
+                buyback_unit_cents: 1_875,
+                buyback_total_cents: 1_875,
+                error: null,
+              },
+            ],
+            selected_count: 2,
+            total_proceeds_cents: 3_375,
+            wallet_vault_cents: 100_000,
+            can_execute: true,
+          })
+        }
+        if (url.pathname === '/api/games/result-actions/sell-to-vault') {
+          calls.push({ path: url.pathname, body: JSON.parse(String(init?.body)) })
+          return jsonResponse({
+            revision: 4,
+            world_time_ms: 1_766_210_000_000,
+            ...makeSellResult({
+              sold: [
+                {
+                  kind: 'instance',
+                  item_id: 'inst_a1',
+                  sku: 'skin-ak47-redline_ft_normal',
+                  qty: 1,
+                  current_intrinsic_value_cents: 2_000,
+                  proceeds_cents: 1_500,
+                  ledger_entry_id: 77,
+                },
+                {
+                  kind: 'instance',
+                  item_id: 'inst_a2',
+                  sku: 'skin-ak47-redline_ft_normal',
+                  qty: 1,
+                  current_intrinsic_value_cents: 2_500,
+                  proceeds_cents: 1_875,
+                  ledger_entry_id: 78,
+                },
+              ],
+              skipped: [],
+              skipped_groups: [],
+              total_proceeds_cents: 3_375,
+              wallet_vault_after_cents: 103_375,
+              sold_groups: [
+                {
+                  sku: 'skin-ak47-redline_ft_normal',
+                  display_name: 'AK-47 | Redline (Field-Tested)',
+                  qty: 2,
+                  proceeds_cents: 3_375,
+                },
+              ],
+            }),
+          })
+        }
+        return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+      },
+    })
+    const groups = screen.getAllByTestId('game-result-group')
+    expect(groups).toHaveLength(2)
+    expect(groups[0]).toHaveTextContent('AK-47 | Redline (Field-Tested) ×2')
+    expect(groups[0]).toHaveTextContent(/float 0\.1000.*0\.1500/)
+    expect(groups[1]).toHaveTextContent('Sticker | Banana ×1')
+    expect(screen.getByRole('button', { name: 'Sell all' })).toBeInTheDocument()
+    const groupSell = within(groups[0]).getByRole('button', { name: 'Sell all ×2' })
+    expect(groupSell).toBeEnabled()
+    expect(within(groups[1]).getByRole('button', { name: 'Sell all ×1' })).toBeEnabled()
+
+    const user = userEvent.setup()
+    await user.click(groupSell)
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0].path).toBe('/api/games/result-actions/sell-to-vault/preview')
+    expect(calls[0].body).toEqual({
+      items: [
+        { kind: 'instance', item_id: 'inst_a1', qty: 1 },
+        { kind: 'instance', item_id: 'inst_a2', qty: 1 },
+      ],
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('game-sell-line')).toHaveTextContent(
+        'AK-47 | Redline (Field-Tested) ×2',
+      )
+      expect(screen.getByTestId('game-sell-line')).toHaveTextContent(
+        'intrinsic $20.00–$25.00',
+      )
+    })
+    await user.click(screen.getByRole('button', { name: /Confirm sell/i }))
+    const success = await screen.findByTestId('game-result-sell-success')
+    expect(success).toHaveTextContent('AK-47 | Redline (Field-Tested) ×2')
+    expect(success).toHaveTextContent('$33.75')
+    expect(calls[1].body).toEqual(calls[0].body)
+  })
+
+  it('renders grouped sold/skipped server summaries with names and reasons', async () => {
+    renderActions(multiple, {
+      thresholdDefault: 5_000,
+      fetchImpl: (url) => {
+        if (url.pathname === '/api/games/result-actions/sell-to-vault/preview') {
+          return jsonResponse({ revision: 3, world_time_ms: 1_766_210_000_000, ...makeSellPreview() })
+        }
+        if (url.pathname === '/api/games/result-actions/sell-to-vault') {
+          return jsonResponse({
+            revision: 4,
+            world_time_ms: 1_766_210_000_000,
+            ...makeSellResult({
+              sold_groups: [
+                {
+                  sku: 'skin-ak47-redline_ft_normal',
+                  display_name: 'AK-47 | Redline (Field-Tested)',
+                  qty: 1,
+                  proceeds_cents: 1_500,
+                },
+              ],
+              skipped_groups: [
+                {
+                  sku: 'sticker-mystery',
+                  display_name: 'Sticker | Banana',
+                  qty: 1,
+                  reason: 'threshold_not_met',
+                },
+              ],
+            }),
+          })
+        }
+        return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+      },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Sell all below $X' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('game-batch-sell-total')).toHaveTextContent('$15.00')
+    })
+    await user.click(screen.getByRole('button', { name: /Confirm sell/i }))
+    const success = await screen.findByTestId('game-result-sell-success')
+    expect(success).toHaveTextContent('AK-47 | Redline (Field-Tested) ×1')
+    expect(success).toHaveTextContent('$15.00')
+    expect(success).toHaveTextContent('Sticker | Banana ×1')
+    expect(success).toHaveTextContent('threshold_not_met')
+  })
+
+  it('offers explicit opt-in auto-sell setting with grouped preview and idempotent PATCH', async () => {
+    const patchCalls: Array<{ body: unknown; key: string | null }> = []
+    renderActions(multiple, {
+      thresholdDefault: null,
+      fetchImpl: (url, init) => {
+        if (url.pathname === '/api/games/preferences' && (init?.method ?? 'GET') === 'GET') {
+          return jsonResponse({
+            revision: 3,
+            world_time_ms: 1_766_210_000_000,
+            favorite_case_ids: [],
+            favorite_target_skus: [],
+            instant_resolve: false,
+            default_battle_mode: 'highest',
+            auto_sell_threshold_cents: 1_250,
+          })
+        }
+        if (url.pathname === '/api/games/preferences' && init?.method === 'PATCH') {
+          const headers = (init.headers ?? {}) as Record<string, string>
+          patchCalls.push({
+            body: JSON.parse(String(init.body)),
+            key: headers['X-Idempotency-Key'] ?? null,
+          })
+          return jsonResponse({
+            revision: 4,
+            world_time_ms: 1_766_210_000_000,
+            favorite_case_ids: [],
+            favorite_target_skus: [],
+            instant_resolve: false,
+            default_battle_mode: 'highest',
+            auto_sell_threshold_cents: 1_250,
+          })
+        }
+        if (url.pathname === '/api/games/result-actions/sell-to-vault/preview') {
+          return jsonResponse({
+            revision: 3,
+            world_time_ms: 1_766_210_000_000,
+            ...makeSellPreview({
+              lines: [
+                {
+                  kind: 'instance',
+                  item_id: 'inst_1',
+                  sku: 'skin-ak47-redline_ft_normal',
+                  display_name: 'AK-47 | Redline (Field-Tested)',
+                  qty: 1,
+                  current_intrinsic_value_cents: 2_000,
+                  selected: false,
+                  skip_reason: 'threshold_not_met',
+                  buyback_unit_cents: null,
+                  buyback_total_cents: null,
+                  error: null,
+                },
+              ],
+              selected_count: 0,
+              total_proceeds_cents: 0,
+              can_execute: false,
+            }),
+          })
+        }
+        return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+      },
+    })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Auto-sell groups below $X' }))
+    const dialog = await screen.findByRole('dialog', { name: /Auto-sell groups below \$X/i })
+    expect(dialog).toHaveTextContent(/opt-in/i)
+    expect(dialog).toHaveTextContent(/future results/i)
+    const threshold = within(dialog).getByRole('textbox', { name: /Threshold/i })
+    await user.type(threshold, '12.50')
+    expect(threshold).toHaveValue('12.50')
+    await waitFor(() => {
+      expect(screen.getByTestId('game-sell-line')).toHaveTextContent(
+        'AK-47 | Redline (Field-Tested) ×1',
+      )
+    })
+    await user.click(within(dialog).getByRole('button', { name: /Save auto-sell/i }))
+    await waitFor(() => expect(patchCalls).toHaveLength(1))
+    expect(patchCalls[0].body).toEqual({ auto_sell_threshold_cents: 1_250 })
+    expect(patchCalls[0].key).toBeTruthy()
+    expect(await within(dialog).findByText(/Auto-sell preference saved/i)).toBeInTheDocument()
+  })
+
+  it('removes already auto-sold refs from actions and sells only remaining refs', async () => {
+    const outcomes: GameOutcomeRef[] = [
+      {
+        kind: 'instance',
+        item_id: 'inst_sold_1',
+        sku: 'skin-ak47-redline_ft_normal',
+        display_name: 'AK-47 | Redline (Field-Tested)',
+        estimated_value_cents: 2_000,
+      },
+      {
+        kind: 'instance',
+        item_id: 'inst_sold_2',
+        sku: 'skin-ak47-redline_ft_normal',
+        display_name: 'AK-47 | Redline (Field-Tested)',
+        estimated_value_cents: 2_000,
+      },
+      {
+        kind: 'instance',
+        item_id: 'inst_remain_1',
+        sku: 'skin-target',
+        display_name: 'AK-47 | Target',
+        estimated_value_cents: 3_000,
+      },
+      {
+        kind: 'instance',
+        item_id: 'inst_remain_2',
+        sku: 'skin-target',
+        display_name: 'AK-47 | Target',
+        estimated_value_cents: 3_000,
+      },
+    ]
+    const autoSell: GameAutoSellResult = {
+      threshold_cents: 2_500,
+      sold_groups: [
+        {
+          sku: 'skin-ak47-redline_ft_normal',
+          display_name: 'AK-47 | Redline (Field-Tested)',
+          qty: 2,
+          proceeds_cents: 3_000,
+        },
+      ],
+      skipped_groups: [],
+      total_proceeds_cents: 3_000,
+      wallet_vault_after_cents: 103_000,
+    }
+    const calls: Array<{ path: string; body: Record<string, unknown> }> = []
+    renderActions(outcomes, {
+      autoSell,
+      fetchImpl: (url, init) => {
+        if (url.pathname === '/api/games/result-actions/sell-to-vault/preview') {
+          calls.push({ path: url.pathname, body: JSON.parse(String(init?.body)) })
+          return jsonResponse({
+            revision: 3,
+            world_time_ms: 1_766_210_000_000,
+            lines: [
+              {
+                kind: 'instance',
+                item_id: 'inst_remain_1',
+                sku: 'skin-target',
+                display_name: 'AK-47 | Target',
+                qty: 1,
+                current_intrinsic_value_cents: 3_000,
+                selected: true,
+                skip_reason: null,
+                buyback_unit_cents: 2_000,
+                buyback_total_cents: 2_000,
+                error: null,
+              },
+              {
+                kind: 'instance',
+                item_id: 'inst_remain_2',
+                sku: 'skin-target',
+                display_name: 'AK-47 | Target',
+                qty: 1,
+                current_intrinsic_value_cents: 3_000,
+                selected: true,
+                skip_reason: null,
+                buyback_unit_cents: 2_000,
+                buyback_total_cents: 2_000,
+                error: null,
+              },
+            ],
+            selected_count: 2,
+            total_proceeds_cents: 4_000,
+            wallet_vault_cents: 103_000,
+            can_execute: true,
+          })
+        }
+        if (url.pathname === '/api/games/result-actions/sell-to-vault') {
+          calls.push({ path: url.pathname, body: JSON.parse(String(init?.body)) })
+          return jsonResponse({
+            revision: 4,
+            world_time_ms: 1_766_210_000_000,
+            ...makeSellResult({
+              sold: [
+                {
+                  kind: 'instance',
+                  item_id: 'inst_remain_1',
+                  sku: 'skin-target',
+                  qty: 1,
+                  current_intrinsic_value_cents: 3_000,
+                  proceeds_cents: 2_000,
+                  ledger_entry_id: 80,
+                },
+                {
+                  kind: 'instance',
+                  item_id: 'inst_remain_2',
+                  sku: 'skin-target',
+                  qty: 1,
+                  current_intrinsic_value_cents: 3_000,
+                  proceeds_cents: 2_000,
+                  ledger_entry_id: 81,
+                },
+              ],
+              skipped: [],
+              skipped_groups: [],
+              total_proceeds_cents: 4_000,
+              wallet_vault_after_cents: 107_000,
+              sold_groups: [
+                {
+                  sku: 'skin-target',
+                  display_name: 'AK-47 | Target',
+                  qty: 2,
+                  proceeds_cents: 4_000,
+                },
+              ],
+            }),
+          })
+        }
+        return errorResponse('not_found', `unmocked ${url.pathname}`, 404)
+      },
+    })
+    expect(screen.getByTestId('game-result-auto-sold-state')).toHaveTextContent(
+      /2 outcomes already auto-sold/i,
+    )
+    const groups = screen.getAllByTestId('game-result-group')
+    expect(groups).toHaveLength(1)
+    expect(groups[0]).toHaveTextContent('AK-47 | Target ×2')
+    expect(groups[0]).not.toHaveTextContent('AK-47 | Redline (Field-Tested)')
+    expect(screen.getByRole('button', { name: 'Sell all' })).toBeEnabled()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Sell all' }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0].body).toEqual({
+      items: [
+        { kind: 'instance', item_id: 'inst_remain_1', qty: 1 },
+        { kind: 'instance', item_id: 'inst_remain_2', qty: 1 },
+      ],
+    })
+    expect(JSON.stringify(calls)).not.toContain('inst_sold')
+    await user.click(screen.getByRole('button', { name: /Confirm sell/i }))
+    const success = await screen.findByTestId('game-result-sell-success')
+    expect(success).toHaveTextContent('AK-47 | Target ×2')
+    expect(success).toHaveTextContent('$40.00')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows auto-sold state without error actions when all outcomes were auto-sold', () => {
+    const { fetchMock } = renderActions([single[0]], {
+      autoSell: {
+        threshold_cents: 5_000,
+        sold_groups: [
+          {
+            sku: single[0].sku,
+            display_name: 'AK-47 | Redline (Field-Tested)',
+            qty: 1,
+            proceeds_cents: 1_500,
+          },
+        ],
+        skipped_groups: [],
+        total_proceeds_cents: 1_500,
+        wallet_vault_after_cents: 101_500,
+      },
+      fetchImpl: () => {
+        throw new Error('no API expected')
+      },
+    })
+    expect(screen.getByTestId('game-result-actions-empty')).toHaveTextContent(
+      /All 1 outcome was auto-sold to VAULT/i,
+    )
+    expect(screen.getByTestId('game-result-actions-empty')).toHaveTextContent(/auto-sell summary/i)
+    expect(screen.queryByRole('button', { name: /Sell/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'List on Market' })).not.toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })
 

@@ -1,6 +1,6 @@
 # VAULT730 developer entry points.
 
-.PHONY: dev-db dev-api dev-web dev-up dev-down dev-logs dev-reset dev-seed test check e2e lint build bundle-check up down logs validate-data validate-catalog validate-content validate-games gen-content gen-content-check gen-games gen-games-check harness harness-long perf backup-db restore-db test-scripts
+.PHONY: dev-db dev-api dev-web dev-up dev-down dev-logs dev-reset dev-seed test check e2e lint build bundle-check up down logs validate-data validate-catalog validate-content validate-games gen-content gen-content-check gen-games gen-games-check harness harness-long full-sim-invariants full-sim-soak perf backup-db restore-db test-scripts
 
 DEV_UP_ARGS ?=
 DEV_DOWN_ARGS ?=
@@ -112,6 +112,15 @@ harness:
 # Long balance harness (2 simulated weeks per difficulty).
 harness-long:
 	cargo run --locked --release -p importer -- harness --long --data-dir data
+
+# Full-sim invariant matrix (fast release PR/nightly gate).
+full-sim-invariants:
+	cargo test --locked --release -p engine --test full_sim_invariants -- --nocapture
+
+# Nightly release probes: soak/scale/x1000 + boom/1k-2k snapshots/JSON matrix.
+full-sim-soak:
+	cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1
+	cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1
 
 # Release performance check: snapshot encode/decode, 7-day catch-up, x1000 day.
 perf:

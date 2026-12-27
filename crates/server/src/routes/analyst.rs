@@ -45,6 +45,7 @@ async fn consensus(
     {
         return Err(sku_not_found(sku));
     }
+    let analysts = world.active_analyst_personas();
     let now = world.world_time_ms;
     let mut items: Vec<_> = world
         .analyst_consensus_list(now)
@@ -74,7 +75,8 @@ async fn consensus(
         "per_page": per_page,
         "total_pages": total_pages,
         "day": engine::progression::time::day_index(now),
-        "analysts": world.leagues.content.analysts,
+        "analysts": analysts,
+        "signal_board": world.signal_board_overview(),
         "revision": world.revision,
         "world_time_ms": now,
     })))
@@ -89,11 +91,13 @@ struct SentimentResponse {
     sample_size: u32,
     updated_at_ms: i64,
     analysts: Vec<engine::world_events::content::AnalystPersona>,
+    signal_board: engine::world_events::SignalBoardOverview,
 }
 
 async fn sentiment(State(state): State<AppState>) -> Json<RevisionEnvelope<SentimentResponse>> {
     let world = state.world.lock().await;
     let poll = world.analyst_sentiment_poll(world.world_time_ms);
+    let analysts = world.active_analyst_personas();
     Json(RevisionEnvelope {
         revision: world.revision,
         world_time_ms: world.world_time_ms,
@@ -104,7 +108,8 @@ async fn sentiment(State(state): State<AppState>) -> Json<RevisionEnvelope<Senti
             neutral_bps: poll.neutral_bps,
             sample_size: poll.sample_size,
             updated_at_ms: poll.updated_at_ms,
-            analysts: world.leagues.content.analysts.clone(),
+            analysts,
+            signal_board: world.signal_board_overview(),
         },
     })
 }

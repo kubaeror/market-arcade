@@ -2,6 +2,7 @@
 
 use crate::inventory::{AppliedSticker, ItemInstance};
 
+use super::eligibility::{legal_stickers, sticker_slots_for_instance};
 use super::types::StickerPreview;
 
 /// Builds a display preview for one applied sticker from the world catalog.
@@ -47,20 +48,37 @@ pub fn sticker_previews_for_instance(
     previews
 }
 
+/// Builds previews for the legal applied stickers of an instance (ignoring
+/// legacy illegal entries on ineligible targets or out-of-range/duplicate
+/// slots), ordered by slot.
+#[must_use]
+pub fn sticker_previews_for_legal_instance(
+    world: &crate::world::World,
+    instance: &ItemInstance,
+) -> Vec<StickerPreview> {
+    let legal = legal_stickers(world, instance);
+    let mut previews: Vec<StickerPreview> = legal
+        .iter()
+        .map(|sticker| sticker_preview_for(world, sticker.slot, &sticker.sticker_sku))
+        .collect();
+    previews.sort_by_key(|preview| preview.slot);
+    previews
+}
+
 /// Slot weights in bps applied to a sticker's reference value by slot index
 /// (slot 0 is best). Weighting by stored slot keeps scrapes monotonic: removing
-/// a sticker never promotes another sticker's weight. Four identical elite
-/// stickers sum to 310% before the tier rate, and the final uplift is always
-/// capped below sticker cost.
-pub const SLOT_WEIGHTS_BPS: [i64; 4] = [10_000, 8_500, 7_000, 5_500];
+/// a sticker never promotes another sticker's weight. Five identical elite
+/// stickers fill every slot (sum 350% before the tier rate), and the final
+/// uplift is always capped below sticker cost.
+pub const SLOT_WEIGHTS_BPS: [i64; 5] = [10_000, 8_500, 7_000, 5_500, 4_000];
 /// Maximum display uplift as a fraction of the stickers' current reference sum
 /// (90%, strictly below replacement cost after fees/spread).
 pub const DISPLAY_UPLIFT_CAP_BPS: i64 = 9_000;
 /// Maximum cash-out/collateral sticker uplift as a fraction of actual sticker
 /// cost basis (90%), preventing buy-apply-buyback/credit loops.
 pub const CASHOUT_UPLIFT_CAP_BPS: i64 = 9_000;
-/// Four identical stickers filling all slots add 10% of the sticker sum before
-/// the hard display cap.
+/// Five identical stickers filling all eligible slots add 10% of the sticker
+/// sum before the hard display cap.
 pub const FULL_SET_BONUS_BPS: i64 = 1_000;
 
 /// Authored tier rate (bps) for one sticker reference value.
@@ -91,22 +109,58 @@ pub fn sticker_tier_rate_bps(world: &crate::world::World, sticker_sku: &str) -> 
     }
 }
 
+/// Weighted contribution of one applied sticker for a slot index.
+fn sticker_slot_part(value_cents: i64, rate_bps: i64, slot: usize) -> i64 {
+    let slot_weight = SLOT_WEIGHTS_BPS
+        .get(slot)
+        .copied()
+        .unwrap_or(SLOT_WEIGHTS_BPS[SLOT_WEIGHTS_BPS.len() - 1]);
+    let weighted = crate::valuation::mul_div_sat(value_cents, rate_bps, 10_000);
+    crate::valuation::mul_div_sat(weighted, slot_weight, 10_000)
+}
+
+/// Deterministic single-slot sticker uplift in cents for a sticker SKU at a
+/// given sticker value, reusing the same tier rate, slot weight and display
+/// cap as [`sticker_uplift_cents`]. Used by the T42 fundamental anchor without
+/// constructing an inventory instance.
+#[must_use]
+pub fn sticker_single_slot_uplift_cents(
+    world: &crate::world::World,
+    sticker_sku: &str,
+    sticker_value_cents: i64,
+) -> i64 {
+    if world.catalog.sku(sticker_sku).is_none() {
+        return 0;
+    }
+    let value = sticker_value_cents.max(1);
+    let rate = sticker_tier_rate_bps(world, sticker_sku).clamp(2_500, 9_000);
+    let raw = sticker_slot_part(value, rate, 0);
+    let cap = crate::valuation::mul_div_sat(value, DISPLAY_UPLIFT_CAP_BPS, 10_000);
+    raw.clamp(0, cap)
+}
+
 /// Deterministic display uplift for one instance's applied stickers.
 ///
-/// Formula: `sum(v_i * tier_rate_i * slot_weight_i / 1e8) + full_set_bonus`
-/// capped at 90% of `sum(v_i)`. `v_i` is the sticker's current reference FVM.
+/// Only legal stickers count: eligible weapon skins use slots `0..5`, knives,
+/// gloves and agents always value at zero, and out-of-range or duplicate legacy
+/// entries are ignored. Formula: `sum(v_i * tier_rate_i * slot_weight_i /
+/// 1e8) + full_set_bonus`, where the full-set bonus applies when all five slots
+/// hold the same sticker, capped at 90% of the legal sticker reference sum.
+/// `v_i` is the sticker's current reference FVM.
 #[must_use]
 pub fn sticker_uplift_cents(
     world: &crate::world::World,
     instance: &ItemInstance,
     _base_reference_cents: i64,
 ) -> i64 {
-    if instance.stickers.is_empty() {
+    let max_slots = usize::from(sticker_slots_for_instance(world, instance));
+    if max_slots == 0 {
         return 0;
     }
-    let mut stickers: Vec<&AppliedSticker> = instance.stickers.iter().collect();
-    stickers.sort_by_key(|sticker| sticker.slot);
-    let cfg_slots = usize::from(world.rules.crafting.stickers.max_slots.clamp(1, 4));
+    let stickers = legal_stickers(world, instance);
+    if stickers.is_empty() {
+        return 0;
+    }
     let mut sticker_sum = 0_i64;
     let mut raw = 0_i64;
     let first_sku = stickers.first().map(|sticker| sticker.sticker_sku.as_str());
@@ -117,21 +171,10 @@ pub fn sticker_uplift_cents(
         if Some(sticker.sticker_sku.as_str()) != first_sku {
             all_same = false;
         }
-        let slot = usize::from(sticker.slot);
-        if slot >= cfg_slots {
-            continue;
-        }
-        let slot_weight = SLOT_WEIGHTS_BPS
-            .get(slot)
-            .copied()
-            .unwrap_or(SLOT_WEIGHTS_BPS[3]);
         let rate = sticker_tier_rate_bps(world, &sticker.sticker_sku).clamp(2_500, 9_000);
-        let weighted = crate::valuation::mul_div_sat(value, rate, 10_000);
-        let slot_part = crate::valuation::mul_div_sat(weighted, slot_weight, 10_000);
-        raw = raw.saturating_add(slot_part);
+        raw = raw.saturating_add(sticker_slot_part(value, rate, usize::from(sticker.slot)));
     }
-    let count = stickers.len().min(cfg_slots);
-    if all_same && count >= cfg_slots && count > 0 {
+    if all_same && stickers.len() == max_slots {
         raw = raw.saturating_add(crate::valuation::mul_div_sat(
             sticker_sum,
             FULL_SET_BONUS_BPS,
@@ -151,12 +194,12 @@ pub fn sticker_cashout_uplift_cents(
     instance: &ItemInstance,
     base_reference_cents: i64,
 ) -> i64 {
-    if instance.stickers.is_empty() {
+    let legal = legal_stickers(world, instance);
+    if legal.is_empty() {
         return 0;
     }
     let display = sticker_uplift_cents(world, instance, base_reference_cents);
-    let basis: i64 = instance
-        .stickers
+    let basis: i64 = legal
         .iter()
         .map(|sticker| sticker.cost_basis_cents.max(0))
         .fold(0_i64, i64::saturating_add);
@@ -176,7 +219,8 @@ mod tests {
                     + SLOT_WEIGHTS_BPS[1]
                     + SLOT_WEIGHTS_BPS[2]
                     + SLOT_WEIGHTS_BPS[3]
-                    == 31_000
+                    + SLOT_WEIGHTS_BPS[4]
+                    == 35_000
             );
             assert!(DISPLAY_UPLIFT_CAP_BPS < 10_000);
             assert!(CASHOUT_UPLIFT_CAP_BPS < 10_000);

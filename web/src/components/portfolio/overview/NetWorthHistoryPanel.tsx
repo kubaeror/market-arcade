@@ -55,7 +55,12 @@ export function NetWorthHistoryPanel() {
           game-day boundary — the chart appears after your first recorded snapshot.
         </p>
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-3" aria-busy={historyQuery.isFetching && Boolean(data) ? true : undefined}>
+          {historyQuery.isFetching && data && (
+            <p role="status" className="text-micro text-warn">
+              Refreshing history — showing the last loaded samples…
+            </p>
+          )}
           <div className="grid gap-2 sm:grid-cols-3">
             <div className="rounded-card border border-line bg-bg/45 px-3 py-2">
               <p className="text-micro tracking-wide text-text3 uppercase">Latest net worth</p>

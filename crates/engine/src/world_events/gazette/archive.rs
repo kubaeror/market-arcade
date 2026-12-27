@@ -124,7 +124,7 @@ impl World {
         input: super::super::state::FirmReportInput,
         now_ms: i64,
     ) -> bool {
-        let Some(firm) = self.leagues.content.firm(&input.firm_id).cloned() else {
+        let Some(firm) = self.firm_profile(&input.firm_id) else {
             return false;
         };
         let serial = self.world_events.next_report_serial;

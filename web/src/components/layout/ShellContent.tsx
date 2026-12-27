@@ -1,4 +1,4 @@
-import { Suspense, useState, type ReactNode } from 'react'
+import { Suspense, useMemo, useState, type ReactNode } from 'react'
 import { Outlet } from 'react-router-dom'
 
 import type {
@@ -9,6 +9,7 @@ import type {
 } from '../../api/types'
 import { useBasket } from '../../context/basket'
 import { useVaultCart } from '../../context/vaultCart'
+import { useCatalogNames } from '../../hooks/useCatalogNames'
 import type { useOfflineReport } from '../../hooks/queries'
 import type { ConnectionState } from '../../hooks/useEventStream'
 import { lazyNamed } from '../../lib/lazyNamed'
@@ -68,6 +69,7 @@ const OfflineReportModal = lazyNamed<{
   onRetry: () => void
   onAck: () => void
   acking: boolean
+  names?: ReadonlyMap<string, string>
 }>(() => import('./OfflineReportModal'), 'OfflineReportModal')
 const OnboardingModal = lazyNamed<{
   open: boolean
@@ -194,6 +196,15 @@ export function ShellContent({
   const tourMounted = useEverOpened(tourOpen)
   const reportMounted = useEverOpened(reportOpen)
   const catchupMounted = useEverOpened(catchingUp)
+  const offlineReport = reportQuery.data?.report
+  const reportSkus = useMemo(
+    () => [
+      ...(offlineReport?.fills ?? []).map((fill) => fill.sku),
+      ...(offlineReport?.quiet_leaks ?? []).map((leak) => leak.sku),
+    ],
+    [offlineReport?.fills, offlineReport?.quiet_leaks],
+  )
+  const reportNames = useCatalogNames(reportSkus)
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -300,6 +311,7 @@ export function ShellContent({
           onRetry={() => void reportQuery.refetch()}
           onAck={ackReportIfNeeded}
           acking={acking}
+          names={reportNames}
         />
       </OverlaySlot>
       <OverlaySlot mounted={catchupMounted}>

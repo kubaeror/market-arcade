@@ -1101,7 +1101,24 @@ fn promo_purchase_guard_caps_give_value_active_expired_and_mixed_stacks() {
         later_line.promo_guard_cap_cents,
         Some(later_line.line_value_cents)
     );
-    assert!(later_line.line_value_cents <= expected_line);
+    // T40 derived prices move with world time; recompute the non-promo unit
+    // value at the later timestamp while the promo-purchase cap remains the
+    // permanent cost-basis guard.
+    let later_normal_unit = partner_line_value_cents(
+        &world,
+        PartnerModel::TradeDesk,
+        STICKER,
+        None,
+        1,
+        PartnerItemSide::PartnerReceives,
+    );
+    let later_expected_line = later_normal_unit.saturating_add(cap);
+    assert!(
+        later_line.line_value_cents <= later_expected_line,
+        "{} <= {}",
+        later_line.line_value_cents,
+        later_expected_line
+    );
     // A promo-purchased unique instance is likewise capped even after expiry.
     let instance_id = world
         .mint_instance(
@@ -1797,12 +1814,24 @@ fn validation_rejects_empty_duplicates_nontradables_locks_escrow_and_overflow() 
         assert_eq!(err.code(), expected);
     }
     // Shape mismatches: stackable give cannot use instance; unique receive
-    // cannot use sku; unique give cannot use stack.
+    // cannot use sku; unique give cannot use stack. Build a legacy malformed
+    // stackable-as-instance fixture directly (normal mint rejects it).
     let stack_instance = world
         .mint_instance(
-            &alice, STICKER, 100_000, None, None, 100, "test", None, None,
+            &alice,
+            CHEAP,
+            100_000,
+            Some("fn".to_string()),
+            Some("normal".to_string()),
+            100,
+            "test",
+            None,
+            None,
         )
-        .expect("stackable instance");
+        .expect("temporary unique fixture");
+    if let Some(instance) = world.inventory.instances.get_mut(&stack_instance) {
+        instance.sku = STICKER.to_string();
+    }
     assert_eq!(
         world
             .preview_shop_trade(
@@ -2221,12 +2250,12 @@ fn virtual_mode_mints_unique_slot_and_deducts_virtual_stack_stock() {
         .expect("execute");
     assert_eq!(result.purchased_instances.len(), 1);
     let new_instance_id = result.purchased_instances[0].clone();
-    assert_ne!(new_instance_id, offer_id);
+    assert_eq!(new_instance_id, offer_id);
     let minted = world
         .inventory
         .instances
         .get(&new_instance_id)
-        .expect("minted instance");
+        .expect("transferred house offer instance");
     assert_eq!(minted.owner_id, alice);
     assert_eq!(minted.sku, unique_sku);
     assert_eq!(minted.cost_basis_cents, unique_sale);

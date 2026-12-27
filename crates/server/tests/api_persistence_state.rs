@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use async_trait::async_trait;
 use axum::http::{Method, StatusCode};
 use common::{create_profile, select_profile, send_json, test_app_with_store, test_config};
-use engine::world::{World, initialize_new_world};
+use engine::world::initialize_new_world;
 use persistence::{MemoryWorldStore, StoreError, StoredWorld, WorldStore};
 use serde_json::json;
 use server::app::build_router;
@@ -142,16 +142,17 @@ fn assert_persisted_sub_tick_snapshot(
     expected_heartbeat: i64,
 ) {
     assert_eq!(stored.revision, pre_revision + 1);
-    assert_eq!(stored.state["revision"], json!(pre_revision + 1));
-    assert_eq!(stored.state["world_time_ms"], json!(expected_time));
-    assert_eq!(stored.state["last_clock_real_ms"], json!(target_real));
-    assert_eq!(stored.state["active_session"]["id"], json!(session_id));
-    assert_eq!(stored.state["active_session"]["speed"], json!(100));
+    let value = stored.decoded_value().expect("decode stored snapshot");
+    assert_eq!(value["revision"], json!(pre_revision + 1));
+    assert_eq!(value["world_time_ms"], json!(expected_time));
+    assert_eq!(value["last_clock_real_ms"], json!(target_real));
+    assert_eq!(value["active_session"]["id"], json!(session_id));
+    assert_eq!(value["active_session"]["speed"], json!(100));
     assert_eq!(
-        stored.state["active_session"]["last_heartbeat_ms"],
+        value["active_session"]["last_heartbeat_ms"],
         json!(expected_heartbeat)
     );
-    let decoded = World::from_snapshot_value(stored.state.clone()).expect("snapshot decodes");
+    let decoded = stored.decoded_world().expect("snapshot decodes");
     assert_eq!(decoded.world_time_ms, expected_time);
     assert_eq!(decoded.last_clock_real_ms, target_real);
     assert_eq!(
@@ -272,7 +273,10 @@ async fn failed_replace_world_keeps_old_snapshot_and_later_saves_succeed() {
         .expect("load")
         .expect("old world snapshot remains");
     assert_eq!(stored.revision, saved_revision);
-    assert_eq!(stored.state["profiles"][0]["id"], json!(alice));
+    assert_eq!(
+        stored.decoded_value().expect("decode stored snapshot")["profiles"][0]["id"],
+        json!(alice)
+    );
 
     // Subsequent mutations keep saving with increasing revisions.
     let bob = create_profile(&app, "Bob", "standard").await;
@@ -282,9 +286,10 @@ async fn failed_replace_world_keeps_old_snapshot_and_later_saves_succeed() {
         .expect("load")
         .expect("snapshot after mutation");
     assert!(after_mutation.revision > stored.revision);
-    let profiles = after_mutation.state["profiles"]
-        .as_array()
-        .expect("profiles array");
+    let after_value = after_mutation
+        .decoded_value()
+        .expect("decode stored snapshot");
+    let profiles = after_value["profiles"].as_array().expect("profiles array");
     assert!(profiles.iter().any(|profile| profile["id"] == json!(bob)));
     assert!(store.saves.load(Ordering::SeqCst) >= 2);
 }

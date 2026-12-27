@@ -39,6 +39,7 @@ const KEY_BASE: &str = "key-1385";
 const STICKER: &str = "sticker-34_stack";
 const UNIQUE: &str = "skin-24736fc09703_fn_normal";
 const HIDDEN_SKU: &str = "collectible-medal-test_stack";
+const NON_TRADABLE_UNIQUE_SKU: &str = "collectible-coin-test";
 const SOUVENIR_BASE: &str = "sticker-souvenir-test";
 const SOUVENIR_SKU: &str = "sticker-souvenir-test_stack";
 
@@ -66,6 +67,39 @@ fn fund_profile(world: &mut World, profile: &str, vault: i64, market: i64) {
     let profile = world.profile_mut(profile).expect("profile");
     profile.balances.vault_cents = vault;
     profile.balances.market_cents = market;
+}
+
+/// World containing a non-stackable, non-tradable collectible SKU for unique
+/// instance rejection tests without violating the supply ledger invariant
+/// (unique instances must target non-stackable SKUs).
+fn non_tradable_unique_world() -> (World, String) {
+    let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let mut catalog: Catalog = catalog;
+    let mut base = catalog
+        .base_item("collectible-874")
+        .expect("collectible base")
+        .clone();
+    base.id = "collectible-coin-test".to_string();
+    base.name = "Test Coin".to_string();
+    base.kind = Some("coin".to_string());
+    base.stackable = false;
+    let mut sku = catalog
+        .sku("collectible-874_stack")
+        .expect("collectible sku")
+        .clone();
+    sku.id = NON_TRADABLE_UNIQUE_SKU.to_string();
+    sku.base_id = "collectible-coin-test".to_string();
+    sku.display_name = "Test Coin".to_string();
+    sku.stackable = false;
+    catalog.base_items.push(base);
+    catalog.skus.push(sku);
+    let mut world =
+        initialize_new_world(&catalog, &content, &content.config, 730, T0).expect("world");
+    let alice = world
+        .create_profile("Alice", Difficulty::Casual, None, T0)
+        .expect("profile")
+        .id;
+    (world, alice)
 }
 
 fn hidden_collectible_world() -> World {
@@ -212,7 +246,7 @@ fn helpers_classify_tradability_retail_and_promo_eligibility() {
     let err = world.ensure_sku_tradable(KEY).expect_err("key rejected");
     assert!(matches!(err, WorldError::ItemNotTradable { ref sku } if sku == KEY));
     assert_eq!(err.code(), "item_not_tradable");
-    assert_eq!(err.to_string(), format!("item `{KEY}` is not tradable"));
+    assert_eq!(err.to_string(), "item is not tradable");
     assert!(matches!(
         world.ensure_sku_tradable("missing-sku"),
         Err(WorldError::InvalidSku(_))
@@ -313,8 +347,19 @@ fn vault_retail_allows_keys_at_normal_price_and_rejects_hidden_collectibles() {
         world.preview_buyback(&alice, &buyback),
         Err(WorldError::ItemNotTradable { .. })
     ));
-    let key_instance = world
-        .mint_instance(&alice, KEY, 100_000, None, None, 100, "test", None, None)
+    let (mut unique_world, unique_alice) = non_tradable_unique_world();
+    let key_instance = unique_world
+        .mint_instance(
+            &unique_alice,
+            NON_TRADABLE_UNIQUE_SKU,
+            100_000,
+            None,
+            None,
+            100,
+            "test",
+            None,
+            None,
+        )
         .expect("instance");
     let buyback_instance = BuybackRequest {
         items: vec![BuybackLineRequest {
@@ -325,7 +370,7 @@ fn vault_retail_allows_keys_at_normal_price_and_rejects_hidden_collectibles() {
         }],
     };
     assert!(matches!(
-        world.preview_buyback(&alice, &buyback_instance),
+        unique_world.preview_buyback(&unique_alice, &buyback_instance),
         Err(WorldError::ItemNotTradable { .. })
     ));
 
@@ -550,7 +595,8 @@ fn market_auto_buy_and_seed_reject_non_tradables_and_skip_bots_for_promo_sells()
         promo.end_at_ms + overhang + 1,
     ];
     // Non-profile automated buyer account with a resting bid above cap.
-    world.ensure_venue_account("bot:test_buyer");
+    engine::economy::ensure_funded_venue_seed_account(&mut world, "bot:test_buyer", T0)
+        .expect("explicit buyer funding");
     for phase in phases {
         world.world_time_ms = phase;
         let bot_bid = OrderRequest {
@@ -610,7 +656,7 @@ fn market_auto_buy_and_seed_reject_non_tradables_and_skip_bots_for_promo_sells()
 
 #[test]
 fn venues_reject_non_tradables_and_fix_partner_inventory_blank_rows() {
-    let (mut world, alice) = setup("Alice");
+    let (mut world, alice) = non_tradable_unique_world();
     let bob = world
         .create_profile("Bob", Difficulty::Casual, None, T0)
         .expect("profile")
@@ -665,7 +711,7 @@ fn venues_reject_non_tradables_and_fix_partner_inventory_blank_rows() {
     let partner_key_instance = world
         .mint_instance(
             &partner.actor_id,
-            KEY,
+            NON_TRADABLE_UNIQUE_SKU,
             100_000,
             None,
             None,
@@ -721,7 +767,17 @@ fn venues_reject_non_tradables_and_fix_partner_inventory_blank_rows() {
         Err(WorldError::ItemNotTradable { .. })
     ));
     let key_instance = world
-        .mint_instance(&alice, KEY, 100_000, None, None, 100, "test", None, None)
+        .mint_instance(
+            &alice,
+            NON_TRADABLE_UNIQUE_SKU,
+            100_000,
+            None,
+            None,
+            100,
+            "test",
+            None,
+            None,
+        )
         .expect("instance");
     let quiet_instance = QuietDealRequest {
         counterparty_id: Some(cp.id.clone()),
@@ -853,7 +909,17 @@ fn venues_reject_non_tradables_and_fix_partner_inventory_blank_rows() {
         .ads
         .insert(legacy_instance_ad.id.clone(), legacy_instance_ad.clone());
     let bob_key_instance = world
-        .mint_instance(&bob, KEY, 100_000, None, None, 100, "test", None, None)
+        .mint_instance(
+            &bob,
+            NON_TRADABLE_UNIQUE_SKU,
+            100_000,
+            None,
+            None,
+            100,
+            "test",
+            None,
+            None,
+        )
         .expect("instance");
     assert!(matches!(
         world.fulfill_wanted_ad(
@@ -944,7 +1010,7 @@ fn venues_reject_non_tradables_and_fix_partner_inventory_blank_rows() {
     let credit_key_instance = world
         .mint_instance(
             &credit_actor,
-            KEY,
+            NON_TRADABLE_UNIQUE_SKU,
             100_000,
             None,
             None,
@@ -1062,7 +1128,8 @@ fn a1_partner_channels_guard_promo_cost_basis_active_expired_and_post_overhang()
         .next()
         .expect("counterparty")
         .clone();
-    world.ensure_venue_account("bot_wanted_test");
+    engine::economy::ensure_funded_venue_seed_account(&mut world, "bot_wanted_test", T0)
+        .expect("explicit wanted bot funding");
     // Promo-purchased unique instance for instance-side coverage.
     let promo_instance = mint_promo_instance(&mut world, &alice, UNIQUE, 100_000);
     let instance_cap = guard_cap(&world, 100_000);
@@ -1119,6 +1186,7 @@ fn a1_partner_channels_guard_promo_cost_basis_active_expired_and_post_overhang()
                 label: cp.label.clone(),
                 side: QuietIndicationSide::Bid,
                 sku: STICKER.to_string(),
+                display_name: None,
                 stackable: true,
                 qty_total: 1,
                 qty_remaining: 1,
@@ -1244,7 +1312,8 @@ fn a1_partner_channels_guard_promo_cost_basis_active_expired_and_post_overhang()
 fn a1_lot_house_guard_caps_automated_bids_and_buy_now() {
     let (mut world, alice) = setup("Alice");
     let bot = "bot_lot_buyer".to_string();
-    world.ensure_venue_account(&bot);
+    engine::economy::ensure_funded_venue_seed_account(&mut world, &bot, T0)
+        .expect("explicit lot bot funding");
     fund_profile(&mut world, &alice, 50_000_000, 5_000_000);
     unlock(&mut world, &alice, ContactId::IrisChen, 3);
     let (promo, sale, _total) = buy_promo_stack(&mut world, &alice, STICKER, 6, 2);
@@ -1926,6 +1995,7 @@ fn mixed_promo_and_normal_stack_lots_are_guarded_per_lot_not_whole_qty() {
             label: cp.label.clone(),
             side: QuietIndicationSide::Bid,
             sku: HIGH_STACK.into(),
+            display_name: None,
             stackable: true,
             qty_total: 3,
             qty_remaining: 3,
@@ -1949,7 +2019,10 @@ fn mixed_promo_and_normal_stack_lots_are_guarded_per_lot_not_whole_qty() {
         )
         .expect("quiet mixed preview");
     let quiet_fvm = world.venue_unit_fvm_cents(HIGH_STACK, None).max(1);
-    let quiet_desired = engine::valuation::mul_div_sat(quiet_fvm, 15_000, 10_000).max(1);
+    let quiet_desired = world.automated_max_buy_price(
+        HIGH_STACK,
+        engine::valuation::mul_div_sat(quiet_fvm, 15_000, 10_000).max(1),
+    );
     let quiet_expected = quiet_desired
         .saturating_mul(2)
         .saturating_add(quiet_desired.min(promo_take_cap));
@@ -1960,7 +2033,8 @@ fn mixed_promo_and_normal_stack_lots_are_guarded_per_lot_not_whole_qty() {
     );
 
     // Wanted automated ad
-    world.ensure_venue_account("bot_wanted_mixed");
+    engine::economy::ensure_funded_venue_seed_account(&mut world, "bot_wanted_mixed", T0)
+        .expect("explicit wanted bot funding");
     let ad = world
         .create_actor_wanted_ad(
             "bot_wanted_mixed",
@@ -2091,6 +2165,7 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
         .expect("buy order");
     let buy_id = buy.order.id.clone();
     world.market.orders.get_mut(&buy_id).expect("order").sku = KEY.into();
+    world.market.rebuild_book_index();
 
     // Open sell order (stack escrow) on a non-tradable SKU.
     let sell = world
@@ -2115,6 +2190,7 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
             lot.sku = KEY.into();
         }
     }
+    world.market.rebuild_book_index();
 
     // Open iceberg (hidden reserve escrow) on a non-tradable SKU.
     let ice = world
@@ -2150,6 +2226,7 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
             lot.sku = KEY.into();
         }
     }
+    world.market.rebuild_book_index();
 
     // Ladder buy with cash escrow moved onto a non-tradable SKU.
     let ladder = world
@@ -2177,6 +2254,7 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
             world.market.orders.get_mut(&id).expect("child").sku = KEY.into();
         }
     }
+    world.market.rebuild_book_index();
 
     // Auto-buy rules targeting non-tradables.
     let buy_rule = |sku: Option<&str>, base: Option<&str>| AutoBuyRuleRequest {
@@ -2266,6 +2344,7 @@ fn hydration_cleanup_cancels_legacy_non_tradable_state_with_refunds_and_is_idemp
             label: cp.label.clone(),
             side: QuietIndicationSide::Bid,
             sku: KEY.into(),
+            display_name: None,
             stackable: true,
             qty_total: 2,
             qty_remaining: 2,
@@ -2562,6 +2641,7 @@ fn cleanup_returns_unique_order_escrow_quiet_stack_and_auction_bid() {
         Some(sell_id.as_str())
     );
     world.market.orders.get_mut(&sell_id).expect("order").sku = KEY.into();
+    world.market.rebuild_book_index();
 
     // Profile-initiated Quiet deal escrowing a stack, with give side moved to
     // a non-tradable SKU so cleanup must release the real escrow.
@@ -2851,11 +2931,12 @@ fn promo_credit_collateral_valuation_uses_guarded_market_value() {
     let (coll, market) = world.credit_account_collateral_values(&alice);
     assert_eq!(coll, result.collateral_value_cents);
     assert_eq!(market, result.collateral_market_value_cents);
+    let credit_limit = world.credit_summary(&alice).credit_limit_cents;
     let preview = world
         .preview_credit_borrow(
             &alice,
             &CreditBorrowRequest {
-                principal_cents: (result.collateral_value_cents / 2).saturating_add(1),
+                principal_cents: credit_limit.saturating_add(1),
                 ..CreditBorrowRequest::default()
             },
         )
@@ -2875,7 +2956,8 @@ fn promo_credit_collateral_valuation_uses_guarded_market_value() {
 fn legacy_lots_without_promo_metadata_stay_guarded_for_automated_buyers() {
     let (mut world, alice) = setup("Alice");
     let bot = "bot_legacy_lot_buyer".to_string();
-    world.ensure_venue_account(&bot);
+    engine::economy::ensure_funded_venue_seed_account(&mut world, &bot, T0)
+        .expect("explicit lot bot funding");
     fund_profile(&mut world, &alice, 50_000_000, 5_000_000);
     unlock(&mut world, &alice, ContactId::IrisChen, 3);
     // Instance legacy lot: inventory instance still carries promo flag/basis.

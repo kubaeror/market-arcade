@@ -8,10 +8,10 @@ use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use domain::catalog::Sku;
-use engine::items::stickers::sticker_previews_for_instance;
+use engine::items::stickers::sticker_previews_for_legal_instance;
 use engine::market::{Order, OrderSide};
 use engine::valuation::{TopOfBookSnapshot, mul_div_sat};
-use engine::vault::sku_is_floatless_unique;
+use engine::vault::{sku_bulk_purchasable, sku_is_floatless_unique};
 use engine::world::World;
 
 use crate::catalog_index::CatalogIndex;
@@ -19,7 +19,10 @@ use crate::dto::market::{MarketItemSummary, MarketItemsResponse};
 use crate::error::ApiError;
 use crate::float_view::FloatViewFields;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
-use crate::routes::market::{optional_viewer, query_bool, query_i64, query_u64};
+use crate::routes::market::{optional_viewer, query_bool, query_i64};
+use crate::routes::pagination::{
+    MAX_FILTER_QUERY_BYTES, encode_offset_cursor, parse_filter_query, parse_page_request,
+};
 use crate::state::AppState;
 
 /// Precomputes the cheapest open ask order per SKU in one pass over the book.
@@ -64,7 +67,9 @@ pub(crate) fn summary_for(
     let quote = world
         .quote_with_book(&sku.id, viewer, books)
         .map_err(ApiError::from)?;
-    let (bid_side, ask_side) = books.public_book(sku.id.as_str());
+    let depth = world
+        .market_depth_summary(&sku.id, viewer)
+        .map_err(ApiError::from)?;
     let base = index.base(sku.base_id.as_str());
     let rarity = index.rarity(sku.rarity.as_str());
     let category = index.category(sku.category.as_str());
@@ -89,6 +94,7 @@ pub(crate) fn summary_for(
         .and_then(|instance_id| world.inventory.instances.get(instance_id));
     let meta = world.catalog.sku(&sku.id);
     let floatless = meta.is_some_and(sku_is_floatless_unique);
+    let bulk_purchasable = meta.is_some_and(sku_bulk_purchasable);
     let raw_preview_float = preview_instance.map(|instance| instance.float_micro);
     let preview_float = FloatViewFields::for_sku(
         raw_preview_float,
@@ -104,8 +110,12 @@ pub(crate) fn summary_for(
         .and_then(|instance| instance.edition.clone())
         .or_else(|| sku.edition.clone());
     let preview_stickers = preview_instance
-        .map(|instance| sticker_previews_for_instance(world, &instance.stickers))
+        .map(|instance| sticker_previews_for_legal_instance(world, instance))
         .unwrap_or_default();
+    let sticker_slots = engine::items::stickers::sticker_slots_for_sku(&world.catalog, &sku.id);
+    let sticker_slots_used = preview_instance.map_or(0, |instance| {
+        engine::items::stickers::sticker_slots_used(world, instance)
+    });
     Ok(MarketItemSummary {
         sku: sku.id.clone(),
         base_id: sku.base_id.clone(),
@@ -136,10 +146,10 @@ pub(crate) fn summary_for(
         fvm_cents: quote.fvm_cents,
         confidence_bps: quote.confidence_bps,
         last_price_cents: quote.last_price_cents,
-        best_bid_cents: quote.best_bid_cents,
-        best_bid_qty: bid_side.map(|(_, qty)| qty),
-        best_ask_cents: quote.best_ask_cents,
-        best_ask_qty: ask_side.map(|(_, qty)| qty),
+        best_bid_cents: depth.best_bid_cents.or(quote.best_bid_cents),
+        best_bid_qty: depth.best_bid_qty,
+        best_ask_cents: depth.best_ask_cents.or(quote.best_ask_cents),
+        best_ask_qty: depth.best_ask_qty,
         mid_cents: quote.mid_cents,
         spread_bps: quote.spread_bps,
         change_24h_bps: quote.change_24h_bps,
@@ -166,8 +176,18 @@ pub(crate) fn summary_for(
         preview_wear,
         preview_edition,
         preview_stickers,
+        sticker_slots,
+        sticker_slots_free: sticker_slots.saturating_sub(sticker_slots_used),
         delivery_lock_ms: world.purchase_lock_ms(),
         promo_purchase: false,
+        bulk_purchasable,
+        best_bid_source: depth.best_bid_source,
+        best_ask_source: depth.best_ask_source,
+        bid_depth_units: depth.bid_depth_units,
+        ask_depth_units: depth.ask_depth_units,
+        bid_level_count: depth.bid_level_count,
+        ask_level_count: depth.ask_level_count,
+        offer_count: depth.offer_count,
     })
 }
 
@@ -192,6 +212,8 @@ struct MarketListFilters {
     sort: String,
     page: usize,
     per_page: usize,
+    offset: usize,
+    cursor: Option<String>,
 }
 
 /// Normalizes sticker taxonomy filter values to catalog tag vocabulary
@@ -214,10 +236,20 @@ fn normalize_taxonomy_value(raw: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-fn taxonomy_filter(query: &BTreeMap<String, String>, key: &str) -> Option<String> {
-    query
-        .get(key)
-        .map(|value| normalize_taxonomy_value(value).unwrap_or_default())
+fn taxonomy_filter(
+    query: &BTreeMap<String, String>,
+    key: &str,
+) -> Result<Option<String>, ApiError> {
+    if !query.contains_key(key) {
+        return Ok(None);
+    }
+    let bounded = parse_filter_query(query, key, MAX_FILTER_QUERY_BYTES)?;
+    Ok(Some(
+        bounded
+            .as_deref()
+            .and_then(normalize_taxonomy_value)
+            .unwrap_or_default(),
+    ))
 }
 
 fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilters, ApiError> {
@@ -244,25 +276,22 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
             format!("unknown sort `{sort}`"),
         ));
     }
+    let page_request = parse_page_request(query, 24, 100)?;
     Ok(MarketListFilters {
-        search: query
-            .get("search")
-            .map(|value| value.trim().to_lowercase())
-            .filter(|value| !value.is_empty()),
-        category: query.get("category").map(|value| value.trim().to_string()),
-        rarity: query.get("rarity").map(|value| value.trim().to_string()),
-        collection: query
-            .get("collection")
-            .map(|value| value.trim().to_string()),
-        wear: query.get("wear").map(|value| value.trim().to_string()),
-        edition: query.get("edition").map(|value| value.trim().to_string()),
-        sticker_type: taxonomy_filter(query, "sticker_type"),
+        search: parse_filter_query(query, "search", MAX_FILTER_QUERY_BYTES)?
+            .map(|value| value.to_lowercase()),
+        category: parse_filter_query(query, "category", MAX_FILTER_QUERY_BYTES)?,
+        rarity: parse_filter_query(query, "rarity", MAX_FILTER_QUERY_BYTES)?,
+        collection: parse_filter_query(query, "collection", MAX_FILTER_QUERY_BYTES)?,
+        wear: parse_filter_query(query, "wear", MAX_FILTER_QUERY_BYTES)?,
+        edition: parse_filter_query(query, "edition", MAX_FILTER_QUERY_BYTES)?,
+        sticker_type: taxonomy_filter(query, "sticker_type")?,
         // Presence of the primary key wins even when blank (matches no tag);
         // the `effect` alias is only consulted when `sticker_effect` is absent.
-        sticker_effect: taxonomy_filter(query, "sticker_effect")
-            .or_else(|| taxonomy_filter(query, "effect")),
-        tournament: taxonomy_filter(query, "tournament"),
-        team: taxonomy_filter(query, "team"),
+        sticker_effect: taxonomy_filter(query, "sticker_effect")?
+            .or(taxonomy_filter(query, "effect")?),
+        tournament: taxonomy_filter(query, "tournament")?,
+        team: taxonomy_filter(query, "team")?,
         min_price: query_i64(query, "price_min_cents")?,
         max_price: query_i64(query, "price_max_cents")?,
         float_min: query_i64(query, "float_min_micro")?,
@@ -271,9 +300,10 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
         only_with_orders: query_bool(query, "only_with_orders")?,
         only_listed: query_bool(query, "only_listed")? || query_bool(query, "has_ask")?,
         sort,
-        page: usize::try_from(query_u64(query, "page")?.unwrap_or(1).max(1)).unwrap_or(1),
-        per_page: usize::try_from(query_u64(query, "per_page")?.unwrap_or(24).clamp(1, 100))
-            .unwrap_or(24),
+        page: page_request.page,
+        per_page: page_request.limit,
+        offset: page_request.offset,
+        cursor: page_request.cursor,
     })
 }
 
@@ -309,6 +339,8 @@ fn etag_for(
         .field("sort", filters.sort.as_str())
         .field("page", filters.page.to_string())
         .field("per_page", filters.per_page.to_string())
+        .field("offset", filters.offset.to_string())
+        .opt_field("cursor", filters.cursor.clone())
         .finish()
 }
 
@@ -544,12 +576,12 @@ pub(super) async fn list_items(
         if !static_filters_match(index, sku, &filters) {
             continue;
         }
-        let (bid_side, ask_side) = books.public_book(sku.id.as_str());
-        let best_bid_cents = bid_side.map(|(price, _)| price);
-        let best_ask_cents = ask_side.map(|(price, _)| price);
-        let reference_price_cents = world
-            .market_reference_price(&sku.id)
+        let lite = world
+            .quote_lite_with_book(&sku.id, viewer.as_deref(), &books)
             .map_err(ApiError::from)?;
+        let best_bid_cents = lite.best_bid_cents;
+        let best_ask_cents = lite.best_ask_cents;
+        let reference_price_cents = lite.reference_price_cents;
         let discount_bps = best_ask_cents.and_then(|ask| {
             if reference_price_cents > 0 {
                 Some(mul_div_sat(
@@ -563,9 +595,6 @@ pub(super) async fn list_items(
         });
         let (_, spread_bps) = engine::market::mid_and_spread(best_bid_cents, best_ask_cents);
         let (volume_24h_qty, volume_24h_gross_cents) = if needs_volume {
-            let lite = world
-                .quote_lite_with_book(&sku.id, viewer.as_deref(), &books)
-                .map_err(ApiError::from)?;
             (lite.volume_24h_qty, lite.volume_24h_gross_cents)
         } else {
             (0, 0)
@@ -592,13 +621,12 @@ pub(super) async fn list_items(
     }
     sort_market_rows(&mut rows, &filters.sort);
     let total = rows.len();
-    let start = filters
-        .page
-        .saturating_sub(1)
-        .saturating_mul(filters.per_page);
+    let start = filters.offset.min(total);
+    let end = start.saturating_add(filters.per_page).min(total);
+    let next_cursor = (end < total).then(|| encode_offset_cursor(end));
     let cheapest_asks = cheapest_asks_by_sku(&world);
-    let mut items = Vec::with_capacity(total.saturating_sub(start).min(filters.per_page));
-    for row in rows.iter().skip(start).take(filters.per_page) {
+    let mut items = Vec::with_capacity(end.saturating_sub(start));
+    for row in rows.iter().take(end).skip(start) {
         let cheapest_ask = cheapest_asks.get(row.sku.id.as_str()).copied();
         items.push(summary_for(
             index,
@@ -617,6 +645,7 @@ pub(super) async fn list_items(
             page: filters.page,
             per_page: filters.per_page,
             total_pages,
+            next_cursor,
             revision: world.revision,
             world_time_ms: world.world_time_ms,
         })

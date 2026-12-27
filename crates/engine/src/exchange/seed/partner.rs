@@ -116,7 +116,8 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
         ));
     }
     for (actor, stack_count, unique_count, base_qty, lock_count) in actors {
-        world.ensure_venue_account(&actor);
+        let now_ms = world.world_time_ms;
+        crate::economy::ensure_funded_venue_seed_account(world, &actor, now_ms)?;
         let mut rng = StreamRng::derive(world.seed, PARTNER_SEED_LABEL, fnv1a(actor.as_bytes()));
         let existing_stack_skus: BTreeSet<String> = world
             .inventory
@@ -272,11 +273,10 @@ pub fn ensure_partner_bot_assortment(world: &mut crate::world::World) -> Result<
                 if chosen.is_empty() {
                     continue;
                 }
-                let needs_stickers = world
-                    .inventory
-                    .instances
-                    .get(id)
-                    .is_some_and(|instance| instance.stickers.is_empty());
+                let needs_stickers = world.inventory.instances.get(id).is_some_and(|instance| {
+                    crate::items::stickers::sticker_slots_for_sku(&world.catalog, &instance.sku) > 0
+                        && crate::items::stickers::legal_stickers(world, instance).is_empty()
+                });
                 if needs_stickers {
                     let applied_at_ms = world.world_time_ms;
                     crate::items::stickers::apply_seed_stickers(world, id, &chosen, applied_at_ms)?;

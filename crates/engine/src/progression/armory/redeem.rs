@@ -149,6 +149,7 @@ pub fn redeem_armory_offer(
             "actor id must not be empty".to_string(),
         )));
     }
+    world.ensure_actor_can_act(actor_id)?;
     let is_profile = world.profile(actor_id).is_some();
     if is_profile {
         let profile = world.profile(actor_id).ok_or(WorldError::ProfileNotFound)?;
@@ -211,8 +212,13 @@ pub fn redeem_armory_offer(
         .armory_state_for(actor_id)
         .map_or(1, |state| state.next_redemption_serial);
     let minted_qty = offer.qty.max(1);
+    // Validate actor state is mutable before minting; mint_offer_reward either
+    // fails before any ledger/inventory mutation or completes infallibly, so
+    // no full-inventory rollback snapshot is required.
+    world.ensure_armory_state_mut(actor_id)?;
     let (instance_id, stack_id, cost_basis_cents, unlock_at_ms) =
         mint_offer_reward(world, actor_id, &offer, redemption_serial)?;
+    world.record_fundamental_flow(&offer.sku, minted_qty, 0, cost_basis_cents);
     let world_time_ms = world.world_time_ms;
     let redemption = {
         let state = world.ensure_armory_state_mut(actor_id)?;

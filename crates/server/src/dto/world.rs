@@ -345,6 +345,26 @@ pub struct MarkNotificationsReadRequest {
     pub all: bool,
 }
 
+/// Response for `GET /api/me/notifications`.
+#[derive(Debug, Serialize)]
+pub struct NotificationsResponse {
+    /// Notification rows newest first.
+    pub items: Vec<NotificationDto>,
+    /// Total notifications matching filters (ignoring the cursor).
+    pub total: usize,
+    /// Effective page limit.
+    pub limit: usize,
+    /// Opaque cursor for the next older page, when more remain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    /// Unread notifications for the active profile.
+    pub unread_count: usize,
+    /// World revision.
+    pub revision: u64,
+    /// World game time.
+    pub world_time_ms: i64,
+}
+
 /// Response for notification mark-read routes.
 #[derive(Debug, Serialize)]
 pub struct MarkNotificationsReadResponse {

@@ -15,11 +15,15 @@ pub mod auto_buy;
 pub mod catalog_index;
 pub mod codes;
 pub mod contacts;
+pub mod cow;
+pub use cow::CowSlotIdentity;
 pub mod credit;
+pub mod economy;
 pub mod error;
 pub mod exchange;
 pub mod games;
 pub mod idempotency;
+pub mod invariants;
 pub mod inventory;
 pub mod items;
 pub mod ledger;
@@ -29,6 +33,7 @@ pub mod mib;
 pub mod office;
 pub mod predictions;
 pub mod profile;
+pub mod profile_preferences;
 pub mod progression;
 pub mod quiet;
 pub mod sim;
@@ -47,7 +52,10 @@ pub mod world_events;
 
 pub use codes::{Code, CodeRedeemOutcome, NewCode};
 pub use error::{EngineErrorInfo, WorldError};
-pub use inventory::{InventoryState, ItemInstance, ItemStack, StackLot, StackMintSpec};
+pub use inventory::{
+    InventoryState, ItemInstance, ItemStack, StackLot, StackMintSpec, SupplyLedger,
+    SupplyOwnerBucket,
+};
 pub use ledger::{LedgerEntry, LedgerKind};
 pub use profile::{Avatar, Balances, Profile, compute_net_worth_basic};
 pub use world::{

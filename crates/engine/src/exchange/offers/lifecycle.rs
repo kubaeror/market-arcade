@@ -15,6 +15,7 @@ impl crate::world::World {
         offer_id: &str,
         now_ms: i64,
     ) -> Result<ExchangeOffer, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let offer = self
             .exchange
             .offers
@@ -70,6 +71,7 @@ impl crate::world::World {
         offer_id: &str,
         reason: Option<&str>,
     ) -> Result<ExchangeOffer, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let offer = self
             .exchange
             .offers
@@ -110,6 +112,7 @@ impl crate::world::World {
         profile_id: &str,
         offer_id: &str,
     ) -> Result<ExchangeOffer, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let offer = self
             .exchange
             .offers
@@ -146,6 +149,7 @@ impl crate::world::World {
         request: &ExchangeOfferRequest,
         now_ms: i64,
     ) -> Result<ExchangeOffer, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let old = self
             .exchange
             .offers

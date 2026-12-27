@@ -26,6 +26,7 @@ import { InlineError } from '../../components/ui/States'
 import { BattleCasePicker } from '../../components/games/BattleCasePicker'
 import { BattleModeSelector } from '../../components/games/BattleModeSelector'
 import { BattleSeatReveal } from '../../components/games/BattleSeatReveal'
+import { GameAutoSellSummary } from '../../components/games/GameAutoSellSummary'
 import { GameResultActions } from '../../components/games/GameResultActions'
 
 const MAX_CASES = 5
@@ -40,7 +41,12 @@ function resultOutcomeRefs(result: BattleResultResponse): GameOutcomeRef[] {
       kind: entry.outcome.kind,
       item_id: entry.outcome.item_id,
       sku: entry.outcome.sku,
+      display_name: entry.outcome.display_name,
       estimated_value_cents: entry.outcome.estimated_value_cents,
+      roll_bps: entry.outcome.roll_bps,
+      float_micro: entry.outcome.float_micro,
+      pattern_tier: entry.outcome.pattern_tier,
+      pattern_seed: entry.outcome.pattern_seed,
     })),
   )
 }
@@ -498,6 +504,10 @@ export function GamesBattlesPage() {
               {playerWon && (
                 <div className="space-y-1.5">
                   <h3 className="text-xs font-semibold text-text">Result actions</h3>
+                  <GameAutoSellSummary
+                    autoSell={result.auto_sell}
+                    nameForSku={(sku) => lookup.get(sku)?.name}
+                  />
                   <GameResultActions
                     key={result.record_id}
                     outcomes={resultOutcomes}
@@ -505,6 +515,8 @@ export function GamesBattlesPage() {
                       preferencesQuery.data?.auto_sell_threshold_cents ?? null
                     }
                     worldTimeMs={result.world_time_ms}
+                    nameForSku={(sku) => lookup.get(sku)?.name}
+                    autoSell={result.auto_sell}
                   />
                 </div>
               )}

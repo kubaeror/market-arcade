@@ -18,6 +18,7 @@ impl crate::world::World {
         request: &PredictionTradeRequest,
         now_ms: i64,
     ) -> Result<PredictionTradeResult, WorldError> {
+        self.ensure_actor_can_act(actor_id)?;
         if let Some(profile) = self.profile(actor_id)
             && profile.retired
         {
@@ -52,7 +53,14 @@ impl crate::world::World {
                 now_ms,
             )?;
             if fee > 0 {
-                self.house_record_fee(fee);
+                crate::economy::house_collect_fee(
+                    self,
+                    fee,
+                    Some(market.id.clone()),
+                    "Prediction market fee",
+                    now_ms,
+                )?;
+                self.record_fee_paid(actor_id, fee);
             }
             let (shares, new_yes, new_no) = buy_quote(
                 market.yes_reserve_micro,
@@ -123,7 +131,14 @@ impl crate::world::World {
                 );
             }
             if fee > 0 {
-                self.house_record_fee(fee);
+                crate::economy::house_collect_fee(
+                    self,
+                    fee,
+                    Some(market.id.clone()),
+                    "Prediction market fee",
+                    now_ms,
+                )?;
+                self.record_fee_paid(actor_id, fee);
             }
             realized = net.saturating_sub(basis_removed);
             if let Some(stored) = self.predictions.markets.get_mut(&market.id) {

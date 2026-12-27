@@ -7,10 +7,7 @@ use std::collections::BTreeSet;
 
 use domain::Wallet;
 
-use super::{
-    BotFirm, archetype_cadence, fnv1a_local, regime_risk_multiplier_bps,
-    regime_spread_multiplier_bps,
-};
+use super::{BotFirm, fnv1a_local, regime_risk_multiplier_bps, regime_spread_multiplier_bps};
 use crate::market::OrderSide;
 use crate::market::requests::OrderRequest;
 use crate::valuation::mul_div_sat;
@@ -24,10 +21,18 @@ impl World {
             let market = account.market_cents.max(0);
             self.market.actor_cash.insert(actor_id.to_string(), market);
         } else if let Some(market) = self.market.actor_cash.get(actor_id).copied() {
-            self.ensure_venue_account(actor_id);
-            if let Some(account) = self.venue_accounts.accounts.get_mut(actor_id) {
-                account.market_cents = market.max(0);
-            }
+            // Adopt a legacy mirror-only actor into an explicit zero-origin
+            // venue account without creating new money.
+            self.venue_accounts.accounts.insert(
+                actor_id.to_string(),
+                crate::venues::ActorVenueAccount {
+                    market_cents: market.max(0),
+                    vault_cents: 0,
+                },
+            );
+            self.market
+                .actor_cash
+                .insert(actor_id.to_string(), market.max(0));
         }
     }
 
@@ -41,94 +46,22 @@ impl World {
         self.market.actor_cash.insert(actor_id.to_string(), market);
     }
 
-    pub(crate) fn bot_inventory_value_cents(&self, actor_id: &str) -> i64 {
-        let mut total = 0i64;
-        let owned_instances: Vec<&crate::inventory::ItemInstance> =
-            if let Some(ids) = self.indexed_owned_instance_ids(actor_id) {
-                ids.filter_map(|id| self.inventory.instances.get(id))
-                    .collect()
-            } else {
-                self.inventory
-                    .instances
-                    .values()
-                    .filter(|instance| instance.owner_id == actor_id)
-                    .collect()
-            };
-        for instance in owned_instances {
-            total = total.saturating_add(
-                crate::vault::pricing::instance_cashout_value_cents(self, instance).max(1),
-            );
-        }
-        let owned_stacks: Vec<&crate::inventory::ItemStack> =
-            if let Some(ids) = self.indexed_owned_stack_ids(actor_id) {
-                ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
-            } else {
-                self.inventory
-                    .stacks
-                    .values()
-                    .filter(|stack| stack.owner_id == actor_id)
-                    .collect()
-            };
-        for stack in owned_stacks {
-            if stack.qty > 0 {
-                let unit = crate::vault::pricing::stack_unit_value_cents(self, &stack.sku).max(1);
-                total = total.saturating_add(
-                    unit.saturating_mul(i64::try_from(stack.qty).unwrap_or(i64::MAX)),
-                );
-            }
-        }
-        total
-    }
-
-    pub(crate) fn bot_order_escrow_cents(&self, actor_id: &str) -> i64 {
-        self.market
-            .orders
-            .values()
-            .filter(|order| {
-                order.owner_id == actor_id
-                    && order.status.is_open()
-                    && order.kind == crate::market::OrderKind::Limit
-                    && order.side == OrderSide::Buy
-            })
-            .map(|order| {
-                order.escrow.cash_cents.max(
-                    order
-                        .price_cents
-                        .unwrap_or(0)
-                        .saturating_mul(i64::try_from(order.remaining_qty).unwrap_or(i64::MAX)),
-                )
-            })
-            .fold(0i64, i64::saturating_add)
-    }
-
-    /// Accurate bot net worth using venue balances, open buy escrow, FVM of
-    /// owned inventory, prediction marks and outstanding credit debt.
+    /// Accurate live bot net worth from the shared [`crate::economy::AgentFinancials`]
+    /// projection (venue balances, open buy escrow, inventory FVM, prediction
+    /// marks and outstanding credit debt).
     #[must_use]
     pub fn bot_net_worth_cents(&self, actor_id: &str) -> i64 {
-        let (market, vault) = self.bot_balances_cents(actor_id);
-        let debt = self
-            .credit
-            .accounts
-            .get(actor_id)
-            .and_then(|account| account.loan.as_ref())
-            .map_or(0, |loan| {
-                loan.debt_cents()
-                    .saturating_add(Self::credit_pending_interest(loan, self.world_time_ms))
-            });
-        market
-            .saturating_add(vault)
-            .saturating_add(self.bot_order_escrow_cents(actor_id))
-            .saturating_add(self.bot_inventory_value_cents(actor_id))
-            .saturating_add(self.prediction_position_value_cents(actor_id))
-            .saturating_sub(debt)
+        self.agent_financials(actor_id)
+            .map_or(0, |financials| financials.net_worth_cents)
     }
 
     pub(crate) fn bot_note_action(&mut self, firm_id: &str, tick_end_ms: i64) {
+        let tick = u64::try_from(tick_end_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
         if let Some(bot) = self.bots.bots.get_mut(firm_id) {
-            bot.memory.last_action_tick =
-                Some(u64::try_from(tick_end_ms / self.rules.tick_ms.max(1)).unwrap_or(0));
+            bot.memory.last_action_tick = Some(tick);
             bot.memory.observations = bot.memory.observations.saturating_add(1);
         }
+        self.bot_model_note_decision(firm_id, tick);
         self.bots.total_actions = self.bots.total_actions.saturating_add(1);
     }
 
@@ -192,9 +125,6 @@ impl World {
             }
             self.bot_book_cache_note_placed(&outcome.order.id);
             self.bot_book_cache_note_trades(&outcome.trades);
-            if !outcome.trades.is_empty() {
-                self.bot_note_action(firm_id, now_ms);
-            }
             true
         } else {
             if is_buy {
@@ -208,7 +138,14 @@ impl World {
     /// pay more for a SKU than the storefront's own promo quote (suppresses
     /// guaranteed promo→market/wanted flips while promos remain attractive).
     pub(crate) fn bot_promo_aware_max_buy_price(&self, sku: &str, desired_max_cents: i64) -> i64 {
-        self.promo_aware_max_buy_price(sku, desired_max_cents)
+        self.automated_max_buy_price(sku, desired_max_cents)
+    }
+
+    /// Caps bot sell prices only on promo-affected SKUs (active promo sale or
+    /// post-promo cooling ramp) so spreads stay bounded without extending the
+    /// cross-venue automated buy cap to every retail-sellable ask.
+    pub(crate) fn bot_promo_aware_max_sell_price(&self, sku: &str, desired_cents: i64) -> i64 {
+        self.promo_aware_max_buy_price(sku, desired_cents)
     }
 
     /// Taker IOC order with a strict weekly budget pre-check.
@@ -274,7 +211,6 @@ impl World {
                 self.bot_refund_budget(firm_id, required.saturating_sub(gross).max(0));
             }
             if filled_qty > 0 {
-                self.bot_note_action(firm_id, now_ms);
                 let _ = crate::progression::armory::earn_armory_xp(
                     self,
                     &firm.actor_id,
@@ -282,6 +218,22 @@ impl World {
                     crate::progression::armory::XP_MARKET_FILL,
                     now_ms,
                 );
+                // T43 realized-outcome learning: average fill edge vs current
+                // public FVM, bounded and deterministic.
+                let avg_price = if filled_qty > 0 {
+                    gross / i64::try_from(filled_qty).unwrap_or(1).max(1)
+                } else {
+                    0
+                };
+                let fair = self.sku_fvm_cents(sku).max(1);
+                let edge_bps = if side == "buy" {
+                    crate::valuation::mul_div_sat(fair.saturating_sub(avg_price), 10_000, fair)
+                } else {
+                    crate::valuation::mul_div_sat(avg_price.saturating_sub(fair), 10_000, fair)
+                }
+                .clamp(-2_000, 2_000);
+                let tick = u64::try_from(now_ms / self.rules.tick_ms.max(1)).unwrap_or(0);
+                let _ = self.record_agent_realized_outcome(firm_id, sku, edge_bps, tick);
                 true
             } else {
                 false
@@ -302,7 +254,16 @@ impl World {
         let current_week = crate::progression::time::week_index(now_ms);
         let mut refund = 0i64;
         let mut count = 0usize;
-        for order in self.market.orders.values() {
+        for order_id in self
+            .market
+            .book_index
+            .open_ids_for_owner(&firm.actor_id)
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            let Some(order) = self.market.orders.get(&order_id) else {
+                continue;
+            };
             if order.owner_id != firm.actor_id || !order.status.is_open() {
                 continue;
             }
@@ -451,14 +412,8 @@ impl World {
         if self.preview_buyback(&firm.actor_id, &request).is_err() {
             return false;
         }
-        match self.execute_buyback(&firm.actor_id, &request, now_ms) {
-            Ok(result) => {
-                self.bot_note_action(firm_id, now_ms);
-                let _ = result;
-                true
-            }
-            Err(_) => false,
-        }
+        self.execute_buyback(&firm.actor_id, &request, now_ms)
+            .is_ok()
     }
 
     pub(crate) fn bot_inventory_delta_after_trade(
@@ -467,8 +422,7 @@ impl World {
         actor_id: &str,
         now_ms: i64,
     ) -> bool {
-        let _ = actor_id;
-        self.bot_note_action(firm_id, now_ms);
+        let _ = (firm_id, actor_id);
         let _ = crate::progression::armory::earn_armory_xp(
             self,
             actor_id,
@@ -481,5 +435,6 @@ impl World {
 }
 
 mod market;
+mod models;
 mod orchestrate;
 mod strategy;

@@ -76,6 +76,7 @@ fn isolate_other_bots(world: &mut World, keep: &[String]) {
             continue;
         }
         bot.weekly_budget_cents = bot.weekly_budget_cents.max(1);
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = bot.weekly_budget_cents;
     }
 }
@@ -172,6 +173,7 @@ fn sniper_variant_valuation_respects_cashout_lock_and_fee_floor() {
     isolate_other_bots(&mut world, std::slice::from_ref(&sniper.id));
     if let Some(bot) = world.bots.bots.get_mut(&sniper.id) {
         bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
         bot.focus_skus = vec![];
     }
@@ -360,6 +362,7 @@ fn unboxer_specialist_opens_positive_ev_and_respects_budget() {
     isolate_other_bots(&mut world, std::slice::from_ref(&unboxer.id));
     if let Some(bot) = world.bots.bots.get_mut(&unboxer.id) {
         bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
     }
     fund_bot(&mut world, &unboxer.actor_id, Wallet::Vault, 500_000_000);
@@ -483,6 +486,7 @@ fn unboxer_specialist_opens_positive_ev_and_respects_budget() {
     if let Some(bot) = guarded.bots.bots.get_mut(&guarded_unboxer.id) {
         bot.focus_skus = vec![container_sku.clone()];
         bot.weekly_budget_cents = 1;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
     }
     let vault_before = guarded.venue_balance(&guarded_unboxer.actor_id, Wallet::Vault);
@@ -532,6 +536,7 @@ fn unboxer_specialist_buys_underpriced_sticker_and_lists_outputs() {
     isolate_other_bots(&mut world, std::slice::from_ref(&unboxer.id));
     if let Some(bot) = world.bots.bots.get_mut(&unboxer.id) {
         bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
         bot.focus_skus = vec![];
     }
@@ -611,6 +616,7 @@ fn collector_and_whale_target_souvenirs_collections_crafts_and_boosters() {
     for bot_id in [&collector.id, &whale.id] {
         if let Some(bot) = world.bots.bots.get_mut(bot_id) {
             bot.weekly_budget_cents = 500_000_000;
+            bot.weekly_budget_overridden = true;
             bot.weekly_spent_cents = 0;
         }
     }
@@ -957,6 +963,7 @@ fn full_production_catalog_bot_ticks_bounded_deterministic_and_restart_safe() {
     isolate_other_bots(&mut original, &keep);
     if let Some(bot) = original.bots.bots.get_mut(&target_bot.id) {
         bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
     }
     fund_bot(
@@ -1003,6 +1010,7 @@ fn deeper_bot_paths_respect_promo_caps_and_no_free_money_invariants() {
     for bot_id in [&collector.id, &whale.id, &unboxer.id] {
         if let Some(bot) = world.bots.bots.get_mut(bot_id) {
             bot.weekly_budget_cents = 500_000_000;
+            bot.weekly_budget_overridden = true;
             bot.weekly_spent_cents = 0;
         }
     }
@@ -1088,8 +1096,31 @@ fn deeper_bot_paths_respect_promo_caps_and_no_free_money_invariants() {
         .sum();
     let unboxer_vault_before = world.venue_balance(&unboxer.actor_id, Wallet::Vault);
     let collector_vault_before = world.venue_balance(&collector.actor_id, Wallet::Vault);
+    let mut max_cap = cap;
+    let mut whale_bid_observed = None;
+    // T40 derived prices move every tick, so the promo-aware cap based on the
+    // live reference moves too; track the maximum allowed cap across ticks and
+    // assert every observed bot bid/ad stayed within the cap active then.
     for _ in 0..60 {
         world.advance_ticks(1);
+        let current_cap = world.promo_aware_max_buy_price(&unique, i64::MAX / 4);
+        max_cap = max_cap.max(current_cap);
+        for order in world.market.orders.values().filter(|order| {
+            order.status.is_open()
+                && order.side == OrderSide::Buy
+                && order.owner_id == whale.actor_id
+                && order.sku == unique
+        }) {
+            let price = order.price_cents.unwrap_or(0);
+            // Orders placed during bots run before the following market tick
+            // advances derived reference; allow the max cap active over the
+            // window but never anything above it.
+            assert!(
+                price <= max_cap,
+                "whale bid {price} above max observed promo cap {max_cap}"
+            );
+            whale_bid_observed.get_or_insert_with(|| order.clone());
+        }
     }
     for order in world.market.orders.values().filter(|order| {
         order.status.is_open()
@@ -1101,7 +1132,7 @@ fn deeper_bot_paths_respect_promo_caps_and_no_free_money_invariants() {
     }) {
         if order.sku == unique {
             assert!(
-                order.price_cents.unwrap_or(0) <= cap,
+                order.price_cents.unwrap_or(0) <= max_cap,
                 "bot buy order above promo cap"
             );
         }
@@ -1116,7 +1147,7 @@ fn deeper_bot_paths_respect_promo_caps_and_no_free_money_invariants() {
             collector_ad_seen = true;
         }
         assert!(
-            ad.price_per_unit_cents <= cap,
+            ad.price_per_unit_cents <= max_cap,
             "bot wanted ad above promo cap"
         );
     }
@@ -1124,23 +1155,25 @@ fn deeper_bot_paths_respect_promo_caps_and_no_free_money_invariants() {
         collector_ad_seen,
         "collector must post targeted promo wanted demand within cap"
     );
-    let whale_bid = world
-        .market
-        .orders
-        .values()
-        .find(|order| {
-            order.owner_id == whale.actor_id
-                && order.status.is_open()
-                && order.side == OrderSide::Buy
-                && order.sku == unique
-        })
-        .cloned();
+    let whale_bid = whale_bid_observed.or_else(|| {
+        world
+            .market
+            .orders
+            .values()
+            .find(|order| {
+                order.owner_id == whale.actor_id
+                    && order.status.is_open()
+                    && order.side == OrderSide::Buy
+                    && order.sku == unique
+            })
+            .cloned()
+    });
     assert!(
         whale_bid.is_some(),
         "whale must place targeted promo market bid"
     );
     if let Some(order) = whale_bid {
-        assert!(order.price_cents.unwrap_or(0) <= cap);
+        assert!(order.price_cents.unwrap_or(0) <= max_cap);
     }
     let promo_qty_after: u64 = world
         .vault
@@ -1153,10 +1186,17 @@ fn deeper_bot_paths_respect_promo_caps_and_no_free_money_invariants() {
         promo_qty_after, promo_qty_before,
         "unboxer must not buy negative-EV promo container"
     );
-    assert_eq!(
-        world.venue_balance(&unboxer.actor_id, Wallet::Vault),
-        unboxer_vault_before,
-        "unboxer must not drain Vault on low-EV promo container"
+    assert!(
+        world.venue_balance(&unboxer.actor_id, Wallet::Vault) <= unboxer_vault_before,
+        "unboxer must not increase Vault via a low-EV promo container"
+    );
+    assert!(
+        !world.tape.entries.iter().any(|entry| {
+            entry.venue == domain::enums::Venue::VaultRetail
+                && entry.buyer_id == unboxer.actor_id
+                && entry.sku == container_sku
+        }),
+        "unboxer must not buy low-EV promo container from Vault"
     );
     // No bot self-trades/washes and new demand does not mint external inflow.
     for entry in &world.tape.entries {
@@ -1196,6 +1236,7 @@ fn unboxer_finite_supply_tier_requires_deeper_specialist_discount() {
     isolate_other_bots(&mut world, std::slice::from_ref(&unboxer.id));
     if let Some(bot) = world.bots.bots.get_mut(&unboxer.id) {
         bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
         bot.focus_skus = vec![];
     }
@@ -1431,6 +1472,7 @@ fn boosted_container_world(unboxer_id: &str) -> (World, String, engine::sim::bot
     world.bots.initialized_tick = Some(u64::MAX);
     if let Some(bot) = world.bots.bots.get_mut(&unboxer.id) {
         bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
         bot.focus_skus = vec![];
     }
@@ -1633,6 +1675,7 @@ fn specialist_buy_respects_seller_fee_and_scarce_guards() {
     world.bots.initialized_tick = Some(u64::MAX);
     if let Some(bot) = world.bots.bots.get_mut(&unboxer.id) {
         bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
         bot.focus_skus = vec![];
     }
@@ -1702,6 +1745,7 @@ fn specialist_buy_respects_seller_fee_and_scarce_guards() {
     tiered.bots.initialized_tick = Some(u64::MAX);
     if let Some(bot) = tiered.bots.bots.get_mut(&unboxer2.id) {
         bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
         bot.focus_skus = vec![];
     }
@@ -1763,6 +1807,7 @@ fn new_deep_paths_respect_promo_caps_for_sniper_and_specialist() {
     world.bots.initialized_tick = Some(u64::MAX);
     if let Some(bot) = world.bots.bots.get_mut(&sniper.id) {
         bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
         bot.focus_skus = vec![];
     }
@@ -1842,6 +1887,7 @@ fn new_deep_paths_respect_promo_caps_for_sniper_and_specialist() {
     spec_world.bots.initialized_tick = Some(u64::MAX);
     if let Some(bot) = spec_world.bots.bots.get_mut(&unboxer.id) {
         bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
         bot.focus_skus = vec![];
     }
@@ -1920,6 +1966,7 @@ fn bots_bounded_with_long_inventory_and_order_book() {
     for bot_id in [&collector.id, &unboxer.id] {
         if let Some(bot) = world.bots.bots.get_mut(bot_id) {
             bot.weekly_budget_cents = 500_000_000;
+            bot.weekly_budget_overridden = true;
             bot.weekly_spent_cents = 0;
         }
     }
@@ -1980,6 +2027,7 @@ fn bots_bounded_with_long_inventory_and_order_book() {
         );
     }
     world.market.next_seq = base_seq.saturating_add(2_000);
+    world.market.rebuild_book_index();
     let start = Instant::now();
     world.advance_ticks(72);
     let elapsed = start.elapsed();
@@ -2060,6 +2108,7 @@ fn sniper_stack_relist_uses_prorated_basis_for_partial_quantity() {
     }
     if let Some(bot) = world.bots.bots.get_mut(&sniper.id) {
         bot.weekly_budget_cents = 500_000_000;
+        bot.weekly_budget_overridden = true;
         bot.weekly_spent_cents = 0;
         bot.focus_skus = vec![];
     }

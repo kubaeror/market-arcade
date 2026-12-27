@@ -209,21 +209,22 @@ async fn loaded_pricebook_applies_live_median_reports_status_and_survives_restar
 
     // Persisted snapshot contains applied version/hash and reference map.
     let stored = store.load().await.expect("load").expect("stored");
+    let stored_value = stored.decoded_value().expect("decode stored snapshot");
     assert_eq!(
-        stored.state["applied_pricebook"]["pricebook_version"],
+        stored_value["applied_pricebook"]["pricebook_version"],
         "1.0.0"
     );
-    assert_eq!(stored.state["applied_pricebook"]["sha256"], expected_sha);
+    assert_eq!(stored_value["applied_pricebook"]["sha256"], expected_sha);
     assert_eq!(
-        stored.state["market"]["pricebook_references"][REDLINE],
+        stored_value["market"]["pricebook_references"][REDLINE],
         1_500
     );
     assert_eq!(
-        stored.state["market"]["supply_tiers"][REDLINE], 1,
+        stored_value["market"]["supply_tiers"][REDLINE], 1,
         "quantity 5 maps to tier 1"
     );
     assert_eq!(
-        stored.state["market"]["supply_tiers"][BANANA], 0,
+        stored_value["market"]["supply_tiers"][BANANA], 0,
         "quantity 0 maps to tier 0"
     );
 
@@ -351,7 +352,10 @@ async fn changed_pricebook_applies_before_pending_restart_recovery() {
         assert_eq!(world.market.seeds[REDLINE].seed_price_cents, 1_600);
     }
     let stored = store.load().await.expect("load").expect("stored snapshot");
-    assert_eq!(stored.state["applied_pricebook"]["sha256"], changed_sha);
+    assert_eq!(
+        stored.decoded_value().expect("decode stored snapshot")["applied_pricebook"]["sha256"],
+        changed_sha
+    );
 }
 
 #[tokio::test]
@@ -512,14 +516,14 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
     assert_eq!(health.json["catalog_counts"]["categories"], 17);
     assert_eq!(health.json["catalog_counts"]["rarities"], 19);
     assert_eq!(health.json["catalog_counts"]["collections"], 110);
-    assert_eq!(health.json["catalog_counts"]["base_items"], 17_985);
-    assert_eq!(health.json["catalog_counts"]["skus"], 38_346);
-    assert_eq!(health.json["catalog_counts"]["containers"], 482);
+    assert_eq!(health.json["catalog_counts"]["base_items"], 17_969);
+    assert_eq!(health.json["catalog_counts"]["skus"], 38_330);
+    assert_eq!(health.json["catalog_counts"]["containers"], 473);
 
     let bootstrap = send_json(&app, Method::GET, "/api/bootstrap", &[], None).await;
     assert_eq!(bootstrap.status, StatusCode::OK);
-    assert_eq!(bootstrap.json["catalog_counts"]["base_items"], 17_985);
-    assert_eq!(bootstrap.json["catalog_counts"]["skus"], 38_346);
+    assert_eq!(bootstrap.json["catalog_counts"]["base_items"], 17_969);
+    assert_eq!(bootstrap.json["catalog_counts"]["skus"], 38_330);
     assert_eq!(
         bootstrap.json["categories"].as_array().map(Vec::len),
         Some(17)
@@ -527,7 +531,7 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
 
     let facets = send_json(&app, Method::GET, "/api/market/facets", &[], None).await;
     assert_eq!(facets.status, StatusCode::OK);
-    assert_eq!(facets.json["total_skus"], 36_779);
+    assert_eq!(facets.json["total_skus"], 36_763);
     assert_eq!(facets.json["categories"].as_array().map(Vec::len), Some(17));
     assert_eq!(facets.json["rarities"].as_array().map(Vec::len), Some(19));
     assert_eq!(
@@ -544,8 +548,8 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
     )
     .await;
     assert_eq!(market_items.status, StatusCode::OK);
-    assert_eq!(market_items.json["total"], 36_779);
-    assert_eq!(market_items.json["total_pages"], 18_390);
+    assert_eq!(market_items.json["total"], 36_763);
+    assert_eq!(market_items.json["total_pages"], 18_382);
     assert_eq!(market_items.json["items"].as_array().map(Vec::len), Some(2));
 
     let vault_items = send_json(
@@ -557,15 +561,15 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
     )
     .await;
     assert_eq!(vault_items.status, StatusCode::OK);
-    assert_eq!(vault_items.json["total"], 36_818);
-    assert_eq!(vault_items.json["total_pages"], 18_409);
+    assert_eq!(vault_items.json["total"], 36_802);
+    assert_eq!(vault_items.json["total_pages"], 18_401);
     assert_eq!(vault_items.json["items"].as_array().map(Vec::len), Some(2));
 
     let screener = send_json(&app, Method::GET, "/api/screener", &[], None).await;
     assert_eq!(screener.status, StatusCode::OK);
-    assert_eq!(screener.json["total"], 36_779);
-    assert_eq!(screener.json["market_count"], 36_779);
-    assert_eq!(screener.json["consensus_count"], 36_779);
+    assert_eq!(screener.json["total"], 36_763);
+    assert_eq!(screener.json["market_count"], 36_763);
+    assert_eq!(screener.json["consensus_count"], 36_763);
 
     // Collectibles and souvenir-only stickers are excluded from Market/Vault/
     // analyst reads and direct detail routes return 404 (keys remain Vault-visible).
@@ -748,26 +752,26 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
     assert_eq!(response.json["coverage"]["suggested_only"], 12_870);
     assert_eq!(response.json["coverage"]["unavailable"], 162);
     assert_eq!(response.json["entry_counts"]["total"], 38_021);
-    assert_eq!(response.json["entry_counts"]["catalog_skus"], 38_346);
+    assert_eq!(response.json["entry_counts"]["catalog_skus"], 38_330);
     assert_eq!(response.json["entry_counts"]["mapped_skus"], 36_671);
     assert_eq!(response.json["entry_counts"]["resolved_entries"], 32_059);
     assert_eq!(response.json["entry_counts"]["applied_live"], 24_372);
     assert_eq!(
         response.json["fallback_counts"]["missing_market_hash_name"],
-        1_675
+        1_659
     );
     assert_eq!(response.json["fallback_counts"]["missing_entry"], 4_612);
     assert_eq!(response.json["fallback_counts"]["suggested_only"], 7_526);
     assert_eq!(response.json["fallback_counts"]["unavailable"], 161);
     assert_eq!(response.json["fallback_counts"]["invalid_reference"], 0);
-    assert_eq!(response.json["fallback_counts"]["total"], 13_974);
+    assert_eq!(response.json["fallback_counts"]["total"], 13_958);
     assert_eq!(
         response.json["confidence_counts"]["pricebook_live_median"],
         24_372
     );
     assert_eq!(
         response.json["confidence_counts"]["catalog_heuristic_fallback"],
-        13_974
+        13_958
     );
     assert_eq!(response.json["supply_tier_counts"]["tier_0"], 7_687);
     assert_eq!(response.json["supply_tier_counts"]["tier_1"], 8_058);
@@ -830,27 +834,29 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
         .await
         .expect("load")
         .expect("stored full snapshot");
-    let encoded = serde_json::to_vec(&stored.state).expect("encode stored snapshot");
+    let stored_value = stored.decoded_value().expect("decode stored snapshot");
+    let encoded = &stored.state;
     assert!(
-        stored.state["market"]["supply_tiers"].is_object(),
+        stored_value["market"]["supply_tiers"].is_object(),
         "supply tier metadata persisted"
     );
     eprintln!(
-        "full production PriceBook snapshot_bytes={} supply_tiers={}",
+        "full production PriceBook snapshot_uncompressed_bytes={} snapshot_stored_bytes={} supply_tiers={}",
+        stored.uncompressed_bytes,
         encoded.len(),
-        stored.state["market"]["supply_tiers"]
+        stored_value["market"]["supply_tiers"]
             .as_object()
             .map_or(0, serde_json::Map::len)
     );
     assert!(
         encoded.len() < 32 * 1024 * 1024,
-        "full snapshot must stay below 32 MB, got {}",
+        "full compressed snapshot must stay below 32 MB, got {}",
         encoded.len()
     );
 
     // Restart hydrates the full snapshot with the unchanged PriceBook artifact.
     let revision = stored.revision;
-    let applied_sha = stored.state["applied_pricebook"]["sha256"]
+    let applied_sha = stored_value["applied_pricebook"]["sha256"]
         .as_str()
         .expect("applied sha")
         .to_string();

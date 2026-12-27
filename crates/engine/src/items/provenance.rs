@@ -14,6 +14,7 @@ pub use types::*;
 use crate::error::WorldError;
 use crate::mib::MibSignal;
 use domain::enums::Venue;
+use domain::format_usd_cents;
 
 fn push_entry(entries: &mut Vec<PedigreeEntry>, entry: PedigreeEntry) {
     entries.push(entry);
@@ -47,20 +48,11 @@ pub fn actor_handle(world: &crate::world::World, actor_id: &str) -> String {
 }
 
 impl crate::world::World {
-    /// Current FVM for a SKU (0 when unknown).
+    /// Current FVM for a SKU (derived all-SKU baseline, 1 when unknown).
     #[must_use]
     pub fn sku_fvm_cents(&self, sku: &str) -> i64 {
-        self.market
-            .skus
-            .get(sku)
-            .map(|state| state.fvm_cents.max(1))
-            .or_else(|| {
-                self.market
-                    .seeds
-                    .get(sku)
-                    .map(|seed| seed.seed_price_cents.max(1))
-            })
-            .unwrap_or(1)
+        self.derived_market_state(sku)
+            .map_or(1, |derived| derived.fvm_cents.max(1))
     }
 
     /// Whether `sku` satisfies the rarity-class AND FVM-threshold provenance
@@ -222,9 +214,9 @@ impl crate::world::World {
         let buyer_handle = actor_handle(self, buyer_id);
         let seller_handle = actor_handle(self, seller_id);
         let note = format!(
-            "Traded on {} at {} cents (buyer {}, seller {})",
+            "Traded on {} at {} (buyer {}, seller {})",
             venue_label(venue),
-            price_cents,
+            format_usd_cents(price_cents),
             buyer_handle,
             seller_handle
         );

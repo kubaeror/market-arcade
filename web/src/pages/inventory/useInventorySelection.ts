@@ -1,19 +1,13 @@
 import { useMemo, useState } from 'react'
 
 import type { InventoryItem } from '../../api/types'
-import { useResetOnChange } from '../../hooks/useResetOnChange'
 
 export function useInventorySelection(
-  filterSignature: string,
   items: InventoryItem[],
   filteredEntries: InventoryItem[],
 ) {
   const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-
-  useResetOnChange(filterSignature, () => {
-    setSelectedIds(new Set())
-  })
 
   const selectedEntries = useMemo(
     () => items.filter((item) => selectedIds.has(item.id)),
@@ -47,6 +41,27 @@ export function useInventorySelection(
     })
   }
 
+  /**
+   * Replaces one group's selected ids with a deterministic subset from the
+   * shared grouping helpers, leaving other groups untouched. Selection lives
+   * outside filter/group/sort signatures so it persists across view changes.
+   */
+  const setGroupSelection = (
+    groupEntries: InventoryItem[],
+    subsetEntries: InventoryItem[],
+  ) => {
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      for (const entry of groupEntries) {
+        next.delete(entry.id)
+      }
+      for (const entry of subsetEntries) {
+        next.add(entry.id)
+      }
+      return next
+    })
+  }
+
   const selectAllFiltered = () => {
     setSelectedIds(new Set(filteredEntries.map((entry) => entry.id)))
   }
@@ -65,6 +80,7 @@ export function useInventorySelection(
     selectedEntries,
     toggleEntry,
     toggleTile,
+    setGroupSelection,
     selectAllFiltered,
     handleSelectMode,
   }

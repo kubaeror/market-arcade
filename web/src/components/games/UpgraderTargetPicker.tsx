@@ -128,7 +128,10 @@ function TargetRow({
     >
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          <p className="min-w-0 truncate text-xs font-semibold text-text" title={name}>
+          <p
+            className="min-w-0 truncate text-xs font-semibold text-text"
+            title={`${name} · SKU ${target.sku}`}
+          >
             {name}
           </p>
           {selected && (
@@ -137,9 +140,6 @@ function TargetRow({
             </Badge>
           )}
         </div>
-        <p className="num truncate text-[10px] text-text3" title={target.sku}>
-          {target.sku}
-        </p>
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
           <Badge tone="neutral" data-tone="outline" className="games-chip px-1.5 py-0 text-micro">
             {CATEGORY_LABELS[target.category as (typeof ELIGIBLE_CATEGORIES)[number]] ??

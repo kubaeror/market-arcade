@@ -231,6 +231,7 @@ export function VaultDetailPage() {
       sku: detail.sku,
       qty: effectiveQty,
       unitPriceCents: detail.sale_cents,
+      expectedGeneration: detail.offer_generation ?? null,
       name: displayName,
       image: detail.image,
       rarityColor: detail.rarity_color,
@@ -249,6 +250,8 @@ export function VaultDetailPage() {
       variantLine: instanceVariantLine(instance),
       unitPriceCents: instance.sale_cents,
       promoId: isItemTradable(detail) ? instance.promo_id : null,
+      offerId: instance.offer_id ?? null,
+      expectedGeneration: detail.offer_generation ?? null,
     })
     const floatText = floatDisplayText({
       floatless: instance.floatless,
@@ -266,10 +269,41 @@ export function VaultDetailPage() {
       instanceId: instance.id,
       qty: 1,
       unitPriceCents: instance.sale_cents,
+      offerId: instance.offer_id ?? null,
+      expectedGeneration: detail.offer_generation ?? null,
       name: displayName,
       image: detail.image,
       rarityColor: detail.rarity_color,
       variantLine: instanceVariantLine(instance),
+    })
+  }
+
+  const buyInstancesNow = (selected: VaultInstanceSummary[]) => {
+    if (selected.length === 0) {
+      return
+    }
+    const lines = selected.map((instance) => ({
+      sku: detail.sku,
+      instanceId: instance.id,
+      qty: 1,
+      unitPriceCents: instance.sale_cents,
+      offerId: instance.offer_id ?? null,
+      expectedGeneration: detail.offer_generation ?? null,
+      variantLine: instanceVariantLine(instance),
+      name: displayName,
+    }))
+    setBuyTarget({
+      sku: detail.sku,
+      instanceId: selected.length === 1 ? selected[0]!.id : null,
+      qty: selected.length,
+      unitPriceCents: selected[0]?.sale_cents ?? detail.sale_cents,
+      offerId: selected.length === 1 ? (selected[0]?.offer_id ?? null) : null,
+      expectedGeneration: detail.offer_generation ?? null,
+      name: displayName,
+      image: detail.image,
+      rarityColor: detail.rarity_color,
+      variantLine: lines[0]?.variantLine ?? variantLine,
+      lines,
     })
   }
 
@@ -360,6 +394,7 @@ export function VaultDetailPage() {
                 instances={detail.instances}
                 onAdd={addInstanceToCart}
                 onBuy={buyInstanceNow}
+                onBuyMany={buyInstancesNow}
               />
             </Panel>
           )}
@@ -436,6 +471,9 @@ export function VaultDetailPage() {
         }))}
         tierMultiplierBps={detail.quote.tier_multiplier_bps}
         reserveMultiplierBps={detail.quote.reserve_multiplier_bps}
+        bidLevels={detail.bid_levels}
+        offerGeneration={detail.offer_generation}
+        offerExpiresAtMs={detail.offer_expires_at_ms}
         worldTimeMs={worldTimeMs}
       />
     </PageShell>

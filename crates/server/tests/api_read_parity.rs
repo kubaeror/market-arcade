@@ -61,6 +61,7 @@ fn insert_order(
             budget_week: 0,
         },
     );
+    world.market.rebuild_book_index();
 }
 
 #[allow(clippy::too_many_lines)]
@@ -137,6 +138,7 @@ async fn seed_book(state: &AppState, alice: &str) {
             budget_week: 0,
         },
     );
+    world.market.rebuild_book_index();
     serial += 1;
     let tick_ms = world.rules.tick_ms.max(1);
     let tick = u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);

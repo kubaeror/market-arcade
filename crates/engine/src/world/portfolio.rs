@@ -10,6 +10,13 @@ impl crate::world::World {
         self.offline_profile_inventory_cost_basis(profile_id)
     }
 
+    /// Live [`crate::economy::AgentFinancials`] projection for `profile_id`.
+    #[must_use]
+    pub fn profile_financials(&self, profile_id: &str) -> Option<crate::economy::AgentFinancials> {
+        self.profile(profile_id)?;
+        self.agent_financials(profile_id)
+    }
+
     /// Lifetime realized P&L in cents for `profile_id`.
     #[must_use]
     pub fn profile_realized_pnl_cents(&self, profile_id: &str) -> i64 {

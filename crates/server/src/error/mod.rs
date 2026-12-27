@@ -125,6 +125,12 @@ impl ApiError {
     pub const fn status(&self) -> StatusCode {
         self.status
     }
+
+    /// The machine-readable error code for this error.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        self.envelope.error.code
+    }
 }
 
 impl IntoResponse for ApiError {

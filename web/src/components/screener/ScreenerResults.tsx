@@ -261,12 +261,6 @@ export function ScreenerResults({
                                       <RarityPill label={row.rarity_name} color={row.rarity_color} />
                                       <span>{row.category_name}</span>
                                     </div>
-                                    <span
-                                      className="num block max-w-[200px] truncate text-micro text-text3"
-                                      title={row.sku}
-                                    >
-                                      {row.sku}
-                                    </span>
                                   </div>
                                 </div>
                               </TD>

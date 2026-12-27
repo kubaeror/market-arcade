@@ -12,9 +12,10 @@ pub mod trade;
 
 pub use otc::{DESK_LIQUIDITY, DESK_WHALE, OtcDeskInfo, OtcExecution, OtcQuote, OtcQuoteRequest};
 pub use partners::{
-    PARTNER_RECEIVE_CAP_BPS, PartnerInfo, PartnerInventoryItem, PartnerItemSide, list_partners,
-    model_multiplier_bps, partner_inventory, partner_line_value_cents, partner_name,
-    resolve_partner,
+    PARTNER_INVENTORY_MAX_ITEMS, PARTNER_PAGE_DEFAULT_LIMIT, PARTNER_PAGE_MAX_LIMIT,
+    PARTNER_RECEIVE_CAP_BPS, PartnerInfo, PartnerInventoryItem, PartnerItemSide, PartnerPage,
+    list_partners, list_partners_page, model_multiplier_bps, partner_inventory,
+    partner_line_value_cents, partner_name, resolve_partner,
 };
 pub use seed::{
     backfill_trade_desk_assortment, ensure_partner_bot_assortment, ensure_trade_desk_assortment,

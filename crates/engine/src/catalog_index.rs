@@ -8,6 +8,7 @@
 //! full [`domain::catalog::Catalog`].
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use domain::catalog::{BaseItem, Catalog, Container, DropEntry, Sku};
 use serde::{Deserialize, Serialize};
@@ -281,6 +282,35 @@ pub struct CatalogIndex {
     /// Sorted container SKU ids (derived; never persisted).
     #[serde(default)]
     pub container_skus: Vec<String>,
+    /// Precomputed trade-up output base ids keyed by
+    /// `(is_covert, collection, normalized_tier, stat_trak)`; sorted by base id.
+    /// Derived transient index (never persisted).
+    #[serde(skip, default)]
+    pub trade_up_output_bases: BTreeMap<(bool, Option<String>, i64, bool), Vec<String>>,
+    /// Whether all knife/glove bases have no collection (legacy covert pool rule).
+    #[serde(skip, default)]
+    pub trade_up_blade_collections_missing: bool,
+    /// Precomputed `(base_id, wear, edition) -> sku_id` variant lookup.
+    #[serde(skip, default)]
+    pub variant_skus: BTreeMap<(String, String, String), String>,
+}
+
+static CATALOG_FALLBACK_SCAN_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// Deterministic counter of legacy catalog scans executed by trade-up/variant
+/// lookups (production paths use precomputed indexes and keep this at zero).
+#[must_use]
+pub fn catalog_fallback_scan_count() -> u64 {
+    CATALOG_FALLBACK_SCAN_COUNT.load(Ordering::Relaxed)
+}
+
+/// Resets [`catalog_fallback_scan_count`] (test/diagnostic use only).
+pub fn reset_catalog_fallback_scan_count() {
+    CATALOG_FALLBACK_SCAN_COUNT.store(0, Ordering::Relaxed);
+}
+
+pub(crate) fn record_catalog_fallback_scan() {
+    CATALOG_FALLBACK_SCAN_COUNT.fetch_add(1, Ordering::Relaxed);
 }
 
 fn source_phases_by_base(catalog: &Catalog) -> BTreeMap<&str, &str> {
@@ -421,7 +451,7 @@ impl CatalogIndex {
             }
         }
         let container_skus: Vec<String> = containers_by_sku.keys().cloned().collect();
-        Self {
+        let mut index = Self {
             skus,
             bases,
             containers_by_sku,
@@ -436,7 +466,97 @@ impl CatalogIndex {
             edition_skus,
             base_skus,
             container_skus,
+            trade_up_output_bases: BTreeMap::new(),
+            trade_up_blade_collections_missing: false,
+            variant_skus: BTreeMap::new(),
+        };
+        index.rebuild_derived_lookup_indexes();
+        index
+    }
+
+    /// Builds the transient trade-up output pool and variant lookup indexes.
+    pub fn rebuild_derived_lookup_indexes(&mut self) {
+        let blade_collections_missing = self
+            .bases
+            .values()
+            .filter(|base| base.category == "knives" || base.category == "gloves")
+            .all(|base| base.collection.is_none());
+        self.trade_up_blade_collections_missing = blade_collections_missing;
+        let mut trade_up_output_bases: BTreeMap<(bool, Option<String>, i64, bool), Vec<String>> =
+            BTreeMap::new();
+        for base in self.bases.values() {
+            if base.min_float_micro.is_none() || base.max_float_micro.is_none() {
+                continue;
+            }
+            if base.item_type != "skin" {
+                continue;
+            }
+            let is_blade = base.category == "knives" || base.category == "gloves";
+            if is_blade {
+                for stat_trak in [false, true] {
+                    if stat_trak && base.category == "gloves" {
+                        continue;
+                    }
+                    let edition = if stat_trak { "stattrak" } else { "normal" };
+                    if !base.editions_available.iter().any(|value| value == edition) {
+                        continue;
+                    }
+                    let collection_key = if blade_collections_missing {
+                        None
+                    } else {
+                        base.collection.clone()
+                    };
+                    trade_up_output_bases
+                        .entry((true, collection_key, 0, stat_trak))
+                        .or_default()
+                        .push(base.id.clone());
+                }
+            } else {
+                let Some(tier) = self.rarity_tiers.get(&base.rarity).copied() else {
+                    continue;
+                };
+                for stat_trak in [false, true] {
+                    let edition = if stat_trak { "stattrak" } else { "normal" };
+                    if !base.editions_available.iter().any(|value| value == edition) {
+                        continue;
+                    }
+                    trade_up_output_bases
+                        .entry((false, base.collection.clone(), tier, stat_trak))
+                        .or_default()
+                        .push(base.id.clone());
+                }
+            }
         }
+        self.trade_up_output_bases = trade_up_output_bases;
+        let mut variant_skus = BTreeMap::new();
+        for (sku_id, meta) in &self.skus {
+            if let (Some(wear), Some(edition)) = (meta.wear.as_deref(), meta.edition.as_deref()) {
+                variant_skus
+                    .entry((meta.base_id.clone(), wear.to_string(), edition.to_string()))
+                    .or_insert_with(|| sku_id.clone());
+            }
+        }
+        self.variant_skus = variant_skus;
+    }
+
+    /// Precomputed sorted trade-up output base ids for one pool key.
+    #[must_use]
+    pub fn trade_up_output_base_ids(
+        &self,
+        is_covert: bool,
+        collection: Option<&str>,
+        tier: i64,
+        stat_trak: bool,
+    ) -> &[String] {
+        let collection_key = if is_covert && self.trade_up_blade_collections_missing {
+            None
+        } else {
+            collection.map(str::to_string)
+        };
+        let tier_key = if is_covert { 0 } else { tier };
+        self.trade_up_output_bases
+            .get(&(is_covert, collection_key, tier_key, stat_trak))
+            .map_or(&[], Vec::as_slice)
     }
 
     fn sku_meta(sku: &Sku, bases: &BTreeMap<String, BaseMeta>) -> SkuMeta {
@@ -469,6 +589,7 @@ impl CatalogIndex {
     }
 
     /// Backfills display metadata missing from older snapshots.
+    #[allow(clippy::too_many_lines)]
     pub fn backfill_display_metadata(&mut self, catalog: &Catalog) {
         let missing = self
             .skus
@@ -570,6 +691,9 @@ impl CatalogIndex {
             self.base_skus = base_skus;
             self.container_skus = self.containers_by_sku.keys().cloned().collect();
         }
+        if self.trade_up_output_bases.is_empty() || self.variant_skus.is_empty() {
+            self.rebuild_derived_lookup_indexes();
+        }
     }
 
     /// Sorted SKU ids belonging to `collection`.
@@ -614,6 +738,64 @@ impl CatalogIndex {
     #[must_use]
     pub fn base(&self, base_id: &str) -> Option<&BaseMeta> {
         self.bases.get(base_id)
+    }
+
+    /// Resolves the catalog display name for a SKU, base id or container id.
+    ///
+    /// Prefers the exact SKU display name, then container/base metadata so
+    /// preview/history DTOs can expose a real name without falling back to the
+    /// raw identifier. Returns `None` when the catalog has no usable name.
+    #[must_use]
+    pub fn display_name_for_sku(&self, sku: &str) -> Option<String> {
+        let trimmed = sku.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some(meta) = self.skus.get(trimmed) {
+            let name = meta.display_name.trim();
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+            if let Some(base) = self.bases.get(&meta.base_id) {
+                let name = base.name.trim();
+                if !name.is_empty() {
+                    return Some(name.to_string());
+                }
+            }
+        }
+        if let Some(container) = self.containers_by_sku.get(trimmed) {
+            let name = container.name.trim();
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+        if let Some(base) = self.bases.get(trimmed) {
+            let name = base.name.trim();
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+        if let Some(container) = self.containers_by_id.get(trimmed) {
+            let name = container.name.trim();
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+        if let Some(stripped) = trimmed.strip_suffix("_stack") {
+            if let Some(base) = self.bases.get(stripped) {
+                let name = base.name.trim();
+                if !name.is_empty() {
+                    return Some(name.to_string());
+                }
+            }
+            if let Some(container) = self.containers_by_id.get(stripped) {
+                let name = container.name.trim();
+                if !name.is_empty() {
+                    return Some(name.to_string());
+                }
+            }
+        }
+        None
     }
 
     fn sku_base_meta(&self, sku: &str) -> Option<(&SkuMeta, Option<&BaseMeta>)> {
@@ -748,9 +930,29 @@ impl CatalogIndex {
         self.collection_names.get(collection).map(String::as_str)
     }
 
-    /// Finds a SKU id for `(base_id, wear, edition)`.
+    /// Finds a SKU id for `(base_id, wear, edition)` via the precomputed
+    /// variant index (with a bounded per-base fallback for hand-built test
+    /// catalogs lacking derived indexes).
     #[must_use]
     pub fn variant_sku(&self, base_id: &str, wear: &str, edition: &str) -> Option<&str> {
+        let key = (base_id.to_string(), wear.to_string(), edition.to_string());
+        if let Some(sku) = self.variant_skus.get(&key) {
+            return Some(sku.as_str());
+        }
+        if !self.variant_skus.is_empty() {
+            return None;
+        }
+        if self.skus.is_empty() {
+            return None;
+        }
+        if let Some(sku) = self.skus_for_base(base_id).iter().find(|sku_id| {
+            self.skus.get(*sku_id).is_some_and(|meta| {
+                meta.wear.as_deref() == Some(wear) && meta.edition.as_deref() == Some(edition)
+            })
+        }) {
+            return Some(sku.as_str());
+        }
+        record_catalog_fallback_scan();
         self.skus
             .iter()
             .find(|(_, meta)| {

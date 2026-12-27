@@ -169,6 +169,18 @@ async fn public_vault_reads_and_mutation_auth_envelopes() {
     assert!(detail.json["instances"].is_array());
     assert!(detail.json["history"].is_array());
     assert!(detail.json["quota"].is_null());
+    let cheap_detail = get(&app, &format!("/api/vault/items/{CHEAP}")).await;
+    assert_eq!(cheap_detail.status, StatusCode::OK);
+    let instances = cheap_detail.json["instances"]
+        .as_array()
+        .expect("instances");
+    assert!(
+        !instances.is_empty(),
+        "curated world seeds unique retail stock"
+    );
+    assert_eq!(instances[0]["sticker_slots"], 5);
+    assert!(instances[0]["sticker_slots_free"].is_u64());
+    assert!(instances[0]["sticker_previews"].is_array());
     let missing = get(&app, "/api/vault/items/not-a-sku").await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
     assert_eq!(missing.json["error"]["code"], "sku_not_found");

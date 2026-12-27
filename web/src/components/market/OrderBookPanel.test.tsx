@@ -45,19 +45,100 @@ function book(overrides: Partial<OrderBookResponse> = {}): OrderBookResponse {
   }
 }
 
-function mockQuery(data: OrderBookResponse) {
+function mockQuery(data: OrderBookResponse, overrides: Partial<{ isFetching: boolean }> = {}) {
   mockUseMarketBook.mockReturnValue({
     data,
     isLoading: false,
+    isFetching: false,
     isError: false,
     error: null,
     refetch: vi.fn(),
+    ...overrides,
   })
 }
 
 describe('OrderBookPanel backed Market Maker badges', () => {
   beforeEach(() => {
     mockUseMarketBook.mockReset()
+  })
+
+  it('replaces the display-only indicative panel with interactive executable depth when present', () => {
+    mockQuery(
+      book({
+        indicative_book: undefined,
+        executable_book: {
+          sku: 'sticker-34_stack',
+          executable: true,
+          source: 'liquidity_desk',
+          generation: 4,
+          revision: 9,
+          mid_cents: 25,
+          spread_bps: 800,
+          bids: [
+            {
+              level: 1,
+              price_cents: 24,
+              qty: 7,
+              cumulative_qty: 7,
+              order_count: 1,
+              offers: [
+                {
+                  quote_id: 'dq_bid',
+                  order_id: null,
+                  owner_actor_id: 'bot_tide',
+                  owner_label: 'Tide Desk',
+                  source: 'liquidity_desk',
+                  price_cents: 24,
+                  qty: 7,
+                  executable: true,
+                  generation: 4,
+                  revision: 9,
+                  issued_tick: 10,
+                  expires_tick: 15,
+                  ttl_ticks: 5,
+                  expires_at_ms: 1_766_210_300_000,
+                  level: 1,
+                },
+              ],
+            },
+          ],
+          asks: [
+            {
+              level: 1,
+              price_cents: 26,
+              qty: 7,
+              cumulative_qty: 7,
+              order_count: 1,
+              offers: [
+                {
+                  quote_id: 'dq_ask',
+                  order_id: null,
+                  owner_actor_id: 'bot_meridian',
+                  owner_label: 'Meridian Desk',
+                  source: 'liquidity_desk',
+                  price_cents: 26,
+                  qty: 7,
+                  executable: true,
+                  generation: 4,
+                  revision: 9,
+                  issued_tick: 10,
+                  expires_tick: 15,
+                  ttl_ticks: 5,
+                  expires_at_ms: 1_766_210_300_000,
+                  level: 1,
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    )
+    render(<OrderBookPanel sku="sticker-34_stack" />)
+    expect(screen.getByTestId('market-depth-panel')).toBeInTheDocument()
+    expect(screen.getByText('Tide Desk')).toBeInTheDocument()
+    expect(screen.getByText('Meridian Desk')).toBeInTheDocument()
+    expect(screen.queryByTestId('indicative-book-panel')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Display only — not executable/)).not.toBeInTheDocument()
   })
 
   it('marks MM levels, shows the MM quotes badge and clarifies backed orders in the indicative panel', () => {
@@ -113,4 +194,40 @@ describe('OrderBookPanel backed Market Maker badges', () => {
     expect(screen.getByText('1 own order')).toBeInTheDocument()
     expect(screen.getByText('Your resting orders')).toBeInTheDocument()
   })
+
+  it('windows large book depth with an accessible load-more control and stale notice', async () => {
+    const { userEvent } = await import('@testing-library/user-event')
+    const user = userEvent.setup()
+    const bids = Array.from({ length: 20 }, (_, index) => ({
+      price_cents: (index + 1) * 100,
+      qty: 1,
+      order_count: 1,
+      cumulative_qty: index + 1,
+      own_qty: 0,
+    }))
+    const asks = Array.from({ length: 20 }, (_, index) => ({
+      price_cents: (index + 21) * 100,
+      qty: 1,
+      order_count: 1,
+      cumulative_qty: index + 1,
+      own_qty: 0,
+    }))
+    mockQuery(book({ bids, asks, indicative_book: italicIndicative() }), { isFetching: true })
+    render(<OrderBookPanel sku="sticker-34_stack" />)
+    expect(screen.getByText('Refreshing order book — showing the last loaded levels…')).toBeInTheDocument()
+    expect(screen.getByText('$1.00')).toBeInTheDocument()
+    expect(screen.queryByText('$13.00')).not.toBeInTheDocument()
+    const loadMore = screen.getByRole('button', { name: 'Show more book levels' })
+    await user.click(loadMore)
+    expect(screen.getByText('$13.00')).toBeInTheDocument()
+    expect(screen.getByText('$20.00')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show more book levels' })).not.toBeInTheDocument()
+  })
 })
+
+function italicIndicative(): NonNullable<OrderBookResponse['indicative_book']> {
+  return {
+    ...indicativeBook,
+    levels: [],
+  }
+}

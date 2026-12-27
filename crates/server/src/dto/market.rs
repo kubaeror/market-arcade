@@ -1,15 +1,49 @@
 //! Market, tape, candle and advanced-order response DTOs.
 
 use engine::items::stickers::StickerPreview;
+use engine::market::requests::OrderRequest;
 use engine::market::{
     BasketExecuteResult, BasketPreview, CancelLadderOutcome, CancelOrderOutcome, Candle,
-    IcebergView, IndicativeBook, LadderPreview, LadderView, MarketQuote, OrderBookView,
-    OrderPreview, OrderView, PlaceLadderOutcome, PlaceOrderOutcome,
+    IcebergView, IndicativeBook, LadderPreview, LadderView, MarketDepthBook, MarketOrderSelection,
+    MarketQuote, OrderBookView, OrderPreview, OrderView, PlaceLadderOutcome, PlaceOrderOutcome,
 };
-use engine::tape::TapeEntry;
-use engine::tape::TapePage;
-use serde::Serialize;
+use engine::tape::{TapeEntry, TapePage, TapeRollup};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// Additive T36 Market order request body: legacy [`OrderRequest`] fields
+/// plus optional selection/generation/slippage/price-cap guards.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarketOrderRequestDto {
+    /// Legacy order request fields flattened at the JSON top level.
+    #[serde(flatten)]
+    pub order: OrderRequest,
+    /// Optional expected liquidity book/quote generation guard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_generation: Option<u64>,
+    /// Optional maximum slippage versus best opposite price in bps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_slippage_bps: Option<i64>,
+    /// Optional maximum fill price cap in cents (buy orders).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_price_cents: Option<i64>,
+    /// Optional minimum fill price floor in cents (sell orders).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_price_cents: Option<i64>,
+}
+
+impl MarketOrderRequestDto {
+    /// Builds the additive engine selection guard struct.
+    #[must_use]
+    pub fn selection(&self) -> MarketOrderSelection {
+        MarketOrderSelection {
+            expected_generation: self.expected_generation,
+            max_slippage_bps: self.max_slippage_bps,
+            max_price_cents: self.max_price_cents,
+            min_price_cents: self.min_price_cents,
+        }
+    }
+}
 
 /// One SKU summary card returned by `GET /api/market/items`.
 #[derive(Debug, Clone, Serialize)]
@@ -120,10 +154,33 @@ pub struct MarketItemSummary {
     pub preview_edition: Option<String>,
     /// Applied sticker previews on the representative cheapest-ask instance.
     pub preview_stickers: Vec<StickerPreview>,
+    /// Sticker slots allowed on this SKU (5 for eligible weapon skins; 0 for
+    /// knives, gloves and agents).
+    pub sticker_slots: u8,
+    /// Remaining legal sticker slots for the representative instance (or SKU
+    /// maximum when no preview instance exists).
+    pub sticker_slots_free: u8,
     /// Purchase/delivery lock applied to fills at the current world time.
     pub delivery_lock_ms: i64,
     /// Whether the current price carries the Vault promo-purchase guard.
     pub promo_purchase: bool,
+    /// Whether SKU + quantity order lines are accepted (stackable or floatless
+    /// unique), mirroring the Vault `bulk_purchasable` predicate.
+    pub bulk_purchasable: bool,
+    /// Source tag of the best executable bid offer (when present).
+    pub best_bid_source: Option<String>,
+    /// Source tag of the best executable ask offer (when present).
+    pub best_ask_source: Option<String>,
+    /// Total executable bid depth units in the capped top depth.
+    pub bid_depth_units: u64,
+    /// Total executable ask depth units in the capped top depth.
+    pub ask_depth_units: u64,
+    /// Number of executable bid price levels in the capped top depth.
+    pub bid_level_count: u64,
+    /// Number of executable ask price levels in the capped top depth.
+    pub ask_level_count: u64,
+    /// Number of executable offers visible in the capped top depth.
+    pub offer_count: u64,
 }
 
 /// Response for `GET /api/market/items`.
@@ -139,6 +196,9 @@ pub struct MarketItemsResponse {
     pub per_page: usize,
     /// Total pages.
     pub total_pages: usize,
+    /// Opaque cursor for the next page, when more matching SKUs remain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
     /// World revision.
     pub revision: u64,
     /// World game time.
@@ -191,9 +251,12 @@ pub struct MarketItemDetail {
     /// Analyst 7-day consensus snapshot (Task 9), if available.
     pub consensus: Option<engine::world_events::ConsensusSnapshot>,
     /// Display-only deterministic indicative Market Maker depth (omitted when
-    /// `market_maker.enabled` is false).
+    /// `market_maker.enabled` is false or simulation-backed account liquidity
+    /// is enabled).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicative_book: Option<IndicativeBook>,
+    /// Bounded executable account-owned depth book with owner labels/sources.
+    pub executable_book: MarketDepthBook,
     /// World revision.
     pub revision: u64,
     /// World game time.
@@ -207,9 +270,12 @@ pub struct OrderBookResponse {
     #[serde(flatten)]
     pub book: OrderBookView,
     /// Display-only deterministic indicative Market Maker depth (omitted when
-    /// `market_maker.enabled` is false).
+    /// `market_maker.enabled` is false or simulation-backed account liquidity
+    /// is enabled).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicative_book: Option<IndicativeBook>,
+    /// Bounded executable account-owned depth book with owner labels/sources.
+    pub executable_book: MarketDepthBook,
     /// World revision.
     pub revision: u64,
     /// World game time.
@@ -231,6 +297,23 @@ pub struct CandlesResponse {
     pub reference_price_cents: i64,
     /// Current FVM in cents.
     pub fvm_cents: i64,
+    /// Effective candle limit (1..=500).
+    pub limit: usize,
+    /// Opaque cursor for the next older candle page, when more remain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+    /// Effective rollup/downsample bucket width in base-interval units:
+    /// for `5m` and `1h` this is world ticks (hour native = `3600000/tick_ms`,
+    /// e.g. `12` at 5m ticks); for `1d` this is day-index units (`1` = native).
+    pub rollup_bucket_ticks: u64,
+    /// Number of native candles aggregated into `items`.
+    pub source_count: usize,
+    /// Exact summed volume (units) over returned candles.
+    pub volume_qty: u64,
+    /// Exact summed gross volume (cents) over returned candles.
+    pub volume_gross_cents: i64,
+    /// Exact summed trade count over returned candles.
+    pub trades: u64,
     /// World game time.
     pub world_time_ms: i64,
 }
@@ -244,6 +327,14 @@ pub struct TapeResponse {
     pub total: usize,
     /// Cursor for the next older page.
     pub next_cursor: Option<u64>,
+    /// Effective page limit (1..=200).
+    pub limit: usize,
+    /// Requested tape rollup bucket width in milliseconds, when requested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rollup_bucket_ms: Option<i64>,
+    /// Exact bounded rollup buckets (oldest first) when requested.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub rollups: Vec<TapeRollup>,
     /// World revision.
     pub revision: u64,
     /// World game time.
@@ -256,6 +347,9 @@ impl From<TapePage> for TapeResponse {
             items: page.items,
             total: page.total,
             next_cursor: page.next_cursor,
+            limit: 0,
+            rollup_bucket_ms: None,
+            rollups: Vec::new(),
             revision: 0,
             world_time_ms: 0,
         }

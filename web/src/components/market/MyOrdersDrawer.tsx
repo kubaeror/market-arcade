@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Layers, ListOrdered, RefreshCw, Snowflake } from 'lucide-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -7,6 +7,7 @@ import { formatApiError } from '../../api/client'
 import { marketApi } from '../../api/endpoints'
 import { queryKeys } from '../../api/queryKeys'
 import { useMyOrders } from '../../hooks/queries'
+import { useCatalogNames } from '../../hooks/useCatalogNames'
 import { cn } from '../../lib/cn'
 import { itemDisplayName } from '../../lib/skuDisplay'
 import { sideLabel } from '../../lib/enumLabels'
@@ -88,6 +89,16 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
   const ladders = data?.ladders ?? []
   const icebergs = data?.icebergs ?? []
   const activeLadders = ladders.filter((ladder) => ladder.status === 'open' || ladder.status === 'partial')
+  const orderSkus = useMemo(
+    () => [
+      ...(data?.items ?? []).map((item) => item.sku),
+      ...(data?.ladders ?? []).map((ladder) => ladder.sku),
+      ...(data?.icebergs ?? []).map((iceberg) => iceberg.sku),
+    ],
+    [data],
+  )
+  const catalogNames = useCatalogNames(orderSkus, undefined, open)
+  const nameForSku = (sku: string) => catalogNames.get(sku)
 
   const confirming = cancelOrder.isPending || cancelLadder.isPending
 
@@ -147,7 +158,14 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
           ) : (
             <OrdersTable
               orders={openOrders}
-              onCancel={(order) => setCancelTarget({ type: 'order', id: order.id, label: describeOrder(order) })}
+              nameForSku={nameForSku}
+              onCancel={(order) =>
+                setCancelTarget({
+                  type: 'order',
+                  id: order.id,
+                  label: describeOrder(order, nameForSku),
+                })
+              }
               cancellingId={cancelOrder.isPending ? cancelOrder.variables : undefined}
             />
           )
@@ -159,7 +177,7 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
               description="Filled and cancelled orders will be listed here."
             />
           ) : (
-            <OrdersTable orders={historyOrders} />
+            <OrdersTable orders={historyOrders} nameForSku={nameForSku} />
           )
         ) : (
           <div className="space-y-4">
@@ -178,11 +196,16 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
                       <LadderCard
                         key={ladder.id}
                         ladder={ladder}
+                        nameForSku={nameForSku}
                         onCancel={() =>
                           setCancelTarget({
                             type: 'ladder',
                             id: ladder.id,
-                            label: `${sideLabel(ladder.side)} ladder · ${itemDisplayName({ sku: ladder.sku })} · ${ladder.steps} steps`,
+                            label: `${sideLabel(ladder.side)} ladder · ${itemDisplayName({
+                              display_name: ladder.display_name,
+                              name: nameForSku(ladder.sku),
+                              sku: ladder.sku,
+                            })} · ${ladder.steps} steps`,
                           })
                         }
                         cancelling={cancelLadder.isPending && cancelLadder.variables === ladder.id}
@@ -197,7 +220,12 @@ export function MyOrdersDrawer({ open, onClose }: { open: boolean; onClose: () =
                     </h3>
                     <div className="space-y-2">
                       {icebergs.map((iceberg) => (
-                        <IcebergCard key={iceberg.id} iceberg={iceberg} onClose={onClose} />
+                        <IcebergCard
+                          key={iceberg.id}
+                          iceberg={iceberg}
+                          nameForSku={nameForSku}
+                          onClose={onClose}
+                        />
                       ))}
                     </div>
                   </div>

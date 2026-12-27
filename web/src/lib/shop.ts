@@ -21,7 +21,7 @@ import {
 } from './availability'
 import { formatUsd } from './format'
 import { lockErrorMessage } from './locks'
-import { itemDisplayName, skuDisplayName } from './skuDisplay'
+import { itemDisplayName } from './skuDisplay'
 import type { SkinCardData } from './skinCard'
 import { tradeVariantLine } from './trade'
 import type { ItemSelection } from './items'
@@ -363,17 +363,30 @@ export function isShopRevalidatable(
   return Boolean(preview?.changed_lines.some((line) => SHOP_REVALIDATE_REASONS.has(line.reason)))
 }
 
-export function shopChangeText(change: CheckoutChange): string {
+function shopSkuName(
+  sku: string | null | undefined,
+  displayName: string | null | undefined,
+  nameForSku?: (sku: string) => string | undefined,
+): string {
+  const trimmed = sku?.trim() ?? ''
+  return itemDisplayName({
+    display_name: displayName,
+    name: trimmed ? nameForSku?.(trimmed) : undefined,
+    sku: trimmed,
+  })
+}
+
+export function shopChangeText(
+  change: CheckoutChange,
+  nameForSku?: (sku: string) => string | undefined,
+): string {
   const expected =
     change.expected_unit_price_cents != null ? formatUsd(change.expected_unit_price_cents) : '—'
   const current = formatUsd(change.current_unit_price_cents)
-  const label =
-    change.sku === 'total' || change.sku === 'give_value' || change.sku === 'topup'
-      ? change.sku
-      : change.sku || change.instance_id || 'Item'
+  const itemName = shopSkuName(change.sku, change.display_name, nameForSku)
   switch (change.reason) {
     case 'price_changed':
-      return `${skuDisplayName(change.sku)}: price changed from ${expected} to ${current}`
+      return `${itemName}: price changed from ${expected} to ${current}`
     case 'total_changed':
       return `Shop total changed from ${expected} to ${current}`
     case 'give_value_changed':
@@ -381,30 +394,38 @@ export function shopChangeText(change: CheckoutChange): string {
     case 'topup_changed':
       return `Required Vault top-up changed from ${expected} to ${current}`
     case 'out_of_stock':
-      return `${skuDisplayName(change.sku)} is out of stock (${change.available} available)`
+      return `${itemName} is out of stock (${change.available} available)`
     case 'promo_changed':
-      return `Promo allocation for ${skuDisplayName(change.sku)} changed (${change.available} available)`
+      return `Promo allocation for ${itemName} changed (${change.available} available)`
     case 'instance_unavailable':
-      return `Selected instance for ${skuDisplayName(change.sku)} is no longer available`
+      return `Selected instance for ${itemName} is no longer available`
     default:
-      return change.message || `${label} changed`
+      return `${itemName} changed`
   }
 }
 
-export function shopIssueLabel(issue: ShopTradeIssue): string {
+export function shopIssueLabel(
+  issue: ShopTradeIssue,
+  nameForSku?: (sku: string) => string | undefined,
+): string {
+  const itemName = shopSkuName(issue.sku, issue.display_name, nameForSku)
   switch (issue.code) {
     case 'insufficient_shop_value':
       return 'Give value exceeds receive value — no payout is made for excess give value.'
     case 'insufficient_funds':
       return 'Vault Balance cannot cover the required top-up.'
     case 'out_of_stock':
-      return `${skuDisplayName(issue.sku)} is out of stock.`
+      return `${itemName} is out of stock.`
     case 'promo_changed':
-      return `Promo allocation for ${skuDisplayName(issue.sku)} changed.`
+      return `Promo allocation for ${itemName} changed.`
     case 'instance_unavailable':
       return 'The selected shop instance is no longer available.'
+    case 'price_changed':
+      return `${itemName} price changed.`
+    case 'shop_trade_conflict':
+      return 'Prices, totals, promo or stock changed. Review the updated quote before confirming.'
     default:
-      return issue.message
+      return 'Review the shop trade quote before confirming.'
   }
 }
 
@@ -476,7 +497,7 @@ export function shopConflictChanges(error: unknown): CheckoutChange[] {
 }
 
 export function shopGiveLineLabel(
-  line: { sku: string; instance_id?: string | null },
+  line: { sku: string; display_name?: string | null; instance_id?: string | null },
   names?: Map<string, string>,
 ): string {
   if (line.instance_id) {
@@ -489,11 +510,11 @@ export function shopGiveLineLabel(
   if (fromSku) {
     return fromSku
   }
-  return skuDisplayName(line.sku)
+  return itemDisplayName({ display_name: line.display_name, sku: line.sku })
 }
 
 export function shopReceiveLineLabel(
-  line: { sku: string; instance_id?: string | null },
+  line: { sku: string; display_name?: string | null; instance_id?: string | null },
   names?: Map<string, string>,
 ): string {
   if (line.instance_id) {
@@ -506,7 +527,7 @@ export function shopReceiveLineLabel(
   if (fromSku) {
     return fromSku
   }
-  return skuDisplayName(line.sku)
+  return itemDisplayName({ display_name: line.display_name, sku: line.sku })
 }
 
 /** Builds name lookup keys used by shop summaries/confirm dialogs. */

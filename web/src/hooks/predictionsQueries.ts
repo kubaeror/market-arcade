@@ -33,7 +33,7 @@ export function usePredictionHistory(id: string | undefined) {
 export function usePredictionPositions(enabled = true) {
   return useQuery({
     queryKey: queryKeys.predictionPositions,
-    queryFn: predictionsApi.positions,
+    queryFn: () => predictionsApi.positions(),
     enabled,
     staleTime: 2_000,
   })

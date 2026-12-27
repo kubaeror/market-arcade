@@ -202,7 +202,14 @@ impl crate::world::World {
                 "world catch-up is still in progress".to_string(),
             ));
         }
-        self.apply_pricebook_inner(book, artifact_sha256)
+        let backup = self.clone();
+        match self.apply_pricebook_inner(book, artifact_sha256) {
+            Ok(outcome) => Ok(outcome),
+            Err(err) => {
+                *self = backup;
+                Err(err)
+            }
+        }
     }
 
     /// Boot-only `PriceBook` application invoked by server bootstrap after
@@ -228,7 +235,14 @@ impl crate::world::World {
                 "a world tick is currently in progress".to_string(),
             ));
         }
-        self.apply_pricebook_inner(book, artifact_sha256)
+        let backup = self.clone();
+        match self.apply_pricebook_inner(book, artifact_sha256) {
+            Ok(outcome) => Ok(outcome),
+            Err(err) => {
+                *self = backup;
+                Err(err)
+            }
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -243,7 +257,7 @@ impl crate::world::World {
             )));
         }
         validate_pricebook(book)?;
-        if let Some(existing) = &self.applied_pricebook
+        if let Some(existing) = &*self.applied_pricebook
             && existing.pricebook_version == book.pricebook_version
             && existing.sha256 == artifact_sha256
             && existing.supply_tier_format == SUPPLY_TIER_FORMAT_VERSION
@@ -367,7 +381,7 @@ impl crate::world::World {
             // targets/intake states and recompute aggregate category states
             // deterministically so quotes and guards immediately reflect the
             // applied artifact.
-            self.reconcile_virtual_supply_after_pricebook_apply(&old_supply_tiers);
+            self.reconcile_virtual_supply_after_pricebook_apply(&old_supply_tiers)?;
             let statuses = self.vault_all_category_statuses();
             self.vault.category_states = statuses
                 .into_iter()
@@ -391,7 +405,7 @@ impl crate::world::World {
             supply_tier_mapped: u64::try_from(self.market.supply_tiers.len()).unwrap_or(u64::MAX),
             supply_tier_counts,
         };
-        self.applied_pricebook = Some(summary.clone());
+        self.applied_pricebook.replace(Some(summary.clone()));
         self.on_market_maker_pricebook_applied();
         self.revision = self.revision.saturating_add(1);
         Ok(PriceBookApplyOutcome::Applied {

@@ -195,13 +195,22 @@ impl World {
             self.advance_online_to(now_ms);
             self.end_active_session(now_ms);
         }
-        let elapsed_real_ms = now_ms.saturating_sub(self.last_clock_real_ms).max(0);
+        let paused = self.operator_paused;
+        let elapsed_real_ms = if paused {
+            0
+        } else {
+            now_ms.saturating_sub(self.last_clock_real_ms).max(0)
+        };
         let speed = self.rules.offline_catchup_speed.max(1);
-        let game_ms = elapsed_real_ms.saturating_mul(i64::try_from(speed).unwrap_or(1));
+        let game_ms = if paused {
+            0
+        } else {
+            elapsed_real_ms.saturating_mul(i64::try_from(speed).unwrap_or(1))
+        };
         let start_world_ms = self.world_time_ms;
         let target_world_time_ms = start_world_ms.saturating_add(game_ms);
         let total_ticks = self.ticks_between(start_world_ms, target_world_time_ms);
-        let baseline = if elapsed_real_ms > 0 && game_ms > 0 {
+        let baseline = if !paused && elapsed_real_ms > 0 && game_ms > 0 {
             Some(self.capture_offline_baseline(
                 profile_id,
                 start_world_ms,
@@ -215,8 +224,9 @@ impl World {
         self.last_clock_real_ms = now_ms.max(self.last_clock_real_ms);
         // Tiny boundary-crossing gaps (1-2 ticks) are applied synchronously so
         // a fresh session is immediately writable; larger catch-ups are
-        // deferred and processed in chunks with progress reporting.
-        let deferred = total_ticks > 2;
+        // deferred and processed in chunks with progress reporting. Paused
+        // worlds never catch up offline time.
+        let deferred = !paused && total_ticks > 2;
         let mut report = None;
         if !deferred {
             if let Some(base) = baseline {
@@ -270,6 +280,9 @@ impl World {
         if deferred && let Some(progress) = self.catchup_progress.as_mut() {
             progress.session_id.clone_from(&session_id);
         }
+        if self.speed != session_speed {
+            self.speed_epoch = self.speed_epoch.saturating_add(1);
+        }
         self.speed = session_speed;
         self.session_ended_at_ms = None;
         if !deferred {
@@ -311,6 +324,15 @@ impl World {
             step.world_time_ms = self.world_time_ms;
             return step;
         }
+        if self.operator_paused {
+            return CatchupStep {
+                processed_ticks: progress.processed_ticks,
+                total_ticks: progress.total_ticks,
+                done: false,
+                world_time_ms: self.world_time_ms,
+                target_world_time_ms: progress.target_world_time_ms,
+            };
+        }
         let remaining = progress
             .total_ticks
             .saturating_sub(progress.processed_ticks);
@@ -319,7 +341,9 @@ impl World {
             step.world_time_ms = self.world_time_ms;
             return step;
         }
-        let chunk = remaining.min(max_ticks.max(1));
+        let chunk = remaining.min(max_ticks.max(1)).min(u64::from(
+            self.rules.simulation.scheduler.max_catchup_ticks_per_batch,
+        ));
         let tick_ms = self.rules.tick_ms.max(1);
         let start_tick = progress.start_world_ms.div_euclid(tick_ms);
         let first_tick_index = start_tick.saturating_add(1);
@@ -355,6 +379,9 @@ impl World {
     /// restart recovery finishes the report or offline phase and clears the
     /// persisted progress (or starts the follow-up offline phase).
     pub fn finish_deferred_catchup(&mut self, now_real_ms: i64) -> Option<OfflineReport> {
+        if self.operator_paused {
+            return None;
+        }
         let progress = self.catchup_progress.as_ref()?.clone();
         if !self.catchup_owner_matches(&progress) {
             return None;
@@ -500,7 +527,7 @@ impl World {
             let step = self.advance_catchup_step(chunk);
             let spent = step.processed_ticks.saturating_sub(before);
             *budget = budget.saturating_sub(spent);
-            if spent == 0 || !step.done {
+            if spent == 0 {
                 break;
             }
         }
@@ -525,6 +552,10 @@ impl World {
         now_ms: i64,
         max_ticks: u64,
     ) -> Option<SessionEnded> {
+        if self.operator_paused {
+            self.last_clock_real_ms = self.last_clock_real_ms.max(now_ms);
+            return None;
+        }
         let mut budget = max_ticks;
         let Some(active) = self.active_session.clone() else {
             if !self.restart_catchup_pending() {
@@ -574,6 +605,9 @@ impl World {
             self.catchup_progress = None;
         }
         self.active_session = None;
+        if self.speed != 1 {
+            self.speed_epoch = self.speed_epoch.saturating_add(1);
+        }
         self.speed = 1;
         self.session_ended_at_ms = Some(now_ms);
         if let Some(profile) = self.profile_mut(&active.profile_id) {

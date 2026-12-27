@@ -7,7 +7,6 @@ use domain::enums::Wallet;
 use super::create::validate_text;
 use super::state::{CreateAuctionRequest, CreateLiquidationRequest, Lot, LotKind, LotStatus};
 use crate::error::WorldError;
-use crate::ledger::LedgerKind;
 
 impl crate::world::World {
     #[allow(clippy::too_many_arguments)]
@@ -90,6 +89,7 @@ impl crate::world::World {
         request: &CreateAuctionRequest,
         now_ms: i64,
     ) -> Result<Lot, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         let owner_is_profile = self.profile(profile_id).is_some();
         if owner_is_profile {
             self.require_consignment_access(profile_id)?;
@@ -133,16 +133,22 @@ impl crate::world::World {
         self.lots.next_lot_serial = serial.saturating_add(1);
         let id = format!("lot_{serial:06}");
         if fee > 0 {
-            self.debit_venue_wallet(
+            let available = self.venue_balance(profile_id, Wallet::Vault);
+            if available < fee {
+                return Err(WorldError::InsufficientFunds {
+                    required_cents: fee,
+                    available_cents: available,
+                });
+            }
+            crate::economy::post_fee_to_house(
+                self,
                 profile_id,
                 Wallet::Vault,
                 fee,
-                LedgerKind::Fee,
                 Some(id.clone()),
                 "Auction listing fee",
                 now_ms,
             )?;
-            self.house_record_fee(fee);
         }
         let items = self.escrow_lot_items(profile_id, &id, &request.instances, &request.stacks)?;
         let increment = self.lot_min_increment(request.start_price_cents);
@@ -195,6 +201,7 @@ impl crate::world::World {
         request: &CreateLiquidationRequest,
         _now_ms: i64,
     ) -> Result<Lot, WorldError> {
+        self.ensure_actor_can_act(owner_id)?;
         let title = if request.title.trim().is_empty() {
             "Liquidation Lot".to_string()
         } else {
@@ -211,6 +218,17 @@ impl crate::world::World {
             positions,
         )?;
         self.validate_lot_item_inputs(owner_id, &request.instances, &request.stacks)?;
+        if self.profile(owner_id).is_none() && !self.venue_accounts.accounts.contains_key(owner_id)
+        {
+            // Liquidation sellers may be firm actors without a prior trading
+            // account; after validation register a zero-balance account so
+            // settlement proceeds realize into an existing wallet (never
+            // funded here). Failed creation leaves state unchanged.
+            self.venue_accounts.accounts.insert(
+                owner_id.to_string(),
+                crate::venues::ActorVenueAccount::default(),
+            );
+        }
         let serial = self.lots.next_lot_serial;
         self.lots.next_lot_serial = serial.saturating_add(1);
         let id = format!("lot_{serial:06}");

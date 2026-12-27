@@ -4,6 +4,7 @@
 
 use domain::Wallet;
 use domain::enums::{LockKind, TradePlatform, Venue};
+use domain::format_usd_cents;
 
 use super::HOUSE_LIQUIDATION_ACTOR;
 use super::state::CreditHistoryEntry;
@@ -94,6 +95,13 @@ impl World {
         }
         let old_owner = instance.owner_id.clone();
         let lock_until_ms = self.purchase_unlock_at_ms();
+        let _ = self.record_supply_transfer(
+            &instance.sku,
+            1,
+            &old_owner,
+            HOUSE_LIQUIDATION_ACTOR,
+            Some(instance_id),
+        );
         if let Some(stored) = self.inventory.instances.get_mut(instance_id) {
             stored.preserve_origin_before_transfer();
             stored.owner_id = HOUSE_LIQUIDATION_ACTOR.to_string();
@@ -108,7 +116,6 @@ impl World {
             );
             stored.cost_basis_cents = price;
             stored.source = "liquidation".to_string();
-            stored.promo_purchase = false;
         }
         self.inventory
             .on_instance_owner_changed(instance_id, &old_owner);
@@ -181,17 +188,21 @@ impl World {
                 .max(0);
         }
         let lock_until_ms = self.purchase_unlock_at_ms();
-        let _ = self.mint_stack_with_origin_scoped(
-            HOUSE_LIQUIDATION_ACTOR,
-            &stack.sku,
-            take,
-            basis_take,
-            "liquidation",
-            &origin,
-            Some(lock_until_ms),
-            Some(LockKind::Purchase),
-            TradePlatform::NonMarket.acquisition_lock_scope(),
-        );
+        let _ =
+            self.record_supply_transfer(&stack.sku, take, actor_id, HOUSE_LIQUIDATION_ACTOR, None);
+        let _ = self.construct_stack_with_metadata(crate::inventory::StackMintSpec {
+            owner_id: HOUSE_LIQUIDATION_ACTOR.to_string(),
+            sku: stack.sku.clone(),
+            qty: take,
+            cost_basis_total_cents: basis_take,
+            source: "liquidation".to_string(),
+            origin_source: origin,
+            unlock_at_ms: Some(lock_until_ms),
+            lock_kind: Some(LockKind::Purchase),
+            lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+            promo_purchase: stack.promo_purchase,
+            ..crate::inventory::StackMintSpec::default()
+        });
         self.liquidation_print(actor_id, &stack.sku, take, price, None, now_ms);
         price.saturating_mul(i64::try_from(take).unwrap_or(i64::MAX))
     }
@@ -262,9 +273,12 @@ impl World {
                 proceeds = proceeds.saturating_add(value);
             }
         }
-        // Credit proceeds into the wallet (refund stays), then repay debt.
+        // Credit proceeds into the wallet (refund stays) from tracked external
+        // liquidation issuance, then repay debt; principal repayment returns
+        // the principal to external investors so money supply stays conserved.
         if proceeds > 0 {
-            self.credit_venue_wallet(
+            let _ = crate::economy::fund_external_credit_issuance(
+                self,
                 actor_id,
                 Wallet::Vault,
                 proceeds,
@@ -287,15 +301,24 @@ impl World {
             );
         }
         let shortfall = debt.saturating_sub(repaid).max(0);
-        let interest_paid = repaid.min(loan.accrued_interest_cents);
+        let interest_paid = repaid.min(loan.accrued_interest_cents.max(0));
         let principal_paid = repaid.saturating_sub(interest_paid);
+        crate::economy::repay_external_credit_principal(self, principal_paid);
         self.credit.house_credit_outstanding_cents = self
             .credit
             .house_credit_outstanding_cents
             .saturating_sub(principal_paid)
             .max(0);
         if interest_paid > 0 {
-            self.house_record_fee(interest_paid);
+            crate::economy::house_collect_fee(
+                self,
+                interest_paid,
+                Some(loan.id.clone()),
+                "Credit interest",
+                now_ms,
+            )
+            .ok();
+            self.record_fee_paid(actor_id, interest_paid);
             self.credit.total_interest_collected_cents = self
                 .credit
                 .total_interest_collected_cents
@@ -303,6 +326,9 @@ impl World {
         }
         self.credit.total_bad_debt_cents =
             self.credit.total_bad_debt_cents.saturating_add(shortfall);
+        if shortfall > 0 {
+            self.record_house_credit_default_loss(&loan.id, shortfall);
+        }
         self.credit.total_liquidations = self.credit.total_liquidations.saturating_add(1);
         let released = self.credit_release_collateral(actor_id);
         let account_mut = self.credit_account_mut(actor_id);
@@ -325,12 +351,17 @@ impl World {
             loan_id: Some(loan.id.clone()),
             note: if shortfall > 0 {
                 format!(
-                    "Collateral liquidated; repaid {repaid} of {debt}; house absorbed {shortfall} shortfall"
+                    "Collateral liquidated; repaid {} of {}; house absorbed {} shortfall",
+                    format_usd_cents(repaid),
+                    format_usd_cents(debt),
+                    format_usd_cents(shortfall)
                 )
             } else {
                 format!(
-                    "Collateral liquidated; repaid {repaid} of {debt}; refund {}",
-                    proceeds.saturating_sub(repaid)
+                    "Collateral liquidated; repaid {} of {}; refund {}",
+                    format_usd_cents(repaid),
+                    format_usd_cents(debt),
+                    format_usd_cents(proceeds.saturating_sub(repaid))
                 )
             },
         });
@@ -343,7 +374,9 @@ impl World {
                 "margin_liquidation",
                 "Collateral liquidated",
                 &format!(
-                    "Lombard liquidated collateral to cover {debt} cents of debt (proceeds {proceeds} cents)."
+                    "Lombard liquidated collateral to cover {} of debt (proceeds {}).",
+                    format_usd_cents(debt),
+                    format_usd_cents(proceeds)
                 ),
             );
             profile.push_journal(

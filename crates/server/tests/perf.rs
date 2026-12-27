@@ -78,22 +78,38 @@ fn perf_snapshot_catchup_and_x1000_ticks() {
         fingerprint_bytes,
         "streaming fingerprint byte count must match to_vec"
     );
+    let codec_start = Instant::now();
+    let mut compressed = Vec::new();
+    for _ in 0..5 {
+        compressed = persistence::encode_world_snapshot(&catchup_world).expect("encode snapshot");
+    }
+    let codec_avg_ms = codec_start.elapsed().as_millis() / 5;
     println!(
-        "perf: snapshot_bytes={} snapshot_encode_avg_ms={encode_avg_ms} world_clone_avg_ms={clone_avg_ms} snapshot_to_value_avg_ms={to_value_avg_ms} snapshot_fingerprint_avg_ms={fingerprint_avg_ms}",
-        encoded.len()
+        "perf: snapshot_uncompressed_bytes={} snapshot_compressed_bytes={} snapshot_encode_avg_ms={encode_avg_ms} snapshot_codec_avg_ms={codec_avg_ms} world_clone_avg_ms={clone_avg_ms} snapshot_to_value_avg_ms={to_value_avg_ms} snapshot_fingerprint_avg_ms={fingerprint_avg_ms}",
+        encoded.len(),
+        compressed.len()
+    );
+    assert!(
+        compressed.len() < 32 * 1024 * 1024,
+        "compressed snapshot unexpectedly large: {} bytes",
+        compressed.len()
     );
     let decode_start = Instant::now();
-    let decoded_value: serde_json::Value =
-        serde_json::from_slice(&encoded).expect("decode snapshot json");
-    let decoded = World::from_snapshot_value(decoded_value).expect("decode world");
+    let decoded = persistence::decode_world_snapshot(&compressed).expect("decode world");
     let decode_ms = decode_start.elapsed().as_millis();
     println!("perf: snapshot_decode_ms={decode_ms}");
     assert_eq!(decoded.revision, catchup_world.revision);
     assert_eq!(decoded.world_time_ms, catchup_world.world_time_ms);
     let persisted_start = Instant::now();
     let store = std::sync::Arc::new(persistence::MemoryWorldStore::new());
-    let snapshot = persistence::StoredWorld::from_world_value(snapshot_value, T0 + 7 * DAY_MS)
+    let snapshot = persistence::StoredWorld::from_world(&catchup_world, T0 + 7 * DAY_MS)
         .expect("stored snapshot");
+    assert_eq!(snapshot.state, compressed);
+    println!(
+        "perf: stored_snapshot_bytes={} uncompressed_bytes={}",
+        snapshot.state.len(),
+        snapshot.uncompressed_bytes
+    );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

@@ -11,6 +11,7 @@
 //! fingerprinting (`fingerprint`), snapshot preparation/patching (`prepare`)
 //! and persistence statistics (`stats`), re-exporting the public API unchanged.
 
+mod delta;
 mod fingerprint;
 mod prepare;
 mod stats;
@@ -18,6 +19,7 @@ mod stats;
 #[cfg(test)]
 mod tests;
 
+pub use delta::{DeltaPrepOutcome, PreparedDelta, prepare_delta_off_executor};
 pub use fingerprint::{snapshot_fingerprint, snapshot_fingerprint_with_len};
 pub use prepare::{
     PreparedSnapshot, SnapshotPrepOutcome, patch_idempotency_snapshot,

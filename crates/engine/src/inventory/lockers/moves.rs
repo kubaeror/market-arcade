@@ -224,7 +224,7 @@ impl crate::world::World {
                 stack.qty = remaining_qty;
                 stack.cost_basis_total_cents = remaining_basis;
             }
-            let new_id = self.mint_stack_with_metadata(crate::inventory::StackMintSpec {
+            let new_id = self.construct_stack_with_metadata(crate::inventory::StackMintSpec {
                 owner_id: profile_id.to_string(),
                 sku: original.sku.clone(),
                 qty,

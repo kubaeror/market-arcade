@@ -71,9 +71,7 @@ impl crate::world::World {
                 budget_charged_cents: 0,
                 budget_week: 0,
             };
-            self.market
-                .orders
-                .insert(taker.order_id.clone(), order.clone());
+            self.insert_market_order(order.clone());
             let group = Iceberg {
                 id: group_id.clone(),
                 owner_id: taker.owner_id,
@@ -114,9 +112,7 @@ impl crate::world::World {
                 budget_charged_cents: 0,
                 budget_week: 0,
             };
-            self.market
-                .orders
-                .insert(taker.order_id.clone(), order.clone());
+            self.insert_market_order(order.clone());
             let group = Iceberg {
                 id: group_id.clone(),
                 owner_id: taker.owner_id,
@@ -219,9 +215,7 @@ impl crate::world::World {
                 budget_charged_cents: 0,
                 budget_week: 0,
             };
-            self.market
-                .orders
-                .insert(taker.order_id.clone(), order.clone());
+            self.insert_market_order(order.clone());
             Ok(order)
         } else {
             let order = Order {
@@ -245,9 +239,7 @@ impl crate::world::World {
                 budget_charged_cents: 0,
                 budget_week: 0,
             };
-            self.market
-                .orders
-                .insert(taker.order_id.clone(), order.clone());
+            self.insert_market_order(order.clone());
             Ok(order)
         }
     }
@@ -282,9 +274,7 @@ impl crate::world::World {
             budget_charged_cents: 0,
             budget_week: 0,
         };
-        self.market
-            .orders
-            .insert(taker.order_id.clone(), order.clone());
+        self.insert_market_order(order.clone());
         order
     }
 }

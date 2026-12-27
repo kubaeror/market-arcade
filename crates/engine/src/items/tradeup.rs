@@ -3,9 +3,13 @@
 mod plan;
 mod types;
 
+pub(crate) use plan::expected_trade_up_output_with_price;
 pub use types::{CollectionShare, PossibleOutput, TradeUpPreview, TradeUpRequest, TradeUpResult};
 
+use std::collections::BTreeMap;
+
 use crate::error::WorldError;
+use crate::inventory::{ItemInstance, SkuSupply, UniqueInstanceRecord};
 use crate::items::containers::reward_lock_until_ms;
 use crate::mib::MibSignal;
 use crate::valuation::mul_div_sat;
@@ -13,6 +17,36 @@ use crate::vault::pricing::pattern_for;
 use domain::enums::{LockKind, TradePlatform};
 use domain::rng::StreamRng;
 use plan::{PlannedOutput, plan_trade_up};
+
+fn restore_trade_up_ledger(
+    world: &mut crate::world::World,
+    old_skus: &BTreeMap<String, Option<SkuSupply>>,
+    old_unique_records: &BTreeMap<String, Option<UniqueInstanceRecord>>,
+) {
+    for (sku, old) in old_skus {
+        match old {
+            Some(entry) => {
+                world.supply_ledger.skus.insert(sku.clone(), entry.clone());
+            }
+            None => {
+                world.supply_ledger.skus.remove(sku);
+            }
+        }
+    }
+    for (id, old) in old_unique_records {
+        match old {
+            Some(record) => {
+                world
+                    .supply_ledger
+                    .unique_instances
+                    .insert(id.clone(), record.clone());
+            }
+            None => {
+                world.supply_ledger.unique_instances.remove(id);
+            }
+        }
+    }
+}
 
 impl crate::world::World {
     /// Previews a trade-up contract: validates constraints, computes exact
@@ -64,7 +98,6 @@ impl crate::world::World {
         })
     }
 
-    #[allow(clippy::too_many_lines)]
     /// Executes a trade-up contract atomically: consumes inputs, rolls a
     /// deterministic output, mints a locked instance with summed cost basis,
     /// records provenance and reindexes auto-file/targeting state.
@@ -80,6 +113,7 @@ impl crate::world::World {
         request: &TradeUpRequest,
         now_ms: i64,
     ) -> Result<TradeUpResult, WorldError> {
+        self.ensure_actor_can_act(profile_id)?;
         if let Some(profile) = self.profile(profile_id)
             && profile.retired
         {
@@ -141,14 +175,63 @@ impl crate::world::World {
         };
         let lock_until_ms = reward_lock_until_ms(self);
         let cost_basis_cents = plan.input_cost_basis_cents;
-        // Consume inputs and mint output.
+        // Consume inputs (burned/converted supply) and mint output atomically
+        // against the supply ledger before mutating inventory.
+        let mut burned_inputs = Vec::with_capacity(plan.inputs.len());
         for input in &plan.inputs {
-            if let Some(removed) = self.inventory.instances.remove(&input.instance_id) {
-                self.inventory
-                    .on_instance_removed(&removed.id, &removed.owner_id, &removed.sku);
+            let Some(instance) = self.inventory.instances.get(&input.instance_id).cloned() else {
+                continue;
+            };
+            let bucket = self.supply_owner_bucket(&instance.owner_id);
+            burned_inputs.push((
+                instance.sku.clone(),
+                instance.owner_id.clone(),
+                instance.id,
+                bucket,
+            ));
+        }
+        // Targeted undo records: affected ledger entries/unique records,
+        // consumed input instances, serials and provenance-pending tail length.
+        let mut old_ledger_skus: BTreeMap<String, Option<SkuSupply>> = BTreeMap::new();
+        let mut old_unique_records: BTreeMap<String, Option<UniqueInstanceRecord>> =
+            BTreeMap::new();
+        for (sku, _owner, instance_id, _bucket) in &burned_inputs {
+            old_ledger_skus
+                .entry(sku.clone())
+                .or_insert_with(|| self.supply_ledger.skus.get(sku).cloned());
+            old_unique_records
+                .entry(instance_id.clone())
+                .or_insert_with(|| {
+                    self.supply_ledger
+                        .unique_instances
+                        .get(instance_id)
+                        .cloned()
+                });
+        }
+        old_ledger_skus
+            .entry(output_sku.clone())
+            .or_insert_with(|| self.supply_ledger.skus.get(&output_sku).cloned());
+        for (sku, _owner, instance_id, bucket) in &burned_inputs {
+            if let Err(err) =
+                self.supply_ledger
+                    .record_burn(sku, 1, *bucket, Some(instance_id), "trade_up")
+            {
+                restore_trade_up_ledger(self, &old_ledger_skus, &old_unique_records);
+                return Err(WorldError::from(err));
             }
         }
-        let instance_id = self.mint_instance_scoped(
+        let mut removed_instances: Vec<ItemInstance> = Vec::with_capacity(burned_inputs.len());
+        for (_, _, instance_id, _) in &burned_inputs {
+            if let Some(removed) = self.inventory.instances.remove(instance_id) {
+                self.inventory
+                    .on_instance_removed(&removed.id, &removed.owner_id, &removed.sku);
+                removed_instances.push(removed);
+            }
+        }
+        let next_instance_serial = self.inventory.next_instance_serial;
+        let next_stack_serial = self.inventory.next_stack_serial;
+        let provenance_pending_len = self.vault.provenance_pending.len();
+        let instance_id = match self.mint_instance_scoped(
             profile_id,
             &output_sku,
             float_micro,
@@ -159,7 +242,27 @@ impl crate::world::World {
             Some(lock_until_ms),
             Some(LockKind::TradeUp),
             TradePlatform::NonMarket.acquisition_lock_scope(),
-        )?;
+        ) {
+            Ok(instance_id) => instance_id,
+            Err(err) => {
+                for instance in removed_instances {
+                    let id = instance.id.clone();
+                    self.inventory.instances.insert(id, instance.clone());
+                    self.inventory.on_instance_inserted(
+                        &instance.id,
+                        &instance.owner_id,
+                        &instance.sku,
+                    );
+                }
+                restore_trade_up_ledger(self, &old_ledger_skus, &old_unique_records);
+                self.inventory.next_instance_serial = next_instance_serial;
+                self.inventory.next_stack_serial = next_stack_serial;
+                while self.vault.provenance_pending.len() > provenance_pending_len {
+                    self.vault.provenance_pending.pop_back();
+                }
+                return Err(err);
+            }
+        };
         let (tier, label) = match output_meta.as_ref() {
             Some(meta) => crate::vault::unique::unique_pattern_attributes(
                 &self.catalog,
@@ -208,6 +311,11 @@ impl crate::world::World {
             source: "trade_up".to_string(),
             strength_bps: 2_500,
         });
+        // Sparse fundamental flows for consumed inputs and minted output.
+        for input in &plan.inputs {
+            self.record_fundamental_flow(&input.sku, 0, 1, input.cost_basis_cents);
+        }
+        self.record_fundamental_flow(&output_sku, 1, 0, cost_basis_cents);
         self.vault.next_tradeup_serial = serial.saturating_add(1);
         let value_cents = self
             .inventory
@@ -216,6 +324,7 @@ impl crate::world::World {
             .map_or(1, |instance| {
                 crate::vault::pricing::instance_value_cents(self, instance)
             });
+        let item_name = self.player_item_name(&output_sku);
         {
             let world_time_ms = self.world_time_ms;
             if let Some(profile) = self.profile_mut(profile_id) {
@@ -224,13 +333,13 @@ impl crate::world::World {
                     world_time_ms,
                     "trade_up",
                     "Trade-Up complete",
-                    &format!("Received {output_sku} from the contract."),
+                    &format!("Received {item_name} from the contract."),
                 );
                 profile.push_journal(
                     now_ms,
                     world_time_ms,
                     "trade_up",
-                    &format!("Forged {output_sku} via trade-up"),
+                    &format!("Forged {item_name} via trade-up"),
                 );
             }
         }
@@ -278,7 +387,7 @@ impl crate::world::World {
             estimated_value_cents: value_cents,
             lock_until_ms,
             normalized_float_avg_micro: plan.normalized_avg_micro,
-            message: format!("Received {output_sku}"),
+            message: format!("Received {item_name}"),
         })
     }
 }

@@ -29,6 +29,11 @@ import {
   isStaleStickerScrapeError,
   stickerScrapeErrorMessage,
 } from '../../lib/stickerScrapeErrors'
+import {
+  resolvedStickerName,
+  stickerIneligibleReason,
+  stickerSlotsAllowed,
+} from '../../lib/stickerSlots'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { ConfirmDialog } from '../ui/ConfirmDialog'
@@ -62,6 +67,9 @@ export function InstanceOverviewTab({
   const listed = isListedOrEscrowed(entry)
   const nonMarketLocked = isLockedForNonMarket(entry, worldTimeMs)
   const blockedByLock = listed || isLockedOnAnyPlatform(entry, worldTimeMs)
+  const stickerSlots = stickerSlotsAllowed(entry)
+  const stickerIneligible =
+    stickerIneligibleReason(entry) ?? 'Only weapon skins can hold stickers'
   const instanceId = entry.instance_id ?? entry.id
   const instanceName = itemDisplayName({
     name: entry.name,
@@ -120,12 +128,14 @@ export function InstanceOverviewTab({
     setScrapeError(null)
   }
 
+  const resolveStickerName = (sku: string) =>
+    resolvedStickerName(sku, entry.sticker_previews)
   const confirmScrape = async () => {
     if (!scrapeTarget || scrapeBlockedReason != null || scraping) {
       return
     }
     const { slot } = scrapeTarget
-    const stickerName = skuDisplayName(scrapeTarget.sticker.sticker_sku)
+    const stickerName = resolveStickerName(scrapeTarget.sticker.sticker_sku)
     setScraping(true)
     setScrapeError(null)
     try {
@@ -142,6 +152,7 @@ export function InstanceOverviewTab({
       const message = stickerScrapeErrorMessage(error, {
         entry,
         stickerSku: scrapeTarget.sticker.sticker_sku,
+        stickerName: resolveStickerName(scrapeTarget.sticker.sticker_sku),
         slot,
       })
       setScrapeError(message)
@@ -156,7 +167,7 @@ export function InstanceOverviewTab({
   }
 
   const targetStickerName = scrapeTarget
-    ? skuDisplayName(scrapeTarget.sticker.sticker_sku)
+    ? resolveStickerName(scrapeTarget.sticker.sticker_sku)
     : 'sticker'
   const floats = floatView({
     floatless: entry.floatless,
@@ -200,12 +211,14 @@ export function InstanceOverviewTab({
                 {entry.base_name || entry.name}
               </dd>
             </div>
-            <div className="sm:col-span-3">
-              <dt className="text-[10px] tracking-wide text-text3 uppercase">Identifiers</dt>
+            <details className="sm:col-span-3">
+              <summary className="cursor-pointer text-[10px] tracking-wide text-text3 uppercase">
+                Technical identifiers
+              </summary>
               <dd className="num mt-0.5 break-all text-[10px] text-text3" title={`${entry.sku} · ${entry.base_id}`}>
                 SKU {entry.sku} · Base {entry.base_id}
               </dd>
-            </div>
+            </details>
             <div>
               <dt className="text-[10px] tracking-wide text-text3 uppercase">Category</dt>
               <dd className="mt-0.5 text-text">{entry.category_name}</dd>
@@ -266,7 +279,9 @@ export function InstanceOverviewTab({
                     className="num mt-0.5 text-text2"
                     title={entry.container_key_sku ?? undefined}
                   >
-                    {entry.container_key_sku ? skuDisplayName(entry.container_key_sku) : 'Keyless'}
+                    {entry.container_key_sku
+                      ? entry.container_key_name || skuDisplayName(entry.container_key_sku)
+                      : 'Keyless'}
                   </dd>
                 </div>
                 <div>
@@ -346,80 +361,84 @@ export function InstanceOverviewTab({
             <Tag className="size-3.5" aria-hidden /> Sticker slots
           </h3>
           {isInstance ? (
-            <>
-              <div className="grid grid-cols-4 gap-2">
-                {Array.from({ length: 4 }, (_, slot) => {
-                  const sticker = removedSlots.has(slot)
-                    ? undefined
-                    : entry.stickers.find((item) => item.slot === slot)
-                  const stickerName = sticker ? skuDisplayName(sticker.sticker_sku) : null
-                  return (
-                    <div
-                      key={slot}
-                      className={cn(
-                        'flex min-h-[64px] flex-col items-center justify-center rounded-lg border px-1.5 py-2 text-center text-[10px]',
-                        sticker
-                          ? 'border-lavender/35 bg-lavender/[0.06] text-lavender'
-                          : 'border-dashed border-line text-text3',
-                      )}
-                    >
-                      <span className="micro-label text-micro text-text3">Slot {slot + 1}</span>
-                      <span
-                        className="mt-1 line-clamp-2 break-all"
-                        title={sticker ? sticker.sticker_sku : undefined}
+            stickerSlots > 0 ? (
+              <>
+                <div className="grid grid-cols-5 gap-2">
+                  {Array.from({ length: stickerSlots }, (_, slot) => {
+                    const sticker = removedSlots.has(slot)
+                      ? undefined
+                      : entry.stickers.find((item) => item.slot === slot)
+                    const stickerName = sticker ? resolveStickerName(sticker.sticker_sku) : null
+                    return (
+                      <div
+                        key={slot}
+                        className={cn(
+                          'flex min-h-[64px] flex-col items-center justify-center rounded-lg border px-1.5 py-2 text-center text-[10px]',
+                          sticker
+                            ? 'border-lavender/35 bg-lavender/[0.06] text-lavender'
+                            : 'border-dashed border-line text-text3',
+                        )}
                       >
-                        {stickerName ?? 'Empty'}
-                      </span>
-                      {sticker && (
-                        <>
-                          <span className="num mt-0.5 text-micro text-text3">
-                            basis {formatUsd(sticker.cost_basis_cents)}
-                          </span>
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            className="mt-1.5 h-6 px-1.5 text-[10px] text-loss hover:bg-loss/10"
-                            disabled={scrapeDisabled}
-                            loading={scraping && scrapeTarget?.slot === sticker.slot}
-                            onClick={() => openScrape(sticker)}
-                            leftIcon={<Trash2 className="size-3" aria-hidden />}
-                            aria-label={`Scrape ${stickerName} from slot ${slot + 1}`}
-                            aria-describedby={scrapeBlockedReason ? blockedHintId : undefined}
-                            title={
-                              scrapeBlockedReason ??
-                              `Scrape ${stickerName} from slot ${slot + 1}`
-                            }
-                          >
-                            Scrape
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-              {scrapeBlockedReason && entry.stickers.length > 0 && (
-                <div
-                  id={blockedHintId}
-                  className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-warn"
-                >
-                  <span className="flex items-start gap-1.5">
-                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-                    {scrapeBlockedReason}
-                  </span>
-                  {showCollateralRetry && (
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      className="h-6 px-1.5 text-[11px] text-lavender"
-                      onClick={onRetryCollateral}
-                    >
-                      Retry collateral check
-                    </Button>
-                  )}
+                        <span className="micro-label text-micro text-text3">Slot {slot + 1}</span>
+                        <span
+                          className="mt-1 line-clamp-2 break-all"
+                          title={stickerName ?? undefined}
+                        >
+                          {stickerName ?? 'Empty'}
+                        </span>
+                        {sticker && (
+                          <>
+                            <span className="num mt-0.5 text-micro text-text3">
+                              basis {formatUsd(sticker.cost_basis_cents)}
+                            </span>
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              className="mt-1.5 h-6 px-1.5 text-[10px] text-loss hover:bg-loss/10"
+                              disabled={scrapeDisabled}
+                              loading={scraping && scrapeTarget?.slot === sticker.slot}
+                              onClick={() => openScrape(sticker)}
+                              leftIcon={<Trash2 className="size-3" aria-hidden />}
+                              aria-label={`Scrape ${stickerName} from slot ${slot + 1}`}
+                              aria-describedby={scrapeBlockedReason ? blockedHintId : undefined}
+                              title={
+                                scrapeBlockedReason ??
+                                `Scrape ${stickerName} from slot ${slot + 1}`
+                              }
+                            >
+                              Scrape
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    )
+                  })}
                 </div>
-              )}
-            </>
+                {scrapeBlockedReason && entry.stickers.length > 0 && (
+                  <div
+                    id={blockedHintId}
+                    className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-warn"
+                  >
+                    <span className="flex items-start gap-1.5">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                      {scrapeBlockedReason}
+                    </span>
+                    {showCollateralRetry && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        className="h-6 px-1.5 text-[11px] text-lavender"
+                        onClick={onRetryCollateral}
+                      >
+                        Retry collateral check
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="text-[11px] text-text3">{stickerIneligible}</p>
+            )
           ) : (
             <p className="text-[11px] text-text3">
               Sticker slots apply to unique skin instances. Stackable items stay in stacks until

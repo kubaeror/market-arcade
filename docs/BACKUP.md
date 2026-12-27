@@ -7,14 +7,17 @@ tooling, retention, offsite copies, and restore drills.
 
 ## What is backed up
 
-Only PostgreSQL holds mutable world state: a single JSONB `world_state`
-snapshot plus the SQLx migrations table. The catalog, content pack, and images
-under `data/` are committed in git and rebuilt into the API image, and runtime
-secrets live in Coolify environment variables (they are not in the dump).
+Only PostgreSQL holds mutable world state: a single `BYTEA` `world_state`
+snapshot row containing the deterministic compressed `V730SNAP` envelope
+(T46 codec), plus the SQLx migrations table. The catalog, content pack, and
+images under `data/` are committed in git and rebuilt into the API image, and
+runtime secrets live in Coolify environment variables (they are not in the
+dump).
 
-As of the expanded catalog and Trade+ content, the logical world snapshot is
-approximately **19–24 MB** (JSONB). A compressed custom-format dump is
-therefore small and fast enough for a daily schedule.
+The logical canonical world JSON snapshot is approximately **19–24 MB**;
+the zstd-compressed `BYTEA` envelope stored in PostgreSQL is smaller, so a
+compressed custom-format dump remains small and fast enough for a daily
+schedule.
 
 ## Current production setup (2026-12-22)
 
@@ -353,7 +356,7 @@ After a successful restore:
 ## Single-writer constraint
 
 VAULT730's engine keeps the authoritative world in API process memory and
-persists a single JSONB snapshot. Only one API process may run against a
+persists a single compressed `BYTEA` snapshot envelope. Only one API process may run against a
 database at a time; horizontal API replicas are unsafe. During backup the
 database remains readable/writable and `pg_dump` takes a consistent snapshot;
 during restore the API **must be stopped** before `pg_restore` runs and kept at
@@ -410,7 +413,7 @@ and tested restore drills.
 
 - `pg_dump -Fc` is a consistent logical snapshot at one instant. It cannot
   replay transactions or game ticks between dumps; a restore recovers the
-  `world_state` JSONB row and SQLx migrations exactly as of that dump.
+  `world_state` `BYTEA` snapshot row and SQLx migrations exactly as of that dump.
 - PITR requires continuous WAL archiving plus a base backup: either a managed
   PostgreSQL service with automated backups/PITR, or self-managed
   `pg_basebackup`/pgBackRest/WAL-G with `wal_level = replica` (or `logical`),
@@ -431,8 +434,8 @@ and tested restore drills.
 ### VAULT730 world semantics after PITR
 
 PITR recovers **database transaction state only**. The engine's authoritative
-world lives in the single API process's memory and persists one JSONB world
-snapshot; after any PITR recovery:
+world lives in the single API process's memory and persists one compressed
+`BYTEA` world snapshot envelope; after any PITR recovery:
 
 1. Stop `api` before pointing it at the recovered database (single writer).
 2. Start exactly one `api` replica. Startup loads the snapshot, clears any

@@ -241,4 +241,11 @@ pub fn apply_shock(state: &mut SkuMarketState, delta_bps: i64, config: &Valuatio
     state.reference_price_cents
 }
 
+pub mod dynamics;
+pub mod fundamental;
 pub use crate::valuation_fvm::*;
+pub use dynamics::{DerivedMarketInputs, DerivedMarketState, derived_market_state};
+pub use fundamental::{
+    FundamentalAnchor, FundamentalFlowState, FundamentalInputs, SkuFundamentalFlow,
+    compute_fundamental_anchor, compute_fundamental_anchor_from_inputs, fundamental_inputs,
+};

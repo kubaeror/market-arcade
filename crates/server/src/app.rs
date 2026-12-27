@@ -19,10 +19,12 @@ pub const MAX_JSON_BODY_BYTES: usize = 64 * 1024;
 /// Builds the full router for the API: `/api/*` REST + SSE, operator routes
 /// protected by constant-time bearer auth, and safe static `/images/{file}`.
 pub fn build_router(state: AppState) -> Router {
-    let operator = routes::operator::router().route_layer(middleware::from_fn_with_state(
-        state.clone(),
-        require_operator,
-    ));
+    let operator = routes::operator::router()
+        .merge(routes::economy::operator_router())
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_operator,
+        ));
     let client_errors = Router::new()
         .route(
             "/client-errors",
@@ -51,6 +53,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/world/status", get(routes::world::world_status))
         .route("/world/speed", post(routes::world::set_speed))
         .route("/me", get(routes::world::me))
+        .route("/me/notifications", get(routes::world::notifications))
         .route(
             "/me/notifications/read",
             post(routes::world::mark_notifications_read),
@@ -62,8 +65,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/codes/redeem", post(routes::codes::redeem_code))
         .route("/events", get(crate::sse::events))
         .merge(routes::catalog::router())
+        .merge(routes::profile_preferences::router())
         .merge(routes::games::router())
         .merge(routes::actors::router())
+        .merge(routes::directory::router())
+        .merge(routes::narratives::router())
         .merge(routes::collections::router())
         .merge(routes::market::router())
         .merge(routes::market_data::router())
@@ -87,6 +93,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::league::router())
         .merge(routes::predictions::router())
         .merge(routes::credit::router())
+        .merge(routes::economy::router())
         .merge(routes::office::router())
         .merge(routes::sim::router())
         .merge(routes::trade_journal::router())

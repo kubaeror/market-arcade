@@ -28,6 +28,54 @@ use stackables::{
 /// Attribution text embedded in catalog metadata.
 pub const ATTRIBUTION: &str = "CS2 item names, rarities, categories and images are the property of Valve Corporation. Catalog data by ByMykel/CSGO-API (MIT license). Private, non-commercial fan project; not affiliated with Valve or CS.MONEY. All prices, odds and balances are simulated.";
 
+/// Base item ids explicitly excluded from the full catalog.
+///
+/// Unreleased capsule containers:
+/// - IEM Cologne 2026: `crate-4040`, `crate-5316`, `crate-5329`,
+///   `crate-5317`, `crate-5318`
+/// - PGL Singapore 2026: `crate-5416`, `crate-5423`, `crate-5425`,
+///   `crate-5417`, `crate-5418`
+///
+/// Since IEM Cologne 2026 Valve replaced Major sticker capsules with the
+/// token-based Major Shop, and PGL Singapore 2026 uses the same shop with
+/// fixed prices (Valve news 2026-05-21; HLTV; Dust2; Insider Gaming;
+/// Skinscanner, checked 2026-12). The source container definitions have no
+/// marketplace name and are not obtainable capsules. Stickers, autographs,
+/// graffiti, collectibles, coins, passes and trophies of those events stay in
+/// the catalog (collectibles remain non-tradable).
+///
+/// Non-tradable default/exclusive music kits (no market name and no in-game
+/// equip system here):
+/// - `music_kit-1` Valve, Counter-Strike 2
+/// - `music_kit-2`, `music_kit-70` Valve, CS:GO
+/// - `music_kit-40` Halo, The Master Chief Collection
+/// - `music_kit-42` Half-Life: Alyx, Anti-Citizen
+/// - `music_kit-51` Darren Korb, Hades Music Kit
+pub const EXCLUDED_BASE_ITEM_IDS: [&str; 16] = [
+    "crate-4040",
+    "crate-5316",
+    "crate-5329",
+    "crate-5317",
+    "crate-5318",
+    "crate-5416",
+    "crate-5423",
+    "crate-5425",
+    "crate-5417",
+    "crate-5418",
+    "music_kit-1",
+    "music_kit-2",
+    "music_kit-70",
+    "music_kit-40",
+    "music_kit-42",
+    "music_kit-51",
+];
+
+/// Whether a source base item id is excluded from the full catalog.
+#[must_use]
+pub fn is_excluded_base_item(id: &str) -> bool {
+    EXCLUDED_BASE_ITEM_IDS.contains(&id)
+}
+
 /// Built catalog plus source image URLs keyed by base item id.
 #[derive(Debug, Clone)]
 pub struct BuiltCatalog {

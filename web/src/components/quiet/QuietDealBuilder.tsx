@@ -15,7 +15,7 @@ import type {
 import { useInventoryList } from '../../hooks/inventoryQueries'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { cn } from '../../lib/cn'
-import { formatUsd } from '../../lib/format'
+import { centsToInput, formatUsd } from '../../lib/format'
 import { invalidateVenues } from '../../lib/invalidation'
 import { clearSelection, normalizeSelectableInventory, type ItemSelection } from '../../lib/items'
 import { countNonTradableItems } from '../../lib/tradability'
@@ -81,11 +81,11 @@ export function QuietDealBuilder({
   const [givePct, setGivePct] = useState(counterDeal ? bpsToInput(counterDeal.give_pct_bps) : '')
   const [receivePct, setReceivePct] = useState(counterDeal ? bpsToInput(counterDeal.receive_pct_bps) : '')
   const [profileTopup, setProfileTopup] = useState(
-    counterDeal && counterDeal.profile_topup_cents > 0 ? (counterDeal.profile_topup_cents / 100).toFixed(2) : '',
+    counterDeal && counterDeal.profile_topup_cents > 0 ? centsToInput(counterDeal.profile_topup_cents) : '',
   )
   const [counterpartyTopup, setCounterpartyTopup] = useState(
     counterDeal && counterDeal.counterparty_topup_cents > 0
-      ? (counterDeal.counterparty_topup_cents / 100).toFixed(2)
+      ? centsToInput(counterDeal.counterparty_topup_cents)
       : '',
   )
   const [message, setMessage] = useState(counterDeal?.message ?? '')
@@ -114,7 +114,12 @@ export function QuietDealBuilder({
     [counterparties, counterpartyId],
   )
   const indicationName = indication
-    ? itemDisplayName({ name: indicationInventory[0]?.name, sku: indication.sku })
+    ? itemDisplayName({
+        name:
+          indication.display_name ??
+          indicationInventory.find((item) => item.sku === indication.sku)?.name,
+        sku: indication.sku,
+      })
     : null
 
   const giveTopupParsed = useMemo(() => parseTopup(profileTopup), [profileTopup])
@@ -389,7 +394,7 @@ export function QuietDealBuilder({
         previewError={previewError}
         previewLoading={previewLoading}
         onRetryPreview={() => setPreviewNonce((value) => value + 1)}
-        onApplyCounterTopup={(cents) => setProfileTopup((cents / 100).toFixed(2))}
+        onApplyCounterTopup={(cents) => setProfileTopup(centsToInput(cents))}
         message={message}
         onMessageChange={setMessage}
         submitError={submitError}

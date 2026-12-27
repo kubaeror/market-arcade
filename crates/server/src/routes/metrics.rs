@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use axum::Json;
 use axum::extract::State;
 
-use crate::dto::{MetricsResponse, PersistenceMetrics, WorldMetrics};
+use crate::dto::{MetricsResponse, PersistenceMetrics, ProjectionMetrics, WorldMetrics};
 use crate::state::{AppState, now_ms};
 
 /// Bounded public metrics snapshot: process uptime/build version, world
@@ -75,6 +75,7 @@ pub async fn metrics(State(state): State<AppState>) -> Json<MetricsResponse> {
             last_serialize_ms: persist.last_serialize_ms,
             last_store_save_ms: persist.last_store_save_ms,
             last_serialized_bytes: persist.last_serialized_bytes,
+            last_stored_bytes: persist.last_stored_bytes,
             last_save_lock_wait_ms: persist.last_save_lock_wait_ms,
             max_save_lock_wait_ms: persist.max_save_lock_wait_ms,
             last_world_lock_wait_ms: persist.last_world_lock_wait_ms,
@@ -87,8 +88,23 @@ pub async fn metrics(State(state): State<AppState>) -> Json<MetricsResponse> {
             state.event_hub.connections_total(),
             state.event_hub.resyncs_total(),
             state.event_hub.replayed_events_total(),
+            state.event_hub.coalesced_events_total(),
         ),
         client_errors: metrics.client_error_metrics(),
         read_model_builds: state.read_model_builds.load(Ordering::Relaxed),
+        projection: {
+            let snapshot = state.projection_metrics();
+            ProjectionMetrics {
+                cache_hits: snapshot.hits,
+                cache_misses: snapshot.misses,
+                builds: snapshot.builds,
+                evictions: snapshot.evictions,
+                invalidations: snapshot.invalidations,
+                serializations: snapshot.serializations,
+                bytes_serialized: snapshot.bytes_serialized,
+                entries: snapshot.entries,
+                cached_bytes: snapshot.cached_bytes,
+            }
+        },
     })
 }

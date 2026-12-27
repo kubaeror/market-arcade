@@ -62,6 +62,7 @@ export function validateLimitTicket(args: {
   selectedIds: string[]
   availableStack: number | null
   availableStackReason?: string | null
+  quoteId?: string | null
 }): ValidationOutcome<OrderRequest> {
   const errors: Record<string, string> = {}
   const priceCents = parseUsdToCents(args.price)
@@ -91,6 +92,7 @@ export function validateLimitTicket(args: {
       price_cents: priceCents,
       qty: selection.qty,
       instance_ids: selection.instanceIds ?? null,
+      quote_id: args.quoteId ?? null,
     },
   }
 }
@@ -103,6 +105,7 @@ export function validateMarketTicket(args: {
   selectedIds: string[]
   availableStack: number | null
   availableStackReason?: string | null
+  quoteId?: string | null
 }): ValidationOutcome<OrderRequest> {
   const errors: Record<string, string> = {}
   const selection = validateSellSelection(
@@ -127,6 +130,7 @@ export function validateMarketTicket(args: {
       sku: args.sku,
       qty: selection.qty,
       instance_ids: selection.instanceIds ?? null,
+      quote_id: args.quoteId ?? null,
     },
   }
 }

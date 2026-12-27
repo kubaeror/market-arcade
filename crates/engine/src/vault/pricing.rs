@@ -419,6 +419,68 @@ pub fn sku_quote(
     })
 }
 
+/// Stable source tag for the ledger-backed Vault house book (T35/T36).
+pub const VAULT_HOUSE_BACKING_SOURCE: &str = "vault_house_book";
+
+/// Vault house retail/buyback account backing summary for one SKU.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultHouseBacking {
+    /// SKU id.
+    pub sku: String,
+    /// Concrete house account actor id owning retail stock/escrow.
+    pub actor_id: String,
+    /// Public display label.
+    pub public_label: String,
+    /// Stable source tag (`vault_house_book`).
+    pub source: String,
+    /// Whether the SKU is retail-sellable.
+    pub retail_sellable: bool,
+    /// Whether the house buyback currently accepts the SKU.
+    pub buyback_accepting: bool,
+    /// Whether retail offers are account-backed executable offers (T41b
+    /// ledger/account check still applies; summary flag is coordination-only).
+    pub executable: bool,
+    /// Live ledger house units.
+    pub house_units: u64,
+    /// Live ledger total units.
+    pub live_units: u64,
+    /// Recorded lazy house baseline capacity plan units.
+    pub lazy_baseline_units: u64,
+}
+
+/// Exposes the real house account/ledger backing for Vault retail and
+/// buyback offers on `sku` (T35 backing interface for T36 API/UI selection).
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+pub fn vault_house_backing(
+    world: &crate::world::World,
+    sku: &str,
+) -> Result<VaultHouseBacking, WorldError> {
+    let quote = sku_quote(world, sku, None)?;
+    let view = world.supply_float_view(sku);
+    let retail_sellable = world.is_sku_retail_sellable(sku);
+    Ok(VaultHouseBacking {
+        sku: sku.to_string(),
+        actor_id: crate::vault::state::HOUSE_RETAIL_ACTOR.to_string(),
+        public_label: crate::economy::public_actor_label(
+            world,
+            crate::vault::state::HOUSE_RETAIL_ACTOR,
+        ),
+        source: VAULT_HOUSE_BACKING_SOURCE.to_string(),
+        retail_sellable,
+        buyback_accepting: quote.buyback_cents.is_some(),
+        executable: retail_sellable
+            && (world.vault_virtual_stock_enabled()
+                || view.house_units > 0
+                || view.lazy_baseline_units > 0),
+        house_units: view.house_units,
+        live_units: view.live_units,
+        lazy_baseline_units: view.lazy_baseline_units,
+    })
+}
+
 /// Computes a compact list/filter key for `sku` with the same pricing rules
 /// as [`sku_quote`], without building summary/string allocations.
 ///
@@ -509,6 +571,25 @@ pub fn instance_quote(
         premiums,
         promo_id: promo.map(|promo| promo.id),
     })
+}
+
+/// Effective Vault retail sale price (cents) for `sku` under Standard
+/// difficulty using the same price path as [`sku_quote`] without computing
+/// buyback/quota side data. Used by cross-venue automated buy caps.
+#[must_use]
+pub fn effective_retail_ask_cents(world: &crate::world::World, sku: &str) -> Option<i64> {
+    if !world.is_sku_retail_sellable(sku) {
+        return None;
+    }
+    world.catalog.sku(sku)?;
+    let reference = world.market_reference_price(sku).ok()?.max(1);
+    let difficulty = difficulty_for(world, None);
+    let state = world.vault_effective_sku_state(sku);
+    let stock = world.vault_stock_units(sku);
+    let promo = world.vault_active_promo(sku);
+    let (sale_bps, _pressure) = sku_sale_bps(world, sku, &state, stock, difficulty, promo.as_ref());
+    let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
+    Some(round_bps(reference, sale_bps.max(1)).max(min_sale))
 }
 
 /// Computes the normal (non-promo) retail sale price in cents for one unique

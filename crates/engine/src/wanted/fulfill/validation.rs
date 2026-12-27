@@ -63,10 +63,13 @@ pub(super) fn validate_fulfill_request(
                 "instance `{id}` does not match the ad criteria"
             )));
         }
-        if automated_poster && instance.promo_purchase {
-            let cap = world.promo_purchase_guard_cap(instance.cost_basis_cents);
-            promo_discount =
-                promo_discount.saturating_add(ad.price_per_unit_cents.saturating_sub(cap).max(0));
+        if automated_poster {
+            let mut cap = world.automated_max_buy_price(&instance.sku, ad.price_per_unit_cents);
+            if instance.promo_purchase {
+                cap = cap.min(world.promo_purchase_guard_cap(instance.cost_basis_cents));
+            }
+            promo_discount = promo_discount
+                .saturating_add(ad.price_per_unit_cents.saturating_sub(cap.max(0)).max(0));
         }
     }
     let mut stack_totals = BTreeMap::<String, u64>::new();
@@ -89,16 +92,48 @@ pub(super) fn validate_fulfill_request(
         total_qty = total_qty.saturating_add(line.qty);
     }
     for (sku, qty) in &stack_totals {
-        let _ = world.plan_sell_for(TradePlatform::NonMarket, seller_id, sku, true, *qty, None)?;
-        if automated_poster
-            && let Some(discount) = world.promo_purchase_stack_discount_cents(
-                seller_id,
-                sku,
-                *qty,
-                ad.price_per_unit_cents,
-            )
-        {
-            promo_discount = promo_discount.saturating_add(discount);
+        let plan =
+            world.plan_sell_for(TradePlatform::NonMarket, seller_id, sku, true, *qty, None)?;
+        if automated_poster {
+            let unit_cap = world
+                .automated_max_buy_price(sku, ad.price_per_unit_cents)
+                .max(0);
+            match plan {
+                crate::inventory::SellPlan::Stacks(takes) => {
+                    for take in takes {
+                        let full = ad
+                            .price_per_unit_cents
+                            .saturating_mul(i64::try_from(take.qty).unwrap_or(i64::MAX));
+                        let mut cap =
+                            unit_cap.saturating_mul(i64::try_from(take.qty).unwrap_or(i64::MAX));
+                        let promo = world
+                            .inventory
+                            .stacks
+                            .get(&take.stack_id)
+                            .is_some_and(|stack| stack.promo_purchase);
+                        if promo {
+                            cap = cap.min(world.promo_purchase_guard_cap(take.cost_basis_cents));
+                        }
+                        promo_discount =
+                            promo_discount.saturating_add(full.saturating_sub(cap).max(0));
+                    }
+                }
+                crate::inventory::SellPlan::Instances(ids) => {
+                    for id in ids {
+                        let Some(instance) = world.inventory.instances.get(&id) else {
+                            continue;
+                        };
+                        let full = ad.price_per_unit_cents;
+                        let mut cap = unit_cap;
+                        if instance.promo_purchase {
+                            cap =
+                                cap.min(world.promo_purchase_guard_cap(instance.cost_basis_cents));
+                        }
+                        promo_discount =
+                            promo_discount.saturating_add(full.saturating_sub(cap).max(0));
+                    }
+                }
+            }
         }
     }
     if total_qty == 0 {

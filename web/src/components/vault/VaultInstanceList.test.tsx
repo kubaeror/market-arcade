@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -15,6 +16,8 @@ function instance(overrides: Partial<VaultInstanceSummary> = {}): VaultInstanceS
     pattern_label: null,
     pattern_tier: null,
     stickers: [],
+    sticker_slots: 5,
+    sticker_slots_free: 5,
     provenance: {
       eligible: false,
       featured: false,
@@ -97,6 +100,89 @@ function detail(overrides: Partial<VaultItemDetail> = {}): VaultItemDetail {
 }
 
 describe('VaultInstanceList promo availability', () => {
+  it('advertises five free sticker slots on eligible weapon skins', () => {
+    render(
+      <MemoryRouter>
+        <VaultInstanceList
+          detail={detail()}
+          instances={[instance()]}
+          onAdd={vi.fn()}
+          onBuy={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('5 free sticker slots')).toBeInTheDocument()
+  })
+
+  it('resolves applied sticker titles from server sticker previews', () => {
+    render(
+      <MemoryRouter>
+        <VaultInstanceList
+          detail={detail()}
+          instances={[
+            instance({
+              stickers: [
+                {
+                  slot: 0,
+                  sticker_sku: 'sticker-34_stack',
+                  applied_at_ms: 1_766_210_000_000,
+                  cost_basis_cents: 33,
+                },
+              ],
+              sticker_previews: [
+                {
+                  slot: 0,
+                  sticker_sku: 'sticker-34_stack',
+                  name: 'Sticker | Crown (Foil)',
+                  image: 'sticker-34.png',
+                  value_cents: 33,
+                },
+              ],
+              sticker_slots: 5,
+              sticker_slots_free: 4,
+            }),
+          ]}
+          onAdd={vi.fn()}
+          onBuy={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByTitle('Slot 1: Sticker | Crown (Foil)')).toBeInTheDocument()
+    expect(screen.queryByTitle(/sticker-34/)).not.toBeInTheDocument()
+    expect(screen.queryByText('1/4')).not.toBeInTheDocument()
+  })
+
+  it('omits free sticker slot advertising on knives, gloves and agents', () => {
+    for (const category of ['knives', 'gloves', 'agents']) {
+      const { unmount } = render(
+        <MemoryRouter>
+          <VaultInstanceList
+            detail={{
+              ...detail({ promo: null, promo_available_units: null }),
+              category,
+              category_name: category,
+            }}
+            instances={[
+              instance({
+                stickers: [],
+                sticker_slots: 0,
+                sticker_slots_free: 0,
+                promo_id: null,
+              }),
+            ]}
+            onAdd={vi.fn()}
+            onBuy={vi.fn()}
+          />
+        </MemoryRouter>,
+      )
+      const row = screen.getByTestId('vault-instance-row')
+      expect(row).not.toHaveTextContent(/free sticker slots/i)
+      expect(row).not.toHaveTextContent(/0\/0/)
+      expect(row).not.toHaveTextContent(/\/0\b/)
+      unmount()
+    }
+  })
+
   it('keeps instance buy actions enabled while effective promo units remain', () => {
     const onAdd = vi.fn()
     const onBuy = vi.fn()
@@ -169,5 +255,166 @@ describe('VaultInstanceList promo availability', () => {
     expect(screen.getByRole('button', { name: 'Promo sold out' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Add AK-47 | Test to cart' })).toBeDisabled()
     expect(screen.getByText(/promo allocation is exhausted/i)).toBeInTheDocument()
+  })
+})
+
+describe('VaultInstanceList multi-offer selection', () => {
+  const offers = [
+    instance({ id: 'inst_exp', sale_cents: 300, float_micro: 300_000, promo_id: null }),
+    instance({ id: 'inst_cheap', sale_cents: 100, float_micro: 100_000, promo_id: null }),
+    instance({ id: 'inst_mid', sale_cents: 200, float_micro: 200_000, promo_id: null }),
+  ]
+
+  function renderList({
+    instances = offers,
+    onBuyMany = vi.fn(),
+    onBuy = vi.fn(),
+  }: {
+    instances?: VaultInstanceSummary[]
+    onBuyMany?: (instances: VaultInstanceSummary[]) => void
+    onBuy?: (instance: VaultInstanceSummary) => void
+  } = {}) {
+    const result = render(
+      <MemoryRouter>
+        <VaultInstanceList
+          detail={detail({ promo: null, promo_available_units: null, instances })}
+          instances={instances}
+          onAdd={vi.fn()}
+          onBuy={onBuy}
+          onBuyMany={onBuyMany}
+        />
+      </MemoryRouter>,
+    )
+    return { ...result, onBuyMany, onBuy }
+  }
+
+  it('renders concrete u32 offer metadata and keeps offer ids in Buy-all selection', async () => {
+    const user = userEvent.setup()
+    const withOffers = [
+      instance({
+        id: 'vinst_299_skin-x_fn_normal',
+        sale_cents: 100,
+        promo_id: null,
+        offer_id: 299,
+        slot_id: 299,
+        level: 1,
+        price_cents: 100,
+        available_qty: 1,
+        owner_actor_id: 'vault_retail',
+        owner_label: 'VAULT730 Store',
+        source: 'vault_house_retail',
+        executable: true,
+        generation: 12,
+        revision: 4,
+        issued_tick: 100,
+        expires_tick: 105,
+        ttl_ticks: 5,
+        expires_at_ms: 1_766_210_300_000,
+      }),
+      instance({
+        id: 'vinst_300_skin-x_fn_normal',
+        sale_cents: 200,
+        promo_id: null,
+        offer_id: 300,
+        slot_id: 300,
+        owner_label: 'VAULT730 Store',
+        source: 'vault_house_retail',
+        executable: true,
+      }),
+    ]
+    const onBuyMany = vi.fn()
+    renderList({ instances: withOffers, onBuyMany })
+    const rows = screen.getAllByTestId('vault-instance-row')
+    expect(rows[0]).toHaveAttribute('data-offer-id', '299')
+    expect(rows[0]).toHaveAttribute('data-slot-id', '299')
+    expect(rows[0]).toHaveAttribute('data-owner-label', 'VAULT730 Store')
+    expect(rows[0]).toHaveAttribute('data-source', 'vault_house_retail')
+    expect(within(rows[0]!).getByTestId('vault-offer-meta')).toHaveTextContent(
+      'Offer #299 · VAULT730 Store · vault_house_retail',
+    )
+    await user.click(screen.getByRole('button', { name: 'Buy all 2 · $3.00' }))
+    expect(onBuyMany).toHaveBeenCalledWith(withOffers)
+  })
+
+  it('shows per-offer checkboxes and Buy all 3 with the summed total', async () => {
+    const user = userEvent.setup()
+    const onBuyMany = vi.fn()
+    renderList({ onBuyMany })
+    const rows = screen.getAllByTestId('vault-instance-row')
+    expect(rows).toHaveLength(3)
+    for (const row of rows) {
+      expect(within(row).getByRole('checkbox')).toBeInTheDocument()
+      expect(within(row).getByRole('button', { name: /Buy · \$/ })).toBeInTheDocument()
+    }
+    expect(screen.queryByText(/inst_exp|inst_cheap|inst_mid/)).not.toBeInTheDocument()
+    const buyAll = screen.getByRole('button', { name: 'Buy all 3 · $6.00' })
+    expect(buyAll).toBeEnabled()
+    await user.click(buyAll)
+    expect(onBuyMany).toHaveBeenCalledTimes(1)
+    expect(onBuyMany).toHaveBeenCalledWith(offers)
+  })
+
+  it('selects the cheapest N offers by quantity and sends exact ids', async () => {
+    const user = userEvent.setup()
+    const onBuyMany = vi.fn()
+    renderList({ onBuyMany })
+    const qty = screen.getByRole('textbox', { name: 'Offers to buy (cheapest first)' })
+    await user.clear(qty)
+    await user.type(qty, '2')
+    const buySelected = screen.getByRole('button', { name: 'Buy 2 of 3 · $3.00' })
+    expect(buySelected).toBeEnabled()
+    await user.click(buySelected)
+    expect(onBuyMany).toHaveBeenCalledWith([offers[1], offers[2]])
+  })
+
+  it('supports manual checkboxes, select all and preserves selection across refresh', async () => {
+    const user = userEvent.setup()
+    const onBuyMany = vi.fn()
+    const { rerender } = renderList({ onBuyMany })
+    await user.click(screen.getByRole('checkbox', { name: 'Select all 3 offers' }))
+    expect(screen.getByRole('button', { name: 'Buy 3 of 3 · $6.00' })).toBeEnabled()
+
+    // Refresh drops inst_mid; selection keeps the still-present inst_exp/inst_cheap.
+    const refreshed = [offers[0]!, offers[1]!]
+    rerender(
+      <MemoryRouter>
+        <VaultInstanceList
+          detail={detail({ promo: null, promo_available_units: null, instances: refreshed })}
+          instances={refreshed}
+          onAdd={vi.fn()}
+          onBuy={vi.fn()}
+          onBuyMany={onBuyMany}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('button', { name: 'Buy 2 of 2 · $4.00' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Clear offer selection' }))
+    expect(screen.getByRole('button', { name: 'Buy 0 of 2 · $0.00' })).toBeDisabled()
+    await user.click(screen.getByRole('checkbox', { name: 'Select all 2 offers' }))
+    expect(screen.getByRole('button', { name: 'Buy all 2 · $4.00' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Buy all 2 · $4.00' }))
+    expect(onBuyMany).toHaveBeenLastCalledWith(refreshed)
+  })
+
+  it('disables multi-offer selection when promo allocation is exhausted', () => {
+    const exhausted = detail({
+      promo_available_units: 0,
+      promo: { ...detail().promo!, promo_available_units: 0 },
+      stock_units: 0,
+      instances: offers,
+    })
+    render(
+      <MemoryRouter>
+        <VaultInstanceList
+          detail={exhausted}
+          instances={offers}
+          onAdd={vi.fn()}
+          onBuy={vi.fn()}
+          onBuyMany={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByRole('button', { name: 'Buy all 3 · $6.00' })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: 'Select all 3 offers' })).toBeDisabled()
   })
 })

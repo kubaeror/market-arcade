@@ -10,7 +10,7 @@ import type {
   PredictionTradePreview,
 } from '../api/types'
 import { formatPercentBps, formatQty, formatUsd, formatWorldTime, humanizeKey } from './format'
-import { itemDisplayName } from './skuDisplay'
+import { resolveSkuName, type SkuNameSource } from './itemNames'
 
 export function formatSharesMicro(micro: number | null | undefined): string {
   if (micro == null || !Number.isFinite(micro)) {
@@ -38,7 +38,13 @@ export function formatPredictionPercent(priceCents: number): string {
   return `${Math.round(priceCents)}%`
 }
 
-/** Converts server price cents to per-share price "62¢". */
+/**
+ * Converts server price cents (1–99¢, also implied probability %) to "62¢".
+ *
+ * Prediction contract prices are deliberately displayed in cents/`¢` (per-share
+ * contract convention, matching implied probability %) rather than USD; this
+ * helper and `formatPredictionPercent` are the canonical prediction formatters.
+ */
 export function formatPredictionCents(priceCents: number): string {
   if (!Number.isFinite(priceCents)) {
     return '—'
@@ -216,7 +222,11 @@ export function predictionErrorGuidance(
 
 /** Formats one resolver parameter value without leaking raw snake_case or
  * `[object Object]`. Non-scalar values are omitted. */
-export function formatPredictionParam(key: string, value: unknown): string | null {
+export function formatPredictionParam(
+  key: string,
+  value: unknown,
+  names?: SkuNameSource,
+): string | null {
   if (value == null || value === '') {
     return null
   }
@@ -228,8 +238,8 @@ export function formatPredictionParam(key: string, value: unknown): string | nul
     if (!trimmed) {
       return null
     }
-    if (key === 'sku') {
-      return itemDisplayName({ sku: trimmed })
+    if (key === 'sku' || key.endsWith('_sku')) {
+      return resolveSkuName(trimmed, names)
     }
     if (key === 'target_state') {
       return intakeStateLabel(trimmed)

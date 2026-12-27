@@ -12,7 +12,7 @@ use domain::content::config::{
     ArmoryConfig, BoomsConfig, BotsConfig, CraftingConfig, CreditConfig, DifficultyProfile,
     FeeTier, GameConfig, LeaguesConfig, LockerRules, LotHouseConfig, MarketConfig,
     MarketMakerConfig, PredictionsConfig, PromoConfig, ProvenanceConfig, QuietDeskConfig,
-    ValuationConfig, VaultConfig, VenueFeesConfig,
+    SimulationConfig, ValuationConfig, VaultConfig, VenueFeesConfig,
 };
 use domain::enums::Difficulty;
 use domain::rng::RngState;
@@ -21,7 +21,7 @@ use crate::catalog_index::CatalogIndex;
 use crate::contacts::build_contact_definitions;
 use crate::error::WorldError;
 use crate::exchange::{ExchangeState, OtcState};
-use crate::inventory::InventoryState;
+use crate::inventory::{InventoryState, SupplyLedger};
 use crate::lots::LotsState;
 use crate::market::MarketState;
 use crate::mib::MibState;
@@ -120,6 +120,9 @@ pub struct WorldRules {
     /// Bot ecosystem capital tiers and counts.
     #[serde(default)]
     pub bots: BotsConfig,
+    /// Staged full-simulation configuration (T28a), including population bands.
+    #[serde(default)]
+    pub simulation: SimulationConfig,
     /// Credit / Inventory Lombard anchors (Task 10).
     #[serde(default)]
     pub credit: CreditConfig,
@@ -402,6 +405,7 @@ pub fn initialize_new_world_with_pricebook(
         armory: config.armory.clone(),
         leagues: config.leagues.clone(),
         bots: config.bots.clone(),
+        simulation: config.simulation.clone(),
         credit: config.credit.clone(),
         predictions: config.predictions.clone(),
     };
@@ -415,59 +419,74 @@ pub fn initialize_new_world_with_pricebook(
         created_at_ms: now_ms,
         world_time_ms: now_ms,
         last_clock_real_ms: now_ms,
-        rules,
+        rules: rules.into(),
         catalog_version: catalog.catalog_version.clone(),
         catalog_schema_version: catalog.schema_version,
         content_version: content.content_version.clone(),
         snapshot_meta: Some(snapshot_meta),
-        profiles: Vec::new(),
+        profiles: Vec::new().into(),
         next_profile_serial: 1,
         next_session_serial: 1,
         active_session: None,
         speed: 1,
+        speed_epoch: 0,
+        operator_paused: false,
+        deadlines: crate::sim::deadlines::DeadlineState::default().into(),
         session_ended_at_ms: None,
         last_catchup: None,
-        ledger: Vec::new(),
+        ledger: Vec::new().into(),
         next_ledger_id: 1,
-        codes: BTreeMap::new(),
-        contacts,
+        codes: BTreeMap::new().into(),
+        contacts: contacts.into(),
         ticks_processed: 0,
-        bots: BotsState::default(),
-        market: MarketState::from_catalog(catalog),
-        market_maker: crate::market::MarketMakerVenueState::default(),
-        applied_pricebook: None,
-        vault: VaultState::default(),
-        tape: TapeState::default(),
-        inventory: InventoryState::default(),
-        mib: MibState::default(),
+        bots: BotsState::default().into(),
+        agent_identities: content.agent_identities.clone().into(),
+        agent_actor_index: BTreeMap::new().into(),
+        agent_alias_index: BTreeMap::new().into(),
+        market: MarketState::from_catalog(catalog).into(),
+        market_maker: crate::market::MarketMakerVenueState::default().into(),
+        liquidity: crate::market::LiquidityState::default().into(),
+        applied_pricebook: None.into(),
+        vault: VaultState::default().into(),
+        tape: TapeState::default().into(),
+        inventory: InventoryState::default().into(),
+        supply_ledger: SupplyLedger::default().into(),
+        fundamentals: crate::valuation::FundamentalFlowState::default().into(),
+        armory_offer_cache: crate::progression::armory::ArmoryOfferMembership::default().into(),
+        mib: MibState::default().into(),
         active_trade_lock_multiplier_bps: None,
-        exchange: ExchangeState::default(),
-        otc: OtcState::default(),
-        wanted: WantedState::default(),
-        quiet: QuietState::default(),
-        lots: LotsState::default(),
-        venue_accounts: VenueAccountsState::default(),
-        progression: ProgressionState::default(),
-        world_events: WorldEventsState::default(),
-        leagues: LeaguesState::default(),
-        predictions: PredictionsState::default(),
-        credit: CreditState::default(),
-        office: OfficeState::default(),
-        trade_journal: crate::trade_journal::TradeJournalState::default(),
-        auto_buy: crate::auto_buy::AutoBuyState::default(),
-        idempotency: crate::idempotency::IdempotencyState::default(),
-        offline_reports: BTreeMap::new(),
+        exchange: ExchangeState::default().into(),
+        otc: OtcState::default().into(),
+        wanted: WantedState::default().into(),
+        quiet: QuietState::default().into(),
+        lots: LotsState::default().into(),
+        venue_accounts: VenueAccountsState::default().into(),
+        economy: crate::economy::EconomyState::default().into(),
+        progression: ProgressionState::default().into(),
+        world_events: WorldEventsState::default().into(),
+        leagues: LeaguesState::default().into(),
+        predictions: PredictionsState::default().into(),
+        credit: CreditState::default().into(),
+        office: OfficeState::default().into(),
+        trade_journal: crate::trade_journal::TradeJournalState::default().into(),
+        auto_buy: crate::auto_buy::AutoBuyState::default().into(),
+        idempotency: crate::idempotency::IdempotencyState::default().into(),
+        offline_reports: BTreeMap::new().into(),
         catchup_progress: None,
         last_watchlist_tick: None,
-        trade_lock_notified: std::collections::BTreeSet::new(),
+        trade_lock_notified: std::collections::BTreeSet::new().into(),
         catalog: Arc::new(catalog_index),
         games_catalog: Arc::new(crate::games::GamesCatalog::default()),
-        games: crate::games::GamesState::default(),
+        games: crate::games::GamesState::default().into(),
         suppress_progression_mib: false,
         seed_only: false,
         tick_in_progress: false,
         market_maker_requoting: false,
     };
+    let tick_ms = world.rules.tick_ms.max(1);
+    world.market.dynamics_last_tick =
+        u64::try_from(world.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+    world.market.dynamics_speed_time_ms = 0;
     crate::vault::seed::seed_initial_vault(&mut world, catalog)?;
     crate::exchange::seed_secondary_venues(&mut world)?;
     crate::exchange::seed::ensure_partner_bot_assortment(&mut world)?;
@@ -475,11 +494,20 @@ pub fn initialize_new_world_with_pricebook(
     world.ensure_quiet_indications();
     world.hydrate_progression(content);
     world.hydrate_world_content(content);
+    world.refresh_armory_offer_cache();
     let pricebook_outcome = match pricebook {
         Some((book, sha256)) => Some(world.apply_pricebook_at_boot(book, sha256)?),
         None => None,
     };
     world.hydrate_market_maker()?;
+    if world.rules.simulation.population.enabled {
+        // Enabled population seeding is profile-independent (T28).
+        world.initialize_agent_population(now_ms, false);
+    }
+    world.rebuild_liquidity_index();
+    world.rebuild_agent_indexes();
+    world.rebuild_market_book_index();
+    world.reconcile_supply_ledger_from_world()?;
     world.validate_invariants()?;
     Ok((world, pricebook_outcome))
 }

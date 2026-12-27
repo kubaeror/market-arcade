@@ -430,7 +430,7 @@ describe('TradePage', () => {
         return basePreview({
           decision: 'counter',
           counter_profile_topup_cents: 1_000,
-          reason: 'Partner counters: add 1000 cents Vault Balance to close the gap',
+          reason: 'Partner counters: add $10.00 Vault Balance to close the gap',
         })
       }
       return basePreview({
@@ -1035,6 +1035,8 @@ describe('TradePage', () => {
       kind: 'instance',
       instance_id: 'inst_site_1',
       qty: 1,
+      category: 'rifles',
+      category_name: 'Rifles',
       wear: 'fn',
       wear_name: 'Factory New',
       edition: 'normal',
@@ -1054,6 +1056,8 @@ describe('TradePage', () => {
         },
       ],
       sticker_count: 1,
+      sticker_slots: 5,
+      sticker_slots_free: 4,
       fvm_cents: 1_000,
       reference_price_cents: 1_200,
       partner_value_cents: 970,
@@ -1073,6 +1077,8 @@ describe('TradePage', () => {
     expect(within(dialog).getByText('Doppler Phase 2')).toBeInTheDocument()
     expect(within(dialog).getByText('Sticker | Banana', { selector: 'p' })).toBeInTheDocument()
     expect(within(dialog).getByText(/Slot 1 · \$0\.33/)).toBeInTheDocument()
+    expect(within(dialog).getByText('Empty slot 5')).toBeInTheDocument()
+    expect(within(dialog).queryByText('Empty slot 6')).not.toBeInTheDocument()
     expect(within(dialog).getByTestId('trade-inspect-pedigree')).toHaveTextContent(/Not eligible/)
     expect(within(dialog).getByTestId('trade-inspect-pedigree')).toHaveTextContent(/0 entries/)
     expect(within(dialog).getByText(/Mini price history/)).toBeInTheDocument()

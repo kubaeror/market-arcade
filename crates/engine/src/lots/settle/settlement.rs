@@ -44,24 +44,38 @@ impl crate::world::World {
             return Err(WorldError::LotSelfBid);
         }
         self.preflight_lot_settlement(&lot, buyer_id, hammer_cents, payment)?;
+        let lot_ref = Some(lot.id.clone());
         if payment == LotPayment::DirectDebit {
-            self.debit_venue_wallet(
+            // Buyer pays below through explicit post_transfer legs.
+        } else if self.profile(buyer_id).is_some() {
+            let escrow_balance = self
+                .profile(buyer_id)
+                .map_or(0, |profile| profile.escrow.vault_cents);
+            if escrow_balance < hammer_cents {
+                return Err(WorldError::InsufficientFunds {
+                    required_cents: hammer_cents,
+                    available_cents: escrow_balance,
+                });
+            }
+            self.release_profile_vault_escrow(
+                buyer_id,
+                hammer_cents,
+                LedgerKind::LotSettlement,
+                lot_ref.clone(),
+                "Lot bid escrow release",
+                now_ms,
+            );
+        } else {
+            crate::economy::credit_existing_account(
+                self,
                 buyer_id,
                 Wallet::Vault,
                 hammer_cents,
                 LedgerKind::LotSettlement,
-                Some(lot.id.clone()),
-                "Lot purchase",
+                lot_ref.clone(),
+                "Lot bid escrow release",
                 now_ms,
             )?;
-        } else if self.profile(buyer_id).is_some() {
-            let consumed = self.consume_profile_vault_escrow(buyer_id, hammer_cents);
-            if consumed != hammer_cents {
-                return Err(WorldError::InsufficientFunds {
-                    required_cents: hammer_cents,
-                    available_cents: consumed,
-                });
-            }
         }
         let config = &self.rules.lot_house;
         let commission_bps = match lot.kind {
@@ -73,18 +87,30 @@ impl crate::world::World {
         let commission_cents =
             crate::valuation::mul_div_sat(hammer_cents, commission_bps, 10_000).max(0);
         let seller_proceeds = hammer_cents.saturating_sub(commission_cents);
-        if commission_cents > 0 {
-            self.house_record_fee(commission_cents);
+        if seller_proceeds > 0 {
+            crate::economy::post_transfer(
+                self,
+                buyer_id,
+                &lot.owner_id,
+                Wallet::Vault,
+                seller_proceeds,
+                LedgerKind::LotSettlement,
+                lot_ref.clone(),
+                "Lot sale proceeds",
+                now_ms,
+            )?;
         }
-        self.credit_venue_wallet(
-            &lot.owner_id,
-            Wallet::Vault,
-            seller_proceeds,
-            LedgerKind::LotSettlement,
-            Some(lot.id.clone()),
-            "Lot sale proceeds",
-            now_ms,
-        );
+        if commission_cents > 0 {
+            crate::economy::post_fee_to_house(
+                self,
+                buyer_id,
+                Wallet::Vault,
+                commission_cents,
+                lot_ref,
+                "Lot commission",
+                now_ms,
+            )?;
+        }
 
         let weights: Vec<i64> = lot
             .items
@@ -140,6 +166,22 @@ impl crate::world::World {
                     .instances
                     .get(instance_id)
                     .map(|instance| instance.owner_id.clone());
+                let instance_sku = self
+                    .inventory
+                    .instances
+                    .get(instance_id)
+                    .map_or_default(|instance| instance.sku.clone());
+                if let Some(old_owner) = old_owner.as_deref()
+                    && old_owner != buyer_id
+                {
+                    self.record_supply_transfer(
+                        &instance_sku,
+                        1,
+                        old_owner,
+                        buyer_id,
+                        Some(instance_id),
+                    )?;
+                }
                 let sku = {
                     let instance =
                         self.inventory
@@ -153,7 +195,6 @@ impl crate::world::World {
                         instance.origin_source = "liquidation".to_string();
                     }
                     instance.owner_id = buyer_id.to_string();
-                    instance.promo_purchase = false;
                     instance.escrow_order_id = None;
                     instance.acquired_at_ms = self.world_time_ms;
                     instance.apply_trade_lock(
@@ -207,16 +248,22 @@ impl crate::world::World {
                 } else {
                     item.origin_source.as_str()
                 };
-                self.mint_stack_with_origin_scoped(
-                    buyer_id,
-                    &item.sku,
-                    item.qty,
-                    price,
-                    &source,
-                    origin,
-                    Some(unlock_at_ms),
-                    Some(LockKind::Purchase),
-                    TradePlatform::NonMarket.acquisition_lock_scope(),
+                self.transfer_stack_with_metadata(
+                    &lot.owner_id,
+                    crate::inventory::StackMintSpec {
+                        owner_id: buyer_id.to_string(),
+                        sku: item.sku.clone(),
+                        qty: item.qty,
+                        cost_basis_total_cents: price,
+                        source: source.clone(),
+                        origin_source: origin.to_string(),
+                        unlock_at_ms: Some(unlock_at_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+                        acquired_at_ms: Some(self.world_time_ms),
+                        promo_purchase: item.promo_purchase,
+                        ..crate::inventory::StackMintSpec::default()
+                    },
                 )?;
                 let entry = self.print_secondary_fill(
                     &item.sku,
@@ -239,6 +286,8 @@ impl crate::world::World {
                 });
             }
         }
+        let buyer_label = crate::economy::public_actor_label(self, buyer_id);
+        let seller_label = crate::economy::public_actor_label(self, &lot.owner_id);
         let settlement = LotSettlement {
             lot_id: lot.id.clone(),
             buyer_id: buyer_id.to_string(),
@@ -249,6 +298,10 @@ impl crate::world::World {
             listing_fee_cents: lot.listing_fee_cents,
             allocations: allocation_rows,
             tape_ids,
+            buyer_label: Some(buyer_label),
+            seller_label: Some(seller_label),
+            buyer_balance_delta_cents: Some(hammer_cents.saturating_neg()),
+            seller_balance_delta_cents: Some(seller_proceeds),
             at_ms: self.world_time_ms,
         };
         let stored = self
@@ -267,6 +320,7 @@ impl crate::world::World {
             bid.status = LotBidStatus::Won;
         }
         let result = stored.clone();
+        self.route_default_auction_settlement(lot_id, seller_proceeds, now_ms);
         if self.profile(buyer_id).is_some() {
             let _ = self.refresh_profile_inventory_fvm(buyer_id);
         }

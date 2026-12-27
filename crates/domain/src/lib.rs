@@ -22,4 +22,4 @@ pub use enums::{
     TradePlatform, Venue, Wallet,
 };
 pub use error::DomainError;
-pub use money::{Bps, Micro, Money};
+pub use money::{Bps, Micro, Money, format_usd_cents};
