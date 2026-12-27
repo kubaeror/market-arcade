@@ -33,6 +33,7 @@ export const queryKeys = {
   profiles: ['profiles'] as const,
   calendar: ['calendar'] as const,
   me: ['me'] as const,
+  profilePreferences: ['me', 'preferences'] as const,
   notifications: (params: NormalizedNotificationsQuery) =>
     ['me', 'notifications', params] as const,
   portfolioHistory: ['portfolio', 'history'] as const,

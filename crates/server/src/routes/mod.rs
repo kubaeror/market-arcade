@@ -32,6 +32,7 @@ pub mod operator;
 pub mod pagination;
 pub mod portfolio;
 pub mod predictions;
+pub mod profile_preferences;
 pub mod profiles;
 pub mod quests;
 pub mod quiet;

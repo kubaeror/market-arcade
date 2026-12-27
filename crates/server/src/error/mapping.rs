@@ -94,6 +94,7 @@ impl From<WorldError> for ApiError {
                 | WorldError::InvalidTradeJournal(_)
                 | WorldError::InvalidGameRequest(_)
                 | WorldError::InvalidGamePreferences(_)
+                | WorldError::InvalidProfilePreferences(_)
                 | WorldError::InvalidUpgradePlan(_)
                 | WorldError::UpgradeTargetInvalid(_)
                 | WorldError::UpgradeTargetTooCheap

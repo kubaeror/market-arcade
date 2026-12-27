@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -184,6 +184,45 @@ describe('InventoryPage group quantity selection and bulk actions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     hoisted.items = []
+  })
+
+  it('supports accessible bulk keyboard shortcuts for select all, clear, list and move', async () => {
+    const user = userEvent.setup()
+    hoisted.items = [instA, crateStack]
+    renderPage()
+    await enterSelectMode(user)
+
+    fireEvent.keyDown(window, { key: 'a', ctrlKey: true })
+    let bulkBar = screen.getByTestId('inventory-bulk-bar')
+    expect(bulkBar).toHaveTextContent(/2\s*entries/i)
+    expect(hoisted.actions.openBulkList).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    bulkBar = screen.getByTestId('inventory-bulk-bar')
+    expect(bulkBar).toHaveTextContent(/Multi-select mode/)
+    expect(screen.getByRole('button', { name: /Selecting/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+
+    fireEvent.keyDown(window, { key: 'a', ctrlKey: true })
+    fireEvent.keyDown(window, { key: 'l', altKey: true })
+    expect(hoisted.actions.openBulkList).toHaveBeenCalledTimes(1)
+    expect(
+      (hoisted.actions.openBulkList.mock.calls[0][0] as InventoryItem[]).map((item) => item.id),
+    ).toEqual(['inst_a', 'stk_1'])
+
+    fireEvent.keyDown(window, { key: 'm', altKey: true })
+    expect(hoisted.actions.openMove).toHaveBeenCalledTimes(1)
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      ),
+    )
   })
 
   it('shows N identical uniques as ×N, updates selection/value with the stepper and lists the selected subset', async () => {

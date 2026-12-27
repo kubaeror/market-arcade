@@ -8,7 +8,7 @@ import { queryKeys } from '../api/queryKeys'
 import type { InventoryItem, StickerScrapeResultResponse } from '../api/types'
 import { useBasket } from '../context/basket'
 import { formatUsd, pluralize } from '../lib/format'
-import { uniqueEscrowOrderIds } from '../lib/inventory'
+import { MAX_BULK_MOVE_ITEMS, uniqueEscrowOrderIds } from '../lib/inventory'
 import { invalidateInventoryState } from '../lib/invalidation'
 import { MAX_BULK_LIST_LEGS } from '../lib/marketListing'
 import { sellCandidateFromInventory, type SellCandidate } from '../lib/sell'
@@ -70,6 +70,16 @@ export function useInventoryActions() {
   }
 
   const openMove = (entries: InventoryItem[]) => {
+    if (entries.length === 0) {
+      return
+    }
+    if (entries.length > MAX_BULK_MOVE_ITEMS) {
+      toast.error(
+        `Move at most ${MAX_BULK_MOVE_ITEMS} entries per batch (${entries.length} selected).`,
+        'Move limit',
+      )
+      return
+    }
     setMoveSources(
       entries.map((entry) => ({
         kind: entry.kind === 'stack' ? 'stack' : 'instance',

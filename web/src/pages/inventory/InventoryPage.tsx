@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Package, RotateCcw } from 'lucide-react'
 
@@ -9,6 +9,8 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue'
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { cn } from '../../lib/cn'
 import { applyInventoryChips } from '../../lib/inventory'
+import { isAvailableForMarket, isAvailableForNonMarket } from '../../lib/locks'
+import { isItemTradable } from '../../lib/tradability'
 import {
   DEFAULT_INVENTORY_FILTERS,
   inventoryFiltersToApiParams,
@@ -124,6 +126,109 @@ export function InventoryPage() {
     selectAllFiltered,
     handleSelectMode,
   } = useInventorySelection(items, filteredEntries)
+
+  const modalOpen =
+    filtersOpen ||
+    detailEntry != null ||
+    sellOpen ||
+    moveOpen ||
+    stickerOpen ||
+    certifyOpen ||
+    rulesOpen ||
+    bulkListOpen ||
+    cancelOpen
+
+  useEffect(() => {
+    if (!selectMode) {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (modalOpen) {
+        return
+      }
+      const key = event.key.toLowerCase()
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && key === 'a') {
+        event.preventDefault()
+        selectAllFiltered()
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        if (selectedEntries.length > 0) {
+          setSelectedIds(new Set())
+        } else {
+          handleSelectMode()
+        }
+        return
+      }
+      if (!event.altKey || event.ctrlKey || event.metaKey) {
+        return
+      }
+      if (key === 'l') {
+        event.preventDefault()
+        if (
+          selectedEntries.length > 0 &&
+          selectedEntries.every(
+            (entry) => isItemTradable(entry) && isAvailableForMarket(entry, worldTimeMs),
+          )
+        ) {
+          openBulkList(selectedEntries)
+        }
+        return
+      }
+      if (key === 'm') {
+        event.preventDefault()
+        if (selectedEntries.length > 0) {
+          openMove(selectedEntries)
+        }
+        return
+      }
+      if (key === 'v') {
+        event.preventDefault()
+        if (
+          selectedEntries.length > 0 &&
+          selectedEntries.every(
+            (entry) =>
+              isItemTradable(entry) && isAvailableForNonMarket(entry, worldTimeMs),
+          )
+        ) {
+          openSell(selectedEntries)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    bulkListOpen,
+    cancelOpen,
+    certifyOpen,
+    detailEntry,
+    filtersOpen,
+    handleSelectMode,
+    modalOpen,
+    moveOpen,
+    openBulkList,
+    openMove,
+    openSell,
+    rulesOpen,
+    selectAllFiltered,
+    selectMode,
+    selectedEntries,
+    sellOpen,
+    setSelectedIds,
+    stickerOpen,
+    worldTimeMs,
+  ])
 
   const summary = useMemo(
     () => buildInventorySummary(data, filteredEntries, filters.chips.length),

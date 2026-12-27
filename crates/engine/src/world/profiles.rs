@@ -95,6 +95,7 @@ impl World {
             action_total: 0,
             next_entry_id: 1,
             net_worth_history: Vec::new(),
+            preferences: crate::profile_preferences::ProfilePreferences::default(),
         };
         let world_time_ms = self.world_time_ms;
         let profile_id = profile.id.clone();

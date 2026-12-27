@@ -261,26 +261,26 @@ job, so a regression fails the PR. The script prints every measured raw/gzip
 size against its budget and exits non-zero with an explicit list of exceeded
 budgets.
 
-Baseline and budgets on 2026-12-27 after the T50 operator economy
-observability dashboard tab (aggregate metrics/alerts/controls; no new runtime
-dependencies):
+Baseline and budgets on 2026-12-27 after the T25/T26 bulk presets, CSV
+transfer and basket-template UI chunks (no new runtime dependencies):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,545,896 B | 2,570,000 B | 780,469 B | 788,000 B |
-| Total CSS (1 file) | 197,673 B | 207,000 B | 27,817 B | 29,000 B |
-| Largest JS chunk (`assets/index-B-YjBejd.js`) | 479,558 B | 600,000 B | 147,692 B | 175,000 B |
-| Entry JS (`assets/index-B-YjBejd.js`) | 479,558 B | 600,000 B | 147,692 B | 175,000 B |
-| Entry CSS (`assets/index-BMQPD1pc.css`) | 197,673 B | 207,000 B | 27,817 B | 29,000 B |
+| Total JS (all chunks) | 2,596,713 B | 2,626,000 B | 797,370 B | 806,000 B |
+| Total CSS (1 file) | 198,404 B | 207,000 B | 27,933 B | 29,000 B |
+| Largest JS chunk (`assets/index-BtRYM0jx.js`) | 480,283 B | 600,000 B | 147,926 B | 175,000 B |
+| Entry JS (`assets/index-BtRYM0jx.js`) | 480,283 B | 600,000 B | 147,926 B | 175,000 B |
+| Entry CSS (`assets/index-BAyQRaJu.css`) | 198,404 B | 207,000 B | 27,933 B | 29,000 B |
 
-Budgets carry ~1% headroom over the measured total JS baseline (~0.9% raw /
-~1.0% gzip; CSS ~4.7% raw / ~4.2% gzip). Route/overlay code-splitting keeps
+Budgets carry ~1% headroom over the measured total JS baseline (~1.1% raw /
+~1.1% gzip; CSS ~4.3% raw / ~3.8% gzip). Route/overlay code-splitting keeps
 the entry payload down while aggregate gzip rises as chunks compress
-independently. The T50 Economy dashboard tab (tables/charts/controls inside
-the existing operator route chunk) raised total JS above the previous
-2,530,000 / 780,000 B budget, so the total-JS budget was raised deliberately
-to 2,570,000 / 788,000 B (no new runtime dependencies); CSS and entry budgets
-stayed within existing limits. To update after an intentional size change:
+independently. The T25/T26 bulk preset/CSV/template components (mostly
+route-lazy chunks `BulkPresetBar`, `BulkListMarketModal` and
+`SellToVaultModal`) raised total JS above the previous 2,570,000 / 788,000 B
+budget, so the total-JS budget was raised deliberately to 2,626,000 /
+806,000 B (no new runtime dependencies); CSS and entry budgets stayed within
+existing limits. To update after an intentional size change:
 run the build and script, confirm the increase is expected/reviewed (e.g. a
 new dependency or route), then update `BUDGETS` in
 `web/scripts/check-bundle-size.mjs` and the table above in the same change.

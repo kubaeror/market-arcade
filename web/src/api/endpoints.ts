@@ -11,6 +11,10 @@ import {
   type NormalizedAgentDirectoryQuery,
 } from '../lib/cursorPagination'
 import type {
+  ProfilePreferencesPatch,
+  ProfilePreferencesResponse,
+} from '../lib/bulkPresets'
+import type {
   ActorDirectoryResponse,
   AgentDirectoryResponse,
   AgentPublicProfileResponse,
@@ -295,6 +299,13 @@ export const worldApi = {
   heartbeat: () => api.post<HeartbeatResponse>('/session/heartbeat', {}),
   setSpeed: (speed: number) => api.post<SpeedResponse>('/world/speed', { speed }),
   me: () => api.get<MeResponse>('/me'),
+  preferences: () => api.get<ProfilePreferencesResponse>('/me/preferences'),
+  updatePreferences: (body: ProfilePreferencesPatch, idempotencyKey: string) =>
+    request<ProfilePreferencesResponse>('/me/preferences', {
+      method: 'PATCH',
+      body,
+      headers: { 'X-Idempotency-Key': idempotencyKey },
+    }),
   redeemCode: (code: string) => api.post<RedeemCodeResponse>('/codes/redeem', { code }),
   offlineReport: () => api.get<OfflineReportResponse>('/offline-report'),
   ackOfflineReport: () => api.post<OfflineReportResponse>('/offline-report/ack', {}),

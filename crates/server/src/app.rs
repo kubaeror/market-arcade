@@ -65,6 +65,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/codes/redeem", post(routes::codes::redeem_code))
         .route("/events", get(crate::sse::events))
         .merge(routes::catalog::router())
+        .merge(routes::profile_preferences::router())
         .merge(routes::games::router())
         .merge(routes::actors::router())
         .merge(routes::directory::router())

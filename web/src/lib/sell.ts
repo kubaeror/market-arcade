@@ -22,6 +22,10 @@ export interface SellCandidate {
   variantLine: string
   image: string
   rarityColor: string
+  /** Optional rarity id used by deterministic bulk preset sorting. */
+  rarity?: string
+  /** Optional float micro-units used by deterministic bulk preset sorting. */
+  floatMicro?: number | null
   /** Maximum units selectable (stack qty or 1 for unique instances). */
   available: number
   /**
@@ -66,6 +70,8 @@ export function sellCandidateFromInventory(item: InventoryItem): SellCandidate {
     variantLine: variantParts.join(' · '),
     image: item.image,
     rarityColor: item.rarity_color,
+    rarity: item.rarity,
+    floatMicro: item.float_micro,
     available: item.kind === 'stack' ? Math.max(1, item.qty) : 1,
     locked: !isAvailableForNonMarket(item),
     lockedMarket: isLockedForMarket(item),

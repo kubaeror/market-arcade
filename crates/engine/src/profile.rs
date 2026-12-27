@@ -343,6 +343,12 @@ pub struct Profile {
     /// Bounded day-boundary net-worth history samples (oldest first).
     #[serde(default)]
     pub net_worth_history: Vec<NetWorthPoint>,
+    /// Bounded profile-scoped bulk presets and basket templates (omitted while default).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::profile_preferences::ProfilePreferences::is_default"
+    )]
+    pub preferences: crate::profile_preferences::ProfilePreferences,
 }
 
 const fn one() -> u64 {

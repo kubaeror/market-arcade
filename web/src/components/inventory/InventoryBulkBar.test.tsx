@@ -132,6 +132,16 @@ describe('InventoryBulkBar non-tradable guards', () => {
     expect(screen.getByRole('button', { name: 'List on Market' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Exchange' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Add to basket' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'List on Market' })).toHaveAttribute(
+      'aria-keyshortcuts',
+      'Alt+L',
+    )
+    expect(screen.getByRole('button', { name: 'Move to locker' })).toHaveAttribute(
+      'aria-keyshortcuts',
+      'Alt+M',
+    )
+    expect(screen.getByTestId('bulk-shortcuts')).toHaveTextContent(/Ctrl\/⌘\+A/)
+    expect(screen.getByTestId('bulk-shortcuts')).toHaveTextContent(/Esc clear selection/)
     expect(screen.queryByRole('note')).not.toBeInTheDocument()
   })
 

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, ListChecks, RefreshCw, Store } from 'lucide-react'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
 
@@ -17,7 +17,22 @@ import type {
 } from '../../api/types'
 import { useKeyedAsync } from '../../hooks/useKeyedAsync'
 import { useResetOnChange } from '../../hooks/useResetOnChange'
+import { useProfilePreferencesState, useUpdateProfilePreferences } from '../../hooks/profilePreferences'
 import { useWorldNow } from '../../hooks/useWorldNow'
+import {
+  applyPriceOffsetCents,
+  capGroupQty,
+  createPreferenceId,
+  filterBySkuFilters,
+  formatPriceOffsetPercent,
+  parsePriceOffsetPercent,
+  sortBulkGroups,
+  validateProfilePreferences,
+  type BasketTemplate,
+  type BasketTemplateLeg,
+  type BulkPreset,
+  type BulkSortDir,
+} from '../../lib/bulkPresets'
 import { centsToInput, formatQty, formatUsd, parseUsdToCents, pluralize } from '../../lib/format'
 import { invalidateItemSystems } from '../../lib/invalidation'
 import { orderStatusLabel } from '../../lib/enumLabels'
@@ -28,7 +43,10 @@ import {
   bulkListingProceedsCents,
   chunkBulkListing,
   describeExcludedBulkListing,
+  type BulkListingRow,
 } from '../../lib/marketListing'
+import { BulkImportExport, type TemplateRunSummary } from '../inventory/BulkImportExport'
+import { BulkPresetBar, type BulkPresetConfig, type BulkSortOption } from '../inventory/BulkPresetBar'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
@@ -104,6 +122,14 @@ export function BulkListMarketModal({
   const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [executeError, setExecuteError] = useState<unknown>(null)
+  const [priceOffsetPercent, setPriceOffsetPercent] = useState('')
+  const [skuFilterText, setSkuFilterText] = useState('')
+  const [groupQtyCapText, setGroupQtyCapText] = useState('')
+  const [sortBy, setSortBy] = useState<BulkSortOption>('original')
+  const [sortDir, setSortDir] = useState<BulkSortDir>('desc')
+  const [rowQtyOverrides, setRowQtyOverrides] = useState<Record<string, number>>({})
+  const { preferences, usable: preferencesUsable } = useProfilePreferencesState(open)
+  const updatePreferences = useUpdateProfilePreferences()
 
   const model = useMemo(() => buildBulkListingModel(entries, now), [entries, now])
   const rows = model.rows
@@ -118,6 +144,12 @@ export function BulkListMarketModal({
     setSubmitting(false)
     setSubmitted(false)
     setExecuteError(null)
+    setPriceOffsetPercent('')
+    setSkuFilterText('')
+    setGroupQtyCapText('')
+    setSortBy('original')
+    setSortDir('desc')
+    setRowQtyOverrides({})
   })
 
   const detailQueries = useQueries({
@@ -129,11 +161,29 @@ export function BulkListMarketModal({
     })),
   })
 
-  const pricing = rows.map((row, index) => {
+  const offsetBps = parsePriceOffsetPercent(priceOffsetPercent)
+  const offsetInvalid = offsetBps == null
+  const capTextTrimmed = groupQtyCapText.trim()
+  const parsedCap =
+    capTextTrimmed === '' ? null : Number(capTextTrimmed)
+  const capInvalid =
+    capTextTrimmed !== '' &&
+    (!/^\d+$/.test(capTextTrimmed) ||
+      !Number.isInteger(parsedCap) ||
+      parsedCap == null ||
+      parsedCap < 1 ||
+      parsedCap > 10_000)
+  const qtyCap = capInvalid ? null : parsedCap
+
+  const pricingAll = rows.map((row, index) => {
     const query = detailQueries[index]
     const detail = query?.data
-    const defaultCents =
+    const rawDefaultCents =
       detail?.best_bid_cents ?? detail?.reference_price_cents ?? detail?.fvm_cents ?? null
+    const defaultCents =
+      rawDefaultCents != null && rawDefaultCents > 0 && offsetBps != null
+        ? applyPriceOffsetCents(rawDefaultCents, offsetBps)
+        : null
     const hasEditedPrice = prices[row.sku] !== undefined
     const input = hasEditedPrice
       ? (prices[row.sku] ?? '')
@@ -153,8 +203,20 @@ export function BulkListMarketModal({
     } else if (parsed == null) {
       priceError = 'Enter a limit price greater than $0.00 (max 2 decimals).'
     }
+    const override = rowQtyOverrides[row.sku]
+    const effectiveQty = capGroupQty(
+      override != null && Number.isFinite(override) ? override : row.qty,
+      Math.min(row.qty, qtyCap ?? row.qty),
+    )
+    const effectiveRow: BulkListingRow = {
+      ...row,
+      qty: effectiveQty,
+      instanceIds: row.kind === 'instance' ? row.instanceIds.slice(0, effectiveQty) : row.instanceIds,
+    }
     return {
       row,
+      effectiveRow,
+      effectiveQty,
       detail,
       detailLoading: Boolean(query?.isLoading),
       detailError: query?.error ?? null,
@@ -166,8 +228,39 @@ export function BulkListMarketModal({
     }
   })
 
+  const presetFilters = skuFilterText
+    .split(/[,\n]/)
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0)
+  const filteredPricing = filterBySkuFilters(
+    pricingAll.map((entry) => ({
+      ...entry,
+      sku: entry.row.sku,
+      name: entry.row.displayName,
+    })),
+    presetFilters,
+  )
+  const pricing =
+    sortBy === 'original'
+      ? filteredPricing
+      : sortBulkGroups(filteredPricing, sortBy, sortDir, (entry) => ({
+          valueCents: entry.row.entries.reduce((sum, item) => sum + item.value_cents, 0),
+          floatMicro:
+            entry.row.entries.reduce<number | null>((min, item) => {
+              if (item.float_micro == null) {
+                return min
+              }
+              return min == null ? item.float_micro : Math.min(min, item.float_micro)
+            }, null),
+          rarityRank: entry.row.entries[0]?.rarity ?? null,
+          liquidityRank: entry.detail?.liquidity_tier ?? null,
+        }))
+
   const allPricesValid =
-    pricing.length > 0 && pricing.every((row) => row.priceCents != null && row.priceError == null)
+    !offsetInvalid &&
+    !capInvalid &&
+    pricing.length > 0 &&
+    pricing.every((row) => row.priceCents != null && row.priceError == null)
   const requests = useMemo(() => {
     if (!allPricesValid) {
       return []
@@ -175,7 +268,9 @@ export function BulkListMarketModal({
     return chunkBulkListing(pricing, MAX_BULK_LIST_LEGS).map((chunk) => ({
       request: {
         stop_on_failure: false,
-        legs: chunk.map((entry) => buildBulkListingLeg(entry.row, entry.priceCents ?? 0)),
+        legs: chunk.map((entry) =>
+          buildBulkListingLeg(entry.effectiveRow, entry.priceCents ?? 0),
+        ),
       } satisfies BasketRequest,
     }))
   }, [allPricesValid, pricing])
@@ -284,6 +379,198 @@ export function BulkListMarketModal({
     }
   }, [activePreview, canExecute, queryClient, requests, toast])
 
+  useEffect(() => {
+    if (!open || submitted || submitting) {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        event.key === 'Enter' &&
+        canExecute
+      ) {
+        event.preventDefault()
+        void execute()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [canExecute, execute, open, submitted, submitting])
+
+  const presetConfig: BulkPresetConfig = {
+    priceOffsetPercent,
+    skuFilter: skuFilterText,
+    groupQtyCapText,
+    sortBy,
+    sortDir,
+  }
+
+  const changePresetConfig = (patch: Partial<BulkPresetConfig>) => {
+    if (patch.priceOffsetPercent !== undefined) setPriceOffsetPercent(patch.priceOffsetPercent)
+    if (patch.skuFilter !== undefined) setSkuFilterText(patch.skuFilter)
+    if (patch.groupQtyCapText !== undefined) setGroupQtyCapText(patch.groupQtyCapText)
+    if (patch.sortBy !== undefined) setSortBy(patch.sortBy)
+    if (patch.sortDir !== undefined) setSortDir(patch.sortDir)
+  }
+
+  const applyPreset = (preset: BulkPreset) => {
+    // Fills modal fields only; preview runs automatically but execution still
+    // requires the explicit primary confirm button.
+    setPriceOffsetPercent(formatPriceOffsetPercent(preset.price_offset_bps))
+    setSkuFilterText(preset.sku_filters.join(', '))
+    setGroupQtyCapText(String(preset.group_qty_cap))
+    setSortBy(preset.sort_by)
+    setSortDir(preset.sort_dir)
+    setRowQtyOverrides({})
+    setResults({})
+    setSubmitted(false)
+    setExecuteError(null)
+  }
+
+  const currentTemplateLegs: BasketTemplateLeg[] = pricing
+    .filter((entry) => entry.priceCents != null && entry.priceError == null && entry.effectiveQty > 0)
+    .map((entry) => ({
+      sku: entry.row.sku,
+      qty: entry.effectiveQty,
+      price_cents: entry.priceCents ?? 0,
+    }))
+
+  const saveTemplate = async (name: string) => {
+    const trimmed = name.trim()
+    if (trimmed.length === 0) {
+      throw new Error('Enter a template name.')
+    }
+    if (currentTemplateLegs.length === 0) {
+      throw new Error('Enter at least one valid limit price before saving a template.')
+    }
+    const templates = preferences.basket_templates
+    const existing = templates.find(
+      (template) => template.name.toLowerCase() === trimmed.toLowerCase(),
+    )
+    if (!existing && templates.length >= 10) {
+      throw new Error('At most 10 basket templates can be saved. Delete one first.')
+    }
+    const candidate: BasketTemplate = {
+      id: existing?.id ?? createPreferenceId('template'),
+      name: trimmed,
+      legs: currentTemplateLegs,
+    }
+    const next = existing
+      ? templates.map((template) => (template.id === existing.id ? candidate : template))
+      : [...templates, candidate]
+    const validated = validateProfilePreferences({
+      schema_version: 1,
+      bulk_presets: preferences.bulk_presets,
+      basket_templates: next,
+    })
+    if (!validated.ok) {
+      throw new Error(validated.error)
+    }
+    await updatePreferences.mutateAsync({
+      patch: { schema_version: 1, basket_templates: next },
+    })
+  }
+
+  const deleteTemplate = async (template: BasketTemplate) => {
+    const next = preferences.basket_templates.filter((entry) => entry.id !== template.id)
+    await updatePreferences.mutateAsync({
+      patch: { schema_version: 1, basket_templates: next },
+    })
+  }
+
+  const loadTemplate = (template: BasketTemplate) => {
+    // Fills existing row price/qty fields only; no preview/execute call here.
+    setPrices((current) => {
+      const next = { ...current }
+      for (const leg of template.legs) {
+        if (rows.some((row) => row.sku === leg.sku)) {
+          next[leg.sku] = centsToInput(leg.price_cents)
+        }
+      }
+      return next
+    })
+    const overrides: Record<string, number> = {}
+    for (const leg of template.legs) {
+      overrides[leg.sku] = leg.qty
+    }
+    setRowQtyOverrides(overrides)
+    setPriceOffsetPercent('')
+    setSkuFilterText('')
+    setGroupQtyCapText('')
+    setResults({})
+    setSubmitted(false)
+    setExecuteError(null)
+  }
+
+  const runTemplate = async (template: BasketTemplate): Promise<TemplateRunSummary> => {
+    const details: TemplateRunSummary['details'] = []
+    let executed = 0
+    let failed = 0
+    let skipped = 0
+    for (let index = 0; index < template.legs.length; index += 1) {
+      const leg = template.legs[index]!
+      const request: BasketRequest = {
+        stop_on_failure: false,
+        legs: [
+          {
+            kind: 'limit',
+            side: 'sell',
+            sku: leg.sku,
+            price_cents: leg.price_cents,
+            qty: leg.qty,
+          },
+        ],
+      }
+      let failure: string | null = null
+      try {
+        const preview = await marketApi.previewBasket(request)
+        const previewLeg = preview.legs[0]
+        if (!previewLeg?.ok) {
+          failure = previewLeg?.error?.message ?? 'Preview rejected.'
+        } else {
+          const execution = await marketApi.executeBasket(request)
+          const resultLeg = execution.legs[0]
+          if (!resultLeg || resultLeg.status !== 'executed') {
+            failure = resultLeg?.error?.message ?? 'Execution did not complete.'
+          } else {
+            executed += 1
+            details.push({ sku: leg.sku, status: 'executed' })
+            continue
+          }
+        }
+      } catch (error) {
+        failure = formatApiError(error)
+      }
+      failed += 1
+      details.push({ sku: leg.sku, status: 'failed', message: failure })
+      for (let rest = index + 1; rest < template.legs.length; rest += 1) {
+        skipped += 1
+        details.push({
+          sku: template.legs[rest]!.sku,
+          status: 'skipped',
+          message: 'Stopped after earlier leg failed.',
+        })
+      }
+      break
+    }
+    invalidateItemSystems(queryClient)
+    void queryClient.invalidateQueries({ queryKey: queryKeys.games.all })
+    void queryClient.invalidateQueries({ queryKey: queryKeys.bootstrap })
+    if (failed > 0) {
+      toast.warning(
+        `${pluralize(executed, 'leg')} executed · ${pluralize(failed, 'leg')} failed${skipped > 0 ? ` · ${skipped} skipped` : ''}.`,
+        'Template run stopped with issues',
+      )
+    } else {
+      toast.success(
+        `${pluralize(executed, 'template leg')} executed sequentially.`,
+        'Template run complete',
+      )
+    }
+    return { executed, failed, skipped, details }
+  }
+
   const excludedNote = describeExcludedBulkListing(model.excluded)
   const totalBatches = requests.length
   const modalDescription =
@@ -315,11 +602,12 @@ export function BulkListMarketModal({
               onClick={() => void execute()}
               loading={submitting || (previewLoading && rows.length > 0)}
               disabled={!canExecute}
+              aria-keyshortcuts="Control+Enter"
               leftIcon={<ListChecks className="size-4" />}
             >
-              {rows.length === 0
+              {pricing.length === 0
                 ? 'List on Market'
-                : `List ${pluralize(rows.length, 'order')}`}
+                : `List ${pluralize(pricing.length, 'order')}`}
             </Button>
           </>
         )
@@ -337,6 +625,68 @@ export function BulkListMarketModal({
           </p>
         )}
 
+        <BulkPresetBar
+          kind="listing"
+          config={presetConfig}
+          onConfigChange={changePresetConfig}
+          onApplyPreset={applyPreset}
+          priceOffsetEnabled
+          disabled={submitting || submitted}
+        />
+        {(offsetInvalid || capInvalid) && (
+          <p
+            role="alert"
+            data-testid="bulk-list-field-error"
+            className="rounded-control border border-loss/30 bg-loss/8 px-2.5 py-1.5 text-micro text-loss"
+          >
+            {offsetInvalid
+              ? 'Price offset must be between -50% and +50% with at most 2 decimals.'
+              : 'Group quantity cap must be a whole number between 1 and 10,000.'}
+          </p>
+        )}
+        <BulkImportExport
+          mode="listing"
+          exportRows={pricing
+            .filter((entry) => entry.priceCents != null && entry.priceError == null)
+            .map((entry) => ({
+              sku: entry.row.sku,
+              name: entry.row.displayName,
+              qty: entry.effectiveQty,
+              priceCents: entry.priceCents ?? 0,
+            }))}
+          names={new Map(rows.map((row) => [row.sku, row.displayName]))}
+          knownSkus={new Set(rows.map((row) => row.sku))}
+          onApplyImport={(importedRows) => {
+            setPrices((current) => {
+              const next = { ...current }
+              for (const row of importedRows) {
+                if (rows.some((entry) => entry.sku === row.sku)) {
+                  next[row.sku] = centsToInput(row.priceCents)
+                }
+              }
+              return next
+            })
+            setRowQtyOverrides((current) => {
+              const next = { ...current }
+              for (const row of importedRows) {
+                if (rows.some((entry) => entry.sku === row.sku)) {
+                  next[row.sku] = row.qty
+                }
+              }
+              return next
+            })
+            setResults({})
+            setSubmitted(false)
+            setExecuteError(null)
+          }}
+          templates={preferencesUsable ? preferences.basket_templates : undefined}
+          currentTemplateLegs={preferencesUsable ? currentTemplateLegs : undefined}
+          onSaveTemplate={preferencesUsable ? saveTemplate : undefined}
+          onDeleteTemplate={preferencesUsable ? deleteTemplate : undefined}
+          onLoadTemplate={loadTemplate}
+          onRunTemplate={runTemplate}
+          templateBusy={submitting || submitted}
+        />
         {rows.length === 0 ? (
           <p className="rounded-card border border-dashed border-line px-4 py-6 text-center text-xs text-text3">
             No tradable, Market-available items in this selection.
@@ -402,6 +752,11 @@ export function BulkListMarketModal({
             )}
 
             <div className="space-y-2">
+              {pricing.length === 0 && (
+                <p className="rounded-card border border-dashed border-line px-4 py-4 text-center text-xs text-text3">
+                  No SKU groups match the preset filter.
+                </p>
+              )}
               {pricing.map((entry) => {
                 const { row } = entry
                 const legPreview = activePreview?.legsBySku.get(row.sku)
@@ -474,6 +829,9 @@ export function BulkListMarketModal({
                             : pluralize(row.qty, 'unique instance')}
                           {' · '}
                           {pluralize(row.count, 'entry')}
+                          {entry.effectiveQty !== row.qty
+                            ? ` · listing ${formatQty(entry.effectiveQty)} now`
+                            : ''}
                         </p>
                         <div className="flex flex-wrap items-end gap-2">
                           <label className="block min-w-[140px] flex-1">

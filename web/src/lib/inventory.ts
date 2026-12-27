@@ -392,6 +392,9 @@ export function buildInventorySelectionPayload(
   return { instanceIds, stacks, stackLines }
 }
 
+/** Maximum inventory entries accepted by one batch move-to-locker request. */
+export const MAX_BULK_MOVE_ITEMS = 100
+
 export interface MoveSource {
   kind: string
   id: string

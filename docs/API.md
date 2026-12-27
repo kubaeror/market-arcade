@@ -683,6 +683,8 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/me/economy/ledger` | session cookie | `player_ledger` |
 | `GET` | `/api/me/notifications` | session cookie | `routes::world::notifications` |
 | `POST` | `/api/me/notifications/read` | session cookie | `routes::world::mark_notifications_read` |
+| `GET` | `/api/me/preferences` | session cookie | `profile_preferences::preferences` |
+| `PATCH` | `/api/me/preferences` | session cookie | `profile_preferences::patch_preferences` |
 | `POST` | `/api/me/notifications/{id}/read` | session cookie | `routes::world::mark_notification_read` |
 | `GET` | `/api/metrics` | public | `routes::metrics::metrics` |
 | `GET` | `/api/news` | public | `list_news` |
@@ -821,7 +823,7 @@ server-side.
 
 | HTTP | `error.code` values |
 | --- | --- |
-| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_insurance_request`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_insurance_request`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_profile_preferences`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
 | 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `insurance_policy_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
@@ -1622,6 +1624,48 @@ bps.
 
 **Errors:** `401 unauthorized`; `409 no_active_session`, `409
 session_mismatch`, `409 profile_retired`.
+
+### `GET /api/me/preferences`
+
+Session cookie. Returns `RevisionEnvelope<ProfilePreferences>` — the profile's
+bounded T25/T26 bulk action presets and basket templates:
+`{ "schema_version": 1, "bulk_presets": [...], "basket_templates": [...] }`.
+Defaults are `schema_version: 1` with both arrays empty; unknown profiles return
+`404 profile_not_found`, retired profiles `409 profile_retired`, and missing
+sessions `401 unauthorized`. Preferences are per profile, carry no secrets, and
+never execute economic actions. Defaults are omitted from world snapshots so
+legacy snapshot bytes remain unchanged.
+
+- Bulk preset shape: `{id, name, kind: "listing"|"vault_sell",
+  price_offset_bps (-5000..=5000), sku_filters (≤20 unique safe SKUs, each
+  ≤96 chars), group_qty_cap (1..=10000), sort_by:
+  "value"|"float"|"rarity"|"liquidity", sort_dir: "asc"|"desc"}`.
+  `id` is `[A-Za-z0-9_-]{1,48}`; `name` is trimmed 1–48 characters; ids and
+  names per kind are unique. Applying a preset only fills bulk modal fields
+  (price offset, SKU filter, group qty cap, deterministic group sort) and still
+  requires the normal preview and explicit execution confirmation.
+- Basket template shape: `{id, name, legs: [{sku, qty (1..=1_000_000),
+  price_cents (1..=MAX_PRICE_CENTS)}]}` with `1..=10` unique-SKU legs. Each leg
+  is a guarded Market limit sell request that the client previews then executes
+  sequentially only after explicit confirmation; failures stop/report per leg.
+- Caps: max `20` presets and `10` templates per profile, max `32,768` serialized
+  bytes, all referenced SKUs validated against the loaded catalog.
+- Malformed/malformed-stored documents are rejected by snapshot validation; the
+  web client disables preset controls when the preference payload is malformed
+  rather than guessing.
+
+### `PATCH /api/me/preferences`
+
+Session cookie + required `X-Idempotency-Key` (scope
+`profile.preferences.patch`; canonical hash from the decoded patch). Accepts
+`ProfilePreferencesPatch` with optional `schema_version`, `bulk_presets`, and
+`basket_templates`; absent fields leave stored arrays unchanged and `[]`
+clears them. Unknown fields return `422 invalid_request`; schema, cap, shape,
+size or unknown-catalog-SKU violations return `400
+invalid_profile_preferences` and are not cached. Success returns
+`RevisionEnvelope<ProfilePreferences>`, bumps revision and broadcasts
+`profile_preferences_patch`; replays return the original body/revision and key
+reuse with a different body returns `409 idempotency_key_reused`.
 
 ### `POST /api/me/notifications/read`
 

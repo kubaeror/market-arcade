@@ -115,6 +115,9 @@ pub enum WorldError {
     /// Invalid game preferences patch or stored preference shape.
     #[error("invalid game preferences: {0}")]
     InvalidGamePreferences(String),
+    /// Invalid profile preferences patch or stored preference shape.
+    #[error("invalid profile preferences: {0}")]
+    InvalidProfilePreferences(String),
     /// Malformed Upgrader plan shape.
     #[error("invalid upgrade plan: {0}")]
     InvalidUpgradePlan(String),
@@ -766,6 +769,7 @@ impl WorldError {
             Self::InvalidGameRequest(_) => "invalid_game_request",
             Self::GamesUnavailable => "games_unavailable",
             Self::InvalidGamePreferences(_) => "invalid_game_preferences",
+            Self::InvalidProfilePreferences(_) => "invalid_profile_preferences",
             Self::InvalidUpgradePlan(_) => "invalid_upgrade_plan",
             Self::UpgradeTargetInvalid(_) => "upgrade_target_invalid",
             Self::UpgradeTargetTooCheap => "upgrade_target_too_cheap",

@@ -647,6 +647,13 @@ impl World {
                     profile.id
                 )));
             }
+            crate::profile_preferences::validate_profile_preferences(&profile.preferences)
+                .map_err(|err| {
+                    WorldError::Snapshot(format!(
+                        "snapshot profile `{}` preferences invalid: {err}",
+                        profile.id
+                    ))
+                })?;
         }
         if let Some(session) = &self.active_session {
             let Some(profile) = self.profile(&session.profile_id) else {

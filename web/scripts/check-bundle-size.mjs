@@ -9,17 +9,17 @@ import path from 'node:path'
 
 const DIST_DIR = path.resolve(fileURLToPath(new URL('../dist', import.meta.url)))
 
-// Budgets are bytes. Measured baseline on 2026-12-27 after the T50 operator
-// economy observability dashboard tab (aggregate metrics/alerts/controls):
-//   total JS (all chunks): 2,545,896 raw / 780,469 gzip
-//   total CSS: 197,673 raw / 27,817 gzip (1 file)
-//   entry JS (index-B-YjBejd.js): 479,558 raw / 147,692 gzip
-//   largest JS (entry): 479,558 raw / 147,692 gzip
+// Budgets are bytes. Measured baseline on 2026-12-27 after the T25/T26 bulk
+// presets/CSV/basket-template UI chunks (no new runtime dependencies):
+//   total JS (all chunks): 2,596,713 raw / 797,370 gzip
+//   total CSS: 198,404 raw / 27,933 gzip (1 file)
+//   entry JS (index-BtRYM0jx.js): 480,283 raw / 147,926 gzip
+//   largest JS (entry): 480,283 raw / 147,926 gzip
 // Budgets carry ~1% headroom over the measured baseline; update budgets
 // deliberately when a reviewed change grows the bundle (and record the new
 // numbers here and in docs/TESTING.md).
 const BUDGETS = {
-  totalJs: { raw: 2_570_000, gzip: 788_000 },
+  totalJs: { raw: 2_626_000, gzip: 806_000 },
   totalCss: { raw: 207_000, gzip: 29_000 },
   largestJs: { raw: 600_000, gzip: 175_000 },
   entryJs: { raw: 600_000, gzip: 175_000 },
