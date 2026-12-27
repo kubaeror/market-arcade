@@ -193,6 +193,7 @@ impl World {
             return None;
         }
         self.bots.next_agent_serial = serial;
+        self.bots.lifecycle_births_total = self.bots.lifecycle_births_total.saturating_add(1);
         self.revision = self.revision.saturating_add(1);
         self.rebuild_liquidity_index();
         Some(seed.id)
@@ -241,6 +242,7 @@ impl World {
             return None;
         }
         self.bots.next_agent_serial = serial;
+        self.bots.lifecycle_births_total = self.bots.lifecycle_births_total.saturating_add(1);
         self.revision = self.revision.saturating_add(1);
         Some(seed.id)
     }
@@ -249,6 +251,7 @@ impl World {
         let Some(bot) = self.bots.bots.remove(firm_id) else {
             return false;
         };
+        self.bots.lifecycle_deaths_total = self.bots.lifecycle_deaths_total.saturating_add(1);
         self.scheduler_unregister_agent(&bot.id, &bot.archetype);
         self.games.prune_inactive_npc_actors(&self.bots);
         let is_analyst = bot.is_analyst || bot.archetype == "analyst";
@@ -1087,6 +1090,7 @@ impl World {
             model_state: crate::sim::bots::AgentModelState::default(),
         };
         self.bots.bots.insert(identity.id.clone(), child);
+        self.bots.lifecycle_births_total = self.bots.lifecycle_births_total.saturating_add(1);
         self.index_bot_aliases(&identity.id, &child_actor, archetype == "analyst");
         let tick_index = u64::try_from(now_ms.div_euclid(self.rules.tick_ms.max(1))).unwrap_or(0);
         self.scheduler_register_agent(&identity.id, &archetype, tick_index);

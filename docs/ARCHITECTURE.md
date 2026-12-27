@@ -966,6 +966,24 @@ Snapshot save/load and tick performance are measured in release mode by
   loads one filtered page per query instead of paging the entire catalog
   through `/api/market/items`, `/api/analyst/consensus` and
   `/api/vault/intake`; conditional GETs still avoid cache builds on 304.
+- **Operator economy observability & controls (T50):**
+  `GET /api/operator/economy/metrics` builds one aggregate snapshot
+  (population, money supply/conservation/issuance, fees, wealth Gini/percentiles,
+  venue fills/volume, SKU coverage/spread/depth/volatility, supply/float,
+  rivalry/news/NPC games/seasonality, snapshot codec bytes, tick/commit latency,
+  scheduler starvation/deadlines and deterministic alerts) cached per
+  `(revision, world_time_ms)` in a two-entry `EconomyMetricsCache` and cleared on
+  world reset; responses are aggregate-only (`aggregate_only_no_pii`). The
+  operator controls `pause`/`step`/`population` persist through the same
+  `commit_idempotent_mutation` single-writer path (typed confirm, optional
+  `X-Idempotency-Key`, writer-lock fail-closed, audit log + SSE). `World`
+  persists an additive `operator_paused` flag that freezes wall-clock ticks,
+  offline catch-up and idle timeout while reads stay safe; manual stepping is
+  bounded (1..=240 ticks) and only allowed while paused; population seed/scale
+  validates T28a bands/max_active via `try_population_targets` and never wipes
+  existing agents (destructive full wipe remains the guarded world reset).
+  The operator dashboard tab renders these tables/charts/alerts with typed
+  confirmation dialogs and reduced-motion-safe bars.
 - **SSE ids/replay/resync:** `SseHub` embeds a per-process boot epoch in every
   event id (`<boot-epoch>-<seq>`) and a monotonic sequence within that epoch,
   assigns ids to every broadcast payload (all existing event kinds), appends to

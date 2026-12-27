@@ -40,6 +40,13 @@ import type {
   OperatorCreateCodeRequest,
   OperatorCreateCodeResponse,
   OperatorDeleteProfileResponse,
+  OperatorEconomyMetricsResponse,
+  OperatorEconomyPauseRequest,
+  OperatorEconomyPauseResponse,
+  OperatorEconomyPopulationRequest,
+  OperatorEconomyPopulationResponse,
+  OperatorEconomyStepRequest,
+  OperatorEconomyStepResponse,
   OperatorProfilesResponse,
   OperatorResetWorldResponse,
   OperatorRetireProfileResponse,
@@ -304,6 +311,28 @@ export const operatorApi = {
     }),
   resetWorld: (key: string, body: { confirm: string; seed?: number }) =>
     request<OperatorResetWorldResponse>('/operator/world/reset', {
+      method: 'POST',
+      body,
+      headers: operatorHeaders(key),
+    }),
+  economyMetrics: (key: string) =>
+    request<OperatorEconomyMetricsResponse>('/operator/economy/metrics', {
+      headers: operatorHeaders(key),
+    }),
+  pauseEconomy: (key: string, body: OperatorEconomyPauseRequest) =>
+    request<OperatorEconomyPauseResponse>('/operator/economy/pause', {
+      method: 'POST',
+      body,
+      headers: operatorHeaders(key),
+    }),
+  stepEconomy: (key: string, body: OperatorEconomyStepRequest) =>
+    request<OperatorEconomyStepResponse>('/operator/economy/step', {
+      method: 'POST',
+      body,
+      headers: operatorHeaders(key),
+    }),
+  populationControl: (key: string, body: OperatorEconomyPopulationRequest) =>
+    request<OperatorEconomyPopulationResponse>('/operator/economy/population', {
       method: 'POST',
       body,
       headers: operatorHeaders(key),

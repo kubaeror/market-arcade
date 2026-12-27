@@ -692,6 +692,10 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/operator/codes` | Bearer operator | `list_codes` |
 | `POST` | `/api/operator/codes` | Bearer operator | `create_code` |
 | `POST` | `/api/operator/codes/{code}/revoke` | Bearer operator | `revoke_code` |
+| `GET` | `/api/operator/economy/metrics` | Bearer operator | `routes::economy::metrics` |
+| `POST` | `/api/operator/economy/pause` | Bearer operator | `routes::economy::pause` |
+| `POST` | `/api/operator/economy/population` | Bearer operator | `routes::economy::population` |
+| `POST` | `/api/operator/economy/step` | Bearer operator | `routes::economy::step` |
 | `GET` | `/api/operator/economy/summary` | Bearer operator | `routes::economy::summary` |
 | `POST` | `/api/operator/lots/{id}/cancel` | Bearer operator | `crate::routes::lots::operator_cancel_lot` |
 | `GET` | `/api/operator/profiles` | Bearer operator | `list_profiles` |
@@ -814,7 +818,7 @@ server-side.
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
 | 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
@@ -2161,6 +2165,134 @@ mirrors. No secrets, profile names or PII are included.
 
 **Errors:** `401 unauthorized`, `403 forbidden`, `429 rate_limited` (operator
 auth failures), `500 internal_error`.
+
+### `GET /api/operator/economy/metrics`
+
+Operator-auth (`Authorization: Bearer <OPERATOR_KEY>`) revision-keyed aggregate
+economy observability read model. The response is cached in a bounded
+two-entry in-memory cache keyed by `(revision, world_time_ms)` (same pattern as
+the Screener cache); repeated reads in one revision return `cache.hit: true`
+without rebuilding and without incrementing `read_model_builds`. World resets
+clear the cache. Heavy aggregation is bounded (touched SKU states, retained
+tape, aggregate counters) and executes while holding the world lock only on a
+cache miss. Auth class is explicit (`auth_class: "operator_bearer"`) and the
+payload is aggregate-only (`redaction: "aggregate_only_no_pii"`): no profile
+names/ids, account labels, private profiles, cookies or secrets are returned.
+
+Top-level sections (all integers in cents/bps/counts; `server_time_ms` and
+`controls` are fresh per request, the rest is cached):
+
+- `cache`: `{ key, hit, max_entries: 2 }`; `controls`: `{ paused, tick_ms,
+  max_step_ticks: 240, active_session, catching_up, catchup_failed,
+  writer_lock_healthy, last_persistence_failed }`.
+- `population`: profile counts (`active`, `retired`, `total`) and agents
+  (`active`, `archived`, `known`, `by_status`, `by_archetype`,
+  `births_total`, `deaths_total`, `bankruptcies_total`,
+  `pending_replenishes`). Archived counts uniquely union retained former
+  tombstones and frozen markers; lifecycle birth/death counters are additive
+  persisted counters.
+- `money`: `conservation_ok` plus the full live money-supply snapshot
+  (`total_cents`, wallet split, external net inflow/issuance/remittance,
+  house fees, minted capital categories, credit net issuance, conservation
+  residual, wallet/active-agent counts).
+- `fees`: `house_fees_cents`, `profile_fees_cents`, `agent_fees_cents`,
+  `predictions_fees_cents`, `tape_seller_fees_cents`.
+- `wealth`: aggregate wealth/PnL distribution over non-retired profiles and
+  active agents (`participants`, `profiles`, `agents`, `total/mean/min/p10/
+  p25/p50/p75/p90/p99/max_net_worth_cents`, `gini_bps` 0..10000 over
+  nonnegative net worth, `top_1_share_bps`, `top_10_share_bps`,
+  `total/mean_realized_pnl_cents`, `total_unrealized_pnl_cents`,
+  `profitable_count`, `losing_count`). Percentiles are nearest-rank over
+  sorted nonnegative net worth.
+- `venues`: `{ window: "retained_tape", total_fills, total_volume_cents,
+  by_venue }` where each venue has `{ fills, qty, volume_cents, fees_cents }`.
+  All canonical venues are present; Market/Vault/other public fills come from
+  the retained tape window and `quiet` aggregates settled Quiet deals (count,
+  max side value, cut fees).
+- `market_quality`: catalog/tradable SKU counts, `coverage_bps` (tradable /
+  catalog), touched/quoted/executable SKU counts, offer count, aggregate
+  bid/ask executable depth units, regime `avg_spread_bps`, median/max spread
+  across executable touched SKUs, T40 `volatility_bps`, `depth_score_bps`, and
+  V730 index `index_value_micros/change_24h_bps/change_7d_bps/breadth_bps/regime`.
+- `supply`: supply-ledger summary flattened (`skus`, `minted_units`,
+  `burned_units`, `live_units`, ownership buckets, escrow/locked/collateral,
+  `float_units`) plus `float_estimate_skus` and `estimated_float_units`.
+- `activity`: `rivalry` (NPC pair stats, rivalry actions/challenges/messages/
+  bankrupt firms), `news` (articles, wires, rumors, Gazette issues, active
+  events/booms, pending wires/triggers, daily recaps, signal diffusion
+  retained/pending/delivered/dropped), `npc_games` (T54 game-demand counters
+  flattened with `last_tick`/`tick_actions`), and `seasonality` (deterministic
+  calendar/season multiplier fields, burst state and schedule fingerprint).
+- `runtime`: `snapshot` (schema version, codec `zstd` format/header bytes,
+  32 MiB target, last serialized/stored/journal bytes, compression ratio bps,
+  serialize/store/save ms, save/journal/tick-persist counters), `latency`
+  (`tick` batch counters `batches_total/ticks_total/last_ms/max_ms/
+  latency_ms_sum`, journal `commit_last_ms/max_ms`, save/serialize last ms),
+  `scheduler` (T30/T48 cumulative counters flattened plus `active_agents`,
+  per-venue counters and last-tick stats), `deadlines` (T48 stage runs/late/
+  missed counters, per-stage ticks, last tick stages/deadline and configured
+  tick/catch-up deadlines/fairness window).
+- `alerts`: constant thresholds (`conservation_residual_cents: 0`,
+  `gini_bps_warn: 6500`, `snapshot_stored_bytes_warn: 33554432`,
+  `scheduler_starvation_bps_warn: 1000` with `scheduler_min_actions: 100`,
+  `avg_spread_bps_warn: 1500`, `deadline_skips_warn: 1`,
+  `save_failure_total_warn: 1`) and sorted active `items`
+  (`{ code, severity, metric, observed, threshold, message }`). Alert codes:
+  `conservation_residual` (critical), `wealth_gini_high`,
+  `snapshot_size_high`, `scheduler_starvation_high`, `market_spread_wide`,
+  `deadline_pipeline_skips`, `tick_deadline_exceeded` (max tick latency over
+  configured `tick_deadline_ms`), `persistence_save_failed`.
+
+**Errors:** `401 unauthorized`, `403 forbidden`, `429 rate_limited` (operator
+auth failures), `500 internal_error`.
+
+### `POST /api/operator/economy/pause`
+
+Operator-auth pause/resume control. Request `{ "paused": true|false, "confirm":
+"PAUSE"|"RESUME" }` with the typed confirmation matching `paused` (mismatch
+returns `400 confirmation_required`); optional `X-Idempotency-Key` replays the
+original response (same key + different body returns `409
+idempotency_key_reused`). Pausing persists the world flag, freezes wall-clock
+tick advance, offline catch-up and idle timeout while reads remain safe, and
+resets the wall-clock anchor/heartbeat so resuming does not leap forward.
+Returns `{ revision, world_time_ms, paused, changed }`. Rejected with `409
+catching_up` while catch-up is in progress and `503 writer_lock_lost` when the
+single-writer guard is unhealthy. Broadcasts a `revision` SSE event with
+`reason: "operator_economy_pause"` and logs an audit line (no key/token).
+
+### `POST /api/operator/economy/step`
+
+Operator-auth bounded manual tick step while paused. Request `{ "ticks":
+1..=240, "confirm": "STEP" }` with optional `X-Idempotency-Key`. Invalid
+confirmation returns `400 confirmation_required`; out-of-range ticks return
+`400 invalid_ticks`; stepping while not paused returns `409 paused_required`;
+catch-up returns `409 catching_up`; writer-lock loss returns `503
+writer_lock_lost`. Advances exactly the requested ticks atomically, persists a
+new revision, records tick latency, refreshes the wall-clock anchor/heartbeat
+and broadcasts a `tick` SSE event with `reason: "operator_economy_step"`.
+Response: `{ revision, world_time_ms, ticks, ticks_processed, paused }`.
+
+### `POST /api/operator/economy/population`
+
+Operator-auth T28a-bounded population control. Request `{ "mode":
+"seed"|"scale", "stress": false, "confirm": "SEED"|"SCALE" }` with optional
+`X-Idempotency-Key`. Confirmation must match the mode (`400
+confirmation_required`); unknown mode returns `400 invalid_request`; `stress`
+is seed-only (`400 invalid_request` for scale). `seed` requires the
+configured `simulation.population.enabled` flag (`409 population_disabled`),
+an uninitialized population (`409 population_already_initialized`) and valid
+T28a bands/stress/max_active bounds (validated with `try_population_targets`,
+invalid config returns `400 invalid_request`); it initializes configured bands
+and respects `max_active`. `scale` requires an initialized enabled population
+(`409 population_not_initialized`) and runs bounded replenishment up to band
+targets, `max_births_per_tick` and `max_active`. Existing agents are never
+wiped; response includes a `warning` that destructive full wipe requires the
+separate guarded `POST /api/operator/world/reset` with `confirm: "RESET"`.
+Catch-up returns `409 catching_up`; writer-lock loss returns `503
+writer_lock_lost`. Response: `{ revision, world_time_ms, mode, stress,
+active_agents_before, active_agents_after, active_delta, by_archetype, warning
+}`. Broadcasts a `revision` SSE event with `reason:
+"operator_economy_population"` and logs an audit line.
 
 ### `GET /api/operator/world`
 

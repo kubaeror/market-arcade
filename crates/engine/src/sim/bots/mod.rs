@@ -628,9 +628,16 @@ pub struct BotsState {
     /// Bounded fair multi-venue scheduler cursors and cumulative metrics.
     #[serde(default, skip_serializing_if = "BotSchedulerState::is_empty")]
     pub scheduler: BotSchedulerState,
+    /// Cumulative agent births since world creation (lifecycle/spin-off).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub lifecycle_births_total: u64,
+    /// Cumulative agent deaths/retirements/bankruptcies since world creation.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub lifecycle_deaths_total: u64,
     /// Bounded NPC game-demand budgets/metrics (omitted while empty).
     #[serde(default, skip_serializing_if = "BotGameDemandState::is_empty")]
     pub game_demand: BotGameDemandState,
+
     /// Transient per-tick bot book cache (never persisted).
     #[serde(skip, default)]
     pub(crate) book_cache: Option<BotBookCache>,

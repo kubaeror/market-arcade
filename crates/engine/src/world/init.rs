@@ -430,6 +430,7 @@ pub fn initialize_new_world_with_pricebook(
         active_session: None,
         speed: 1,
         speed_epoch: 0,
+        operator_paused: false,
         deadlines: crate::sim::deadlines::DeadlineState::default().into(),
         session_ended_at_ms: None,
         last_catchup: None,

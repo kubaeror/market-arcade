@@ -263,6 +263,64 @@ impl ScreenerCache {
     }
 }
 
+/// Bounded revision-keyed cache of operator economy aggregate metrics. At
+/// most two revision/time snapshots are retained so repeated operator reads in
+/// one revision avoid rebuilding the aggregate while memory stays bounded.
+#[derive(Debug, Default)]
+pub struct EconomyMetricsCache {
+    entries: VecDeque<EconomyMetricsCacheEntry>,
+}
+
+#[derive(Debug)]
+struct EconomyMetricsCacheEntry {
+    revision: u64,
+    world_time_ms: i64,
+    snapshot: Arc<crate::dto::OperatorEconomyMetricsSnapshot>,
+}
+
+impl EconomyMetricsCache {
+    /// Maximum retained revision snapshots.
+    pub const MAX_ENTRIES: usize = 2;
+
+    /// Returns a cached snapshot for the exact revision and world time.
+    pub(crate) fn get(
+        &self,
+        revision: u64,
+        world_time_ms: i64,
+    ) -> Option<Arc<crate::dto::OperatorEconomyMetricsSnapshot>> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|entry| entry.revision == revision && entry.world_time_ms == world_time_ms)
+            .map(|entry| Arc::clone(&entry.snapshot))
+    }
+
+    /// Stores a newly built snapshot, replacing an identical key and evicting
+    /// the oldest entry when full.
+    pub(crate) fn insert(
+        &mut self,
+        revision: u64,
+        world_time_ms: i64,
+        snapshot: Arc<crate::dto::OperatorEconomyMetricsSnapshot>,
+    ) {
+        self.entries
+            .retain(|entry| !(entry.revision == revision && entry.world_time_ms == world_time_ms));
+        while self.entries.len() >= Self::MAX_ENTRIES {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(EconomyMetricsCacheEntry {
+            revision,
+            world_time_ms,
+            snapshot,
+        });
+    }
+
+    /// Clears all cached snapshots (operator world replacement).
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
 /// Shared state for coalesced tick persistence: one pending flag, a single
 /// worker, and the last attempt timestamp used as the cadence fence.
 pub struct TickPersistControl {
@@ -472,6 +530,8 @@ pub struct AppState {
     pub read_model_builds: Arc<AtomicU64>,
     /// Bounded revision-keyed compact Screener row cache.
     pub(crate) screener_cache: Arc<StdMutex<ScreenerCache>>,
+    /// Bounded revision-keyed operator economy aggregate cache.
+    pub(crate) economy_metrics_cache: Arc<StdMutex<EconomyMetricsCache>>,
     /// Bounded revision-keyed projection cache (serialized list read models).
     pub projections: Arc<ProjectionCache>,
     /// Runtime hardening state: trusted-proxy/session/lifetime config,
@@ -1936,6 +1996,10 @@ impl AppState {
             self.persistence_stats
                 .record_world_lock_hold(hold.elapsed());
             self.screener_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+            self.economy_metrics_cache
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clear();

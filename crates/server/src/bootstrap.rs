@@ -544,6 +544,9 @@ async fn bootstrap_inner(
         read_model_builds: Arc::new(AtomicU64::new(0)),
         projections: Arc::new(crate::projection::ProjectionCache::new()),
         screener_cache: Arc::new(std::sync::Mutex::new(crate::state::ScreenerCache::default())),
+        economy_metrics_cache: Arc::new(std::sync::Mutex::new(
+            crate::state::EconomyMetricsCache::default(),
+        )),
         hardening: Arc::new(HardeningState::new(config.hardening.clone())),
         observability,
     };

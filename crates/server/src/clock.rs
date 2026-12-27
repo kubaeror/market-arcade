@@ -1,7 +1,7 @@
 //! Background virtual-clock ticker, idle-session watchdog and chunked
 //! catch-up workers, plus cooperative shutdown draining.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use engine::sim::catchup::{CatchupOrigin, CatchupProgress, CatchupStep};
 use engine::sim::offline::OfflineReport;
@@ -129,13 +129,15 @@ pub async fn tick_once(state: &AppState) {
         return;
     }
     let now = now_ms();
+    let started = Instant::now();
     let outcome = {
         let _save_guard = state.save_lock.lock().await;
         let mut world = state.world.lock().await;
-        if world
-            .active_session
-            .as_ref()
-            .is_none_or(|session| session.catching_up)
+        if world.operator_paused
+            || world
+                .active_session
+                .as_ref()
+                .is_none_or(|session| session.catching_up)
             || world.restart_catchup_pending()
         {
             None
@@ -161,6 +163,10 @@ pub async fn tick_once(state: &AppState) {
     let Some((summary, session, has_new_notifications)) = outcome else {
         return;
     };
+    state
+        .observability
+        .metrics()
+        .record_tick_latency(started.elapsed(), summary.ticks);
     state.request_tick_persist();
     let speed = session.as_ref().map_or(1, |info| info.speed);
     let session_id = session.as_ref().map(|info| info.session_id.clone());
@@ -198,11 +204,15 @@ pub async fn idle_check_once(state: &AppState) {
     let ended = {
         let _save_guard = state.save_lock.lock().await;
         let mut world = state.world.lock().await;
-        world.end_idle_session(now).map(|ended| {
-            let revision = world.revision;
-            let world_time_ms = world.world_time_ms;
-            (ended, revision, world_time_ms)
-        })
+        if world.operator_paused {
+            None
+        } else {
+            world.end_idle_session(now).map(|ended| {
+                let revision = world.revision;
+                let world_time_ms = world.world_time_ms;
+                (ended, revision, world_time_ms)
+            })
+        }
     };
     let Some((ended, revision, world_time_ms)) = ended else {
         return;

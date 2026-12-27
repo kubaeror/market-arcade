@@ -150,6 +150,9 @@ impl World {
     /// Ends the active session when no heartbeat arrived within the
     /// configured inactivity window. Returns the ended session if it fired.
     pub fn end_idle_session(&mut self, now_ms: i64) -> Option<SessionEnded> {
+        if self.operator_paused {
+            return None;
+        }
         let active = self.active_session.as_ref()?;
         if active.catching_up {
             return None;
@@ -204,6 +207,10 @@ impl World {
     /// Advances the world clock to real UTC `now_ms` at the current speed
     /// (session speed while online, x1 offline). Returns ticks crossed.
     pub fn advance_online_to(&mut self, now_ms: i64) -> TickSummary {
+        if self.operator_paused {
+            self.last_clock_real_ms = self.last_clock_real_ms.max(now_ms);
+            return self.summary(0, 0);
+        }
         let elapsed = now_ms.saturating_sub(self.last_clock_real_ms);
         if elapsed <= 0 {
             return self.summary(0, 0);
@@ -221,6 +228,15 @@ impl World {
     /// Advances the world clock to real UTC `now_ms` at the offline x1 speed
     /// and records the catch-up.
     pub fn catch_up_offline(&mut self, now_ms: i64) -> CatchupSummary {
+        if self.operator_paused {
+            self.last_clock_real_ms = self.last_clock_real_ms.max(now_ms);
+            return CatchupSummary {
+                elapsed_real_ms: 0,
+                game_ms: 0,
+                ticks: 0,
+                world_time_ms: self.world_time_ms,
+            };
+        }
         let elapsed = now_ms.saturating_sub(self.last_clock_real_ms);
         if elapsed <= 0 {
             return CatchupSummary {

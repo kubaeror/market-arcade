@@ -107,6 +107,10 @@ pub struct World {
     /// Monotonic speed-change epoch for deterministic replay keys.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub speed_epoch: u64,
+    /// Operator pause control: freezes virtual-time advance (wall-clock ticks,
+    /// offline catch-up and idle timeout) while reads stay safe.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub operator_paused: bool,
     /// Deterministic deadline pipeline counters/order (T48).
     #[serde(
         default,
@@ -314,6 +318,11 @@ const fn is_zero_u64(value: &u64) -> bool {
     *value == 0
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 const fn serial_one() -> u64 {
     1
 }
@@ -391,7 +400,7 @@ impl World {
     /// world; the actual catch-up runs on the next session select/restart.
     #[must_use]
     pub fn projected_world_time_ms(&self, now_ms: i64) -> i64 {
-        if self.active_session.is_some() || self.restart_catchup_pending() {
+        if self.operator_paused || self.active_session.is_some() || self.restart_catchup_pending() {
             return self.world_time_ms;
         }
         let elapsed = now_ms.saturating_sub(self.last_clock_real_ms).max(0);

@@ -530,6 +530,10 @@ impl World {
         now_ms: i64,
         max_ticks: u64,
     ) -> Option<SessionEnded> {
+        if self.operator_paused {
+            self.last_clock_real_ms = self.last_clock_real_ms.max(now_ms);
+            return None;
+        }
         let mut budget = max_ticks;
         let Some(active) = self.active_session.clone() else {
             if !self.restart_catchup_pending() {
