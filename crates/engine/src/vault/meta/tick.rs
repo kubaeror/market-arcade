@@ -65,17 +65,21 @@ fn next_sku_meta(
         .copied()
     {
         composite
+    } else if let Some(base) = ctx.catalog.base(&meta_sku.base_id) {
+        composite_popularity_bps(
+            ctx.meta,
+            &base.category,
+            base.collection.as_deref(),
+            &meta_sku.base_id,
+            base.weapon.as_deref(),
+        )
     } else {
-        let weapon = ctx
-            .catalog
-            .base(&meta_sku.base_id)
-            .and_then(|base| base.weapon.as_deref());
         composite_popularity_bps(
             ctx.meta,
             &meta_sku.category,
             meta_sku.collection.as_deref(),
             &meta_sku.base_id,
-            weapon,
+            None,
         )
     };
     let sold_24h = sold_24h(state, ctx.cutoff);
@@ -150,13 +154,10 @@ impl crate::world::World {
         let vault = &mut *self.vault;
         let skus = &mut vault.skus;
         let meta = &vault.meta;
-        // All popularity components (category, collection, family, weapon)
-        // are determined by the base item, so compute one composite per base
-        // (~550) instead of four lookups per SKU (~4k).
-        let composites_by_base: HashMap<&str, i64> = if all_neutral {
-            HashMap::new()
-        } else {
+        let composites_by_base = if !all_neutral && skus.len() > 256 {
             composite_by_base(catalog, meta)
+        } else {
+            HashMap::new()
         };
         let ctx = MetaTickContext {
             meta,

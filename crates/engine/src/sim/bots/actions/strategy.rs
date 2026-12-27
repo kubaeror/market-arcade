@@ -1131,7 +1131,7 @@ impl World {
                 qty: None,
                 all_possible: Some(true),
             };
-            let Ok(preview) = self.preview_container_open(&firm.actor_id, &preview) else {
+            let Ok(preview) = self.preview_container_open_ev(&firm.actor_id, &preview) else {
                 continue;
             };
             let container_cost = self.bot_container_cost_cents(&sku);
@@ -1734,11 +1734,7 @@ impl World {
                     })
                     .cloned();
                 let souvenir = explicit_souvenir.or_else(|| {
-                    let pool = self.catalog.skus_in_edition("souvenir");
-                    let pool: Vec<&String> = pool
-                        .iter()
-                        .filter(|sku| self.is_sku_tradable(sku))
-                        .collect();
+                    let pool = self.catalog.tradable_skus_in_edition("souvenir");
                     if pool.is_empty() {
                         return None;
                     }
@@ -1749,7 +1745,7 @@ impl World {
                     );
                     let index =
                         usize::try_from(mix % u64::try_from(pool.len()).unwrap_or(1)).unwrap_or(0);
-                    pool.get(index).map(|sku| (*sku).clone())
+                    pool.get(index).cloned()
                 });
                 if let Some(sku) = souvenir
                     && !targets.iter().any(|target| target.sku == sku)

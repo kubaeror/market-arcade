@@ -787,6 +787,23 @@ impl World {
         self.leagues.content.firm(firm_id).cloned()
     }
 
+    /// Whether any active firm profile exists without cloning the registry.
+    #[must_use]
+    pub fn has_active_firm_profiles(&self) -> bool {
+        if self.bots.bots.is_empty() && self.bots.former_agents.is_empty() && !self.bots.initialized
+        {
+            return self
+                .leagues
+                .content
+                .firms
+                .iter()
+                .any(|firm| !self.leagues.bankrupt_firms.contains(&firm.id));
+        }
+        self.bots.bots.values().any(|bot| {
+            bot.agent_status().is_active() && !self.leagues.bankrupt_firms.contains(&bot.id)
+        })
+    }
+
     /// Active firm profiles for dynamic views. Falls back to static content
     /// only when the agent ecosystem has never been initialized/seeded.
     #[must_use]

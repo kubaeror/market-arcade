@@ -374,7 +374,9 @@ impl crate::world::World {
             }
         }
         self.market.pricebook_references = references;
-        let old_supply_tiers = std::mem::replace(&mut self.market.supply_tiers, supply_tiers);
+        let old_supply_tiers =
+            std::mem::replace(&mut self.market.supply_tiers, supply_tiers.into());
+        self.catalog.invalidate_vault_virtual_baseline();
         if self.vault_virtual_stock_enabled() {
             // Virtual stock/target derivation changed with the tier map;
             // reconcile stock overrides/sold slots, resync materialized

@@ -164,6 +164,94 @@ fn fast_change_24h_matches_full_quote_for_touched_and_untouched_skus() {
 }
 
 #[test]
+fn screener_quote_core_matches_full_lite_quote_fields() {
+    let mut world = curated_world(|config| {
+        config.simulation.population.enabled = true;
+        config.simulation.population.include_founders = false;
+        config.simulation.population.bands = small_population_bands();
+        config.simulation.population.stress_multiplier_bps = 10_000;
+        config.simulation.population.max_active = 16;
+        config.simulation.population.max_archived = 16;
+    });
+    world.advance_ticks(1);
+    let books = TopOfBookSnapshot::new(&world.market, None);
+    let mut checked = 0usize;
+    for sku in world.catalog.skus.keys() {
+        if !world.is_sku_tradable(sku) {
+            continue;
+        }
+        let full = world
+            .quote_lite_with_book(sku, None, &books)
+            .expect("lite quote");
+        let core = world
+            .quote_screener_core_with_book(sku, None, &books)
+            .expect("screener core");
+        assert_eq!(core.reference_price_cents, full.reference_price_cents);
+        assert_eq!(core.fvm_cents, full.fvm_cents);
+        assert_eq!(core.confidence_bps, full.confidence_bps);
+        assert_eq!(core.best_bid_cents, full.best_bid_cents);
+        assert_eq!(core.best_ask_cents, full.best_ask_cents);
+        assert_eq!(core.spread_bps, full.spread_bps);
+        assert_eq!(core.change_24h_bps, full.change_24h_bps);
+        assert_eq!(core.change_7d_bps, full.change_7d_bps);
+        assert_eq!(core.volume_24h_qty, full.volume_24h_qty);
+        assert_eq!(core.volume_24h_gross_cents, full.volume_24h_gross_cents);
+        checked += 1;
+        if checked >= 80 {
+            break;
+        }
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+fn virtual_baseline_cache_invalidates_on_seed_and_supply_tier_mutation() {
+    use engine::vault::SupplyTier;
+
+    let (catalog, mut content) = common::load_catalog_and_content(&common::repository_data_dir());
+    content.config.simulation.population.enabled = false;
+    let config = content.config.clone();
+    let mut world = initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
+    assert!(world.vault_virtual_stock_enabled());
+    let category = "stickers";
+    let before = world.vault_category_cap_status(category);
+    let sku = world
+        .catalog
+        .skus_in_category(category)
+        .iter()
+        .find(|sku| world.is_sku_retail_sellable(sku))
+        .cloned()
+        .expect("retail-sellable sticker");
+    let seed_price = world
+        .market
+        .seeds
+        .get(&sku)
+        .expect("seed")
+        .seed_price_cents
+        .max(1);
+    world
+        .market
+        .seeds
+        .get_mut(&sku)
+        .expect("seed mutable")
+        .seed_price_cents = seed_price.saturating_mul(100);
+    let after_seed = world.vault_category_cap_status(category);
+    assert!(
+        after_seed.fvm_cents > before.fvm_cents,
+        "seed value mutation must invalidate the cached virtual baseline"
+    );
+    world
+        .market
+        .supply_tiers
+        .insert(sku.clone(), SupplyTier::Finite);
+    let after_tier = world.vault_category_cap_status(category);
+    assert_ne!(
+        after_tier.units, after_seed.units,
+        "supply tier value mutation must invalidate the cached virtual baseline"
+    );
+}
+
+#[test]
 fn fast_scan_prices_match_liquidity_book_on_populated_world() {
     let mut world = curated_world(|config| {
         config.simulation.population.enabled = true;

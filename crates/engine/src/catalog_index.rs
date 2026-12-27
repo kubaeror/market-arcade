@@ -7,8 +7,9 @@
 //! variant float ranges. Display copy and image filenames stay in the server's
 //! full [`domain::catalog::Catalog`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use domain::catalog::{BaseItem, Catalog, Container, DropEntry, Sku};
 use serde::{Deserialize, Serialize};
@@ -238,7 +239,7 @@ impl From<&Container> for ContainerMeta {
 }
 
 /// Compact catalog index persisted in the world snapshot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CatalogIndex {
     /// SKU metadata by SKU id.
     #[serde(default)]
@@ -293,7 +294,50 @@ pub struct CatalogIndex {
     /// Precomputed `(base_id, wear, edition) -> sku_id` variant lookup.
     #[serde(skip, default)]
     pub variant_skus: BTreeMap<(String, String, String), String>,
+    /// Lazily filtered tradable SKUs per category (derived cache; never persisted).
+    #[serde(skip, default)]
+    pub tradable_category_skus: Arc<OnceLock<BTreeMap<String, Vec<String>>>>,
+    /// Lazily filtered tradable SKUs per edition (derived cache; never persisted).
+    #[serde(skip, default)]
+    pub tradable_edition_skus: Arc<OnceLock<BTreeMap<String, Vec<String>>>>,
+    /// Transient cached virtual-stock category baseline for cap/intake passes.
+    #[serde(skip, default)]
+    pub(crate) vault_virtual_baseline:
+        Arc<Mutex<Option<crate::vault::intake::caps::VaultVirtualBaseline>>>,
+    /// Transient per-base tradability/retail classification cache.
+    #[serde(skip, default)]
+    pub(crate) base_flags: Arc<HashMap<String, BaseClassFlags>>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BaseClassFlags {
+    tradable: bool,
+    retail_sellable: bool,
+}
+
+impl PartialEq for CatalogIndex {
+    fn eq(&self, other: &Self) -> bool {
+        self.skus == other.skus
+            && self.bases == other.bases
+            && self.containers_by_sku == other.containers_by_sku
+            && self.containers_by_id == other.containers_by_id
+            && self.rarity_tiers == other.rarity_tiers
+            && self.category_names == other.category_names
+            && self.rarity_names == other.rarity_names
+            && self.rarity_colors == other.rarity_colors
+            && self.collection_names == other.collection_names
+            && self.collection_skus == other.collection_skus
+            && self.category_skus == other.category_skus
+            && self.edition_skus == other.edition_skus
+            && self.base_skus == other.base_skus
+            && self.container_skus == other.container_skus
+            && self.trade_up_output_bases == other.trade_up_output_bases
+            && self.trade_up_blade_collections_missing == other.trade_up_blade_collections_missing
+            && self.variant_skus == other.variant_skus
+    }
+}
+
+impl Eq for CatalogIndex {}
 
 static CATALOG_FALLBACK_SCAN_COUNT: AtomicU64 = AtomicU64::new(0);
 
@@ -451,6 +495,28 @@ impl CatalogIndex {
             }
         }
         let container_skus: Vec<String> = containers_by_sku.keys().cloned().collect();
+        let base_flags: HashMap<String, BaseClassFlags> = bases
+            .iter()
+            .map(|(base_id, base)| {
+                (
+                    base_id.clone(),
+                    BaseClassFlags {
+                        tradable: domain::catalog::is_tradable_classification(
+                            &base.item_type,
+                            base.kind.as_deref(),
+                            &base.category,
+                            base.souvenir_only,
+                        ),
+                        retail_sellable: domain::catalog::is_retail_sellable_classification(
+                            &base.item_type,
+                            base.kind.as_deref(),
+                            &base.category,
+                            base.souvenir_only,
+                        ),
+                    },
+                )
+            })
+            .collect();
         let mut index = Self {
             skus,
             bases,
@@ -469,7 +535,30 @@ impl CatalogIndex {
             trade_up_output_bases: BTreeMap::new(),
             trade_up_blade_collections_missing: false,
             variant_skus: BTreeMap::new(),
+            tradable_category_skus: Arc::new(OnceLock::new()),
+            tradable_edition_skus: Arc::new(OnceLock::new()),
+            vault_virtual_baseline: Arc::new(Mutex::new(None)),
+            base_flags: Arc::new(base_flags),
         };
+        let mut tradable_category_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut tradable_edition_skus: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (sku_id, meta) in &index.skus {
+            if !index.sku_meta_is_tradable(meta) {
+                continue;
+            }
+            tradable_category_skus
+                .entry(meta.category.clone())
+                .or_default()
+                .push(sku_id.clone());
+            if let Some(edition) = &meta.edition {
+                tradable_edition_skus
+                    .entry(edition.clone())
+                    .or_default()
+                    .push(sku_id.clone());
+            }
+        }
+        index.tradable_category_skus = Arc::new(OnceLock::from(tradable_category_skus));
+        index.tradable_edition_skus = Arc::new(OnceLock::from(tradable_edition_skus));
         index.rebuild_derived_lookup_indexes();
         index
     }
@@ -716,6 +805,55 @@ impl CatalogIndex {
         self.edition_skus.get(edition).map_or(&[], Vec::as_slice)
     }
 
+    /// Invalidates the cached virtual-stock baseline after seed/tier changes.
+    pub(crate) fn invalidate_vault_virtual_baseline(&self) {
+        let mut guard = self
+            .vault_virtual_baseline
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = None;
+    }
+
+    /// Sorted tradable SKU ids belonging to `category` (cached lazily).
+    #[must_use]
+    pub fn tradable_skus_in_category(&self, category: &str) -> &[String] {
+        let map = self.tradable_category_skus.get_or_init(|| {
+            self.category_skus
+                .iter()
+                .map(|(category, skus)| {
+                    (
+                        category.clone(),
+                        skus.iter()
+                            .filter(|sku| self.sku_is_tradable(sku))
+                            .cloned()
+                            .collect(),
+                    )
+                })
+                .collect()
+        });
+        map.get(category).map_or(&[], Vec::as_slice)
+    }
+
+    /// Sorted tradable SKU ids matching `edition` (cached lazily).
+    #[must_use]
+    pub fn tradable_skus_in_edition(&self, edition: &str) -> &[String] {
+        let map = self.tradable_edition_skus.get_or_init(|| {
+            self.edition_skus
+                .iter()
+                .map(|(edition, skus)| {
+                    (
+                        edition.clone(),
+                        skus.iter()
+                            .filter(|sku| self.sku_is_tradable(sku))
+                            .cloned()
+                            .collect(),
+                    )
+                })
+                .collect()
+        });
+        map.get(edition).map_or(&[], Vec::as_slice)
+    }
+
     /// Sorted SKU ids belonging to `base_id` (all wear/edition variants).
     #[must_use]
     pub fn skus_for_base(&self, base_id: &str) -> &[String] {
@@ -798,12 +936,6 @@ impl CatalogIndex {
         None
     }
 
-    fn sku_base_meta(&self, sku: &str) -> Option<(&SkuMeta, Option<&BaseMeta>)> {
-        let meta = self.skus.get(sku)?;
-        let base = self.bases.get(&meta.base_id);
-        Some((meta, base))
-    }
-
     /// Whether a base item id is known and tradable. Unknown ids return
     /// `false`.
     #[must_use]
@@ -821,10 +953,19 @@ impl CatalogIndex {
     /// Whether a SKU id is known and tradable. Unknown ids return `false`.
     #[must_use]
     pub fn sku_is_tradable(&self, sku: &str) -> bool {
-        let Some((meta, base)) = self.sku_base_meta(sku) else {
+        let Some(meta) = self.skus.get(sku) else {
             return false;
         };
-        match base {
+        self.sku_meta_is_tradable(meta)
+    }
+
+    /// Whether known SKU metadata is tradable (caller already has `meta`).
+    #[must_use]
+    pub fn sku_meta_is_tradable(&self, meta: &SkuMeta) -> bool {
+        if let Some(flags) = self.base_flags.get(&meta.base_id) {
+            return flags.tradable && !meta.souvenir_only;
+        }
+        match self.bases.get(&meta.base_id) {
             Some(base) => domain::catalog::is_tradable_classification(
                 &base.item_type,
                 base.kind.as_deref(),
@@ -855,6 +996,9 @@ impl CatalogIndex {
     /// catalog-wide cap accounting to share the exact classification rule.
     #[must_use]
     pub fn sku_meta_is_retail_sellable(&self, meta: &SkuMeta) -> bool {
+        if let Some(flags) = self.base_flags.get(&meta.base_id) {
+            return flags.retail_sellable && !meta.souvenir_only;
+        }
         match self.bases.get(&meta.base_id) {
             Some(base) => domain::catalog::is_retail_sellable_classification(
                 &base.item_type,

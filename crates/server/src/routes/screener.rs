@@ -562,7 +562,7 @@ fn build_snapshot(
             continue;
         }
         let quote = world
-            .quote_lite_with_book(&sku.id, viewer, &books)
+            .quote_screener_core_with_book(&sku.id, viewer, &books)
             .map_err(ApiError::from)?;
         let discount_vs_reference_bps = quote.best_ask_cents.and_then(|ask| {
             if quote.reference_price_cents > 0 {
@@ -582,7 +582,7 @@ fn build_snapshot(
             .skus
             .get(&sku.id)
             .map_or(10_000, |sku_state| sku_state.demand_bps);
-        let vault_state = world.vault_effective_sku_state(&sku.id);
+        let intake_state = world.vault_effective_intake_state(&sku.id);
         let consensus_row = consensus_by_sku.get(sku.id.as_str()).copied();
         rows.push(ScreenerRow {
             sku: sku.id.clone(),
@@ -605,8 +605,8 @@ fn build_snapshot(
             demand_label: World::demand_label(market_demand_bps).to_string(),
             demand_score_bps: market_demand_bps,
             confidence_bps: quote.confidence_bps,
-            intake_state: vault_state.intake_state.as_str().to_string(),
-            vault_demand_label: Some(World::demand_label(vault_state.demand_bps).to_string()),
+            intake_state: intake_state.as_str().to_string(),
+            vault_demand_label: Some(World::demand_label(market_demand_bps).to_string()),
             consensus_median_target_cents: consensus_row.map(|row| row.median_target_cents),
             consensus_expected_change_bps: consensus_row.map(|row| row.expected_change_bps),
             consensus_bullish_bps: consensus_row.map(|row| row.bullish_bps),

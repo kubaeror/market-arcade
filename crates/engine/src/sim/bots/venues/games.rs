@@ -416,7 +416,7 @@ impl World {
         let candidates = self.bot_unboxer_container_candidates(firm, hot, tick);
         let sku = candidates.first()?.clone();
         let preview = self
-            .preview_container_open(
+            .preview_container_open_ev(
                 &firm.actor_id,
                 &ContainerOpenRequest {
                     sku: sku.clone(),
