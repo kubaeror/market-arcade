@@ -1335,7 +1335,10 @@ public stats, aliases, obituaries and faction links). Public
   owner label/source `liquidity_desk`, TTL/generation/revision and finite
   reserved cash (bids partitioned across assigned SKUs) or lazy ask units
   (T41-consistent concrete materialization only on fill, total ladder notional
-  capped). Matching, preview, quote/book views merge derived liquidity with
+  capped); fully issued lazy ask ladders restock deterministically at the sparse
+  requote boundary so every tradable SKU keeps executable two-sided coverage
+  over long simulations (each refill keeps generation/revision semantics and
+  concrete minting per fill). Matching, preview, quote/book views merge derived liquidity with
   real book levels and enforce a globally non-crossing best bid < best ask
   across all desks/owners after skew/requote; fills use one frozen per-SKU
   ladder snapshot for the whole preview/execution walk (mandate skew/generation
@@ -1478,6 +1481,31 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
   is `#[serde(default)]` for older snapshots.
 
 ### Other implementation invariants
+
+- Shared invariant registry (`engine::invariants`) exposes stable check ids for
+  balances, inventory, supply-ledger partition/storage, exact money
+  conservation, escrow/locks/collateral, market-book integrity (including
+  executable account-owned bid/ask coverage on every scoped tradable SKU),
+  Vault pricing/offers, promo-aware caps, quote capacity, cross-venue
+  no-riskless-cross, self-trade/fill bounds, credit/deadline state, account
+  isolation/eligibility (unique actors/accounts and no open obligations on
+  inactive actors), and tape/ledger attribution. T58 runs it through
+  `full_sim_invariants`, `full_sim_soak`, and the importer harness (deep cash/
+  ledger/snapshot/deadline/archive/wealth bounds + machine-readable JSON
+  summary); heavy 7-day soak, 1k/2k scale and 1k/2k compressed snapshot
+  budgets are `#[ignore]` release nightly tests inside the existing budgets.
+  Touched-SKU tick reversion distributes sub-cent fractional steps
+  deterministically across ticks (honoring configured tick bps instead of
+  forcing a cent every tick), the world-events tick refreshes derived desk
+  quotes and cancels stale overpriced automated bids/wanted ads plus
+  undervalued automated asks (below Vault buyback) after reference/promo-cap
+  shocks,
+  reference-derived promo Vault retail prints stay on tape/candles/volume
+  without feeding `apply_tape_print` (no self-referential discount devaluation),
+  and Armory redemptions keep a 2x bounded armory-weighted shock on the minted
+  SKU reference and theme meta while category/collection reference peers
+  receive standard bounded supply pressure (so repeated bot redemptions
+  cannot repeatedly shock a whole theme).
 
 - One world, one active session; offline time at x1 equals online x1 replay
   (same seed/commands/time) apart from session/catch-up metadata.

@@ -13,6 +13,7 @@ use engine::world::{World, initialize_new_world};
 use super::StressMetrics;
 use crate::harness::invariants::{
     HARNESS_INVARIANT_SAMPLE_LIMIT, HarnessInvariantMetrics, assert_harness_invariants,
+    check_deep_invariants,
 };
 
 const T0: i64 = 7 * 86_400_000 * 1000;
@@ -297,6 +298,8 @@ pub fn run_stress_scenarios(
     let flood_invariants: HarnessInvariantMetrics =
         assert_harness_invariants(&flood_world, "stress flood", HARNESS_INVARIANT_SAMPLE_LIMIT)?;
     invariants.merge(&flood_invariants);
+    let _ = check_deep_invariants(&corner_world, "stress corner")?;
+    let _ = check_deep_invariants(&flood_world, "stress flood")?;
     Ok(StressMetrics {
         difficulty: difficulty.as_str().to_string(),
         corner_sku,

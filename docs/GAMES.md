@@ -131,8 +131,8 @@ from game math; `instance_value_cents` remains display-only in inventory/Market.
   catalog with SKU fallback. History is bounded to `50` records per
   profile, newest first, and remains readable without the artifact via denormalized
   fallback keys/values. The persisted `World.games` state is omitted while empty so
-  legacy snapshots without game usage serialize byte-identically
-  (`WORLD_SCHEMA_VERSION` is `2`).
+  legacy snapshots without game usage serialize unchanged at the JSON
+  layer (`WORLD_SCHEMA_VERSION` is `2`).
 
 ## Result actions and sell-below batch
 

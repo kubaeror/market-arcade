@@ -18,6 +18,7 @@ use actions::{
 use metrics::{assert_invariants, collect_metrics};
 
 /// Returns an error when world initialization or snapshot serialization fails.
+#[allow(clippy::too_many_lines)]
 pub fn run_agent_simulation(
     catalog: &Catalog,
     content: &ContentBundle,
@@ -27,6 +28,7 @@ pub fn run_agent_simulation(
 ) -> Result<AgentMetrics, String> {
     let (mut world, mut state) =
         setup_world(catalog, content, difficulty).map_err(|e| e.to_string())?;
+    let mut start_supply = engine::economy::money_supply(&world);
     let total_ticks = u64::from(days) * 288;
     let chunks = total_ticks.div_ceil(CHUNK_TICKS);
     let started = Instant::now();
@@ -66,6 +68,12 @@ pub fn run_agent_simulation(
             state.armory_redeem_attempts += 1;
         }
         world.advance_ticks(CHUNK_TICKS);
+        if processed_ticks == 0 {
+            // Capture the baseline after the first chunk seeds the lazy legacy
+            // bot population and its external initial capital; inflation bounds
+            // measure ongoing supply growth, not one-time world capitalization.
+            start_supply = engine::economy::money_supply(&world);
+        }
         processed_ticks = processed_ticks.saturating_add(CHUNK_TICKS);
         non_open_samples = non_open_samples.saturating_add(record_vault_states(&world, &mut state));
         state.peak_credit_util = state.peak_credit_util.max(world.credit_utilization_bps());
@@ -89,7 +97,29 @@ pub fn run_agent_simulation(
     let seven_day_ticks = ticks_per_day.saturating_mul(7);
     let catchup_7d_estimated_ms =
         u128::from(seven_day_ticks).saturating_mul(sim_ms) / u128::from(total_ticks.max(1));
-    let invariants = assert_invariants(&world, &state)?;
+    let (invariants, deep) = assert_invariants(&world, &state)?;
+    let end_supply = engine::economy::money_supply(&world);
+    let inflation_supply_growth_bps = if start_supply.total_cents > 0 {
+        engine::valuation::mul_div_sat(
+            end_supply
+                .total_cents
+                .saturating_sub(start_supply.total_cents),
+            10_000,
+            start_supply.total_cents,
+        )
+    } else {
+        0
+    };
+    let max_inflation_bps =
+        super::invariants::HARNESS_MAX_INFLATION_BPS.saturating_mul(i64::from(days.max(1)));
+    if inflation_supply_growth_bps.abs() > max_inflation_bps {
+        return Err(format!(
+            "agent simulation supply growth {} bps exceeds +/-{} bps bound ({} bps/day)",
+            inflation_supply_growth_bps,
+            max_inflation_bps,
+            super::invariants::HARNESS_MAX_INFLATION_BPS
+        ));
+    }
     let metrics = collect_metrics(
         &world,
         &state,
@@ -101,6 +131,8 @@ pub fn run_agent_simulation(
         catchup_7d_estimated_ms,
         non_open_samples,
         invariants,
+        deep,
+        inflation_supply_growth_bps,
     )
     .map_err(|err| format!("collect metrics: {err}"))?;
     Ok(metrics)

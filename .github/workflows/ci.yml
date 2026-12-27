@@ -35,6 +35,9 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --workspace
+      - name: Full-sim invariant matrix (release, fast)
+        timeout-minutes: 10
+        run: cargo test --locked --release -p engine --test full_sim_invariants -- --nocapture
       - name: Validate catalog data
         run: cargo run --locked -p importer -- validate --data-dir data
       - name: Validate content data

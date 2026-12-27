@@ -8,10 +8,11 @@ mod boom;
 pub mod invariants;
 mod stress;
 
-pub use boom::{BoomMetrics, PromoLoopMetrics};
+pub use boom::{BoomMetrics, PromoLoopMetrics, run_boom_scenario, run_promo_loop_scenario};
 pub use invariants::{
-    HARNESS_INVARIANT_SAMPLE_LIMIT, HarnessInvariantMetrics, assert_harness_invariants,
-    check_harness_invariants, check_harness_invariants_full,
+    HARNESS_INVARIANT_SAMPLE_LIMIT, HarnessDeepMetrics, HarnessInvariantCheckStatus,
+    HarnessInvariantMetrics, assert_harness_invariants, check_harness_invariants,
+    check_harness_invariants_full,
 };
 
 use std::collections::BTreeMap;
@@ -40,6 +41,22 @@ pub struct HarnessOptions {
     pub long: bool,
     /// Optional explicit day override.
     pub days: Option<u32>,
+    /// Emit machine-readable JSON instead of the human metric table.
+    pub json: bool,
+    /// Population override for scale/soak runs (none = committed config).
+    pub population: HarnessPopulation,
+}
+
+/// Harness population override for scale/soak runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HarnessPopulation {
+    /// Use the committed config unchanged (legacy bots until release switch).
+    #[default]
+    Committed,
+    /// Force the canonical 1,000-agent default population.
+    Default1k,
+    /// Force the 2,000-agent stress population (`stress_multiplier_bps`).
+    Stress2k,
 }
 
 /// Agent-simulation metrics for one difficulty.
@@ -143,6 +160,24 @@ pub struct AgentMetrics {
     pub active_boom_kinds: Vec<String>,
     /// Serialized world snapshot size in bytes.
     pub snapshot_bytes: usize,
+    /// Deterministic compressed snapshot envelope bytes (T46 codec).
+    pub snapshot_compressed_bytes: usize,
+    /// Canonical uncompressed snapshot JSON bytes (T46 codec header).
+    pub snapshot_uncompressed_bytes: u64,
+    /// Whether snapshot reload roundtrip and repeated encoding are equal.
+    pub snapshot_roundtrip_equal: bool,
+    /// Active population counts by archetype band.
+    pub population_bands: BTreeMap<String, usize>,
+    /// Retained public tape fills by venue key.
+    pub venue_fills: BTreeMap<String, u64>,
+    /// Retained public tape gross volume cents by venue key.
+    pub venue_volume_cents: BTreeMap<String, i64>,
+    /// Total retained public tape fills (plus settled Quiet deals).
+    pub tape_fills_total: u64,
+    /// Supply growth over the simulation run in bps (inflation bound).
+    pub inflation_supply_growth_bps: i64,
+    /// Harness deep invariant metrics for the final world.
+    pub deep: HarnessDeepMetrics,
     /// Shared engine invariant registry metrics for the final world.
     pub invariants: HarnessInvariantMetrics,
 }
@@ -189,6 +224,8 @@ pub struct HarnessReport {
     pub boom: BoomMetrics,
     /// Deterministic promo→market/buyback round-trip metrics.
     pub promo_loop: PromoLoopMetrics,
+    /// Explicit merged per-check invariant pass/failure matrix.
+    pub invariant_matrix: BTreeMap<String, HarnessInvariantCheckStatus>,
     /// Total wall-clock duration.
     pub total_ms: u128,
 }
@@ -271,6 +308,22 @@ impl HarnessReport {
                 m.invariants.checks_run,
                 m.invariants.scope_skus,
                 m.invariants.total_samples
+            );
+            println!(
+                "  snapshot_compressed_bytes={} snapshot_uncompressed_bytes={} roundtrip_equal={} population_bands={:?} fills={}",
+                m.snapshot_compressed_bytes,
+                m.snapshot_uncompressed_bytes,
+                m.snapshot_roundtrip_equal,
+                m.population_bands,
+                m.tape_fills_total
+            );
+            println!(
+                "  wealth_participants={} gini_bps={} top1_share_bps={} top10_share_bps={} supply_growth_bps={}",
+                m.deep.wealth_participants,
+                m.deep.wealth_gini_bps,
+                m.deep.wealth_top_1_share_bps,
+                m.deep.wealth_top_10_share_bps,
+                m.inflation_supply_growth_bps
             );
         }
         for s in &self.stress {
@@ -406,7 +459,26 @@ pub fn load_data(data_dir: &Path) -> anyhow::Result<(Catalog, ContentBundle)> {
 /// fails.
 pub fn run_harness(options: &HarnessOptions) -> anyhow::Result<HarnessReport> {
     let start = Instant::now();
-    let (catalog, content) = load_data(&options.data_dir)?;
+    let (catalog, mut content) = load_data(&options.data_dir)?;
+    match options.population {
+        HarnessPopulation::Committed => {}
+        HarnessPopulation::Default1k => {
+            let population = &mut content.config.simulation.population;
+            population.enabled = true;
+            population.bands = domain::content::config::default_population_bands();
+            population.max_active = population.max_active.max(2_000);
+        }
+        HarnessPopulation::Stress2k => {
+            let population = &mut content.config.simulation.population;
+            population.enabled = true;
+            population.bands = domain::content::config::default_population_bands()
+                .into_iter()
+                .map(|(archetype, count)| (archetype, count.saturating_mul(2)))
+                .collect();
+            population.max_active = population.max_active.max(4_000);
+            population.max_archived = population.max_archived.max(4_000);
+        }
+    }
     let days = options
         .days
         .unwrap_or(if options.long { LONG_DAYS } else { SHORT_DAYS });
@@ -432,6 +504,16 @@ pub fn run_harness(options: &HarnessOptions) -> anyhow::Result<HarnessReport> {
         .map_err(|err| anyhow::anyhow!("boom scenario failed: {err}"))?;
     let promo_loop = boom::run_promo_loop_scenario(&catalog, &content, HARNESS_SEED)
         .map_err(|err| anyhow::anyhow!("promo loop scenario failed: {err}"))?;
+    let mut aggregate_invariants = HarnessInvariantMetrics::default();
+    for metrics in &agents {
+        aggregate_invariants.merge(&metrics.invariants);
+    }
+    for metrics in &stress {
+        aggregate_invariants.merge(&metrics.invariants);
+    }
+    aggregate_invariants.merge(&boom.invariants);
+    aggregate_invariants.merge(&promo_loop.invariants);
+    let invariant_matrix = aggregate_invariants.checks;
     let report = HarnessReport {
         long: options.long,
         seed: HARNESS_SEED,
@@ -440,8 +522,15 @@ pub fn run_harness(options: &HarnessOptions) -> anyhow::Result<HarnessReport> {
         stress,
         boom,
         promo_loop,
+        invariant_matrix,
         total_ms: start.elapsed().as_millis(),
     };
-    report.print();
+    if options.json {
+        let json = serde_json::to_string_pretty(&report)
+            .context("serialize machine-readable harness report")?;
+        println!("{json}");
+    } else {
+        report.print();
+    }
     Ok(report)
 }

@@ -9,7 +9,7 @@ and how to run/update them locally. For dependency/action pins see
 
 | Gate | Where | Trigger | Notes |
 | --- | --- | --- | --- |
-| Rust fmt, clippy, workspace tests, catalog/content/games validators, content/games determinism, short balance harness (release) | `ci.yml` → `rust` | PR, push `main`/`feat/*`, dispatch | Required PR gate |
+| Rust fmt, clippy, workspace tests, catalog/content/games validators, content/games determinism, short balance harness (release), full-sim invariant matrix (release) | `ci.yml` → `rust` | PR, push `main`/`feat/*`, dispatch | Required PR gate; full-sim release step timeout 10m |
 | PostgreSQL integration (`postgres_store`, `postgres_bootstrap`) | `ci.yml` → `postgres` | same | Pinned Postgres 18 service, throwaway creds |
 | `cargo audit` + `npm audit --omit=dev --audit-level=high` | `ci.yml` → `audit`, `web` | same | See `DEPENDENCIES.md` for audit ignores |
 | Web typecheck, Vitest, **coverage thresholds**, lint, build, **bundle budget** | `ci.yml` → `web` | same | Coverage artifact `web-coverage` + job summary |
@@ -38,6 +38,18 @@ Jobs:
   3. `cargo test --locked --release -p server --test perf -- --ignored --nocapture`
   4. `cargo test --locked --release -p engine --test sim_flow -- --ignored --nocapture`
      (30-day catch-up budget benchmark)
+  5. `cargo test --locked --release -p engine --test full_sim_invariants -- --nocapture`
+     (fast full-sim invariant matrix, step timeout 10m)
+  6. `cargo test --locked --release -p engine --test speed_fairness -- --nocapture`
+     (x1/x1000/chunked replay and deadline fairness, step timeout 15m)
+  7. `cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1`
+     (7-day week soak, 1k default/2k stress scale, x1000 replay/catch-up
+     equivalence; step timeout 25m)
+  8. `cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1`
+     (release boom lifecycle bounds, 1k/2k compressed+uncompressed snapshot
+     budgets and full-catalog machine-readable JSON matrix; step timeout 20m)
+  9. `cargo run --locked --release --quiet -p importer -- harness --json --data-dir data`
+     (full-catalog machine-readable short harness summary; step timeout 20m)
   Each step has its own timeout, tees output to `nightly-logs/*.log`, and the
   logs are uploaded as artifact `nightly-rust-logs` (14-day retention, also on
   failure).
@@ -46,9 +58,58 @@ Jobs:
   difficulty), step timeout 35 minutes, log artifact
   `nightly-harness-long-logs` (14-day retention).
 
+### T58 full invariant/soak harness
+
+The explicit invariant registry (`crates/engine/src/invariants.rs`) is shared
+by engine tests and the importer harness. Stable ids cover: cash/balance
+non-negativity, inventory non-negativity, supply-ledger partition/storage,
+exact money conservation (fees/external inflow), escrow/locks/collateral,
+market book integrity (including executable account-owned bid/ask coverage
+for every tradable scope SKU), Vault pricing/offers, promo-aware buy caps,
+quote-capacity reservations, cross-venue no-riskless-cross, tape/fill
+attribution, credit/deadline state, account isolation/inactive eligibility,
+and tape/ledger attribution. The importer harness additionally runs deep
+checks: exact cash conservation, supply-ledger uniqueness/no phantom stock,
+snapshot codec reload/re-encode determinism, deadline pipeline counters,
+archive caps, documented wealth bounds (`gini_bps <= 9500`,
+`top_1_share_bps <= 8000`, `top_10_share_bps <= 9500`) and supply-growth
+inflation bound (`<= 1000 bps` per simulated day: `<= 1000 bps` for 1-day,
+`<= 14000 bps` for 14-day); JSON output includes the merged
+per-check `invariant_matrix` plus 1k/2k compressed/uncompressed snapshot
+metrics, population bands, venue fills/volume and timings. Fully issued lazy
+desk ask ladders restock deterministically at the sparse requote boundary so
+two-sided account-owned coverage holds through multi-day runs while supply
+still materializes concretely per fill. Deep checks run on agent, stress, boom
+and promo-loop worlds; the promo-loop expiry probe
+intentionally jumps projected time, so it still checks accounting/ledger/
+snapshot/archive/wealth and deadline stage-run/late-skip bounds while allowing
+the skipped-gap missed-tick counter (contiguous deadline exactness is enforced
+by `full_sim_invariants` and the agent/stress/boom runs).
+
+```sh
+# Fast PR/nightly invariant matrix (release)
+make full-sim-invariants
+# or: cargo test --locked --release -p engine --test full_sim_invariants -- --nocapture
+
+# Importer short harness with machine-readable summary (release CI)
+cargo run --locked --release -p importer -- harness --json --data-dir data
+
+# Nightly ignored release soak + 1k/2k scale + x1000/catch-up equivalence
+make full-sim-soak
+# or individually:
+cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1
+```
+
+`cargo test --workspace` contains no unmarked multi-day soak/1k/2k tests:
+all heavy soak/scale/snapshot-budget/full-catalog boom/JSON harness probes
+are `#[ignore]` and run only in the nightly release steps above with explicit
+timeouts inside the existing 90-minute Rust / 45-minute nightly budgets.
+
 The short CI harness runs in release mode against the full 38k catalog (debug
-mode exceeds the PR job budget); it runs in ~2.5 minutes once the release
-binary is built, within the 20-minute step limit.
+mode exceeds the PR job budget); it runs in ~6 minutes once the release
+binary is built (measured 365.6 s locally with full deep invariant checks),
+within the 20-minute step limit.
 
 **Web E2E repeat is intentionally not duplicated nightly.** PR CI already runs
 the full Chromium E2E suite on every change; a nightly repeat-each run would
@@ -357,8 +418,11 @@ make bundle-check
 
 # Nightly-style long checks (release, slow)
 cargo test --locked --release -p engine --test sim_flow -- --ignored --nocapture
+cargo test --locked --release -p engine --test full_sim_soak -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p importer --test full_harness -- --ignored --nocapture --test-threads=1
 cargo test --locked --release -p server --test perf -- --ignored --nocapture
 cargo run --locked --release -p importer -- harness --long --data-dir data
+cargo run --locked --release -p importer -- harness --json --data-dir data
 TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \
   cargo test --locked --release -p persistence --test postgres_store -- --ignored --nocapture
 TEST_DATABASE_URL=postgres://vault:vault@127.0.0.1:5432/vault \

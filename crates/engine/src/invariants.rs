@@ -37,6 +37,10 @@
 //!   self-trade and fee/gross arithmetic stays within bounds.
 //! - `credit_and_deadline_state`: collateral markers, debt and deadline
 //!   pipeline counters are internally valid.
+//! - `account_isolation_and_eligibility`: agents own unique isolated actor
+//!   accounts and inactive/retired/bankrupt actors hold no open obligations.
+//! - `tape_and_ledger_attribution`: public tape fills and profile ledgers carry
+//!   valid two-sided attribution.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -74,6 +78,8 @@ pub enum InvariantCategory {
     Settlement,
     /// Credit and deadline state.
     Credit,
+    /// Agent account isolation and eligibility.
+    Agents,
 }
 
 impl InvariantCategory {
@@ -93,6 +99,7 @@ impl InvariantCategory {
             Self::Risk => "risk",
             Self::Settlement => "settlement",
             Self::Credit => "credit",
+            Self::Agents => "agents",
         }
     }
 }
@@ -491,6 +498,18 @@ pub const INVARIANT_REGISTRY: &[InvariantDescriptor] = &[
         category: InvariantCategory::Credit,
         description: "collateral markers, debt and deadline counters are valid",
         check: check_credit_and_deadlines,
+    },
+    InvariantDescriptor {
+        id: "account_isolation_and_eligibility",
+        category: InvariantCategory::Agents,
+        description: "agents keep isolated actor accounts and inactive actors hold no open obligations",
+        check: check_account_isolation,
+    },
+    InvariantDescriptor {
+        id: "tape_and_ledger_attribution",
+        category: InvariantCategory::Settlement,
+        description: "public tape fills and profile ledger entries carry valid two-sided attribution",
+        check: check_tape_and_ledger_attribution,
     },
 ];
 
@@ -1246,7 +1265,16 @@ fn active_automated_buy_cap(world: &World, sku: &str, desired: i64) -> i64 {
     if desired == 0 {
         return 0;
     }
-    let promo_cap = world.promo_aware_max_buy_price(sku, desired);
+    // The active-promo cap is desired-independent; the post-promo cooling
+    // ramp is linear in the bidder's normal desired and therefore not
+    // idempotent when re-applied to the already-capped price. Enforce the
+    // active promo and retail-ask ceilings here; fixed-desired cooling-ramp
+    // bounds are covered by the engine promo tests and harness promo probe.
+    let promo_cap = if world.vault_active_promo(sku).is_some() {
+        world.promo_aware_max_buy_price(sku, desired)
+    } else {
+        desired
+    };
     if world.is_sku_retail_sellable(sku)
         && let Ok(quote) = sku_quote(world, sku, None)
     {
@@ -2188,6 +2216,204 @@ fn check_self_trade_and_fees(
     let samples = world.tape.entries.len() as u64
         + world.lots.lots.len() as u64
         + world.wanted.ads.len() as u64;
+    Ok(InvariantOutcome { samples })
+}
+
+#[allow(clippy::too_many_lines)]
+fn check_account_isolation(
+    world: &World,
+    _scope: &InvariantScope,
+) -> Result<InvariantOutcome, InvariantViolation> {
+    let mut samples = 0u64;
+    let mut active_actor_owner: BTreeMap<&str, &str> = BTreeMap::new();
+    for (key, bot) in &world.bots.bots {
+        if bot.id != *key || key.trim().is_empty() {
+            return Err(fail(
+                "account_isolation_and_eligibility",
+                format!("bot map key `{key}` disagrees with bot id `{}`", bot.id),
+            ));
+        }
+        if bot.actor_id.trim().is_empty() {
+            return Err(fail(
+                "account_isolation_and_eligibility",
+                format!("bot `{key}` has an empty actor id"),
+            ));
+        }
+        if bot.is_active() {
+            if let Some(previous) = active_actor_owner.insert(bot.actor_id.as_str(), key.as_str()) {
+                return Err(fail(
+                    "account_isolation_and_eligibility",
+                    format!(
+                        "active bots `{previous}` and `{key}` share actor `{}`",
+                        bot.actor_id
+                    ),
+                ));
+            }
+            if !world.venue_accounts.accounts.contains_key(&bot.actor_id) {
+                return Err(fail(
+                    "account_isolation_and_eligibility",
+                    format!(
+                        "active bot `{key}` actor `{}` lacks an isolated venue account",
+                        bot.actor_id
+                    ),
+                ));
+            }
+            let Some(account) = world.agent_account(key) else {
+                return Err(fail(
+                    "account_isolation_and_eligibility",
+                    format!("active bot `{key}` lacks an agent account"),
+                ));
+            };
+            if account.actor_id != bot.actor_id || account.status != bot.agent_status() {
+                return Err(fail(
+                    "account_isolation_and_eligibility",
+                    format!("active bot `{key}` agent account mapping mismatch"),
+                ));
+            }
+        }
+        samples = samples.saturating_add(1);
+    }
+    let mut account_ids = BTreeSet::new();
+    let mut account_actors = BTreeSet::new();
+    for account in world.agent_accounts() {
+        if account.id.trim().is_empty() || account.actor_id.trim().is_empty() {
+            return Err(fail(
+                "account_isolation_and_eligibility",
+                format!("agent account `{}` has an empty id/actor", account.id),
+            ));
+        }
+        if !account_ids.insert(account.id.clone()) {
+            return Err(fail(
+                "account_isolation_and_eligibility",
+                format!("duplicate agent account id `{}`", account.id),
+            ));
+        }
+        if !account_actors.insert(account.actor_id.clone()) {
+            return Err(fail(
+                "account_isolation_and_eligibility",
+                format!("duplicate agent account actor `{}`", account.actor_id),
+            ));
+        }
+        samples = samples.saturating_add(1);
+    }
+    for order in world
+        .market
+        .orders
+        .values()
+        .filter(|order| order.status.is_open())
+    {
+        if world.firm_actor_is_inactive(&order.owner_id) {
+            return Err(fail(
+                "account_isolation_and_eligibility",
+                format!(
+                    "open order `{}` is owned by inactive actor `{}`",
+                    order.id, order.owner_id
+                ),
+            ));
+        }
+        samples = samples.saturating_add(1);
+    }
+    for (id, iceberg) in world
+        .market
+        .icebergs
+        .iter()
+        .filter(|(_, iceberg)| iceberg.status == crate::market::IcebergStatus::Open)
+    {
+        if world.firm_actor_is_inactive(&iceberg.owner_id) {
+            return Err(fail(
+                "account_isolation_and_eligibility",
+                format!(
+                    "open iceberg `{id}` is owned by inactive actor `{}`",
+                    iceberg.owner_id
+                ),
+            ));
+        }
+        samples = samples.saturating_add(1);
+    }
+    for ad in world
+        .wanted
+        .ads
+        .values()
+        .filter(|ad| ad.status == crate::wanted::WantedStatus::Open)
+    {
+        if ad.poster_profile_id.is_none() && world.firm_actor_is_inactive(&ad.poster_id) {
+            return Err(fail(
+                "account_isolation_and_eligibility",
+                format!(
+                    "open wanted ad `{}` is owned by inactive actor `{}`",
+                    ad.id, ad.poster_id
+                ),
+            ));
+        }
+        samples = samples.saturating_add(1);
+    }
+    for (actor, account) in &world.credit.accounts {
+        if account.loan.is_some() && world.firm_actor_is_inactive(actor) {
+            return Err(fail(
+                "account_isolation_and_eligibility",
+                format!("inactive actor `{actor}` still has an open credit loan"),
+            ));
+        }
+        samples = samples.saturating_add(1);
+    }
+    Ok(InvariantOutcome { samples })
+}
+
+fn check_tape_and_ledger_attribution(
+    world: &World,
+    _scope: &InvariantScope,
+) -> Result<InvariantOutcome, InvariantViolation> {
+    let mut samples = 0u64;
+    for entry in &world.tape.entries {
+        if entry.buyer_id.trim().is_empty() || entry.seller_id.trim().is_empty() {
+            return Err(fail(
+                "tape_and_ledger_attribution",
+                format!("tape entry {} lacks buyer/seller attribution", entry.id),
+            ));
+        }
+        if entry.buyer_id == entry.seller_id {
+            return Err(fail(
+                "tape_and_ledger_attribution",
+                format!(
+                    "tape entry {} self-attributes actor `{}`",
+                    entry.id, entry.buyer_id
+                ),
+            ));
+        }
+        for actor in [&entry.buyer_id, &entry.seller_id] {
+            if actor.starts_with("p_") && world.profile(actor).is_none() {
+                return Err(fail(
+                    "tape_and_ledger_attribution",
+                    format!(
+                        "tape entry {} references missing profile `{actor}`",
+                        entry.id
+                    ),
+                ));
+            }
+        }
+        samples = samples.saturating_add(1);
+    }
+    for entry in &world.ledger {
+        if entry.profile_id.trim().is_empty() || world.profile(&entry.profile_id).is_none() {
+            return Err(fail(
+                "tape_and_ledger_attribution",
+                format!(
+                    "ledger entry {} references missing profile `{}`",
+                    entry.id, entry.profile_id
+                ),
+            ));
+        }
+        samples = samples.saturating_add(1);
+    }
+    for (profile_id, journal) in &world.trade_journal.profiles {
+        if profile_id.trim().is_empty() || world.profile(profile_id).is_none() {
+            return Err(fail(
+                "tape_and_ledger_attribution",
+                format!("trade journal references missing profile `{profile_id}`"),
+            ));
+        }
+        samples = samples.saturating_add(journal.len() as u64);
+    }
     Ok(InvariantOutcome { samples })
 }
 

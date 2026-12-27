@@ -183,6 +183,12 @@ struct HarnessArgs {
     /// Explicit simulated game-day override
     #[arg(long)]
     days: Option<u32>,
+    /// Emit machine-readable JSON report instead of the human metric table
+    #[arg(long)]
+    json: bool,
+    /// Population override for scale runs: committed (default), 1k or 2k
+    #[arg(long, default_value = "committed")]
+    population: String,
 }
 
 fn main() {
@@ -301,10 +307,18 @@ fn run_validate_games_command(args: &ValidateGamesArgs) -> anyhow::Result<()> {
 }
 
 fn run_harness_command(args: &HarnessArgs) -> anyhow::Result<()> {
+    let population = match args.population.as_str() {
+        "committed" => importer::harness::HarnessPopulation::Committed,
+        "1k" => importer::harness::HarnessPopulation::Default1k,
+        "2k" => importer::harness::HarnessPopulation::Stress2k,
+        other => anyhow::bail!("unsupported --population `{other}` (expected committed, 1k or 2k)"),
+    };
     importer::harness::run_harness(&importer::harness::HarnessOptions {
         data_dir: args.data_dir.clone(),
         long: args.long,
         days: args.days,
+        json: args.json,
+        population,
     })?;
     Ok(())
 }

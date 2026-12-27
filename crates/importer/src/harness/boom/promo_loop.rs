@@ -7,7 +7,10 @@ use engine::economy::{ExternalFundingKind, fund_external_contribution};
 use engine::world::{World, initialize_new_world};
 
 use super::metrics::{PromoLoopMetrics, T0};
-use crate::harness::invariants::{HARNESS_INVARIANT_SAMPLE_LIMIT, assert_harness_invariants};
+use crate::harness::invariants::{
+    HARNESS_INVARIANT_SAMPLE_LIMIT, assert_harness_invariants,
+    check_deep_invariants_allowing_clock_gap,
+};
 
 fn bot_quotes_above_cap(world: &World, sku: &str) -> (usize, usize) {
     let tick = world.rules.tick_ms.max(1);
@@ -312,6 +315,7 @@ pub fn run_promo_loop_scenario(
     }
     let invariants =
         assert_harness_invariants(&world, "promo loop", HARNESS_INVARIANT_SAMPLE_LIMIT)?;
+    let _ = check_deep_invariants_allowing_clock_gap(&world, "promo loop")?;
     Ok(PromoLoopMetrics {
         sku,
         promo_id: promo.id,
