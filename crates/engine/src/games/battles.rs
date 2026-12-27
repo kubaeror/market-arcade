@@ -1055,6 +1055,7 @@ impl World {
         let history_pushed = if actor.is_profile() {
             trial.games.push_history(&actor_id, record)
         } else {
+            trial.games.prune_inactive_npc_actors(&trial.bots);
             trial.games.push_npc_history(&actor_id, record)
         };
         if !history_pushed {
@@ -1114,7 +1115,10 @@ impl World {
                 mode: Some(request.mode),
                 big_pull: total_outcome_value_cents >= big_pull_threshold,
             });
-        } else if let Some(npc) = trial.games.npc_state_mut_or_insert(&actor_id) {
+        } else {
+            let npc = trial
+                .games
+                .ensure_npc_actor_for_write(&actor_id, &trial.bots);
             npc.stats.record_battle(
                 request.mode,
                 winner_is_player,
@@ -1123,7 +1127,6 @@ impl World {
                 total_outcome_value_cents,
                 world_time_ms,
             );
-            trial.games.prune_inactive_npc_actors(&trial.bots);
         }
         let message = if winner_is_player {
             format!(

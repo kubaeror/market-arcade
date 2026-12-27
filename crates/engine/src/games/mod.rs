@@ -49,9 +49,10 @@ pub use results::{
 };
 pub use state::{
     BattleOutcomeRecord, BattleSeatRecord, BattleTieBreakRecord, BotGameStats, CompactOutcome,
-    GameFeedEntry, GameOutcomeWire, GamePreferencesPatch, GameRecord, GameValidationIssue,
-    GamesPreferences, GamesState, NpcGameActorState, ProfileGameStats, ProfileGamesState,
-    SeasonProgress, UpgradeInputRecord, UpgradeStepRecord, validate_preferences_shape,
+    GAME_NPC_ACTORS_MAX, GAME_NPC_HISTORY_LIMIT, GameFeedEntry, GameOutcomeWire,
+    GamePreferencesPatch, GameRecord, GameValidationIssue, GamesPreferences, GamesState,
+    NpcGameActorState, ProfileGameStats, ProfileGamesState, SeasonProgress, UpgradeInputRecord,
+    UpgradeStepRecord, validate_preferences_shape,
 };
 pub use upgrader::{
     UpgradeInputSummary, UpgradePreset, UpgradePreview, UpgradePreviewResult, UpgradeRequest,

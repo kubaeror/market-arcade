@@ -6,6 +6,7 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
+use std::time::Instant;
 
 use domain::catalog::{Catalog, parse_catalog};
 use domain::content::ContentBundle;
@@ -16,11 +17,21 @@ use engine::WorldError;
 use engine::economy::{ExternalFundingKind, fund_external_contribution, open_venue_account};
 use engine::games::{
     BattleRequest, GameCaseQuery, GameLeaderboardBoard, GameLeaderboardQuery, GameLeaderboardScope,
-    OpenGameCasesRequest, UpgradeRequest, UpgradeStackInput, UpgraderTargetRequest,
+    GameResultItemKind, GameResultItemRef, GameResultSellRequest, OpenGameCasesRequest,
+    OutcomeKind, UpgradeRequest, UpgradeStackInput, UpgraderTargetRequest,
 };
+use engine::items::containers::ContainerOpenRequest;
 use engine::progression::time::{DAY_MS, day_index, week_index};
-use engine::sim::bots::{BotFirm, BotGameDemandMetrics, BotGameDemandState};
+use engine::sim::bots::{
+    BotFirm, BotGameDemandMetrics, BotGameDemandState, GAME_DEMAND_ACTOR_DAY_MAX,
+    GameDemandActorDay,
+};
+use engine::valuation::SkuFundamentalFlow;
+use engine::vault::sku_quote;
+use engine::vault::{IntakeState, Promo};
+use engine::venues::ActorVenueAccount;
 use engine::world::World;
+use engine::world_events::BoomRuntime;
 
 const T0: i64 = 10 * DAY_MS;
 const CHEAP_CASE: &str = "gcase_0072";
@@ -165,6 +176,86 @@ fn seed_craft_inventory(world: &mut World, actor: &str) {
             )
             .expect("mint craft/upgrader stack");
     }
+}
+
+fn cheap_available_case(world: &World) -> String {
+    world
+        .games_catalog
+        .cases()
+        .iter()
+        .filter(|case| world.games_catalog.case_availability(world, case).available)
+        .min_by(|left, right| {
+            left.price_cents
+                .cmp(&right.price_cents)
+                .then_with(|| left.id.cmp(&right.id))
+        })
+        .map(|case| case.id.clone())
+        .expect("at least one available case")
+}
+
+fn stack_upgrade_pair(world: &World) -> (String, String) {
+    let stakes = world
+        .upgrader_targets(
+            None,
+            &UpgraderTargetRequest {
+                min_value_cents: Some(100),
+                limit: Some(50),
+                ..UpgraderTargetRequest::default()
+            },
+        )
+        .expect("stake target page");
+    let stake = stakes
+        .items
+        .iter()
+        .find(|item| item.stackable && item.expected_value_cents >= 100)
+        .expect("stackable stake")
+        .clone();
+    let targets = world
+        .upgrader_targets(
+            None,
+            &UpgraderTargetRequest {
+                min_value_cents: Some(stake.expected_value_cents.saturating_add(1)),
+                max_value_cents: Some(stake.expected_value_cents.saturating_mul(50)),
+                limit: Some(5),
+                ..UpgraderTargetRequest::default()
+            },
+        )
+        .expect("higher target page");
+    let target = targets
+        .items
+        .iter()
+        .find(|item| {
+            item.sku != stake.sku && item.expected_value_cents > stake.expected_value_cents
+        })
+        .expect("higher target")
+        .sku
+        .clone();
+    (stake.sku, target)
+}
+
+fn prepare_case_buyback(world: &mut World, case_id: &str) {
+    let skus: Vec<String> = world
+        .games_catalog
+        .case(case_id)
+        .expect("case exists")
+        .drop_table
+        .iter()
+        .map(|entry| entry.sku.clone())
+        .collect();
+    for sku in &skus {
+        world.vault.stock_units.insert(sku.clone(), 0);
+        if let Some(state) = world.vault.skus.get_mut(sku) {
+            state.intake_state = IntakeState::Open;
+            state.state_since_ms = world.world_time_ms;
+        }
+        let category = world
+            .catalog
+            .sku(sku)
+            .map_or_else(String::new, |meta| meta.category.clone());
+        let _ = world.refresh_vault_category_state(&category);
+    }
+    world.vault.house.treasury.reserve_cents =
+        world.vault.house.treasury.reserve_cents.max(20_000_000);
 }
 
 fn configure_enabled_demand(world: &mut World) {
@@ -763,6 +854,73 @@ fn npc_game_demand_scores_respond_to_ev_price_regime_and_config_deterministicall
         .iter()
         .flat_map(|case| case.drop_table.iter().map(|entry| entry.sku.clone()))
         .collect();
+
+    // Supply/fundamentals pressure raises demand attention deterministically.
+    for sku in &drop_skus {
+        world.fundamentals.skus.insert(
+            sku.clone(),
+            SkuFundamentalFlow {
+                minted_units: 0,
+                burned_units: 1_000,
+                demand_events: 4,
+                notional_cents: 10_000,
+            },
+        );
+    }
+    let pressured = world
+        .game_demand_score_bps(actor, "case_open", 42)
+        .expect("pressured score");
+    assert!(
+        pressured > baseline_restored,
+        "fundamental pressure must raise demand ({pressured} vs {baseline_restored})"
+    );
+    world.fundamentals.skus.clear();
+
+    // Active event boom raises demand attention deterministically.
+    world.world_events.active_booms.push(BoomRuntime {
+        id: "boom_test".to_string(),
+        kind: "case_opening_frenzy".to_string(),
+        targets: drop_skus.iter().cloned().collect(),
+        started_at_ms: world.world_time_ms.saturating_sub(1_000),
+        ends_at_ms: world.world_time_ms.saturating_add(1_000_000),
+        is_bust: false,
+        ..BoomRuntime::default()
+    });
+    let event_boosted = world
+        .game_demand_score_bps(actor, "case_open", 42)
+        .expect("event score");
+    assert!(
+        event_boosted > baseline_restored,
+        "event boom must raise demand ({event_boosted} vs {baseline_restored})"
+    );
+    world.world_events.active_booms.clear();
+
+    // Active Vault promo raises demand attention deterministically.
+    let now_ms = world.world_time_ms;
+    for (index, sku) in drop_skus.iter().enumerate() {
+        world.vault.promos.push(Promo {
+            id: format!("promo_test_{index}"),
+            kind: "scheduled".to_string(),
+            sku: sku.clone(),
+            discount_bps: 2_000,
+            qty_limit: 100,
+            qty_sold: 0,
+            start_at_ms: now_ms.saturating_sub(1_000),
+            end_at_ms: now_ms.saturating_add(1_000_000),
+            created_at_ms: now_ms,
+            campaign_id: None,
+            campaign_kind: None,
+        });
+    }
+    let promo_boosted = world
+        .game_demand_score_bps(actor, "case_open", 42)
+        .expect("promo score");
+    assert!(
+        promo_boosted > baseline_restored,
+        "promo attention must raise demand ({promo_boosted} vs {baseline_restored})"
+    );
+    world.vault.promos.clear();
+
     for sku in &drop_skus {
         world.market.pricebook_references.insert(sku.clone(), 1);
     }
@@ -835,6 +993,9 @@ fn npc_game_demand_fresh_sim_runs_real_economy_paths_with_caps_and_conservation(
         .games_overview(&GameCaseQuery::default())
         .expect("overview")
         .upgrader_rules;
+    let before_minted_units = world.supply_ledger.total_minted_units();
+    let before_burned_units = world.supply_ledger.total_burned_units();
+    let armory_passes_before = world.progression.armory.total_passes_bought;
 
     run_sim_ticks(&mut world, 864);
     let metrics = world.game_demand_metrics().clone();
@@ -864,6 +1025,78 @@ fn npc_game_demand_fresh_sim_runs_real_economy_paths_with_caps_and_conservation(
     );
     assert!(metrics.prizes_minted > 0, "prizes minted: {metrics:?}");
     assert!(metrics.spend_cents > 0);
+    assert!(
+        metrics.inventory_spend_cents > 0,
+        "inventory/credit consumption must be tracked: {metrics:?}"
+    );
+    assert!(
+        metrics.prizes_minted >= metrics.container_opens,
+        "container outcomes must count in prizes_minted: {metrics:?}"
+    );
+
+    // Explicit consumption deltas and supply/fundamentals ledger evidence.
+    assert!(
+        world.supply_ledger.total_burned_units() > before_burned_units,
+        "NPC demand must burn consumed supply units"
+    );
+    assert!(
+        world.supply_ledger.total_minted_units() > before_minted_units,
+        "NPC demand must mint real outcome items"
+    );
+    let container_burned: u64 = world
+        .catalog
+        .container_sku_ids()
+        .iter()
+        .filter_map(|sku| world.fundamental_flow(sku))
+        .map(|flow| flow.burned_units)
+        .sum();
+    assert!(
+        container_burned >= metrics.container_opens,
+        "container consumption delta {container_burned} vs opens {}",
+        metrics.container_opens
+    );
+    let sticker_flow = world
+        .fundamental_flow("sticker-34_stack")
+        .expect("sticker flow recorded");
+    assert!(
+        sticker_flow.burned_units >= metrics.sticker_crafts,
+        "sticker consumption delta {sticker_flow:?} vs crafts {}",
+        metrics.sticker_crafts
+    );
+    assert!(
+        world
+            .fundamentals
+            .skus
+            .values()
+            .any(|flow| flow.burned_units > 0),
+        "supply-chain burn flows must be recorded"
+    );
+    assert!(
+        world
+            .fundamentals
+            .skus
+            .values()
+            .any(|flow| flow.minted_units > 0),
+        "minted supply-chain flows must be recorded"
+    );
+    let armory_redemptions: u64 = world
+        .progression
+        .actor_armory
+        .values()
+        .map(|state| u64::try_from(state.redemptions.len()).unwrap_or(0))
+        .sum();
+    assert!(
+        world.progression.armory.total_passes_bought > armory_passes_before,
+        "Armory pass consumption delta missing"
+    );
+    assert!(
+        armory_redemptions > 0,
+        "Armory redemption consumption delta missing"
+    );
+    assert_eq!(world.games_catalog.upgrader_demand_pool_builds(), 1);
+    assert!(world.games_catalog.upgrader_demand_pool_len() <= 512);
+    assert_eq!(world.games_catalog.upgrader_demand_catalog_scans(), 1);
+    assert!(world.games_catalog.upgrader_demand_candidate_checks() > 0);
 
     // Ledger/conservation/no negative balances/no player mutation.
     let money = world.money_supply_snapshot();
@@ -976,4 +1209,718 @@ fn npc_game_demand_caps_actions_and_replays_deterministically() {
         Some(1)
     );
     let _ = &profile;
+
+    // Snapshot/serde/hydration round-trip with non-empty NPC actor state and
+    // non-empty bots.game_demand budgets/metrics.
+    assert!(!world.games.npc_actors.is_empty());
+    assert!(!world.bots.game_demand.is_empty());
+    let value = world.to_snapshot_value().expect("world snapshot value");
+    let decoded = World::from_snapshot_value(value.clone()).expect("snapshot decodes+validates");
+    assert_eq!(decoded.games.npc_actors, world.games.npc_actors);
+    assert_eq!(decoded.games.feed, world.games.feed);
+    assert_eq!(decoded.bots.game_demand, world.bots.game_demand);
+    assert_eq!(decoded.games.next_serial, world.games.next_serial);
+    let reencoded = decoded
+        .to_snapshot_value()
+        .expect("reserialize decoded world");
+    assert_eq!(reencoded, value, "NPC/demand snapshot round-trip stable");
+}
+
+#[test]
+fn npc_active_agents_beyond_512_and_1024_execute_all_game_types() {
+    let (mut world, _profile) = full_world_at(T0);
+    let case_id = cheap_available_case(&world);
+    let case_price = world
+        .games_catalog
+        .case(&case_id)
+        .expect("case exists")
+        .price_cents;
+    let count = 1_025_usize;
+    for index in 0..count {
+        let firm_id = format!("firm_cap_{index:04}");
+        let actor_id = format!("bot_cap_{index:04}");
+        world.bots.bots.insert(
+            firm_id.clone(),
+            BotFirm {
+                id: firm_id,
+                actor_id: actor_id.clone(),
+                name: format!("Cap Firm {index}"),
+                archetype: "unboxer_alchemist".to_string(),
+                status: "active".to_string(),
+                weekly_budget_cents: 5_000_000,
+                weekly_budget_overridden: true,
+                week_index: week_index(world.world_time_ms),
+                ..BotFirm::default()
+            },
+        );
+        world.venue_accounts.accounts.insert(
+            actor_id,
+            ActorVenueAccount {
+                market_cents: 0,
+                vault_cents: 5_000_000,
+            },
+        );
+    }
+    let serial_before = world.games.next_serial;
+    for index in 0..count {
+        let actor_id = format!("bot_cap_{index:04}");
+        world
+            .open_game_cases(
+                &actor_id,
+                &case_id,
+                &OpenGameCasesRequest { qty: Some(1) },
+                T0 + 1,
+            )
+            .unwrap_or_else(|err| panic!("active NPC {index} case open failed: {err:?}"));
+    }
+    assert_eq!(
+        world.games.next_serial,
+        serial_before + u64::try_from(count).expect("count")
+    );
+    assert_eq!(world.games.npc_actors.len(), count);
+    for index in [0_usize, 512, 1_024] {
+        let actor_id = format!("bot_cap_{index:04}");
+        let npc = world.games.npc_state(&actor_id).expect("npc actor state");
+        assert_eq!(npc.history.len(), 1);
+        assert_eq!(npc.stats.cases_opened, 1);
+    }
+    assert!(case_price < 5_000_000);
+
+    let upgrader_actor = "bot_cap_0700";
+    let (stake_sku, target_sku) = stack_upgrade_pair(&world);
+    world
+        .mint_stack(upgrader_actor, &stake_sku, 1, 100, "test", None, None)
+        .expect("mint stake");
+    let upgrade_request = UpgradeRequest {
+        stacks: vec![UpgradeStackInput {
+            sku: stake_sku,
+            qty: 1,
+        }],
+        target_sku: Some(target_sku),
+        ..UpgradeRequest::default()
+    };
+    let preview = world
+        .preview_upgrade(upgrader_actor, &upgrade_request)
+        .expect("preview");
+    assert!(preview.valid, "preview invalid: {:?}", preview.errors);
+    let upgrade = world
+        .execute_upgrade(upgrader_actor, &upgrade_request, T0 + 2)
+        .expect("active NPC beyond 512 upgrader executes");
+    assert!(upgrade.record_id.starts_with("game_"));
+    assert_eq!(
+        world
+            .games
+            .npc_state(upgrader_actor)
+            .expect("npc state")
+            .history
+            .len(),
+        2
+    );
+
+    let battle_actor = "bot_cap_0800";
+    let quote = world
+        .battle_quote(
+            battle_actor,
+            &BattleRequest {
+                case_ids: vec![case_id.clone()],
+                opponents: 1,
+                mode: BattleMode::Highest,
+            },
+        )
+        .expect("battle quote");
+    assert!(quote.valid, "quote errors: {:?}", quote.errors);
+    let battle = world
+        .execute_case_battle(
+            battle_actor,
+            &BattleRequest {
+                case_ids: vec![case_id],
+                opponents: 1,
+                mode: BattleMode::Highest,
+            },
+            T0 + 3,
+        )
+        .expect("active NPC beyond 512 battle executes");
+    assert_eq!(battle.seats.len(), 2);
+    let battle_npc = world.games.npc_state(battle_actor).expect("npc state");
+    assert_eq!(battle_npc.history.len(), 2);
+    assert_eq!(battle_npc.stats.battles_played_highest, 1);
+    world
+        .validate_supply_ledger()
+        .expect("supply ledger valid for >1k active NPCs");
+    world
+        .games
+        .validate_invariants()
+        .expect("games state valid for >1k active NPCs");
+}
+
+#[test]
+fn npc_stale_actor_entries_pruned_on_all_writes_retirement_and_lifecycle() {
+    let (mut world, profile) = full_world_at(T0);
+    let attacker = "bot_prune_attacker";
+    let opponent = "bot_prune_opponent";
+    add_agent(
+        &mut world,
+        "firm_prune_attacker",
+        attacker,
+        "unboxer_alchemist",
+        80_000_000,
+        "active",
+    );
+    add_agent(
+        &mut world,
+        "firm_prune_opponent",
+        opponent,
+        "flipper",
+        80_000_000,
+        "active",
+    );
+    let case_id = cheap_available_case(&world);
+
+    world.games.npc_state_mut_or_insert("bot_stale_case");
+    world
+        .open_game_cases(
+            attacker,
+            &case_id,
+            &OpenGameCasesRequest { qty: Some(1) },
+            T0 + 1,
+        )
+        .expect("case open prunes stale NPC state");
+    assert!(world.games.npc_state("bot_stale_case").is_none());
+
+    let (stake_sku, target_sku) = stack_upgrade_pair(&world);
+    world
+        .mint_stack(attacker, &stake_sku, 1, 100, "test", None, None)
+        .expect("mint stake");
+    world.games.npc_state_mut_or_insert("bot_stale_upgrader");
+    world
+        .execute_upgrade(
+            attacker,
+            &UpgradeRequest {
+                stacks: vec![UpgradeStackInput {
+                    sku: stake_sku,
+                    qty: 1,
+                }],
+                target_sku: Some(target_sku),
+                ..UpgradeRequest::default()
+            },
+            T0 + 2,
+        )
+        .expect("upgrader prunes stale NPC state");
+    assert!(world.games.npc_state("bot_stale_upgrader").is_none());
+
+    world.games.npc_state_mut_or_insert("bot_stale_battle");
+    world
+        .execute_case_battle(
+            attacker,
+            &BattleRequest {
+                case_ids: vec![case_id.clone()],
+                opponents: 1,
+                mode: BattleMode::Highest,
+            },
+            T0 + 3,
+        )
+        .expect("battle prunes stale NPC state");
+    assert!(world.games.npc_state("bot_stale_battle").is_none());
+
+    world
+        .games
+        .npc_state_mut_or_insert("bot_stale_retire_profile");
+    world
+        .retire_profile(&profile, T0 + 100)
+        .expect("profile retires");
+    assert!(world.games.npc_state("bot_stale_retire_profile").is_none());
+
+    world.games.npc_state_mut_or_insert("bot_stale_purge");
+    let _ = world.purge_retired_profiles(T0 + 1_000_000, 4);
+    assert!(world.games.npc_state("bot_stale_purge").is_none());
+
+    let retiring_firm = "firm_prune_lifecycle";
+    let retiring_actor = "bot_prune_lifecycle";
+    add_agent(
+        &mut world,
+        retiring_firm,
+        retiring_actor,
+        "unboxer_alchemist",
+        20_000_000,
+        "active",
+    );
+    world
+        .open_game_cases(
+            retiring_actor,
+            &case_id,
+            &OpenGameCasesRequest { qty: Some(1) },
+            T0 + 10,
+        )
+        .expect("retiring agent opens case");
+    assert!(world.games.npc_state(retiring_actor).is_some());
+    assert!(world.retire_agent(retiring_firm, T0 + 11));
+    assert!(
+        world.games.npc_state(retiring_actor).is_none(),
+        "lifecycle retirement must prune isolated NPC actor state"
+    );
+}
+
+#[test]
+fn npc_agent_result_sell_paths_are_actor_generic() {
+    let (mut world, profile) = full_world_at(T0);
+    let actor = "bot_npc_results";
+    add_agent(
+        &mut world,
+        "firm_npc_results",
+        actor,
+        "unboxer_alchemist",
+        50_000_000,
+        "active",
+    );
+    let case_id = cheap_available_case(&world);
+    prepare_case_buyback(&mut world, &case_id);
+    let opened = world
+        .open_game_cases(
+            actor,
+            &case_id,
+            &OpenGameCasesRequest { qty: Some(1) },
+            T0 + 1,
+        )
+        .expect("npc case opens");
+    let outcome = opened
+        .outcomes
+        .iter()
+        .find(|outcome| world.is_sku_tradable(&outcome.sku))
+        .expect("tradable case outcome");
+    let item_ref = GameResultItemRef {
+        kind: match outcome.kind {
+            OutcomeKind::Instance => GameResultItemKind::Instance,
+            OutcomeKind::Stack => GameResultItemKind::Stack,
+        },
+        item_id: outcome.item_id.clone(),
+        qty: None,
+    };
+    let request = GameResultSellRequest {
+        items: vec![item_ref],
+        threshold_cents: None,
+    };
+    let before_profile = world.profile(&profile).cloned().expect("profile");
+    let before_games_profile = world.games.profile(&profile).cloned();
+    let before_feed = world.games.feed.clone();
+    let before_bot_stats = world.games.bot_stats.clone();
+    let before_leaderboards = leaderboard_snapshot(&world);
+    let before_balance = world.venue_balance(actor, Wallet::Vault);
+    let preview = world
+        .sell_game_results_preview(actor, &request)
+        .expect("agent preview");
+    assert!(
+        preview.can_execute,
+        "agent preview lines: {:?}",
+        preview.lines
+    );
+    assert_eq!(preview.selected_count, 1);
+    let sold = world
+        .sell_game_results_to_vault(actor, &request, T0 + 2)
+        .expect("agent sell executes");
+    assert_eq!(sold.sold.len(), 1);
+    assert!(sold.total_proceeds_cents > 0);
+    assert_eq!(
+        world.venue_balance(actor, Wallet::Vault),
+        before_balance + sold.total_proceeds_cents
+    );
+    assert!(
+        world
+            .auto_sell_game_results(actor, &opened.outcomes, T0 + 3)
+            .expect("agent auto-sell path")
+            .is_none(),
+        "agent actors have no profile auto-sell preferences"
+    );
+    world
+        .validate_supply_ledger()
+        .expect("supply ledger valid after agent result sale");
+    assert_player_untouched(
+        &world,
+        &profile,
+        &before_profile,
+        &before_games_profile,
+        &before_feed,
+        &before_bot_stats,
+        &before_leaderboards,
+    );
+}
+
+#[test]
+fn npc_upgrader_demand_uses_cached_bounded_pool_and_fast_scores() {
+    let (mut world, _profile) = full_world_at(T0);
+    let actor = "bot_pool_probe";
+    add_agent(
+        &mut world,
+        "firm_pool_probe",
+        actor,
+        "unboxer_alchemist",
+        50_000_000,
+        "active",
+    );
+    world
+        .mint_stack(actor, "keychain-5_stack", 4, 1_000, "test", None, None)
+        .expect("mint stake stack");
+    configure_enabled_demand(&mut world);
+    world.rules.armory.pass_price_cents = 100_000_000;
+    let cfg = &mut world.rules.simulation.game_demand;
+    cfg.cases_enabled = false;
+    cfg.battles_enabled = false;
+    cfg.upgrader_enabled = true;
+
+    let score_start = Instant::now();
+    for tick in 0..2_000_u64 {
+        let score = world
+            .game_demand_score_bps(actor, "upgrader", 100 + tick)
+            .expect("upgrader score");
+        assert!(score > 0, "upgrader score tick {tick}: {score}");
+    }
+    let score_elapsed = score_start.elapsed();
+    assert!(
+        score_elapsed.as_secs_f64() < 10.0,
+        "2000 cheap upgrader scores took {score_elapsed:?}"
+    );
+    assert_eq!(
+        world.games_catalog.upgrader_demand_pool_builds(),
+        0,
+        "read-only scoring must not scan/build the full target pool"
+    );
+    assert_eq!(world.games_catalog.upgrader_demand_catalog_scans(), 0);
+
+    let sim_start = Instant::now();
+    run_sim_ticks(&mut world, 240);
+    let sim_elapsed = sim_start.elapsed();
+    assert_eq!(
+        world.games_catalog.upgrader_demand_pool_builds(),
+        1,
+        "demand plan must build one shared cached pool"
+    );
+    let pool_len = world.games_catalog.upgrader_demand_pool_len();
+    assert!(pool_len > 0 && pool_len <= 512, "pool_len={pool_len}");
+    assert_eq!(world.games_catalog.upgrader_demand_catalog_scans(), 1);
+    let checks = world.games_catalog.upgrader_demand_candidate_checks();
+    assert!(
+        checks > 0 && checks <= 512 * 16,
+        "candidate checks={checks}"
+    );
+    assert!(
+        sim_elapsed.as_secs_f64() < 30.0,
+        "240-tick upgrader demand sim took {sim_elapsed:?}"
+    );
+    eprintln!(
+        "cached upgrader demand timings: 2000 scores={score_elapsed:?}, 240 ticks={sim_elapsed:?}, pool={pool_len}, checks={checks}"
+    );
+}
+
+#[test]
+fn npc_game_demand_actor_days_cap_is_bounded_deterministically() {
+    let mut state = BotGameDemandState::default();
+    let mut active = BTreeSet::new();
+    for index in 0..2_000_usize {
+        let id = format!("bot_active_{index:04}");
+        active.insert(id.clone());
+        state.actor_days.insert(
+            id,
+            GameDemandActorDay {
+                day: 7,
+                actions: 1,
+                spent_cents: 50,
+                inventory_spent_cents: 25,
+            },
+        );
+    }
+    let entry = state.prepare_actor_day("bot_below_cap_new", &active, 7);
+    assert_eq!(entry.actions, 0);
+    assert!(state.actor_days.contains_key("bot_active_0000"));
+    assert_eq!(state.actor_days.len(), 2_001);
+
+    let mut full = BotGameDemandState::default();
+    for index in 0..GAME_DEMAND_ACTOR_DAY_MAX {
+        let id = format!("bot_active_{index:04}");
+        active.insert(id.clone());
+        full.actor_days.insert(
+            id,
+            GameDemandActorDay {
+                day: 7,
+                actions: u32::try_from(index % 3).unwrap_or(0),
+                spent_cents: i64::try_from(index).unwrap_or(0) * 10,
+                inventory_spent_cents: 0,
+            },
+        );
+    }
+    let entry = full.prepare_actor_day("bot_new", &active, 7);
+    entry.actions = 1;
+    assert_eq!(full.actor_days.len(), GAME_DEMAND_ACTOR_DAY_MAX);
+    assert!(full.actor_days.contains_key("bot_new"));
+    assert!(
+        !full.actor_days.contains_key("bot_active_0000"),
+        "deterministic oldest-tie actor must be evicted"
+    );
+    let mut replay_a = full.clone();
+    let mut replay_b = full.clone();
+    for target in ["bot_new_2", "bot_new_3"] {
+        replay_a.prepare_actor_day(target, &active, 8).actions = 1;
+        replay_b.prepare_actor_day(target, &active, 8).actions = 1;
+    }
+    assert!(replay_a.actor_days.len() <= GAME_DEMAND_ACTOR_DAY_MAX);
+    assert_eq!(replay_a.actor_days, replay_b.actor_days);
+
+    // Inactive entries are pruned before any active entry is evicted.
+    let mut with_inactive = BotGameDemandState::default();
+    for index in 0..(GAME_DEMAND_ACTOR_DAY_MAX - 1) {
+        let id = format!("bot_active_{index:04}");
+        active.insert(id.clone());
+        with_inactive
+            .actor_days
+            .insert(id, GameDemandActorDay::default());
+    }
+    with_inactive
+        .actor_days
+        .insert("bot_inactive".to_string(), GameDemandActorDay::default());
+    with_inactive.prepare_actor_day("bot_new", &active, 9);
+    assert_eq!(with_inactive.actor_days.len(), GAME_DEMAND_ACTOR_DAY_MAX);
+    assert!(!with_inactive.actor_days.contains_key("bot_inactive"));
+    assert!(with_inactive.actor_days.contains_key("bot_active_0000"));
+
+    // New day resets budget counters.
+    let mut reset = BotGameDemandState::default();
+    reset.actor_days.insert(
+        "bot_reset".to_string(),
+        GameDemandActorDay {
+            day: 7,
+            actions: 4,
+            spent_cents: 500,
+            inventory_spent_cents: 100,
+        },
+    );
+    let entry = reset.prepare_actor_day("bot_reset", &BTreeSet::new(), 8);
+    assert_eq!(entry.day, 8);
+    assert_eq!(entry.actions, 0);
+    assert_eq!(entry.spent_cents, 0);
+    assert_eq!(entry.inventory_spent_cents, 0);
+}
+
+#[test]
+fn npc_game_demand_container_metrics_count_bulk_qty_and_prizes() {
+    let (mut world, _profile) = full_world_at(T0);
+    let actor = "bot_container_metrics";
+    add_agent(
+        &mut world,
+        "firm_container_metrics",
+        actor,
+        "unboxer_alchemist",
+        80_000_000,
+        "active",
+    );
+    let container_sku = world
+        .catalog
+        .container_sku_ids()
+        .iter()
+        .filter(|sku| {
+            world
+                .catalog
+                .container_by_sku(sku)
+                .is_some_and(|container| container.key_sku.is_some())
+        })
+        .find(|sku| {
+            let preview = world
+                .preview_container_open(
+                    actor,
+                    &ContainerOpenRequest {
+                        sku: (*sku).clone(),
+                        qty: None,
+                        all_possible: Some(true),
+                    },
+                )
+                .ok();
+            preview.is_some()
+        })
+        .cloned()
+        .expect("key-requiring container SKU");
+    let key_sku = world
+        .catalog
+        .container_by_sku(&container_sku)
+        .and_then(|container| container.key_sku.clone());
+    // Materially favorable drop prices keep the EV guard satisfied for the
+    // focused key container so real container/key consumption is exercised.
+    let drop_skus: Vec<String> = world
+        .catalog
+        .container_by_sku(&container_sku)
+        .expect("container meta")
+        .drop_table
+        .iter()
+        .flat_map(|row| std::iter::once(row.target_sku.clone()).chain(row.stat_trak_sku.clone()))
+        .collect();
+    for sku in drop_skus {
+        let current = world
+            .market
+            .pricebook_references
+            .get(&sku)
+            .copied()
+            .or_else(|| {
+                world
+                    .market
+                    .seeds
+                    .get(&sku)
+                    .map(|seed| seed.seed_price_cents)
+            })
+            .or_else(|| world.catalog.sku(&sku).map(|meta| meta.seed_price_cents))
+            .unwrap_or(100)
+            .max(1);
+        let boosted = current.saturating_mul(10);
+        world
+            .market
+            .pricebook_references
+            .insert(sku.clone(), boosted);
+        if let Some(seed) = world.market.seeds.get_mut(&sku) {
+            seed.seed_price_cents = boosted;
+        }
+        if let Some(state) = world.market.skus.get_mut(&sku) {
+            state.seed_price_cents = boosted;
+            state.reference_price_cents = boosted;
+            state.reference_anchor_cents = boosted;
+            state.fvm_cents = boosted;
+            state.fvm_tick_start_cents = boosted;
+        }
+    }
+    let _ = sku_quote(&world, &container_sku, None);
+    world
+        .mint_stack(actor, &container_sku, 20, 20_000, "test", None, None)
+        .expect("mint containers");
+    let key_sku = key_sku.expect("key container key SKU");
+    world
+        .mint_stack(actor, &key_sku, 20, 20_000, "test", None, None)
+        .expect("mint keys");
+    if let Some(firm) = world.bots.bots.get_mut("firm_container_metrics") {
+        firm.focus_skus = vec![container_sku.clone()];
+    }
+    configure_enabled_demand(&mut world);
+    world.rules.armory.pass_price_cents = 100_000_000;
+    let cfg = &mut world.rules.simulation.game_demand;
+    cfg.cases_enabled = false;
+    cfg.battles_enabled = false;
+    cfg.upgrader_enabled = false;
+    world.world_events.active_booms.push(BoomRuntime {
+        id: "boom_container_test".to_string(),
+        kind: "case_opening_frenzy".to_string(),
+        targets: vec![container_sku.clone()],
+        started_at_ms: world.world_time_ms.saturating_sub(1_000),
+        ends_at_ms: world.world_time_ms.saturating_add(5_000_000),
+        is_bust: false,
+        ..BoomRuntime::default()
+    });
+    run_sim_ticks(&mut world, 240);
+    let metrics = world.game_demand_metrics().clone();
+    assert!(
+        metrics.container_opens >= 2,
+        "bulk container opens expected: {metrics:?}"
+    );
+    let container_burned: u64 = world
+        .catalog
+        .container_sku_ids()
+        .iter()
+        .filter_map(|sku| world.fundamental_flow(sku))
+        .map(|flow| flow.burned_units)
+        .sum();
+    assert_eq!(
+        container_burned, metrics.container_opens,
+        "container_opens must count opened qty, not actions"
+    );
+    let key_flow = world.fundamental_flow(&key_sku).expect("key flow");
+    assert_eq!(
+        key_flow.burned_units, metrics.container_opens,
+        "key consumption delta must match opened container qty"
+    );
+    assert!(
+        metrics.prizes_minted >= metrics.container_opens,
+        "container outcome prizes must be included in prizes_minted: {metrics:?}"
+    );
+    assert!(metrics.container_spend_cents >= 0);
+    world
+        .validate_supply_ledger()
+        .expect("supply ledger valid after bulk container metrics");
+}
+
+#[test]
+fn npc_game_demand_inventory_value_caps_block_consumed_inventory_actions() {
+    let (mut world, _profile) = full_world_at(T0);
+    let actor = "bot_inventory_cap";
+    add_agent(
+        &mut world,
+        "firm_inventory_cap",
+        actor,
+        "unboxer_alchemist",
+        50_000_000,
+        "active",
+    );
+    if let Some(meta) = world.catalog.sku("skin-24736fc09703_fn_normal").cloned() {
+        for index in 0..10_i64 {
+            world
+                .mint_instance(
+                    actor,
+                    "skin-24736fc09703_fn_normal",
+                    100_000 + index * 100,
+                    meta.wear.clone(),
+                    meta.edition.clone(),
+                    100,
+                    "test",
+                    None,
+                    None,
+                )
+                .expect("mint trade-up skins");
+        }
+    }
+    world
+        .mint_stack(actor, "sticker-34_stack", 5, 500, "test", None, None)
+        .expect("mint sticker stack");
+    let sticker_instance = world
+        .inventory
+        .instances
+        .values()
+        .filter(|instance| instance.owner_id == actor)
+        .min_by(|a, b| a.id.cmp(&b.id))
+        .map(|instance| instance.id.clone())
+        .expect("eligible sticker target");
+    configure_enabled_demand(&mut world);
+    world.rules.armory.pass_price_cents = 100_000_000;
+    let cfg = &mut world.rules.simulation.game_demand;
+    cfg.cases_enabled = false;
+    cfg.battles_enabled = false;
+    cfg.upgrader_enabled = false;
+    cfg.max_spend_per_action_cents = 1;
+    cfg.max_daily_spend_cents = 1_000_000;
+    let cfg_check = world.rules.simulation.game_demand.clone();
+    assert_eq!(cfg_check.max_spend_per_action_cents, 1);
+
+    run_sim_ticks(&mut world, 160);
+    let metrics = world.game_demand_metrics().clone();
+    assert!(
+        metrics.cap_skips > 0,
+        "inventory caps must skip actions: {metrics:?}"
+    );
+    assert_eq!(
+        metrics.trade_ups, 0,
+        "capped trade-up must not run: {metrics:?}"
+    );
+    assert_eq!(
+        metrics.sticker_crafts, 0,
+        "capped sticker craft must not run: {metrics:?}"
+    );
+    assert_eq!(metrics.sticker_scrapes, 0);
+    assert_eq!(metrics.container_opens, 0);
+    assert_eq!(metrics.inventory_spend_cents, 0);
+    assert!(
+        world.inventory.instances.contains_key(&sticker_instance),
+        "capped inventory target must remain intact"
+    );
+    assert!(
+        world
+            .fundamental_flow("sticker-34_stack")
+            .is_none_or(|flow| flow.burned_units == 0),
+        "capped sticker craft/scrape must not burn sticker supply"
+    );
+    assert!(
+        world
+            .fundamental_flow("skin-24736fc09703_fn_normal")
+            .is_none_or(|flow| flow.burned_units == 0),
+        "capped trade-up must not burn input skins"
+    );
 }

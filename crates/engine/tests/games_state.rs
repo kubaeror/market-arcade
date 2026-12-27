@@ -1,5 +1,9 @@
 //! Engine games state, preferences, compact records and error/ledger contract.
-#![allow(clippy::field_reassign_with_default, clippy::too_many_lines)]
+#![allow(
+    clippy::field_reassign_with_default,
+    clippy::too_many_lines,
+    clippy::assert_is_empty
+)]
 
 use std::collections::BTreeMap;
 
@@ -11,9 +15,10 @@ use domain::pricebook::MAX_PRICE_CENTS;
 use engine::WorldError;
 use engine::games::{
     BattleOutcomeRecord, BattleSeatRecord, BattleTieBreakRecord, BotGameStats, CompactOutcome,
-    GameFeedEntry, GameOutcomeWire, GamePreferencesPatch, GameRecord, GamesPreferences, GamesState,
-    OutcomeKind, ProfileGameStats, ProfileGamesState, SeasonProgress, UpgradeInputRecord,
-    UpgradeStepRecord, validate_preferences_shape,
+    GAME_NPC_ACTORS_MAX, GAME_NPC_HISTORY_LIMIT, GameFeedEntry, GameOutcomeWire,
+    GamePreferencesPatch, GameRecord, GamesPreferences, GamesState, NpcGameActorState, OutcomeKind,
+    ProfileGameStats, ProfileGamesState, SeasonProgress, UpgradeInputRecord, UpgradeStepRecord,
+    validate_preferences_shape,
 };
 use engine::ledger::LedgerKind;
 use engine::sim::bots::{BotFirm, BotsState};
@@ -565,6 +570,133 @@ fn games_state_cleanup_removes_profile_and_inactive_bot_stats() {
     let bot_before = state.bot_stats.get("bot_1").cloned();
     state.prune_inactive_bot_stats(&bots);
     assert_eq!(state.bot_stats.get("bot_1").cloned(), bot_before);
+}
+
+#[test]
+fn npc_actor_state_roundtrips_validates_bounds_and_evicts_without_abort() {
+    let mut valid = valid_state();
+    valid.next_serial = 5;
+    valid.npc_actors.insert(
+        "bot_npc_1".to_string(),
+        NpcGameActorState {
+            history: vec![sample_case_record("game_000004", 4)],
+            stats: sample_stats(),
+        },
+    );
+    valid.validate_invariants().expect("valid npc actor state");
+    let encoded = serde_json::to_vec(&valid).expect("npc state serializes");
+    let decoded: GamesState = serde_json::from_slice(&encoded).expect("npc state decodes");
+    assert_eq!(decoded, valid);
+    assert_eq!(
+        decoded.npc_state("bot_npc_1").map(|npc| npc.history.len()),
+        Some(1)
+    );
+    assert_eq!(
+        decoded
+            .npc_state("bot_npc_1")
+            .map(NpcGameActorState::latest_history_serial),
+        Some(4)
+    );
+
+    let mut too_many_history = valid_state();
+    let history: Vec<GameRecord> = (0..=GAME_NPC_HISTORY_LIMIT)
+        .map(|index| {
+            let serial = u64::try_from(index + 4).expect("serial");
+            sample_case_record(&format!("game_{serial:06}"), serial)
+        })
+        .collect();
+    let last_serial = u64::try_from(GAME_NPC_HISTORY_LIMIT + 4).expect("serial");
+    too_many_history.next_serial = last_serial + 1;
+    too_many_history.npc_actors.insert(
+        "bot_npc_1".to_string(),
+        NpcGameActorState {
+            history,
+            stats: ProfileGameStats::default(),
+        },
+    );
+    assert!(validation_error(&too_many_history).contains("npc actor `bot_npc_1` history"));
+
+    let mut duplicate_id = valid_state();
+    duplicate_id.npc_actors.insert(
+        "bot_npc_1".to_string(),
+        NpcGameActorState {
+            history: vec![sample_case_record("game_000001", 1)],
+            stats: ProfileGameStats::default(),
+        },
+    );
+    assert!(validation_error(&duplicate_id).contains("duplicate game record id"));
+
+    let mut bad_serial = valid_state();
+    bad_serial.next_serial = 5;
+    bad_serial.npc_actors.insert(
+        "bot_npc_1".to_string(),
+        NpcGameActorState {
+            history: vec![sample_case_record("game_000005", 5)],
+            stats: ProfileGameStats::default(),
+        },
+    );
+    assert!(validation_error(&bad_serial).contains("serial"));
+
+    let mut negative_stats = valid_state();
+    negative_stats.npc_actors.insert(
+        "bot_npc_1".to_string(),
+        NpcGameActorState {
+            history: Vec::new(),
+            stats: ProfileGameStats {
+                case_spend_cents: -1,
+                ..ProfileGameStats::default()
+            },
+        },
+    );
+    assert!(validation_error(&negative_stats).contains("non-negative"));
+
+    let mut too_many_actors = GamesState::default();
+    for index in 0..=GAME_NPC_ACTORS_MAX {
+        too_many_actors
+            .npc_actors
+            .insert(format!("bot_{index:05}"), NpcGameActorState::default());
+    }
+    assert!(validation_error(&too_many_actors).contains("npc_actors contains"));
+
+    let mut pushes = GamesState::default();
+    pushes.next_serial = 100;
+    for serial in 1..=u64::try_from(GAME_NPC_HISTORY_LIMIT + 2).expect("limit") {
+        assert!(pushes.push_npc_history(
+            "bot_npc_1",
+            sample_case_record(&format!("game_{serial:06}"), serial),
+        ));
+    }
+    let npc = pushes.npc_state("bot_npc_1").expect("npc state");
+    assert_eq!(npc.history.len(), GAME_NPC_HISTORY_LIMIT);
+    assert_eq!(
+        npc.history.first().map(|record| record.id().to_string()),
+        Some(format!("game_{:06}", GAME_NPC_HISTORY_LIMIT + 2))
+    );
+
+    // Full actor map gracefully evicts the least-recently-active entry rather
+    // than aborting real game execution.
+    let mut full = GamesState::default();
+    full.next_serial = 10;
+    for index in 0..GAME_NPC_ACTORS_MAX {
+        full.npc_actors
+            .insert(format!("bot_{index:05}"), NpcGameActorState::default());
+    }
+    full.npc_state_mut_or_insert("bot_00000")
+        .history
+        .push(sample_case_record("game_000001", 1));
+    assert!(full.push_npc_history("bot_new", sample_case_record("game_000002", 2),));
+    assert_eq!(full.npc_actors.len(), GAME_NPC_ACTORS_MAX);
+    assert!(full.npc_state("bot_new").is_some());
+    assert!(
+        full.npc_state("bot_00000").is_some(),
+        "recent actor survives"
+    );
+    assert!(
+        full.npc_state("bot_00001").is_none(),
+        "stale empty actor evicted"
+    );
+    full.validate_invariants()
+        .expect("evicted bounded state stays valid");
 }
 
 #[test]

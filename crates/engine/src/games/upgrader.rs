@@ -919,6 +919,7 @@ impl World {
         let history_pushed = if actor.is_profile() {
             trial.games.push_history(&actor_id, record)
         } else {
+            trial.games.prune_inactive_npc_actors(&trial.bots);
             trial.games.push_npc_history(&actor_id, record)
         };
         if !history_pushed {
@@ -942,7 +943,10 @@ impl World {
                 &actor_id,
                 world_time_ms,
             );
-        } else if let Some(npc) = trial.games.npc_state_mut_or_insert(&actor_id) {
+        } else {
+            let npc = trial
+                .games
+                .ensure_npc_actor_for_write(&actor_id, &trial.bots);
             npc.stats.record_upgrade(
                 plan.stake_value_cents,
                 resolved.len(),

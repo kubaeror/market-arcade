@@ -250,6 +250,7 @@ impl World {
             return false;
         };
         self.scheduler_unregister_agent(&bot.id, &bot.archetype);
+        self.games.prune_inactive_npc_actors(&self.bots);
         let is_analyst = bot.is_analyst || bot.archetype == "analyst";
         self.bots.frozen_agents.insert(
             bot.id.clone(),

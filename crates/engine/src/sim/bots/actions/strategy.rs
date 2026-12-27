@@ -33,6 +33,23 @@ const COLLECTOR_MAX_OPEN_WANTED: usize = 5;
 /// Maximum open targeted buy orders a whale keeps.
 const WHALE_MAX_OPEN_TARGET_ORDERS: usize = 3;
 
+/// Result of one bounded container-opening demand action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct ContainerDeepOutcome {
+    /// Containers actually opened (bulk opens may exceed 1).
+    pub opened_qty: u64,
+    /// Total outcome items minted by the open
+    pub outcomes: u64,
+}
+
+impl ContainerDeepOutcome {
+    /// Whether at least one container opened.
+    #[must_use]
+    pub(crate) const fn opened(self) -> bool {
+        self.opened_qty > 0
+    }
+}
+
 #[derive(Debug, Clone)]
 struct DemandTarget {
     sku: String,
@@ -1101,7 +1118,7 @@ impl World {
         hot: &[String],
         tick: u64,
         now_ms: i64,
-    ) -> bool {
+    ) -> ContainerDeepOutcome {
         let candidates = self.bot_unboxer_container_candidates(firm, hot, tick);
         let frenzy_any = hot.iter().any(|sku| self.boom_opening_frenzy_for(sku));
         for sku in candidates {
@@ -1218,10 +1235,13 @@ impl World {
                     crate::progression::armory::XP_CONTAINER_OPEN * result.opened_qty,
                     now_ms,
                 );
-                return true;
+                return ContainerDeepOutcome {
+                    opened_qty: result.opened_qty,
+                    outcomes: u64::try_from(result.results.len()).unwrap_or(u64::MAX),
+                };
             }
         }
-        false
+        ContainerDeepOutcome::default()
     }
 
     /// Specialist market buying for stickers/charms/agents/collectibles

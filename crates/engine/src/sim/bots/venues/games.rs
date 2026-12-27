@@ -13,16 +13,15 @@
 //! per-actor/day and spend caps. Player game EV/RTP/odds/house edge and player
 //! budgets/state are never modified.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use domain::enums::Wallet;
 use domain::rng::splitmix64;
 
 use super::super::scheduler::BotActionOutcome;
-use super::super::{BotFirm, GameDemandActorDay, fnv1a_local, regime_risk_multiplier_bps};
+use super::super::{BotFirm, GAME_DEMAND_ACTOR_DAY_MAX, fnv1a_local, regime_risk_multiplier_bps};
 use crate::games::{
     BattleRequest, GameActorKind, OpenGameCasesRequest, UpgradeRequest, UpgradeStackInput,
-    UpgraderTargetRequest,
 };
 use crate::items::containers::ContainerOpenRequest;
 use crate::items::stickers::{StickerCraftRequest, StickerLineRequest, StickerScrapeRequest};
@@ -31,7 +30,6 @@ use crate::progression::time::day_index;
 use crate::valuation::mul_div_sat;
 use crate::world::World;
 
-const DEMAND_ACTOR_DAY_MAX: usize = 1024;
 const EV_RATIO_BASELINE_BPS: i64 = 8_500;
 const CASE_SCAN_LIMIT: usize = 100;
 
@@ -117,6 +115,7 @@ struct DemandTicket {
     day: u64,
     before_balance_cents: i64,
     before_revision: u64,
+    inventory_value_cents: i64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -394,7 +393,7 @@ impl World {
         Some((sku, ev_ratio, bonus))
     }
 
-    fn demand_tradeup_preview(&self, firm: &BotFirm) -> Option<(TradeUpRequest, i64)> {
+    fn demand_tradeup_preview(&self, firm: &BotFirm) -> Option<(TradeUpRequest, i64, i64)> {
         let mut groups: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
         let owned_instances: Vec<&crate::inventory::ItemInstance> =
             if let Some(index_ids) = self.indexed_owned_instance_ids(&firm.actor_id) {
@@ -454,7 +453,7 @@ impl World {
                     } else {
                         10_000
                     };
-                    return Some((request, ratio));
+                    return Some((request, ratio, preview.input_cost_basis_cents.max(0)));
                 }
                 attempts += 1;
             }
@@ -462,7 +461,10 @@ impl World {
         None
     }
 
-    fn demand_sticker_preview(&self, firm: &BotFirm) -> Option<(String, StickerCraftRequest, i64)> {
+    fn demand_sticker_preview(
+        &self,
+        firm: &BotFirm,
+    ) -> Option<(String, StickerCraftRequest, i64, i64)> {
         let owned_stacks: Vec<&crate::inventory::ItemStack> =
             if let Some(ids) = self.indexed_owned_stack_ids(&firm.actor_id) {
                 ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
@@ -529,33 +531,18 @@ impl World {
             .saturating_add(preview.sticker_cost_basis_cents)
             .max(1);
         let ratio = mul_div_sat(preview.new_value_cents.max(0), 10_000, denominator);
-        Some((instance_id, request, ratio))
+        Some((
+            instance_id,
+            request,
+            ratio,
+            preview.sticker_cost_basis_cents.max(0),
+        ))
     }
 
     fn demand_sticker_scrape_preview(
         &self,
         firm: &BotFirm,
-    ) -> Option<(String, StickerScrapeRequest, i64)> {
-        let owned_stacks: Vec<&crate::inventory::ItemStack> =
-            if let Some(ids) = self.indexed_owned_stack_ids(&firm.actor_id) {
-                ids.filter_map(|id| self.inventory.stacks.get(id)).collect()
-            } else {
-                self.inventory
-                    .stacks
-                    .values()
-                    .filter(|stack| stack.owner_id == firm.actor_id)
-                    .collect()
-            };
-        let has_spare_sticker = owned_stacks.into_iter().any(|stack| {
-            stack.qty > 0
-                && self
-                    .catalog
-                    .sku(&stack.sku)
-                    .is_some_and(|meta| meta.category == "stickers")
-        });
-        if !has_spare_sticker {
-            return None;
-        }
+    ) -> Option<(String, StickerScrapeRequest, i64, i64)> {
         let owned_instances: Vec<&crate::inventory::ItemInstance> =
             if let Some(ids) = self.indexed_owned_instance_ids(&firm.actor_id) {
                 ids.filter_map(|id| self.inventory.instances.get(id))
@@ -567,7 +554,7 @@ impl World {
                     .filter(|instance| instance.owner_id == firm.actor_id)
                     .collect()
             };
-        let (instance_id, slot, sticker_sku) = owned_instances
+        let (instance_id, slot, consumed_basis) = owned_instances
             .into_iter()
             .filter(|instance| {
                 !instance.is_escrowed()
@@ -581,11 +568,10 @@ impl World {
                 Some((
                     instance.id.clone(),
                     sticker.slot,
-                    sticker.sticker_sku.clone(),
+                    sticker.cost_basis_cents.max(0),
                 ))
             })?;
         let request = StickerScrapeRequest { slot };
-        let _ = sticker_sku;
         let ratio = self
             .fundamental_pressure_bps(
                 self.inventory
@@ -595,10 +581,10 @@ impl World {
             )
             .clamp(0, 500)
             .saturating_add(8_900);
-        Some((instance_id, request, ratio))
+        Some((instance_id, request, ratio, consumed_basis))
     }
 
-    fn demand_upgrader_plan(&self, firm: &BotFirm) -> Option<(UpgradeRequest, i64)> {
+    fn demand_upgrader_stake(&self, firm: &BotFirm) -> Option<(String, i64)> {
         let owned = self.bot_owned_skus_bounded(&firm.actor_id, 8);
         for sku in owned {
             let Some(meta) = self.catalog.sku(&sku) else {
@@ -619,37 +605,74 @@ impl World {
             )
             .unwrap_or(reference)
             .max(1);
-            let Some(max_value) = stake_value.checked_mul(95) else {
-                continue;
-            };
-            let Ok(page) = self.upgrader_targets(
-                None,
-                &UpgraderTargetRequest {
-                    min_value_cents: Some(stake_value.saturating_add(1)),
-                    max_value_cents: Some(max_value),
-                    limit: Some(1),
-                    ..UpgraderTargetRequest::default()
-                },
-            ) else {
-                continue;
-            };
-            let Some(target) = page.items.first() else {
-                continue;
-            };
-            if target.sku == sku {
-                continue;
-            }
-            if target.expected_value_cents <= stake_value {
-                continue;
-            }
-            let request = UpgradeRequest {
-                stacks: vec![UpgradeStackInput { sku, qty: 1 }],
-                target_sku: Some(target.sku.clone()),
-                ..UpgradeRequest::default()
-            };
-            return Some((request, stake_value));
+            return Some((sku, stake_value));
         }
         None
+    }
+
+    fn demand_upgrader_plan(&self, firm: &BotFirm) -> Option<(UpgradeRequest, i64)> {
+        let (stake_sku, stake_value) = self.demand_upgrader_stake(firm)?;
+        let max_value = stake_value.checked_mul(95)?;
+        let pool = self.games_catalog.upgrader_demand_pool().ok()?;
+        let mut best: Option<(i64, String)> = None;
+        for candidate in pool.iter() {
+            self.games_catalog.note_upgrader_demand_candidate_check();
+            if candidate.sku == stake_sku {
+                continue;
+            }
+            let Some(meta) = self.catalog.sku(&candidate.sku) else {
+                continue;
+            };
+            if !self.is_sku_tradable(&candidate.sku) {
+                continue;
+            }
+            let Some(reference) =
+                crate::games::world_usable_reference_price_cents(self, &candidate.sku)
+            else {
+                continue;
+            };
+            let expected = if meta.stackable {
+                reference
+            } else {
+                let Ok((float_num, float_den, pattern_num, pattern_den)) = self
+                    .games_catalog
+                    .cached_expected_premiums_bps_exact(&self.rules.crafting, &candidate.sku)
+                else {
+                    continue;
+                };
+                let Ok(value) = crate::games::value::expected_intrinsic_value_cents_from_premiums(
+                    &self.rules.crafting,
+                    reference,
+                    (float_num, float_den),
+                    (pattern_num, pattern_den),
+                ) else {
+                    continue;
+                };
+                value
+            };
+            if expected <= stake_value || expected > max_value {
+                continue;
+            }
+            let better = match &best {
+                None => true,
+                Some((best_value, best_sku)) => {
+                    expected < *best_value || (expected == *best_value && candidate.sku < *best_sku)
+                }
+            };
+            if better {
+                best = Some((expected, candidate.sku.clone()));
+            }
+        }
+        let (_, target_sku) = best?;
+        let request = UpgradeRequest {
+            stacks: vec![UpgradeStackInput {
+                sku: stake_sku,
+                qty: 1,
+            }],
+            target_sku: Some(target_sku),
+            ..UpgradeRequest::default()
+        };
+        Some((request, stake_value))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -679,7 +702,7 @@ impl World {
                 }
             }
             GameDemandAction::TradeUp => {
-                if let Some((request, ratio)) = self.demand_tradeup_preview(firm) {
+                if let Some((request, ratio, _basis)) = self.demand_tradeup_preview(firm) {
                     let skus: Vec<String> = request
                         .instance_ids
                         .iter()
@@ -692,7 +715,9 @@ impl World {
                 }
             }
             GameDemandAction::StickerCraft => {
-                if let Some((instance_id, request, ratio)) = self.demand_sticker_preview(firm) {
+                if let Some((instance_id, request, ratio, _basis)) =
+                    self.demand_sticker_preview(firm)
+                {
                     let mut skus: Vec<String> = request
                         .stickers
                         .iter()
@@ -707,7 +732,7 @@ impl World {
                 }
             }
             GameDemandAction::StickerScrape => {
-                if let Some((instance_id, _request, ratio)) =
+                if let Some((instance_id, _request, ratio, _basis)) =
                     self.demand_sticker_scrape_preview(firm)
                 {
                     let skus: Vec<String> = self
@@ -733,19 +758,22 @@ impl World {
                     .iter()
                     .any(|offer| i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits);
                 match action {
-                    GameDemandAction::ArmoryPass => (if balance >= price { 9_800 } else { 0 }, 0),
+                    GameDemandAction::ArmoryPass => (
+                        if balance >= price.saturating_add(5_000) {
+                            9_800
+                        } else {
+                            0
+                        },
+                        0,
+                    ),
                     _ => (if affordable_offer { 10_200 } else { 0 }, 0),
                 }
             }
             GameDemandAction::Upgrader => {
-                if let Some((request, stake)) = self.demand_upgrader_plan(firm) {
-                    let skus: Vec<String> = request
-                        .stacks
-                        .iter()
-                        .map(|stack| stack.sku.clone())
-                        .collect();
-                    let _ = stake;
-                    (9_500, self.demand_attention_bonus(firm, &skus))
+                if let Some((stake_sku, _stake_value)) = self.demand_upgrader_stake(firm) {
+                    let attention =
+                        self.demand_attention_bonus(firm, std::slice::from_ref(&stake_sku));
+                    (9_500, attention)
                 } else {
                     (0, 0)
                 }
@@ -806,6 +834,7 @@ impl World {
         score.saturating_add(attention_bonus).clamp(0, 10_000)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn demand_ticket(
         &mut self,
         firm: &BotFirm,
@@ -813,6 +842,7 @@ impl World {
         tick: u64,
         now_ms: i64,
         estimated_cost_cents: i64,
+        estimated_inventory_cents: i64,
         score: i64,
     ) -> Option<DemandTicket> {
         if self.bots.game_demand.metrics.gated_skips == u64::MAX {
@@ -820,14 +850,15 @@ impl World {
         }
         let roll = demand_roll(self.seed, &firm.id, action, tick);
         if roll >= score {
-            self.bots.game_demand.metrics.gated_skips =
-                self.bots.game_demand.metrics.gated_skips.saturating_add(1);
+            self.record_gated_skip();
             return None;
         }
         let cfg = self.rules.simulation.game_demand.clone();
-        if estimated_cost_cents > cfg.max_spend_per_action_cents {
-            let metrics = &mut self.bots.game_demand.metrics;
-            metrics.cap_skips = metrics.cap_skips.saturating_add(1);
+        let estimated_total = estimated_cost_cents
+            .max(0)
+            .saturating_add(estimated_inventory_cents.max(0));
+        if estimated_total > cfg.max_spend_per_action_cents {
+            self.record_cap_skip();
             return None;
         }
         let day = day_index(now_ms);
@@ -841,37 +872,25 @@ impl World {
                 state.metrics.cap_skips = state.metrics.cap_skips.saturating_add(1);
                 return None;
             }
-            if !state.actor_days.contains_key(&firm.actor_id)
-                && state.actor_days.len() >= DEMAND_ACTOR_DAY_MAX
+            let active: BTreeSet<String> = if !state.actor_days.contains_key(&firm.actor_id)
+                && state.actor_days.len() >= GAME_DEMAND_ACTOR_DAY_MAX
             {
-                let active: Vec<String> = self
-                    .bots
+                self.bots
                     .bots
                     .values()
                     .filter(|bot| bot.is_active())
                     .map(|bot| bot.actor_id.clone())
-                    .collect();
-                state
-                    .actor_days
-                    .retain(|actor_id, _| active.iter().any(|active_id| active_id == actor_id));
-            }
-            let entry = state.actor_days.entry(firm.actor_id.clone()).or_default();
-            if entry.day != day {
-                *entry = GameDemandActorDay {
-                    day,
-                    ..GameDemandActorDay::default()
-                };
-            }
+                    .collect()
+            } else {
+                BTreeSet::new()
+            };
+            let entry = state.prepare_actor_day(&firm.actor_id, &active, day);
             let daily_action_cap = u32::from(cfg.max_actions_per_agent_per_day.max(1));
             if entry.actions >= daily_action_cap {
                 state.metrics.cap_skips = state.metrics.cap_skips.saturating_add(1);
                 return None;
             }
-            if entry
-                .spent_cents
-                .saturating_add(estimated_cost_cents.max(0))
-                > cfg.max_daily_spend_cents
-            {
+            if entry.spent_cents.saturating_add(estimated_total) > cfg.max_daily_spend_cents {
                 state.metrics.cap_skips = state.metrics.cap_skips.saturating_add(1);
                 return None;
             }
@@ -885,7 +904,18 @@ impl World {
             day,
             before_balance_cents: self.venue_balance(&firm.actor_id, Wallet::Vault),
             before_revision: self.revision,
+            inventory_value_cents: estimated_inventory_cents.max(0),
         })
+    }
+
+    fn record_gated_skip(&mut self) {
+        let metrics = &mut self.bots.game_demand.metrics;
+        metrics.gated_skips = metrics.gated_skips.saturating_add(1);
+    }
+
+    fn record_cap_skip(&mut self) {
+        let metrics = &mut self.bots.game_demand.metrics;
+        metrics.cap_skips = metrics.cap_skips.saturating_add(1);
     }
 
     fn finish_demand_ticket(&mut self, ticket: &DemandTicket, succeeded: bool) -> DemandExecution {
@@ -894,13 +924,25 @@ impl World {
             .before_balance_cents
             .saturating_sub(after_balance)
             .max(0);
+        let inventory_spend = if succeeded {
+            ticket.inventory_value_cents
+        } else {
+            0
+        };
+        let total_spend = spend.saturating_add(inventory_spend);
         let state = &mut self.bots.game_demand;
         if let Some(entry) = state.actor_days.get_mut(&ticket.actor_id)
             && entry.day == ticket.day
         {
-            entry.spent_cents = entry.spent_cents.saturating_add(spend);
+            entry.spent_cents = entry.spent_cents.saturating_add(total_spend);
+            entry.inventory_spent_cents =
+                entry.inventory_spent_cents.saturating_add(inventory_spend);
         }
         state.metrics.spend_cents = state.metrics.spend_cents.saturating_add(spend);
+        state.metrics.inventory_spend_cents = state
+            .metrics
+            .inventory_spend_cents
+            .saturating_add(inventory_spend);
         if succeeded {
             state.metrics.succeeded = state.metrics.succeeded.saturating_add(1);
         } else {
@@ -956,6 +998,7 @@ impl World {
     ) {
         let score = self.demand_action_score(firm, GameDemandAction::ContainerOpen, tick, hot);
         if score <= 0 {
+            self.record_gated_skip();
             return;
         }
         let estimated =
@@ -977,16 +1020,18 @@ impl World {
             tick,
             now_ms,
             estimated,
+            0,
             score,
         ) else {
             return;
         };
         let opened = self.bot_unboxer_containers_deep(firm, hot, tick, now_ms);
-        let succeeded = opened && self.revision != ticket.before_revision;
+        let succeeded = opened.opened() && self.revision != ticket.before_revision;
         let execution = self.finish_demand_ticket(&ticket, succeeded);
         if execution.succeeded {
             let metrics = &mut self.bots.game_demand.metrics;
-            metrics.container_opens = metrics.container_opens.saturating_add(1);
+            metrics.container_opens = metrics.container_opens.saturating_add(opened.opened_qty);
+            metrics.prizes_minted = metrics.prizes_minted.saturating_add(opened.outcomes);
             metrics.container_spend_cents = metrics
                 .container_spend_cents
                 .saturating_add(execution.spend_cents);
@@ -996,11 +1041,22 @@ impl World {
     fn demand_craft_tradeup_action(&mut self, firm: &BotFirm, tick: u64, now_ms: i64) {
         let score = self.demand_action_score(firm, GameDemandAction::TradeUp, tick, &[]);
         if score <= 0 {
+            self.record_gated_skip();
             return;
         }
-        let Some(ticket) =
-            self.demand_ticket(firm, GameDemandAction::TradeUp, tick, now_ms, 0, score)
-        else {
+        let Some((_request, _ratio, estimated_basis)) = self.demand_tradeup_preview(firm) else {
+            self.record_gated_skip();
+            return;
+        };
+        let Some(ticket) = self.demand_ticket(
+            firm,
+            GameDemandAction::TradeUp,
+            tick,
+            now_ms,
+            0,
+            estimated_basis,
+            score,
+        ) else {
             return;
         };
         self.bot_alchemist_tradeup(firm, now_ms);
@@ -1016,11 +1072,24 @@ impl World {
     fn demand_craft_sticker_action(&mut self, firm: &BotFirm, tick: u64, now_ms: i64) {
         let score = self.demand_action_score(firm, GameDemandAction::StickerCraft, tick, &[]);
         if score <= 0 {
+            self.record_gated_skip();
             return;
         }
-        let Some(ticket) =
-            self.demand_ticket(firm, GameDemandAction::StickerCraft, tick, now_ms, 0, score)
+        let Some((_instance_id, _request, _ratio, estimated_basis)) =
+            self.demand_sticker_preview(firm)
         else {
+            self.record_gated_skip();
+            return;
+        };
+        let Some(ticket) = self.demand_ticket(
+            firm,
+            GameDemandAction::StickerCraft,
+            tick,
+            now_ms,
+            0,
+            estimated_basis,
+            score,
+        ) else {
             return;
         };
         self.bot_sticker_craft(firm, now_ms);
@@ -1035,9 +1104,13 @@ impl World {
     fn demand_craft_scrape_action(&mut self, firm: &BotFirm, tick: u64, now_ms: i64) {
         let score = self.demand_action_score(firm, GameDemandAction::StickerScrape, tick, &[]);
         if score <= 0 {
+            self.record_gated_skip();
             return;
         }
-        let Some((instance_id, request, _ratio)) = self.demand_sticker_scrape_preview(firm) else {
+        let Some((instance_id, request, _ratio, consumed_basis)) =
+            self.demand_sticker_scrape_preview(firm)
+        else {
+            self.record_gated_skip();
             return;
         };
         let Some(ticket) = self.demand_ticket(
@@ -1046,6 +1119,7 @@ impl World {
             tick,
             now_ms,
             0,
+            consumed_basis,
             score,
         ) else {
             return;
@@ -1089,6 +1163,7 @@ impl World {
                 tick,
                 now_ms,
                 price,
+                0,
                 pass_score,
             )
         {
@@ -1116,6 +1191,11 @@ impl World {
             {
                 let redeem_score =
                     self.demand_action_score(&firm, GameDemandAction::ArmoryRedeem, tick, &[]);
+                let credit_value = crate::progression::armory::armory_credit_value_cents(self);
+                let redemption_value = i64::try_from(offer.cost_credits)
+                    .unwrap_or(i64::MAX)
+                    .saturating_mul(credit_value)
+                    .max(0);
                 if redeem_score > 0
                     && let Some(ticket) = self.demand_ticket(
                         &firm,
@@ -1123,6 +1203,7 @@ impl World {
                         tick,
                         now_ms,
                         0,
+                        redemption_value,
                         redeem_score,
                     )
                 {
@@ -1254,8 +1335,7 @@ impl World {
     ) -> Option<bool> {
         let score = self.demand_action_score(firm, GameDemandAction::CaseOpen, tick, hot);
         if score <= 0 {
-            self.bots.game_demand.metrics.gated_skips =
-                self.bots.game_demand.metrics.gated_skips.saturating_add(1);
+            self.record_gated_skip();
             return None;
         }
         let (case_id, _rtp, _attention) =
@@ -1274,12 +1354,18 @@ impl World {
             cost = case.price_cents;
         }
         if cost > cfg.max_spend_per_action_cents {
-            self.bots.game_demand.metrics.cap_skips =
-                self.bots.game_demand.metrics.cap_skips.saturating_add(1);
+            self.record_cap_skip();
             return None;
         }
-        let ticket =
-            self.demand_ticket(firm, GameDemandAction::CaseOpen, tick, now_ms, cost, score)?;
+        let ticket = self.demand_ticket(
+            firm,
+            GameDemandAction::CaseOpen,
+            tick,
+            now_ms,
+            cost,
+            0,
+            score,
+        )?;
         let result = self.open_game_cases(
             &firm.actor_id,
             &case_id,
@@ -1315,8 +1401,7 @@ impl World {
     ) -> Option<bool> {
         let score = self.demand_action_score(firm, GameDemandAction::Battle, tick, &[]);
         if score <= 0 {
-            self.bots.game_demand.metrics.gated_skips =
-                self.bots.game_demand.metrics.gated_skips.saturating_add(1);
+            self.record_gated_skip();
             return None;
         }
         let (case_id, _rtp, _attention) =
@@ -1334,7 +1419,7 @@ impl World {
             return None;
         }
         let ticket =
-            self.demand_ticket(firm, GameDemandAction::Battle, tick, now_ms, fee, score)?;
+            self.demand_ticket(firm, GameDemandAction::Battle, tick, now_ms, fee, 0, score)?;
         let result = self.execute_case_battle(&firm.actor_id, &request, now_ms);
         let (succeeded, value, prize_count) = match &result {
             Ok(res) if self.revision != ticket.before_revision => (
@@ -1371,17 +1456,20 @@ impl World {
     ) -> Option<bool> {
         let score = self.demand_action_score(firm, GameDemandAction::Upgrader, tick, &[]);
         if score <= 0 {
-            self.bots.game_demand.metrics.gated_skips =
-                self.bots.game_demand.metrics.gated_skips.saturating_add(1);
+            self.record_gated_skip();
             return None;
         }
-        let (request, stake_value) = self.demand_upgrader_plan(firm)?;
+        let Some((request, stake_value)) = self.demand_upgrader_plan(firm) else {
+            self.record_gated_skip();
+            return None;
+        };
         let ticket = self.demand_ticket(
             firm,
             GameDemandAction::Upgrader,
             tick,
             now_ms,
             stake_value,
+            0,
             score,
         )?;
         let result = self.execute_upgrade(&firm.actor_id, &request, now_ms);

@@ -25,10 +25,13 @@ use crate::sim::bots::BotsState;
 
 /// Maximum number of persisted bot battle-stat entries (bounded map).
 const GAME_BOT_STATS_MAX: usize = 512;
-/// Maximum number of persisted isolated NPC game-actor states (bounded map).
-const GAME_NPC_ACTORS_MAX: usize = 512;
+/// Maximum number of persisted isolated NPC game-actor states. Sized above the
+/// 1k/2k simulation population target; stale actors are pruned on every game
+/// write and retirement sweep, and a full map deterministically evicts the
+/// least-recently-active actor instead of aborting game execution.
+pub const GAME_NPC_ACTORS_MAX: usize = 4096;
 /// Maximum compact history records retained per isolated NPC game actor.
-const GAME_NPC_HISTORY_LIMIT: usize = 10;
+pub const GAME_NPC_HISTORY_LIMIT: usize = 10;
 /// Maximum length in characters of a favorite case id or target SKU.
 const GAME_PREFERENCE_STRING_MAX_CHARS: usize = 64;
 
@@ -292,28 +295,51 @@ impl GamesState {
 
     /// Looks up or creates an isolated autonomous NPC actor's games state.
     ///
-    /// Returns `None` without inserting when the bounded actor map is full and
-    /// the actor is new.
-    pub fn npc_state_mut_or_insert(&mut self, actor_id: &str) -> Option<&mut NpcGameActorState> {
+    /// The actor map is hard-bounded to [`GAME_NPC_ACTORS_MAX`]. When a new
+    /// actor would exceed the bound, the deterministic least-recently-active
+    /// entry (lowest latest history serial, then actor id) is evicted so real
+    /// game execution never fails because of bounded NPC bookkeeping.
+    pub fn npc_state_mut_or_insert(&mut self, actor_id: &str) -> &mut NpcGameActorState {
         if !self.npc_actors.contains_key(actor_id) && self.npc_actors.len() >= GAME_NPC_ACTORS_MAX {
-            return None;
+            let victim = self
+                .npc_actors
+                .iter()
+                .min_by(|(left_id, left), (right_id, right)| {
+                    left.latest_history_serial()
+                        .cmp(&right.latest_history_serial())
+                        .then_with(|| left_id.cmp(right_id))
+                })
+                .map(|(id, _)| id.clone());
+            if let Some(victim) = victim {
+                self.npc_actors.remove(&victim);
+            }
         }
-        Some(self.npc_actors.entry(actor_id.to_string()).or_default())
+        self.npc_actors.entry(actor_id.to_string()).or_default()
     }
 
     /// Pushes an isolated NPC history record newest-first, trimming to the
-    /// bounded NPC history cap. Returns `false` when the record exceeds the
-    /// serialized record budget or the actor map is full.
+    /// bounded NPC history cap. Returns `false` only when the record itself
+    /// exceeds the serialized record budget; actor-map bounds evict the
+    /// least-recently-active actor instead of failing game execution.
     pub fn push_npc_history(&mut self, actor_id: &str, record: GameRecord) -> bool {
         if record.serialized_len() > GAME_HISTORY_RECORD_MAX_BYTES {
             return false;
         }
-        let Some(actor) = self.npc_state_mut_or_insert(actor_id) else {
-            return false;
-        };
+        let actor = self.npc_state_mut_or_insert(actor_id);
         actor.history.insert(0, record);
         actor.history.truncate(GAME_NPC_HISTORY_LIMIT);
         true
+    }
+
+    /// Removes isolated NPC records for actors that are no longer active, then
+    /// ensures `actor_id` has an isolated state within the hard bound.
+    pub fn ensure_npc_actor_for_write(
+        &mut self,
+        actor_id: &str,
+        bots: &BotsState,
+    ) -> &mut NpcGameActorState {
+        self.prune_inactive_npc_actors(bots);
+        self.npc_state_mut_or_insert(actor_id)
     }
 
     /// Removes isolated NPC records for actors that are no longer active.
@@ -694,6 +720,18 @@ pub struct NpcGameActorState {
     /// Lifetime fixed-size actor stats (isolated from player profiles).
     #[serde(default)]
     pub stats: ProfileGameStats,
+}
+
+impl NpcGameActorState {
+    /// Latest persisted history serial for deterministic LRU eviction.
+    #[must_use]
+    pub fn latest_history_serial(&self) -> u64 {
+        self.history
+            .iter()
+            .map(GameRecord::serial)
+            .max()
+            .unwrap_or(0)
+    }
 }
 
 impl ProfileGamesState {

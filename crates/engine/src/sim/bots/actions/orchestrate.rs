@@ -33,6 +33,7 @@ impl World {
             self.ensure_scheduler_agent_index(tick_index);
         let (opp, scan) = self.bot_opportunities(tick_index);
         self.bots.hot_skus.clone_from(&opp.hot_skus);
+        self.games.prune_inactive_npc_actors(&self.bots);
         self.bot_run_scheduler_tick(
             tick_index,
             tick_end_ms,

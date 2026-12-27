@@ -187,8 +187,12 @@ impl World {
             return Vec::new();
         }
         let bot_stats_before = self.games.bot_stats.len();
+        let npc_actors_before = self.games.npc_actors.len();
         self.games.prune_inactive_bot_stats(&self.bots);
-        if self.games.bot_stats.len() != bot_stats_before {
+        self.games.prune_inactive_npc_actors(&self.bots);
+        if self.games.bot_stats.len() != bot_stats_before
+            || self.games.npc_actors.len() != npc_actors_before
+        {
             self.revision = self.revision.saturating_add(1);
         }
         let mut candidates: Vec<(i64, String)> = self
@@ -250,8 +254,12 @@ impl World {
         self.cleanup_profile_state_for_retirement(profile_id, cleanup_now);
         self.games.cleanup_profile(profile_id);
         let bot_stats_before = self.games.bot_stats.len();
+        let npc_actors_before = self.games.npc_actors.len();
         self.games.prune_inactive_bot_stats(&self.bots);
-        if self.games.bot_stats.len() != bot_stats_before {
+        self.games.prune_inactive_npc_actors(&self.bots);
+        if self.games.bot_stats.len() != bot_stats_before
+            || self.games.npc_actors.len() != npc_actors_before
+        {
             self.revision = self.revision.saturating_add(1);
         }
         if self.profile_has_open_references(profile_id) {
@@ -558,11 +566,14 @@ impl World {
         let games_profiles_before = self.games.profiles.len();
         let games_feed_before = self.games.feed.len();
         let bot_stats_before = self.games.bot_stats.len();
+        let npc_actors_before = self.games.npc_actors.len();
         self.games.cleanup_profile(profile_id);
         self.games.prune_inactive_bot_stats(&self.bots);
+        self.games.prune_inactive_npc_actors(&self.bots);
         if self.games.profiles.len() != games_profiles_before
             || self.games.feed.len() != games_feed_before
             || self.games.bot_stats.len() != bot_stats_before
+            || self.games.npc_actors.len() != npc_actors_before
         {
             changed = true;
         }
@@ -898,9 +909,11 @@ impl World {
             }
         }
 
-        // Games profile state/history/stats/preferences/progression and feed.
+        // Games profile state/history/stats/preferences/progression, feed and
+        // isolated NPC actor records for retired/inactive agents.
         self.games.cleanup_profile(profile_id);
         self.games.prune_inactive_bot_stats(&self.bots);
+        self.games.prune_inactive_npc_actors(&self.bots);
 
         // Idempotency cache entries, MIB signals and private credentials are
         // removed; the append-only ledger is preserved as public history.

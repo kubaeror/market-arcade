@@ -425,12 +425,21 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   flipper, sniper, market-maker, analyst) multiplied by EV/price edge
   (`ev_ratio_bps - 8500` vs `min_ev_edge_bps`), `ev_calibration_micro`, regime,
   agent-model attention/risk, promo/event attention and supply pressure; it
-  enforces per-tick action, per-actor/day action and spend caps and records
-  bounded aggregate metrics in `BotsState.game_demand.metrics` for T50/T58.
-  `cases_enabled`/`battles_enabled`/`upgrader_enabled` gate only those Games
-  actions; container/craft/sticker/armory demand share `enabled`. NPC actors
-  use isolated `GamesState.npc_actors` records (bounded history) with no
-  player profile/quest/leaderboard/feed pollution and no player budget use.
+  enforces per-tick action, per-actor/day action and combined cash +
+  inventory/credit value spend caps and records bounded aggregate metrics in
+  `BotsState.game_demand.metrics` (including `inventory_spend_cents`,
+  container opened qty and outcome `prizes_minted`) for T50/T58. Demand
+  planning uses a cached, deterministically stratified 512-entry Upgrader
+  target pool (one catalog scan per attached catalog, bounded candidate checks;
+  scoring itself does not scan the catalog). `cases_enabled`/`battles_enabled`/
+  `upgrader_enabled` gate only those Games actions; container/craft/sticker/
+  armory demand share `enabled` (primarily driven by the unboxer/alchemist
+  primary craft cycle; analyst agents are excluded from the Games venue).
+  NPC actors use isolated `GamesState.npc_actors` records (bounded 4096 actors,
+  10 history records per actor, inactive pruning on every write/retire/lifecycle
+  sweep and deterministic least-recently-active eviction if still full) with
+  no player profile/quest/leaderboard/feed pollution and no player budget use.
+  `actor_days` daily budgets are bounded to 2048 deterministic entries.
 - `calendar` (T55): `enabled` true, `buckets_per_day` 24, `season_days` 56,
   `season_amplitude_bps` 2000, `weekday_activity_multiplier_bps` 9500,
   `weekend_activity_multiplier_bps` 11000, `offpeak_activity_multiplier_bps`

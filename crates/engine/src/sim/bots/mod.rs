@@ -350,6 +350,9 @@ pub struct FloatEstimate {
     pub updated_at_ms: i64,
 }
 
+/// Hard cap on per-actor daily NPC demand budget entries (bounded LRU map).
+pub const GAME_DEMAND_ACTOR_DAY_MAX: usize = 2048;
+
 /// Per-agent per-game-day NPC game-demand budget counters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct GameDemandActorDay {
@@ -359,9 +362,13 @@ pub struct GameDemandActorDay {
     /// NPC game-demand actions attempted this day.
     #[serde(default)]
     pub actions: u32,
-    /// Actual tracked wallet spend this day in cents.
+    /// Total economic spend this day in cents (cash spend plus consumed
+    /// inventory/credit value), used for daily budget caps.
     #[serde(default)]
     pub spent_cents: i64,
+    /// Subset of `spent_cents` from consumed inventory/credit value (non-cash).
+    #[serde(default)]
+    pub inventory_spent_cents: i64,
 }
 
 /// Bounded cumulative NPC game-demand activity metrics for T50/T58.
@@ -385,6 +392,10 @@ pub struct BotGameDemandMetrics {
     /// Total tracked wallet spend by NPC game demand in cents.
     #[serde(default)]
     pub spend_cents: i64,
+    /// Tracked inventory/credit value consumed by NPC demand actions (trade-up
+    /// inputs, sticker craft/scrape basis, Armory credits) in cents.
+    #[serde(default)]
+    pub inventory_spend_cents: i64,
     /// NPC game case open requests.
     #[serde(default)]
     pub case_open_requests: u64,
@@ -451,6 +462,7 @@ impl BotGameDemandMetrics {
             && self.gated_skips == 0
             && self.cap_skips == 0
             && self.spend_cents == 0
+            && self.inventory_spend_cents == 0
             && self.case_open_requests == 0
             && self.cases_opened == 0
             && self.case_spend_cents == 0
@@ -502,6 +514,51 @@ impl BotGameDemandState {
             && self.tick_actions == 0
             && self.actor_days.is_empty()
             && self.metrics.is_empty()
+    }
+
+    /// Returns the mutable daily budget entry for `actor_id`, enforcing the
+    /// hard [`GAME_DEMAND_ACTOR_DAY_MAX`] bound even when every tracked actor
+    /// is still active: inactive entries are pruned first, then if needed the
+    /// deterministic oldest (day, actions, actor id) entry is evicted, and a
+    /// new day resets the actor's counters.
+    pub fn prepare_actor_day(
+        &mut self,
+        actor_id: &str,
+        active_actor_ids: &BTreeSet<String>,
+        day: u64,
+    ) -> &mut GameDemandActorDay {
+        if !self.actor_days.contains_key(actor_id)
+            && self.actor_days.len() >= GAME_DEMAND_ACTOR_DAY_MAX
+        {
+            if !active_actor_ids.is_empty() {
+                self.actor_days
+                    .retain(|id, _| active_actor_ids.contains(id));
+            }
+            while self.actor_days.len() >= GAME_DEMAND_ACTOR_DAY_MAX {
+                let victim = self
+                    .actor_days
+                    .iter()
+                    .min_by(|(left_id, left), (right_id, right)| {
+                        left.day
+                            .cmp(&right.day)
+                            .then_with(|| left.actions.cmp(&right.actions))
+                            .then_with(|| left_id.cmp(right_id))
+                    })
+                    .map(|(id, _)| id.clone());
+                let Some(victim) = victim else {
+                    break;
+                };
+                self.actor_days.remove(&victim);
+            }
+        }
+        let entry = self.actor_days.entry(actor_id.to_string()).or_default();
+        if entry.day != day {
+            *entry = GameDemandActorDay {
+                day,
+                ..GameDemandActorDay::default()
+            };
+        }
+        entry
     }
 }
 
