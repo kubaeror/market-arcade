@@ -32,6 +32,7 @@ use crate::sim::SpeedSemantics;
 use crate::valuation::mul_div_sat;
 use crate::wanted::{WantedAd, WantedStatus};
 use crate::world::World;
+use domain::rng::splitmix64;
 
 /// Maximum bounded opportunity entries retained per queue.
 const OPPORTUNITY_LIMIT: usize = 64;
@@ -346,6 +347,16 @@ pub struct BotSchedulerTickStats {
     pub tick_deadline_ms: u64,
     /// Speed-scaled action budget share in bps (10 000 at x1).
     pub scheduler_budget_bps: i64,
+    /// T55 deterministic season/bucket/burst activity multiplier in bps.
+    pub calendar_activity_multiplier_bps: i64,
+    /// Current deterministic season index.
+    pub calendar_season_index: u64,
+    /// Whether a deterministic daily burst window is active this tick.
+    pub calendar_burst_active: bool,
+    /// Burst extra-action cap applied when a burst is active (0 otherwise).
+    pub calendar_burst_actions_cap: u32,
+    /// Extra due selections enabled by high-activity calendar windows.
+    pub calendar_extra_due_slots: u32,
     /// Effective per-tick action budget after speed scaling and fairness floor.
     pub effective_actions_per_tick: u32,
     /// Minimum slots per tick required to cover active agents in the window.
@@ -1177,6 +1188,35 @@ impl World {
         tick_index.wrapping_add(offset).is_multiple_of(cadence)
     }
 
+    /// Deterministic high-activity bonus turn check: only when the effective
+    /// calendar multiplier exceeds neutral 10 000 bps, the cadence shortens
+    /// deterministically while baseline due slots are never removed.
+    fn seasonal_cadence_extra_due(
+        &self,
+        firm_id: &str,
+        venue: BotVenue,
+        base_cadence: u64,
+        tick_index: u64,
+        activity_bps: i64,
+    ) -> bool {
+        if activity_bps <= 10_000 || base_cadence <= 1 {
+            return false;
+        }
+        let clamped = activity_bps.clamp(10_001, 50_000);
+        let scaled =
+            (u128::from(base_cadence) * 10_000 / u128::try_from(clamped).unwrap_or(50_000)).max(1);
+        let Ok(scaled) = u64::try_from(scaled) else {
+            return false;
+        };
+        if scaled >= base_cadence {
+            return false;
+        }
+        let salt = fnv1a_local(firm_id.as_bytes())
+            ^ fnv1a_local(venue.as_str().as_bytes()).rotate_left(13);
+        let offset = splitmix64(self.seed ^ salt) % scaled;
+        tick_index.wrapping_add(offset).is_multiple_of(scaled)
+    }
+
     fn execute_primary_action(
         &mut self,
         firm: &BotFirm,
@@ -1272,12 +1312,38 @@ impl World {
         let speed = self.market_active_speed();
         let semantics = SpeedSemantics::from_config(&self.rules.simulation.volatility);
         let scheduler_budget_bps = semantics.scheduler_action_budget_bps(speed);
+        let calendar_view = self.calendar_activity_view(now_ms);
+        let calendar_activity_multiplier_bps =
+            self.calendar_activity_multiplier_bps(now_ms, None, None);
+        let calendar_base_multiplier = calendar_view.base_activity_multiplier_bps.max(1);
         let scaled_total = usize::try_from(
             semantics.scaled_scheduler_budget(config.agent_actions_per_tick, speed),
         )
         .unwrap_or(configured_max_total);
         let min_required_total = active_count.div_ceil(window_usize).max(1);
-        let max_total = scaled_total
+        let base_max_total = scaled_total
+            .max(min_required_total)
+            .min(configured_max_total)
+            .max(1);
+        let seasonal_scaled_total = usize::try_from(mul_div_sat(
+            i64::try_from(scaled_total).unwrap_or(i64::MAX),
+            calendar_base_multiplier,
+            10_000,
+        ))
+        .unwrap_or(scaled_total);
+        let mut effective_total = base_max_total.max(seasonal_scaled_total);
+        let burst_actions_cap = calendar_view.active_burst.as_ref().map_or(0, |burst| {
+            let scaled_extra = mul_div_sat(
+                i64::try_from(effective_total).unwrap_or(i64::MAX),
+                burst.bonus_bps,
+                10_000,
+            );
+            let cap = usize::try_from(self.rules.simulation.calendar.max_burst_actions_per_tick)
+                .unwrap_or(usize::MAX);
+            usize::try_from(scaled_extra.max(0)).unwrap_or(0).min(cap)
+        });
+        effective_total = effective_total.saturating_add(burst_actions_cap);
+        let max_total = effective_total
             .max(min_required_total)
             .min(configured_max_total)
             .max(1);
@@ -1292,8 +1358,18 @@ impl World {
             semantics.scaled_scheduler_budget(config.max_actions_per_archetype_per_tick, speed),
         )
         .unwrap_or(configured_max_arch);
-        let max_arch = scaled_arch
+        let base_max_arch = scaled_arch
             .max(min_required_arch)
+            .min(configured_max_arch)
+            .max(1);
+        let seasonal_max_arch = usize::try_from(mul_div_sat(
+            i64::try_from(scaled_arch).unwrap_or(i64::MAX),
+            calendar_base_multiplier,
+            10_000,
+        ))
+        .unwrap_or(scaled_arch);
+        let max_arch = base_max_arch
+            .max(seasonal_max_arch)
             .min(configured_max_arch)
             .max(1);
         let arch_count = scheduler.active_by_archetype.len();
@@ -1312,6 +1388,11 @@ impl World {
             max_actions_per_agent_per_tick: config.max_actions_per_agent_per_tick,
             tick_deadline_ms: config.tick_deadline_ms,
             scheduler_budget_bps,
+            calendar_activity_multiplier_bps,
+            calendar_season_index: calendar_view.season_index,
+            calendar_burst_active: calendar_view.active_burst.is_some(),
+            calendar_burst_actions_cap: u32::try_from(burst_actions_cap).unwrap_or(u32::MAX),
+            calendar_extra_due_slots: 0,
             effective_actions_per_tick: u32::try_from(max_total).unwrap_or(u32::MAX),
             fairness_min_required_agents: u32::try_from(min_required_total).unwrap_or(u32::MAX),
             inactive_agents_skipped: u32::try_from(
@@ -1387,16 +1468,33 @@ impl World {
                 self.bot_maybe_repay_credit(&firm, now_ms);
 
                 let primary_venue = Self::primary_venue_for(&firm.archetype);
-                let primary_due = self.primary_cadence_due(&firm_id, &firm.archetype, tick_index);
+                let primary_base_due =
+                    self.primary_cadence_due(&firm_id, &firm.archetype, tick_index);
+                let primary_activity = self.calendar_activity_multiplier_bps(
+                    now_ms,
+                    Some(&firm.archetype),
+                    Some(primary_venue.as_str()),
+                );
+                let primary_extra_due = !primary_base_due
+                    && self.seasonal_cadence_extra_due(
+                        &firm_id,
+                        primary_venue,
+                        archetype_cadence(&firm.archetype),
+                        tick_index,
+                        primary_activity,
+                    );
+                let primary_due = primary_base_due || primary_extra_due;
                 let primary_used = used_venues
                     .get(&firm_id)
                     .is_some_and(|venues| venues.contains(&primary_venue));
                 let mut chosen_venue: Option<BotVenue> = None;
+                let mut chosen_extra_due = false;
                 if primary_due
                     && !primary_used
                     && venue_dispatched.get(&primary_venue).copied().unwrap_or(0) < max_venue
                 {
                     chosen_venue = Some(primary_venue);
+                    chosen_extra_due = primary_extra_due;
                 } else if warmed_up {
                     let mut candidates: Vec<BotVenue> =
                         Self::secondary_venue_plan(&firm.archetype).to_vec();
@@ -1422,8 +1520,23 @@ impl World {
                             if venue_dispatched.get(&venue).copied().unwrap_or(0) >= max_venue {
                                 continue;
                             }
-                            if Self::venue_due(&firm_id, venue, tick_index) {
+                            let base_due = Self::venue_due(&firm_id, venue, tick_index);
+                            let activity = self.calendar_activity_multiplier_bps(
+                                now_ms,
+                                Some(&firm.archetype),
+                                Some(venue.as_str()),
+                            );
+                            let extra_due = !base_due
+                                && self.seasonal_cadence_extra_due(
+                                    &firm_id,
+                                    venue,
+                                    Self::venue_cadence(venue),
+                                    tick_index,
+                                    activity,
+                                );
+                            if base_due || extra_due {
                                 chosen_venue = Some(venue);
+                                chosen_extra_due = extra_due;
                                 break;
                             }
                         }
@@ -1444,6 +1557,10 @@ impl World {
                         .entry(firm_id.clone())
                         .or_default()
                         .insert(venue);
+                    if chosen_extra_due {
+                        stats.calendar_extra_due_slots =
+                            stats.calendar_extra_due_slots.saturating_add(1);
+                    }
                     stats
                         .venue_actions
                         .entry(venue.as_str().to_string())

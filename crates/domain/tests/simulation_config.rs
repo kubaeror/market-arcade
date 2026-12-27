@@ -354,6 +354,49 @@ fn every_simulation_section_validates_bounds() {
     assert_invalid(&config, "peak_activity_multiplier_bps");
 
     let mut config = SimulationConfig::default();
+    config
+        .calendar
+        .archetype_activity_multipliers_bps
+        .insert("casual_cohort".to_string(), 15_000);
+    config
+        .calendar
+        .venue_activity_multipliers_bps
+        .insert("games".to_string(), 12_000);
+    config.validate().expect("calendar override maps valid");
+    let roundtrip: SimulationConfig =
+        serde_json::from_value(serde_json::to_value(&config).expect("serialize"))
+            .expect("deserialize");
+    assert_eq!(roundtrip, config);
+
+    let mut config = SimulationConfig::default();
+    config
+        .calendar
+        .archetype_activity_multipliers_bps
+        .insert("unknown_archetype".to_string(), 15_000);
+    assert_invalid(&config, "archetype_activity_multipliers_bps");
+
+    let mut config = SimulationConfig::default();
+    config
+        .calendar
+        .venue_activity_multipliers_bps
+        .insert("unknown_venue".to_string(), 15_000);
+    assert_invalid(&config, "venue_activity_multipliers_bps");
+
+    let mut config = SimulationConfig::default();
+    config
+        .calendar
+        .venue_activity_multipliers_bps
+        .insert("games".to_string(), 50_001);
+    assert_invalid(&config, "venue_activity_multipliers_bps.games");
+
+    let mut config = SimulationConfig::default();
+    config
+        .calendar
+        .archetype_activity_multipliers_bps
+        .insert("casual_cohort".to_string(), 0);
+    assert_invalid(&config, "archetype_activity_multipliers_bps.casual_cohort");
+
+    let mut config = SimulationConfig::default();
     config.order_profile.taker_fee_bps = 10_001;
     assert_invalid(&config, "taker_fee_bps");
 

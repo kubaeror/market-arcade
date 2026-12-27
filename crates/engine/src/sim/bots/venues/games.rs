@@ -796,6 +796,13 @@ impl World {
             score = mul_div_sat(score, attention_factor, 10_000);
             score = mul_div_sat(score, risk_factor, 10_000);
         }
+        let tick_ms = self.rules.tick_ms.max(1);
+        let now_ms = i64::try_from(tick)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(tick_ms);
+        let calendar_multiplier =
+            self.calendar_activity_multiplier_bps(now_ms, Some(&firm.archetype), Some("games"));
+        score = mul_div_sat(score, calendar_multiplier, 10_000);
         score.saturating_add(attention_bonus).clamp(0, 10_000)
     }
 

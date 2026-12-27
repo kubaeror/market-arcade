@@ -328,15 +328,32 @@ impl World {
             .seasons
             .iter()
             .position(|season| season.season_index == season_index);
+        let season_meta = self.calendar_season_metadata(season_index);
         let mut season = existing_index.map_or_else(
             || LeagueSeasonRecord {
                 season_index,
                 start_week,
                 end_week,
+                title: season_meta.title.clone(),
+                rotation: season_meta.rotation.clone(),
+                theme: season_meta.theme.clone(),
+                campaign: season_meta.campaign.clone(),
                 ..LeagueSeasonRecord::default()
             },
             |idx| self.leagues.league.seasons[idx].clone(),
         );
+        if season.title.is_empty() {
+            season.title.clone_from(&season_meta.title);
+        }
+        if season.rotation.is_empty() {
+            season.rotation.clone_from(&season_meta.rotation);
+        }
+        if season.theme.is_empty() {
+            season.theme.clone_from(&season_meta.theme);
+        }
+        if season.campaign.is_empty() {
+            season.campaign.clone_from(&season_meta.campaign);
+        }
         if season.weeks_counted.contains(&reported_week) {
             return;
         }
@@ -405,6 +422,7 @@ impl World {
                             division_id: division_id.clone(),
                             title: title.clone(),
                             awarded_at_ms: now_ms,
+                            season_title: season.title.clone(),
                         });
                     if let Some(trophies) = self
                         .leagues

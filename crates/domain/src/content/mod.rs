@@ -29,9 +29,10 @@ pub use agent::{
     MIN_NAME_SUFFIXES, MIN_SECOND_NAME_PARTS, MIN_TAGLINE_TEMPLATES, MIN_TRAIT_VOCABULARY,
 };
 pub use config::{
-    ArmoryConfig, BotsConfig, CapitalTierConfig, ClockConfig, DEFAULT_POPULATION_BANDS,
-    DifficultyProfile, FeeRules, FeeTier, FvmValuation, GameConfig, LeagueDivisionConfig,
-    LeaguesConfig, LockerRules, LockerTemplate, LocksConfig, MarketConfig,
+    ArmoryConfig, BotsConfig, CALENDAR_VENUE_IDS, CapitalTierConfig, ClockConfig,
+    DEFAULT_POPULATION_BANDS, DifficultyProfile, FeeRules, FeeTier, FvmValuation, GameConfig,
+    LeagueDivisionConfig, LeaguesConfig, LockerRules, LockerTemplate, LocksConfig,
+    MAX_CALENDAR_MULTIPLIER_BPS, MAX_CALENDAR_MULTIPLIER_KEYS, MarketConfig,
     MarketMakerConfidencePenalty, MarketMakerConfig, ReferenceValuation, RiskCapsConfig,
     SessionConfig, SimulationAgentModelsConfig, SimulationCalendarConfig, SimulationConfig,
     SimulationFundamentalsConfig, SimulationGameDemandConfig, SimulationLiquidityConfig,

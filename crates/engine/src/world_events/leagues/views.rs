@@ -91,6 +91,24 @@ impl World {
                 .cloned()
                 .unwrap_or_default();
         }
+        let current_season_record = self
+            .leagues
+            .league
+            .seasons
+            .iter()
+            .find(|record| record.season_index == season_index);
+        let current_season = self.league_season_narrative(season_index, current_season_record);
+        let mut season_narratives: Vec<super::super::calendar::SeasonNarrativeView> = self
+            .leagues
+            .league
+            .seasons
+            .iter()
+            .map(|record| self.league_season_narrative(record.season_index, Some(record)))
+            .collect();
+        if season_narratives.len() > super::MAX_LEAGUE_SEASONS_STORED {
+            let overflow = season_narratives.len() - super::MAX_LEAGUE_SEASONS_STORED;
+            season_narratives.drain(0..overflow);
+        }
         LeagueView {
             season_weeks: self.season_weeks(),
             season_index,
@@ -106,6 +124,8 @@ impl World {
             last_settled_week,
             seasons: self.leagues.league.seasons.clone(),
             trophies,
+            current_season,
+            season_narratives,
             joined: profile_id.is_some_and(|id| self.leagues.league.memberships.contains_key(id)),
         }
     }

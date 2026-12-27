@@ -310,6 +310,18 @@ pub struct LeagueSeasonRecord {
     pub rewards_granted: bool,
     #[serde(default)]
     pub weeks_counted: Vec<u64>,
+    /// Deterministic season narrative title (T55).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// Deterministic season rotation name (T55).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rotation: String,
+    /// Deterministic season theme (T55).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub theme: String,
+    /// Deterministic season campaign label (T55).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub campaign: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -342,6 +354,9 @@ pub struct LeagueTrophy {
     pub division_id: String,
     pub title: String,
     pub awarded_at_ms: i64,
+    /// Deterministic season narrative title when awarded (T55).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub season_title: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -40,7 +40,8 @@ pub use market_maker_config::{MarketMakerConfidencePenalty, MarketMakerConfig};
 #[path = "simulation_config.rs"]
 mod simulation_config;
 pub use simulation_config::{
-    DEFAULT_POPULATION_BANDS, SimulationAgentModelsConfig, SimulationCalendarConfig,
+    CALENDAR_VENUE_IDS, DEFAULT_POPULATION_BANDS, MAX_CALENDAR_MULTIPLIER_BPS,
+    MAX_CALENDAR_MULTIPLIER_KEYS, SimulationAgentModelsConfig, SimulationCalendarConfig,
     SimulationConfig, SimulationFundamentalsConfig, SimulationGameDemandConfig,
     SimulationLiquidityConfig, SimulationNewsDiffusionConfig, SimulationOrderProfileConfig,
     SimulationPopulationConfig, SimulationRfqConfig, SimulationRivalryConfig,

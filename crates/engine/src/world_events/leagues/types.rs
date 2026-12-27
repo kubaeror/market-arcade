@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::super::calendar::SeasonNarrativeView;
 use super::super::content::DivisionRewardTier;
 use super::super::state::{
     GazetteLeagueTable, LeagueRow, LeagueSeasonRecord, LeagueTrophy, LeagueWeekRecord, WeekSnapshot,
@@ -64,6 +65,10 @@ pub struct LeagueView {
     pub last_settled_week: Option<LeagueWeekRecord>,
     pub seasons: Vec<LeagueSeasonRecord>,
     pub trophies: Vec<LeagueTrophy>,
+    /// Current deterministic season metadata/title/campaign (T55).
+    pub current_season: SeasonNarrativeView,
+    /// Bounded archive of deterministic season narratives (T55).
+    pub season_narratives: Vec<SeasonNarrativeView>,
     pub joined: bool,
 }
 

@@ -6848,6 +6848,8 @@ Real channels (all integer cents/bps/micros):
   "known_events": [{"template_id":"evt_weekly_reset","kind":"weekly_reset","name":"Weekly Reset","description":"...","starts_at_ms":0,"ends_at_ms":0,"active":false,"period_days":7,"offset_days":0,"related_skus":[]}],
   "active_events": [{"id":"wevt_000001","template_id":"evt_capsule_flood","kind":"capsule_flood","name":"Capsule Flood","tier":"flash","source":"director","start_at_ms":0,"end_at_ms":0,"targets":[],"categories":[],"summary":"...","effects":{...}}],
   "active_event_kinds": ["capsule_flood"],
+  "seasonality": {"enabled":true,"now_ms":0,"day_index":7000,"weekday_index":0,"is_weekend":false,"bucket_index":0,"buckets_per_day":24,"is_peak":false,"season_index":125,"season_day":0,"season_days":56,"season_phase_bps":-10000,"season_multiplier_bps":8000,"day_multiplier_bps":9500,"bucket_multiplier_bps":8000,"base_activity_multiplier_bps":6080,"activity_multiplier_bps":6080,"campaign_active":false,"active_campaigns":[],"active_event_kinds":[],"bursts_today":1,"max_bursts_per_day":6,"active_burst":null,"burst_actions_cap":0,"archetype_multipliers_bps":{...},"venue_multipliers_bps":{...},"schedule_fingerprint":"0123456789abcdef"},
+  "season": {"season_index":125,"rotation_index":1,"rotation":"Summer Surge","title":"Summer Surge Season 126","theme":"...","campaign":"...","season_days":56,"start_day_index":7000,"end_day_index":7056,"start_ms":0,"end_ms":0},
   "macro_state": {"external_demand_multiplier_bps":10000,"supply_multiplier_bps":10000,"trade_lock_multiplier_bps":10000,"market_fee_cut_bps":0,"exchange_fee_cut_bps":0,"intake_quota_multiplier_bps":10000,"bot_quote_multiplier_bps":10000,"sentiment_shift_bps":0,"liquidity_condition":"normal","season":"standard","active_macro_ids":[]},
   "macro_modifiers": {"trade_lock_multiplier_bps":10000,"market_fee_cut_bps":0,"exchange_fee_cut_bps":0,"external_demand_multiplier_bps":10000,"supply_multiplier_bps":10000,"intake_quota_multiplier_bps":10000,"bot_quote_multiplier_bps":10000,"sentiment_shift_bps":0},
   "rumors": [{"id":"rumor_000000","topic":"new_collection","credibility_tier":"low","credibility_bps":3500,"headline":"...","status":"open","created_at_ms":0,"resolved_at_ms":null}],
@@ -6858,6 +6860,18 @@ Real channels (all integer cents/bps/micros):
 `daily_recaps` holds up to 14 bounded recap cards written at each game-day
 boundary (also included in the Offline Report as `daily_recaps` when catch-up
 spans a day boundary) and rendered by the Newsroom front page.
+
+`seasonality` (T55) is a pure read model derived from game time/config/seed:
+`weekday_index` is fixed-epoch Monday=0..Sunday=6, `bucket_index` splits the
+day into `buckets_per_day` deterministic buckets with 18:00–22:59 peak,
+`archetype_multipliers_bps`/`venue_multipliers_bps` expose bounded
+per-archetype/venue activity multipliers, `active_burst`/`bursts_today`
+expose deterministic daily event/campaign burst windows capped by
+`max_bursts_per_day`/`max_burst_actions_per_tick`, and
+`schedule_fingerprint` is independent of host timezone, speed and catch-up
+batch size. `season` is the deterministic rotation/title/theme/campaign
+metadata for the current season. Both are read-only and add no persisted
+state.
 
 **Autonomous event cadence (Faza 4):** the deterministic director keeps its
 12-hour weighted slots (base fire chance 1 800 bps × difficulty
@@ -7167,8 +7181,15 @@ Endpoints:
   division_name, division_color, season_index, season_week, joined_week,
   joined_at_ms, current_snapshot, current_row} | null, current_tables:
   [GazetteLeagueTable], last_settled_week: LeagueWeekRecord | null, seasons:
-  [LeagueSeasonRecord], trophies: [LeagueTrophy], joined: bool, revision,
-  world_time_ms}`. Pure read; current tables are provisional until settled.
+  [LeagueSeasonRecord], trophies: [LeagueTrophy], current_season:
+  SeasonNarrativeView, season_narratives: [SeasonNarrativeView], joined: bool,
+  revision, world_time_ms}`. Pure read; current tables are provisional until
+  settled. `SeasonNarrativeView` carries deterministic `season_index`,
+  `rotation_index`, `rotation`, `title`, `theme`, `campaign`, `season_days`,
+  start/end day/ms bounds, `completed`, `completed_at_ms` and
+  `champion_headline`; `season_narratives` mirrors the bounded 16-season
+  archive and each completed `LeagueSeasonRecord`/`LeagueTrophy` carries the
+  season title/theme/campaign metadata (T55).
 - `POST /api/league/join` — session cookie; body `{}`; joins at the division
   matched to net worth tier, calls `record_league_join`, persists/broadcasts;
   returns `{revision, world_time_ms, joined:true, membership:

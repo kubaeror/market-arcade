@@ -24,7 +24,11 @@ pub mod signals;
 pub mod state;
 
 pub use booms::{BoomMoverView, BoomUpcomingView, BoomView, BoomsOverview};
-pub use calendar::{DIRECTOR_SLOT_MS, format_time_ms, regime_for, world_week_number};
+pub use calendar::{
+    CalendarActivityView, CalendarBurstView, DIRECTOR_SLOT_MS, MAX_ACTIVITY_MULTIPLIER_BPS,
+    SEASON_ROTATIONS, SeasonMetadataView, SeasonNarrativeView, format_time_ms, regime_for,
+    world_week_number,
+};
 pub use content::{
     BoomEventTemplate, EventsContent, FirmsContent, FlashEventTemplate, MacroEventTemplate,
     PromoCampaignTemplate, WorldEventTemplate, parse_events_content, parse_firms_content,

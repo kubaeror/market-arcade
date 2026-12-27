@@ -612,6 +612,8 @@ pub fn build() -> ContentEnvelope<Config> {
                     max_bursts_per_day: 6,
                     max_burst_actions_per_tick: 250,
                     burst_window_ticks: 12,
+                    archetype_activity_multipliers_bps: BTreeMap::new(),
+                    venue_activity_multipliers_bps: BTreeMap::new(),
                 },
                 narratives_enabled: true,
                 order_profile: SimulationOrderProfileConfig {

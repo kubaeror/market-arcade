@@ -36,6 +36,27 @@ pub const DEFAULT_POPULATION_BANDS: [(&str, u32); 8] = [
 /// Supported trade-hold profiles for `order_profile`.
 pub const TRADE_HOLD_PROFILES: [&str; 2] = ["game_30m", "realism_7d"];
 
+/// Known scheduler venue keys accepted by calendar activity overrides.
+pub const CALENDAR_VENUE_IDS: [&str; 12] = [
+    "market",
+    "vault",
+    "exchange",
+    "otc",
+    "quiet",
+    "wanted",
+    "lots",
+    "predictions",
+    "circle",
+    "games",
+    "craft",
+    "armory",
+];
+
+/// Hard upper bound for configured calendar activity multiplier maps.
+pub const MAX_CALENDAR_MULTIPLIER_KEYS: usize = 32;
+/// Hard upper bound for one calendar activity multiplier in bps (5x).
+pub const MAX_CALENDAR_MULTIPLIER_BPS: u64 = 50_000;
+
 /// Default active-agent population bands (sum 1,000).
 #[must_use]
 pub fn default_population_bands() -> BTreeMap<String, u32> {
@@ -1018,6 +1039,14 @@ pub struct SimulationCalendarConfig {
     pub max_burst_actions_per_tick: u32,
     /// Burst window length in game ticks.
     pub burst_window_ticks: u16,
+    /// Optional direct archetype activity multipliers in bps (10000 = neutral;
+    /// omitted keys use the built-in deterministic sensitivity profile).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub archetype_activity_multipliers_bps: BTreeMap<String, u64>,
+    /// Optional direct venue activity multipliers in bps (10000 = neutral;
+    /// omitted keys use the built-in deterministic sensitivity profile).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub venue_activity_multipliers_bps: BTreeMap<String, u64>,
 }
 
 impl Default for SimulationCalendarConfig {
@@ -1034,6 +1063,8 @@ impl Default for SimulationCalendarConfig {
             max_bursts_per_day: 6,
             max_burst_actions_per_tick: 250,
             burst_window_ticks: 12,
+            archetype_activity_multipliers_bps: BTreeMap::new(),
+            venue_activity_multipliers_bps: BTreeMap::new(),
         }
     }
 }
@@ -1088,8 +1119,43 @@ impl SimulationCalendarConfig {
                 "simulation.calendar burst caps must be positive and bounded",
             ));
         }
+        validate_calendar_override_map(
+            &self.archetype_activity_multipliers_bps,
+            "archetype_activity_multipliers_bps",
+            &AGENT_ARCHETYPES,
+        )?;
+        validate_calendar_override_map(
+            &self.venue_activity_multipliers_bps,
+            "venue_activity_multipliers_bps",
+            &CALENDAR_VENUE_IDS,
+        )?;
         Ok(())
     }
+}
+
+fn validate_calendar_override_map(
+    map: &BTreeMap<String, u64>,
+    label: &str,
+    allowed_keys: &[&str],
+) -> Result<(), DomainError> {
+    if map.len() > MAX_CALENDAR_MULTIPLIER_KEYS {
+        return Err(invalid_config(format!(
+            "simulation.calendar.{label} must contain at most {MAX_CALENDAR_MULTIPLIER_KEYS} entries"
+        )));
+    }
+    for (key, value) in map {
+        if !allowed_keys.contains(&key.as_str()) {
+            return Err(invalid_config(format!(
+                "simulation.calendar.{label} contains unknown key `{key}`"
+            )));
+        }
+        if *value == 0 || *value > MAX_CALENDAR_MULTIPLIER_BPS {
+            return Err(invalid_config(format!(
+                "simulation.calendar.{label}.{key} must be within 1..={MAX_CALENDAR_MULTIPLIER_BPS}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Advanced order-profile flags, fees, latency/queue and trade-hold profile.

@@ -435,9 +435,29 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   `season_amplitude_bps` 2000, `weekday_activity_multiplier_bps` 9500,
   `weekend_activity_multiplier_bps` 11000, `offpeak_activity_multiplier_bps`
   8000, `peak_activity_multiplier_bps` 12000, `max_bursts_per_day` 6,
-  `max_burst_actions_per_tick` 250, `burst_window_ticks` 12. Buckets derive
-  from the deterministic game epoch/UTC-like game calendar, never host
-  wall-clock or timezone reads.
+  `max_burst_actions_per_tick` 250, `burst_window_ticks` 12, plus optional
+  `archetype_activity_multipliers_bps` / `venue_activity_multipliers_bps`
+  override maps (empty default; keys must be canonical archetype/venue ids,
+  values 1..=50000 bps). Buckets derive from the fixed game epoch (Unix/day
+  boundaries; weekday Monday=0, deterministic 18:00–22:59 peak window), never
+  host wall-clock or timezone reads. Season wave `±season_amplitude_bps`
+  applies over `season_days`; weekday/weekend and offpeak/peak factors combine
+  with bounded archetype/venue sensitivity profiles (casuals/collectors react
+  more to evenings/weekends/campaigns), active event/promo-campaign windows
+  add campaign attention, and up to `max_bursts_per_day` deterministic daily
+  burst windows add peak-scaled bonus capped by `burst_window_ticks` and
+  `max_burst_actions_per_tick`. Multipliers clamp to 1..=50000 bps. T48/T55
+  scheduler integration shortens due cadences only on high-activity windows,
+  adds burst budget only up to `agent_actions_per_tick`/configured caps and
+  never reduces fairness floor/budgets; T54 demand scores and read hooks use
+  the same pure per-tick multiplier. Disabled `enabled=false` returns neutral
+  10000 bps, no bursts and leaves scheduler behavior at T48 baseline. Seasons
+  expose deterministic rotation/title/theme/campaign metadata (56 days =
+  8 league weeks alignment); league views carry `current_season` and bounded
+  `season_narratives` archive (max 16), with `season_title` on trophies.
+  Calendar/burst state is derived per tick from config, seed and game time
+  (not persisted), so x1/x1000/chunked catch-up schedules and fingerprints
+  match for the same game time.
 - `narratives_enabled`: true (tests/configs can disable).
 - `order_profile` (T38): `advanced_orders_enabled`, `pegged_orders_enabled`,
   `stop_orders_enabled`, `trailing_stop_enabled` all false default;
