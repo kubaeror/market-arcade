@@ -257,7 +257,7 @@ impl crate::world::World {
             )));
         }
         validate_pricebook(book)?;
-        if let Some(existing) = &self.applied_pricebook
+        if let Some(existing) = &*self.applied_pricebook
             && existing.pricebook_version == book.pricebook_version
             && existing.sha256 == artifact_sha256
             && existing.supply_tier_format == SUPPLY_TIER_FORMAT_VERSION
@@ -405,7 +405,7 @@ impl crate::world::World {
             supply_tier_mapped: u64::try_from(self.market.supply_tiers.len()).unwrap_or(u64::MAX),
             supply_tier_counts,
         };
-        self.applied_pricebook = Some(summary.clone());
+        self.applied_pricebook = Some(summary.clone()).into();
         self.on_market_maker_pricebook_applied();
         self.revision = self.revision.saturating_add(1);
         Ok(PriceBookApplyOutcome::Applied {

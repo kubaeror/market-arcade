@@ -132,8 +132,9 @@ impl World {
         let derived_market = crate::market::MarketState::from_catalog(catalog);
         self.market.seeds = derived_market.seeds;
         self.market.index_universe = derived_market.index_universe;
-        for (sku, price) in &self.market.pricebook_references {
-            if let Some(seed) = self.market.seeds.get_mut(sku) {
+        let market = &mut *self.market;
+        for (sku, price) in &market.pricebook_references {
+            if let Some(seed) = market.seeds.get_mut(sku) {
                 seed.seed_price_cents = *price;
             }
         }

@@ -31,6 +31,19 @@ pub struct PersistenceStats {
     max_world_lock_hold_ms: AtomicU64,
     last_save_success_ms: AtomicI64,
     last_save_failure_ms: AtomicI64,
+    journal_attempted: AtomicU64,
+    journal_succeeded: AtomicU64,
+    journal_failed: AtomicU64,
+    journal_skipped_unchanged: AtomicU64,
+    journal_delta_bytes_total: AtomicU64,
+    last_journal_delta_bytes: AtomicU64,
+    last_journal_stored_bytes: AtomicU64,
+    last_journal_serialize_ms: AtomicU64,
+    last_commit_latency_ms: AtomicU64,
+    max_commit_latency_ms: AtomicU64,
+    last_commit_clone_bytes: AtomicU64,
+    last_commit_changed_partitions: AtomicU64,
+    full_snapshot_serializes: AtomicU64,
 }
 
 /// Point-in-time copy of [`PersistenceStats`] for readiness/health/logs and
@@ -79,6 +92,37 @@ pub struct PersistenceStatsSnapshot {
     pub last_save_success_ms: i64,
     /// Real UTC ms of the last failed persistence attempt (0 when never).
     pub last_save_failure_ms: i64,
+    /// Durable journal delta commit attempts.
+    pub journal_attempted: u64,
+    /// Durable journal delta commits persisted successfully.
+    pub journal_succeeded: u64,
+    /// Failed journal delta commit attempts (live world rolled back).
+    pub journal_failed: u64,
+    /// Mutations skipped because the trial world matched the live world.
+    pub journal_skipped_unchanged: u64,
+    /// Cumulative uncompressed delta payload bytes committed via the journal.
+    pub journal_delta_bytes_total: u64,
+    /// Uncompressed delta payload bytes of the last journal commit.
+    pub last_journal_delta_bytes: u64,
+    /// Compressed stored envelope bytes (header + payload) of the last journal
+    /// commit.
+    pub last_journal_stored_bytes: u64,
+    /// Delta serialization duration of the last journal commit in ms.
+    pub last_journal_serialize_ms: u64,
+    /// Wall duration of the last commit (apply + delta + durable append) in ms.
+    pub last_commit_latency_ms: u64,
+    /// Maximum observed commit latency in ms.
+    pub max_commit_latency_ms: u64,
+    /// Shallow copy-on-write header bytes cloned for the last trial world
+    /// (fixed `size_of::<World>()`; persisted partition payloads are shared via
+    /// Arc until mutated, so this replaces full-world clone bytes).
+    pub last_commit_clone_bytes: u64,
+    /// Number of top-level partitions changed in the last journal delta.
+    pub last_commit_changed_partitions: u64,
+    /// Number of full-world snapshot serializations started (checkpoints,
+    /// legacy fallback stores, catch-up and operator resets), never hot-path
+    /// journal commits.
+    pub full_snapshot_serializes: u64,
 }
 
 impl PersistenceStats {
@@ -166,6 +210,57 @@ impl PersistenceStats {
         self.tick_persist_flushes.fetch_add(1, Ordering::Relaxed);
     }
 
+    pub(crate) fn record_full_snapshot_serialize(&self) {
+        self.full_snapshot_serializes
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_journal_prepared(
+        &self,
+        serialize_ms: u64,
+        delta_bytes: u64,
+        stored_bytes: u64,
+        changed_partitions: usize,
+    ) {
+        self.last_journal_serialize_ms
+            .store(serialize_ms, Ordering::Relaxed);
+        self.last_journal_delta_bytes
+            .store(delta_bytes, Ordering::Relaxed);
+        self.last_journal_stored_bytes
+            .store(stored_bytes, Ordering::Relaxed);
+        self.last_commit_clone_bytes.store(
+            u64::try_from(std::mem::size_of::<engine::world::World>()).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
+        self.last_commit_changed_partitions.store(
+            u64::try_from(changed_partitions).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
+    }
+
+    pub(crate) fn record_journal_skipped_unchanged(&self) {
+        self.journal_skipped_unchanged
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_journal_success(&self, elapsed: Duration, delta_bytes: u64) {
+        self.journal_attempted.fetch_add(1, Ordering::Relaxed);
+        self.journal_succeeded.fetch_add(1, Ordering::Relaxed);
+        self.journal_delta_bytes_total
+            .fetch_add(delta_bytes, Ordering::Relaxed);
+        let ms = duration_ms(elapsed);
+        self.last_commit_latency_ms.store(ms, Ordering::Relaxed);
+        self.max_commit_latency_ms.fetch_max(ms, Ordering::Relaxed);
+    }
+
+    pub(crate) fn record_journal_failure(&self, elapsed: Duration) {
+        self.journal_attempted.fetch_add(1, Ordering::Relaxed);
+        self.journal_failed.fetch_add(1, Ordering::Relaxed);
+        let ms = duration_ms(elapsed);
+        self.last_commit_latency_ms.store(ms, Ordering::Relaxed);
+        self.max_commit_latency_ms.fetch_max(ms, Ordering::Relaxed);
+    }
+
     /// Returns a consistent-enough point-in-time snapshot of all counters for
     /// `/api/ready` extensions, logs and the `/api/metrics` hook.
     #[must_use]
@@ -192,6 +287,21 @@ impl PersistenceStats {
             max_world_lock_hold_ms: self.max_world_lock_hold_ms.load(Ordering::Relaxed),
             last_save_success_ms: self.last_save_success_ms.load(Ordering::Relaxed),
             last_save_failure_ms: self.last_save_failure_ms.load(Ordering::Relaxed),
+            journal_attempted: self.journal_attempted.load(Ordering::Relaxed),
+            journal_succeeded: self.journal_succeeded.load(Ordering::Relaxed),
+            journal_failed: self.journal_failed.load(Ordering::Relaxed),
+            journal_skipped_unchanged: self.journal_skipped_unchanged.load(Ordering::Relaxed),
+            journal_delta_bytes_total: self.journal_delta_bytes_total.load(Ordering::Relaxed),
+            last_journal_delta_bytes: self.last_journal_delta_bytes.load(Ordering::Relaxed),
+            last_journal_stored_bytes: self.last_journal_stored_bytes.load(Ordering::Relaxed),
+            last_journal_serialize_ms: self.last_journal_serialize_ms.load(Ordering::Relaxed),
+            last_commit_latency_ms: self.last_commit_latency_ms.load(Ordering::Relaxed),
+            max_commit_latency_ms: self.max_commit_latency_ms.load(Ordering::Relaxed),
+            last_commit_clone_bytes: self.last_commit_clone_bytes.load(Ordering::Relaxed),
+            last_commit_changed_partitions: self
+                .last_commit_changed_partitions
+                .load(Ordering::Relaxed),
+            full_snapshot_serializes: self.full_snapshot_serializes.load(Ordering::Relaxed),
         }
     }
 }

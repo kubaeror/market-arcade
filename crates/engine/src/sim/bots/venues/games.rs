@@ -913,7 +913,8 @@ impl World {
         }
         let day = day_index(now_ms);
         {
-            let state = &mut self.bots.game_demand;
+            let bots = &mut *self.bots;
+            let state = &mut bots.game_demand;
             if state.last_tick != Some(tick) {
                 state.last_tick = Some(tick);
                 state.tick_actions = 0;
@@ -925,8 +926,7 @@ impl World {
             let active: BTreeSet<String> = if !state.actor_days.contains_key(&firm.actor_id)
                 && state.actor_days.len() >= GAME_DEMAND_ACTOR_DAY_MAX
             {
-                self.bots
-                    .bots
+                bots.bots
                     .values()
                     .filter(|bot| bot.is_active())
                     .map(|bot| bot.actor_id.clone())

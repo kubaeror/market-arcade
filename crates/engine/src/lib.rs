@@ -15,6 +15,7 @@ pub mod auto_buy;
 pub mod catalog_index;
 pub mod codes;
 pub mod contacts;
+pub mod cow;
 pub mod credit;
 pub mod economy;
 pub mod error;

@@ -54,7 +54,8 @@ fn legacy_persisted_state_is_disabled_and_cleaned_on_hydration() {
         status: MarketMakerVenueStatus::Active,
         requote_pending: true,
         ..MarketMakerVenueState::default()
-    };
+    }
+    .into();
     world.hydrate_market_maker().expect("legacy cleanup");
     assert!(!world.market_maker.seeded);
     assert_eq!(world.market_maker.status, MarketMakerVenueStatus::Unseeded);

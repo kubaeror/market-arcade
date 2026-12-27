@@ -953,7 +953,7 @@ impl World {
                 }
             }
         }
-        self.agent_actor_index = actor_index;
-        self.agent_alias_index = alias_index;
+        self.agent_actor_index = actor_index.into();
+        self.agent_alias_index = alias_index.into();
     }
 }

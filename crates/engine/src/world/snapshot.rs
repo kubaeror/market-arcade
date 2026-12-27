@@ -703,7 +703,7 @@ impl World {
                 *count = count.saturating_add(1);
             }
         }
-        if let Some(applied) = &self.applied_pricebook {
+        if let Some(applied) = &*self.applied_pricebook {
             if applied.supply_tier_format == 0 {
                 if !self.market.supply_tiers.is_empty() {
                     return Err(WorldError::Snapshot(

@@ -378,7 +378,7 @@ impl World {
         let enabled = self.rules.simulation.population.enabled;
         if !enabled {
             if !self.liquidity.is_default() {
-                self.liquidity = LiquidityState::default();
+                self.liquidity = LiquidityState::default().into();
             }
             return;
         }

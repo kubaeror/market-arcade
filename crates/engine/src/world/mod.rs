@@ -14,6 +14,7 @@ use domain::rng::RngState;
 use crate::catalog_index::CatalogIndex;
 use crate::codes::Code;
 use crate::contacts::ContactDefinition;
+use crate::cow::CowSlot;
 use crate::error::WorldError;
 use crate::exchange::{ExchangeState, OtcState};
 use crate::games::{GamesCatalog, GamesState};
@@ -37,6 +38,7 @@ use crate::wanted::WantedState;
 mod cleanup;
 mod codes;
 mod daily;
+mod delta;
 mod hydration;
 mod init;
 mod portfolio;
@@ -48,6 +50,7 @@ pub mod snapshot;
 mod tradability;
 
 pub use cleanup::NonTradableCleanup;
+pub use delta::{WorldDelta, WorldMarker, WorldRawSnapshot};
 pub use init::*;
 pub use public_profile::{PublicPrintView, PublicProfileView, PublicTitleView};
 pub use retire::{DEFAULT_PURGE_LIMIT, DEFAULT_RETIRED_PROFILE_RETENTION_MS, MAX_PURGE_LIMIT};
@@ -79,7 +82,7 @@ pub struct World {
     /// Real UTC timestamp corresponding to the last clock update.
     pub last_clock_real_ms: i64,
     /// Runtime rules snapshotted from config.
-    pub rules: WorldRules,
+    pub rules: CowSlot<WorldRules>,
     /// Catalog semantic version at world creation/last reset.
     pub catalog_version: String,
     /// Catalog schema version.
@@ -91,7 +94,7 @@ pub struct World {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot_meta: Option<SnapshotMetadata>,
     /// All profiles, including retired ones (kept for history).
-    pub profiles: Vec<Profile>,
+    pub profiles: CowSlot<Vec<Profile>>,
     /// Next profile serial number.
     pub next_profile_serial: u64,
     /// Next session serial number.
@@ -109,7 +112,7 @@ pub struct World {
         default,
         skip_serializing_if = "crate::sim::deadlines::DeadlineState::is_empty"
     )]
-    pub deadlines: crate::sim::deadlines::DeadlineState,
+    pub deadlines: CowSlot<crate::sim::deadlines::DeadlineState>,
     /// Real UTC timestamp when the last session ended.
     #[serde(default)]
     pub session_ended_at_ms: Option<i64>,
@@ -118,144 +121,144 @@ pub struct World {
     pub last_catchup: Option<CatchupRecord>,
     /// Append-only bounded ledger tail.
     #[serde(default)]
-    pub ledger: Vec<LedgerEntry>,
+    pub ledger: CowSlot<Vec<LedgerEntry>>,
     /// Next ledger entry id.
     #[serde(default = "serial_one")]
     pub next_ledger_id: u64,
     /// Operator voucher codes keyed by normalized code.
     #[serde(default)]
-    pub codes: BTreeMap<String, Code>,
+    pub codes: CowSlot<BTreeMap<String, Code>>,
     /// Contact catalogue derived from `contacts.json`.
     #[serde(default)]
-    pub contacts: BTreeMap<ContactId, ContactDefinition>,
+    pub contacts: CowSlot<BTreeMap<ContactId, ContactDefinition>>,
     /// Total ticks processed since world creation.
     #[serde(default)]
     pub ticks_processed: u64,
     /// Bot subsystem placeholder.
     #[serde(default)]
-    pub bots: BotsState,
+    pub bots: CowSlot<BotsState>,
     /// Transient T03 identity pools hydrated from content for procedural
     /// identity generation (never persisted; rebuilt on load).
     #[serde(skip, default)]
-    pub agent_identities: AgentIdentityConfig,
+    pub agent_identities: CowSlot<AgentIdentityConfig>,
     /// Transient O(1) actor id → firm id index (never persisted).
     #[serde(skip, default)]
-    pub(crate) agent_actor_index: BTreeMap<String, String>,
+    pub(crate) agent_actor_index: CowSlot<BTreeMap<String, String>>,
     /// Transient O(1) alias/id → firm id index (never persisted).
     #[serde(skip, default)]
-    pub(crate) agent_alias_index: BTreeMap<String, String>,
+    pub(crate) agent_alias_index: CowSlot<BTreeMap<String, String>>,
     /// Market subsystem placeholder.
     #[serde(default)]
-    pub market: MarketState,
+    pub market: CowSlot<MarketState>,
     /// Sparse backed Market Maker venue state (large virtual-stock worlds
     /// only; omitted from snapshots when never seeded).
     #[serde(
         default,
         skip_serializing_if = "crate::market::MarketMakerVenueState::is_default"
     )]
-    pub market_maker: crate::market::MarketMakerVenueState,
+    pub market_maker: CowSlot<crate::market::MarketMakerVenueState>,
     /// Sparse account-backed liquidity desk state (T35; omitted while default).
     #[serde(
         default,
         skip_serializing_if = "crate::market::LiquidityState::is_default"
     )]
-    pub liquidity: crate::market::LiquidityState,
+    pub liquidity: CowSlot<crate::market::LiquidityState>,
     /// Last applied offline `PriceBook` artifact metadata; `None` when no
     /// pricebook reference has ever been applied (absent files keep the
     /// existing heuristic pricing and snapshot shape unchanged).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub applied_pricebook: Option<crate::market::AppliedPriceBook>,
+    pub applied_pricebook: CowSlot<Option<crate::market::AppliedPriceBook>>,
     /// VAULT730 subsystem placeholder.
     #[serde(default)]
-    pub vault: VaultState,
+    pub vault: CowSlot<VaultState>,
     /// Global Tape history.
     #[serde(default)]
-    pub tape: TapeState,
+    pub tape: CowSlot<TapeState>,
     /// Inventory primitives (instances, stacks, ownership, locks).
     #[serde(default)]
-    pub inventory: InventoryState,
+    pub inventory: CowSlot<InventoryState>,
     /// Conserved world-wide item supply ledger (sparse per-SKU counters and
     /// global unique-instance registry).
     #[serde(default, skip_serializing_if = "SupplyLedger::is_empty")]
-    pub supply_ledger: SupplyLedger,
+    pub supply_ledger: CowSlot<SupplyLedger>,
     /// Sparse per-SKU supply-chain flow counters feeding T42 fundamental
     /// anchors/pressure (omitted from snapshots while empty).
     #[serde(
         default,
         skip_serializing_if = "crate::valuation::FundamentalFlowState::is_empty"
     )]
-    pub fundamentals: crate::valuation::FundamentalFlowState,
+    pub fundamentals: CowSlot<crate::valuation::FundamentalFlowState>,
     /// Transient sparse membership cache of the current Armory rotation offers
     /// (never serialized; rebuilt at init/hydration and rotation rollover).
     #[serde(skip, default)]
-    pub(crate) armory_offer_cache: crate::progression::armory::ArmoryOfferMembership,
+    pub(crate) armory_offer_cache: CowSlot<crate::progression::armory::ArmoryOfferMembership>,
     /// Market Impact Bus buffers and collected signals.
     #[serde(default)]
-    pub mib: MibState,
+    pub mib: CowSlot<MibState>,
     /// Macro hook overriding the trade-lock multiplier (bps); `None` uses
     /// the world rules default (10 000 bps = 1.0x).
     #[serde(default)]
     pub active_trade_lock_multiplier_bps: Option<u64>,
     /// Exchange offers and partner state.
     #[serde(default)]
-    pub exchange: ExchangeState,
+    pub exchange: CowSlot<ExchangeState>,
     /// OTC block trade history.
     #[serde(default)]
-    pub otc: OtcState,
+    pub otc: CowSlot<OtcState>,
     /// Wanted Board ads and fills.
     #[serde(default)]
-    pub wanted: WantedState,
+    pub wanted: CowSlot<WantedState>,
     /// Quiet Desk state.
     #[serde(default)]
-    pub quiet: QuietState,
+    pub quiet: CowSlot<QuietState>,
     /// Lot House lots.
     #[serde(default)]
-    pub lots: LotsState,
+    pub lots: CowSlot<LotsState>,
     /// Finite non-profile actor accounts for secondary venues.
     #[serde(default)]
-    pub venue_accounts: VenueAccountsState,
+    pub venue_accounts: CowSlot<VenueAccountsState>,
     /// Explicit macro ledger: external-sector funding, minted capital and
     /// conservation counters (omitted when default for legacy snapshots).
     #[serde(
         default,
         skip_serializing_if = "crate::economy::EconomyState::is_default"
     )]
-    pub economy: crate::economy::EconomyState,
+    pub economy: CowSlot<crate::economy::EconomyState>,
     /// Progression placeholder.
     #[serde(default)]
-    pub progression: ProgressionState,
+    pub progression: CowSlot<ProgressionState>,
     /// World events placeholder.
     #[serde(default)]
-    pub world_events: WorldEventsState,
+    pub world_events: CowSlot<WorldEventsState>,
     /// Leagues placeholder.
     #[serde(default)]
-    pub leagues: LeaguesState,
+    pub leagues: CowSlot<LeaguesState>,
     /// Predictions placeholder.
     #[serde(default)]
-    pub predictions: PredictionsState,
+    pub predictions: CowSlot<PredictionsState>,
     /// Credit placeholder.
     #[serde(default)]
-    pub credit: CreditState,
+    pub credit: CowSlot<CreditState>,
     /// Office placeholder.
     #[serde(default)]
-    pub office: OfficeState,
+    pub office: CowSlot<OfficeState>,
     /// Profile-scoped trade journal annotations (tags, notes, thesis).
     #[serde(default)]
-    pub trade_journal: crate::trade_journal::TradeJournalState,
+    pub trade_journal: CowSlot<crate::trade_journal::TradeJournalState>,
     /// Persistent player Auto-Buy / Sniper rules (omitted from snapshots when
     /// no rules exist so legacy snapshot shape stays unchanged).
     #[serde(
         default,
         skip_serializing_if = "crate::auto_buy::AutoBuyState::is_empty"
     )]
-    pub auto_buy: crate::auto_buy::AutoBuyState,
+    pub auto_buy: CowSlot<crate::auto_buy::AutoBuyState>,
     /// Bounded server idempotency-response cache for retried mutating
     /// commands; persisted so retries survive restarts.
     #[serde(default)]
-    pub idempotency: crate::idempotency::IdempotencyState,
+    pub idempotency: CowSlot<crate::idempotency::IdempotencyState>,
     /// Most recent Offline Report per profile (bounded, Task 11).
     #[serde(default)]
-    pub offline_reports: BTreeMap<String, crate::sim::offline::OfflineReport>,
+    pub offline_reports: CowSlot<BTreeMap<String, crate::sim::offline::OfflineReport>>,
     /// Chunked offline catch-up progress while catching up (Task 11).
     #[serde(default)]
     pub catchup_progress: Option<crate::sim::catchup::CatchupProgress>,
@@ -266,7 +269,7 @@ pub struct World {
     /// (`instance_id:unlock_at_ms:scope` or `stack:stack_id:unlock_at_ms:scope`;
     /// legacy pre-scope keys are also recognized on load).
     #[serde(default)]
-    pub trade_lock_notified: std::collections::BTreeSet<String>,
+    pub trade_lock_notified: CowSlot<std::collections::BTreeSet<String>>,
     /// Compact catalog metadata index derived from the loaded catalog.
     /// Not persisted: deserialized worlds start empty and
     /// [`World::hydrate_loaded_snapshot`] rebuilds it. Wrapped in `Arc` so
@@ -281,7 +284,7 @@ pub struct World {
     /// Bounded persisted games state; omitted from snapshots while empty so
     /// legacy/empty snapshots remain byte-identical.
     #[serde(default, skip_serializing_if = "GamesState::is_empty")]
-    pub games: GamesState,
+    pub games: CowSlot<GamesState>,
     /// Transient guard suppressing public progression signals during private
     /// Quiet Desk settlements (never serialized).
     #[serde(skip, default)]

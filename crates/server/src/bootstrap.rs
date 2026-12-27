@@ -480,15 +480,18 @@ async fn bootstrap_inner(
         let revision = world.revision;
         (world, revision)
     };
+    let journal_pending = store.journal_len().await.unwrap_or(0) > 0;
     info!(
         catalog_version = %catalog.catalog_version,
         content_version = %content.content_version,
+        journal_pending,
         "loaded catalog and content"
     );
     let restart_pending = world.restart_catchup_pending();
     let fingerprint_value = world.to_snapshot_value()?;
     let fingerprint = snapshot_fingerprint(&fingerprint_value)
         .map_err(|err| BootstrapError::Snapshot(err.to_string()))?;
+    let initial_marker = world.persistence_marker();
     probe_writer_guard(writer_guard.as_ref()).await?;
     let (events, _) = broadcast::channel(256);
     let sse_replay_events = replay_events_from_env();
@@ -518,7 +521,16 @@ async fn bootstrap_inner(
         test_helpers: config.test_helpers,
         save_lock: Arc::new(Mutex::new(())),
         last_saved_revision: Arc::new(AtomicU64::new(last_saved_revision)),
-        last_saved_fingerprint: Arc::new(std::sync::Mutex::new(Some(fingerprint))),
+        // After replaying a non-empty durable journal the in-memory world is
+        // newer than the full-snapshot fingerprint; leave the fingerprint
+        // unknown so the next checkpoint/coalesced tick persists a compacted
+        // full snapshot and prunes journal rows.
+        last_saved_fingerprint: Arc::new(std::sync::Mutex::new(if journal_pending {
+            None
+        } else {
+            Some(fingerprint)
+        })),
+        last_saved_marker: Arc::new(std::sync::Mutex::new(Some(initial_marker))),
         last_persistence_failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         persistence_stats: Arc::new(PersistenceStats::default()),
         tick_persist_interval_ms: config

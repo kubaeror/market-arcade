@@ -41,7 +41,7 @@ async fn floatless_metadata_suppresses_fake_floats_and_exposes_bulk_flags() {
 
     let (owned_id, house_id, trade_id, quiet_id, core_premium_bps) = {
         let mut world = state.world.lock().await;
-        world.inventory = InventoryState::default();
+        world.inventory = InventoryState::default().into();
         let owned_id = world
             .mint_instance(
                 &alice,

@@ -40,7 +40,7 @@ pub async fn status(State(state): State<AppState>) -> Json<MarketDataStatusRespo
     let coverage = loaded
         .map(|loaded| loaded.book.coverage)
         .or_else(|| applied.as_ref().map(|applied| applied.coverage));
-    let entry_counts = if let Some(applied) = &applied {
+    let entry_counts = if let Some(applied) = &*applied {
         PriceBookEntryCountsDto::from_coverage(
             coverage.unwrap_or(applied.coverage),
             applied.catalog_skus,

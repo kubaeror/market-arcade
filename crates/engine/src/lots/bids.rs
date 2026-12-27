@@ -371,9 +371,9 @@ impl crate::world::World {
             let _ = self.settle_due_lot(&lot_id, now);
         }
         // Keep the idempotency set bounded to currently live lots.
-        self.lots.ending_notified.retain(|id| {
-            self.lots
-                .lots
+        let lots = &mut *self.lots;
+        lots.ending_notified.retain(|id| {
+            lots.lots
                 .get(id)
                 .is_some_and(|lot| lot.status == LotStatus::Live)
         });

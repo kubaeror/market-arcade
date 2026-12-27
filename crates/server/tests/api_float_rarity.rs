@@ -46,7 +46,7 @@ async fn float_percentile_badges_are_projected_consistently_across_read_models()
     let (alice_min, alice_top1, alice_none, house_preview, reference_cents) = {
         let mut world = state.world.lock().await;
         // Isolate read models to the instances created by this test.
-        world.inventory = engine::inventory::InventoryState::default();
+        world.inventory = engine::inventory::InventoryState::default().into();
         let alice_min = mint(&mut world, &alice, 100_000);
         let alice_top1 = mint(&mut world, &alice, 101_000);
         let alice_none = mint(&mut world, &alice, 110_010);

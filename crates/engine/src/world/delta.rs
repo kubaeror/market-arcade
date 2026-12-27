@@ -1,0 +1,418 @@
+//! Top-level partition deltas for incremental transactional persistence (T47).
+//!
+//! A [`WorldDelta`] carries only the top-level snapshot fields that changed
+//! between a commit's base world and its trial world, plus a compact copy of
+//! the scalar header fields. It is intentionally a generic JSON object patch
+//! keyed by the exact `World` serde field names so the durable journal and
+//! replay stay schema-versioned through the same codec/migration path as full
+//! snapshots: new top-level `World` fields flow through persistence by being
+//! added to [`World::persistence_marker`]'s partition list (wrapped fields) or
+//! the raw header snapshot (scalar fields). A unit test guards that the
+//! partition list covers every serialized `World` key.
+//!
+//! The patch application is deterministic: `removes` are applied first, then
+//! `sets` are inserted into the snapshot JSON object. Every commit includes
+//! the raw header fields (including the bumped `revision`), so applying a
+//! delta always advances the snapshot's revision and validates the exact
+//! `base_revision -> revision` chain.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::error::WorldError;
+use crate::world::World;
+
+/// Scalar header fields copied by value for change detection/patches.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldRawSnapshot {
+    schema_version: u32,
+    revision: u64,
+    seed: u64,
+    rng: domain::rng::RngState,
+    created_at_ms: i64,
+    world_time_ms: i64,
+    last_clock_real_ms: i64,
+    catalog_version: String,
+    catalog_schema_version: u32,
+    content_version: String,
+    snapshot_meta: Option<super::snapshot::SnapshotMetadata>,
+    next_profile_serial: u64,
+    next_session_serial: u64,
+    active_session: Option<super::init::ActiveSession>,
+    speed: u64,
+    speed_epoch: u64,
+    session_ended_at_ms: Option<i64>,
+    last_catchup: Option<super::init::CatchupRecord>,
+    next_ledger_id: u64,
+    ticks_processed: u64,
+    active_trade_lock_multiplier_bps: Option<u64>,
+    catchup_progress: Option<crate::sim::catchup::CatchupProgress>,
+    last_watchlist_tick: Option<u64>,
+}
+
+/// Cheap marker captured from the live world before cloning a trial.
+///
+/// `cow_ptrs` records the backing allocation identity of every persisted
+/// copy-on-write partition; `raw` captures the scalar header values. Comparing
+/// a trial against this marker detects exactly which persisted partitions
+/// changed without serializing the whole world.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldMarker {
+    cow_generations: Vec<u64>,
+    raw: WorldRawSnapshot,
+}
+
+/// Deterministic top-level JSON patch between two committed world revisions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorldDelta {
+    /// Revision the base snapshot must have for this delta to apply.
+    pub base_revision: u64,
+    /// Revision after applying this delta.
+    pub revision: u64,
+    /// Top-level fields set to a new JSON value.
+    pub sets: BTreeMap<String, Value>,
+    /// Top-level fields removed (skipped/default values in canonical JSON).
+    pub removes: Vec<String>,
+}
+
+fn always_skip<T>(_value: &T) -> bool {
+    false
+}
+
+fn skip_deadlines(value: &crate::sim::deadlines::DeadlineState) -> bool {
+    value.is_empty()
+}
+
+fn skip_market_maker(value: &crate::market::MarketMakerVenueState) -> bool {
+    value.is_default()
+}
+
+fn skip_liquidity(value: &crate::market::LiquidityState) -> bool {
+    value.is_default()
+}
+
+#[allow(clippy::ref_option)]
+fn skip_applied_pricebook(value: &Option<crate::market::AppliedPriceBook>) -> bool {
+    value.is_none()
+}
+
+fn skip_supply_ledger(value: &crate::inventory::SupplyLedger) -> bool {
+    value.is_empty()
+}
+
+fn skip_fundamentals(value: &crate::valuation::FundamentalFlowState) -> bool {
+    value.is_empty()
+}
+
+fn skip_economy(value: &crate::economy::EconomyState) -> bool {
+    value.is_default()
+}
+
+fn skip_auto_buy(value: &crate::auto_buy::AutoBuyState) -> bool {
+    value.is_empty()
+}
+
+fn skip_games(value: &crate::games::GamesState) -> bool {
+    value.is_empty()
+}
+
+/// Expands a callback over every persisted copy-on-write partition.
+///
+/// Keep this list in sync with `World`'s persisted fields; the unit test in
+/// `world::tests` asserts the covered snapshot keys match a fresh world.
+macro_rules! with_persisted_cow_partitions {
+    ($callback:ident, $($prefix:tt)*) => {
+        $callback!($($prefix)*;
+            (rules, always_skip),
+            (profiles, always_skip),
+            (deadlines, skip_deadlines),
+            (ledger, always_skip),
+            (codes, always_skip),
+            (contacts, always_skip),
+            (bots, always_skip),
+            (market, always_skip),
+            (market_maker, skip_market_maker),
+            (liquidity, skip_liquidity),
+            (applied_pricebook, skip_applied_pricebook),
+            (vault, always_skip),
+            (tape, always_skip),
+            (inventory, always_skip),
+            (supply_ledger, skip_supply_ledger),
+            (fundamentals, skip_fundamentals),
+            (mib, always_skip),
+            (exchange, always_skip),
+            (otc, always_skip),
+            (wanted, always_skip),
+            (quiet, always_skip),
+            (lots, always_skip),
+            (venue_accounts, always_skip),
+            (economy, skip_economy),
+            (progression, always_skip),
+            (world_events, always_skip),
+            (leagues, always_skip),
+            (predictions, always_skip),
+            (credit, always_skip),
+            (office, always_skip),
+            (trade_journal, always_skip),
+            (auto_buy, skip_auto_buy),
+            (idempotency, always_skip),
+            (offline_reports, always_skip),
+            (trade_lock_notified, always_skip),
+            (games, skip_games)
+        )
+    };
+}
+
+macro_rules! collect_cow_generations {
+    ($world:ident; $(($field:ident, $skip:path)),* $(,)?) => {
+        vec![$( $world.$field.generation() ),*]
+    };
+}
+
+macro_rules! count_changed_cow {
+    ($world:ident, $marker:ident; $(($field:ident, $skip:path)),* $(,)?) => {{
+        let generations = [$( $world.$field.generation() ),*];
+        let marker_generations = &$marker.cow_generations;
+        generations
+            .iter()
+            .enumerate()
+            .filter(|(index, generation)| marker_generations.get(*index) != Some(*generation))
+            .count()
+    }};
+}
+
+macro_rules! collect_cow_names {
+    ($_marker:tt; $(($field:ident, $skip:path)),* $(,)?) => {
+        vec![$( stringify!($field) ),*]
+    };
+}
+
+macro_rules! collect_cow_patches {
+    ($world:ident, $marker:ident, $sets:ident, $removes:ident; $(($field:ident, $skip:path)),* $(,)?) => {{
+        let mut index = 0_usize;
+        $(
+            {
+                if $marker.cow_generations.get(index) != Some(&$world.$field.generation()) {
+                    let name = stringify!($field).to_string();
+                    if $skip(&*$world.$field) {
+                        $removes.push(name);
+                    } else {
+                        let value = serde_json::to_value(&*$world.$field)
+                            .map_err(|err| WorldError::Snapshot(err.to_string()))?;
+                        $sets.insert(name, value);
+                    }
+                }
+                index += 1;
+            }
+        )*
+        let _ = index;
+    }};
+}
+
+impl World {
+    /// Declares the full set of persisted top-level snapshot keys handled by
+    /// the delta journal (copy-on-write partitions plus raw header fields).
+    /// Later tasks adding persisted `World` fields must add them to the COW
+    /// partition list or raw header map so deltas/checkpoints stay complete.
+    #[must_use]
+    pub fn persisted_snapshot_field_names() -> Vec<&'static str> {
+        let mut names = with_persisted_cow_partitions!(collect_cow_names, ());
+        names.extend_from_slice(&[
+            "schema_version",
+            "revision",
+            "seed",
+            "rng",
+            "created_at_ms",
+            "world_time_ms",
+            "last_clock_real_ms",
+            "catalog_version",
+            "catalog_schema_version",
+            "content_version",
+            "snapshot_meta",
+            "next_profile_serial",
+            "next_session_serial",
+            "active_session",
+            "speed",
+            "speed_epoch",
+            "session_ended_at_ms",
+            "last_catchup",
+            "next_ledger_id",
+            "ticks_processed",
+            "active_trade_lock_multiplier_bps",
+            "catchup_progress",
+            "last_watchlist_tick",
+        ]);
+        names
+    }
+
+    fn raw_snapshot(&self) -> WorldRawSnapshot {
+        WorldRawSnapshot {
+            schema_version: self.schema_version,
+            revision: self.revision,
+            seed: self.seed,
+            rng: self.rng,
+            created_at_ms: self.created_at_ms,
+            world_time_ms: self.world_time_ms,
+            last_clock_real_ms: self.last_clock_real_ms,
+            catalog_version: self.catalog_version.clone(),
+            catalog_schema_version: self.catalog_schema_version,
+            content_version: self.content_version.clone(),
+            snapshot_meta: self.snapshot_meta.clone(),
+            next_profile_serial: self.next_profile_serial,
+            next_session_serial: self.next_session_serial,
+            active_session: self.active_session.clone(),
+            speed: self.speed,
+            speed_epoch: self.speed_epoch,
+            session_ended_at_ms: self.session_ended_at_ms,
+            last_catchup: self.last_catchup,
+            next_ledger_id: self.next_ledger_id,
+            ticks_processed: self.ticks_processed,
+            active_trade_lock_multiplier_bps: self.active_trade_lock_multiplier_bps,
+            catchup_progress: self.catchup_progress.clone(),
+            last_watchlist_tick: self.last_watchlist_tick,
+        }
+    }
+
+    /// Captures partition identities and scalar header values for later
+    /// [`World::delta_since`] detection. Cheap: no serialization or deep copy.
+    #[must_use]
+    pub fn persistence_marker(&self) -> WorldMarker {
+        WorldMarker {
+            cow_generations: with_persisted_cow_partitions!(collect_cow_generations, self),
+            raw: self.raw_snapshot(),
+        }
+    }
+
+    /// Builds the deterministic top-level delta from `marker` to `self`.
+    ///
+    /// Returns `None` when no persisted field changed. If only volatile state
+    /// changed while `revision <= last_saved_revision`, the revision is bumped
+    /// with [`World::bump_revision_for_persistence`] (same optimistic revision
+    /// contract as full snapshot preparation) and included in the delta.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::Snapshot`] if a changed partition cannot be
+    /// serialized to JSON.
+    pub fn delta_since(
+        &mut self,
+        marker: &WorldMarker,
+        last_saved_revision: u64,
+    ) -> Result<Option<WorldDelta>, WorldError> {
+        let cow_changed = with_persisted_cow_partitions!(count_changed_cow, self, marker);
+        let raw_changed = self.raw_snapshot() != marker.raw;
+        if cow_changed == 0 && !raw_changed {
+            return Ok(None);
+        }
+        if self.revision <= last_saved_revision {
+            self.bump_revision_for_persistence(last_saved_revision);
+        }
+        let mut sets = BTreeMap::new();
+        let mut removes = Vec::new();
+        with_persisted_cow_partitions!(collect_cow_patches, self, marker, sets, removes);
+        self.insert_raw_patches(&mut sets, &mut removes)?;
+        if sets.is_empty() && removes.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(WorldDelta {
+            base_revision: marker.raw.revision,
+            revision: self.revision,
+            sets,
+            removes,
+        }))
+    }
+
+    fn insert_raw_patches(
+        &self,
+        sets: &mut BTreeMap<String, Value>,
+        removes: &mut Vec<String>,
+    ) -> Result<(), WorldError> {
+        macro_rules! set_raw {
+            ($name:literal, $value:expr) => {{
+                let value = serde_json::to_value($value)
+                    .map_err(|err| WorldError::Snapshot(err.to_string()))?;
+                sets.insert($name.to_string(), value);
+            }};
+        }
+        set_raw!("schema_version", &self.schema_version);
+        set_raw!("revision", &self.revision);
+        set_raw!("seed", &self.seed);
+        set_raw!("rng", &self.rng);
+        set_raw!("created_at_ms", &self.created_at_ms);
+        set_raw!("world_time_ms", &self.world_time_ms);
+        set_raw!("last_clock_real_ms", &self.last_clock_real_ms);
+        set_raw!("catalog_version", &self.catalog_version);
+        set_raw!("catalog_schema_version", &self.catalog_schema_version);
+        set_raw!("content_version", &self.content_version);
+        if let Some(meta) = &self.snapshot_meta {
+            set_raw!("snapshot_meta", meta);
+        } else {
+            removes.push("snapshot_meta".to_string());
+        }
+        set_raw!("next_profile_serial", &self.next_profile_serial);
+        set_raw!("next_session_serial", &self.next_session_serial);
+        set_raw!("active_session", &self.active_session);
+        set_raw!("speed", &self.speed);
+        if self.speed_epoch == 0 {
+            removes.push("speed_epoch".to_string());
+        } else {
+            set_raw!("speed_epoch", &self.speed_epoch);
+        }
+        set_raw!("session_ended_at_ms", &self.session_ended_at_ms);
+        set_raw!("last_catchup", &self.last_catchup);
+        set_raw!("next_ledger_id", &self.next_ledger_id);
+        set_raw!("ticks_processed", &self.ticks_processed);
+        set_raw!(
+            "active_trade_lock_multiplier_bps",
+            &self.active_trade_lock_multiplier_bps
+        );
+        set_raw!("catchup_progress", &self.catchup_progress);
+        set_raw!("last_watchlist_tick", &self.last_watchlist_tick);
+        Ok(())
+    }
+
+    /// Applies `delta` to a full snapshot JSON value in place, validating the
+    /// base/revision chain and resulting `revision` field.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::Snapshot`] when the base value is not an object,
+    /// has a different revision than `delta.base_revision`, or the resulting
+    /// revision does not match `delta.revision`.
+    pub fn apply_delta_value(value: &mut Value, delta: &WorldDelta) -> Result<(), WorldError> {
+        let Some(object) = value.as_object_mut() else {
+            return Err(WorldError::Snapshot(
+                "delta base snapshot is not a JSON object".to_string(),
+            ));
+        };
+        let current_revision = object.get("revision").and_then(Value::as_u64);
+        if current_revision != Some(delta.base_revision) {
+            return Err(WorldError::Snapshot(format!(
+                "delta base revision mismatch: snapshot has {current_revision:?}, delta expects {}",
+                delta.base_revision
+            )));
+        }
+        for name in &delta.removes {
+            object.remove(name);
+        }
+        for (name, patch) in &delta.sets {
+            object.insert(name.clone(), patch.clone());
+        }
+        let applied_revision = object.get("revision").and_then(Value::as_u64);
+        if applied_revision != Some(delta.revision) {
+            return Err(WorldError::Snapshot(format!(
+                "delta result revision mismatch: got {applied_revision:?}, expected {}",
+                delta.revision
+            )));
+        }
+        if delta.revision <= delta.base_revision {
+            return Err(WorldError::Snapshot(format!(
+                "delta revision {} must be newer than base {}",
+                delta.revision, delta.base_revision
+            )));
+        }
+        Ok(())
+    }
+}

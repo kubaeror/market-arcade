@@ -25,7 +25,7 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 | --- | --- | --- |
 | `crates/domain` | Zero-I/O vocabulary and parsing: `Money` (i64 cents), `Bps`/`Micro` checked integer math, seeded `RngState`/`StreamRng`, enums (`Difficulty`, `Wallet`, `Venue`, `ContactId`, lock/objective/venue kinds), catalog/content/pricebook/games JSON schemas and validators, structured `DomainError`. No filesystem or network access. | `money.rs`, `rng.rs`, `catalog.rs`, `pricebook.rs`, `games.rs`, `config.rs`, `content/` (config, contacts, quests, events, office, firms schema), `enums/`, `error.rs` |
 | `crates/engine` | Pure deterministic game systems over one serializable `World`. All economic rules, matching, valuation, progression, bots and world events live here; every mutation is a public engine operation returning typed results/errors. | `world/` (`init.rs` world rules + initialization, `profiles.rs`, `session.rs`, `codes.rs`, `mod.rs`), `market/` (book/orders/ladder/iceberg/basket/matching/settlement/valuation hooks, candles, tape), `vault/` (pricing, intake, meta, promos, house, checkout, buyback, seed), `inventory/` (instances/stacks/escrow/locks/lockers/moves/rules/watchlist), `items/` (containers, trade-up, stickers, provenance/certification), `exchange/` (offers/OTC/partners/trade inventory query/shop trade, rich seed/backfill), `wanted/`, `quiet/` (books/indications/deals/leak/tick), `lots/` (bundle/auction/liquidation settlement), `contacts.rs`, `progression/` (contacts/trust/perks, campaign/paths, quests evaluators/rewards, achievements, Armory, events), `world_events/` (director/calendar/macro, news/Gazette/wires/rumors, rivals/challenges, analyst, leagues), `predictions/` (CPMM/tick/resolve/trade), `credit/` (Lombard/accrual/margin/liquidation), `office/`, `games/` (catalog, state, cases, upgrader, battles, results, progression, leaderboards, alerts, prizes, read_models, validation, value), `sim.rs` + `sim/` (bots, regimes/whale/float, catch-up, offline report, watchlist), `mib.rs`, `tape.rs`, `valuation*.rs`, `venues*.rs`, `catalog_index.rs`, `subsystems.rs`, `profile.rs`, `ledger.rs`, `codes.rs`, `error.rs` |
-| `crates/persistence` | Versioned compact snapshot store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`, `acquire_writer_guard`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state BYTEA)` storing the deterministic compressed snapshot envelope; `codec.rs` owns the `V730SNAP` format header (envelope format/schema version, revision, lengths, FNV-1a fingerprint, CRC-32 checksum, zstd payload); `PgWriterLock` / `WriterGuard` enforce one PostgreSQL writer via a fixed database-scoped session advisory lock on a dedicated pooled connection held for the process lifetime (health probe/keepalive, release/close-on-drop). Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `codec.rs`, `db.rs`, `postgres.rs`, `store.rs`, `writer_lock.rs`, `migrations/`, `error.rs` |
+| `crates/persistence` | Versioned compact snapshot store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`, `acquire_writer_guard`, plus the durable delta journal extension `supports_journal`/`append_delta`/`load_journal`/`journal_len`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state BYTEA)` storing the deterministic compressed snapshot envelope and `world_journal(revision, base_revision, saved_at, state BYTEA)` storing `V730DLTA` delta envelopes; `codec.rs` owns the `V730SNAP` format header (envelope format/schema version, revision, lengths, FNV-1a fingerprint, CRC-32 checksum, zstd payload) and `delta.rs` the delta envelope; `PgWriterLock` / `WriterGuard` enforce one PostgreSQL writer via a fixed database-scoped session advisory lock on a dedicated pooled connection held for the process lifetime (health probe/keepalive, release/close-on-drop). Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `codec.rs`, `delta.rs`, `db.rs`, `postgres.rs`, `store.rs`, `writer_lock.rs`, `migrations/`, `error.rs` |
 | `crates/server` | Thin Axum transport: fail-closed bootstrap (a configured `DATABASE_URL` must connect, acquire the exclusive writer guard and migrate or startup aborts; `MemoryWorldStore` only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` dev/E2E opt-in and has no cross-process guard), env validation/config (`config.rs`), runtime hardening (`hardening.rs`), structured logs/request IDs/access logs and public `/api/metrics` + `/api/client-errors` (`observability.rs`, `trace.rs`), wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, writer-lock keepalive, off-lock snapshot serialization and coalesced tick persistence (`snapshot.rs`), revisioned SSE hub with epoch IDs/replay/resync (`sse.rs`), static `/images/*`, optional offline PriceBook loader (`pricebook.rs`; fail-closed validation, no network, no hot reload), operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`; `reset` takes the same writer lock), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `pricebook.rs`, `config.rs`, `hardening.rs`, `observability.rs`, `trace.rs`, `app.rs`, `state.rs`, `snapshot.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, market_data, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, games, operator, world, profiles, portfolio, session, codes, health, metrics, client_errors, test_helpers) |
 | `crates/importer` | Developer/runtime-free tooling: CS2 catalog builder and image cache, content pack generator, PriceBook offline importer/validator (`import-pricebook`, `validate-pricebook`; see `docs/PRICEBOOK.md`), games artifact generator/validator/docs (`gen-games`, `validate-games`; see `docs/GAMES.md`), validators (`validate`, `validate-content`), docs generators, and the headless balance harness (`harness`). Network access exists only in `import-catalog` and `import-pricebook`. | `import.rs`, `source.rs`, `selection.rs`, `builder/`, `pricing.rs`, `drop_tables.rs`, `images.rs`, `fetch.rs`, `pricebook.rs`, `games/` (blueprint/generate/validate/docs/progression), `docs.rs`, `validate/`, `content/` (generate/validate), `harness/` (agent/stress/report) |
 | `web/` | Frontend (Tasks 13–17) React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + React Router; renders API data only, formats USD on the client, SSE live updates, route-level code splitting. Pages for Market, VAULT730, Inventory/Container Bay/Lockers/Trade-Up/Stickers/Provenance, Exchange/Wanted/Quiet/Lot House, Network/Quests/Paths/Jobs/Armory, Predictions/Credit/Office, Newsroom/Gazette/Wires, Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Games Arcade (hub/cases/upgrader/battles/history/progression/leaderboards), Operator Control Room and Offline Report. Vitest component tests in `web/src/`, Playwright specs in `web/e2e/`. | `web/src/` |
@@ -422,6 +422,89 @@ synthetic baseline only for genuinely unmaterialized SKUs.
   consistency, and lock-scope consistency: concrete `market`/`non_market`
   scopes require a complete lock record; legacy missing `lock_scope` decodes
   as `both` and is omitted on serialize to preserve previous snapshot bytes).
+### Transactional COW commits and durable delta journal (T47)
+
+- **Copy-on-write world partitions:** `engine::cow::CowSlot<T>` wraps every
+  persisted top-level `World` collection/subsystem state in `Arc<T>` with a
+  mutation generation counter; `World::clone` is a shallow reference-count
+  copy and `DerefMut` copies only the touched partition (`Arc::make_mut`) and
+  bumps its generation. `World::persistence_marker` captures those
+  generations plus a clone of the scalar header fields; `World::delta_since`
+  compares a trial against the marker without serializing the full world.
+  `WorldDelta` is a deterministic top-level JSON object patch (`sets`/
+  `removes`, `base_revision`/`revision`) and `World::apply_delta_value`
+  validates the exact revision chain. Transient `#[serde(skip)]` fields are
+  excluded from journal deltas.
+- **Hot commit path:** `commit_mutation_if` / `commit_idempotent_mutation`
+  clone the trial shallowly under `save_lock`, release the world mutex, apply
+  the command, build/encode the delta on Tokio's blocking pool
+  (`server/src/snapshot/delta.rs`), then call `WorldStore::append_delta`.
+  The durable journal append is the commit point: it is atomic and
+  optimistic-revision checked (`base_revision` must equal the latest
+  checkpoint/journal revision, `revision` must be strictly newer); on failure
+  the trial is discarded so live balances/orders/profiles/revision and the
+  idempotency cache remain byte-identical to the pre-request state and
+  readiness fails. Only after a successful append are bookkeeping, readiness
+  and the world swap updated. Readers keep observing the prior live world
+  until swap; a cancelled post-append task heals on the next commit because
+  live/stored revision mismatch falls back to a full snapshot save.
+  Collisions with `last_saved_revision` (unsaved direct state or cancellation)
+  also use the legacy full-snapshot fallback; stores that do not implement
+  `supports_journal` (test wrappers, custom backends) transparently keep the
+  legacy path.
+- **Delta envelope and journal table:** `persistence::delta` owns the
+  deterministic compressed `V730DLTA` envelope (60-byte header: magic,
+  envelope format `1`, zstd codec `1`, flags `0`, snapshot schema version,
+  revision, base revision, uncompressed/compressed lengths, FNV-1a
+  fingerprint, CRC-32; zstd payload). SQLx migration
+  `0003_world_journal.sql` adds `world_journal` keyed by `revision` with
+  `base_revision`, `saved_at` and `state BYTEA`; PostgreSQL appends run in a
+  transaction that locks the checkpoint row, validates the latest
+  checkpoint/journal revision and rejects stale/duplicate revisions.
+  `MemoryWorldStore` implements the identical chain semantics for tests/dev.
+- **Materialization, crash recovery and compaction:** `WorldStore::load`
+  materializes the latest `world_state` checkpoint plus journal rows newer
+  than its revision in ascending order, validating envelope checksum/schema,
+  row-vs-envelope revisions and contiguous `base_revision == previous
+  revision`; corrupt/truncated rows or chain gaps return structured
+  `StoreError::SnapshotCodec` / `StoreError::Journal` and fail bootstrap
+  closed without modifying durable rows. On bootstrap with pending journal
+  rows the in-memory fingerprint is left unknown so the next checkpoint
+  compacts. `persist_checkpoint` writes a revision-neutral compressed full
+  snapshot through `save_checkpoint` and atomically prunes journal rows
+  `<= revision` (also in `save`/`save_checkpoint`/`replace` transactions);
+  operator reset (`replace_world`/`WorldStore::replace`) replaces the
+  checkpoint and clears all journal rows atomically. `persist_world` remains
+  strict: an unchanged world (matching `last_saved_marker`) is a no-op that
+  does not rewrite the row, while coalesced tick persistence compacts a
+  pending journal on its bounded cadence (20 folded requests -> one full
+  snapshot serialize). Legacy stores still use off-executor full snapshots.
+- **Durability policy:** journal commits are synchronously durable before the
+  HTTP response returns or the live world swaps (no returned-mutation
+  durability window); full checkpoints are periodic/off-executor and
+  revision-neutral when compacting. Idempotency cache entries are part of the
+  same trial delta, so cache insert and mutation commit atomically and
+  survive restart; replays append nothing.
+- **Counters (`/api/metrics` persistence snapshot):**
+  `journal_attempted`, `journal_succeeded`, `journal_failed`,
+  `journal_skipped_unchanged`, `journal_delta_bytes_total`,
+  `last_journal_delta_bytes`, `last_journal_stored_bytes`,
+  `last_journal_serialize_ms`, `last_commit_latency_ms`,
+  `max_commit_latency_ms`, `last_commit_clone_bytes` (shallow
+  `size_of::<World>()` header copy), `last_commit_changed_partitions` and
+  `full_snapshot_serializes` (full encodes only), alongside existing
+  save/lock/tick counters for checkpoints and fallbacks.
+- **Extension contract:** later tasks adding persisted `World` state must add
+  the field to the COW partition list in `engine/src/world/delta.rs`
+  (`with_persisted_cow_partitions!`) with its serde skip predicate, or to the
+  raw header snapshot + `insert_raw_patches` + `persisted_snapshot_field_names`
+  for scalar fields; `transaction_perf` asserts every key of a serialized
+  world is declared, and delta/checkpoint roundtrips use the same snapshot
+  schema/migration codec. New large state should use `CowSlot` so trial clones
+  stay shallow and only changed partitions are serialized/appended.
+
+### Platform-scoped trade locks
+
 - **Platform-scoped trade locks:** Platform 1 is the Market order book;
   Platform 2 is VAULT730 and every other venue (Vault checkout/buyback, Shop
   trade, Exchange/Trade, OTC, Quiet Desk, Lot House, Wanted Board, Credit,

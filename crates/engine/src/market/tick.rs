@@ -246,16 +246,17 @@ impl crate::world::World {
             valuation::apply_shock(state, delta_bps, config);
             state.reference_price_cents
         };
-        let Some(seed) = self.market.seeds.get(sku) else {
+        let market = &mut *self.market;
+        let Some(seed) = market.seeds.get(sku).cloned() else {
             return Ok(reference);
         };
         let (best_bid, best_ask) = match books {
             Some(books) => books.get(sku).copied().unwrap_or((None, None)),
-            None => valuation::top_of_book(&self.market, sku, None),
+            None => valuation::top_of_book(market, sku, None),
         };
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(self.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
-        if let Some(state) = self.market.skus.get_mut(sku) {
+        if let Some(state) = market.skus.get_mut(sku) {
             if state.fvm_update_tick != tick_index {
                 state.fvm_update_tick = tick_index;
                 state.fvm_tick_start_cents = state.fvm_cents.max(1);

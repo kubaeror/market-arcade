@@ -10,6 +10,7 @@ use tokio::sync::Mutex;
 use crate::codec::{
     decode_snapshot_value, decode_world_snapshot, encode_snapshot_envelope, inspect_snapshot,
 };
+use crate::delta::{StoredDelta, apply_delta_to_value, inspect_delta};
 use crate::error::StoreError;
 use crate::writer_lock::WriterGuard;
 
@@ -175,6 +176,34 @@ pub trait WorldStore: Send + Sync {
         Ok(true)
     }
 
+    /// Whether this backend implements the durable incremental delta journal.
+    /// Backends returning `false` keep the legacy full-snapshot commit path.
+    fn supports_journal(&self) -> bool {
+        false
+    }
+
+    /// Atomically appends one committed mutation delta to the durable journal.
+    ///
+    /// The store must require `delta.base_revision` to equal the latest
+    /// committed revision (checkpoint or last journal row) and reject
+    /// duplicates/retries with [`StoreError::RevisionConflict`] without
+    /// modifying state. Successful appends become durable before returning.
+    async fn append_delta(&self, delta: StoredDelta) -> Result<(), StoreError> {
+        let _ = delta;
+        Err(StoreError::JournalUnsupported)
+    }
+
+    /// Returns the retained journal rows (oldest first) for diagnostics and
+    /// tests; materialized state is available through [`WorldStore::load`].
+    async fn load_journal(&self) -> Result<Vec<StoredDelta>, StoreError> {
+        Err(StoreError::JournalUnsupported)
+    }
+
+    /// Number of retained journal rows (0 when no journal is present).
+    async fn journal_len(&self) -> Result<usize, StoreError> {
+        Ok(0)
+    }
+
     /// Acquires this store backend's exclusive writer guard.
     ///
     /// PostgreSQL returns a held session-level advisory lock guard; the
@@ -188,7 +217,65 @@ pub trait WorldStore: Send + Sync {
 /// In-memory snapshot store for tests and database-less local runs.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryWorldStore {
-    inner: Arc<Mutex<Option<StoredWorld>>>,
+    inner: Arc<Mutex<MemoryStoreState>>,
+}
+
+#[derive(Debug, Default)]
+struct MemoryStoreState {
+    snapshot: Option<StoredWorld>,
+    journal: Vec<StoredDelta>,
+}
+
+impl MemoryStoreState {
+    fn latest_revision(&self) -> Option<u64> {
+        let snapshot_revision = self.snapshot.as_ref().map(|snapshot| snapshot.revision);
+        let journal_revision = self.journal.last().map(|row| row.revision);
+        match (snapshot_revision, journal_revision) {
+            (Some(left), Some(right)) => Some(left.max(right)),
+            (Some(only), None) | (None, Some(only)) => Some(only),
+            (None, None) => None,
+        }
+    }
+
+    fn materialize(&self) -> Result<Option<StoredWorld>, StoreError> {
+        let Some(base) = self.snapshot.as_ref() else {
+            if self.journal.is_empty() {
+                return Ok(None);
+            }
+            return Err(StoreError::Journal(
+                "journal rows exist without a baseline snapshot".to_string(),
+            ));
+        };
+        if self.journal.is_empty() {
+            return Ok(Some(base.clone()));
+        }
+        let mut value = base.decoded_value()?;
+        let mut revision = base.revision;
+        let mut saved_at_ms = base.saved_at_ms;
+        for row in &self.journal {
+            if row.revision <= base.revision {
+                continue;
+            }
+            let delta = row.decoded_delta()?;
+            if delta.base_revision != revision {
+                return Err(StoreError::Journal(format!(
+                    "journal chain gap: expected base revision {revision}, row {} has base {}",
+                    delta.revision, delta.base_revision
+                )));
+            }
+            apply_delta_to_value(&mut value, &delta)?;
+            revision = delta.revision;
+            saved_at_ms = row.saved_at_ms;
+        }
+        let materialized = StoredWorld::from_world_value(value, saved_at_ms)?;
+        if materialized.revision != revision {
+            return Err(StoreError::Journal(format!(
+                "materialized revision {} disagrees with chain revision {revision}",
+                materialized.revision
+            )));
+        }
+        Ok(Some(materialized))
+    }
 }
 
 impl MemoryWorldStore {
@@ -202,58 +289,103 @@ impl MemoryWorldStore {
     #[must_use]
     pub fn with_snapshot(snapshot: StoredWorld) -> Self {
         Self {
-            inner: Arc::new(Mutex::new(Some(snapshot))),
+            inner: Arc::new(Mutex::new(MemoryStoreState {
+                snapshot: Some(snapshot),
+                journal: Vec::new(),
+            })),
         }
     }
 
-    /// Current snapshot clone, if any.
+    /// Current materialized snapshot (baseline checkpoint plus journal replay).
     pub async fn peek(&self) -> Option<StoredWorld> {
-        self.inner.lock().await.clone()
+        self.inner.lock().await.materialize().ok().flatten()
     }
 }
 
 #[async_trait]
 impl WorldStore for MemoryWorldStore {
+    fn supports_journal(&self) -> bool {
+        true
+    }
+
     async fn load(&self) -> Result<Option<StoredWorld>, StoreError> {
-        Ok(self.inner.lock().await.clone())
+        self.inner.lock().await.materialize()
     }
 
     async fn save(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
         let mut guard = self.inner.lock().await;
-        if let Some(existing) = guard.as_ref()
-            && existing.revision >= snapshot.revision
+        if let Some(latest) = guard.latest_revision()
+            && latest >= snapshot.revision
         {
             return Err(StoreError::RevisionConflict {
-                stored: Some(existing.revision),
+                stored: Some(latest),
                 attempted: snapshot.revision,
             });
         }
-        *guard = Some(snapshot);
+        guard.snapshot = Some(snapshot);
+        guard.journal.clear();
         Ok(())
     }
 
     async fn save_checkpoint(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
         let mut guard = self.inner.lock().await;
-        if let Some(existing) = guard.as_ref()
-            && existing.revision > snapshot.revision
+        if let Some(latest) = guard.latest_revision()
+            && latest > snapshot.revision
         {
             return Err(StoreError::RevisionConflict {
-                stored: Some(existing.revision),
+                stored: Some(latest),
                 attempted: snapshot.revision,
             });
         }
-        *guard = Some(snapshot);
+        guard.snapshot = Some(snapshot.clone());
+        guard.journal.retain(|row| row.revision > snapshot.revision);
         Ok(())
     }
 
     async fn replace(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
-        *self.inner.lock().await = Some(snapshot);
+        let mut guard = self.inner.lock().await;
+        guard.snapshot = Some(snapshot);
+        guard.journal.clear();
         Ok(())
     }
 
     async fn clear(&self) -> Result<(), StoreError> {
-        *self.inner.lock().await = None;
+        let mut guard = self.inner.lock().await;
+        guard.snapshot = None;
+        guard.journal.clear();
         Ok(())
+    }
+
+    async fn append_delta(&self, delta: StoredDelta) -> Result<(), StoreError> {
+        let meta = inspect_delta(&delta.state)?;
+        if meta.revision != delta.revision || meta.base_revision != delta.base_revision {
+            return Err(StoreError::RevisionConflict {
+                stored: Some(meta.revision),
+                attempted: delta.revision,
+            });
+        }
+        let mut guard = self.inner.lock().await;
+        let Some(latest) = guard.latest_revision() else {
+            return Err(StoreError::Journal(
+                "cannot append a delta before the baseline snapshot exists".to_string(),
+            ));
+        };
+        if delta.base_revision != latest || delta.revision <= latest {
+            return Err(StoreError::RevisionConflict {
+                stored: Some(latest),
+                attempted: delta.revision,
+            });
+        }
+        guard.journal.push(delta);
+        Ok(())
+    }
+
+    async fn load_journal(&self) -> Result<Vec<StoredDelta>, StoreError> {
+        Ok(self.inner.lock().await.journal.clone())
+    }
+
+    async fn journal_len(&self) -> Result<usize, StoreError> {
+        Ok(self.inner.lock().await.journal.len())
     }
 }
 
@@ -261,7 +393,7 @@ impl WorldStore for MemoryWorldStore {
 mod tests {
     use serde_json::json;
 
-    use super::{MemoryWorldStore, StoredWorld, WorldStore};
+    use super::{MemoryWorldStore, StoredDelta, StoredWorld, WorldStore};
     use crate::error::StoreError;
 
     fn snapshot(revision: u64) -> StoredWorld {
@@ -338,6 +470,166 @@ mod tests {
         assert!(store.seed(snapshot(1)).await.unwrap());
         assert!(!store.seed(snapshot(2)).await.unwrap());
         assert_eq!(store.load().await.unwrap().unwrap().revision, 1);
+    }
+
+    fn journal_delta(base: u64, revision: u64, value: i64) -> StoredDelta {
+        let mut sets = std::collections::BTreeMap::new();
+        sets.insert("revision".to_string(), json!(revision));
+        sets.insert("value".to_string(), json!(value));
+        let delta = engine::world::WorldDelta {
+            base_revision: base,
+            revision,
+            sets,
+            removes: Vec::new(),
+        };
+        StoredDelta::from_world_delta(
+            &delta,
+            engine::world::WORLD_SCHEMA_VERSION,
+            1_000 + i64::try_from(revision).unwrap_or(i64::MAX),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn journal_appends_materialize_and_prune_on_checkpoint_replace_clear() {
+        let store = MemoryWorldStore::new();
+        assert!(store.supports_journal());
+        let base = StoredWorld::from_world_value(
+            json!({
+                "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+                "revision": 1,
+                "value": 1
+            }),
+            1000,
+        )
+        .unwrap();
+        store.save(base).await.unwrap();
+        store.append_delta(journal_delta(1, 2, 2)).await.unwrap();
+        store.append_delta(journal_delta(2, 3, 3)).await.unwrap();
+        assert_eq!(store.load_journal().await.unwrap().len(), 2);
+        let loaded = store.load().await.unwrap().unwrap();
+        assert_eq!(loaded.revision, 3);
+        let value = loaded.decoded_value().unwrap();
+        assert_eq!(value["revision"], json!(3));
+        assert_eq!(value["value"], json!(3));
+
+        let stale = store
+            .append_delta(journal_delta(2, 4, 4))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            stale,
+            StoreError::RevisionConflict {
+                stored: Some(3),
+                attempted: 4
+            }
+        ));
+        assert_eq!(store.load_journal().await.unwrap().len(), 2);
+
+        // Direct save/checkpoint below journal tip is rejected; checkpoint at
+        // the tip writes a full row and prunes the journal atomically.
+        let stale_save = store
+            .save(
+                StoredWorld::from_world_value(
+                    json!({"schema_version": engine::world::WORLD_SCHEMA_VERSION, "revision": 3}),
+                    1000,
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            stale_save,
+            StoreError::RevisionConflict {
+                stored: Some(3),
+                ..
+            }
+        ));
+        let checkpoint = StoredWorld::from_world_value(
+            json!({
+                "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+                "revision": 3,
+                "value": 3
+            }),
+            2000,
+        )
+        .unwrap();
+        store.save_checkpoint(checkpoint).await.unwrap();
+        assert_eq!(store.load_journal().await.unwrap().len(), 0);
+        assert_eq!(store.load().await.unwrap().unwrap().revision, 3);
+
+        store.append_delta(journal_delta(3, 4, 4)).await.unwrap();
+        assert_eq!(store.load_journal().await.unwrap().len(), 1);
+        let replacement = StoredWorld::from_world_value(
+            json!({
+                "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+                "revision": 1,
+                "value": 99
+            }),
+            3000,
+        )
+        .unwrap();
+        store.replace(replacement).await.unwrap();
+        assert_eq!(store.load_journal().await.unwrap().len(), 0);
+        assert_eq!(
+            store
+                .load()
+                .await
+                .unwrap()
+                .unwrap()
+                .decoded_value()
+                .unwrap()["value"],
+            json!(99)
+        );
+
+        store.append_delta(journal_delta(1, 2, 5)).await.unwrap();
+        assert_eq!(store.load().await.unwrap().unwrap().revision, 2);
+        store.clear().await.unwrap();
+        assert!(store.load().await.unwrap().is_none());
+        assert_eq!(store.load_journal().await.unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn corrupt_or_discontinuous_journal_errors_without_advancing() {
+        let store = MemoryWorldStore::new();
+        let base = StoredWorld::from_world_value(
+            json!({
+                "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+                "revision": 1,
+                "value": 1
+            }),
+            1000,
+        )
+        .unwrap();
+        store.save(base).await.unwrap();
+        store.append_delta(journal_delta(1, 2, 2)).await.unwrap();
+        store.append_delta(journal_delta(2, 3, 3)).await.unwrap();
+        {
+            let mut guard = store.inner.lock().await;
+            guard.journal[1].state[0] ^= 0xFF;
+        }
+        let err = store.load().await.unwrap_err();
+        assert!(
+            matches!(err, StoreError::SnapshotCodec(_) | StoreError::Journal(_)),
+            "{err:?}"
+        );
+        let mut guard = store.inner.lock().await;
+        guard.journal[1].state[0] ^= 0xFF;
+        guard.journal.remove(0);
+        drop(guard);
+        let err = store.load().await.unwrap_err();
+        assert!(matches!(err, StoreError::Journal(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn append_without_baseline_is_rejected() {
+        let store = MemoryWorldStore::new();
+        let err = store
+            .append_delta(journal_delta(1, 2, 2))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StoreError::Journal(_)), "{err:?}");
+        assert_eq!(store.load_journal().await.unwrap().len(), 0);
     }
 
     #[test]

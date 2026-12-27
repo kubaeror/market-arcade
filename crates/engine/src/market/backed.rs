@@ -387,7 +387,7 @@ impl World {
             self.market_maker.status = MarketMakerVenueStatus::Disabled;
             // Fully clear the retired legacy marker so summaries/reloads do
             // not report a seeded executable venue.
-            self.market_maker = MarketMakerVenueState::default();
+            self.market_maker = MarketMakerVenueState::default().into();
         }
         Ok(())
     }
@@ -425,7 +425,8 @@ impl World {
             status: MarketMakerVenueStatus::Active,
             requote_pending: false,
             last_quote_at_ms: self.world_time_ms,
-        };
+        }
+        .into();
         for sku in &active {
             self.market.ensure_state(sku)?;
         }

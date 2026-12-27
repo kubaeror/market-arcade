@@ -1313,7 +1313,7 @@ fn snapshot_ledger_bytes_overhead_is_bounded() {
         .expect("encode")
         .len();
     let mut stripped = world.clone();
-    stripped.supply_ledger = SupplyLedger::default();
+    stripped.supply_ledger = SupplyLedger::default().into();
     let without_ledger = serde_json::to_vec(&stripped.to_snapshot_value().expect("snapshot"))
         .expect("encode")
         .len();

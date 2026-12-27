@@ -21,6 +21,12 @@ pub enum StoreError {
     /// fails world decode/invariant validation.
     #[error("invalid snapshot payload: {0}")]
     InvalidSnapshot(String),
+    /// Durable incremental journal failure or invalid chain.
+    #[error("world journal error: {0}")]
+    Journal(String),
+    /// Store backend does not implement the incremental journal protocol.
+    #[error("store backend does not support world journal deltas")]
+    JournalUnsupported,
     /// The compact snapshot envelope failed format/version/checksum/size
     /// validation.
     #[error(transparent)]

@@ -86,11 +86,11 @@ impl World {
     /// Called at world init/hydration and on rotation rollover ticks.
     pub(crate) fn refresh_armory_offer_cache(&mut self) {
         if self.catalog.skus.is_empty() {
-            self.armory_offer_cache = ArmoryOfferMembership::default();
+            self.armory_offer_cache = ArmoryOfferMembership::default().into();
             return;
         }
         let next = offers::build_current_armory_membership(self);
-        self.armory_offer_cache = next;
+        self.armory_offer_cache = next.into();
     }
 }
 
