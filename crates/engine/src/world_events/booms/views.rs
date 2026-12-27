@@ -341,7 +341,7 @@ impl World {
             .collect();
         let mut history = self.world_events.boom_history.clone();
         history.reverse();
-        let mut rows: Vec<BoomMoverView> = Vec::new();
+        let mut candidates: Vec<(&str, bool, bool, i64)> = Vec::new();
         for (sku_id, meta) in &self.catalog.skus {
             let is_sticker = meta.category == "stickers";
             let in_active_boom = active.iter().any(|boom| {
@@ -392,50 +392,53 @@ impl World {
             if !is_sticker && !in_active_boom {
                 continue;
             }
-            let Ok(quote) = self.quote(sku_id, None) else {
-                continue;
-            };
-            let Some(change) = quote.change_24h_bps else {
+            let Ok(Some(change)) = self.change_24h_bps_for_sku(sku_id) else {
                 continue;
             };
             if change <= 0 {
                 continue;
             }
-            rows.push(BoomMoverView {
-                sku: sku_id.clone(),
-                name: if meta.display_name.is_empty() {
-                    self.catalog
-                        .base(&meta.base_id)
-                        .map_or_else(|| meta.base_id.clone(), |base| base.name.clone())
-                } else {
-                    meta.display_name.clone()
-                },
-                category: meta.category.clone(),
-                rarity: meta.rarity.clone(),
-                image: meta.image.clone(),
-                price_cents: quote.last_price_cents.unwrap_or(quote.fvm_cents),
-                last_price_cents: quote.last_price_cents,
-                fvm_cents: quote.fvm_cents,
-                reference_price_cents: quote.reference_price_cents,
-                change_24h_bps: Some(change),
-                change_7d_bps: quote.change_7d_bps,
-                volume_24h_qty: quote.volume_24h_qty,
-                sparkline: quote.sparkline,
-                in_active_boom,
-            });
+            candidates.push((sku_id.as_str(), is_sticker, in_active_boom, change));
         }
-        rows.sort_by(|a, b| {
-            b.change_24h_bps
-                .cmp(&a.change_24h_bps)
-                .then_with(|| a.sku.cmp(&b.sku))
-        });
-        let sticker_gainers = rows
+        candidates.sort_by(|a, b| b.3.cmp(&a.3).then_with(|| a.0.cmp(b.0)));
+        let build_row =
+            |sku_id: &str, in_active_boom: bool, change: i64| -> Option<BoomMoverView> {
+                let meta = self.catalog.sku(sku_id)?;
+                let quote = self.quote(sku_id, None).ok()?;
+                Some(BoomMoverView {
+                    sku: sku_id.to_string(),
+                    name: if meta.display_name.is_empty() {
+                        self.catalog
+                            .base(&meta.base_id)
+                            .map_or_else(|| meta.base_id.clone(), |base| base.name.clone())
+                    } else {
+                        meta.display_name.clone()
+                    },
+                    category: meta.category.clone(),
+                    rarity: meta.rarity.clone(),
+                    image: meta.image.clone(),
+                    price_cents: quote.last_price_cents.unwrap_or(quote.fvm_cents),
+                    last_price_cents: quote.last_price_cents,
+                    fvm_cents: quote.fvm_cents,
+                    reference_price_cents: quote.reference_price_cents,
+                    change_24h_bps: Some(change),
+                    change_7d_bps: quote.change_7d_bps,
+                    volume_24h_qty: quote.volume_24h_qty,
+                    sparkline: quote.sparkline,
+                    in_active_boom,
+                })
+            };
+        let rows: Vec<BoomMoverView> = candidates
             .iter()
-            .filter(|row| row.category == "stickers")
             .take(limit)
-            .cloned()
+            .filter_map(|(sku, _, in_boom, change)| build_row(sku, *in_boom, *change))
             .collect();
-        rows.truncate(limit);
+        let sticker_gainers: Vec<BoomMoverView> = candidates
+            .iter()
+            .filter(|candidate| candidate.1)
+            .take(limit)
+            .filter_map(|(sku, _, in_boom, change)| build_row(sku, *in_boom, *change))
+            .collect();
         BoomsOverview {
             active,
             upcoming,

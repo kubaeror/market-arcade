@@ -101,18 +101,14 @@ impl World {
             if self.vault_stock_units(sku) == 0 {
                 continue;
             }
-            let Ok(market_quote) = self.quote(sku, owner_id) else {
+            let Ok((reference_price_cents, fvm_cents)) = self.market_reference_and_fvm(sku) else {
                 continue;
             };
-            let normal_sale = sku_normal_sale_from_reference(
-                self,
-                sku,
-                owner_id,
-                market_quote.reference_price_cents,
-            )?;
+            let normal_sale =
+                sku_normal_sale_from_reference(self, sku, owner_id, reference_price_cents)?;
             let promo = active_promos.get(sku.as_str()).copied();
             let min_sale = self.rules.vault.pricing.min_sale_cents.max(1);
-            let reference = market_quote.reference_price_cents.max(1);
+            let reference = reference_price_cents.max(1);
             let sale_price = match promo {
                 Some(promo) => {
                     let bps =
@@ -124,8 +120,14 @@ impl World {
             if sale_price >= reference {
                 continue;
             }
-            let item =
-                self.campaign_item_from_quote(sku, &market_quote, normal_sale, promo, now_ms);
+            let item = self.campaign_item_from_quote(
+                sku,
+                reference_price_cents,
+                fvm_cents,
+                normal_sale,
+                promo,
+                now_ms,
+            );
             let discount_bps = mul_div_sat(reference.saturating_sub(sale_price), 10_000, reference);
             if discount_bps > 0
                 && item.sale_price_cents < item.reference_price_cents

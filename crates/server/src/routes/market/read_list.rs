@@ -2,6 +2,7 @@
 //! sorting and the `GET /api/market/items` handler.
 
 use std::collections::BTreeMap;
+use std::sync::PoisonError;
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -23,7 +24,7 @@ use crate::routes::market::{optional_viewer, query_bool, query_i64};
 use crate::routes::pagination::{
     MAX_FILTER_QUERY_BYTES, encode_offset_cursor, parse_filter_query, parse_page_request,
 };
-use crate::state::AppState;
+use crate::state::{AppState, MarketListCoreRow};
 
 /// Precomputes the cheapest open ask order per SKU in one pass over the book.
 /// `summary_for` then derives card previews from this map instead of rescanning
@@ -564,55 +565,88 @@ pub(super) async fn list_items(
         return Ok(response);
     }
     state.record_read_model_build();
+    let cached_core = {
+        let cache = state
+            .market_list_core_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        cache.get(world.revision, viewer.as_deref())
+    };
+    let core_rows = if let Some(rows) = cached_core {
+        rows
+    } else {
+        let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
+        let newest_listed = newest_listed_by_sku(&world);
+        let mut rows = Vec::with_capacity(state.catalog.skus.len());
+        for (sku_index, sku) in state.catalog.skus.iter().enumerate() {
+            if !world.is_sku_tradable(&sku.id) {
+                continue;
+            }
+            let lite = world
+                .quote_price_core_with_book(&sku.id, viewer.as_deref(), &books)
+                .map_err(ApiError::from)?;
+            let best_bid_cents = lite.best_bid_cents;
+            let best_ask_cents = lite.best_ask_cents;
+            let reference_price_cents = lite.reference_price_cents;
+            let discount_bps = best_ask_cents.and_then(|ask| {
+                if reference_price_cents > 0 {
+                    Some(mul_div_sat(
+                        reference_price_cents.saturating_sub(ask),
+                        10_000,
+                        reference_price_cents,
+                    ))
+                } else {
+                    None
+                }
+            });
+            let (_, spread_bps) = engine::market::mid_and_spread(best_bid_cents, best_ask_cents);
+            rows.push(MarketListCoreRow {
+                sku_index,
+                listed: newest_listed
+                    .get(sku.id.as_str())
+                    .copied()
+                    .unwrap_or(i64::MIN),
+                effective_price: best_ask_cents.unwrap_or(reference_price_cents),
+                reference_price_cents,
+                best_bid_cents,
+                best_ask_cents,
+                discount_bps,
+                spread_bps,
+                volume_24h_qty: lite.volume_24h_qty,
+                volume_24h_gross_cents: lite.volume_24h_gross_cents,
+            });
+        }
+        let rows = std::sync::Arc::new(rows);
+        state
+            .market_list_core_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                world.revision,
+                viewer.as_deref(),
+                std::sync::Arc::clone(&rows),
+            );
+        rows
+    };
     let index = state.catalog_lookup();
     let books = TopOfBookSnapshot::new(&world.market, viewer.as_deref());
-    let newest_listed = newest_listed_by_sku(&world);
-    let needs_volume = filters.sort == "top_volume";
-    let mut rows: Vec<MarketListRow<'_>> = Vec::new();
-    for sku in &state.catalog.skus {
-        if !world.is_sku_tradable(&sku.id) {
-            continue;
-        }
+    let mut rows: Vec<MarketListRow<'_>> = Vec::with_capacity(core_rows.len());
+    for cached in core_rows.iter() {
+        let sku = &state.catalog.skus[cached.sku_index];
         if !static_filters_match(index, sku, &filters) {
             continue;
         }
-        let lite = world
-            .quote_lite_with_book(&sku.id, viewer.as_deref(), &books)
-            .map_err(ApiError::from)?;
-        let best_bid_cents = lite.best_bid_cents;
-        let best_ask_cents = lite.best_ask_cents;
-        let reference_price_cents = lite.reference_price_cents;
-        let discount_bps = best_ask_cents.and_then(|ask| {
-            if reference_price_cents > 0 {
-                Some(mul_div_sat(
-                    reference_price_cents.saturating_sub(ask),
-                    10_000,
-                    reference_price_cents,
-                ))
-            } else {
-                None
-            }
-        });
-        let (_, spread_bps) = engine::market::mid_and_spread(best_bid_cents, best_ask_cents);
-        let (volume_24h_qty, volume_24h_gross_cents) = if needs_volume {
-            (lite.volume_24h_qty, lite.volume_24h_gross_cents)
-        } else {
-            (0, 0)
-        };
         let row = MarketListRow {
             sku,
-            listed: newest_listed
-                .get(sku.id.as_str())
-                .copied()
-                .unwrap_or(i64::MIN),
-            effective_price: best_ask_cents.unwrap_or(reference_price_cents),
-            reference_price_cents,
-            best_bid_cents,
-            best_ask_cents,
-            discount_bps,
-            spread_bps,
-            volume_24h_qty,
-            volume_24h_gross_cents,
+            listed: cached.listed,
+            effective_price: cached.effective_price,
+            reference_price_cents: cached.reference_price_cents,
+            best_bid_cents: cached.best_bid_cents,
+            best_ask_cents: cached.best_ask_cents,
+            discount_bps: cached.discount_bps,
+            spread_bps: cached.spread_bps,
+            volume_24h_qty: cached.volume_24h_qty,
+            volume_24h_gross_cents: cached.volume_24h_gross_cents,
         };
         if !row.matches_summary_filters(&filters) {
             continue;

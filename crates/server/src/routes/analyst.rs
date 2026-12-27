@@ -47,27 +47,69 @@ async fn consensus(
     }
     let analysts = world.active_analyst_personas();
     let now = world.world_time_ms;
-    let mut items: Vec<_> = world
-        .analyst_consensus_list(now)
-        .into_iter()
-        .filter(|item| sku.as_deref().is_none_or(|value| item.sku == value))
-        .filter(|item| {
-            category.as_deref().is_none_or(|value| {
+    let day = engine::progression::time::day_index(now);
+    let skip = page.saturating_sub(1).saturating_mul(per_page);
+    let sort_abs_change = query_string(&query, "sort").as_deref() == Some("abs_change");
+    let matches_filters = |item: &engine::world_events::ConsensusSnapshot| {
+        sku.as_deref().is_none_or(|value| item.sku == value)
+            && category.as_deref().is_none_or(|value| {
                 world
                     .catalog
                     .sku(&item.sku)
                     .is_some_and(|meta| meta.category == value)
             })
-        })
-        .collect();
-    items.sort_by(|a, b| a.sku.cmp(&b.sku));
-    let total = items.len();
+    };
+    let (total, page_items): (usize, Vec<_>) = if world.leagues.analyst.consensus_day == day
+        && !world.leagues.analyst.consensus.is_empty()
+    {
+        let mut matching: Vec<&engine::world_events::ConsensusSnapshot> = world
+            .leagues
+            .analyst
+            .consensus
+            .values()
+            .filter(|item| world.is_sku_tradable(&item.sku) && matches_filters(item))
+            .collect();
+        if sort_abs_change {
+            matching.sort_by(|a, b| {
+                b.expected_change_bps
+                    .abs()
+                    .cmp(&a.expected_change_bps.abs())
+                    .then_with(|| a.sku.cmp(&b.sku))
+            });
+        }
+        let total = matching.len();
+        let page_items = matching
+            .into_iter()
+            .skip(skip)
+            .take(per_page)
+            .map(|item| {
+                let mut compact = item.clone();
+                compact.estimates.clear();
+                compact
+            })
+            .collect();
+        (total, page_items)
+    } else {
+        let mut items: Vec<_> = world
+            .analyst_consensus_summaries(now)
+            .into_iter()
+            .filter(matches_filters)
+            .collect();
+        if sort_abs_change {
+            items.sort_by(|a, b| {
+                b.expected_change_bps
+                    .abs()
+                    .cmp(&a.expected_change_bps.abs())
+                    .then_with(|| a.sku.cmp(&b.sku))
+            });
+        } else {
+            items.sort_by(|a, b| a.sku.cmp(&b.sku));
+        }
+        let total = items.len();
+        let page_items = items.into_iter().skip(skip).take(per_page).collect();
+        (total, page_items)
+    };
     let total_pages = total.div_ceil(per_page).max(1);
-    let page_items: Vec<_> = items
-        .into_iter()
-        .skip(page.saturating_sub(1).saturating_mul(per_page))
-        .take(per_page)
-        .collect();
     Ok(Json(serde_json::json!({
         "items": page_items,
         "total": total,

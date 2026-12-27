@@ -576,17 +576,16 @@ pub async fn movers(
         return Ok(response);
     }
     state.record_read_model_build();
-    let books = TopOfBookSnapshot::new(&world.market, None);
     let mut gainers: Vec<MoverCandidate<'_>> = Vec::new();
     let mut losers: Vec<MoverCandidate<'_>> = Vec::new();
     for sku in &state.catalog.skus {
         if !world.is_sku_tradable(&sku.id) {
             continue;
         }
-        let lite = world
-            .quote_lite_with_book(&sku.id, None, &books)
-            .map_err(ApiError::from)?;
-        let Some(change) = lite.change_24h_bps else {
+        let Some(change) = world
+            .change_24h_bps_for_sku(&sku.id)
+            .map_err(ApiError::from)?
+        else {
             continue;
         };
         if change > 0 {
@@ -601,6 +600,7 @@ pub async fn movers(
             });
         }
     }
+    let books = TopOfBookSnapshot::new(&world.market, None);
     gainers.sort_by(|a, b| {
         b.change_24h_bps
             .cmp(&a.change_24h_bps)

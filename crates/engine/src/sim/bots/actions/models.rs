@@ -150,7 +150,7 @@ impl World {
             return None;
         }
         let derived = self.derived_market_state(sku).ok()?;
-        let fvm = self.sku_fvm_cents(sku).max(1);
+        let fvm = derived.fvm_cents.max(1);
         let fundamentals_enabled = self.rules.simulation.fundamentals.enabled;
         let fundamental_anchor = if fundamentals_enabled {
             self.fundamental_anchor(sku).anchor_cents.max(1)

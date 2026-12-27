@@ -960,16 +960,18 @@ impl World {
     pub fn npc_rivalry_spread_tightening_bps(&self, firm_id: &str, sku: &str) -> i64 {
         let mut tightening = 0i64;
         for record in self.leagues.npc_rivalries.values() {
-            if record.status != "active"
-                || (record.firm_a != firm_id && record.firm_b != firm_id)
-                || !self.firm_is_active(&record.firm_a)
-                || !self.firm_is_active(&record.firm_b)
-            {
+            // Cheap participant filter before active-status and SKU matching:
+            // this runs per desk per quoted SKU, so avoid touching the firm
+            // registry for unrelated rival pairs.
+            if record.status != "active" || (record.firm_a != firm_id && record.firm_b != firm_id) {
                 continue;
             }
             let on_sku = record.shared_fill_skus.iter().any(|value| value == sku)
                 || record.shared_quote_skus.iter().any(|value| value == sku);
-            if !on_sku {
+            if !on_sku
+                || !self.firm_is_active(&record.firm_a)
+                || !self.firm_is_active(&record.firm_b)
+            {
                 continue;
             }
             tightening = tightening

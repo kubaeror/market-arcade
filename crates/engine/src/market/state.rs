@@ -3,6 +3,8 @@
 //! groups and actor cash placeholders.
 
 use std::collections::BTreeMap;
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -159,6 +161,93 @@ pub struct SeedInfo {
     pub provenance_eligible: bool,
 }
 
+/// Copy-on-write catalog seed metadata map.
+///
+/// The seed map contains every catalog SKU (~38k rows in production) and is
+/// immutable during normal simulation. Wrapping it in a cheaply cloneable
+/// shared map means transaction trial-world clones and partition COW copies
+/// no longer deep-copy tens of thousands of seed rows; mutations (init and
+/// tests) transparently copy on write.
+#[derive(Clone, Default)]
+pub struct SeedMap(Arc<BTreeMap<String, SeedInfo>>);
+
+impl SeedMap {
+    /// Builds a shared seed map from an owned map.
+    #[must_use]
+    pub fn new(map: BTreeMap<String, SeedInfo>) -> Self {
+        Self(Arc::new(map))
+    }
+}
+
+impl From<BTreeMap<String, SeedInfo>> for SeedMap {
+    fn from(map: BTreeMap<String, SeedInfo>) -> Self {
+        Self::new(map)
+    }
+}
+
+impl Deref for SeedMap {
+    type Target = BTreeMap<String, SeedInfo>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for SeedMap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl PartialEq for SeedMap {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for SeedMap {}
+
+impl std::fmt::Debug for SeedMap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::ops::Index<&str> for SeedMap {
+    type Output = SeedInfo;
+
+    fn index(&self, key: &str) -> &Self::Output {
+        &self.0[key]
+    }
+}
+
+impl<'a> IntoIterator for &'a SeedMap {
+    type Item = (&'a String, &'a SeedInfo);
+    type IntoIter = std::collections::btree_map::Iter<'a, String, SeedInfo>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl Serialize for SeedMap {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SeedMap {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        BTreeMap::deserialize(deserializer).map(Self::new)
+    }
+}
+
 /// Hard cap on persisted sparse touched per-SKU market states. Trading or
 /// explicit events touch at most this many SKUs; all other catalog SKUs derive
 /// state purely in O(1) without materializing entries.
@@ -186,7 +275,7 @@ pub struct MarketState {
     /// Catalog seed metadata per SKU (derived from the loaded catalog and
     /// not persisted; hydration always rebuilds it).
     #[serde(skip, default)]
-    pub seeds: BTreeMap<String, SeedInfo>,
+    pub seeds: SeedMap,
     /// Active per-SKU market state (created lazily on first touch).
     #[serde(default)]
     pub skus: BTreeMap<String, SkuMarketState>,
@@ -253,7 +342,7 @@ const fn one() -> u64 {
 impl Default for MarketState {
     fn default() -> Self {
         Self {
-            seeds: BTreeMap::new(),
+            seeds: SeedMap::default(),
             skus: BTreeMap::new(),
             pricebook_references: BTreeMap::new(),
             supply_tiers: BTreeMap::new(),
@@ -279,8 +368,9 @@ impl MarketState {
     #[must_use]
     pub fn from_catalog(catalog: &Catalog) -> Self {
         let mut state = Self::default();
+        let mut seeds = BTreeMap::new();
         for sku in &catalog.skus {
-            state.seeds.insert(
+            seeds.insert(
                 sku.id.clone(),
                 SeedInfo {
                     seed_price_cents: sku.seed_price_cents,
@@ -290,6 +380,7 @@ impl MarketState {
                 },
             );
         }
+        state.seeds = SeedMap::new(seeds);
         state.index_universe = build_index_universe(catalog);
         state
     }

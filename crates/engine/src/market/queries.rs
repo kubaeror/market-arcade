@@ -210,6 +210,26 @@ pub(crate) struct QuoteCore {
     pub best_ask_cents: Option<i64>,
 }
 
+/// Minimal price fields for all-SKU list/scan read models: reference, FVM,
+/// executable top-of-book and stored 24h volume (no derived candle stats or
+/// sparkline history). Used to avoid computing dozens of derived samples per
+/// SKU while filtering/sorting the full catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MarketPriceCore {
+    /// Speed-aware reference price in cents.
+    pub reference_price_cents: i64,
+    /// Fair Value Mark in cents.
+    pub fvm_cents: i64,
+    /// Best bid price (real + executable derived liquidity).
+    pub best_bid_cents: Option<i64>,
+    /// Best ask price (real + executable derived liquidity).
+    pub best_ask_cents: Option<i64>,
+    /// 24h volume quantity from stored candles (derived untouched volume is 0).
+    pub volume_24h_qty: u64,
+    /// 24h gross volume in cents from stored candles.
+    pub volume_24h_gross_cents: i64,
+}
+
 struct QuoteInputs<'a> {
     seed_price_cents: i64,
     liquidity_tier: &'a str,
@@ -277,6 +297,144 @@ impl crate::world::World {
     /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
     pub fn market_reference_price(&self, sku: &str) -> Result<i64, WorldError> {
         Ok(self.derived_market_state(sku)?.reference_cents)
+    }
+
+    /// Minimal price view for all-SKU list/scan read models. Uses the
+    /// precomputed top-of-book snapshot and executable derived liquidity but
+    /// skips the expensive derived multi-sample candle statistics/sparkline.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+    pub fn quote_price_core_with_book(
+        &self,
+        sku: &str,
+        viewer: Option<&str>,
+        books: &valuation::TopOfBookSnapshot,
+    ) -> Result<MarketPriceCore, WorldError> {
+        let derived = self.derived_market_state(sku)?;
+        let state = self.market.skus.get(sku);
+        let (fvm_cents, _, mut best_bid, mut best_ask) =
+            valuation::fvm_and_public_book_for_viewer_with_book_derived(
+                &self.market,
+                sku,
+                viewer,
+                &derived,
+                &self.rules.valuation,
+                books,
+            )?;
+        if self.liquidity_executable_enabled() {
+            let (derived_bid, derived_ask) = self.derived_best_bid_ask(sku, viewer);
+            best_bid = match (best_bid, derived_bid) {
+                (Some(real), Some(derived)) => Some(real.max(derived)),
+                (None, derived) => derived,
+                (real, None) => real,
+            };
+            best_ask = match (best_ask, derived_ask) {
+                (Some(real), Some(derived)) => Some(real.min(derived)),
+                (None, derived) => derived,
+                (real, None) => real,
+            };
+        }
+        let mut volume_24h_qty = 0u64;
+        let mut volume_24h_gross_cents = 0i64;
+        if let Some(state) = state
+            && !state.candles.is_empty()
+        {
+            let tick_ms = self.rules.tick_ms.max(1);
+            let current_tick = u64::try_from(self.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+            let ticks_per_day = u64::try_from((86_400_000i64 / tick_ms).max(1)).unwrap_or(288);
+            let window_start = current_tick.saturating_sub(ticks_per_day.saturating_sub(1));
+            for candle in &state.candles {
+                if candle.tick < window_start {
+                    continue;
+                }
+                volume_24h_qty = volume_24h_qty.saturating_add(candle.volume_qty);
+                volume_24h_gross_cents =
+                    volume_24h_gross_cents.saturating_add(candle.volume_gross_cents);
+            }
+        }
+        Ok(MarketPriceCore {
+            reference_price_cents: derived.reference_cents,
+            fvm_cents,
+            best_bid_cents: best_bid,
+            best_ask_cents: best_ask,
+            volume_24h_qty,
+            volume_24h_gross_cents,
+        })
+    }
+
+    /// Exact 24h change bps without building the other quote statistics.
+    /// Matches `quote`/`quote_lite_with_book` for both touched and untouched
+    /// SKUs so all-SKU scanners can rank candidates cheaply.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+    pub fn change_24h_bps_for_sku(&self, sku: &str) -> Result<Option<i64>, WorldError> {
+        self.market.require_seed(sku)?;
+        let tick_ms = self.rules.tick_ms.max(1);
+        let state = self.market.skus.get(sku);
+        if let Some(state) = state
+            && !state.candles.is_empty()
+        {
+            let current_tick = u64::try_from(self.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+            let ticks_per_day = u64::try_from((86_400_000i64 / tick_ms).max(1)).unwrap_or(288);
+            let window_start = current_tick.saturating_sub(ticks_per_day.saturating_sub(1));
+            let current_price = state
+                .last_price_cents
+                .unwrap_or(state.reference_price_cents);
+            let older = state
+                .candles
+                .iter()
+                .rfind(|candle| candle.tick < window_start)
+                .map(|candle| candle.close_cents);
+            let baseline = older.or_else(|| state.candles.first().map(|candle| candle.open_cents));
+            return Ok(baseline.and_then(|base| {
+                if base > 0 {
+                    Some(mul_div_sat(
+                        current_price.saturating_sub(base),
+                        10_000,
+                        base,
+                    ))
+                } else {
+                    None
+                }
+            }));
+        }
+        let elapsed = self.world_time_ms.saturating_sub(self.created_at_ms).max(0);
+        let ticks_elapsed = u64::try_from(elapsed.div_euclid(tick_ms)).unwrap_or(0);
+        if ticks_elapsed == 0 {
+            return Ok(None);
+        }
+        let current_tick = self.current_tick();
+        let ticks_per_day = u64::try_from((86_400_000i64 / tick_ms).max(1)).unwrap_or(288);
+        let history_ticks = ticks_elapsed.min(ticks_per_day).max(1);
+        let current_price = self.derived_market_state(sku)?.reference_cents;
+        let baseline_tick = current_tick.saturating_sub(history_ticks);
+        let baseline_ms = i64::try_from(baseline_tick)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(tick_ms);
+        let baseline = self
+            .derived_market_state_at_world_time(sku, baseline_ms)?
+            .reference_cents
+            .max(1);
+        Ok(Some(mul_div_sat(
+            current_price.saturating_sub(baseline),
+            10_000,
+            baseline,
+        )))
+    }
+
+    /// Reference and FVM only (no order-book/liquidity/stats work), for bulk
+    /// Vault/read paths that only need the reference anchor.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+    pub fn market_reference_and_fvm(&self, sku: &str) -> Result<(i64, i64), WorldError> {
+        let derived = self.derived_market_state(sku)?;
+        Ok((derived.reference_cents, derived.fvm_cents))
     }
 
     fn quote_inputs<'a>(
