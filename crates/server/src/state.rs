@@ -1330,17 +1330,22 @@ impl AppState {
                 .record_save_lock_wait(save_wait.elapsed());
             let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
             let last_fingerprint = self.saved_fingerprint();
+            let saved_marker = self.saved_marker();
             let world_wait = Instant::now();
             let world_guard = self.world.lock().await;
             self.persistence_stats
                 .record_world_lock_wait(world_wait.elapsed());
             let hold_start = Instant::now();
-            let journal_marker =
-                if self.store.supports_journal() && world_guard.revision == last_revision {
-                    Some(world_guard.persistence_marker())
-                } else {
-                    None
-                };
+            let current_marker = world_guard.persistence_marker();
+            let journal_marker = if self.store.supports_journal()
+                && world_guard.revision == last_revision
+                && saved_marker.as_ref() == Some(&current_marker)
+            {
+                Some(current_marker)
+            } else {
+                None
+            };
+            let cow_bytes_before = engine::cow::partition_copy_bytes();
             let mut trial = world_guard.clone();
             let base_revision = world_guard.revision;
             let base_world_time = world_guard.world_time_ms;
@@ -1376,16 +1381,21 @@ impl AppState {
                     serialize_ms,
                     uncompressed_bytes,
                     stored_bytes,
-                    changed_partitions,
+                    changed_cow_partitions,
+                    raw_fields_written,
                     ..
                 } = prepared;
                 let world_time_ms = trial.world_time_ms;
                 let persisted_revision = stored.revision;
+                let cow_copy_bytes =
+                    engine::cow::partition_copy_bytes().saturating_sub(cow_bytes_before);
                 self.persistence_stats.record_journal_prepared(
                     serialize_ms,
                     uncompressed_bytes,
                     stored_bytes,
-                    changed_partitions,
+                    changed_cow_partitions,
+                    raw_fields_written,
+                    cow_copy_bytes,
                 );
                 self.ensure_writer_lock_healthy()?;
                 self.probe_writer_lock_writable().await?;
@@ -1529,6 +1539,7 @@ impl AppState {
                 .record_save_lock_wait(save_wait.elapsed());
             let last_revision = self.last_saved_revision.load(Ordering::SeqCst);
             let last_fingerprint = self.saved_fingerprint();
+            let saved_marker = self.saved_marker();
             let world_wait = Instant::now();
             let world_guard = self.world.lock().await;
             self.persistence_stats
@@ -1553,12 +1564,16 @@ impl AppState {
                 });
             }
             let hold_start = Instant::now();
-            let journal_marker =
-                if self.store.supports_journal() && world_guard.revision == last_revision {
-                    Some(world_guard.persistence_marker())
-                } else {
-                    None
-                };
+            let current_marker = world_guard.persistence_marker();
+            let journal_marker = if self.store.supports_journal()
+                && world_guard.revision == last_revision
+                && saved_marker.as_ref() == Some(&current_marker)
+            {
+                Some(current_marker)
+            } else {
+                None
+            };
+            let cow_bytes_before = engine::cow::partition_copy_bytes();
             let mut trial = world_guard.clone();
             self.persistence_stats
                 .record_world_lock_hold(hold_start.elapsed());
@@ -1648,15 +1663,20 @@ impl AppState {
                     serialize_ms,
                     uncompressed_bytes,
                     stored_bytes,
-                    changed_partitions,
+                    changed_cow_partitions,
+                    raw_fields_written,
                     ..
                 } = prepared;
                 let persisted_revision = stored.revision;
+                let cow_copy_bytes =
+                    engine::cow::partition_copy_bytes().saturating_sub(cow_bytes_before);
                 self.persistence_stats.record_journal_prepared(
                     serialize_ms,
                     uncompressed_bytes,
                     stored_bytes,
-                    changed_partitions,
+                    changed_cow_partitions,
+                    raw_fields_written,
+                    cow_copy_bytes,
                 );
                 self.ensure_writer_lock_healthy()?;
                 self.probe_writer_lock_writable().await?;

@@ -150,3 +150,60 @@ fn delta_envelope_rejects_corruption_truncation_and_bad_revisions() {
     engine::world::World::apply_delta_value(&mut base, &empty).unwrap();
     assert_eq!(base["revision"], json!(2));
 }
+
+#[test]
+fn delta_schema_mismatch_and_invalid_apply_leave_base_untouched() {
+    let mut mismatched_payload = sample_delta(1, 2);
+    mismatched_payload
+        .sets
+        .insert("schema_version".to_string(), json!(1));
+    let err = StoredDelta::from_world_delta(
+        &mismatched_payload,
+        engine::world::WORLD_SCHEMA_VERSION,
+        1_000,
+    )
+    .expect_err("payload schema mismatch must be rejected");
+    assert!(matches!(codec_err(err), CodecError::SchemaMismatch { .. }));
+
+    let mut valid_payload = sample_delta(1, 2);
+    valid_payload.sets.insert("revision".to_string(), json!(2));
+    valid_payload.sets.insert(
+        "schema_version".to_string(),
+        json!(engine::world::WORLD_SCHEMA_VERSION),
+    );
+    let stored =
+        StoredDelta::from_world_delta(&valid_payload, engine::world::WORLD_SCHEMA_VERSION, 1_000)
+            .expect("matching payload schema encodes");
+    assert_eq!(stored.decoded_delta().unwrap(), valid_payload);
+
+    let mut base = json!({
+        "schema_version": engine::world::WORLD_SCHEMA_VERSION,
+        "revision": 2,
+        "world_time_ms": 5
+    });
+    let untouched = base.clone();
+    let bad_order = engine::world::WorldDelta {
+        base_revision: 2,
+        revision: 2,
+        sets: sample_delta(2, 2).sets,
+        removes: Vec::new(),
+    };
+    assert!(engine::world::World::apply_delta_value(&mut base, &bad_order).is_err());
+    assert_eq!(base, untouched);
+    let missing_revision = engine::world::WorldDelta {
+        base_revision: 2,
+        revision: 3,
+        sets: std::collections::BTreeMap::new(),
+        removes: Vec::new(),
+    };
+    assert!(engine::world::World::apply_delta_value(&mut base, &missing_revision).is_err());
+    assert_eq!(base, untouched);
+    let removes_revision = engine::world::WorldDelta {
+        base_revision: 2,
+        revision: 3,
+        sets: std::collections::BTreeMap::new(),
+        removes: vec!["revision".to_string()],
+    };
+    assert!(engine::world::World::apply_delta_value(&mut base, &removes_revision).is_err());
+    assert_eq!(base, untouched);
+}

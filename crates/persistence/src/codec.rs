@@ -397,6 +397,87 @@ pub fn inspect_snapshot(bytes: &[u8]) -> Result<SnapshotEnvelopeMeta, StoreError
     Ok(meta)
 }
 
+/// Parses and validates only the fixed 52-byte snapshot envelope header
+/// prefix (used by PostgreSQL journal append to read the checkpoint schema
+/// without transferring the compressed payload).
+///
+/// # Errors
+///
+/// Returns a structured [`StoreError::SnapshotCodec`] for a truncated or
+/// invalid header prefix.
+#[allow(clippy::too_many_lines)]
+pub fn inspect_snapshot_header(bytes: &[u8]) -> Result<SnapshotEnvelopeMeta, StoreError> {
+    if bytes.len() < SNAPSHOT_HEADER_LEN {
+        return Err(CodecError::TruncatedHeader {
+            expected: SNAPSHOT_HEADER_LEN,
+            actual: bytes.len(),
+        }
+        .into());
+    }
+    if &bytes[..8] != SNAPSHOT_MAGIC {
+        return Err(CodecError::InvalidMagic.into());
+    }
+    let format_version = read_u16(bytes, 8);
+    if format_version != SNAPSHOT_FORMAT_VERSION {
+        return Err(CodecError::UnsupportedFormatVersion {
+            found: format_version,
+            supported: SNAPSHOT_FORMAT_VERSION,
+        }
+        .into());
+    }
+    let codec = bytes[10];
+    if codec != SNAPSHOT_CODEC_ZSTD {
+        return Err(CodecError::UnsupportedCodec { found: codec }.into());
+    }
+    let flags = bytes[11];
+    if flags != 0 {
+        return Err(CodecError::UnsupportedFlags { flags }.into());
+    }
+    let schema_version = read_u32(bytes, 12);
+    if schema_version == 0 {
+        return Err(CodecError::InvalidSchemaVersion(
+            "snapshot schema version must be positive".to_string(),
+        )
+        .into());
+    }
+    let revision = read_u64(bytes, 16);
+    if revision == 0 {
+        return Err(
+            CodecError::InvalidRevision("snapshot revision must be positive".to_string()).into(),
+        );
+    }
+    let uncompressed_len = read_u64(bytes, 24);
+    if uncompressed_len > MAX_SNAPSHOT_UNCOMPRESSED_BYTES {
+        return Err(CodecError::DecompressionBomb {
+            declared: uncompressed_len,
+            maximum: MAX_SNAPSHOT_UNCOMPRESSED_BYTES,
+        }
+        .into());
+    }
+    let compressed_len = read_u64(bytes, 32);
+    if compressed_len > MAX_SNAPSHOT_COMPRESSED_BYTES {
+        return Err(CodecError::PayloadTooLarge {
+            bytes: compressed_len,
+            maximum: MAX_SNAPSHOT_COMPRESSED_BYTES,
+        }
+        .into());
+    }
+    let fingerprint = read_u64(bytes, 40);
+    let checksum = read_u32(bytes, 48);
+    validate_supported_schema_version(schema_version)?;
+    Ok(SnapshotEnvelopeMeta {
+        format_version,
+        codec,
+        flags,
+        schema_version,
+        revision,
+        uncompressed_len,
+        compressed_len,
+        fingerprint,
+        checksum,
+    })
+}
+
 /// Encodes a snapshot JSON value into the deterministic compressed envelope,
 /// returning both bytes and header metadata.
 ///

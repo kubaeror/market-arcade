@@ -426,47 +426,64 @@ synthetic baseline only for genuinely unmaterialized SKUs.
 
 - **Copy-on-write world partitions:** `engine::cow::CowSlot<T>` wraps every
   persisted top-level `World` collection/subsystem state in `Arc<T>` with a
-  mutation generation counter; `World::clone` is a shallow reference-count
-  copy and `DerefMut` copies only the touched partition (`Arc::make_mut`) and
-  bumps its generation. `World::persistence_marker` captures those
-  generations plus a clone of the scalar header fields; `World::delta_since`
-  compares a trial against the marker without serializing the full world.
-  `WorldDelta` is a deterministic top-level JSON object patch (`sets`/
-  `removes`, `base_revision`/`revision`) and `World::apply_delta_value`
-  validates the exact revision chain. Transient `#[serde(skip)]` fields are
-  excluded from journal deltas.
+  mutation generation counter and a globally unique, never-reused slot
+  lineage id (process atomic counter); `World::clone` is a shallow
+  reference-count copy and `DerefMut` copies only the touched partition
+  (`Arc::make_mut`-style) and bumps its generation. Wholesale replacements
+  (`.into()`/`From<T>`) allocate a new lineage, so replacement after load or
+  at generation 0 is always detected even if address memory is reused.
+  `World::persistence_marker` captures each slot identity (lineage +
+  generation + backing address) plus a clone of the scalar header fields;
+  `World::delta_since` compares a trial against the marker without serializing
+  the full world. `WorldDelta` is a deterministic top-level JSON object patch
+  (`sets`/`removes`, `base_revision`/`revision`) and `World::apply_delta_value`
+  validates all header/revision invariants before mutating the value.
+  Only changed scalar raw header fields are included (revision always); a
+  small trade-journal delta is ~235 bytes instead of ~987 bytes. Transient
+  `#[serde(skip)]` fields are excluded from journal deltas.
 - **Hot commit path:** `commit_mutation_if` / `commit_idempotent_mutation`
   clone the trial shallowly under `save_lock`, release the world mutex, apply
   the command, build/encode the delta on Tokio's blocking pool
   (`server/src/snapshot/delta.rs`), then call `WorldStore::append_delta`.
-  The durable journal append is the commit point: it is atomic and
-  optimistic-revision checked (`base_revision` must equal the latest
-  checkpoint/journal revision, `revision` must be strictly newer); on failure
-  the trial is discarded so live balances/orders/profiles/revision and the
-  idempotency cache remain byte-identical to the pre-request state and
-  readiness fails. Only after a successful append are bookkeeping, readiness
-  and the world swap updated. Readers keep observing the prior live world
-  until swap; a cancelled post-append task heals on the next commit because
-  live/stored revision mismatch falls back to a full snapshot save.
-  Collisions with `last_saved_revision` (unsaved direct state or cancellation)
-  also use the legacy full-snapshot fallback; stores that do not implement
-  `supports_journal` (test wrappers, custom backends) transparently keep the
-  legacy path.
+  The journal fast path requires both `world.revision == last_saved_revision`
+  and `saved_marker == live_marker`; any unsaved direct live state or
+  cancellation/revision mismatch forces the full-snapshot fallback so a delta
+  never omits live-only changes. The durable journal append is the commit
+  point: it is atomic and optimistic-revision checked (`base_revision` must
+  equal the latest checkpoint/journal revision, `revision` must be strictly
+  newer); on failure the trial is discarded so live balances/orders/profiles/
+  revision and the idempotency cache remain byte-identical to the pre-request
+  state and readiness fails. Only after a successful append are bookkeeping,
+  readiness and the world swap updated. Readers keep observing the prior live
+  world until swap; a cancelled post-append task heals on the next commit
+  because live/stored revision mismatch falls back to a full snapshot save.
+  Stores that do not implement `supports_journal` (test wrappers, custom
+  backends) transparently keep the legacy path.
 - **Delta envelope and journal table:** `persistence::delta` owns the
   deterministic compressed `V730DLTA` envelope (60-byte header: magic,
   envelope format `1`, zstd codec `1`, flags `0`, snapshot schema version,
   revision, base revision, uncompressed/compressed lengths, FNV-1a
   fingerprint, CRC-32; zstd payload). SQLx migration
   `0003_world_journal.sql` adds `world_journal` keyed by `revision` with
-  `base_revision`, `saved_at` and `state BYTEA`; PostgreSQL appends run in a
-  transaction that locks the checkpoint row, validates the latest
-  checkpoint/journal revision and rejects stale/duplicate revisions.
-  `MemoryWorldStore` implements the identical chain semantics for tests/dev.
-- **Materialization, crash recovery and compaction:** `WorldStore::load`
-  materializes the latest `world_state` checkpoint plus journal rows newer
-  than its revision in ascending order, validating envelope checksum/schema,
-  row-vs-envelope revisions and contiguous `base_revision == previous
-  revision`; corrupt/truncated rows or chain gaps return structured
+  `base_revision`, `saved_at` and `state BYTEA`. PostgreSQL store transactions
+  take a dedicated transaction-scoped advisory lock (`STORE_TX_LOCK_KEY`)
+  before touching `world_state`/`world_journal`, so empty-table initial
+  saves/checkpoints, appends, clear, replace and load are serialized even
+  without the API writer guard; upserts restore `WHERE revision < / <=
+  EXCLUDED.revision` guards, `clear` deletes checkpoint then journal in one
+  locked transaction (no orphan journal race), and `load` reads checkpoint +
+  journal inside one locked transaction. `MemoryWorldStore` implements the
+  identical chain semantics for tests/dev.
+- **Materialization, crash recovery, schema and compaction:**
+  `WorldStore::load` materializes the latest `world_state` checkpoint plus
+  journal rows newer than its revision in ascending order, validating
+  envelope checksum, row-vs-envelope revisions, contiguous
+  `base_revision == previous revision` and that every journal row + delta
+  payload shares the checkpoint's exact snapshot schema version; mixed-schema
+  chains are rejected with structured `StoreError::SnapshotCodec(
+  CodecError::SchemaMismatch)` before applying any raw patches (schema
+  upgrades must checkpoint/migrate before appending new-schema deltas).
+  Corrupt/truncated rows or chain gaps return structured
   `StoreError::SnapshotCodec` / `StoreError::Journal` and fail bootstrap
   closed without modifying durable rows. On bootstrap with pending journal
   rows the in-memory fingerprint is left unknown so the next checkpoint
@@ -479,6 +496,9 @@ synthetic baseline only for genuinely unmaterialized SKUs.
   does not rewrite the row, while coalesced tick persistence compacts a
   pending journal on its bounded cadence (20 folded requests -> one full
   snapshot serialize). Legacy stores still use off-executor full snapshots.
+  There is no hard journal row/byte cap; retention is bounded by the tick
+  checkpoint cadence (a future max-row/byte-triggered checkpoint is noted as
+  follow-up).
 - **Durability policy:** journal commits are synchronously durable before the
   HTTP response returns or the live world swaps (no returned-mutation
   durability window); full checkpoints are periodic/off-executor and
@@ -490,18 +510,24 @@ synthetic baseline only for genuinely unmaterialized SKUs.
   `journal_skipped_unchanged`, `journal_delta_bytes_total`,
   `last_journal_delta_bytes`, `last_journal_stored_bytes`,
   `last_journal_serialize_ms`, `last_commit_latency_ms`,
-  `max_commit_latency_ms`, `last_commit_clone_bytes` (shallow
-  `size_of::<World>()` header copy), `last_commit_changed_partitions` and
-  `full_snapshot_serializes` (full encodes only), alongside existing
-  save/lock/tick counters for checkpoints and fallbacks.
+  `max_commit_latency_ms`, `last_commit_header_bytes` (shallow
+  `size_of::<World>()` control-block header copied by trial clone),
+  `last_commit_cow_partition_copy_bytes` (measured inline bytes copied by
+  actual COW partition clones during the commit),
+  `last_commit_changed_cow_partitions` (real changed COW partitions only),
+  `last_commit_raw_fields_written` (changed scalar header fields written;
+  revision included) and `full_snapshot_serializes` (full encodes only),
+  alongside existing save/lock/tick counters for checkpoints and fallbacks.
 - **Extension contract:** later tasks adding persisted `World` state must add
   the field to the COW partition list in `engine/src/world/delta.rs`
   (`with_persisted_cow_partitions!`) with its serde skip predicate, or to the
   raw header snapshot + `insert_raw_patches` + `persisted_snapshot_field_names`
-  for scalar fields; `transaction_perf` asserts every key of a serialized
-  world is declared, and delta/checkpoint roundtrips use the same snapshot
-  schema/migration codec. New large state should use `CowSlot` so trial clones
-  stay shallow and only changed partitions are serialized/appended.
+  for scalar fields; engine inventory tests cover the fixture keys plus
+  skipped/default fields and `transaction_perf` asserts serialized keys are
+  declared. Journal replay requires matching snapshot schema versions; a
+  future schema bump must migrate/replace the checkpoint before appending
+  new-schema deltas. New large state should use `CowSlot` so trial clones stay
+  shallow and only changed partitions are serialized/appended.
 
 ### Platform-scoped trade locks
 

@@ -16,6 +16,7 @@ pub mod catalog_index;
 pub mod codes;
 pub mod contacts;
 pub mod cow;
+pub use cow::CowSlotIdentity;
 pub mod credit;
 pub mod economy;
 pub mod error;

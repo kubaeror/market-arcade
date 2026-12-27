@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::cow::CowSlotIdentity;
 use crate::error::WorldError;
 use crate::world::World;
 
@@ -54,13 +55,14 @@ pub struct WorldRawSnapshot {
 
 /// Cheap marker captured from the live world before cloning a trial.
 ///
-/// `cow_ptrs` records the backing allocation identity of every persisted
-/// copy-on-write partition; `raw` captures the scalar header values. Comparing
-/// a trial against this marker detects exactly which persisted partitions
-/// changed without serializing the whole world.
+/// `cow_identities` records each persisted copy-on-write slot's unique
+/// lineage, mutation generation and backing address; `raw` captures the scalar
+/// header values. Comparing a trial against this marker detects both wholesale
+/// slot replacement and in-place partition mutation without serializing the
+/// whole world.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorldMarker {
-    cow_generations: Vec<u64>,
+    cow_identities: Vec<CowSlotIdentity>,
     raw: WorldRawSnapshot,
 }
 
@@ -165,20 +167,20 @@ macro_rules! with_persisted_cow_partitions {
     };
 }
 
-macro_rules! collect_cow_generations {
+macro_rules! collect_cow_identities {
     ($world:ident; $(($field:ident, $skip:path)),* $(,)?) => {
-        vec![$( $world.$field.generation() ),*]
+        vec![$( $world.$field.identity() ),*]
     };
 }
 
 macro_rules! count_changed_cow {
     ($world:ident, $marker:ident; $(($field:ident, $skip:path)),* $(,)?) => {{
-        let generations = [$( $world.$field.generation() ),*];
-        let marker_generations = &$marker.cow_generations;
-        generations
+        let identities = [$( $world.$field.identity() ),*];
+        let marker_identities = &$marker.cow_identities;
+        identities
             .iter()
             .enumerate()
-            .filter(|(index, generation)| marker_generations.get(*index) != Some(*generation))
+            .filter(|(index, identity)| marker_identities.get(*index) != Some(*identity))
             .count()
     }};
 }
@@ -194,7 +196,7 @@ macro_rules! collect_cow_patches {
         let mut index = 0_usize;
         $(
             {
-                if $marker.cow_generations.get(index) != Some(&$world.$field.generation()) {
+                if $marker.cow_identities.get(index) != Some(&$world.$field.identity()) {
                     let name = stringify!($field).to_string();
                     if $skip(&*$world.$field) {
                         $removes.push(name);
@@ -217,8 +219,17 @@ impl World {
     /// Later tasks adding persisted `World` fields must add them to the COW
     /// partition list or raw header map so deltas/checkpoints stay complete.
     #[must_use]
+    pub fn persisted_cow_partition_names() -> Vec<&'static str> {
+        with_persisted_cow_partitions!(collect_cow_names, ())
+    }
+
+    /// Declares the full set of persisted top-level snapshot keys handled by
+    /// the delta journal (copy-on-write partitions plus raw header fields).
+    /// Later tasks adding persisted `World` fields must add them to the COW
+    /// partition list or raw header map so deltas/checkpoints stay complete.
+    #[must_use]
     pub fn persisted_snapshot_field_names() -> Vec<&'static str> {
-        let mut names = with_persisted_cow_partitions!(collect_cow_names, ());
+        let mut names = Self::persisted_cow_partition_names();
         names.extend_from_slice(&[
             "schema_version",
             "revision",
@@ -280,7 +291,7 @@ impl World {
     #[must_use]
     pub fn persistence_marker(&self) -> WorldMarker {
         WorldMarker {
-            cow_generations: with_persisted_cow_partitions!(collect_cow_generations, self),
+            cow_identities: with_persisted_cow_partitions!(collect_cow_identities, self),
             raw: self.raw_snapshot(),
         }
     }
@@ -308,8 +319,10 @@ impl World {
             }
             mix(session.speed);
         }
-        for generation in marker.cow_generations {
-            mix(generation);
+        for identity in marker.cow_identities {
+            mix(identity.lineage);
+            mix(identity.generation);
+            mix(u64::try_from(identity.ptr_id).unwrap_or(u64::MAX));
         }
         domain::rng::splitmix64(hash)
     }
@@ -341,7 +354,7 @@ impl World {
         let mut sets = BTreeMap::new();
         let mut removes = Vec::new();
         with_persisted_cow_partitions!(collect_cow_patches, self, marker, sets, removes);
-        self.insert_raw_patches(&mut sets, &mut removes)?;
+        self.insert_raw_patches(&marker.raw, &mut sets, &mut removes)?;
         if sets.is_empty() && removes.is_empty() {
             return Ok(None);
         }
@@ -355,50 +368,143 @@ impl World {
 
     fn insert_raw_patches(
         &self,
+        previous: &WorldRawSnapshot,
         sets: &mut BTreeMap<String, Value>,
         removes: &mut Vec<String>,
     ) -> Result<(), WorldError> {
-        macro_rules! set_raw {
-            ($name:literal, $value:expr) => {{
-                let value = serde_json::to_value($value)
-                    .map_err(|err| WorldError::Snapshot(err.to_string()))?;
-                sets.insert($name.to_string(), value);
+        macro_rules! set_if_changed {
+            ($name:literal, $old:expr, $new:expr, $value:expr) => {{
+                if $old != $new {
+                    let value = serde_json::to_value($value)
+                        .map_err(|err| WorldError::Snapshot(err.to_string()))?;
+                    sets.insert($name.to_string(), value);
+                }
             }};
         }
-        set_raw!("schema_version", &self.schema_version);
-        set_raw!("revision", &self.revision);
-        set_raw!("seed", &self.seed);
-        set_raw!("rng", &self.rng);
-        set_raw!("created_at_ms", &self.created_at_ms);
-        set_raw!("world_time_ms", &self.world_time_ms);
-        set_raw!("last_clock_real_ms", &self.last_clock_real_ms);
-        set_raw!("catalog_version", &self.catalog_version);
-        set_raw!("catalog_schema_version", &self.catalog_schema_version);
-        set_raw!("content_version", &self.content_version);
-        if let Some(meta) = &self.snapshot_meta {
-            set_raw!("snapshot_meta", meta);
-        } else {
-            removes.push("snapshot_meta".to_string());
+        set_if_changed!(
+            "schema_version",
+            previous.schema_version,
+            self.schema_version,
+            &self.schema_version
+        );
+        set_if_changed!("revision", previous.revision, self.revision, &self.revision);
+        set_if_changed!("seed", previous.seed, self.seed, &self.seed);
+        set_if_changed!("rng", previous.rng, self.rng, &self.rng);
+        set_if_changed!(
+            "created_at_ms",
+            previous.created_at_ms,
+            self.created_at_ms,
+            &self.created_at_ms
+        );
+        set_if_changed!(
+            "world_time_ms",
+            previous.world_time_ms,
+            self.world_time_ms,
+            &self.world_time_ms
+        );
+        set_if_changed!(
+            "last_clock_real_ms",
+            previous.last_clock_real_ms,
+            self.last_clock_real_ms,
+            &self.last_clock_real_ms
+        );
+        set_if_changed!(
+            "catalog_version",
+            previous.catalog_version,
+            self.catalog_version,
+            &self.catalog_version
+        );
+        set_if_changed!(
+            "catalog_schema_version",
+            previous.catalog_schema_version,
+            self.catalog_schema_version,
+            &self.catalog_schema_version
+        );
+        set_if_changed!(
+            "content_version",
+            previous.content_version,
+            self.content_version,
+            &self.content_version
+        );
+        if previous.snapshot_meta != self.snapshot_meta {
+            if let Some(meta) = &self.snapshot_meta {
+                let value = serde_json::to_value(meta)
+                    .map_err(|err| WorldError::Snapshot(err.to_string()))?;
+                sets.insert("snapshot_meta".to_string(), value);
+            } else {
+                removes.push("snapshot_meta".to_string());
+            }
         }
-        set_raw!("next_profile_serial", &self.next_profile_serial);
-        set_raw!("next_session_serial", &self.next_session_serial);
-        set_raw!("active_session", &self.active_session);
-        set_raw!("speed", &self.speed);
-        if self.speed_epoch == 0 {
-            removes.push("speed_epoch".to_string());
-        } else {
-            set_raw!("speed_epoch", &self.speed_epoch);
+        set_if_changed!(
+            "next_profile_serial",
+            previous.next_profile_serial,
+            self.next_profile_serial,
+            &self.next_profile_serial
+        );
+        set_if_changed!(
+            "next_session_serial",
+            previous.next_session_serial,
+            self.next_session_serial,
+            &self.next_session_serial
+        );
+        set_if_changed!(
+            "active_session",
+            previous.active_session,
+            self.active_session,
+            &self.active_session
+        );
+        set_if_changed!("speed", previous.speed, self.speed, &self.speed);
+        if previous.speed_epoch != self.speed_epoch {
+            if self.speed_epoch == 0 {
+                removes.push("speed_epoch".to_string());
+            } else {
+                let value = serde_json::to_value(&self.speed_epoch)
+                    .map_err(|err| WorldError::Snapshot(err.to_string()))?;
+                sets.insert("speed_epoch".to_string(), value);
+            }
         }
-        set_raw!("session_ended_at_ms", &self.session_ended_at_ms);
-        set_raw!("last_catchup", &self.last_catchup);
-        set_raw!("next_ledger_id", &self.next_ledger_id);
-        set_raw!("ticks_processed", &self.ticks_processed);
-        set_raw!(
+        set_if_changed!(
+            "session_ended_at_ms",
+            previous.session_ended_at_ms,
+            self.session_ended_at_ms,
+            &self.session_ended_at_ms
+        );
+        set_if_changed!(
+            "last_catchup",
+            previous.last_catchup,
+            self.last_catchup,
+            &self.last_catchup
+        );
+        set_if_changed!(
+            "next_ledger_id",
+            previous.next_ledger_id,
+            self.next_ledger_id,
+            &self.next_ledger_id
+        );
+        set_if_changed!(
+            "ticks_processed",
+            previous.ticks_processed,
+            self.ticks_processed,
+            &self.ticks_processed
+        );
+        set_if_changed!(
             "active_trade_lock_multiplier_bps",
+            previous.active_trade_lock_multiplier_bps,
+            self.active_trade_lock_multiplier_bps,
             &self.active_trade_lock_multiplier_bps
         );
-        set_raw!("catchup_progress", &self.catchup_progress);
-        set_raw!("last_watchlist_tick", &self.last_watchlist_tick);
+        set_if_changed!(
+            "catchup_progress",
+            previous.catchup_progress,
+            self.catchup_progress,
+            &self.catchup_progress
+        );
+        set_if_changed!(
+            "last_watchlist_tick",
+            previous.last_watchlist_tick,
+            self.last_watchlist_tick,
+            &self.last_watchlist_tick
+        );
         Ok(())
     }
 
@@ -411,6 +517,30 @@ impl World {
     /// has a different revision than `delta.base_revision`, or the resulting
     /// revision does not match `delta.revision`.
     pub fn apply_delta_value(value: &mut Value, delta: &WorldDelta) -> Result<(), WorldError> {
+        if delta.revision <= delta.base_revision {
+            return Err(WorldError::Snapshot(format!(
+                "delta revision {} must be newer than base {}",
+                delta.revision, delta.base_revision
+            )));
+        }
+        if delta.removes.iter().any(|name| name == "revision") {
+            return Err(WorldError::Snapshot(
+                "delta must not remove the revision field".to_string(),
+            ));
+        }
+        let patched_revision = delta
+            .sets
+            .get("revision")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| {
+                WorldError::Snapshot("delta must set its integer revision field".to_string())
+            })?;
+        if patched_revision != delta.revision {
+            return Err(WorldError::Snapshot(format!(
+                "delta revision patch {patched_revision} disagrees with header {}",
+                delta.revision
+            )));
+        }
         let Some(object) = value.as_object_mut() else {
             return Err(WorldError::Snapshot(
                 "delta base snapshot is not a JSON object".to_string(),
@@ -429,19 +559,89 @@ impl World {
         for (name, patch) in &delta.sets {
             object.insert(name.clone(), patch.clone());
         }
-        let applied_revision = object.get("revision").and_then(Value::as_u64);
-        if applied_revision != Some(delta.revision) {
-            return Err(WorldError::Snapshot(format!(
-                "delta result revision mismatch: got {applied_revision:?}, expected {}",
-                delta.revision
-            )));
-        }
-        if delta.revision <= delta.base_revision {
-            return Err(WorldError::Snapshot(format!(
-                "delta revision {} must be newer than base {}",
-                delta.revision, delta.base_revision
-            )));
-        }
+        debug_assert_eq!(
+            object.get("revision").and_then(Value::as_u64),
+            Some(delta.revision)
+        );
         Ok(())
+    }
+
+    #[cfg(test)]
+    fn persisted_raw_field_names() -> Vec<&'static str> {
+        vec![
+            "schema_version",
+            "revision",
+            "seed",
+            "rng",
+            "created_at_ms",
+            "world_time_ms",
+            "last_clock_real_ms",
+            "catalog_version",
+            "catalog_schema_version",
+            "content_version",
+            "snapshot_meta",
+            "next_profile_serial",
+            "next_session_serial",
+            "active_session",
+            "speed",
+            "speed_epoch",
+            "session_ended_at_ms",
+            "last_catchup",
+            "next_ledger_id",
+            "ticks_processed",
+            "active_trade_lock_multiplier_bps",
+            "catchup_progress",
+            "last_watchlist_tick",
+        ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::World;
+    use serde_json::Value;
+
+    #[test]
+    fn persisted_field_inventory_covers_fixture_and_skipped_fields() {
+        let value: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/snapshots/v2_current.json"
+        ))
+        .expect("fixture JSON");
+        let declared = World::persisted_snapshot_field_names();
+        for key in value.as_object().expect("fixture object").keys() {
+            assert!(
+                declared.contains(&key.as_str()),
+                "fixture key `{key}` missing from persisted field inventory"
+            );
+        }
+        for skipped in [
+            "deadlines",
+            "market_maker",
+            "liquidity",
+            "applied_pricebook",
+            "supply_ledger",
+            "fundamentals",
+            "economy",
+            "auto_buy",
+            "games",
+            "snapshot_meta",
+            "speed_epoch",
+        ] {
+            assert!(
+                declared.contains(&skipped),
+                "skipped/default field `{skipped}` must stay declared"
+            );
+        }
+        let mut unique = declared.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), declared.len(), "duplicate declared fields");
+        let raw = World::persisted_raw_field_names();
+        for raw_name in &raw {
+            assert!(
+                declared.contains(raw_name),
+                "raw field `{raw_name}` missing"
+            );
+        }
     }
 }

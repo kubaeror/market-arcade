@@ -3,10 +3,17 @@
 use async_trait::async_trait;
 use sqlx::PgPool;
 
+use crate::codec::{CodecError, inspect_snapshot_header};
 use crate::delta::{StoredDelta, apply_delta_to_value, inspect_delta};
 use crate::error::StoreError;
 use crate::store::{StoredWorld, WorldStore};
 use crate::writer_lock::{PgWriterLock, WriterGuard};
+
+/// Transaction-scoped advisory lock serializing every snapshot/journal store
+/// operation on this database, including operations on an empty `world_state`
+/// table where row-level `FOR UPDATE` would lock nothing. Distinct from the
+/// session-level API writer guard key.
+pub const STORE_TX_LOCK_KEY: i64 = 0x5641_554C_5437_3331;
 
 /// Runs the embedded `SQLx` migrations against `pool`.
 ///
@@ -46,6 +53,14 @@ fn u64_revision(revision: i64, context: &str) -> Result<u64, StoreError> {
     u64::try_from(revision).map_err(|_| StoreError::Journal(format!("negative {context} revision")))
 }
 
+async fn lock_store_tx(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) -> Result<(), StoreError> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(STORE_TX_LOCK_KEY)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 async fn latest_revision_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
 ) -> Result<Option<i64>, StoreError> {
@@ -74,6 +89,68 @@ async fn prune_journal_tx(
     Ok(())
 }
 
+async fn checkpoint_schema_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+) -> Result<Option<u32>, StoreError> {
+    let header: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT substring(state from 1 for 52) FROM world_state WHERE id = 1")
+            .fetch_optional(&mut **tx)
+            .await?;
+    header
+        .map(|bytes| inspect_snapshot_header(&bytes).map(|meta| meta.schema_version))
+        .transpose()
+}
+
+/// Upserts the single row. `allow_equal` = `Some(true)` permits overwriting an
+/// equal revision (checkpoint semantics), `Some(false)` requires a strictly
+/// newer revision, and `None` replaces unconditionally (operator reset).
+async fn upsert_state_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    revision: i64,
+    saved_at_ms: i64,
+    state: Vec<u8>,
+    allow_equal: Option<bool>,
+) -> Result<bool, StoreError> {
+    let sql = match allow_equal {
+        Some(true) => {
+            "INSERT INTO world_state (id, revision, saved_at, state) \
+             VALUES (1, $1, to_timestamp($2::DOUBLE PRECISION / 1000.0), $3) \
+             ON CONFLICT (id) DO UPDATE \
+             SET revision = EXCLUDED.revision, \
+                 saved_at = EXCLUDED.saved_at, \
+                 state = EXCLUDED.state \
+             WHERE world_state.revision <= EXCLUDED.revision \
+             RETURNING revision"
+        }
+        Some(false) => {
+            "INSERT INTO world_state (id, revision, saved_at, state) \
+             VALUES (1, $1, to_timestamp($2::DOUBLE PRECISION / 1000.0), $3) \
+             ON CONFLICT (id) DO UPDATE \
+             SET revision = EXCLUDED.revision, \
+                 saved_at = EXCLUDED.saved_at, \
+                 state = EXCLUDED.state \
+             WHERE world_state.revision < EXCLUDED.revision \
+             RETURNING revision"
+        }
+        None => {
+            "INSERT INTO world_state (id, revision, saved_at, state) \
+             VALUES (1, $1, to_timestamp($2::DOUBLE PRECISION / 1000.0), $3) \
+             ON CONFLICT (id) DO UPDATE \
+             SET revision = EXCLUDED.revision, \
+                 saved_at = EXCLUDED.saved_at, \
+                 state = EXCLUDED.state \
+             RETURNING revision"
+        }
+    };
+    let saved: Option<i64> = sqlx::query_scalar(sql)
+        .bind(revision)
+        .bind(saved_at_ms)
+        .bind(state)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(saved.is_some())
+}
+
 #[async_trait]
 impl WorldStore for PgWorldStore {
     fn supports_journal(&self) -> bool {
@@ -85,17 +162,21 @@ impl WorldStore for PgWorldStore {
         Ok(Some(Box::new(lock)))
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn load(&self) -> Result<Option<StoredWorld>, StoreError> {
+        let mut tx = self.pool.begin().await?;
+        lock_store_tx(&mut tx).await?;
         let row = sqlx::query_as::<_, (i64, i64, Vec<u8>)>(
             "SELECT revision, ((EXTRACT(EPOCH FROM saved_at) * 1000)::BIGINT), state \
              FROM world_state WHERE id = 1",
         )
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
         let Some((revision, saved_at_ms, state)) = row else {
             let journal_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM world_journal")
-                .fetch_one(&self.pool)
+                .fetch_one(&mut *tx)
                 .await?;
+            tx.commit().await?;
             if journal_rows > 0 {
                 return Err(StoreError::Journal(
                     "world journal has rows without a baseline snapshot".to_string(),
@@ -117,9 +198,10 @@ impl WorldStore for PgWorldStore {
              FROM world_journal WHERE revision > $1 ORDER BY revision ASC",
         )
         .bind(revision)
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *tx)
         .await?;
         if journal.is_empty() {
+            tx.commit().await?;
             return Ok(Some(stored));
         }
         let mut value = stored.decoded_value()?;
@@ -135,6 +217,13 @@ impl WorldStore for PgWorldStore {
                     row.base_revision, row.revision
                 )));
             }
+            if row.schema_version != stored.schema_version {
+                return Err(CodecError::SchemaMismatch {
+                    header: stored.schema_version,
+                    payload: row.schema_version,
+                }
+                .into());
+            }
             let delta = row.decoded_delta()?;
             if delta.base_revision != current_revision {
                 return Err(StoreError::Journal(format!(
@@ -143,6 +232,18 @@ impl WorldStore for PgWorldStore {
                 )));
             }
             apply_delta_to_value(&mut value, &delta)?;
+            let row_schema = value
+                .get("schema_version")
+                .and_then(serde_json::Value::as_u64);
+            if row_schema != Some(u64::from(stored.schema_version)) {
+                return Err(CodecError::SchemaMismatch {
+                    header: stored.schema_version,
+                    payload: row_schema
+                        .and_then(|schema| u32::try_from(schema).ok())
+                        .unwrap_or(0),
+                }
+                .into());
+            }
             current_revision = delta.revision;
             saved_at = row_saved_at;
         }
@@ -153,6 +254,14 @@ impl WorldStore for PgWorldStore {
                 materialized.revision
             )));
         }
+        if materialized.schema_version != stored.schema_version {
+            return Err(CodecError::SchemaMismatch {
+                header: stored.schema_version,
+                payload: materialized.schema_version,
+            }
+            .into());
+        }
+        tx.commit().await?;
         Ok(Some(materialized))
     }
 
@@ -160,6 +269,7 @@ impl WorldStore for PgWorldStore {
         let attempted_revision = snapshot.revision;
         let revision = i64_revision(snapshot.revision)?;
         let mut tx = self.pool.begin().await?;
+        lock_store_tx(&mut tx).await?;
         let latest = latest_revision_tx(&mut tx).await?;
         if let Some(latest) = latest
             && u64_revision(latest, "stored")? >= snapshot.revision
@@ -169,19 +279,24 @@ impl WorldStore for PgWorldStore {
                 attempted: attempted_revision,
             });
         }
-        sqlx::query(
-            "INSERT INTO world_state (id, revision, saved_at, state) \
-             VALUES (1, $1, to_timestamp($2::DOUBLE PRECISION / 1000.0), $3) \
-             ON CONFLICT (id) DO UPDATE \
-             SET revision = EXCLUDED.revision, \
-                 saved_at = EXCLUDED.saved_at, \
-                 state = EXCLUDED.state",
+        let saved = upsert_state_tx(
+            &mut tx,
+            revision,
+            snapshot.saved_at_ms,
+            snapshot.state,
+            Some(false),
         )
-        .bind(revision)
-        .bind(snapshot.saved_at_ms)
-        .bind(snapshot.state)
-        .execute(&mut *tx)
         .await?;
+        if !saved {
+            let stored: Option<i64> =
+                sqlx::query_scalar("SELECT revision FROM world_state WHERE id = 1")
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            return Err(StoreError::RevisionConflict {
+                stored: stored.and_then(|value| u64::try_from(value).ok()),
+                attempted: attempted_revision,
+            });
+        }
         prune_journal_tx(&mut tx, revision).await?;
         tx.commit().await?;
         Ok(())
@@ -191,6 +306,7 @@ impl WorldStore for PgWorldStore {
         let revision = i64_revision(snapshot.revision)?;
         let attempted_revision = snapshot.revision;
         let mut tx = self.pool.begin().await?;
+        lock_store_tx(&mut tx).await?;
         let latest = latest_revision_tx(&mut tx).await?;
         if let Some(latest) = latest
             && u64_revision(latest, "stored")? > snapshot.revision
@@ -200,19 +316,24 @@ impl WorldStore for PgWorldStore {
                 attempted: attempted_revision,
             });
         }
-        sqlx::query(
-            "INSERT INTO world_state (id, revision, saved_at, state) \
-             VALUES (1, $1, to_timestamp($2::DOUBLE PRECISION / 1000.0), $3) \
-             ON CONFLICT (id) DO UPDATE \
-             SET revision = EXCLUDED.revision, \
-                 saved_at = EXCLUDED.saved_at, \
-                 state = EXCLUDED.state",
+        let saved = upsert_state_tx(
+            &mut tx,
+            revision,
+            snapshot.saved_at_ms,
+            snapshot.state,
+            Some(true),
         )
-        .bind(revision)
-        .bind(snapshot.saved_at_ms)
-        .bind(snapshot.state)
-        .execute(&mut *tx)
         .await?;
+        if !saved {
+            let stored: Option<i64> =
+                sqlx::query_scalar("SELECT revision FROM world_state WHERE id = 1")
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            return Err(StoreError::RevisionConflict {
+                stored: stored.and_then(|value| u64::try_from(value).ok()),
+                attempted: attempted_revision,
+            });
+        }
         prune_journal_tx(&mut tx, revision).await?;
         tx.commit().await?;
         Ok(())
@@ -221,18 +342,14 @@ impl WorldStore for PgWorldStore {
     async fn replace(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
         let revision = i64_revision(snapshot.revision)?;
         let mut tx = self.pool.begin().await?;
-        sqlx::query(
-            "INSERT INTO world_state (id, revision, saved_at, state) \
-             VALUES (1, $1, to_timestamp($2::DOUBLE PRECISION / 1000.0), $3) \
-             ON CONFLICT (id) DO UPDATE \
-             SET revision = EXCLUDED.revision, \
-                 saved_at = EXCLUDED.saved_at, \
-                 state = EXCLUDED.state",
+        lock_store_tx(&mut tx).await?;
+        let _ = upsert_state_tx(
+            &mut tx,
+            revision,
+            snapshot.saved_at_ms,
+            snapshot.state,
+            None,
         )
-        .bind(revision)
-        .bind(snapshot.saved_at_ms)
-        .bind(snapshot.state)
-        .execute(&mut *tx)
         .await?;
         sqlx::query("DELETE FROM world_journal")
             .execute(&mut *tx)
@@ -243,10 +360,11 @@ impl WorldStore for PgWorldStore {
 
     async fn clear(&self) -> Result<(), StoreError> {
         let mut tx = self.pool.begin().await?;
-        sqlx::query("DELETE FROM world_journal")
+        lock_store_tx(&mut tx).await?;
+        sqlx::query("DELETE FROM world_state WHERE id = 1")
             .execute(&mut *tx)
             .await?;
-        sqlx::query("DELETE FROM world_state WHERE id = 1")
+        sqlx::query("DELETE FROM world_journal")
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
@@ -261,9 +379,29 @@ impl WorldStore for PgWorldStore {
                 attempted: delta.revision,
             });
         }
+        if meta.schema_version != delta.schema_version {
+            return Err(CodecError::SchemaMismatch {
+                header: meta.schema_version,
+                payload: delta.schema_version,
+            }
+            .into());
+        }
         let revision = i64_revision(delta.revision)?;
         let base_revision = i64_revision(delta.base_revision)?;
         let mut tx = self.pool.begin().await?;
+        lock_store_tx(&mut tx).await?;
+        let Some(expected_schema) = checkpoint_schema_tx(&mut tx).await? else {
+            return Err(StoreError::Journal(
+                "cannot append a delta before the baseline snapshot exists".to_string(),
+            ));
+        };
+        if delta.schema_version != expected_schema {
+            return Err(CodecError::SchemaMismatch {
+                header: expected_schema,
+                payload: delta.schema_version,
+            }
+            .into());
+        }
         let Some(latest) = latest_revision_tx(&mut tx).await? else {
             return Err(StoreError::Journal(
                 "cannot append a delta before the baseline snapshot exists".to_string(),

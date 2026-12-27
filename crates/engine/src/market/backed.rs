@@ -387,7 +387,7 @@ impl World {
             self.market_maker.status = MarketMakerVenueStatus::Disabled;
             // Fully clear the retired legacy marker so summaries/reloads do
             // not report a seeded executable venue.
-            self.market_maker = MarketMakerVenueState::default().into();
+            self.market_maker.replace(MarketMakerVenueState::default());
         }
         Ok(())
     }
@@ -411,7 +411,7 @@ impl World {
             "Backed Market Maker initial capital",
             self.world_time_ms,
         )?;
-        self.market_maker = MarketMakerVenueState {
+        self.market_maker.replace(MarketMakerVenueState {
             seeded: true,
             actor_id: actor.clone(),
             active_skus: active.clone(),
@@ -425,8 +425,7 @@ impl World {
             status: MarketMakerVenueStatus::Active,
             requote_pending: false,
             last_quote_at_ms: self.world_time_ms,
-        }
-        .into();
+        });
         for sku in &active {
             self.market.ensure_state(sku)?;
         }

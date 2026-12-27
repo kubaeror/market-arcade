@@ -180,6 +180,7 @@ impl StoredDelta {
             )
             .into());
         }
+        validate_delta_payload_schema(delta, schema_version)?;
         let uncompressed =
             serde_json::to_vec(delta).map_err(|err| CodecError::Serialization(err.to_string()))?;
         let uncompressed_len =
@@ -463,7 +464,37 @@ pub fn decode_delta_envelope(bytes: &[u8]) -> Result<WorldDelta, StoreError> {
         }
         .into());
     }
+    validate_delta_payload_schema(&delta, meta.schema_version)?;
     Ok(delta)
+}
+
+fn validate_delta_payload_schema(
+    delta: &WorldDelta,
+    schema_version: u32,
+) -> Result<(), StoreError> {
+    if delta.removes.iter().any(|name| name == "schema_version") {
+        return Err(
+            CodecError::InvalidPayload("delta must not remove schema_version".to_string()).into(),
+        );
+    }
+    if let Some(raw) = delta.sets.get("schema_version") {
+        let payload = raw
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or_else(|| {
+                CodecError::InvalidPayload(
+                    "delta schema_version must be a positive integer".to_string(),
+                )
+            })?;
+        if payload != schema_version {
+            return Err(CodecError::SchemaMismatch {
+                header: schema_version,
+                payload,
+            }
+            .into());
+        }
+    }
+    Ok(())
 }
 
 /// Applies a decoded delta to a full snapshot JSON value.

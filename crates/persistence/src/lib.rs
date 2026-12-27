@@ -22,14 +22,14 @@ pub use codec::{
     SNAPSHOT_CODEC_ZSTD, SNAPSHOT_COMPRESSION_LEVEL, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_HEADER_LEN,
     SNAPSHOT_MAGIC, SNAPSHOT_SIZE_TARGET_BYTES, SnapshotEnvelopeMeta, decode_snapshot_value,
     decode_world_snapshot, encode_snapshot_value, encode_world_snapshot, inspect_snapshot,
-    snapshot_within_size_target,
+    inspect_snapshot_header, snapshot_within_size_target,
 };
 pub use delta::{
     DELTA_FORMAT_VERSION, DELTA_HEADER_LEN, DELTA_MAGIC, DeltaEnvelopeMeta, StoredDelta,
     apply_delta_to_value, decode_delta_envelope, inspect_delta,
 };
 pub use error::StoreError;
-pub use postgres::{PgWorldStore, run_migrations};
+pub use postgres::{PgWorldStore, STORE_TX_LOCK_KEY, run_migrations};
 pub use sqlx;
 pub use store::{MemoryWorldStore, StoredWorld, WorldStore};
 pub use writer_lock::{PgWriterLock, WRITER_ADVISORY_LOCK_KEY, WRITER_HEALTH_TIMEOUT, WriterGuard};

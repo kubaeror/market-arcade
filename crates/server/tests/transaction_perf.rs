@@ -146,6 +146,10 @@ impl WorldStore for JournalFaultStore {
     async fn load_journal(&self) -> Result<Vec<StoredDelta>, StoreError> {
         self.inner.load_journal().await
     }
+
+    async fn journal_len(&self) -> Result<usize, StoreError> {
+        self.inner.journal_len().await
+    }
 }
 
 async fn app_with_store(
@@ -309,14 +313,37 @@ async fn small_mutation_uses_journal_without_full_clone_or_snapshot_at_1k_and_2k
             stats.last_journal_stored_bytes <= stats.last_journal_delta_bytes,
             "{stats:?}"
         );
-        assert!(
-            stats.last_commit_clone_bytes
-                <= u64::try_from(std::mem::size_of::<World>()).expect("size fits"),
-            "trial clone must stay a shallow COW header copy: {stats:?}"
+        assert_eq!(
+            stats.last_commit_changed_cow_partitions, 1,
+            "one trade-journal mutation must change exactly one COW partition: {stats:?}"
+        );
+        assert_eq!(
+            stats.last_commit_raw_fields_written, 1,
+            "only the revision header field changes for a trade-journal note: {stats:?}"
+        );
+        assert_eq!(
+            stats.last_commit_header_bytes,
+            u64::try_from(std::mem::size_of::<World>()).expect("size fits"),
+            "header copy counter documents the shallow World control-block clone size"
         );
         assert!(
-            stats.last_commit_clone_bytes < full_snapshot_bytes,
+            stats.last_commit_cow_partition_copy_bytes > 0,
+            "touched partition must report measured COW inline copy bytes: {stats:?}"
+        );
+        assert!(
+            stats.last_commit_cow_partition_copy_bytes
+                >= u64::try_from(std::mem::size_of::<engine::trade_journal::TradeJournalState>())
+                    .expect("size fits"),
             "{stats:?}"
+        );
+        assert!(
+            stats.last_commit_cow_partition_copy_bytes < full_snapshot_bytes,
+            "{stats:?}"
+        );
+        assert!(
+            stats.last_journal_delta_bytes < full_snapshot_bytes / 10,
+            "delta {} bytes should be far below full snapshot {full_snapshot_bytes} bytes",
+            stats.last_journal_delta_bytes
         );
         let journal = store.load_journal().await.expect("journal rows");
         assert_eq!(journal.len(), 1);
@@ -346,13 +373,15 @@ async fn small_mutation_uses_journal_without_full_clone_or_snapshot_at_1k_and_2k
         let restarted_stored = store.load().await.expect("load").expect("snapshot");
         assert_eq!(restarted_stored.revision, revision);
         println!(
-            "transaction_perf: accounts={accounts} commit_ms={} delta_bytes={} stored_delta_bytes={} full_snapshot_bytes={} clone_bytes={} changed_partitions={} journal_rows={}",
+            "transaction_perf: accounts={accounts} commit_ms={} delta_bytes={} stored_delta_bytes={} full_snapshot_bytes={} header_bytes={} cow_copy_bytes={} changed_cow_partitions={} raw_fields_written={} journal_rows={}",
             commit_elapsed.as_millis(),
             stats.last_journal_delta_bytes,
             stats.last_journal_stored_bytes,
             full_snapshot_bytes,
-            stats.last_commit_clone_bytes,
-            stats.last_commit_changed_partitions,
+            stats.last_commit_header_bytes,
+            stats.last_commit_cow_partition_copy_bytes,
+            stats.last_commit_changed_cow_partitions,
+            stats.last_commit_raw_fields_written,
             journal.len()
         );
     }
@@ -400,6 +429,9 @@ async fn profile_and_volatile_mutations_chain_roundtrip_and_checkpoint_reset() {
         })
         .await
         .expect("volatile-only journal commit");
+    let volatile_stats = state.persistence_metrics();
+    assert_eq!(volatile_stats.last_commit_changed_cow_partitions, 0);
+    assert_eq!(volatile_stats.last_commit_raw_fields_written, 2);
     assert!(
         volatile_revision > first_revision,
         "volatile-only mutation must bump revision for optimistic persistence"
@@ -824,6 +856,9 @@ async fn corrupt_journal_bootstrap_fails_closed_without_writing() {
         async fn load_journal(&self) -> Result<Vec<StoredDelta>, StoreError> {
             self.inner.load_journal().await
         }
+        async fn journal_len(&self) -> Result<usize, StoreError> {
+            self.inner.journal_len().await
+        }
     }
     let store = Arc::new(FailingLoadStore {
         inner: MemoryWorldStore::new(),
@@ -861,17 +896,185 @@ async fn corrupt_journal_bootstrap_fails_closed_without_writing() {
 }
 
 #[tokio::test]
+async fn wholesale_cowslot_replacement_after_loaded_baseline_is_journaled() {
+    let store = Arc::new(MemoryWorldStore::new());
+    let (initial_app, initial_state) = app_with_store(401, store.clone(), None).await;
+    drop(initial_app);
+    drop(initial_state);
+    // Boot from the persisted snapshot so every field is deserialized through
+    // CowSlot::new and starts at generation 0 with a fresh lineage.
+    let state = bootstrap_with_store(test_config_with_helpers(402, true), store.clone())
+        .await
+        .expect("loaded baseline");
+    {
+        let world = state.world.lock().await;
+        assert_eq!(world.market_maker.generation(), 0);
+        assert_eq!(world.liquidity.generation(), 0);
+        assert_eq!(world.applied_pricebook.generation(), 0);
+        assert!(world.market_maker.is_default());
+        assert!(world.liquidity.is_default());
+        assert!(world.applied_pricebook.is_none());
+    }
+    let applied: engine::market::AppliedPriceBook = serde_json::from_value(json!({
+        "schema_version": 1,
+        "pricebook_version": "1.0.0",
+        "sha256": "promotion-test-sha",
+        "fetched_at": "2026-01-01T00:00:00Z",
+        "source": {
+            "name": "test",
+            "base_url": "https://example.invalid",
+            "items": {"url": "https://example.invalid/items", "sha256": "i", "row_count": 0},
+            "history": {"url": "https://example.invalid/history", "sha256": "h", "row_count": 0},
+            "snapshot_sha256": "s",
+            "attribution": "test",
+            "caveats": "test"
+        },
+        "coverage": {
+            "total_entries": 0,
+            "live_listing": 0,
+            "suggested_only": 0,
+            "unavailable": 0,
+            "illiquid_entries": 0,
+            "with_history": 0,
+            "with_24h_history": 0,
+            "with_7d_history": 0,
+            "with_30d_history": 0,
+            "with_90d_history": 0
+        },
+        "catalog_skus": 0,
+        "mapped_skus": 0,
+        "resolved_entries": 0,
+        "applied_live": 0,
+        "fallback_counts": {
+            "missing_market_hash_name": 0,
+            "missing_entry": 0,
+            "suggested_only": 0,
+            "unavailable": 0,
+            "invalid_reference": 0
+        }
+    }))
+    .expect("applied pricebook fixture");
+    let before = state.persistence_metrics();
+    let ((), revision, _) = state
+        .commit_mutation_if(|world| {
+            // Wholesale `.into()` replacement (fresh CowSlot lineage + gen 0).
+            world.market_maker = engine::market::MarketMakerVenueState {
+                seeded: false,
+                actor_id: "replacement_mm".to_string(),
+                quote_generation: 5,
+                ..Default::default()
+            }
+            .into();
+            world.liquidity = engine::market::LiquidityState {
+                enabled: false,
+                revision: 7,
+                ..Default::default()
+            }
+            .into();
+            world.applied_pricebook = Some(applied.clone()).into();
+            world.revision = world.revision.saturating_add(1);
+            Ok(((), true))
+        })
+        .await
+        .expect("journal commit with wholesale replacements");
+    let stats = state.persistence_metrics();
+    assert_eq!(
+        stats.full_snapshot_serializes,
+        before.full_snapshot_serializes
+    );
+    assert_eq!(stats.journal_succeeded, before.journal_succeeded + 1);
+    assert_eq!(
+        stats.last_commit_changed_cow_partitions, 3,
+        "market_maker, liquidity and applied_pricebook replacements must all be delta partitions: {stats:?}"
+    );
+    assert_eq!(stats.last_commit_raw_fields_written, 1, "{stats:?}");
+    assert_eq!(store.load_journal().await.unwrap().len(), 1);
+    let stored = assert_store_matches_live(&state, store.as_ref()).await;
+    assert_eq!(stored.revision, revision);
+    let stored_value = stored.decoded_value().unwrap();
+    assert_eq!(
+        stored_value["market_maker"]["actor_id"],
+        json!("replacement_mm")
+    );
+    assert_eq!(stored_value["liquidity"]["revision"], json!(7));
+    assert_eq!(
+        stored_value["applied_pricebook"]["sha256"],
+        json!("promotion-test-sha")
+    );
+    drop(state);
+    let restarted = bootstrap_with_store(test_config_with_helpers(403, true), store.clone())
+        .await
+        .expect("restart materializes wholesale replacements");
+    let world = restarted.world.lock().await;
+    assert_eq!(world.revision, revision);
+    assert_eq!(world.market_maker.actor_id, "replacement_mm");
+    assert_eq!(world.market_maker.quote_generation, 5);
+    assert_eq!(
+        world
+            .applied_pricebook
+            .as_ref()
+            .map(|book| book.sha256.as_str()),
+        Some("promotion-test-sha")
+    );
+    // `liquidity` is intentionally reset by hydration when simulation
+    // population is disabled in the curated fixture; its committed delta was
+    // already verified above from `store.load()` materialization.
+    assert_eq!(stored_value["liquidity"]["revision"], json!(7));
+}
+
+#[tokio::test]
+async fn unsaved_live_state_forces_full_snapshot_fallback_before_journal_commit() {
+    let store = Arc::new(MemoryWorldStore::new());
+    let (app, state) = test_app_with_store(411, store.clone()).await;
+    let alice = create_profile(&app, "Unsaved Alice", "standard").await;
+    let before_time = state.world.lock().await.world_time_ms;
+    let before = state.persistence_metrics();
+    {
+        let mut world = state.world.lock().await;
+        world.world_time_ms = world.world_time_ms.saturating_add(777);
+    }
+    // Live state changed without updating the saved marker or revision.
+    let revision = journal_note_commit(&state, &alice, "tape-unsaved", "after unsaved live edit")
+        .await
+        .expect("fallback commit succeeds");
+    let stats = state.persistence_metrics();
+    assert!(
+        stats.full_snapshot_serializes > before.full_snapshot_serializes,
+        "marker mismatch must use the full-snapshot fallback: {stats:?}"
+    );
+    assert_eq!(
+        stats.journal_succeeded, before.journal_succeeded,
+        "fallback must not emit a partial delta: {stats:?}"
+    );
+    assert_eq!(store.load_journal().await.unwrap().len(), 0);
+    let stored = assert_store_matches_live(&state, store.as_ref()).await;
+    assert_eq!(stored.revision, revision);
+    let value = stored.decoded_value().unwrap();
+    assert_eq!(value["world_time_ms"], json!(before_time + 777));
+    assert_eq!(
+        value["trade_journal"]["profiles"][alice.as_str()]["tape-unsaved"]["note"],
+        json!("after unsaved live edit")
+    );
+    let restarted = bootstrap_with_store(test_config_with_helpers(412, true), store.clone())
+        .await
+        .expect("restart after fallback");
+    let world = restarted.world.lock().await;
+    assert_eq!(world.revision, revision);
+    assert_eq!(world.world_time_ms, before_time + 777);
+}
+
+#[tokio::test]
 #[ignore = "release transaction benchmark; run with --ignored --nocapture"]
 async fn bench_transaction_commit_1k_2k() {
     for accounts in [1_000_usize, 2_000_usize] {
         let store = Arc::new(MemoryWorldStore::new());
         let (_app, state) = synthetic_app(1_000 + accounts as u64, accounts, store.clone()).await;
         let target = format!("synth_{:05}", accounts - 1);
-        // Warm one journal commit and a checkpoint.
+        // Warm one journal commit and then checkpoint it into the baseline.
         let _ = journal_note_commit(&state, &target, "bench-warm", "warm")
             .await
             .unwrap();
-        let _ = state.persist_world().await.unwrap();
+        let _ = state.persist_checkpoint().await.unwrap();
 
         let snapshot_start = Instant::now();
         let live = state.world.lock().await.clone();
@@ -896,18 +1099,21 @@ async fn bench_transaction_commit_1k_2k() {
         let avg_ms = total.as_secs_f64() * 1_000.0 / count;
         let max_ms = latencies.iter().max().copied().unwrap_or_default();
         println!(
-            "transaction_perf: accounts={accounts} commit_avg_ms={avg_ms:.3} commit_max_ms={:.3} delta_bytes={} stored_delta_bytes={} full_snapshot_bytes={} full_snapshot_stored_bytes={} full_snapshot_ms={} clone_bytes={} changed_partitions={} journal_rows={}",
+            "transaction_perf: accounts={accounts} commit_avg_ms={avg_ms:.3} commit_max_ms={:.3} delta_bytes={} stored_delta_bytes={} full_snapshot_bytes={} full_snapshot_stored_bytes={} full_snapshot_ms={} header_bytes={} cow_copy_bytes={} changed_cow_partitions={} raw_fields_written={} journal_rows={}",
             max_ms.as_secs_f64() * 1_000.0,
             stats.last_journal_delta_bytes,
             stats.last_journal_stored_bytes,
             snapshot.uncompressed_bytes,
             snapshot.stored_bytes(),
             snapshot_ms.as_millis(),
-            stats.last_commit_clone_bytes,
-            stats.last_commit_changed_partitions,
+            stats.last_commit_header_bytes,
+            stats.last_commit_cow_partition_copy_bytes,
+            stats.last_commit_changed_cow_partitions,
+            stats.last_commit_raw_fields_written,
             store.load_journal().await.unwrap().len()
         );
         assert!(stats.last_journal_delta_bytes < snapshot.uncompressed_bytes);
+        assert_eq!(stats.last_commit_changed_cow_partitions, 1);
     }
 }
 

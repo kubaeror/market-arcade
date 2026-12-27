@@ -8,7 +8,8 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::codec::{
-    decode_snapshot_value, decode_world_snapshot, encode_snapshot_envelope, inspect_snapshot,
+    CodecError, decode_snapshot_value, decode_world_snapshot, encode_snapshot_envelope,
+    inspect_snapshot,
 };
 use crate::delta::{StoredDelta, apply_delta_to_value, inspect_delta};
 use crate::error::StoreError;
@@ -256,6 +257,13 @@ impl MemoryStoreState {
             if row.revision <= base.revision {
                 continue;
             }
+            if row.schema_version != base.schema_version {
+                return Err(CodecError::SchemaMismatch {
+                    header: base.schema_version,
+                    payload: row.schema_version,
+                }
+                .into());
+            }
             let delta = row.decoded_delta()?;
             if delta.base_revision != revision {
                 return Err(StoreError::Journal(format!(
@@ -264,6 +272,16 @@ impl MemoryStoreState {
                 )));
             }
             apply_delta_to_value(&mut value, &delta)?;
+            let row_schema = value.get("schema_version").and_then(Value::as_u64);
+            if row_schema != Some(u64::from(base.schema_version)) {
+                return Err(CodecError::SchemaMismatch {
+                    header: base.schema_version,
+                    payload: row_schema
+                        .and_then(|schema| u32::try_from(schema).ok())
+                        .unwrap_or(0),
+                }
+                .into());
+            }
             revision = delta.revision;
             saved_at_ms = row.saved_at_ms;
         }
@@ -273,6 +291,13 @@ impl MemoryStoreState {
                 "materialized revision {} disagrees with chain revision {revision}",
                 materialized.revision
             )));
+        }
+        if materialized.schema_version != base.schema_version {
+            return Err(CodecError::SchemaMismatch {
+                header: base.schema_version,
+                payload: materialized.schema_version,
+            }
+            .into());
         }
         Ok(Some(materialized))
     }
@@ -297,8 +322,21 @@ impl MemoryWorldStore {
     }
 
     /// Current materialized snapshot (baseline checkpoint plus journal replay).
+    /// Equivalent to [`WorldStore::load`] for callers that only need an
+    /// optional value; corrupt stores return `None` here, so durability and
+    /// corruption checks should prefer [`Self::peek_result`] or `load`.
     pub async fn peek(&self) -> Option<StoredWorld> {
         self.inner.lock().await.materialize().ok().flatten()
+    }
+
+    /// Fallible variant of [`Self::peek`] preserving structured codec/journal
+    /// errors for corruption tests and diagnostics.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same structured errors as [`WorldStore::load`].
+    pub async fn peek_result(&self) -> Result<Option<StoredWorld>, StoreError> {
+        self.inner.lock().await.materialize()
     }
 }
 
@@ -364,7 +402,26 @@ impl WorldStore for MemoryWorldStore {
                 attempted: delta.revision,
             });
         }
+        if meta.schema_version != delta.schema_version {
+            return Err(CodecError::SchemaMismatch {
+                header: meta.schema_version,
+                payload: delta.schema_version,
+            }
+            .into());
+        }
         let mut guard = self.inner.lock().await;
+        let Some(snapshot) = guard.snapshot.as_ref() else {
+            return Err(StoreError::Journal(
+                "cannot append a delta before the baseline snapshot exists".to_string(),
+            ));
+        };
+        if delta.schema_version != snapshot.schema_version {
+            return Err(CodecError::SchemaMismatch {
+                header: snapshot.schema_version,
+                payload: delta.schema_version,
+            }
+            .into());
+        }
         let Some(latest) = guard.latest_revision() else {
             return Err(StoreError::Journal(
                 "cannot append a delta before the baseline snapshot exists".to_string(),
@@ -394,6 +451,7 @@ mod tests {
     use serde_json::json;
 
     use super::{MemoryWorldStore, StoredDelta, StoredWorld, WorldStore};
+    use crate::codec::CodecError;
     use crate::error::StoreError;
 
     fn snapshot(revision: u64) -> StoredWorld {
@@ -472,7 +530,12 @@ mod tests {
         assert_eq!(store.load().await.unwrap().unwrap().revision, 1);
     }
 
-    fn journal_delta(base: u64, revision: u64, value: i64) -> StoredDelta {
+    fn journal_delta_with_schema(
+        base: u64,
+        revision: u64,
+        value: i64,
+        schema_version: u32,
+    ) -> StoredDelta {
         let mut sets = std::collections::BTreeMap::new();
         sets.insert("revision".to_string(), json!(revision));
         sets.insert("value".to_string(), json!(value));
@@ -484,10 +547,14 @@ mod tests {
         };
         StoredDelta::from_world_delta(
             &delta,
-            engine::world::WORLD_SCHEMA_VERSION,
+            schema_version,
             1_000 + i64::try_from(revision).unwrap_or(i64::MAX),
         )
         .unwrap()
+    }
+
+    fn journal_delta(base: u64, revision: u64, value: i64) -> StoredDelta {
+        journal_delta_with_schema(base, revision, value, engine::world::WORLD_SCHEMA_VERSION)
     }
 
     #[tokio::test]
@@ -630,6 +697,52 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, StoreError::Journal(_)), "{err:?}");
         assert_eq!(store.load_journal().await.unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn mixed_schema_journal_chain_rejected_on_append_and_materialize() {
+        let current = engine::world::WORLD_SCHEMA_VERSION;
+        let other = engine::world::OLDEST_SUPPORTED_SCHEMA_VERSION;
+        assert_ne!(current, other, "test needs two supported schema versions");
+        let store = MemoryWorldStore::new();
+        store.save(snapshot(1)).await.unwrap();
+        let mismatched = journal_delta_with_schema(1, 2, 2, other);
+        let err = store
+            .append_delta(mismatched.clone())
+            .await
+            .expect_err("mixed schema append must fail");
+        assert!(
+            matches!(
+                err,
+                StoreError::SnapshotCodec(CodecError::SchemaMismatch { .. })
+            ),
+            "{err:?}"
+        );
+        assert_eq!(store.load_journal().await.unwrap().len(), 0);
+        // Even if a mixed-schema row is injected out of band, materialization
+        // rejects it before applying raw patches.
+        {
+            store.inner.lock().await.journal.push(mismatched);
+        }
+        let err = store
+            .load()
+            .await
+            .expect_err("mixed schema materialization must fail closed");
+        assert!(
+            matches!(
+                err,
+                StoreError::SnapshotCodec(CodecError::SchemaMismatch { .. })
+            ),
+            "{err:?}"
+        );
+        let err = store.peek_result().await.unwrap_err();
+        assert!(
+            matches!(
+                err,
+                StoreError::SnapshotCodec(CodecError::SchemaMismatch { .. })
+            ),
+            "{err:?}"
+        );
     }
 
     #[test]

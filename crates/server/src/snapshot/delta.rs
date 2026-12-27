@@ -18,8 +18,11 @@ pub struct PreparedDelta {
     pub uncompressed_bytes: u64,
     /// Compressed stored envelope bytes.
     pub stored_bytes: u64,
-    /// Number of top-level patch operations (sets + removes).
-    pub changed_partitions: usize,
+    /// Number of real copy-on-write top-level partitions changed (excluding
+    /// scalar raw header fields).
+    pub changed_cow_partitions: usize,
+    /// Number of scalar raw header patch operations written.
+    pub raw_fields_written: usize,
 }
 
 /// Outcome of preparing an incremental delta; returns the (possibly revision
@@ -53,7 +56,15 @@ fn prepare_delta_blocking(
             prepared: None,
         });
     };
-    let changed_partitions = delta.sets.len().saturating_add(delta.removes.len());
+    let cow_partition_names = World::persisted_cow_partition_names();
+    let total_patch_ops = delta.sets.len().saturating_add(delta.removes.len());
+    let changed_cow_partitions = delta
+        .sets
+        .keys()
+        .chain(delta.removes.iter())
+        .filter(|name| cow_partition_names.contains(&name.as_str()))
+        .count();
+    let raw_fields_written = total_patch_ops.saturating_sub(changed_cow_partitions);
     let stored = StoredDelta::from_world_delta(&delta, schema_version, now_ms())
         .map_err(|err| err.to_string())?;
     let uncompressed_bytes = stored.uncompressed_bytes;
@@ -66,7 +77,8 @@ fn prepare_delta_blocking(
             serialize_ms: elapsed_ms(start),
             uncompressed_bytes,
             stored_bytes,
-            changed_partitions,
+            changed_cow_partitions,
+            raw_fields_written,
         }),
     })
 }

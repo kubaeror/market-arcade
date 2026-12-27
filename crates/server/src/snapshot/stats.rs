@@ -41,8 +41,10 @@ pub struct PersistenceStats {
     last_journal_serialize_ms: AtomicU64,
     last_commit_latency_ms: AtomicU64,
     max_commit_latency_ms: AtomicU64,
-    last_commit_clone_bytes: AtomicU64,
-    last_commit_changed_partitions: AtomicU64,
+    last_commit_header_bytes: AtomicU64,
+    last_commit_cow_partition_copy_bytes: AtomicU64,
+    last_commit_changed_cow_partitions: AtomicU64,
+    last_commit_raw_fields_written: AtomicU64,
     full_snapshot_serializes: AtomicU64,
 }
 
@@ -113,12 +115,20 @@ pub struct PersistenceStatsSnapshot {
     pub last_commit_latency_ms: u64,
     /// Maximum observed commit latency in ms.
     pub max_commit_latency_ms: u64,
-    /// Shallow copy-on-write header bytes cloned for the last trial world
-    /// (fixed `size_of::<World>()`; persisted partition payloads are shared via
-    /// Arc until mutated, so this replaces full-world clone bytes).
-    pub last_commit_clone_bytes: u64,
-    /// Number of top-level partitions changed in the last journal delta.
-    pub last_commit_changed_partitions: u64,
+    /// Size of the shallow `World` header/control block copied as the COW
+    /// trial clone (`size_of::<World>()`; persisted partition payloads are
+    /// Arc-shared and only copied lazily on mutation).
+    pub last_commit_header_bytes: u64,
+    /// Inline partition bytes measured as copied by `Arc::make_mut`-style COW
+    /// during the last trial apply (`size_of::<T>()` per actually copied
+    /// changed partition; nested heap buffers are not included).
+    pub last_commit_cow_partition_copy_bytes: u64,
+    /// Number of real copy-on-write top-level `World` partitions changed in
+    /// the last journal delta (excludes scalar raw header fields).
+    pub last_commit_changed_cow_partitions: u64,
+    /// Number of scalar raw header patch operations written in the last
+    /// journal delta (only changed fields; revision included).
+    pub last_commit_raw_fields_written: u64,
     /// Number of full-world snapshot serializations started (checkpoints,
     /// legacy fallback stores, catch-up and operator resets), never hot-path
     /// journal commits.
@@ -220,7 +230,9 @@ impl PersistenceStats {
         serialize_ms: u64,
         delta_bytes: u64,
         stored_bytes: u64,
-        changed_partitions: usize,
+        changed_cow_partitions: usize,
+        raw_fields_written: usize,
+        cow_partition_copy_bytes: u64,
     ) {
         self.last_journal_serialize_ms
             .store(serialize_ms, Ordering::Relaxed);
@@ -228,12 +240,18 @@ impl PersistenceStats {
             .store(delta_bytes, Ordering::Relaxed);
         self.last_journal_stored_bytes
             .store(stored_bytes, Ordering::Relaxed);
-        self.last_commit_clone_bytes.store(
+        self.last_commit_header_bytes.store(
             u64::try_from(std::mem::size_of::<engine::world::World>()).unwrap_or(u64::MAX),
             Ordering::Relaxed,
         );
-        self.last_commit_changed_partitions.store(
-            u64::try_from(changed_partitions).unwrap_or(u64::MAX),
+        self.last_commit_cow_partition_copy_bytes
+            .store(cow_partition_copy_bytes, Ordering::Relaxed);
+        self.last_commit_changed_cow_partitions.store(
+            u64::try_from(changed_cow_partitions).unwrap_or(u64::MAX),
+            Ordering::Relaxed,
+        );
+        self.last_commit_raw_fields_written.store(
+            u64::try_from(raw_fields_written).unwrap_or(u64::MAX),
             Ordering::Relaxed,
         );
     }
@@ -297,9 +315,15 @@ impl PersistenceStats {
             last_journal_serialize_ms: self.last_journal_serialize_ms.load(Ordering::Relaxed),
             last_commit_latency_ms: self.last_commit_latency_ms.load(Ordering::Relaxed),
             max_commit_latency_ms: self.max_commit_latency_ms.load(Ordering::Relaxed),
-            last_commit_clone_bytes: self.last_commit_clone_bytes.load(Ordering::Relaxed),
-            last_commit_changed_partitions: self
-                .last_commit_changed_partitions
+            last_commit_header_bytes: self.last_commit_header_bytes.load(Ordering::Relaxed),
+            last_commit_cow_partition_copy_bytes: self
+                .last_commit_cow_partition_copy_bytes
+                .load(Ordering::Relaxed),
+            last_commit_changed_cow_partitions: self
+                .last_commit_changed_cow_partitions
+                .load(Ordering::Relaxed),
+            last_commit_raw_fields_written: self
+                .last_commit_raw_fields_written
                 .load(Ordering::Relaxed),
             full_snapshot_serializes: self.full_snapshot_serializes.load(Ordering::Relaxed),
         }
