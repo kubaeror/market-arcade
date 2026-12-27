@@ -101,6 +101,9 @@ pub struct CreditState {
     pub next_loan_serial: u64,
     #[serde(default)]
     pub last_tick_index: Option<u64>,
+    /// Agent-to-agent interbank market state (T13; omitted while empty).
+    #[serde(default, skip_serializing_if = "super::InterbankState::is_empty")]
+    pub interbank: super::InterbankState,
 }
 
 /// Request for borrow preview/execute.

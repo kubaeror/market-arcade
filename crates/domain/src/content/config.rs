@@ -41,13 +41,13 @@ pub use market_maker_config::{MarketMakerConfidencePenalty, MarketMakerConfig};
 mod simulation_config;
 pub use simulation_config::{
     CALENDAR_VENUE_IDS, DEFAULT_POPULATION_BANDS, MAX_CALENDAR_MULTIPLIER_BPS,
-    MAX_CALENDAR_MULTIPLIER_KEYS, SimulationAgentModelsConfig, SimulationCalendarConfig,
-    SimulationConfig, SimulationFundamentalsConfig, SimulationGameDemandConfig,
-    SimulationLiquidityConfig, SimulationNewsDiffusionConfig, SimulationOrderProfileConfig,
-    SimulationPopulationConfig, SimulationRfqConfig, SimulationRivalryConfig,
-    SimulationScenarioConfig, SimulationSchedulerConfig, SimulationStreamConfig,
-    SimulationTelemetryConfig, SimulationVolatilityConfig, TRADE_HOLD_PROFILES,
-    default_population_bands,
+    MAX_CALENDAR_MULTIPLIER_KEYS, SimulationAgentBusinessConfig, SimulationAgentModelsConfig,
+    SimulationCalendarConfig, SimulationConfig, SimulationFundamentalsConfig,
+    SimulationGameDemandConfig, SimulationLiquidityConfig, SimulationNewsDiffusionConfig,
+    SimulationOrderProfileConfig, SimulationPopulationConfig, SimulationRfqConfig,
+    SimulationRivalryConfig, SimulationScenarioConfig, SimulationSchedulerConfig,
+    SimulationStreamConfig, SimulationTelemetryConfig, SimulationVolatilityConfig,
+    TRADE_HOLD_PROFILES, default_population_bands,
 };
 
 #[path = "world_config.rs"]
@@ -61,7 +61,7 @@ pub use super::agent::{
     MIN_ARCHETYPE_LABELS, MIN_BIO_TEMPLATES, MIN_FIRST_NAME_PARTS, MIN_NAME_PREFIXES,
     MIN_NAME_SUFFIXES, MIN_SECOND_NAME_PARTS, MIN_TAGLINE_TEMPLATES, MIN_TRAIT_VOCABULARY,
 };
-pub use super::special_config::{CreditConfig, PredictionsConfig};
+pub use super::special_config::{CreditConfig, InterbankConfig, PredictionsConfig};
 pub use super::vault_config::{
     BoomsConfig, CraftingConfig, PromoConfig, ProvenanceConfig, VaultConfig,
 };
@@ -204,6 +204,7 @@ impl GameConfig {
         self.promos.validate()?;
         self.booms.validate()?;
         self.armory.validate()?;
+        self.credit.validate()?;
         self.simulation.validate()?;
         // T55 league season narrative bounds and calendar seasons share one
         // game-day timeline; keep the configurable season lengths aligned.

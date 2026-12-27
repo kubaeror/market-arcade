@@ -46,6 +46,7 @@ const PortfolioPage = page('portfolio', 'PortfolioPage')
 const ScreenerPage = page('screener', 'ScreenerPage')
 const JournalPage = page('journal', 'JournalPage')
 const ReplayPage = page('replay', 'ReplayPage')
+const LedgerPage = page('ledger', 'LedgerPage')
 const OperatorPage = page('operator', 'OperatorPage')
 
 function HomeGate() {
@@ -128,6 +129,7 @@ export function AppRoutes() {
           <Route path="/journal" element={<JournalPage />} />
           <Route path="/screener" element={<ScreenerPage />} />
           <Route path="/replay" element={<ReplayPage />} />
+          <Route path="/ledger" element={<LedgerPage />} />
           <Route path="/operator" element={<OperatorPage />} />
         </Route>
 

@@ -1745,6 +1745,23 @@
         "stickers": 2500
       },
       "house_credit_budget_cents": 100000000,
+      "interbank": {
+        "enabled": false,
+        "agent_hooks_enabled": true,
+        "require_collateral": true,
+        "min_daily_rate_bps": 10,
+        "max_daily_rate_bps": 1000,
+        "max_risk_premium_bps": 300,
+        "max_ltv_bps": 6000,
+        "liquidation_ltv_bps": 8000,
+        "max_tenor_days": 30,
+        "min_principal_cents": 1000,
+        "max_principal_cents": 5000000,
+        "house_fee_bps": 0,
+        "max_offers_per_lender": 8,
+        "max_open_loans_per_lender": 8,
+        "max_open_loans_per_borrower": 4
+      },
       "interest_accrual_interval_ms": 86400000,
       "liquidation_discount_bps": 1500,
       "liquidation_ltv_bps": 8000,
@@ -2316,6 +2333,22 @@
         "max_concurrent_runs": 1,
         "max_days": 30,
         "max_events_per_run": 1000
+      },
+      "agent_business": {
+        "enabled": false,
+        "operating_cost_interval_ticks": 288,
+        "operating_cost_flat_cents": 100,
+        "operating_cost_bps": 0,
+        "max_operating_cost_per_period_cents": 10000,
+        "payroll_interval_ticks": 288,
+        "payroll_cents_per_period": 0,
+        "max_payroll_per_period_cents": 10000,
+        "dividend_interval_ticks": 2016,
+        "dividend_payout_bps": 2000,
+        "max_dividend_per_period_cents": 50000,
+        "max_shareholders_per_agent": 8,
+        "investor_contribution_max_cents": 1000000,
+        "investor_buyback_max_cents": 1000000
       }
     },
     "speed_presets": [
@@ -2549,8 +2582,8 @@
     "catalog_fingerprint": "3488e1e5372a2d40",
     "catalog_structure_fingerprint": "d7e32dcc165fc709",
     "catalog_version": "1.0.0",
-    "config_fingerprint": "2564d7108576861d",
-    "content_fingerprint": "7f2d0e1c0c0e2eaa",
+    "config_fingerprint": "3bbe6de79bf0f028",
+    "content_fingerprint": "cce46bc246d138ee",
     "content_version": "1.0.0"
   },
   "speed": 1,

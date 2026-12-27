@@ -28,6 +28,7 @@ pub fn public_actor_label(world: &crate::world::World, actor_id: &str) -> String
         HOUSE_TRADE_DESK_ACTOR | "trade_desk" => return "VAULT730 Trade Desk".to_string(),
         HOUSE_RETAIL_ACTOR => return "VAULT730 Store".to_string(),
         HOUSE_TREASURY_ACTOR => return "VAULT730 Treasury".to_string(),
+        crate::economy::EXTERNAL_SECTOR_ACTOR => return "External sector".to_string(),
         "vault_buyback" => return "VAULT730 Buyback".to_string(),
         "vault_liquidation_desk" | "liquidation" => {
             return "VAULT730 Liquidation Desk".to_string();
@@ -181,6 +182,10 @@ pub fn post_transfer_cross(
         });
     }
     let (payer_note, recipient_note) = transfer_notes(world, from, to, amount_cents, note);
+    let from_profile = world.profile(from).is_some();
+    let to_profile = world.profile(to).is_some();
+    let to_label = public_actor_label(world, to);
+    let from_label = public_actor_label(world, from);
     world.debit_venue_wallet(
         from,
         from_wallet,
@@ -190,6 +195,9 @@ pub fn post_transfer_cross(
         &payer_note,
         now_ms,
     )?;
+    if from_profile {
+        world.set_latest_ledger_counterparty(from, &to_label);
+    }
     world.credit_venue_wallet(
         to,
         to_wallet,
@@ -199,6 +207,9 @@ pub fn post_transfer_cross(
         &recipient_note,
         now_ms,
     );
+    if to_profile {
+        world.set_latest_ledger_counterparty(to, &from_label);
+    }
     Ok(())
 }
 

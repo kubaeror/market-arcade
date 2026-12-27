@@ -86,7 +86,10 @@ impl From<WorldError> for ApiError {
                 | WorldError::OtcMinTicket | WorldError::InvalidQuietDeal(_)
                 | WorldError::LotSelfBid | WorldError::InvalidLot(_)
                 | WorldError::InvalidPrediction(_) | WorldError::InvalidCollateral(_)
-                | WorldError::InvalidCreditAmount(_) | WorldError::InvalidOfficeLayout(_)
+                | WorldError::InvalidCreditAmount(_)
+                | WorldError::InterbankRuleViolation(_)
+                | WorldError::BusinessRuleViolation(_)
+                | WorldError::InvalidOfficeLayout(_)
                 | WorldError::InvalidTradeJournal(_)
                 | WorldError::InvalidGameRequest(_)
                 | WorldError::InvalidGamePreferences(_)
@@ -118,6 +121,8 @@ impl From<WorldError> for ApiError {
                 | WorldError::AgentNotFound(_)
                 | WorldError::RivalNotFound(_) | WorldError::ChallengeNotFound(_)
                 | WorldError::PredictionMarketNotFound(_)
+                | WorldError::InterbankOfferNotFound
+                | WorldError::InterbankLoanNotFound
                 | WorldError::GameCaseNotFound(_) => NOT_FOUND;
             WorldError::InstanceNotFound { instance_id } => NOT_FOUND { "instance_id": instance_id };
             WorldError::PartnerNotFound(partner) => NOT_FOUND { "partner": partner };
@@ -146,6 +151,8 @@ impl From<WorldError> for ApiError {
                 | WorldError::CreditLoanExists
                 | WorldError::GameCaseUnavailableSeason(_)
                 | WorldError::GameCaseUnavailableEvent(_)
+                | WorldError::InterbankDisabled
+                | WorldError::BusinessDisabled
                 | WorldError::StaleSeasonClaim => CONFLICT;
             WorldError::InsufficientBattleBots { requested, available } => CONFLICT { "requested": requested, "available": available };
             WorldError::VaultOfferStale { offer_id, reason } => CONFLICT { "offer_id": offer_id, "reason": reason };

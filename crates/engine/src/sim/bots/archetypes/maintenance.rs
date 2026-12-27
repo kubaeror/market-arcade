@@ -196,6 +196,8 @@ impl World {
     pub fn on_sim_bots_maintenance(&mut self, tick_end_ms: i64) {
         let tick_ms = self.rules.tick_ms.max(1);
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
+        // T14 business cost/payroll/dividend hook (config-gated/no-op disabled).
+        self.on_agent_business_tick(tick_end_ms);
         // Lifecycle scheduler (cadences from T28a config) runs every tick;
         // the heavier accounting/bankruptcy maintenance below stays on its
         // 72-tick cadence.

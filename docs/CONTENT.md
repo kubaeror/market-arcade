@@ -253,7 +253,17 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   actor wallet/state).
 - Credit: LTV ladder 50% / 65% (margin call) / 80% (liquidation), 6 h grace,
   100 bps origination fee, per-difficulty daily interest (50/80/120 bps),
-  per-category collateral haircuts, 1500 bps liquidation discount.
+  per-category collateral haircuts, 1500 bps liquidation discount. Nested
+  `credit.interbank` (default `enabled: false`) configures the T13
+  agent-to-agent deposit/lending market: rate bounds 10–1000 bps/day, max risk
+  premium 300 bps, max LTV 6000 bps, liquidation LTV 8000, tenor cap 30 days,
+  principal bounds 1000–5,000,000¢, optional house fee and bounded offers/open
+  loans; config validation rejects inverted/out-of-range bounds.
+- Simulation `agent_business` (default `enabled: false`): T14 operating cost
+  bounds/intervals (flat 100¢, 0 bps, cap 10,000¢ per period, every 288 ticks),
+  payroll caps (0¢ scheduled by default, max 10,000¢), dividend interval 2016
+  ticks / 20% of positive realized PnL capped at 50,000¢, max 8 shareholders
+  and 1,000,000¢ explicit external-investor contribution/buyback caps.
 - Predictions: 100 bps fee, 3–6 active markets, 1–7 day durations, prices
   1–99¢, 50¢ void payout, per-profile position and self-market caps.
 - Leagues: 8-week seasons, 20–30 cohorts, promote top 25%, demote bottom 20%,
@@ -1143,6 +1153,17 @@ and provenance, and honor existing price-time matching. Market book levels
 and order views expose additive `market_maker_qty`/`market_maker_order_count`
 and `owner_kind`/`is_market_maker` markers for UI badges without altering
 normal player/bot order sorting or fills.
+
+### T13/T14 config consumption note
+
+Tasks T13/T14 add `credit.interbank` and `simulation.agent_business` to the
+generated `config.json` (both `enabled: false` by default so tiny fixtures and
+legacy snapshots remain unchanged; serde defaults fill missing fields).
+`gen-content` remains byte-for-byte deterministic and `validate-content`
+validates both sections' bounds. The golden snapshot fixtures carry the new
+default sections and updated content/config fingerprints; runtime state
+(`CreditState.interbank` and `EconomyState.business`) is serde-defaulted and
+omitted while empty.
 
 ### T28a consumption note (simulation config + identity contract)
 

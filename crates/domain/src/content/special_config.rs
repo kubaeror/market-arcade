@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::content::config::invalid_config;
+use crate::error::DomainError;
+
 /// `credit` section (design §22.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreditConfig {
@@ -42,6 +45,134 @@ pub struct CreditConfig {
     /// Utilization threshold in bps above which LTV/rate tighten.
     #[serde(default = "default_utilization_threshold")]
     pub utilization_tighten_threshold_bps: u64,
+    /// Agent-to-agent interbank deposit/lending market (Task T13;
+    /// disabled by default for tiny fixtures).
+    #[serde(default)]
+    pub interbank: InterbankConfig,
+}
+
+/// `credit.interbank` config: deterministic agent deposits/lending offers,
+/// risk-based secured/unsecured credit lines, interest routing and bounded
+/// default/liquidation rules. Disabled by default.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct InterbankConfig {
+    /// Enables agent-to-agent credit and accrual/liquidation hooks.
+    pub enabled: bool,
+    /// Enables deterministic agent lending/borrowing strategy hooks.
+    pub agent_hooks_enabled: bool,
+    /// Require pledged inventory collateral on draws.
+    pub require_collateral: bool,
+    /// Minimum daily rate in bps.
+    pub min_daily_rate_bps: u64,
+    /// Maximum daily rate in bps.
+    pub max_daily_rate_bps: u64,
+    /// Maximum risk premium added on top of the offer rate in bps.
+    pub max_risk_premium_bps: u64,
+    /// Maximum origination/draw LTV in bps.
+    pub max_ltv_bps: u64,
+    /// LTV threshold for forced interbank liquidation in bps.
+    pub liquidation_ltv_bps: u64,
+    /// Maximum loan tenor in days.
+    pub max_tenor_days: u32,
+    /// Minimum single loan/offer principal in cents.
+    pub min_principal_cents: i64,
+    /// Maximum single loan/offer principal in cents.
+    pub max_principal_cents: i64,
+    /// Optional house fee share of paid interest in bps (0 = none).
+    pub house_fee_bps: u64,
+    /// Maximum open offers per lender.
+    pub max_offers_per_lender: u32,
+    /// Maximum open active loans per lender.
+    pub max_open_loans_per_lender: u32,
+    /// Maximum open active loans per borrower.
+    pub max_open_loans_per_borrower: u32,
+}
+
+impl Default for InterbankConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            agent_hooks_enabled: true,
+            require_collateral: true,
+            min_daily_rate_bps: 10,
+            max_daily_rate_bps: 1_000,
+            max_risk_premium_bps: 300,
+            max_ltv_bps: 6_000,
+            liquidation_ltv_bps: 8_000,
+            max_tenor_days: 30,
+            min_principal_cents: 1_000,
+            max_principal_cents: 5_000_000,
+            house_fee_bps: 0,
+            max_offers_per_lender: 8,
+            max_open_loans_per_lender: 8,
+            max_open_loans_per_borrower: 4,
+        }
+    }
+}
+
+impl InterbankConfig {
+    /// Whether the section matches its disabled default.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Validates rate, LTV, tenor, principal and open-loan caps.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::InvalidConfig`] naming the first invalid bound.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        if self.min_daily_rate_bps > self.max_daily_rate_bps || self.max_daily_rate_bps > 10_000 {
+            return Err(invalid_config(
+                "credit.interbank daily rate bounds must satisfy min <= max <= 10000 bps",
+            ));
+        }
+        if self.max_risk_premium_bps > 10_000 || self.house_fee_bps > 10_000 {
+            return Err(invalid_config(
+                "credit.interbank risk premium and house fee must be <= 10000 bps",
+            ));
+        }
+        if self.max_ltv_bps == 0
+            || self.max_ltv_bps > 10_000
+            || self.liquidation_ltv_bps < self.max_ltv_bps
+            || self.liquidation_ltv_bps > 10_000
+        {
+            return Err(invalid_config(
+                "credit.interbank max_ltv_bps must be within 1..=10000 and <= liquidation_ltv_bps <= 10000",
+            ));
+        }
+        if self.max_tenor_days == 0 || self.max_tenor_days > 3_650 {
+            return Err(invalid_config(
+                "credit.interbank max_tenor_days must be within 1..=3650",
+            ));
+        }
+        if self.min_principal_cents <= 0
+            || self.max_principal_cents <= 0
+            || self.min_principal_cents > self.max_principal_cents
+        {
+            return Err(invalid_config(
+                "credit.interbank principal bounds must be positive with min <= max",
+            ));
+        }
+        for (label, value) in [
+            ("max_offers_per_lender", self.max_offers_per_lender),
+            ("max_open_loans_per_lender", self.max_open_loans_per_lender),
+            (
+                "max_open_loans_per_borrower",
+                self.max_open_loans_per_borrower,
+            ),
+        ] {
+            if value == 0 || value > 1_024 {
+                return Err(invalid_config(format!(
+                    "credit.interbank.{label} must be within 1..=1024"
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 fn default_max_ltv() -> u64 {
@@ -113,11 +244,21 @@ impl Default for CreditConfig {
             liquidation_discount_bps: default_liquidation_discount(),
             house_credit_budget_cents: default_house_budget(),
             utilization_tighten_threshold_bps: default_utilization_threshold(),
+            interbank: InterbankConfig::default(),
         }
     }
 }
 
 impl CreditConfig {
+    /// Validates nested credit extensions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::InvalidConfig`] for invalid interbank bounds.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        self.interbank.validate()
+    }
+
     /// Daily interest rate in bps for a difficulty key.
     #[must_use]
     pub fn daily_rate_bps(&self, difficulty: &str) -> i64 {

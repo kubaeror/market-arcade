@@ -57,6 +57,10 @@ pub struct MoneySupplySnapshot {
     /// Net outstanding credit/liquidation external issuance currently tracked
     /// in the external-sector ledger (reduced on principal repayment).
     pub credit_net_issuance_cents: i64,
+    /// Cumulative external investor capital contributed into agents (T14).
+    pub minted_investor_capital_cents: i64,
+    /// Cumulative external investor capital returned via buybacks (T14).
+    pub investor_buybacks_cents: i64,
     /// `total_cents - external_net_inflow_cents` (zero when conserved).
     pub conservation_residual_cents: i64,
     /// Number of wallets/books counted.
@@ -219,6 +223,8 @@ pub fn money_supply(world: &World) -> MoneySupplySnapshot {
         minted_venue_seed_capital_cents: economy.minted_venue_seed_capital_cents,
         minted_house_capital_cents: economy.minted_house_capital_cents,
         credit_net_issuance_cents: economy.credit_net_issuance_cents,
+        minted_investor_capital_cents: economy.minted_investor_capital_cents,
+        investor_buybacks_cents: economy.investor_buybacks_cents,
         conservation_residual_cents,
         wallet_count,
         active_agent_count: world.bots.active_count(),

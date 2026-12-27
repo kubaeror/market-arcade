@@ -9,12 +9,12 @@ use super::{
     UniquePricingRules, Units, ValuationRules, VaultIntake, VaultPricing, VaultRules,
 };
 use domain::content::config::{
-    DEFAULT_POPULATION_BANDS, SimulationAgentModelsConfig, SimulationCalendarConfig,
-    SimulationConfig, SimulationFundamentalsConfig, SimulationGameDemandConfig,
-    SimulationLiquidityConfig, SimulationNewsDiffusionConfig, SimulationOrderProfileConfig,
-    SimulationPopulationConfig, SimulationRfqConfig, SimulationRivalryConfig,
-    SimulationScenarioConfig, SimulationSchedulerConfig, SimulationStreamConfig,
-    SimulationTelemetryConfig, SimulationVolatilityConfig,
+    DEFAULT_POPULATION_BANDS, SimulationAgentBusinessConfig, SimulationAgentModelsConfig,
+    SimulationCalendarConfig, SimulationConfig, SimulationFundamentalsConfig,
+    SimulationGameDemandConfig, SimulationLiquidityConfig, SimulationNewsDiffusionConfig,
+    SimulationOrderProfileConfig, SimulationPopulationConfig, SimulationRfqConfig,
+    SimulationRivalryConfig, SimulationScenarioConfig, SimulationSchedulerConfig,
+    SimulationStreamConfig, SimulationTelemetryConfig, SimulationVolatilityConfig,
 };
 
 #[path = "config_helpers.rs"]
@@ -317,6 +317,7 @@ pub fn build() -> ContentEnvelope<Config> {
                 liquidation_discount_bps: 1_500,
                 house_credit_budget_cents: 100_000_000,
                 utilization_tighten_threshold_bps: 7_000,
+                interbank: domain::content::config::InterbankConfig::default(),
             },
             predictions: PredictionRules {
                 fee_bps: 100,
@@ -668,6 +669,7 @@ pub fn build() -> ContentEnvelope<Config> {
                     max_days: 30,
                     max_events_per_run: 1_000,
                 },
+                agent_business: SimulationAgentBusinessConfig::default(),
             },
             comments: BTreeMap::from([
 
@@ -680,7 +682,7 @@ pub fn build() -> ContentEnvelope<Config> {
                 ("quiet_desk".to_owned(), "Quiet Desk cut, depth limits and Exposure/Leak anchors per design §8.4; all values are anchors the Task 8/9 engine consumes.".to_owned()),
                 ("lot_house".to_owned(), "Bundle commission, collector auction fees and anti-snipe per design §8.5.".to_owned()),
                 ("armory".to_owned(), "Armory Pass price, credit math (1 credit / 100 XP, cap 40) and rotation cadence per design §12.5.".to_owned()),
-                ("credit".to_owned(), "Credit/Lombard LTV ladder, grace period, daily interest and per-category haircuts per design §22.2.".to_owned()),
+                ("credit".to_owned(), "Credit/Lombard LTV ladder, grace period, daily interest and per-category haircuts per design §22.2; credit.interbank configures the opt-in agent-to-agent deposit/lending market (disabled by default).".to_owned()),
                 ("predictions".to_owned(), "CPMM fee, market size windows, void payout and per-profile exposure caps per design §22.1.".to_owned()),
                 ("leagues".to_owned(), "Season length, cohort sizes, promotion/demotion ratios and tiebreak order per design §12.6.".to_owned()),
                 ("provenance".to_owned(), "Provenance is limited to rare/expensive items: eligible rarities plus an FVM threshold; premium caps bound pedigree valuation.".to_owned()),
@@ -692,7 +694,7 @@ pub fn build() -> ContentEnvelope<Config> {
                 ("market_maker".to_owned(), "Display-only deterministic indicative Market Maker depth (spread by liquidity/supply tier/confidence/volatility, inventory skew, level step/weights and spread bounds) plus bounded ledger-backed venue quotes in large-catalog (at least 6,000 SKUs) worlds: capital, active SKU cap, levels, units, requote/TTL, inventory/category exposure, reserve and drawdown circuit breaker.".to_owned()),
                 ("promos".to_owned(), "CS.MONEY-style VAULT730 promotions: hero campaign cadence, featured stock top-ups, deep discounts up to 65% and clearance limits; R14 promo buyback guard still applies.".to_owned()),
                 ("booms".to_owned(), "Deterministic category/collection boom scheduler: cadence, duration window, active cap, cooldown and correction/bust chance; booms drive meta, reference/FVM, bots and promo campaigns.".to_owned()),
-                ("simulation".to_owned(), "Full-simulation contract (T28a): population bands (market_maker desks, analyst), bounded scheduler/liquidity/volatility, agent models, fundamentals, news/rivalry, gated NPC game demand, game-epoch calendar, order profiles and disabled RFQ/stream/telemetry/scenario. Default population.enabled=false keeps the legacy 28-bot roster until T48/T61; player EV/RTP unchanged.".to_owned()),
+                ("simulation".to_owned(), "Full-simulation contract (T28a): population bands (market_maker desks, analyst), bounded scheduler/liquidity/volatility, agent models, fundamentals, news/rivalry, gated NPC game demand, game-epoch calendar, order profiles, disabled RFQ/stream/telemetry/scenario and opt-in agent_business (disabled). Default population.enabled=false keeps the legacy 28-bot roster; player EV/RTP unchanged.".to_owned()),
             ]),
         },
     }

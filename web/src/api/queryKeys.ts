@@ -125,6 +125,8 @@ export const queryKeys = {
   predictionPositions: ['predictions', 'positions'] as const,
   credit: ['credit'] as const,
   creditHistory: ['credit', 'history'] as const,
+  economyLedger: (mode: string, params: Record<string, unknown>) =>
+    ['economy', 'ledger', mode, params] as const,
   office: ['office'] as const,
   officePublic: (profileId: string) => ['office', 'public', profileId] as const,
   news: ['news'] as const,

@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use domain::content::config::SimulationConfig;
+use domain::content::config::{InterbankConfig, SimulationConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::content::{
@@ -412,6 +412,7 @@ pub struct CreditRules {
     pub liquidation_discount_bps: u64,
     pub house_credit_budget_cents: i64,
     pub utilization_tighten_threshold_bps: u64,
+    pub interbank: InterbankConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

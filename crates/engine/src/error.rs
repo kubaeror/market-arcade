@@ -668,6 +668,24 @@ pub enum WorldError {
     /// Invalid credit request amount.
     #[error("invalid credit amount: {0}")]
     InvalidCreditAmount(String),
+    /// Interbank credit is disabled in world configuration.
+    #[error("interbank credit is disabled")]
+    InterbankDisabled,
+    /// Interbank offer does not exist or is no longer active.
+    #[error("interbank offer not found")]
+    InterbankOfferNotFound,
+    /// Interbank loan does not exist.
+    #[error("interbank loan not found")]
+    InterbankLoanNotFound,
+    /// Interbank request violates configured caps/tenor/rate/ownership rules.
+    #[error("invalid interbank credit request: {0}")]
+    InterbankRuleViolation(String),
+    /// Agent business costs/dividends/investors are disabled in config.
+    #[error("agent business operations are disabled")]
+    BusinessDisabled,
+    /// Agent business request violates caps/ownership/interval rules.
+    #[error("invalid agent business request: {0}")]
+    BusinessRuleViolation(String),
     /// Office catalog item is not unlocked for this profile.
     #[error("office item is locked")]
     OfficeItemLocked {
@@ -856,6 +874,12 @@ impl WorldError {
             Self::InvalidCollateral(_) => "invalid_collateral",
             Self::MarginGraceActive { .. } => "margin_grace_active",
             Self::InvalidCreditAmount(_) => "invalid_credit_amount",
+            Self::InterbankDisabled => "interbank_disabled",
+            Self::InterbankOfferNotFound => "interbank_offer_not_found",
+            Self::InterbankLoanNotFound => "interbank_loan_not_found",
+            Self::InterbankRuleViolation(_) => "invalid_interbank_request",
+            Self::BusinessDisabled => "business_disabled",
+            Self::BusinessRuleViolation(_) => "invalid_business_request",
             Self::OfficeItemLocked { .. } => "office_item_locked",
             Self::InvalidOfficeLayout(_) => "invalid_office_layout",
             Self::OfficeItemNotOwned { .. } => "office_item_not_owned",

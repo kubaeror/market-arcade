@@ -6,12 +6,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use domain::enums::Venue;
+use domain::enums::{Venue, Wallet};
+use engine::ledger::{LedgerEntry, LedgerKind};
 use engine::sim::bots::{BotActivityCounters, BotSchedulerCounters, BotVenue};
 use engine::world::World;
 use serde_json::json;
@@ -20,8 +21,9 @@ use tracing::info;
 use crate::dto::{
     EconomyActivityMetrics, EconomyAgentPopulation, EconomyAlert, EconomyAlertThresholds,
     EconomyAlertsMetrics, EconomyControlsState, EconomyDeadlinesMetrics, EconomyFeesMetrics,
-    EconomyLatencyMetrics, EconomyMarketQualityMetrics, EconomyMetricsCacheInfo,
-    EconomyNewsActivity, EconomyNpcGamesActivity, EconomyPopulationMetrics, EconomyProfileCounts,
+    EconomyLatencyMetrics, EconomyLedgerEntryView, EconomyLedgerResponse,
+    EconomyMarketQualityMetrics, EconomyMetricsCacheInfo, EconomyNewsActivity,
+    EconomyNpcGamesActivity, EconomyPopulationMetrics, EconomyProfileCounts,
     EconomyRivalryActivity, EconomyRuntimeMetrics, EconomySchedulerMetrics,
     EconomySeasonalityMetrics, EconomySnapshotMetrics, EconomySupplyFloatMetrics,
     EconomyVenueActivity, EconomyVenueActivityMetrics, EconomyWealthMetrics,
@@ -32,6 +34,8 @@ use crate::dto::{
 use crate::error::ApiError;
 use crate::extract::ApiJson;
 use crate::idempotency::{idempotency_key, into_http_response, request_hash, response_value};
+use crate::routes::market::{mutation_claims, verified_read_owner};
+use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, paginate_query, parse_filter_query};
 use crate::state::{AppState, EconomyMetricsCache, now_ms};
 
 /// Maximum ticks accepted by one operator step control request.
@@ -50,11 +54,17 @@ const ALERT_SAVE_FAILURE_TOTAL_WARN: u64 = 1;
 
 const POPULATION_WARNING: &str = "Seed initializes configured T28a population bands only once; to wipe and reseed an existing world use POST /api/operator/world/reset with confirm RESET (destructive full reset).";
 
+/// Player/session economy sub-router (paths relative to `/api`).
+pub fn router() -> Router<AppState> {
+    Router::new().route("/me/economy/ledger", get(player_ledger))
+}
+
 /// Operator economy sub-router (paths relative to `/api`).
 pub fn operator_router() -> Router<AppState> {
     Router::new()
         .route("/operator/economy/summary", get(summary))
         .route("/operator/economy/metrics", get(metrics))
+        .route("/operator/economy/ledger", get(operator_ledger))
         .route("/operator/economy/pause", post(pause))
         .route("/operator/economy/step", post(step))
         .route("/operator/economy/population", post(population))
@@ -672,6 +682,144 @@ fn build_metrics(state: &AppState, world: &World) -> OperatorEconomyMetricsSnaps
         runtime,
         alerts,
     }
+}
+
+fn parse_ledger_filters(
+    query: &BTreeMap<String, String>,
+) -> Result<(Option<LedgerKind>, Option<Wallet>), ApiError> {
+    let kind = match parse_filter_query(query, "kind", MAX_FILTER_QUERY_BYTES)? {
+        Some(raw) => Some(LedgerKind::from_key(raw.trim()).ok_or_else(|| {
+            ApiError::bad_request("invalid_request", "invalid `kind` ledger filter")
+        })?),
+        None => None,
+    };
+    let wallet = match parse_filter_query(query, "wallet", 16)? {
+        Some(raw) => match raw.trim() {
+            "market" => Some(Wallet::Market),
+            "vault" => Some(Wallet::Vault),
+            _ => {
+                return Err(ApiError::bad_request(
+                    "invalid_request",
+                    "`wallet` must be `market` or `vault`",
+                ));
+            }
+        },
+        None => None,
+    };
+    Ok((kind, wallet))
+}
+
+fn ledger_entry_view(
+    world: &World,
+    entry: &LedgerEntry,
+    include_profile: bool,
+) -> EconomyLedgerEntryView {
+    let (profile_id, profile_name) = if include_profile {
+        (
+            Some(entry.profile_id.clone()),
+            world
+                .profile(&entry.profile_id)
+                .map(|profile| profile.name.clone()),
+        )
+    } else {
+        (None, None)
+    };
+    EconomyLedgerEntryView {
+        id: entry.id,
+        at_ms: entry.at_ms,
+        world_time_ms: entry.world_time_ms,
+        wallet: entry.wallet,
+        amount_cents: entry.amount_cents,
+        balance_after_cents: entry.balance_after_cents,
+        kind: serde_json::to_value(entry.kind)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string))
+            .unwrap_or_else(|| "other".to_string()),
+        note: entry.note.clone(),
+        counterparty: entry.counterparty_label.clone(),
+        profile_id,
+        profile_name,
+    }
+}
+
+/// `GET /api/me/economy/ledger` — session-scoped, redacted own ledger entries
+/// with cursor pagination and kind/wallet filters. Never exposes raw
+/// references, other profiles' entries or session secrets.
+///
+/// # Errors
+///
+/// Returns authentication or validation API errors.
+pub async fn player_ledger(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<EconomyLedgerResponse>, ApiError> {
+    let claims = mutation_claims(&state, &headers)?;
+    let (kind, wallet) = parse_ledger_filters(&query)?;
+    let world = state.world.lock().await;
+    let owner = verified_read_owner(&world, &claims)?;
+    let mut entries: Vec<EconomyLedgerEntryView> = world
+        .ledger
+        .iter()
+        .filter(|entry| entry.profile_id == owner)
+        .filter(|entry| kind.is_none_or(|kind| entry.kind == kind))
+        .filter(|entry| wallet.is_none_or(|wallet| entry.wallet == wallet))
+        .map(|entry| ledger_entry_view(&world, entry, false))
+        .collect();
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.id));
+    let page = paginate_query(entries, &query, 50, 200)?;
+    let has_more = page.next_cursor.is_some();
+    Ok(Json(EconomyLedgerResponse {
+        revision: world.revision,
+        world_time_ms: world.world_time_ms,
+        profile_id: Some(owner),
+        items: page.items,
+        total: page.total,
+        limit: page.limit,
+        next_cursor: page.next_cursor,
+        has_more,
+    }))
+}
+
+/// `GET /api/operator/economy/ledger` — operator-only full ledger view with
+/// profile-id filtering, kind/wallet filters and cursor pagination. No
+/// session cookies, secrets or raw ledger references are returned.
+///
+/// # Errors
+///
+/// Returns validation API errors.
+pub async fn operator_ledger(
+    State(state): State<AppState>,
+    Query(query): Query<BTreeMap<String, String>>,
+) -> Result<Json<EconomyLedgerResponse>, ApiError> {
+    let (kind, wallet) = parse_ledger_filters(&query)?;
+    let profile_filter = parse_filter_query(&query, "profile_id", 64)?;
+    let world = state.world.lock().await;
+    let mut entries: Vec<EconomyLedgerEntryView> = world
+        .ledger
+        .iter()
+        .filter(|entry| {
+            profile_filter
+                .as_deref()
+                .is_none_or(|profile| entry.profile_id == profile)
+        })
+        .filter(|entry| kind.is_none_or(|kind| entry.kind == kind))
+        .filter(|entry| wallet.is_none_or(|wallet| entry.wallet == wallet))
+        .map(|entry| ledger_entry_view(&world, entry, true))
+        .collect();
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.id));
+    let page = paginate_query(entries, &query, 50, 200)?;
+    let has_more = page.next_cursor.is_some();
+    Ok(Json(EconomyLedgerResponse {
+        revision: world.revision,
+        world_time_ms: world.world_time_ms,
+        profile_id: None,
+        items: page.items,
+        total: page.total,
+        limit: page.limit,
+        next_cursor: page.next_cursor,
+        has_more,
+    }))
 }
 
 fn mul_div_i64(value: i64, scale: i64, divisor: i64) -> i64 {

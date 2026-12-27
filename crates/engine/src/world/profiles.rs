@@ -187,11 +187,22 @@ impl World {
             kind,
             reference,
             note: note.to_string(),
+            counterparty_label: None,
         });
         if self.ledger.len() > MAX_LEDGER_ENTRIES {
             let overflow = self.ledger.len() - MAX_LEDGER_ENTRIES;
             self.ledger.drain(0..overflow);
         }
         id
+    }
+
+    /// Annotates the most recent ledger entry for `profile_id` with a public
+    /// counterparty label (used by transfer/settlement notes).
+    pub(crate) fn set_latest_ledger_counterparty(&mut self, profile_id: &str, label: &str) {
+        if let Some(entry) = self.ledger.last_mut()
+            && entry.profile_id == profile_id
+        {
+            entry.counterparty_label = Some(label.to_string());
+        }
     }
 }

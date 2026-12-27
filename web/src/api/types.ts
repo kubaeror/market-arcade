@@ -6335,6 +6335,8 @@ export interface OperatorEconomyMetricsResponse {
     minted_venue_seed_capital_cents: number
     minted_house_capital_cents: number
     credit_net_issuance_cents: number
+    minted_investor_capital_cents?: number
+    investor_buybacks_cents?: number
     conservation_residual_cents: number
     wallet_count: number
     active_agent_count: number
@@ -6551,4 +6553,29 @@ export interface AutoBuyRulesResponse {
   items: AutoBuyRule[]
   rule?: AutoBuyRule | null
   removed?: boolean | null
+}
+
+export interface EconomyLedgerEntryView {
+  id: number
+  at_ms: number
+  world_time_ms: number
+  wallet: Wallet
+  amount_cents: number
+  balance_after_cents: number
+  kind: string
+  note: string
+  counterparty: string | null
+  profile_id?: string
+  profile_name?: string | null
+}
+
+export interface EconomyLedgerResponse {
+  revision: number
+  world_time_ms: number
+  profile_id?: string
+  items: EconomyLedgerEntryView[]
+  total: number
+  limit: number
+  next_cursor: string | null
+  has_more: boolean
 }

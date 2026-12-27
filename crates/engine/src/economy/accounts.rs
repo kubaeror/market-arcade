@@ -42,6 +42,21 @@ pub struct AgentFinancials {
     pub weekly_spent_cents: i64,
     /// Net worth in cents: wallets + escrow + inventory + predictions - debt.
     pub net_worth_cents: i64,
+    /// Cumulative operating costs paid (T14).
+    #[serde(default)]
+    pub operating_costs_cents: i64,
+    /// Cumulative payroll paid (T14).
+    #[serde(default)]
+    pub payroll_cents: i64,
+    /// Cumulative dividends paid (T14).
+    #[serde(default)]
+    pub dividends_cents: i64,
+    /// Cumulative external investor capital contributed (T14).
+    #[serde(default)]
+    pub investor_contributions_cents: i64,
+    /// Cumulative external investor capital bought back (T14).
+    #[serde(default)]
+    pub investor_buybacks_cents: i64,
 }
 
 fn stack_value_cents(world: &World, sku: &str) -> i64 {
@@ -250,11 +265,13 @@ impl World {
         let (inventory_value_cents, cost_basis_cents) = inventory_totals(self, actor_id);
         let prediction_value_cents = self.prediction_position_value_cents(actor_id);
         let prediction_cost_cents = prediction_cost_basis_cents(self, actor_id);
-        let debt_cents = if let Some(profile) = profile {
+        let house_debt_cents = if let Some(profile) = profile {
             profile.debt_cents.max(0)
         } else {
             credit_debt_cents(self, actor_id)
         };
+        let debt_cents =
+            house_debt_cents.saturating_add(self.interbank_active_debt_cents(actor_id).max(0));
         let bot = self.bots.bots.values().find(|bot| bot.actor_id == actor_id);
         let (external_inflow_cents, fees_cents, weekly_budget_cents, weekly_spent_cents) =
             if let Some(bot) = bot {
@@ -286,6 +303,7 @@ impl World {
         let realized_pnl_cents = net_worth_cents
             .saturating_sub(external_inflow_cents)
             .saturating_sub(unrealized_pnl_cents);
+        let business = &self.economy.business;
         Some(AgentFinancials {
             market_cents,
             vault_cents,
@@ -298,6 +316,11 @@ impl World {
             weekly_budget_cents,
             weekly_spent_cents,
             net_worth_cents,
+            operating_costs_cents: business.operating_cost_cents(actor_id),
+            payroll_cents: business.payroll_cents(actor_id),
+            dividends_cents: business.dividend_cents(actor_id),
+            investor_contributions_cents: business.investor_contribution_cents(actor_id),
+            investor_buybacks_cents: business.investor_buyback_cents(actor_id),
         })
     }
 

@@ -19,6 +19,7 @@ import type {
   CreditRatesResponse,
   CreditRepayResult,
   CreditSummaryResponse,
+  EconomyLedgerResponse,
   GazetteDetailResponse,
   GazetteListResponse,
   LeaderboardResponse,
@@ -157,6 +158,19 @@ export const creditApi = {
     api.post<CreditCollateralResponse>('/credit/collateral/add', body),
   collateralRemove: (body: CreditCollateralRequest) =>
     api.post<CreditCollateralResponse>('/credit/collateral/remove', body),
+}
+
+export interface EconomyLedgerParams extends QueryParams {
+  limit?: number
+  cursor?: string
+  kind?: string
+  wallet?: string
+  profile_id?: string
+}
+
+export const economyApi = {
+  ledger: (params: EconomyLedgerParams = {}) =>
+    api.get<EconomyLedgerResponse>('/me/economy/ledger', params),
 }
 
 export const officeApi = {
@@ -318,6 +332,11 @@ export const operatorApi = {
   economyMetrics: (key: string) =>
     request<OperatorEconomyMetricsResponse>('/operator/economy/metrics', {
       headers: operatorHeaders(key),
+    }),
+  economyLedger: (key: string, params: EconomyLedgerParams = {}) =>
+    request<EconomyLedgerResponse>('/operator/economy/ledger', {
+      headers: operatorHeaders(key),
+      query: params,
     }),
   pauseEconomy: (key: string, body: OperatorEconomyPauseRequest) =>
     request<OperatorEconomyPauseResponse>('/operator/economy/pause', {

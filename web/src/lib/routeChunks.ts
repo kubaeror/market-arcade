@@ -36,6 +36,7 @@ export type RoutePageKey =
   | 'screener'
   | 'journal'
   | 'replay'
+  | 'ledger'
   | 'operator'
 
 type PageModule = Record<string, unknown>
@@ -76,6 +77,7 @@ const pageLoaders: Record<RoutePageKey, PageLoader> = {
   screener: () => import('../pages/screener/ScreenerPage'),
   journal: () => import('../pages/journal/JournalPage'),
   replay: () => import('../pages/replay/ReplayPage'),
+  ledger: () => import('../pages/economy/LedgerPage'),
   operator: () => import('../pages/operator/OperatorPage'),
 }
 

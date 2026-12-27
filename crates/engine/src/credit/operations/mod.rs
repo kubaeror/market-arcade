@@ -274,7 +274,7 @@ impl World {
     }
 
     /// Moves validated items into collateral escrow on `actor_id`.
-    fn credit_pledge_internal(
+    pub(crate) fn credit_pledge_internal(
         &mut self,
         actor_id: &str,
         instance_ids: &[String],

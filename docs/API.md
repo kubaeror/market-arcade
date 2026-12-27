@@ -569,6 +569,11 @@ variable (otherwise `404 not_found`).
 | `POST` | `/api/credit/collateral/add` | session cookie | `collateral_add` |
 | `POST` | `/api/credit/collateral/remove` | session cookie | `collateral_remove` |
 | `GET` | `/api/credit/history` | session cookie | `get_history` |
+| `GET` | `/api/credit/interbank` | session cookie | `get_interbank` |
+| `POST` | `/api/credit/interbank/draw` | session cookie | `draw_interbank_loan` |
+| `POST` | `/api/credit/interbank/offer` | session cookie | `open_interbank_offer` |
+| `POST` | `/api/credit/interbank/offer/cancel` | session cookie | `cancel_interbank_offer` |
+| `POST` | `/api/credit/interbank/repay` | session cookie | `repay_interbank_loan` |
 | `GET` | `/api/credit/limit` | session cookie | `get_limit` |
 | `GET` | `/api/credit/loan` | session cookie | `get_loan` |
 | `POST` | `/api/credit/preview` | session cookie | `preview` |
@@ -675,6 +680,7 @@ variable (otherwise `404 not_found`).
 | `PATCH` | `/api/me/auto-buy-rules/{id}` | session cookie | `auto_buy::update_rule` |
 | `DELETE` | `/api/me/auto-buy-rules/{id}` | session cookie | `auto_buy::delete_rule` |
 | `POST` | `/api/me/auto-buy-rules/{id}/toggle` | session cookie | `auto_buy::toggle_rule` |
+| `GET` | `/api/me/economy/ledger` | session cookie | `player_ledger` |
 | `GET` | `/api/me/notifications` | session cookie | `routes::world::notifications` |
 | `POST` | `/api/me/notifications/read` | session cookie | `routes::world::mark_notifications_read` |
 | `POST` | `/api/me/notifications/{id}/read` | session cookie | `routes::world::mark_notification_read` |
@@ -692,6 +698,7 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/operator/codes` | Bearer operator | `list_codes` |
 | `POST` | `/api/operator/codes` | Bearer operator | `create_code` |
 | `POST` | `/api/operator/codes/{code}/revoke` | Bearer operator | `revoke_code` |
+| `GET` | `/api/operator/economy/ledger` | Bearer operator | `routes::economy::operator_ledger` |
 | `GET` | `/api/operator/economy/metrics` | Bearer operator | `routes::economy::metrics` |
 | `POST` | `/api/operator/economy/pause` | Bearer operator | `routes::economy::pause` |
 | `POST` | `/api/operator/economy/population` | Bearer operator | `routes::economy::population` |
@@ -814,11 +821,11 @@ server-side.
 
 | HTTP | `error.code` values |
 | --- | --- |
-| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
-| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
@@ -2157,6 +2164,8 @@ mirrors. No secrets, profile names or PII are included.
   "minted_venue_seed_capital_cents": 104820000,
   "minted_house_capital_cents": 27000000,
   "credit_net_issuance_cents": 0,
+  "minted_investor_capital_cents": 0,
+  "investor_buybacks_cents": 0,
   "conservation_residual_cents": 0,
   "wallet_count": 38,
   "active_agent_count": 0
@@ -2165,6 +2174,22 @@ mirrors. No secrets, profile names or PII are included.
 
 **Errors:** `401 unauthorized`, `403 forbidden`, `429 rate_limited` (operator
 auth failures), `500 internal_error`.
+
+### `GET /api/operator/economy/ledger`
+
+Operator-auth full ledger view. Query parameters: `limit` (default 50, capped
+200; `0`/malformed → `400 invalid_request`), opaque offset `cursor`
+(`p:<offset>`), `kind` (stable `snake_case` ledger kind from the error/index
+vocabulary; unknown → `400 invalid_request`), `wallet` (`market|vault`), and
+`profile_id` (bounded 64-byte profile filter). Returns `{revision,
+world_time_ms, items, total, limit, next_cursor, has_more}` sorted newest id
+first. Each item is `{id, at_ms, world_time_ms, wallet, amount_cents,
+balance_after_cents, kind, note, counterparty, profile_id, profile_name}`:
+operator rows include the profile id and public profile name, public
+counterparty labels and USD-formatted notes, but never raw ledger references,
+session cookies, secrets or private actor ids. The endpoint is behind the
+operator bearer middleware; player-facing reads use the session-scoped
+`GET /api/me/economy/ledger` below.
 
 ### `GET /api/operator/economy/metrics`
 
@@ -7612,6 +7637,94 @@ history rows and Offline Report entries.
 `400 invalid_collateral`, `409 margin_grace_active` (+ `deadline_ms`), `400
 invalid_credit_amount`, `400 insufficient_funds`, `400 item_locked`, `401
 unauthorized`.
+
+### Interbank agent credit market (Task T13, config-gated)
+
+Config section `credit.interbank` (all fields defaulted; `enabled: false`
+by default, tiny fixtures stay disabled): `agent_hooks_enabled`,
+`require_collateral`, `min_daily_rate_bps`, `max_daily_rate_bps`,
+`max_risk_premium_bps`, `max_ltv_bps`, `liquidation_ltv_bps`,
+`max_tenor_days`, `min_principal_cents`, `max_principal_cents`,
+`house_fee_bps`, `max_offers_per_lender`, `max_open_loans_per_lender`,
+`max_open_loans_per_borrower`. Validity bounds/rate-order/tenor/principal/caps
+are validated at config load.
+
+Engine: `crates/engine/src/credit/interbank.rs` exposes
+`open_interbank_offer`, `cancel_interbank_offer`, `draw_interbank_loan`,
+`repay_interbank_loan`, `on_interbank_tick` (called from `on_credit_tick` only
+when enabled), `interbank_quote_risk_rate`, and scheduler-independent agent
+strategy hooks `interbank_agent_offer`/`interbank_agent_borrow`/
+`interbank_agent_repay`. Principal moves lender → borrower Vault via
+`post_transfer` (`interbank_lending`), never the house credit faucet; interest
+accrues deterministically at the loan's risk-priced daily rate, transfers
+borrower → lender (`interbank_interest`) and can route an explicit
+`house_fee_bps` share to the House Treasury (`Fee`). Risk pricing adds bounded
+LTV/equity/reputation premiums clamped to the configured rate bounds.
+Collateral is pledged through the existing credit collateral escrow
+(`collateral_id = "credit"`) while no active house loan exists on the
+borrower; full repayment releases it. On due/liquidation-LTV ticks the borrower's
+available Vault cash is applied to debt first, then remaining loan collateral
+is seized in kind to the lender with matching supply-ledger ownership transfers
+(no negative wallets, no money creation, item supply conserved) and uncovered
+shortfall is booked as bounded bad debt. State lives in
+`CreditState.interbank` (serde default/skip-empty) with deterministic offer and
+loan ids, bounded offer/loan retention and an idempotent per-tick index.
+
+Routes (session cookie; `401 unauthorized` without session):
+
+- `GET /api/credit/interbank` — `{revision, world_time_ms, interbank}` config
+  caps/totals, active public-label offers, and loans where the session actor is
+  lender or borrower (`InterbankOfferView`/`InterbankLoanView`; no raw actor
+  ids).
+- `POST /api/credit/interbank/offer` — `{amount_cents, daily_rate_bps,
+  tenor_days, max_ltv_bps?}`; opens a deterministic lending/deposit offer.
+- `POST /api/credit/interbank/offer/cancel` — `{offer_id}`; lender cancels.
+- `POST /api/credit/interbank/draw` — `{offer_id, principal_cents,
+  instance_ids?, stacks?}`; atomic draw with optional/new collateral.
+- `POST /api/credit/interbank/repay` — `{loan_id, amount_cents?}`; full or
+  partial repayment (interest first, then principal; full closes/releases).
+
+**Errors:** `409 interbank_disabled` (disabled config, no state/API delta),
+`400 invalid_interbank_request` (rate/tenor/LTV/principal/caps/self-borrow),
+`404 interbank_offer_not_found`, `404 interbank_loan_not_found`,
+`409 ltv_exceeded`, `400 invalid_collateral`, `400 insufficient_funds`, `403
+profile_retired`.
+
+## Economy ledger and agent business flows (Task T14)
+
+Account ledger endpoint (session cookie): `GET /api/me/economy/ledger` returns
+only the active profile's own entries sorted newest id first, with the shared
+`{items, total, limit, next_cursor, has_more}` envelope (`limit` default 50,
+capped 200, `limit=0` invalid; flexible filters `wallet=market|vault`,
+`kind=<snake_case kind>`, cursor `p:<offset>`). Items expose `{id, at_ms,
+world_time_ms, wallet, amount_cents, balance_after_cents, kind, note,
+counterparty}` where `counterparty` is the public label of the other party,
+`note` contains public names/USD amounts, and raw references, other profiles'
+entries and private identifiers are never returned. Errors: `401
+unauthorized`, `400 invalid_request`, `500 internal_error`. The `/ledger` web
+page renders `components/economy/LedgerExplorer.tsx` with formatted USD,
+kind/wallet filters, pagination, loading/empty/error states and accessible
+table semantics.
+
+Agent business flows (config-gated by `simulation.agent_business`, default
+`enabled: false`) live in `crates/engine/src/economy/business.rs`:
+deterministic scheduled operating costs, payroll, dividends and external
+investor contributions/buybacks. Costs/payroll/dividends are conserved
+transfers between existing accounts (or tracked external remittances for
+external holders); external contributions use tracked
+`ExternalFundingKind::InvestorContribution`/`LedgerKind::InvestorContribution`;
+buybacks use `LedgerKind::InvestorBuyback` bounded by remaining contributed
+capital and caps. A minimal per-agent share register
+(`BusinessState.ownership`, separate from T32 firm career/ownership metadata)
+drives dividend allocation; unallocated remainder stays with the agent.
+`AgentFinancials` exposes live `operating_costs_cents`, `payroll_cents`,
+`dividends_cents`, `investor_contributions_cents` and
+`investor_buybacks_cents`; flows update wallets, PnL, risk budget and ledger
+entries immediately. Disabled config returns `409 business_disabled` for
+explicit operations and leaves tick/state/snapshot unchanged. New ledger kinds
+`operating_cost`, `payroll`, `dividend`, `investor_contribution`,
+`investor_buyback`, `interbank_lending`, `interbank_repayment` and
+`interbank_interest` are filterable in both ledger endpoints.
 
 ## Office / HQ (Task 10, cosmetic)
 

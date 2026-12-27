@@ -39,6 +39,7 @@ const EXACT_ROUTES: Record<string, RoutePageKey> = {
   '/journal': 'journal',
   '/screener': 'screener',
   '/replay': 'replay',
+  '/ledger': 'ledger',
   '/operator': 'operator',
 }
 

@@ -585,6 +585,7 @@ impl World {
         if has_loan {
             self.credit_liquidate_actor(actor_id, now_ms);
         }
+        self.settle_interbank_for_actor(actor_id, now_ms);
     }
 
     /// Whether retiring/bankrupting `bot` would drop active market-maker desks

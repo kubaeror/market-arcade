@@ -91,6 +91,7 @@ pub fn build_router(state: AppState) -> Router {
         .merge(routes::league::router())
         .merge(routes::predictions::router())
         .merge(routes::credit::router())
+        .merge(routes::economy::router())
         .merge(routes::office::router())
         .merge(routes::sim::router())
         .merge(routes::trade_journal::router())

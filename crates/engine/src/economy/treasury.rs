@@ -39,6 +39,8 @@ pub enum ExternalFundingKind {
     HouseSeed,
     /// External recapitalization of the House Treasury.
     HouseRecap,
+    /// External investor capital contribution into an agent (Task T14).
+    InvestorContribution,
     /// Any other tracked external contribution.
     Other,
 }
@@ -83,6 +85,18 @@ pub struct EconomyState {
     /// principal repayment).
     #[serde(default)]
     pub credit_net_issuance_cents: i64,
+    /// Cumulative external investor capital contributed into agents (T14).
+    #[serde(default)]
+    pub minted_investor_capital_cents: i64,
+    /// Cumulative external investor capital buybacks returned out (T14).
+    #[serde(default)]
+    pub investor_buybacks_cents: i64,
+    /// Agent business costs, dividends, ownership and investor ledger (T14).
+    #[serde(
+        default,
+        skip_serializing_if = "super::business::BusinessState::is_empty"
+    )]
+    pub business: super::business::BusinessState,
 }
 
 fn default_external_sector_actor() -> String {
@@ -103,6 +117,9 @@ impl Default for EconomyState {
             minted_venue_seed_capital_cents: 0,
             minted_house_capital_cents: 0,
             credit_net_issuance_cents: 0,
+            minted_investor_capital_cents: 0,
+            investor_buybacks_cents: 0,
+            business: super::business::BusinessState::default(),
         }
     }
 }
@@ -121,6 +138,9 @@ impl EconomyState {
             && self.minted_venue_seed_capital_cents == 0
             && self.minted_house_capital_cents == 0
             && self.credit_net_issuance_cents == 0
+            && self.minted_investor_capital_cents == 0
+            && self.investor_buybacks_cents == 0
+            && self.business.is_empty()
             && (self.external_sector_actor_id.is_empty()
                 || self.external_sector_actor_id == EXTERNAL_SECTOR_ACTOR)
     }
@@ -164,6 +184,10 @@ fn apply_funding_kind(economy: &mut EconomyState, kind: ExternalFundingKind, amo
         ExternalFundingKind::HouseSeed | ExternalFundingKind::HouseRecap => {
             economy.minted_house_capital_cents =
                 economy.minted_house_capital_cents.saturating_add(amount);
+        }
+        ExternalFundingKind::InvestorContribution => {
+            economy.minted_investor_capital_cents =
+                economy.minted_investor_capital_cents.saturating_add(amount);
         }
     }
 }
@@ -266,6 +290,9 @@ pub fn fund_external_contribution_with_ledger(
         note,
         now_ms,
     );
+    if is_profile {
+        world.set_latest_ledger_counterparty(actor_id, "External sector");
+    }
     let ledger_id = if is_profile {
         Some(world.next_ledger_id.saturating_sub(1))
     } else {
@@ -369,6 +396,37 @@ pub fn remit_to_external(
     note: &str,
     now_ms: i64,
 ) -> Result<(), WorldError> {
+    remit_to_external_with_ledger(
+        world,
+        actor_id,
+        wallet,
+        amount_cents,
+        LedgerKind::ExternalFlow,
+        Some("external_remittance".to_string()),
+        note,
+        now_ms,
+    )
+}
+
+/// Same as [`remit_to_external`] with an explicit ledger kind/reference and
+/// public counterparty annotation for player-visible local ledgers.
+///
+/// # Errors
+///
+/// Returns [`WorldError::InvalidAmount`] for negative amounts,
+/// [`WorldError::ProfileNotFound`] for missing accounts and
+/// [`WorldError::InsufficientFunds`] when the balance is short.
+#[allow(clippy::too_many_arguments)]
+pub fn remit_to_external_with_ledger(
+    world: &mut World,
+    actor_id: &str,
+    wallet: Wallet,
+    amount_cents: i64,
+    kind: LedgerKind,
+    reference: Option<String>,
+    note: &str,
+    now_ms: i64,
+) -> Result<(), WorldError> {
     if amount_cents < 0 {
         return Err(WorldError::InvalidAmount(
             "external remittance must not be negative".to_string(),
@@ -386,15 +444,19 @@ pub fn remit_to_external(
             available_cents: world.venue_balance(actor_id, wallet),
         });
     }
+    let is_profile = world.profile(actor_id).is_some();
     world.debit_venue_wallet(
         actor_id,
         wallet,
         amount_cents,
-        LedgerKind::ExternalFlow,
-        Some("external_remittance".to_string()),
+        kind,
+        reference,
         note,
         now_ms,
     )?;
+    if is_profile {
+        world.set_latest_ledger_counterparty(actor_id, "External sector");
+    }
     let economy = &mut world.economy;
     economy.external_sector_balance_cents = economy
         .external_sector_balance_cents
