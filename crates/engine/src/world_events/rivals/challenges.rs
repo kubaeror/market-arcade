@@ -198,6 +198,8 @@ impl World {
         let Some(profile_id) = profile_id.filter(|id| self.profile(id).is_some()) else {
             return RivalsResponse {
                 templates: self.rival_challenge_templates(),
+                npc_rivalries: self.npc_rivalries_view(12),
+                npc_rivalry_stats: self.npc_rivalry_stats(),
                 ..RivalsResponse::default()
             };
         };
@@ -268,6 +270,8 @@ impl World {
             challenges: all_challenges,
             templates: self.rival_challenge_templates(),
             inbox,
+            npc_rivalries: self.npc_rivalries_view(12),
+            npc_rivalry_stats: self.npc_rivalry_stats(),
         }
     }
 

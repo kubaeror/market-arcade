@@ -138,6 +138,7 @@ impl World {
         self.rivals_tick(now);
         self.analyst_tick(now);
         self.league_tick(now);
+        self.signal_diffusion_tick(now);
         self.recompute_macro_state(now);
         self.sync_active_event_kinds(now);
     }

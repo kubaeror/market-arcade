@@ -76,6 +76,7 @@ async fn consensus(
         "total_pages": total_pages,
         "day": engine::progression::time::day_index(now),
         "analysts": analysts,
+        "signal_board": world.signal_board_overview(),
         "revision": world.revision,
         "world_time_ms": now,
     })))
@@ -90,6 +91,7 @@ struct SentimentResponse {
     sample_size: u32,
     updated_at_ms: i64,
     analysts: Vec<engine::world_events::content::AnalystPersona>,
+    signal_board: engine::world_events::SignalBoardOverview,
 }
 
 async fn sentiment(State(state): State<AppState>) -> Json<RevisionEnvelope<SentimentResponse>> {
@@ -107,6 +109,7 @@ async fn sentiment(State(state): State<AppState>) -> Json<RevisionEnvelope<Senti
             sample_size: poll.sample_size,
             updated_at_ms: poll.updated_at_ms,
             analysts,
+            signal_board: world.signal_board_overview(),
         },
     })
 }

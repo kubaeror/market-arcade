@@ -8,6 +8,7 @@ use domain::enums::TradePlatform;
 
 impl World {
     fn bot_exchange_peer_ids(
+        &self,
         firm: &BotFirm,
         opp: &BotOpportunityQueues,
         tick_index: u64,
@@ -21,10 +22,22 @@ impl World {
         peers.sort();
         peers.dedup();
         if peers.len() > 6 {
-            let start = usize::try_from(tick_index.wrapping_add(fnv1a_local(firm.id.as_bytes())))
-                .unwrap_or(0)
-                % peers.len();
-            peers.rotate_left(start);
+            let any_rivalry = peers
+                .iter()
+                .any(|actor| self.npc_rivalry_partner_bonus_bps(&firm.id, actor) > 0);
+            if any_rivalry {
+                peers.sort_by(|a, b| {
+                    self.npc_rivalry_partner_bonus_bps(&firm.id, b)
+                        .cmp(&self.npc_rivalry_partner_bonus_bps(&firm.id, a))
+                        .then_with(|| a.cmp(b))
+                });
+            } else {
+                let start =
+                    usize::try_from(tick_index.wrapping_add(fnv1a_local(firm.id.as_bytes())))
+                        .unwrap_or(0)
+                        % peers.len();
+                peers.rotate_left(start);
+            }
             peers.truncate(6);
         }
         if peers.is_empty() {
@@ -366,7 +379,7 @@ impl World {
                 return countered;
             }
         }
-        let peers = Self::bot_exchange_peer_ids(firm, opp, tick_index);
+        let peers = self.bot_exchange_peer_ids(firm, opp, tick_index);
         for (index, partner_id) in peers.iter().take(3).enumerate() {
             let mode = tick_index
                 .wrapping_add(fnv1a_local(firm.id.as_bytes()))

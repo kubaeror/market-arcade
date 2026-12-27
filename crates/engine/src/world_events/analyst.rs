@@ -95,7 +95,9 @@ impl World {
         let noise = signed_noise(self.seed, "analyst_estimate", salt, ANALYST_NOISE_BPS);
         // Lag: models keep a small fraction of yesterday's view.
         let lag_anchor = signed_noise(self.seed, "analyst_lag", salt.wrapping_add(1), 120);
-        (style_bias + noise / 2 + lag_anchor)
+        let event_bias =
+            (self.event_shock_bps_for_sku(sku).clamp(-1_500, 1_500) / 3).clamp(-500, 500);
+        (style_bias + noise / 2 + lag_anchor + event_bias)
             .clamp(-ANALYST_TARGET_BOUND_BPS, ANALYST_TARGET_BOUND_BPS)
     }
 
@@ -244,7 +246,9 @@ impl World {
             );
             let noise = signed_noise(self.seed, "analyst_estimate", salt, ANALYST_NOISE_BPS);
             let lag_anchor = signed_noise(self.seed, "analyst_lag", salt.wrapping_add(1), 120);
-            let expected = (style_bias + noise / 2 + lag_anchor)
+            let event_bias =
+                (self.event_shock_bps_for_sku(sku).clamp(-1_500, 1_500) / 3).clamp(-500, 500);
+            let expected = (style_bias + noise / 2 + lag_anchor + event_bias)
                 .clamp(-ANALYST_TARGET_BOUND_BPS, ANALYST_TARGET_BOUND_BPS);
             let target = crate::valuation::mul_div_sat(reference, 10_000 + expected, 10_000).max(1);
             targets.push(target);
@@ -416,7 +420,14 @@ impl World {
         let mut signals = Vec::new();
         for (_, sku) in movers.into_iter().take(5) {
             if let Some(snapshot) = consensus.get(&sku) {
-                signals.push((sku, snapshot.expected_change_bps));
+                signals.push((
+                    sku,
+                    snapshot.expected_change_bps,
+                    snapshot.confidence_bps,
+                    self.catalog
+                        .sku(&snapshot.sku)
+                        .map(|meta| meta.category.clone()),
+                ));
             }
         }
         let sentiment = self.compute_sentiment_poll(day, &consensus, now_ms);
@@ -425,13 +436,27 @@ impl World {
             consensus,
             sentiment: Some(sentiment),
         };
-        for (sku, expected_bps) in signals {
+        for (sku, expected_bps, confidence_bps, category) in signals {
             self.emit_mib(crate::mib::MibSignal::AttentionSignal {
-                sku: Some(sku),
+                sku: Some(sku.clone()),
                 score_bps: expected_bps.clamp(-5_000, 5_000),
                 reason: "analyst_consensus".to_string(),
                 related_id: Some(format!("day:{day}")),
             });
+            if expected_bps != 0 {
+                let _ = self.publish_world_signal_at(
+                    now_ms,
+                    super::state::SignalStream::Analyst,
+                    &format!("analyst_day_{day}"),
+                    Some(sku.as_str()),
+                    category.as_deref(),
+                    expected_bps.clamp(-2_000, 2_000),
+                    6_000,
+                    confidence_bps,
+                    now_ms,
+                    0,
+                );
+            }
         }
     }
 

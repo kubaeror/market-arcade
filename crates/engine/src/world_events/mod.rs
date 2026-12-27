@@ -20,6 +20,7 @@ pub mod news;
 mod notifications;
 pub(crate) use notifications::StartNotifyScope;
 pub mod rivals;
+pub mod signals;
 pub mod state;
 
 pub use booms::{BoomMoverView, BoomUpcomingView, BoomView, BoomsOverview};
@@ -33,9 +34,11 @@ pub use news::{format_pct_bps, format_usd, sanitize_plain};
 pub use state::{
     AnalystState, BOOM_GROWTH_PHASE_BPS, BoomRecord, BoomRuntime, ConsensusSnapshot, DailyRecap,
     DivisionWeekResult, EventEffects, FirmReportInput, FirmReportRecord, GazetteIssue,
-    KnownEventView, LeagueMembership, LeagueRow, LeagueState, LeagueWeekRecord, LeaguesState,
-    MacroState, NewsArticle, ObituaryRecord, RumorRecord, SentimentPoll, WeekSnapshot, WireEntry,
-    WorldEvent, WorldEventsState,
+    GazetteNpcRivalRow, KnownEventView, LeagueMembership, LeagueRow, LeagueState, LeagueWeekRecord,
+    LeaguesState, MacroState, NewsArticle, NpcRivalryRecord, NpcRivalrySnapshot, NpcRivalryStats,
+    NpcRivalryView, ObituaryRecord, RumorRecord, SentimentPoll, SignalBoardOverview,
+    SignalBoardState, SignalDelivery, SignalRecord, SignalStream, SignalView, WeekSnapshot,
+    WireEntry, WorldEvent, WorldEventsState,
 };
 
 use crate::world::World;

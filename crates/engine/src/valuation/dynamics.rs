@@ -590,7 +590,7 @@ impl World {
             pressure_bps: self
                 .supply_ledger_pressure_bps(sku)
                 .saturating_add(self.fundamental_pressure_bps(sku)),
-            event_shock_bps: 0,
+            event_shock_bps: self.event_shock_bps_for_sku(sku),
         };
         Ok(derived_market_state(&inputs))
     }

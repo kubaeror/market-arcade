@@ -117,6 +117,12 @@ pub struct RivalsResponse {
     pub challenges: Vec<ChallengeProgressView>,
     pub templates: Vec<RivalChallengeTemplateView>,
     pub inbox: Vec<RivalMessageView>,
+    /// Bounded NPC-vs-NPC rivalry stats feed (T53 additive field).
+    #[serde(default)]
+    pub npc_rivalries: Vec<super::super::state::NpcRivalryView>,
+    /// Aggregate NPC rivalry counters (T53 additive field).
+    #[serde(default)]
+    pub npc_rivalry_stats: super::super::state::NpcRivalryStats,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -135,4 +141,7 @@ pub struct RivalProfileView {
     pub firm: RivalView,
     pub recent_public_prints: Vec<crate::tape::TapeEntry>,
     pub ledger_with_profiles: Vec<RivalryLedgerEntry>,
+    /// Bounded NPC-vs-NPC rivalry stats involving this firm (T53 additive).
+    #[serde(default)]
+    pub npc_rivalries: Vec<super::super::state::NpcRivalryView>,
 }

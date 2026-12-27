@@ -170,6 +170,7 @@ impl World {
             let overflow = self.world_events.articles.len() - MAX_NEWS_ARTICLES;
             self.world_events.articles.drain(0..overflow);
         }
+        self.publish_article_signal(&article);
         self.revision = self.revision.saturating_add(1);
         article
     }

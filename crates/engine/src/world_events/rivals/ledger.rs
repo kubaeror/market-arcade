@@ -237,6 +237,7 @@ impl World {
             firm: view,
             recent_public_prints,
             ledger_with_profiles,
+            npc_rivalries: self.npc_rivalries_for_firm(firm_id, 8),
         })
     }
 

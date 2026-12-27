@@ -6,6 +6,7 @@ mod challenge_actions;
 mod challenges;
 mod hooks;
 mod ledger;
+mod npc;
 mod types;
 
 pub use types::*;

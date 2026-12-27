@@ -20,8 +20,20 @@ impl World {
         else {
             return;
         };
+        // Double-application guard: event channels (supply minting, shocks,
+        // promo creation, signals) must apply at most once per event instance.
+        if !self
+            .world_events
+            .applied_event_ids
+            .insert(event_id.to_string())
+        {
+            return;
+        }
         if event.tier == "world" {
             self.apply_world_event(&event);
+            if let Some(updated) = self.world_events.active_event(event_id).cloned() {
+                self.publish_event_signal(&updated);
+            }
             return;
         }
         let serial = self
@@ -79,6 +91,7 @@ impl World {
             .cloned();
         if let Some(updated_event) = updated {
             let _ = self.publish_event_article(&updated_event, event.start_at_ms);
+            self.publish_event_signal(&updated_event);
         }
     }
 }

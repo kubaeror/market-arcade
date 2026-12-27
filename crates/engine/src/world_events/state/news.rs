@@ -146,6 +146,8 @@ pub struct GazetteIssue {
     #[serde(default)]
     pub rival_watch: Vec<GazetteRivalRow>,
     #[serde(default)]
+    pub npc_rivalries: Vec<GazetteNpcRivalRow>,
+    #[serde(default)]
     pub firm_reports: Vec<GazetteFirmReport>,
     #[serde(default)]
     pub quiet_leaks: Vec<GazetteLeakRow>,
@@ -277,6 +279,20 @@ pub struct GazetteRivalRow {
     pub shared_skus: usize,
     pub challenges_played: u32,
     pub challenges_won: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct GazetteNpcRivalRow {
+    pub firm_a: String,
+    pub firm_b: String,
+    pub firm_a_name: String,
+    pub firm_b_name: String,
+    pub shared_skus: usize,
+    pub top_sku_name: String,
+    pub competition_score: i64,
+    pub intensity_bps: i64,
+    pub price_war_bps: i64,
+    pub status: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

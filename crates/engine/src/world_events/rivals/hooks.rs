@@ -272,6 +272,7 @@ impl World {
             }
         }
         self.leagues.last_tick_index = Some(u64::try_from(now_ms / 300_000).unwrap_or(0));
+        self.npc_rivalry_tick(now_ms);
     }
 
     /// Gazette Rival Watch rows computed from public ledgers.

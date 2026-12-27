@@ -142,6 +142,7 @@ pub(super) fn capsule_flood(
                 let _ = world.refresh_vault_category_state(&meta_inner.category);
             }
             effects.supply_injected_qty = effects.supply_injected_qty.saturating_add(qty);
+            world.record_fundamental_flow(&sku, qty, 0, basis);
             world.emit_mib(MibSignal::SupplyChange {
                 sku: sku.clone(),
                 delta_qty: i64::try_from(qty).unwrap_or(0),

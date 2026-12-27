@@ -6900,7 +6900,14 @@ tier/bps, `featured_items`, `wire_id`, `gazette_issue` and `is_rumor`.
 Rumors are created once per day (weighted template + credibility tier/bps) and
 are confirmed or denied by `rumor_confirmed`/`rumor_denied` events, which mark
 `resolved_at_ms` and publish a verdict article; open rumors are included in
-the Calendar rumor mill.
+the Calendar rumor mill. Newsroom articles also feed the bounded T53 public
+signal board (`signal_board` read model): published event/news/analyst/wire/
+rumor signals carry a reveal tick, fan out deterministically to active agents
+with per-agent attention weight, delay and private noise, and never expose
+future/secret outcome data before reveal. Active NPC-vs-NPC rivalry pairs from
+real public quote/fill overlap publish bounded generated-firm stories with
+catalog display item names (section `rivalry_watch`, at most one story per
+pair per game day; no duplicate spam).
 
 QuietLeak consumption (R9): the news tick consumes only `QuietLeak` records
 (new serial cursor; never quiet ledger entries) and maps tiers to article
@@ -6930,6 +6937,9 @@ Each issue number is 1-based relative to world creation (`world_week_number`);
 volume, regime), `top_prints` (largest week tape prints with item/buyer/seller/
 venue), `top_flips` (public tape buy/sell flips by handle), `league_tables`,
 `obituaries`, `armory_review`, `rumor_verdicts`, `analyst_desk`, `rival_watch`,
+`npc_rivalries` (bounded NPC-vs-NPC competition rows derived from public
+quote/fill overlap with `firm_a`/`firm_b`, display names, `shared_skus`,
+`top_sku_name`, `competition_score`, `intensity_bps`, `price_war_bps`),
 `firm_reports` (Task 11 `submit_firm_report` hook or deterministic default),
 `quiet_leaks` (only actual leak records), `upcoming` (next known calendar
 events), `articles`, `featured_items`, `sections`. On persistence, eligible
@@ -7002,6 +7012,19 @@ Task 11 hooks `record_rival_outbid`, `record_rival_activity`,
 writes obituary + Liquidation Wire, next ensure replaces rival) and
 `clear_rival_bankrupt` update rivalry state; all use public observations.
 
+T53 NPC-vs-NPC competition (maintained by `refresh_npc_rivalries`/rivalry tick
+from the bounded `score_window_ticks` window): pairs of active firms are ranked
+only from real public Global Tape fills and open/derived executable quotes
+(shared quote/fill SKUs, volume/fill counts, liquidity share bps, price-war
+dispersion + quote overlap, intensity/competition score). Records are capped at
+256 pairs, 12 shared SKUs and 8 history snapshots per pair, with per-agent
+rival caps from `simulation.rivalry.max_tracked_rivals_per_agent`; retired or
+bankrupt firms keep archived/tombstone stats resolvable by profile/tape while
+no longer creating active pairs. Active pairs drive bounded reputation changes
+(once per pair/day, clamped ±1000), liquidity-desk spread tightening (0..=120
+bps, competition/price-war pressure) and exchange partner priority (0..=500
+bps bonus); no private/future data is read and repeated seeds are identical.
+
 Endpoints:
 - `GET /api/rivals` — optional cookie; public without cookie returns
   `templates` (and null `profile_id`); with active session cookie returns
@@ -7014,11 +7037,17 @@ Endpoints:
   rival_auction_wins, profile_wanted_posts, rival_wanted_posts,
   first_shared_move, rivalry_score, rivalry_label, challenges_played,
   challenges_won}, challenges: [ChallengeProgressView], messages:
-  [RivalMessageView]}], challenges, templates, inbox, revision,
-  world_time_ms}`.
+  [RivalMessageView]}], challenges, templates, inbox, npc_rivalries:
+  [NpcRivalryView], npc_rivalry_stats: {total_pairs, active_pairs,
+  archived_pairs, max_intensity_bps, tracked_shared_skus}, revision,
+  world_time_ms}`. `NpcRivalryView` is additive (bounded top 12) and includes
+  pair ids/display names, shared SKUs + catalog names, fills, volumes,
+  liquidity shares, price-war bps, score/intensity, status, timestamps and
+  history_points.
 - `GET /api/rivals/{firm_id}` — public; `{firm: RivalView,
   recent_public_prints: TapeEntry[], ledger_with_profiles:
-  [RivalryLedgerEntry[]], revision, world_time_ms}`; `404 rival_not_found`.
+  [RivalryLedgerEntry[]], npc_rivalries: [NpcRivalryView], revision,
+  world_time_ms}`; `404 rival_not_found`.
 - `GET /api/challenges` — optional cookie; `{items: [ChallengeProgressView],
   templates: [RivalChallengeTemplateView], inbox: [RivalMessageView],
   revision, world_time_ms}`.
@@ -7052,26 +7081,32 @@ data can influence estimates. `ConsensusSnapshot` fields: `sku`, `day`,
 `bullish_bps`/`bearish_bps`/`neutral_bps` (sum 10000), `confidence_bps`
 (1000..=9500 from liquidity confidence less dispersion), `analyst_count`,
 `estimates[]` (`analyst_id`, `analyst_name`, `style`, `target_cents`),
-`updated_at_ms`. Day boundaries store all SKU snapshots and emit bounded
-`AttentionSignal` consensus-change signals (top 5 movers) and update the daily
-`SentimentPoll` (`day`, `bullish_bps`, `bearish_bps`, `neutral_bps`,
-`sample_size`, `updated_at_ms`) from the named bot firms. On-demand
-reads compute current-day snapshots purely without mutating state.
+`updated_at_ms`. Day boundaries store all SKU snapshots, apply a bounded
+public event-shock adjustment (only active/started events, never future
+outcomes), emit bounded `AttentionSignal` consensus-change signals (top 5
+movers) plus T53 analyst stream signals, and update the daily `SentimentPoll`
+(`day`, `bullish_bps`, `bearish_bps`, `neutral_bps`, `sample_size`,
+`updated_at_ms`) from the named bot firms. On-demand reads compute current-day
+snapshots purely without mutating state. `signal_board` in analyst responses
+exposes `{retained_signals, revealed_signals_count, pending_deliveries,
+delivered_count, dropped_count, last_tick, recent_signals: [{id, stream,
+source_id, sku, category, delta_bps, attention_bps, credibility_bps,
+published_tick, reveal_tick, expires_tick}]}` with only revealed records.
 
 Endpoints:
 - `GET /api/analyst/consensus` — public, read-only; query `sku` (optional;
   `404 sku_not_found` when unknown or non-tradable), `category`, `page`,
   `per_page`/`limit` (1..=500, default 100). Returns non-tradable-excluded
   `{items: [ConsensusSnapshot], total, page, per_page, total_pages, day,
-  analysts, revision, world_time_ms}` sorted by SKU. `analysts` is resolved
-  from active registered analyst agents (generated/founder) with content
-  persona fallback only before population initialization. `GET
+  analysts, signal_board, revision, world_time_ms}` sorted by SKU. `analysts`
+  is resolved from active registered analyst agents (generated/founder) with
+  content persona fallback only before population initialization. `GET
   /api/market/items/{sku}` embeds `consensus: ConsensusSnapshot | null` for
   tradable SKUs.
 - `GET /api/analyst/sentiment` — public, read-only; flattened `{day,
   bullish_bps, bearish_bps, neutral_bps, sample_size, updated_at_ms,
-  analysts, revision, world_time_ms}`; sentiment samples active registered
-  firms (content fallback before initialization).
+  analysts, signal_board, revision, world_time_ms}`; sentiment samples active
+  registered firms (content fallback before initialization).
 
 ### Trader leagues, seasons and leaderboard
 

@@ -81,7 +81,14 @@ impl World {
                 if market.observed_yes {
                     8_500
                 } else {
-                    2_000
+                    let public_active = market.params.event_kind.as_deref().is_some_and(|kind| {
+                        self.world_events.events.iter().any(|event| {
+                            event.kind == kind
+                                && event.start_at_ms <= self.world_time_ms
+                                && event.start_at_ms >= market.created_at_ms
+                        })
+                    });
+                    if public_active { 6_800 } else { 1_800 }
                 }
             }
             "profile_upper_half" => 5_500,
@@ -148,6 +155,16 @@ impl World {
     pub(crate) fn bot_analyst(&mut self, firm: &BotFirm, now_ms: i64) {
         let market_ids: Vec<String> = self.predictions.markets.keys().take(64).cloned().collect();
         let _ = self.bot_prediction_trade_with_threshold(firm, &market_ids, now_ms, false, 150, 2);
+    }
+
+    /// Public deterministic model probability read helper for T53/T44/tests.
+    #[must_use]
+    pub fn agent_prediction_probability_bps(&self, firm_id: &str, market_id: &str) -> Option<i64> {
+        let firm = self.bots.bots.get(firm_id.trim())?;
+        let market = self.predictions.markets.get(market_id.trim())?;
+        let tick =
+            u64::try_from(self.world_time_ms.div_euclid(self.rules.tick_ms.max(1))).unwrap_or(0);
+        Some(self.prediction_probability_bps(firm, market, tick))
     }
 
     pub(crate) fn bot_prediction_venue_action(

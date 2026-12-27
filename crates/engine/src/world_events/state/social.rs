@@ -48,6 +48,12 @@ pub struct LeaguesState {
     pub analyst: AnalystState,
     #[serde(default)]
     pub league: LeagueState,
+    /// Bounded NPC-vs-NPC competition/rivalry stats keyed by sorted pair key.
+    #[serde(default)]
+    pub npc_rivalries: BTreeMap<String, NpcRivalryRecord>,
+    /// Last processed NPC rivalry refresh tick (idempotency guard).
+    #[serde(default)]
+    pub last_npc_rivalry_tick: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,4 +348,115 @@ pub struct LeagueBotSnapshot {
     pub liquidation_value_cents: i64,
     pub drawdown_bps: i64,
     pub updated_at_ms: i64,
+}
+
+/// Maximum NPC-vs-NPC rivalry pair records retained per world.
+pub const MAX_NPC_RIVALRY_RECORDS: usize = 256;
+/// Maximum history snapshots retained per NPC rivalry pair.
+pub const MAX_NPC_RIVALRY_HISTORY: usize = 8;
+/// Maximum shared SKUs retained per NPC rivalry pair.
+pub const MAX_NPC_RIVALRY_SKUS: usize = 12;
+
+/// One bounded historical snapshot of NPC rivalry intensity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct NpcRivalrySnapshot {
+    pub at_ms: i64,
+    #[serde(default)]
+    pub competition_score: i64,
+    #[serde(default)]
+    pub intensity_bps: i64,
+    #[serde(default)]
+    pub price_war_bps: i64,
+    #[serde(default)]
+    pub a_liquidity_share_bps: i64,
+    #[serde(default)]
+    pub b_liquidity_share_bps: i64,
+}
+
+/// Persisted NPC-vs-NPC competition stats driven by real public quote/fill flow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct NpcRivalryRecord {
+    /// Canonical sorted key `"{firm_a}|{firm_b}"`.
+    pub key: String,
+    pub firm_a: String,
+    pub firm_b: String,
+    #[serde(default)]
+    pub firm_a_name: String,
+    #[serde(default)]
+    pub firm_b_name: String,
+    #[serde(default)]
+    pub shared_fill_skus: Vec<String>,
+    #[serde(default)]
+    pub shared_quote_skus: Vec<String>,
+    #[serde(default)]
+    pub a_fills: u64,
+    #[serde(default)]
+    pub b_fills: u64,
+    #[serde(default)]
+    pub a_volume_cents: i64,
+    #[serde(default)]
+    pub b_volume_cents: i64,
+    #[serde(default)]
+    pub a_liquidity_share_bps: i64,
+    #[serde(default)]
+    pub b_liquidity_share_bps: i64,
+    #[serde(default)]
+    pub price_war_bps: i64,
+    #[serde(default)]
+    pub competition_score: i64,
+    #[serde(default)]
+    pub intensity_bps: i64,
+    /// `active` or `archived` (at least one firm retired/bankrupt).
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub first_seen_ms: i64,
+    #[serde(default)]
+    pub last_updated_ms: i64,
+    #[serde(default)]
+    pub last_updated_tick: u64,
+    /// Last day a reputational effect was applied for this pair.
+    #[serde(default)]
+    pub last_effect_day: Option<u64>,
+    /// Last day a newsroom story was published for this pair (anti-spam).
+    #[serde(default)]
+    pub last_story_day: Option<u64>,
+    /// Bounded most-recent history snapshots (oldest first).
+    #[serde(default)]
+    pub history: Vec<NpcRivalrySnapshot>,
+}
+
+/// Public projection of one NPC rivalry pair with display names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct NpcRivalryView {
+    pub key: String,
+    pub firm_a: String,
+    pub firm_b: String,
+    pub firm_a_name: String,
+    pub firm_b_name: String,
+    pub shared_skus: Vec<String>,
+    pub shared_sku_names: Vec<String>,
+    pub a_fills: u64,
+    pub b_fills: u64,
+    pub a_volume_cents: i64,
+    pub b_volume_cents: i64,
+    pub a_liquidity_share_bps: i64,
+    pub b_liquidity_share_bps: i64,
+    pub price_war_bps: i64,
+    pub competition_score: i64,
+    pub intensity_bps: i64,
+    pub status: String,
+    pub first_seen_ms: i64,
+    pub last_updated_ms: i64,
+    pub history_points: usize,
+}
+
+/// Aggregate NPC rivalry feed counters for API/read models.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct NpcRivalryStats {
+    pub total_pairs: usize,
+    pub active_pairs: usize,
+    pub archived_pairs: usize,
+    pub max_intensity_bps: i64,
+    pub tracked_shared_skus: usize,
 }

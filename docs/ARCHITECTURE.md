@@ -1011,6 +1011,25 @@ settlements never append public tape entries, never move public reference/FVM
 directly, and never broadcast SSE price data; deterministic QuietLeak records
 (R9) are the only path to public newsroom rumor/whale-watch/exposé output.
 
+**Heterogeneous information diffusion (T53):** `WorldEventsState::signals`
+holds a bounded `SignalBoardState` (512 retained signal records, 4096 pending
+deliveries hard caps plus config `simulation.news_diffusion` limits for per-tick
+publishing, recipients, per-agent queue/attention, delay range, noise bps and
+TTL). Events, newsroom articles, analyst consensus updates, wires and rumors
+publish structured signals with a reveal tick; fan-out selects deterministic
+recipient subsets of active agent accounts, applies per-agent stream/seed hash
+delay, archetype attention weighting and private noise, and delivers only due
+signals into the existing bounded T43 `AgentModelState` signal queue (no
+agent×news scan). Public reads (`signal_board_overview`, `revealed_signals`,
+`signal_board` API field) expose only revealed records; future signals never
+enter agent memory, quotes, forecasts or predictions before their reveal. NPC
+rivalry stats (`LeaguesState::npc_rivalries`, max 256 pairs / 12 shared SKUs /
+8 history snapshots) derive from real windowed tape fills plus open/derived
+desk quotes, drive bounded reputation, spread tightening and partner priority,
+archive inactive firms' pairs as tombstones, and feed generated-firm
+`rivalry_watch` newsroom stories and Gazette NPC Rival Watch rows without
+duplicate spam.
+
 ### Matching, valuation and atomicity highlights
 
 - Market matching is price-time priority; incoming taker orders execute at
@@ -1030,6 +1049,11 @@ directly, and never broadcast SSE price data; deterministic QuietLeak records
   `simulation.volatility` collars/per-tick caps. Untouched SKUs never enter
   `market.skus`; quotes, FVM, candles/stats, indicative depth, Vault pricing,
   regime volatility and the bounded 256-SKU V730 index sample derive on demand.
+  T53 adds a bounded public event-shock hook (`event_shock_bps_for_sku`, direct
+  active event targets only, already-started events only, scaled/clamped) and
+  fundamental flow recording for event supply injection; event application is
+  idempotent per event id (`applied_event_ids`), so retries/duplicate ticks
+  cannot double-mint or double-apply effects.
   Touched states (`market.skus`, hard-capped at 256, oldest non-quoted pruned)
   keep reference/FVM precedence and revert toward the derived baseline each tick.
   `SpeedSemantics::volatility_multiplier_bps` (bounded monotonic, 3.25x at x1000

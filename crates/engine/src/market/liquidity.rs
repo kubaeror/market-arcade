@@ -568,10 +568,12 @@ impl World {
         let spread_floor = i64::try_from(self.rules.market_maker.min_spread_bps)
             .unwrap_or(60)
             .max(1);
+        let rivalry_tightening = self.npc_rivalry_spread_tightening_for_actor(&desk.actor_id, sku);
         let base_spread = anchor
             .spread_bps
             .saturating_add(fundamental_pressure.abs() / 4)
             .saturating_add(regime_premium)
+            .saturating_sub(rivalry_tightening)
             .clamp(spread_floor, spread_cap);
         let max_skew = i64::try_from(self.rules.market_maker.inventory_skew_max_bps)
             .unwrap_or(450)

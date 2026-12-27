@@ -214,6 +214,7 @@ async fn calendar_news_gazette_wires_route_flow_and_get_reads_are_read_only() {
     assert!(issue.json["top_prints"].is_array());
     assert!(issue.json["analyst_desk"].is_object());
     assert!(issue.json["firm_reports"].is_array());
+    assert!(issue.json["npc_rivalries"].is_array());
     assert!(issue.json["sections"].is_array());
 }
 
@@ -230,6 +231,12 @@ async fn rivals_challenges_analyst_and_market_consensus_routes() {
         public_rivals.json["templates"]
             .as_array()
             .is_some_and(|a| !a.is_empty())
+    );
+    assert!(public_rivals.json["npc_rivalries"].is_array());
+    assert!(
+        public_rivals.json["npc_rivalry_stats"]["total_pairs"]
+            .as_u64()
+            .is_some()
     );
     {
         let mut world = state.world.lock().await;
@@ -252,6 +259,7 @@ async fn rivals_challenges_analyst_and_market_consensus_routes() {
     assert_eq!(profile.status, StatusCode::OK);
     assert_eq!(profile.json["firm"]["firm_id"], firm_id);
     assert!(profile.json["recent_public_prints"].is_array());
+    assert!(profile.json["npc_rivalries"].is_array());
     let unknown = get(&app, "/api/rivals/nope").await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
     assert_eq!(unknown.json["error"]["code"], "rival_not_found");
@@ -386,6 +394,12 @@ async fn rivals_challenges_analyst_and_market_consensus_routes() {
     ] {
         assert!(items[0][field].is_i64(), "missing {field}");
     }
+    assert!(consensus.json["signal_board"].is_object());
+    assert!(
+        consensus.json["signal_board"]["retained_signals"]
+            .as_u64()
+            .is_some()
+    );
     let consensus_again = get(&app, &format!("/api/analyst/consensus?sku={sku}")).await;
     assert_eq!(consensus.json["items"], consensus_again.json["items"]);
     let all = get(&app, "/api/analyst/consensus?limit=5").await;
@@ -395,6 +409,7 @@ async fn rivals_challenges_analyst_and_market_consensus_routes() {
     assert_eq!(bad_sku.status, StatusCode::NOT_FOUND);
     let sentiment = get(&app, "/api/analyst/sentiment").await;
     assert_eq!(sentiment.status, StatusCode::OK);
+    assert!(sentiment.json["signal_board"].is_object());
     assert_eq!(
         sentiment.json["bullish_bps"].as_i64().unwrap_or(0)
             + sentiment.json["bearish_bps"].as_i64().unwrap_or(0)

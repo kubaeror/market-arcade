@@ -12,6 +12,7 @@ use super::news::{
     BotTrigger, FirmReportRecord, GazetteIssue, NewsArticle, NewsCursors, ObituaryRecord,
     PendingWireEvent, WireEntry,
 };
+use super::signals::SignalBoardState;
 
 /// Maximum stored event instances (active + recent history).
 pub const MAX_WORLD_EVENTS: usize = 400;
@@ -178,6 +179,14 @@ pub struct WorldEventsState {
     /// Campaign ids already announced via promo-start notifications.
     #[serde(default)]
     pub campaign_start_notified: BTreeSet<String>,
+    /// Signal diffusion board (T53): bounded public signal retention and
+    /// per-agent pending deliveries.
+    #[serde(default)]
+    pub signals: SignalBoardState,
+    /// Event ids whose real channels were already applied (double-application
+    /// guard for event supply/demand hooks).
+    #[serde(default)]
+    pub applied_event_ids: BTreeSet<String>,
 }
 
 const fn one() -> u64 {
@@ -210,6 +219,13 @@ impl WorldEventsState {
             active_booms.iter().any(|boom| &boom.id == id)
                 || boom_history.iter().any(|boom| &boom.id == id)
         });
+    }
+
+    /// Prunes the event double-application guard to retained event history.
+    pub fn prune_applied_event_ids(&mut self) {
+        let events = &self.events;
+        self.applied_event_ids
+            .retain(|id| events.iter().any(|event| &event.id == id));
     }
 
     #[must_use]

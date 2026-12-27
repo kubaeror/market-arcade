@@ -122,6 +122,7 @@ impl World {
             .collect();
         let analyst_desk = self.analyst_gazette_desk(window_end);
         let rival_watch = self.rivals_gazette_rows(window_end);
+        let npc_rivalries = self.npc_rivalries_gazette_rows();
         let firm_reports = self.gazette_firm_reports(reported_week);
         let quiet_leaks: Vec<GazetteLeakRow> = self
             .quiet
@@ -220,6 +221,7 @@ impl World {
             rumor_verdicts,
             analyst_desk,
             rival_watch,
+            npc_rivalries,
             firm_reports,
             quiet_leaks,
             upcoming,
