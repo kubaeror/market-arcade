@@ -13,7 +13,8 @@ use engine::credit::{
     InterbankDrawRequest, InterbankLoan, InterbankOfferRequest,
 };
 use engine::economy::{
-    ExternalFundingKind, fund_external_contribution, money_supply, post_transfer,
+    ExternalFundingKind, fund_external_contribution, money_supply, open_venue_account,
+    post_transfer,
 };
 use engine::ledger::LedgerKind;
 use engine::lots::{LotKind, LotStatus};
@@ -186,6 +187,113 @@ fn policy_request(kind: &str, loan_id: &str, coverage_cents: i64) -> InsurancePo
     }
 }
 
+fn policy_request_with_term(
+    kind: &str,
+    loan_id: &str,
+    coverage_cents: i64,
+    term_days: u32,
+) -> InsurancePolicyRequest {
+    InsurancePolicyRequest {
+        reference_kind: kind.to_string(),
+        reference_id: loan_id.to_string(),
+        coverage_cents,
+        term_days: Some(term_days),
+    }
+}
+
+fn crash_market_fvm(world: &mut World, sku: &str, factor_bps: i64) {
+    let sku = sku.to_string();
+    world.market.ensure_state(&sku).ok();
+    if let Some(state) = world.market.skus.get_mut(&sku) {
+        let reference =
+            engine::valuation::mul_div_sat(state.reference_price_cents, factor_bps, 10_000).max(1);
+        state.reference_price_cents = reference;
+        state.reference_anchor_cents = reference;
+        let fvm = engine::valuation::mul_div_sat(state.fvm_cents, factor_bps, 10_000).max(1);
+        state.fvm_cents = fvm;
+        state.fvm_tick_start_cents = fvm;
+    }
+}
+
+struct PartialAuctionCase {
+    loan_id: String,
+    auction_id: String,
+    policy_id: String,
+    instance_id: String,
+    stack_sku: String,
+    stack_qty: u64,
+    lender: String,
+    borrower: String,
+    debt_cents: i64,
+    collateral_value_cents: i64,
+}
+
+fn setup_partial_default_auction(world: &mut World) -> PartialAuctionCase {
+    let lender = add_profile(world, "Lender");
+    let borrower = add_profile(world, "Borrower");
+    fund_vault(world, &lender, 500_000);
+    let (instance, stack_id, collateral_value) = mint_collateral(world, &borrower, true);
+    let instance_sku = world.inventory.instances[&instance].sku.clone();
+    let stack = world.inventory.stacks[&stack_id.clone().expect("stack")].clone();
+    let stack_sku = stack.sku.clone();
+    let stack_qty = stack.qty;
+    let principal = (collateral_value * 5_000 / 10_000).max(1_000);
+    let loan = draw_interbank_loan(
+        world,
+        &lender,
+        &borrower,
+        principal,
+        3,
+        vec![instance.clone()],
+        vec![StackLine {
+            sku: stack_sku.clone(),
+            qty: stack_qty,
+        }],
+    );
+    let policy = world
+        .open_insurance_policy(
+            &lender,
+            &policy_request("interbank", &loan.id, principal),
+            T0,
+        )
+        .expect("policy");
+    world
+        .fund_insurance_pool_external(100_000, T0)
+        .expect("fund pool");
+    crash_market_fvm(world, &instance_sku, 1_000);
+    crash_market_fvm(world, &stack_sku, 1_000);
+    drain_vault(world, &borrower, &lender);
+    let due = loan.due_at_ms;
+    world.world_time_ms = due;
+    world.on_interbank_tick(due);
+    let auction = world
+        .credit
+        .insurance
+        .default_auctions
+        .values()
+        .find(|auction| auction.loan_id == loan.id)
+        .cloned()
+        .expect("default auction");
+    let written_off = world.credit.interbank.loans[&loan.id].written_off_cents;
+    assert!(
+        auction.collateral_value_cents > 0 && auction.collateral_value_cents < written_off,
+        "test requires partial collateral value: value {} debt {written_off}",
+        auction.collateral_value_cents
+    );
+    PartialAuctionCase {
+        loan_id: loan.id,
+        auction_id: auction.id,
+        policy_id: policy.id,
+        instance_id: instance,
+        stack_sku,
+        stack_qty,
+        lender,
+        borrower,
+        debt_cents: written_off,
+        collateral_value_cents: auction.collateral_value_cents,
+    }
+}
+
 fn assert_conserved(world: &World) {
     let supply = money_supply(world);
     assert_eq!(supply.conservation_residual_cents, 0);
@@ -232,6 +340,17 @@ fn insurance_is_disabled_by_default_without_state_api_or_snapshot_delta() {
     let before = world.clone();
     let snapshot_before = world.to_snapshot_value().expect("snapshot");
     assert!(snapshot_before["credit"].get("insurance").is_none());
+    assert!(
+        snapshot_before["rules"]["credit"]
+            .get("insurance")
+            .is_none()
+    );
+    let rules_json = serde_json::to_value(&world.rules.credit).expect("credit rules json");
+    assert!(rules_json.get("insurance").is_none());
+    let default_credit_json =
+        serde_json::to_value(domain::content::config::CreditConfig::default())
+            .expect("default credit config json");
+    assert!(default_credit_json.get("insurance").is_none());
 
     let err = world
         .open_insurance_policy(
@@ -334,11 +453,17 @@ fn insurance_policy_premium_transfer_pool_lifecycle_expiry_renewal_cancel() {
         Vec::new(),
     );
     let expected_premium = world.insurance_quote_premium(principal, 30);
-    assert_eq!(expected_premium, (principal * 500 / 10_000).max(100));
+    assert_eq!(
+        expected_premium,
+        engine::valuation::mul_div_sat(principal, 500, 10_000).max(100)
+    );
     assert_eq!(
         world.insurance_quote_premium(principal, 30),
         world.insurance_quote_premium(principal, 30)
     );
+    // mul_div_sat rounding is half-up: 100.5 -> 101, 100.05 -> 100.
+    assert_eq!(world.insurance_quote_premium(2_010, 30), 101);
+    assert_eq!(world.insurance_quote_premium(2_001, 30), 100);
 
     let lender_before = world.venue_balance(&lender, Wallet::Vault);
     let policy = world
@@ -1112,28 +1237,508 @@ fn cancelled_default_collateral_auction_returns_items_to_lender_and_marks_closed
                 && stack.sku == stack_sku
                 && stack.qty == stack_qty)
     );
-    // Policy remains claimable once for the defaulted loan shortfall, never
-    // double-paying, and the returned collateral cannot be re-pledged as
-    // collateral.
-    let written_off = world.credit.interbank.loans[&loan.id].written_off_cents;
-    assert!(written_off > 0);
+    // Retained collateral value covers the defaulted debt, so no unsecured
+    // loss remains for a guarantee claim (no double recovery / pool drain).
+    let expected_recovery = closed.collateral_value_cents.min(closed.debt_cents);
+    assert!(expected_recovery > 0);
+    assert_eq!(closed.returned_collateral_value_cents, expected_recovery);
+    assert_eq!(
+        world.credit.interbank.loans[&loan.id].written_off_cents,
+        closed.debt_cents - expected_recovery
+    );
+    let remaining_loss = world.credit.interbank.loans[&loan.id].written_off_cents;
+    assert_eq!(remaining_loss, 0);
+    assert_eq!(world.credit.interbank.total_bad_debt_cents, remaining_loss);
     let pool_before = world.insurance_pool_balance_cents();
+    let after_cancel = world.clone();
     let claim = world
         .claim_insurance_policy(&lender, &policy.id, due)
-        .expect("claim after cancelled auction");
+        .expect_err("retained collateral covers default loss");
+    assert!(matches!(claim, WorldError::InsuranceRuleViolation(_)));
+    assert_eq!(world, after_cancel);
+    assert_eq!(world.insurance_pool_balance_cents(), pool_before);
+    assert_eq!(world.credit.insurance.policies[&policy.id].status, "active");
+    assert_conserved(&world);
+    world.validate_invariants().expect("invariants");
+}
+
+#[test]
+fn unsold_default_auction_returned_collateral_caps_claim_and_conserves() {
+    let mut world = setup_insured_world();
+    let fixture = setup_partial_default_auction(&mut world);
+    let lot = world
+        .lot_snapshot(&world.credit.insurance.default_auctions[&fixture.auction_id].lot_id)
+        .expect("lot");
+    let supply_before = money_supply(&world);
+    world.world_time_ms = lot.end_at_ms;
+    world.on_venues_tick(lot.end_at_ms);
+    let unsold = world
+        .lot_snapshot(&world.credit.insurance.default_auctions[&fixture.auction_id].lot_id)
+        .expect("lot");
+    assert_eq!(unsold.status, LotStatus::Unsold);
+    let auction = world.credit.insurance.default_auctions[&fixture.auction_id].clone();
+    assert_eq!(auction.status, "unsold");
     assert_eq!(
-        claim.paid_cents,
-        written_off.min(principal).min(pool_before)
+        auction.returned_collateral_value_cents,
+        fixture.collateral_value_cents
+    );
+    let remaining = fixture.debt_cents - fixture.collateral_value_cents;
+    assert_eq!(
+        world.credit.interbank.loans[&fixture.loan_id].written_off_cents,
+        remaining
+    );
+    assert_eq!(world.credit.interbank.total_bad_debt_cents, remaining);
+    assert_eq!(
+        world.inventory.instances[&fixture.instance_id].owner_id,
+        fixture.lender
+    );
+    assert!(
+        world
+            .inventory
+            .stacks
+            .values()
+            .any(|stack| stack.owner_id == fixture.lender
+                && stack.sku == fixture.stack_sku
+                && stack.qty == fixture.stack_qty)
+    );
+    let pool_before = world.insurance_pool_balance_cents();
+    let policy = world.credit.insurance.policies[&fixture.policy_id].clone();
+    let claim = world
+        .claim_insurance_policy(&fixture.lender, &fixture.policy_id, lot.end_at_ms)
+        .expect("partial unsecured claim");
+    let expected_eligible = policy.covered_cents.min(remaining);
+    let expected_paid = expected_eligible.min(pool_before);
+    assert_eq!(claim.paid_cents, expected_paid);
+    assert!(claim.paid_cents < fixture.debt_cents);
+    assert!(
+        fixture.collateral_value_cents + claim.paid_cents <= fixture.debt_cents,
+        "lender recovery exceeds defaulted debt"
+    );
+    assert_eq!(
+        world.insurance_pool_balance_cents(),
+        pool_before - expected_paid
     );
     let after_claim = world.clone();
     let double_claim = world
-        .claim_insurance_policy(&lender, &policy.id, due)
+        .claim_insurance_policy(&fixture.lender, &fixture.policy_id, lot.end_at_ms)
         .expect_err("double claim");
     assert!(matches!(
         double_claim,
         WorldError::InsuranceRuleViolation(_)
     ));
     assert_eq!(world, after_claim);
+    assert_eq!(money_supply(&world).total_cents, supply_before.total_cents);
+    assert_conserved(&world);
+    world.validate_invariants().expect("invariants");
+    let _ = fixture.borrower;
+}
+
+#[test]
+fn cancelled_default_auction_partial_collateral_caps_claim_and_conserves() {
+    let mut world = setup_insured_world();
+    let fixture = setup_partial_default_auction(&mut world);
+    let lot_id = world.credit.insurance.default_auctions[&fixture.auction_id]
+        .lot_id
+        .clone();
+    let due = world.world_time_ms;
+    let cancelled = world
+        .operator_cancel_lot(&lot_id, "partial collateral cancel", due)
+        .expect("cancel default auction");
+    assert_eq!(cancelled.status, LotStatus::Cancelled);
+    let auction = world.credit.insurance.default_auctions[&fixture.auction_id].clone();
+    assert_eq!(auction.status, "cancelled");
+    assert_eq!(
+        auction.returned_collateral_value_cents,
+        fixture.collateral_value_cents
+    );
+    let remaining = fixture.debt_cents - fixture.collateral_value_cents;
+    assert_eq!(
+        world.credit.interbank.loans[&fixture.loan_id].written_off_cents,
+        remaining
+    );
+    assert_eq!(world.credit.interbank.total_bad_debt_cents, remaining);
+    let pool_before = world.insurance_pool_balance_cents();
+    let policy = world.credit.insurance.policies[&fixture.policy_id].clone();
+    let claim = world
+        .claim_insurance_policy(&fixture.lender, &fixture.policy_id, due)
+        .expect("partial unsecured claim after cancel");
+    let expected_paid = policy.covered_cents.min(remaining).min(pool_before);
+    assert_eq!(claim.paid_cents, expected_paid);
+    assert!(fixture.collateral_value_cents + claim.paid_cents <= fixture.debt_cents);
+    assert_eq!(
+        world.insurance_pool_balance_cents(),
+        pool_before - expected_paid
+    );
+    assert_conserved(&world);
+    world.validate_invariants().expect("invariants");
+    let _ = fixture.borrower;
+}
+
+#[test]
+fn direct_seizure_with_insurance_accounts_for_collateral_before_claim() {
+    let mut world = setup_insured_world();
+    world.rules.credit.insurance.max_default_auctions = 1;
+    let lender = add_profile(&mut world, "Lender");
+    let borrower_a = add_profile(&mut world, "Borrower A");
+    let borrower_b = add_profile(&mut world, "Borrower B");
+    fund_vault(&mut world, &lender, 1_000_000);
+    let (instance_a, _stack_a, _value_a) = mint_collateral(&mut world, &borrower_a, false);
+    let (instance_b, _stack_b, _value_b) = mint_collateral(&mut world, &borrower_b, false);
+    let loan_a = draw_interbank_loan(
+        &mut world,
+        &lender,
+        &borrower_a,
+        1_000,
+        3,
+        vec![instance_a],
+        Vec::new(),
+    );
+    let loan_b = draw_interbank_loan(
+        &mut world,
+        &lender,
+        &borrower_b,
+        1_000,
+        3,
+        vec![instance_b.clone()],
+        Vec::new(),
+    );
+    let policy_b = world
+        .open_insurance_policy(&lender, &policy_request("interbank", &loan_b.id, 1_000), T0)
+        .expect("policy b");
+    world
+        .fund_insurance_pool_external(50_000, T0)
+        .expect("fund pool");
+    drain_vault(&mut world, &borrower_a, &lender);
+    drain_vault(&mut world, &borrower_b, &lender);
+    let live_units_before = world.supply_ledger_summary().live_units;
+    let due = loan_a.due_at_ms.min(loan_b.due_at_ms);
+    world.world_time_ms = due;
+    world.on_interbank_tick(due);
+    assert_eq!(world.credit.interbank.loans[&loan_a.id].status, "defaulted");
+    assert_eq!(world.credit.interbank.loans[&loan_b.id].status, "defaulted");
+    assert_eq!(world.credit.insurance.default_auctions.len(), 1);
+    assert_eq!(
+        world.credit.interbank.loans[&loan_b.id].written_off_cents, 0,
+        "directly seized collateral covers the defaulted debt"
+    );
+    assert_eq!(world.inventory.instances[&instance_b].owner_id, lender);
+    assert_eq!(world.inventory.instances[&instance_b].collateral_id, None);
+    let pool_before = world.insurance_pool_balance_cents();
+    let after_default = world.clone();
+    let claim = world
+        .claim_insurance_policy(&lender, &policy_b.id, due)
+        .expect_err("no unsecured loss after direct seizure");
+    assert!(matches!(claim, WorldError::InsuranceRuleViolation(_)));
+    assert_eq!(world, after_default);
+    assert_eq!(world.insurance_pool_balance_cents(), pool_before);
+    assert_eq!(world.supply_ledger_summary().live_units, live_units_before);
+    assert_conserved(&world);
+    world.validate_invariants().expect("invariants");
+}
+
+#[test]
+fn expired_policy_renewal_after_interbank_default_is_rejected_atomically() {
+    let mut world = setup_insured_world();
+    let lender = add_profile(&mut world, "Lender");
+    let borrower = add_profile(&mut world, "Borrower");
+    fund_vault(&mut world, &lender, 200_000);
+    fund_vault(&mut world, &borrower, 50_000);
+    let (instance, _stack, collateral_value) = mint_collateral(&mut world, &borrower, false);
+    let principal = (collateral_value * 4_000 / 10_000).clamp(1_000, 20_000);
+    let loan = draw_interbank_loan(
+        &mut world,
+        &lender,
+        &borrower,
+        principal,
+        3,
+        vec![instance],
+        Vec::new(),
+    );
+    let policy = world
+        .open_insurance_policy(
+            &lender,
+            &policy_request_with_term("interbank", &loan.id, principal, 1),
+            T0,
+        )
+        .expect("policy");
+    world.world_time_ms = T0 + DAY_MS;
+    world.on_insurance_tick(T0 + DAY_MS);
+    assert_eq!(
+        world.credit.insurance.policies[&policy.id].status,
+        "expired"
+    );
+    drain_vault(&mut world, &borrower, &lender);
+    let due = loan.due_at_ms;
+    world.world_time_ms = due;
+    world.on_interbank_tick(due);
+    assert_eq!(world.credit.interbank.loans[&loan.id].status, "defaulted");
+    let pool_before = world.insurance_pool_balance_cents();
+    let before_renew = world.clone();
+    let renew = world
+        .renew_insurance_policy(&lender, &policy.id, due)
+        .expect_err("known loss cannot be renewed");
+    assert!(matches!(renew, WorldError::InsuranceRuleViolation(_)));
+    assert_eq!(world, before_renew);
+    assert_eq!(world.insurance_pool_balance_cents(), pool_before);
+    assert_eq!(
+        world.credit.insurance.policies[&policy.id].status,
+        "expired"
+    );
+    let claim = world
+        .claim_insurance_policy(&lender, &policy.id, due)
+        .expect_err("expired policy cannot claim");
+    assert!(matches!(claim, WorldError::InsuranceRuleViolation(_)));
+    assert_eq!(world, before_renew);
+    assert_eq!(world.insurance_pool_balance_cents(), pool_before);
+}
+
+#[test]
+fn renewal_rejected_for_repaid_interbank_and_defaulted_house_loans() {
+    // Reaped/closed interbank loan cannot be renewed.
+    let mut world = setup_insured_world();
+    let lender = add_profile(&mut world, "Lender");
+    let borrower = add_profile(&mut world, "Borrower");
+    fund_vault(&mut world, &lender, 200_000);
+    fund_vault(&mut world, &borrower, 200_000);
+    let (instance, _stack, collateral_value) = mint_collateral(&mut world, &borrower, false);
+    let principal = (collateral_value * 4_000 / 10_000).clamp(1_000, 20_000);
+    let loan = draw_interbank_loan(
+        &mut world,
+        &lender,
+        &borrower,
+        principal,
+        10,
+        vec![instance],
+        Vec::new(),
+    );
+    let policy = world
+        .open_insurance_policy(
+            &lender,
+            &policy_request("interbank", &loan.id, principal),
+            T0,
+        )
+        .expect("policy");
+    world
+        .repay_interbank_loan(
+            &borrower,
+            &engine::credit::InterbankRepayRequest {
+                loan_id: loan.id.clone(),
+                amount_cents: None,
+            },
+            T0 + DAY_MS,
+        )
+        .expect("repay");
+    assert_eq!(world.credit.interbank.loans[&loan.id].status, "repaid");
+    let pool_before = world.insurance_pool_balance_cents();
+    let before_renew = world.clone();
+    let renew = world
+        .renew_insurance_policy(&lender, &policy.id, T0 + DAY_MS)
+        .expect_err("repaid loan cannot be renewed");
+    assert!(matches!(renew, WorldError::InsuranceRuleViolation(_)));
+    assert_eq!(world, before_renew);
+    assert_eq!(world.insurance_pool_balance_cents(), pool_before);
+
+    // Defaulted/liquidated house loan cannot be renewed after expiry either.
+    let mut world = setup_insured_world();
+    let borrower = add_profile(&mut world, "House Borrower");
+    fund_vault(&mut world, &borrower, 100_000);
+    let (instance, _stack, _value) = mint_collateral(&mut world, &borrower, false);
+    let unique_sku = world.inventory.instances[&instance].sku.clone();
+    world
+        .add_credit_collateral(
+            &borrower,
+            &engine::credit::CreditCollateralRequest {
+                instance_ids: vec![instance],
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect("house collateral");
+    let limit = world.credit_summary(&borrower).credit_limit_cents;
+    let principal = limit * 9 / 10;
+    let borrowed = world
+        .borrow_credit(
+            &borrower,
+            &engine::credit::CreditBorrowRequest {
+                principal_cents: principal,
+                ..Default::default()
+            },
+            T0,
+        )
+        .expect("house borrow");
+    let policy = world
+        .open_insurance_policy(
+            &borrower,
+            &policy_request_with_term("house", &borrowed.loan.id, principal, 1),
+            T0,
+        )
+        .expect("house policy");
+    world.world_time_ms = T0 + DAY_MS;
+    world.on_insurance_tick(T0 + DAY_MS);
+    crash_market_fvm(&mut world, &unique_sku, 10);
+    world.world_time_ms = T0 + DAY_MS + 300_000;
+    world.on_credit_tick(T0 + DAY_MS + 300_000);
+    assert!(world.credit_summary(&borrower).loan.is_none());
+    assert!(
+        world
+            .credit
+            .insurance
+            .house_default_losses
+            .get(&borrowed.loan.id)
+            .copied()
+            .unwrap_or(0)
+            > 0
+    );
+    let before_renew = world.clone();
+    let renew = world
+        .renew_insurance_policy(&borrower, &policy.id, T0 + DAY_MS + 300_000)
+        .expect_err("defaulted house loan cannot be renewed");
+    assert!(matches!(renew, WorldError::InsuranceRuleViolation(_)));
+    assert_eq!(world, before_renew);
+}
+
+#[test]
+fn default_auction_settlement_preflight_rejects_missing_borrower_account() {
+    let mut world = setup_insured_world();
+    let lender = add_profile(&mut world, "Lender");
+    let buyer = add_profile(&mut world, "Buyer");
+    fund_vault(&mut world, &lender, 500_000);
+    fund_vault(&mut world, &buyer, 500_000);
+    let borrower = "venue_borrower".to_string();
+    open_venue_account(&mut world, &borrower).expect("open venue borrower");
+    let (instance, _stack, _value) = mint_collateral(&mut world, &borrower, false);
+    let loan = draw_interbank_loan(
+        &mut world,
+        &lender,
+        &borrower,
+        1_000,
+        3,
+        vec![instance],
+        Vec::new(),
+    );
+    let policy = world
+        .open_insurance_policy(&lender, &policy_request("interbank", &loan.id, 1_000), T0)
+        .expect("policy");
+    drain_vault(&mut world, &borrower, &lender);
+    let due = loan.due_at_ms;
+    world.world_time_ms = due;
+    world.on_interbank_tick(due);
+    let auction = world
+        .credit
+        .insurance
+        .default_auctions
+        .values()
+        .find(|auction| auction.loan_id == loan.id)
+        .cloned()
+        .expect("auction");
+    let lot = world.lot_snapshot(&auction.lot_id).expect("lot");
+    assert!(
+        lot.buy_now_cents.unwrap_or(0) > world.credit.interbank.loans[&loan.id].written_off_cents
+    );
+    world.venue_accounts.accounts.remove(&borrower);
+    unlock_elias(&mut world, &buyer);
+    let before = world.clone();
+    let failed = world
+        .buy_lot_now(&buyer, &auction.lot_id, due)
+        .expect_err("missing borrower refund recipient must fail preflight");
+    assert!(matches!(failed, WorldError::InvalidLot(_)));
+    assert_eq!(world, before);
+    assert_eq!(
+        world.lot_snapshot(&auction.lot_id).expect("lot").status,
+        LotStatus::Live
+    );
+    assert_eq!(
+        world.credit.insurance.default_auctions[&auction.id].status,
+        "live"
+    );
+    let cancelled = world
+        .operator_cancel_lot(&auction.lot_id, "missing borrower cleanup", due)
+        .expect("operator cancel");
+    assert_eq!(cancelled.status, LotStatus::Cancelled);
+    assert_eq!(
+        world.credit.insurance.default_auctions[&auction.id].status,
+        "cancelled"
+    );
+    let closed = world.credit.insurance.default_auctions[&auction.id].clone();
+    assert!(closed.returned_collateral_value_cents > 0);
+    let pool_before = world.insurance_pool_balance_cents();
+    let claim = world
+        .claim_insurance_policy(&lender, &policy.id, due)
+        .expect_err("collateral covered default loss");
+    assert!(matches!(claim, WorldError::InsuranceRuleViolation(_)));
+    assert_eq!(world.insurance_pool_balance_cents(), pool_before);
+    assert_conserved(&world);
+    world.validate_invariants().expect("invariants");
+}
+
+#[test]
+fn default_auction_settlement_refunds_retired_borrower_and_conserves() {
+    let mut world = setup_insured_world();
+    let lender = add_profile(&mut world, "Lender");
+    let borrower = add_profile(&mut world, "Borrower");
+    let buyer = add_profile(&mut world, "Buyer");
+    fund_vault(&mut world, &lender, 500_000);
+    fund_vault(&mut world, &buyer, 500_000);
+    let (instance, _stack, _value) = mint_collateral(&mut world, &borrower, false);
+    let loan = draw_interbank_loan(
+        &mut world,
+        &lender,
+        &borrower,
+        1_000,
+        3,
+        vec![instance],
+        Vec::new(),
+    );
+    drain_vault(&mut world, &borrower, &lender);
+    let due = loan.due_at_ms;
+    world.world_time_ms = due;
+    world.on_interbank_tick(due);
+    let auction = world
+        .credit
+        .insurance
+        .default_auctions
+        .values()
+        .find(|auction| auction.loan_id == loan.id)
+        .cloned()
+        .expect("auction");
+    world
+        .retire_profile(&borrower, due)
+        .expect("retire defaulted borrower");
+    assert!(world.profile(&borrower).expect("profile").retired);
+    let lot = world.lot_snapshot(&auction.lot_id).expect("lot");
+    let buy_now = lot.buy_now_cents.expect("buy now");
+    unlock_elias(&mut world, &buyer);
+    let lender_before = world.venue_balance(&lender, Wallet::Vault);
+    let borrower_before = world.venue_balance(&borrower, Wallet::Vault);
+    let buyer_before = world.venue_balance(&buyer, Wallet::Vault);
+    let written_off = world.credit.interbank.loans[&loan.id].written_off_cents;
+    let settled = world
+        .buy_lot_now(&buyer, &auction.lot_id, due)
+        .expect("buy default auction with retired borrower");
+    assert_eq!(settled.status, LotStatus::Settled);
+    let settlement = settled.settlement.expect("settlement");
+    assert!(
+        settlement.seller_proceeds_cents > written_off,
+        "test requires a surplus refund"
+    );
+    let refund = settlement.seller_proceeds_cents - written_off;
+    assert_eq!(
+        world.venue_balance(&buyer, Wallet::Vault),
+        buyer_before - buy_now
+    );
+    assert_eq!(
+        world.venue_balance(&lender, Wallet::Vault),
+        lender_before + written_off
+    );
+    assert_eq!(
+        world.venue_balance(&borrower, Wallet::Vault),
+        borrower_before + refund
+    );
+    let settled_auction = world.credit.insurance.default_auctions[&auction.id].clone();
+    assert_eq!(settled_auction.status, "settled");
+    assert_eq!(settled_auction.borrower_refund_cents, refund);
+    assert_eq!(settled_auction.surplus_fallback_cents, 0);
+    assert_eq!(world.credit.interbank.loans[&loan.id].written_off_cents, 0);
     assert_conserved(&world);
     world.validate_invariants().expect("invariants");
 }

@@ -95,6 +95,18 @@ pub struct DefaultAuction {
     pub lender_actor: String,
     /// Unpaid debt at default in cents.
     pub debt_cents: i64,
+    /// Guarded market value of collateral escrowed for this auction at
+    /// creation in cents (used to avoid double recovery if returned/seized).
+    #[serde(default)]
+    pub collateral_value_cents: i64,
+    /// Value of returned/seized collateral credited against defaulted debt
+    /// when the auction closes without a sale (bounded by debt/value).
+    #[serde(default)]
+    pub returned_collateral_value_cents: i64,
+    /// Auction surplus routed to the House Treasury fallback account when the
+    /// borrower account was unavailable at settlement.
+    #[serde(default)]
+    pub surplus_fallback_cents: i64,
     /// `live`, `settled`, `unsold` or `cancelled`.
     #[serde(default = "default_live_status")]
     pub status: String,
@@ -249,6 +261,7 @@ fn quote_premium(
     coverage: i64,
     term_days: u32,
 ) -> i64 {
+    // `mul_div_sat` rounds half-up; documented in InsuranceConfig.
     let rate = i64::try_from(cfg.premium_rate_bps)
         .unwrap_or(500)
         .clamp(0, 10_000);
@@ -256,6 +269,24 @@ fn quote_premium(
     let term = i64::from(term_days.max(1));
     let prorated = mul_div_sat(base, term, 30);
     prorated.max(cfg.min_premium_cents.max(1))
+}
+
+fn policy_reference_is_active(world: &World, policy: &InsurancePolicy) -> bool {
+    if policy.reference_kind == "interbank" {
+        world
+            .credit
+            .interbank
+            .loans
+            .get(&policy.reference_id)
+            .is_some_and(super::InterbankLoan::is_active)
+    } else {
+        world
+            .credit
+            .accounts
+            .get(&policy.policyholder_actor)
+            .and_then(|account| account.loan.as_ref())
+            .is_some_and(|loan| loan.id == policy.reference_id && loan.debt_cents() > 0)
+    }
 }
 
 fn ensure_pool_account(world: &mut World) -> Result<(), WorldError> {
@@ -562,6 +593,11 @@ impl World {
         if !matches!(existing.status.as_str(), "active" | "expired") {
             return Err(WorldError::InsuranceRuleViolation(
                 "policy cannot be renewed in its current state".to_string(),
+            ));
+        }
+        if !policy_reference_is_active(&trial, &existing) {
+            return Err(WorldError::InsuranceRuleViolation(
+                "referenced loan is not active for renewal".to_string(),
             ));
         }
         let premium_cents = quote_premium(&cfg, existing.covered_cents, existing.term_days);
@@ -890,7 +926,9 @@ impl World {
             .clamp(0, 9_999);
         let start_price = mul_div_sat(market_total.max(1), 10_000 - discount, 10_000).max(1);
         let increment = self.lot_min_increment(start_price).max(1);
-        let buy_now = start_price.saturating_add(increment).max(start_price + 1);
+        let buy_now = start_price
+            .saturating_add(increment)
+            .max(start_price.saturating_add(1));
 
         let serial = self.lots.next_lot_serial;
         self.lots.next_lot_serial = serial.saturating_add(1);
@@ -1013,6 +1051,9 @@ impl World {
             borrower_actor: borrower.to_string(),
             lender_actor: lender.to_string(),
             debt_cents,
+            collateral_value_cents: market_total.max(0),
+            returned_collateral_value_cents: 0,
+            surplus_fallback_cents: 0,
             status: "live".to_string(),
             created_at_ms: now_ms.max(self.world_time_ms),
             closed_at_ms: None,
@@ -1036,6 +1077,106 @@ impl World {
             let _ = self.refresh_profile_inventory_fvm(lender);
         }
         Ok(true)
+    }
+
+    /// Preflights a default-auction settlement's surplus routing before any
+    /// lot settlement mutation: the lender owner and (when a refund is due) the
+    /// borrower recipient must have valid Vault accounts.
+    pub(crate) fn preflight_default_auction_settlement(
+        &self,
+        lot: &Lot,
+        hammer_cents: i64,
+    ) -> Result<(), WorldError> {
+        let Some(auction) = self
+            .credit
+            .insurance
+            .default_auctions
+            .values()
+            .find(|auction| auction.lot_id == lot.id && auction.status == "live")
+        else {
+            return Ok(());
+        };
+        if !self.venue_account_exists(&auction.lender_actor, Wallet::Vault) {
+            return Err(WorldError::InvalidLot(
+                "default auction lender account is unavailable".to_string(),
+            ));
+        }
+        let config = &self.rules.lot_house;
+        let commission_bps = match lot.kind {
+            LotKind::BundleBuyNow => i64::try_from(config.bundle_commission_bps).unwrap_or(300),
+            LotKind::CollectorAuction | LotKind::Liquidation => {
+                i64::try_from(config.auction_seller_commission_bps).unwrap_or(500)
+            }
+        };
+        let commission = mul_div_sat(hammer_cents.max(0), commission_bps, 10_000).max(0);
+        let seller_proceeds = hammer_cents.max(0).saturating_sub(commission);
+        if seller_proceeds > auction.debt_cents.max(0)
+            && !self.venue_account_exists(&auction.borrower_actor, Wallet::Vault)
+        {
+            return Err(WorldError::InvalidLot(
+                "default auction surplus recipient account is unavailable".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Reduces defaulted interbank bad debt by verified recovery (cash sale
+    /// proceeds or retained/seized collateral value), bounded by outstanding
+    /// `written_off_cents`. Returns the amount actually applied.
+    pub(crate) fn reduce_interbank_default_loss(
+        &mut self,
+        loan_id: &str,
+        recovery_cents: i64,
+    ) -> i64 {
+        if recovery_cents <= 0 {
+            return 0;
+        }
+        let reduction = if let Some(loan) = self.credit.interbank.loans.get_mut(loan_id) {
+            let reduction = recovery_cents.min(loan.written_off_cents.max(0));
+            loan.written_off_cents = loan.written_off_cents.saturating_sub(reduction).max(0);
+            reduction
+        } else {
+            0
+        };
+        if reduction > 0 {
+            self.credit.interbank.total_bad_debt_cents = self
+                .credit
+                .interbank
+                .total_bad_debt_cents
+                .saturating_sub(reduction)
+                .max(0);
+        }
+        reduction
+    }
+
+    /// Guarded value of interbank-pledged collateral still owned by the
+    /// borrower (used when a defaulted loan falls back to direct seizure).
+    #[must_use]
+    pub(crate) fn interbank_pledged_collateral_value(
+        &self,
+        borrower_actor: &str,
+        instance_ids: &[String],
+        stack_ids: &[String],
+    ) -> i64 {
+        let mut value = 0i64;
+        for id in instance_ids {
+            if let Some(instance) = self.inventory.instances.get(id)
+                && instance.owner_id == borrower_actor
+                && instance.collateral_id.as_deref() == Some(INTERBANK_COLLATERAL_MARKER)
+            {
+                value = value.saturating_add(self.credit_guarded_instance_market_value(instance));
+            }
+        }
+        for id in stack_ids {
+            if let Some(stack) = self.inventory.stacks.get(id)
+                && stack.owner_id == borrower_actor
+                && stack.collateral_id.as_deref() == Some(INTERBANK_COLLATERAL_MARKER)
+            {
+                value = value
+                    .saturating_add(self.credit_guarded_stack_units_market_value(stack, stack.qty));
+            }
+        }
+        value
     }
 
     /// Routes a settled default-auction lot's seller proceeds: the lender
@@ -1064,8 +1205,10 @@ impl World {
         let debt = auction.debt_cents.max(0);
         let lender_repaid = proceeds.min(debt);
         let refund = proceeds.saturating_sub(lender_repaid).max(0);
+        let mut borrower_refund = 0i64;
+        let mut fallback_refund = 0i64;
         if refund > 0 {
-            let _ = post_transfer(
+            match post_transfer(
                 self,
                 &auction.lender_actor,
                 &auction.borrower_actor,
@@ -1075,19 +1218,31 @@ impl World {
                 Some(auction.id.clone()),
                 "Default auction collateral surplus",
                 now_ms,
-            );
+            ) {
+                Ok(()) => borrower_refund = refund,
+                Err(_) => {
+                    if post_transfer(
+                        self,
+                        &auction.lender_actor,
+                        HOUSE_TREASURY_ACTOR,
+                        Wallet::Vault,
+                        refund,
+                        LedgerKind::DefaultAuctionProceeds,
+                        Some(auction.id.clone()),
+                        "Default auction collateral surplus fallback",
+                        now_ms,
+                    )
+                    .is_ok()
+                    {
+                        fallback_refund = refund;
+                    } else {
+                        return;
+                    }
+                }
+            }
         }
-        if lender_repaid > 0
-            && let Some(loan) = self.credit.interbank.loans.get_mut(&auction.loan_id)
-        {
-            let reduction = lender_repaid.min(loan.written_off_cents.max(0));
-            loan.written_off_cents = loan.written_off_cents.saturating_sub(reduction).max(0);
-            self.credit.interbank.total_bad_debt_cents = self
-                .credit
-                .interbank
-                .total_bad_debt_cents
-                .saturating_sub(reduction)
-                .max(0);
+        if lender_repaid > 0 {
+            let _ = self.reduce_interbank_default_loss(&auction.loan_id, lender_repaid);
         }
         let mut guarantee_paid = 0i64;
         if let Some(policy) = self
@@ -1155,7 +1310,8 @@ impl World {
             stored.status = "settled".to_string();
             stored.closed_at_ms = Some(now_ms);
             stored.recovered_cents = lender_repaid;
-            stored.borrower_refund_cents = refund;
+            stored.borrower_refund_cents = borrower_refund;
+            stored.surplus_fallback_cents = fallback_refund;
             stored.guarantee_paid_cents = guarantee_paid;
         }
         self.credit.insurance.total_default_auction_recovered_cents = self
@@ -1167,28 +1323,39 @@ impl World {
             .credit
             .insurance
             .total_default_auction_refunded_cents
-            .saturating_add(refund);
+            .saturating_add(borrower_refund.saturating_add(fallback_refund));
         self.refresh_agent_accounting_if_bot(&auction.borrower_actor);
         self.refresh_agent_accounting_if_bot(&auction.lender_actor);
     }
 
     /// Marks a live default-auction record closed when its lot expires unsold
-    /// or is cancelled/returned by the operator.
+    /// or is cancelled/returned by the operator, and credits the retained
+    /// collateral value against the defaulted debt so guarantee claims only
+    /// cover the unsecured shortfall (no double recovery).
     pub(crate) fn route_default_auction_lot_closed(
         &mut self,
         lot_id: &str,
         status: &str,
         now_ms: i64,
     ) {
-        if let Some(auction) = self
+        let Some(auction) = self
             .credit
             .insurance
             .default_auctions
-            .values_mut()
+            .values()
             .find(|auction| auction.lot_id == lot_id && auction.status == "live")
-        {
-            auction.status = status.to_string();
-            auction.closed_at_ms = Some(now_ms);
+            .cloned()
+        else {
+            return;
+        };
+        let reduction = self
+            .reduce_interbank_default_loss(&auction.loan_id, auction.collateral_value_cents.max(0));
+        if let Some(stored) = self.credit.insurance.default_auctions.get_mut(&auction.id) {
+            stored.status = status.to_string();
+            stored.closed_at_ms = Some(now_ms);
+            stored.returned_collateral_value_cents = reduction;
         }
+        self.refresh_agent_accounting_if_bot(&auction.borrower_actor);
+        self.refresh_agent_accounting_if_bot(&auction.lender_actor);
     }
 }

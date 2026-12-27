@@ -260,10 +260,11 @@ durations 6 h / 24 h / 3 d / 7 d; min bid increment `max($0.50, 2%)`.
   principal bounds 1000–5,000,000¢, optional house fee and bounded offers/open
   loans; config validation rejects inverted/out-of-range bounds. Nested
   `credit.insurance` (default `enabled: false`) configures the T15 guarantee
-  pool: coverage bounds 1000–5,000,000¢, 500 bps premium per 30-day term with
-  100¢ minimum, 30-day default / 90-day max term, per-actor/global/default-
-  auction retention caps, 6 h default-auction duration and 1500 bps start-price
-  discount; disabled by default and omitted from serialized default rules.
+  pool: coverage bounds 1000–5,000,000¢, 500 bps premium per 30-day term
+  (rounded half-up) with 100¢ minimum, 30-day default / 90-day max term,
+  per-actor/global/default-auction retention caps, 6 h default-auction duration
+  and 1500 bps start-price discount; disabled by default and omitted from
+  serialized default rules.
 - Simulation `agent_business` (default `enabled: false`): T14 operating cost
   bounds/intervals (flat 100¢, 0 bps, cap 10,000¢ per period, every 288 ticks),
   payroll caps (0¢ scheduled by default, max 10,000¢), dividend interval 2016

@@ -977,12 +977,25 @@ impl World {
             return;
         };
         let seize_to = (status == "defaulted").then_some(loan.lender_actor.as_str());
+        let seized_collateral_value =
+            if status == "defaulted" && self.rules.credit.insurance.enabled {
+                self.interbank_pledged_collateral_value(
+                    &loan.borrower_actor,
+                    &loan.collateral_instances,
+                    &loan.collateral_stacks,
+                )
+            } else {
+                0
+            };
         self.release_interbank_loan_collateral(
             &loan.borrower_actor,
             &loan.collateral_instances,
             &loan.collateral_stacks,
             seize_to,
         );
+        if seized_collateral_value > 0 {
+            let _ = self.reduce_interbank_default_loss(loan_id, seized_collateral_value);
+        }
         if let Some(stored) = self.credit.interbank.loans.get_mut(loan_id) {
             stored.status = status.to_string();
             stored.closed_at_ms = Some(now_ms);

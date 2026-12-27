@@ -7788,18 +7788,31 @@ Default auctions: when insurance is enabled and a secured interbank loan
 defaults, eligible tradable collateral is moved borrower -> lender with matching
 supply-ledger ownership transfers, cleared of its interbank collateral marker
 and escrowed into a `liquidation` lot owned by the lender (deterministic
-`defauction_*` record linked to the loan/lot; existing Lot House bids, buy-now,
-settlement, commissions, tape prints and locks are reused). On settlement, lot
-commission routes to House Treasury (`Fee`), seller proceeds repay the lender
-up to the defaulted debt, excess proceeds above debt are refunded lender ->
-borrower (`default_auction_proceeds`), and booked interbank bad debt /
-`written_off_cents` are reduced by the recovered amount. If an active guarantee
-policy matches the loan/lender, the remaining shortfall is paid from the pool
-bounded by coverage and pool balance (`insurance_claim`) exactly once. Expiry
-with no sale or operator cancel returns escrowed collateral to the lender and
-marks the auction closed (`unsold`/`cancelled`); player cancellation of default
-auction lots is rejected. No new HTTP routes are added for T15; all operations
-are engine/config primitives.
+`defauction_*` record linked to the loan/lot, capturing guarded collateral value
+at creation; existing Lot House bids, buy-now, settlement, commissions, tape
+prints and locks are reused). On settlement, lot commission routes to House
+Treasury (`Fee`), seller proceeds repay the lender up to the defaulted debt,
+excess proceeds above debt are refunded lender -> borrower
+(`default_auction_proceeds`), and booked interbank bad debt / `written_off_cents`
+are reduced by the recovered amount. Settlement preflight requires the lender
+and (when surplus is due) borrower Vault accounts to be valid before any lot
+mutation; if the borrower account is missing, the purchase fails atomically and
+the lot remains live/cancellable (retired borrower profiles remain valid refund
+recipients; an unexpected post-commit transfer failure routes surplus to the
+House Treasury fallback rather than recording an unpaid refund). If an active
+guarantee policy matches the loan/lender, the remaining shortfall is paid from
+the pool bounded by coverage and pool balance (`insurance_claim`) exactly once.
+Expiry with no sale or operator cancel returns escrowed collateral to the
+lender, marks the auction closed (`unsold`/`cancelled`), and credits the
+captured collateral value against `written_off_cents` / interbank bad debt
+(bounded by the debt), so guarantee claims only cover the remaining unsecured
+shortfall and never double-recover retained collateral; direct-seizure fallback
+while insurance is enabled also credits seized collateral value before claims.
+Player cancellation of default auction lots is rejected. Policy renewal
+revalidates that the referenced interbank/house loan is still active (expired
+or active policies on defaulted/repaid/closed loans cannot be renewed then
+claimed). No new HTTP routes are added for T15; all operations are
+engine/config primitives.
 
 **Errors:** `409 insurance_disabled`, `400 invalid_insurance_request`,
 `404 insurance_policy_not_found`, `409 insurance_insolvent`.

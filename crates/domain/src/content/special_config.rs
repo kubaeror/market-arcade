@@ -66,7 +66,7 @@ pub struct InsuranceConfig {
     pub min_coverage_cents: i64,
     /// Maximum policy coverage in cents.
     pub max_coverage_cents: i64,
-    /// Premium rate in bps per 30-day term (rounded up).
+    /// Premium rate in bps per 30-day term (rounded half-up via `mul_div_sat`).
     pub premium_rate_bps: u64,
     /// Minimum premium charged per policy term in cents.
     pub min_premium_cents: i64,

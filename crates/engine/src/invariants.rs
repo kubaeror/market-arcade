@@ -2258,7 +2258,9 @@ fn check_credit_and_deadlines(
             || policy.covered_cents <= 0
             || policy.premium_cents < 0
             || policy.paid_cents < 0
+            || policy.paid_cents > policy.covered_cents
             || policy.uncovered_cents < 0
+            || policy.paid_cents.saturating_add(policy.uncovered_cents) > policy.covered_cents
             || !matches!(
                 policy.status.as_str(),
                 "active" | "expired" | "cancelled" | "claimed"
@@ -2270,11 +2272,29 @@ fn check_credit_and_deadlines(
                 format!("insurance policy `{id}` has invalid bounds/status"),
             ));
         }
+        if policy.status == "claimed"
+            && policy.reference_kind == "interbank"
+            && let Some(loan) = world.credit.interbank.loans.get(&policy.reference_id)
+            && policy.paid_cents > loan.written_off_cents
+        {
+            return Err(fail(
+                "credit_and_deadline_state",
+                format!(
+                    "insurance policy `{id}` paid {} above unsecured shortfall {}",
+                    policy.paid_cents, loan.written_off_cents
+                ),
+            ));
+        }
         samples = samples.saturating_add(1);
     }
     for (id, auction) in &insurance.default_auctions {
         if auction.id != *id
             || auction.debt_cents <= 0
+            || auction.collateral_value_cents < 0
+            || auction.returned_collateral_value_cents < 0
+            || auction.returned_collateral_value_cents > auction.collateral_value_cents
+            || auction.returned_collateral_value_cents > auction.debt_cents
+            || auction.surplus_fallback_cents < 0
             || auction.recovered_cents < 0
             || auction.borrower_refund_cents < 0
             || auction.guarantee_paid_cents < 0
