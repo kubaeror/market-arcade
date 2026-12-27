@@ -227,7 +227,7 @@ fn lock_expiry_notifications_are_deterministic_and_idempotent() {
     let own = world
         .mint_instance(
             &alice,
-            "sticker-34_stack",
+            "skin-24736fc09703_fn_normal",
             0,
             None,
             None,
@@ -274,7 +274,11 @@ fn lock_expiry_notifications_are_deterministic_and_idempotent() {
         .filter(|n| n.kind == "trade_lock_expired" && n.message.starts_with("Your "))
         .collect();
     assert_eq!(own_notifications.len(), 1);
-    assert!(own_notifications[0].message.contains("sticker-34_stack"));
+    assert!(
+        own_notifications[0]
+            .message
+            .contains("skin-24736fc09703_fn_normal")
+    );
     let count_at_now = world
         .profile(&alice)
         .expect("profile")
@@ -711,7 +715,7 @@ fn legacy_hydration_marks_expired_locks_without_notification_burst() {
     let expired_instance = world
         .mint_instance(
             &alice,
-            "sticker-34_stack",
+            "skin-24736fc09703_fn_normal",
             0,
             None,
             None,

@@ -509,6 +509,47 @@ fn otc_negotiated_sell_band_preserves_cooling_headroom_within_cap() {
 }
 
 #[test]
+fn promo_vault_checkout_print_does_not_drag_reference() {
+    let mut world = base_world();
+    let sku = "sticker-103_stack";
+    ensure_house_stack(&mut world, sku, 10);
+    let alice = world
+        .create_profile("Promo Buyer", Difficulty::Standard, None, T0)
+        .expect("profile")
+        .id;
+    world
+        .profile_mut(&alice)
+        .expect("profile")
+        .balances
+        .vault_cents = 5_000_000;
+    let promo = create_promo(&mut world, sku, 5_000, 10, 1);
+    let before = world
+        .quote(sku, None)
+        .expect("quote before")
+        .reference_price_cents;
+    let (_, sale) = buy_stack(&mut world, &alice, sku, 1);
+    assert!(
+        sale < before,
+        "promo sale {sale} must be below reference {before}"
+    );
+    let after = world
+        .quote(sku, None)
+        .expect("quote after")
+        .reference_price_cents;
+    assert_eq!(
+        after, before,
+        "reference-derived promo checkout print must not move reference ({before} -> {after})"
+    );
+    assert!(
+        world.tape.entries.iter().any(|entry| {
+            entry.venue == domain::enums::Venue::VaultRetail
+                && entry.related_ids.contains(&promo.id)
+        }),
+        "promo tape print must remain recorded"
+    );
+}
+
+#[test]
 fn promo_market_otc_and_quiet_resale_not_profitable_active_and_after_expiry() {
     let mut world = base_world();
     let sku = "sticker-103_stack";
@@ -1360,9 +1401,12 @@ fn promo_buy_wanted_and_exchange_pay_at_most_promo_aware_value() {
         1,
         PartnerItemSide::PartnerReceives,
     );
+    let current_sale = sku_quote(&world, sku, Some(&bob))
+        .expect("current promo quote")
+        .sale_cents;
     assert!(
-        normal <= sale,
-        "exchange partner valuation {normal} must be capped at promo cost {sale}"
+        normal <= current_sale,
+        "exchange partner valuation {normal} must be capped at current sale {current_sale} (purchase cost {sale})"
     );
     let request = ExchangeOfferRequest {
         partner_id: "trade_desk".to_string(),

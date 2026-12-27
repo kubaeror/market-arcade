@@ -192,6 +192,8 @@ fn registry_ids_are_unique_and_documented() {
         "cross_venue_no_riskless_cross",
         "self_trade_and_fill_bounds",
         "credit_and_deadline_state",
+        "account_isolation_and_eligibility",
+        "tape_and_ledger_attribution",
     ] {
         assert!(ids.contains(required), "missing registry id {required}");
     }
@@ -823,6 +825,63 @@ fn market_book_integrity_rejects_empty_and_one_sided_derived_books() {
 }
 
 #[test]
+fn requote_restocks_exhausted_lazy_ask_capacity_and_restores_coverage() {
+    let (mut world, _, _) = enabled_world_with(742, |_| {});
+    let sku = "sticker-103_stack".to_string();
+    let desk_actors: Vec<String> = world
+        .liquidity
+        .desks
+        .iter()
+        .map(|desk| desk.actor_id.clone())
+        .collect();
+    for actor in &desk_actors {
+        world.liquidity.mandates.insert(
+            format!("{actor}|{sku}"),
+            QuoteMandate {
+                desk_actor: actor.clone(),
+                sku: sku.clone(),
+                lazy_baseline_units: 1,
+                lazy_issued_units: 1,
+                ..QuoteMandate::default()
+            },
+        );
+    }
+    let before = world.liquidity_book(&sku).expect("exhausted book");
+    assert!(
+        before.bids.iter().any(|level| level.executable) && before.asks.is_empty(),
+        "synthetic exhausted ask book must have bids only"
+    );
+    world.requote_liquidity(world.world_time_ms);
+    let book = world.liquidity_book(&sku).expect("restocked book");
+    assert!(
+        book.executable
+            && book
+                .asks
+                .iter()
+                .any(|level| level.executable && level.remaining_qty > 0)
+            && book
+                .bids
+                .iter()
+                .any(|level| level.executable && level.remaining_qty > 0),
+        "requote must restock exhausted lazy asks and keep two-sided coverage"
+    );
+    for actor in &desk_actors {
+        let mandate = world
+            .liquidity
+            .mandates
+            .get(&format!("{actor}|{sku}"))
+            .expect("mandate");
+        assert!(mandate.lazy_issued_units <= mandate.lazy_baseline_units.max(1));
+        assert_eq!(mandate.lazy_issued_units, 0);
+    }
+    let report = check_world(&world, &InvariantScope::explicit([sku]));
+    assert!(
+        report.passed(),
+        "restocked coverage must pass market_book_integrity"
+    );
+}
+
+#[test]
 fn sampled_scope_covers_wanted_quiet_lot_skus_and_checks_unscoped_wanted_caps() {
     let (mut world, _) = common::market_world(T0);
     let wanted_sku = "sticker-103_stack".to_string();
@@ -1175,6 +1234,9 @@ fn cross_venue_settlements_preserve_conservation_escrow_promo_and_intake() {
     world
         .mint_stack(&bob, &sku, 4, 800, "test_seed", None, None)
         .expect("bob normal stack");
+    let current_sale = sku_quote(&world, &sku, Some(&alice))
+        .expect("current promo sale")
+        .sale_cents;
     let ad = world
         .create_actor_wanted_ad(
             "bot_settle_buyer",
@@ -1184,7 +1246,7 @@ fn cross_venue_settlements_preserve_conservation_escrow_promo_and_intake() {
                     ..WantedCriteria::default()
                 },
                 quantity: 1,
-                price_per_unit_cents: sale.saturating_mul(2),
+                price_per_unit_cents: current_sale.saturating_mul(2),
                 partial_fill: false,
                 duration_ms: Some(DAY),
                 title: "Settlement wanted".to_string(),
@@ -1193,7 +1255,7 @@ fn cross_venue_settlements_preserve_conservation_escrow_promo_and_intake() {
         )
         .expect("wanted ad");
     assert_eq!(ad.status, WantedStatus::Open);
-    assert!(ad.price_per_unit_cents <= sale);
+    assert!(ad.price_per_unit_cents <= current_sale);
     let fill = world
         .fulfill_wanted_ad(
             &bob,
@@ -1208,7 +1270,7 @@ fn cross_venue_settlements_preserve_conservation_escrow_promo_and_intake() {
             world.world_time_ms,
         )
         .expect("wanted fulfillment");
-    assert!(fill.payout_cents > 0 && fill.payout_cents <= sale);
+    assert!(fill.payout_cents > 0 && fill.payout_cents <= current_sale);
     assert_scope_light(&world, "wanted settlement");
     // Quiet counterparty deal settlement (counter then accept if needed).
     unlock_contact(&mut world, &alice, ContactId::CipherNowak, 1);

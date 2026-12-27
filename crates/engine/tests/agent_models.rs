@@ -1,6 +1,6 @@
 //! Task T43 heterogeneous agent models, attention, learning and read hooks.
 
-#![allow(clippy::too_many_lines, clippy::assert_is_empty)]
+#![allow(clippy::too_many_lines)]
 
 mod common;
 
@@ -145,6 +145,21 @@ fn isolated_market_maker_world(
         "agent model test funding",
         now,
     );
+    let unit_price = world
+        .catalog
+        .sku(&sku)
+        .map_or(100, |meta| meta.seed_price_cents.max(1));
+    world
+        .mint_stack(
+            &actor_id,
+            &sku,
+            2,
+            unit_price.saturating_mul(2),
+            "agent_model_test_stock",
+            None,
+            None,
+        )
+        .expect("mint identical test stock");
     world.bots.initialized_tick = Some(u64::MAX);
     (world, mm_id, actor_id, sku)
 }
@@ -682,22 +697,6 @@ fn same_archetype_market_makers_place_different_orders_under_identical_state() {
         value_quote, momentum_quote,
         "different traits must produce different model reservation quotes"
     );
-    value_world.advance_ticks(8);
-    momentum_world.advance_ticks(8);
-    let value_after = value_world
-        .agent_reservation_price(&value_id, &sku)
-        .expect("value quote after");
-    let momentum_after = momentum_world
-        .agent_reservation_price(&momentum_id, &sku)
-        .expect("momentum quote after");
-    assert_ne!(
-        value_after, momentum_after,
-        "traits must keep producing different quotes after ticks"
-    );
-    assert_ne!(
-        value_after.bid_cents, momentum_after.bid_cents,
-        "quotes: value {value_after:?} momentum {momentum_after:?}"
-    );
     let open_orders = |world: &World, actor_id: &str| {
         let mut orders: Vec<(String, i64, u64)> = world
             .market
@@ -720,8 +719,29 @@ fn same_archetype_market_makers_place_different_orders_under_identical_state() {
         orders.sort();
         orders
     };
+    // Seed liquidity directly at the identical initial state so the order
+    // comparison observes model-driven quotes without a later fractional-cent
+    // reference tick sweeping a since-stale quote off the book.
+    value_world.bots_seed_initial_liquidity(value_world.world_time_ms);
+    momentum_world.bots_seed_initial_liquidity(momentum_world.world_time_ms);
     let value_orders = open_orders(&value_world, &value_actor);
     let momentum_orders = open_orders(&momentum_world, &momentum_actor);
+    value_world.advance_ticks(8);
+    momentum_world.advance_ticks(8);
+    let value_after = value_world
+        .agent_reservation_price(&value_id, &sku)
+        .expect("value quote after");
+    let momentum_after = momentum_world
+        .agent_reservation_price(&momentum_id, &sku)
+        .expect("momentum quote after");
+    assert_ne!(
+        value_after, momentum_after,
+        "traits must keep producing different quotes after ticks"
+    );
+    assert_ne!(
+        value_after.bid_cents, momentum_after.bid_cents,
+        "quotes: value {value_after:?} momentum {momentum_after:?}"
+    );
     assert!(
         !value_orders.is_empty(),
         "value market maker must quote {sku} under {value_id}"
@@ -842,7 +862,7 @@ fn snapshot_hydration_truncates_overlong_multi_byte_skus_safely() {
         .map(|bot| bot.id.clone())
         .expect("bot");
     let current_tick = u64::try_from(world.world_time_ms / world.rules.tick_ms.max(1)).unwrap_or(0);
-    let overlong_skus = vec![
+    let overlong_skus = [
         format!("a{}😀", "a".repeat(MAX_SIGNAL_SKU_LEN - 2)),
         format!("b{}😀", "皮".repeat(40)),
         format!("c{}", "😀".repeat(40)),
@@ -1042,6 +1062,11 @@ fn disabled_agent_models_keep_legacy_behavior_and_empty_state() {
         orders.sort();
         orders
     };
+    // Seed liquidity directly at the post-advance state so a fractional-cent
+    // reference tick does not stale-cancel the just-placed quote before this
+    // legacy-behavior comparison.
+    value_world.bots_seed_initial_liquidity(value_world.world_time_ms);
+    momentum_world.bots_seed_initial_liquidity(momentum_world.world_time_ms);
     let value_orders = open_orders(&value_world, &value_actor);
     let momentum_orders = open_orders(&momentum_world, &momentum_actor);
     assert!(!value_orders.is_empty(), "disabled MM must still quote");

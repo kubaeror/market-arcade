@@ -280,6 +280,81 @@ fn valuation_and_ticks_are_deterministic_and_bounded() {
 }
 
 #[test]
+fn armory_redemption_peer_reference_pressure_is_lighter_than_minted_sku() {
+    let (mut control, _) = common::market_world(T0);
+    let (mut world, _) = common::market_world(T0);
+    // Isolate the MIB supply shock from bot/event activity.
+    control.bots.initialized = true;
+    world.bots.initialized = true;
+    let mut candidates: Vec<(String, String, i64)> = world
+        .catalog
+        .skus
+        .iter()
+        .filter(|(_, meta)| meta.seed_price_cents >= 500)
+        .map(|(sku, meta)| (sku.clone(), meta.category.clone(), meta.seed_price_cents))
+        .collect();
+    candidates.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then_with(|| b.2.cmp(&a.2))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    let (own_sku, category, _) = candidates.first().cloned().expect("priced sku");
+    let peer_sku = candidates
+        .iter()
+        .find(|(sku, peer_category, _)| *peer_category == category && *sku != own_sku)
+        .map(|(sku, _, _)| sku.clone())
+        .expect("same-category peer");
+    for current in [&mut world, &mut control] {
+        for sku in [own_sku.as_str(), peer_sku.as_str()] {
+            let baseline = current
+                .derived_market_baseline(sku)
+                .expect("derived baseline")
+                .reference_cents;
+            let state = current.market.ensure_state(sku).expect("market state");
+            state.reference_price_cents = baseline;
+            state.reference_anchor_cents = baseline;
+        }
+    }
+    let deviation = |current: &World, sku: &str| -> i64 {
+        let quote_ref = current
+            .quote(sku, None)
+            .expect("term quote")
+            .reference_price_cents;
+        let baseline = current
+            .derived_market_baseline(sku)
+            .expect("derived baseline")
+            .reference_cents;
+        quote_ref - baseline
+    };
+    world.emit_mib(MibSignal::SupplyChange {
+        sku: own_sku.clone(),
+        delta_qty: 1,
+        source: "armory".to_string(),
+        related_id: None,
+    });
+    world.advance_ticks(2);
+    control.advance_ticks(2);
+    let own_control = deviation(&control, &own_sku);
+    let peer_control = deviation(&control, &peer_sku);
+    let own_test = deviation(&world, &own_sku);
+    let peer_test = deviation(&world, &peer_sku);
+    let own_drop = own_control - own_test;
+    let peer_drop = peer_control - peer_test;
+    assert!(
+        own_drop > 0,
+        "armory mint must lower own reference residual ({own_control} vs {own_test})"
+    );
+    assert!(
+        peer_drop > 0,
+        "armory mint must spill bounded pressure to category peer ({peer_control} vs {peer_test})"
+    );
+    assert!(
+        peer_drop * 3 <= own_drop * 2,
+        "armory peer residual drop {peer_drop} must stay below two thirds of minted-SKU drop {own_drop}"
+    );
+}
+
+#[test]
 fn venue_print_hook_records_tape_candles_and_valuation_for_future_venues() {
     let (mut world, _) = common::market_world(T0);
     let before = world.quote(KEY, None).expect("q").reference_price_cents;
