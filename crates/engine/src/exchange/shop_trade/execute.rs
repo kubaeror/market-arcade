@@ -536,7 +536,7 @@ pub(super) fn execute_shop_trade_inner(
                     world.consume_vault_promo(promo_id, 1);
                 }
                 let related = plan.promo_id.clone().map_or_else(Vec::new, |id| vec![id]);
-                let entry = world.record_venue_print(
+                let entry = world.record_venue_print_with_reference_impact(
                     &plan.sku,
                     1,
                     plan.unit_price_cents,
@@ -547,6 +547,7 @@ pub(super) fn execute_shop_trade_inner(
                     OrderSide::Buy,
                     related,
                     0,
+                    plan.promo_id.is_none(),
                     now_ms,
                 )?;
                 tape_entry_ids.push(entry.id);
@@ -676,7 +677,7 @@ pub(super) fn execute_shop_trade_inner(
                     world.consume_vault_promo(promo_id, plan.qty);
                 }
                 let related = plan.promo_id.clone().map_or_else(Vec::new, |id| vec![id]);
-                let entry = world.record_venue_print(
+                let entry = world.record_venue_print_with_reference_impact(
                     &plan.sku,
                     plan.qty,
                     plan.unit_price_cents,
@@ -687,6 +688,7 @@ pub(super) fn execute_shop_trade_inner(
                     OrderSide::Buy,
                     related,
                     0,
+                    plan.promo_id.is_none(),
                     now_ms,
                 )?;
                 tape_entry_ids.push(entry.id);
@@ -766,7 +768,7 @@ pub(super) fn execute_shop_trade_inner(
                     world.consume_vault_promo(promo_id, plan.qty);
                 }
                 let related = plan.promo_id.clone().map_or_else(Vec::new, |id| vec![id]);
-                let entry = world.record_venue_print(
+                let entry = world.record_venue_print_with_reference_impact(
                     &plan.sku,
                     plan.qty,
                     plan.unit_price_cents,
@@ -777,6 +779,7 @@ pub(super) fn execute_shop_trade_inner(
                     OrderSide::Buy,
                     related,
                     0,
+                    plan.promo_id.is_none(),
                     now_ms,
                 )?;
                 tape_entry_ids.push(entry.id);

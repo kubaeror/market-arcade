@@ -14,8 +14,8 @@ impl crate::world::World {
         }
         let qty = u64::try_from(delta_qty).unwrap_or(u64::MAX);
         let armory = source.starts_with("armory");
-        let per_unit = if armory { 350 } else { 80 };
-        let cap = if armory { 2_000 } else { 600 };
+        let per_unit = if armory { 160 } else { 80 };
+        let cap = if armory { 1_200 } else { 600 };
         let pressure = i64::try_from(qty.min(20))
             .unwrap_or(0)
             .saturating_mul(per_unit)

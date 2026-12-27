@@ -202,6 +202,49 @@ impl crate::world::World {
         }
     }
 
+    /// Tick sweep: cancels automated resting sell orders priced below the
+    /// current Vault buyback quote, removing any stale venue-ask -> Vault
+    /// buyback riskless loop after a fast upward buyback/reference move.
+    pub(crate) fn cancel_undervalued_automated_sell_orders_tick(&mut self, now_ms: i64) {
+        let skus: Vec<String> = self.market.book_index.indexed_skus().cloned().collect();
+        for sku in skus {
+            if self
+                .market
+                .book_index
+                .side_levels(&sku, OrderSide::Sell)
+                .is_none_or(std::collections::BTreeMap::is_empty)
+            {
+                continue;
+            }
+            let Ok(quote) = crate::vault::pricing::sku_quote(self, &sku, None) else {
+                continue;
+            };
+            let Some(buyback) = quote.buyback_cents.filter(|value| *value > 0) else {
+                continue;
+            };
+            let mut ids: Vec<(String, String)> = Vec::new();
+            if let Some(levels) = self.market.book_index.side_levels(&sku, OrderSide::Sell) {
+                for (_, level) in levels.range(..buyback) {
+                    for queued in &level.orders {
+                        let Some(order) = self.market.orders.get(&queued.order_id) else {
+                            continue;
+                        };
+                        if order.status.is_open()
+                            && order.iceberg_id.is_none()
+                            && self.is_automated_market_actor(&order.owner_id)
+                        {
+                            ids.push((order.owner_id.clone(), order.id.clone()));
+                        }
+                    }
+                }
+            }
+            ids.sort_by(|left, right| left.1.cmp(&right.1));
+            for (owner_id, order_id) in ids {
+                let _ = self.cancel_order_internal(&owner_id, &order_id, now_ms, false);
+            }
+        }
+    }
+
     /// Bulk promo tick sweep: cancels every open bot buy order above its SKU
     /// cap in one order-map scan (revision-free).
     pub(crate) fn cancel_bot_buy_orders_above_caps(

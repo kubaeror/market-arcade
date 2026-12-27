@@ -142,6 +142,14 @@ impl World {
         self.signal_diffusion_tick(now);
         self.recompute_macro_state(now);
         self.sync_active_event_kinds(now);
+        // World-event/reference shocks can move Vault retail asks and active
+        // promo caps after the Market tick sweep; refresh derived desk quotes
+        // and re-cancel stale overpriced automated bids/wanted ads so
+        // book/cap invariants hold at the tick boundary.
+        self.requote_liquidity(now);
+        self.cancel_overpriced_automated_buy_orders_tick(now);
+        self.cancel_undervalued_automated_sell_orders_tick(now);
+        self.cancel_overpriced_automated_wanted_ads_tick(now);
     }
 
     /// Alias exposed for Task 11 tick orchestrator.

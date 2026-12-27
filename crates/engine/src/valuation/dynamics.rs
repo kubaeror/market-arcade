@@ -492,10 +492,27 @@ pub(crate) fn update_touched_dynamics(
         .clamp(0, 10_000);
     let current = state.reference_price_cents.max(min_price);
     let diff = state.reference_anchor_cents.saturating_sub(current);
-    let mut move_cents = scale_bps(diff, tick_bps);
-    if diff != 0 && move_cents == 0 {
-        move_cents = if diff > 0 { 1 } else { -1 };
-    }
+    // Exact integer bps reversion with deterministic fractional-cent
+    // distribution: when the per-tick bps move is below one cent (common for
+    // low-priced items with 25 bps), carry the remainder into a tick-phased
+    // extra cent instead of forcing a full cent every tick (which would
+    // over-revert small prices by an order of magnitude) or truncating to zero
+    // forever (which would freeze touched prices).
+    let move_cents = if diff == 0 || tick_bps == 0 {
+        0
+    } else {
+        let magnitude = u128::from(diff.unsigned_abs());
+        let bps = u128::try_from(tick_bps).unwrap_or(10_000);
+        let numerator = magnitude.saturating_mul(bps);
+        let base = numerator / 10_000;
+        let remainder = numerator % 10_000;
+        let extra =
+            remainder != 0 && (u128::from(tick).saturating_mul(remainder) % 10_000) < remainder;
+        let total = base.saturating_add(u128::from(extra));
+        let limit = u128::try_from(i64::MAX).unwrap_or(u128::MAX);
+        let signed = i64::try_from(total.min(limit)).unwrap_or(i64::MAX);
+        if diff > 0 { signed } else { -signed }
+    };
     let max_move_bps = i64::try_from(config.max_tick_move_bps)
         .unwrap_or(500)
         .clamp(0, 5_000);
@@ -620,6 +637,16 @@ impl World {
     ) -> Result<DerivedMarketState, WorldError> {
         let phase = self.effective_dynamics_phase_ms();
         self.derived_state_at_phase(sku, self.world_time_ms, phase, None, seed_override)
+    }
+
+    /// Pure baseline derived state (touched-state precedence ignored), useful
+    /// for harness diagnostics and bounds checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+    pub fn derived_market_baseline(&self, sku: &str) -> Result<DerivedMarketState, WorldError> {
+        self.derived_market_baseline_with_seed(sku, None)
     }
 
     /// Pure baseline derived state at a historical game timestamp, assuming the

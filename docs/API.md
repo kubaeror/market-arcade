@@ -4274,9 +4274,12 @@ available) it debits Vault Balance, transfers stock/ownership, allocates cost
 basis equal to the price paid, applies the purchase lock (`purchase_unlock_at_ms`, `lock_kind: purchase`,
 `lock_scope: market`), auto-files acquisitions with the profile's rules,
 appends one `vault_retail` Global Tape print per line with promo id related
-ids, decrements promo `qty_sold`, updates stock/intake/house books, writes one
-`VaultPurchase` ledger entry, records public provenance trade entries for
-eligible instances, refreshes profile inventory FVM and notifies the profile.
+ids (promo-derived sale prices are recorded on tape/candles/volume but skip
+`apply_tape_print` reference impact because the promo price itself derives
+from reference), decrements promo `qty_sold`, updates stock/intake/house books,
+writes one `VaultPurchase` ledger entry, records public provenance trade
+entries for eligible instances, refreshes profile inventory FVM and notifies
+the profile.
 
 **200 OK** (flattened): `revision`, `world_time_ms`, `purchased_instances`
 (`string[]`), `purchased_stacks` (`stack_id`, `sku`, `qty`,
@@ -6962,12 +6965,14 @@ actual minted quantity and update `armory_redeem` progress; old-rotation
 offers return `410 armory_offer_expired`. The Armory redemption supply signal
 is consumed by the live meta/valuation hooks on subsequent ticks: positive
 `SupplyChange` lowers the minted SKU's category/collection/family/weapon
-popularity (armory-weighted, bounded), feeding the smoothed demand score and
-Vault target, while the market tick applies bounded downward reference/FVM
-pressure via `valuation::apply_shock` (for armory signals across the offer's
-category/collection theme peers). Both profile and bot redemptions follow the
-same path; effects are deterministic and clamped by the meta popularity bounds,
-`reference.shock_max_bps`, and per-tick FVM move limits.
+popularity (2x standard armory-weighted per-unit/cap bounds), feeding the
+smoothed demand score and Vault target, while the market tick applies bounded
+downward reference/FVM pressure via `valuation::apply_shock` (2x standard
+armory-weighted bound on the minted SKU and standard supply pressure across
+the offer's category/collection theme peers). Both profile and bot
+redemptions follow the same path; effects are deterministic and clamped by
+the meta popularity bounds, `reference.shock_max_bps`, and per-tick FVM move
+limits.
 
 - `GET /api/armory` — optional cookie; `RevisionEnvelope<ArmoryStatusView>`:
   `rotation`, `passes`, `credits`, `xp_event_caps_per_day`, `preview_lead_days`

@@ -104,8 +104,10 @@ impl crate::world::World {
             }
         }
         // Positive supply signals (newly minted/returned items) create bounded
-        // downward reference/FVM pressure. Armory redemptions apply the shock
-        // across the offer's category/collection theme peers as well.
+        // downward reference/FVM pressure. Armory redemptions weight the
+        // minted SKU more heavily and spill only standard supply pressure to
+        // category/collection theme peers so repeated bot redemptions cannot
+        // repeatedly shock an entire category at the armory multiplier.
         let mut supply_shocks: std::collections::BTreeMap<String, i64> =
             std::collections::BTreeMap::new();
         for signal in &signals {
@@ -123,21 +125,23 @@ impl crate::world::World {
             }
             let qty = u64::try_from(*delta_qty).unwrap_or(u64::MAX);
             let armory = source.starts_with("armory");
+            let standard_pressure = i64::try_from(qty.min(10))
+                .unwrap_or(0)
+                .saturating_mul(50)
+                .clamp(50, 500);
             let pressure = if armory {
                 i64::try_from(qty.min(10))
                     .unwrap_or(0)
-                    .saturating_mul(300)
-                    .clamp(300, 3_000)
+                    .saturating_mul(100)
+                    .clamp(100, 1_000)
             } else {
-                i64::try_from(qty.min(10))
-                    .unwrap_or(0)
-                    .saturating_mul(50)
-                    .clamp(50, 500)
+                standard_pressure
             };
             let shock = -pressure;
             let entry = supply_shocks.entry(sku.clone()).or_insert(0);
             *entry = entry.saturating_add(shock);
             if armory && let Some(meta) = self.catalog.sku(sku) {
+                let peer_shock = -standard_pressure;
                 for (peer_sku, peer) in &self.catalog.skus {
                     if peer_sku == sku {
                         continue;
@@ -146,7 +150,7 @@ impl crate::world::World {
                         meta.collection.is_some() && peer.collection == meta.collection;
                     if peer.category == meta.category || same_collection {
                         let entry = supply_shocks.entry(peer_sku.clone()).or_insert(0);
-                        *entry = entry.saturating_add(shock);
+                        *entry = entry.saturating_add(peer_shock);
                     }
                 }
             }
@@ -204,6 +208,7 @@ impl crate::world::World {
         self.requote_liquidity(tick_end_ms);
         self.on_auto_buy_tick(tick_end_ms);
         self.cancel_overpriced_automated_buy_orders_tick(tick_end_ms);
+        self.cancel_undervalued_automated_sell_orders_tick(tick_end_ms);
         self.cancel_overpriced_automated_wanted_ads_tick(tick_end_ms);
         self.prune_touched_market_states();
     }
@@ -356,6 +361,43 @@ impl crate::world::World {
         fee_cents: i64,
         now_ms: i64,
     ) -> Result<crate::tape::TapeEntry, WorldError> {
+        self.record_venue_print_with_reference_impact(
+            sku,
+            qty,
+            unit_price_cents,
+            gross_cents,
+            venue,
+            buyer_id,
+            seller_id,
+            side,
+            related_ids,
+            fee_cents,
+            true,
+            now_ms,
+        )
+    }
+
+    /// Same tape/candle/volume/FVM-visible print path with an explicit toggle
+    /// for reference impact. Promo Vault retail prices are derived from
+    /// reference, so feeding them back through `apply_tape_print` creates a
+    /// self-referential devaluation loop; promo prints keep the tape/candles
+    /// actual price but skip `apply_tape_print`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_venue_print_with_reference_impact(
+        &mut self,
+        sku: &str,
+        qty: u64,
+        unit_price_cents: i64,
+        gross_cents: i64,
+        venue: Venue,
+        buyer_id: &str,
+        seller_id: &str,
+        side: crate::market::OrderSide,
+        related_ids: Vec<String>,
+        fee_cents: i64,
+        apply_reference_impact: bool,
+        now_ms: i64,
+    ) -> Result<crate::tape::TapeEntry, WorldError> {
         if !self.market.seeds.contains_key(sku) {
             return Err(WorldError::InvalidSku(sku.to_string()));
         }
@@ -376,12 +418,21 @@ impl crate::world::World {
             related_ids,
             fee_cents,
         });
-        self.apply_venue_print_effect(sku, qty, unit_price_cents, gross_cents, venue, side)?;
+        self.apply_venue_print_effect(
+            sku,
+            qty,
+            unit_price_cents,
+            gross_cents,
+            venue,
+            side,
+            apply_reference_impact,
+        )?;
         self.emit_venue_print_signals(&entry, trade_id);
         self.cancel_overpriced_automated_buy_orders_for_sku(sku, now_ms);
         Ok(entry)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply_venue_print_effect(
         &mut self,
         sku: &str,
@@ -390,6 +441,7 @@ impl crate::world::World {
         gross_cents: i64,
         venue: Venue,
         side: crate::market::OrderSide,
+        apply_reference_impact: bool,
     ) -> Result<(), WorldError> {
         let ticks = self.rules.tick_ms.max(1);
         let world_time = self.world_time_ms;
@@ -433,17 +485,19 @@ impl crate::world::World {
             gross_cents,
             32,
         );
-        valuation::apply_tape_print(
-            state,
-            &tier,
-            &PrintImpact {
-                venue,
-                side,
-                unit_price_cents,
-                gross_cents,
-            },
-            config,
-        );
+        if apply_reference_impact {
+            valuation::apply_tape_print(
+                state,
+                &tier,
+                &PrintImpact {
+                    venue,
+                    side,
+                    unit_price_cents,
+                    gross_cents,
+                },
+                config,
+            );
+        }
         if state.fvm_update_tick != tick_index {
             state.fvm_update_tick = tick_index;
             state.fvm_tick_start_cents = state.fvm_cents.max(1);

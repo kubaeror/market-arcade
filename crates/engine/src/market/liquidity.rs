@@ -1105,7 +1105,7 @@ impl World {
         let keys: Vec<String> = self.liquidity.mandates.keys().cloned().collect();
         for key in keys {
             report.examined = report.examined.saturating_add(1);
-            let Some(mandate) = self.liquidity.mandates.get(&key).cloned() else {
+            let Some(mut mandate) = self.liquidity.mandates.get(&key).cloned() else {
                 continue;
             };
             let Some(desk_index) = self
@@ -1118,6 +1118,18 @@ impl World {
                 continue;
             };
             let desk = self.liquidity.desks[desk_index].clone();
+            if mandate.lazy_baseline_units > 0
+                && mandate.lazy_issued_units >= mandate.lazy_baseline_units
+            {
+                // Replenish a fully issued lazy ask ladder at the sparse
+                // requote boundary so every tradable SKU keeps executable
+                // two-sided desk coverage across long simulations; concrete
+                // supply-ledger materialization still happens only per fill.
+                if let Some(entry) = self.liquidity.mandates.get_mut(&key) {
+                    entry.lazy_issued_units = 0;
+                }
+                mandate.lazy_issued_units = 0;
+            }
             let rank = eligible_desks(self, &mandate.sku)
                 .iter()
                 .position(|index| *index == desk_index)

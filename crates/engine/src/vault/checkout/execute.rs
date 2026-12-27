@@ -409,7 +409,7 @@ impl crate::world::World {
                 if let Some(promo_id) = &line.promo_id {
                     self.consume_vault_promo(promo_id, 1);
                 }
-                let _ = self.record_venue_print(
+                let _ = self.record_venue_print_with_reference_impact(
                     &sku,
                     qty,
                     line.unit_price_cents,
@@ -420,6 +420,7 @@ impl crate::world::World {
                     OrderSide::Buy,
                     line.promo_id.clone().map_or_else(Vec::new, |id| vec![id]),
                     0,
+                    line.promo_id.is_none(),
                     now_ms,
                 )?;
                 self.house_record_sale(line.unit_price_cents, house_basis.max(1), qty);
@@ -545,7 +546,7 @@ impl crate::world::World {
                 if let Some(promo_id) = &line.promo_id {
                     self.consume_vault_promo(promo_id, qty);
                 }
-                let _ = self.record_venue_print(
+                let _ = self.record_venue_print_with_reference_impact(
                     &sku,
                     qty,
                     line.unit_price_cents,
@@ -556,6 +557,7 @@ impl crate::world::World {
                     OrderSide::Buy,
                     line.promo_id.clone().map_or_else(Vec::new, |id| vec![id]),
                     0,
+                    line.promo_id.is_none(),
                     now_ms,
                 )?;
                 self.house_record_sale(line_total, house_basis.max(1), qty);
@@ -650,7 +652,7 @@ impl crate::world::World {
                 if let Some(promo_id) = &line.promo_id {
                     self.consume_vault_promo(promo_id, qty);
                 }
-                let _ = self.record_venue_print(
+                let _ = self.record_venue_print_with_reference_impact(
                     &sku,
                     qty,
                     line.unit_price_cents,
@@ -661,6 +663,7 @@ impl crate::world::World {
                     OrderSide::Buy,
                     line.promo_id.clone().map_or_else(Vec::new, |id| vec![id]),
                     0,
+                    line.promo_id.is_none(),
                     now_ms,
                 )?;
                 self.house_record_sale(line_total, house_basis, qty);
