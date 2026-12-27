@@ -149,6 +149,65 @@ impl crate::world::World {
         }
     }
 
+    /// Tick/trade sweep: cancels open automated Wanted ads (bot/contact actor
+    /// posters) priced above the shared promo/retail automated cap, refunding
+    /// their remaining escrow. `only_sku` bounds the sweep to one SKU after a
+    /// trade print that can move the Vault retail ask.
+    fn cancel_overpriced_automated_wanted_ads(&mut self, only_sku: Option<&str>, now_ms: i64) {
+        let ids: Vec<String> = self
+            .wanted
+            .ads
+            .values()
+            .filter(|ad| {
+                ad.status == WantedStatus::Open
+                    && ad.poster_profile_id.is_none()
+                    && ad.poster_kind != "profile"
+                    && only_sku.is_none_or(|sku| ad.criteria.sku.as_deref() == Some(sku))
+                    && ad.criteria.sku.as_deref().is_some_and(|sku| {
+                        ad.price_per_unit_cents
+                            > self.automated_max_buy_price(sku, ad.price_per_unit_cents)
+                    })
+            })
+            .map(|ad| ad.id.clone())
+            .collect();
+        for id in ids {
+            let Some(ad) = self.wanted.ads.get(&id).cloned() else {
+                continue;
+            };
+            let refund = ad.escrow_remaining_cents;
+            if refund > 0 {
+                let _ = crate::economy::credit_existing_account(
+                    self,
+                    &ad.poster_id,
+                    Wallet::Vault,
+                    refund,
+                    LedgerKind::WantedSettlement,
+                    Some(ad.id.clone()),
+                    "Wanted ad cancelled above automated buy cap",
+                    now_ms,
+                );
+            }
+            if let Some(stored) = self.wanted.ads.get_mut(&id) {
+                stored.escrow_remaining_cents = 0;
+                stored.status = WantedStatus::Cancelled;
+            }
+        }
+    }
+
+    /// Cancels all open automated Wanted ads above their current shared cap.
+    pub(crate) fn cancel_overpriced_automated_wanted_ads_tick(&mut self, now_ms: i64) {
+        self.cancel_overpriced_automated_wanted_ads(None, now_ms);
+    }
+
+    /// Cancels open automated Wanted ads above cap for one SKU after a trade.
+    pub(crate) fn cancel_overpriced_automated_wanted_ads_for_sku(
+        &mut self,
+        sku: &str,
+        now_ms: i64,
+    ) {
+        self.cancel_overpriced_automated_wanted_ads(Some(sku), now_ms);
+    }
+
     /// Bulk promo tick sweep: cancels every open bot wanted ad whose SKU cap
     /// is exceeded, scanning the ad map once for all affected SKUs.
     pub(crate) fn cancel_bot_wanted_ads_above_caps(

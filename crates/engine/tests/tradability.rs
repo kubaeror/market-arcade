@@ -2931,11 +2931,12 @@ fn promo_credit_collateral_valuation_uses_guarded_market_value() {
     let (coll, market) = world.credit_account_collateral_values(&alice);
     assert_eq!(coll, result.collateral_value_cents);
     assert_eq!(market, result.collateral_market_value_cents);
+    let credit_limit = world.credit_summary(&alice).credit_limit_cents;
     let preview = world
         .preview_credit_borrow(
             &alice,
             &CreditBorrowRequest {
-                principal_cents: (result.collateral_value_cents / 2).saturating_add(1),
+                principal_cents: credit_limit.saturating_add(1),
                 ..CreditBorrowRequest::default()
             },
         )

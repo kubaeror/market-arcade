@@ -18,6 +18,7 @@ use engine::exchange::{
 use engine::invariants::{INVARIANT_REGISTRY, InvariantScope, assert_world, check_world};
 use engine::lots::{CreateBundleRequest, LotStatus};
 use engine::market::OrderSide;
+use engine::market::QuoteMandate;
 use engine::market::requests::OrderRequest;
 use engine::quiet::{
     QuietDealRequest, QuietDealStatus, QuietIndication, QuietIndicationRequest, QuietIndicationSide,
@@ -179,6 +180,7 @@ fn registry_ids_are_unique_and_documented() {
     }
     for required in [
         "non_negative_balances",
+        "non_negative_inventory",
         "supply_ledger_consistency",
         "money_conservation",
         "escrow_and_lock_balance",
@@ -468,6 +470,22 @@ fn vault_unique_cart_cannot_exceed_active_promo_quantity_across_lines() {
         .expect("single promo line executes");
     assert_eq!(result.purchased_instances.len(), 1);
     assert_eq!(result.total_cents, sale);
+    // Reusing the consumed offer instance id must conflict without mutation.
+    let before_stale_offer = world.clone();
+    let stale_offer = world
+        .execute_checkout(&buyer, &single, T0)
+        .expect_err("consumed Vault offer id must not double-fill");
+    assert!(
+        matches!(
+            stale_offer,
+            WorldError::VaultOutOfStock { .. } | WorldError::VaultCheckoutConflict { .. }
+        ),
+        "unexpected stale offer error {stale_offer:?}"
+    );
+    assert_eq!(
+        world, before_stale_offer,
+        "stale Vault offer checkout must not mutate world"
+    );
 }
 
 #[test]
@@ -501,7 +519,7 @@ fn derived_book_never_crosses_resting_real_orders_after_fast_vol_move() {
             T0,
         )
         .expect("resting real ask");
-    assert!(placed.trades.is_empty(), "high ask should rest untouched");
+    assert_eq!(placed.trades.len(), 0, "high ask should rest untouched");
     assert_eq!(placed.order.status, engine::market::OrderStatus::Open);
     // Fast upward volatility move after the order rested.
     let high = resting_price.saturating_mul(2);
@@ -689,7 +707,259 @@ fn quote_reservations_release_sync_and_stale_ids_cannot_double_fill() {
         escrow_before
     );
     assert_eq!(world.venue_balance(&buyer, Wallet::Market), cash_before);
+    // Cancel an automated resting bid and verify escrow release + invariants.
+    let automated = world.liquidity.desks[0].actor_id.clone();
+    let automated_cash_before = world.owner_available_cash(&automated);
+    let automated_order = world
+        .place_order(
+            &automated,
+            &OrderRequest {
+                kind: "limit".to_string(),
+                side: "buy".to_string(),
+                sku: sku.clone(),
+                price_cents: Some(1),
+                qty: 1,
+                ..OrderRequest::default()
+            },
+            world.world_time_ms,
+        )
+        .expect("automated resting bid");
+    assert_eq!(automated_order.trades.len(), 0);
+    let cancelled_automated = world
+        .cancel_order(&automated, &automated_order.order.id, world.world_time_ms)
+        .expect("cancel automated resting bid");
+    assert!(cancelled_automated.cancelled);
+    assert_eq!(
+        world.owner_available_cash(&automated),
+        automated_cash_before
+    );
     assert_scope_ok(&world, "capacity reservations");
+}
+
+#[test]
+fn market_book_integrity_rejects_empty_and_one_sided_derived_books() {
+    let (world, _, _) = enabled_world_with(741, |_| {});
+    let sku = "sticker-103_stack".to_string();
+    assert!(
+        world.liquidity_executable_enabled(),
+        "fresh enabled world must expose executable desk liquidity"
+    );
+    assert!(
+        world.liquidity_book(&sku).expect("base book").executable,
+        "fresh enabled world must expose a two-sided base book"
+    );
+    let assert_integrity_fails = |world: &World, expected: &str| {
+        let report = check_world(world, &InvariantScope::explicit([sku.clone()]));
+        let check = report
+            .checks
+            .iter()
+            .find(|check| check.id == "market_book_integrity")
+            .expect("market_book_integrity report row");
+        assert!(
+            !check.passed,
+            "expected synthetic broken book ({expected}) to fail market_book_integrity"
+        );
+        let failure = check
+            .failure
+            .as_deref()
+            .expect("failure message for broken book");
+        assert!(
+            failure.contains(expected),
+            "unexpected market_book_integrity failure: {failure}"
+        );
+    };
+    let base_report = check_world(&world, &InvariantScope::explicit([sku.clone()]));
+    assert!(
+        base_report
+            .checks
+            .iter()
+            .find(|check| check.id == "market_book_integrity")
+            .is_some_and(|check| check.passed),
+        "fresh enabled world should have a two-sided executable book"
+    );
+    // Empty bid side (zero per-SKU desk budget) with executable asks.
+    let mut bids_only_missing = world.clone();
+    let max_desk_skus = u64::try_from(i64::MAX).expect("i64::MAX fits u64");
+    for desk in &mut bids_only_missing.liquidity.desks {
+        desk.assigned_sku_count = max_desk_skus;
+    }
+    let bids_only_book = bids_only_missing
+        .liquidity_book(&sku)
+        .expect("mutated book");
+    assert!(
+        bids_only_book.bids.is_empty() && !bids_only_book.asks.is_empty(),
+        "synthetic mutation must leave only asks/empty bids; got bids={} asks={}",
+        bids_only_book.bids.len(),
+        bids_only_book.asks.len()
+    );
+    assert_integrity_fails(&bids_only_missing, "missing executable derived bid side");
+    // Empty ask side (all lazy ask capacity issued) with executable bids.
+    let mut asks_only_missing = world.clone();
+    let desk_actors: Vec<String> = asks_only_missing
+        .liquidity
+        .desks
+        .iter()
+        .map(|desk| desk.actor_id.clone())
+        .collect();
+    for actor in &desk_actors {
+        asks_only_missing.liquidity.mandates.insert(
+            format!("{actor}|{sku}"),
+            QuoteMandate {
+                desk_actor: actor.clone(),
+                sku: sku.clone(),
+                lazy_baseline_units: 1,
+                lazy_issued_units: 1,
+                ..QuoteMandate::default()
+            },
+        );
+    }
+    assert_integrity_fails(&asks_only_missing, "missing executable derived ask side");
+    // Both sides empty.
+    let mut empty = asks_only_missing;
+    for desk in &mut empty.liquidity.desks {
+        desk.assigned_sku_count = max_desk_skus;
+    }
+    assert_integrity_fails(&empty, "missing executable derived bid and ask sides");
+}
+
+#[test]
+fn sampled_scope_covers_wanted_quiet_lot_skus_and_checks_unscoped_wanted_caps() {
+    let (mut world, _) = common::market_world(T0);
+    let wanted_sku = "sticker-103_stack".to_string();
+    let bot = "bot_scope_wanted_buyer";
+    engine::economy::ensure_funded_venue_seed_account(&mut world, bot, T0)
+        .expect("fund wanted bot");
+    let ad = world
+        .create_actor_wanted_ad(
+            bot,
+            &WantedAdRequest {
+                criteria: WantedCriteria {
+                    sku: Some(wanted_sku.clone()),
+                    ..WantedCriteria::default()
+                },
+                quantity: 1,
+                price_per_unit_cents: 10_000,
+                partial_fill: false,
+                duration_ms: Some(DAY),
+                title: "Scope wanted".to_string(),
+            },
+            T0,
+        )
+        .expect("wanted ad");
+    let quiet_actor = funded_profile(&mut world, "Scope Quiet Reader");
+    unlock_contact(&mut world, &quiet_actor, ContactId::CipherNowak, 1);
+    world
+        .quiet_indications(&quiet_actor)
+        .expect("seed quiet books");
+    let seeded_quiet: std::collections::BTreeSet<String> = world
+        .quiet
+        .indications
+        .values()
+        .map(|indication| indication.sku.clone())
+        .collect();
+    let quiet_sku = world
+        .catalog
+        .skus
+        .iter()
+        .find(|(sku, meta)| {
+            meta.stackable
+                && world.is_sku_tradable(sku)
+                && *sku != &wanted_sku
+                && !seeded_quiet.contains(*sku)
+        })
+        .map(|(sku, _)| sku.clone())
+        .expect("quiet scope sku");
+    let cp = world
+        .quiet
+        .counterparties
+        .values()
+        .next()
+        .expect("quiet counterparty")
+        .clone();
+    world.quiet.indications.insert(
+        "qind_scope_probe".to_string(),
+        QuietIndication {
+            id: "qind_scope_probe".to_string(),
+            counterparty_id: cp.id.clone(),
+            label: cp.label.clone(),
+            side: QuietIndicationSide::Bid,
+            sku: quiet_sku.clone(),
+            display_name: None,
+            stackable: true,
+            qty_total: 1,
+            qty_remaining: 1,
+            pct_bps: 10_000,
+            created_at_ms: world.world_time_ms,
+            expires_at_ms: world.world_time_ms + DAY,
+        },
+    );
+    let lot_sku = world
+        .catalog
+        .skus
+        .iter()
+        .find(|(sku, meta)| {
+            meta.stackable
+                && world.is_sku_tradable(sku)
+                && *sku != &wanted_sku
+                && *sku != &quiet_sku
+                && !seeded_quiet.contains(*sku)
+        })
+        .map(|(sku, _)| sku.clone())
+        .expect("lot scope sku");
+    let seller = funded_profile(&mut world, "Scope Lot Seller");
+    world
+        .mint_stack(&seller, &lot_sku, 1, 100, "test_scope", None, None)
+        .expect("lot stack");
+    let lot = world
+        .create_bundle_lot(
+            &seller,
+            &CreateBundleRequest {
+                instances: Vec::new(),
+                stacks: vec![StackLine {
+                    sku: lot_sku.clone(),
+                    qty: 1,
+                }],
+                price_cents: 1_000,
+                duration_days: 2,
+                title: "Scope lot".to_string(),
+                description: "Scope union lot".to_string(),
+            },
+            T0,
+        )
+        .expect("lot");
+    assert!(lot.is_live());
+    let scope = InvariantScope::sampled(&world, 0);
+    for required in [&wanted_sku, &quiet_sku, &lot_sku] {
+        assert!(
+            scope.liquidity_skus.contains(required),
+            "sampled scope missing touched sku {required}"
+        );
+    }
+    // A cap violation on an automated Wanted ad must fail even when the
+    // explicit scope contains no SKU at all.
+    let sale = sku_quote(&world, &wanted_sku, None)
+        .expect("wanted sku quote")
+        .sale_cents;
+    let winner = world.wanted.ads.get_mut(&ad.id).expect("stored wanted ad");
+    winner.price_per_unit_cents = sale.saturating_mul(2).max(1);
+    let report = check_world(&world, &InvariantScope::explicit(Vec::<String>::new()));
+    let check = report
+        .checks
+        .iter()
+        .find(|check| check.id == "promo_aware_buy_caps")
+        .expect("promo caps report row");
+    assert!(
+        !check.passed,
+        "unscoped automated wanted ad above cap must fail"
+    );
+    assert!(
+        check
+            .failure
+            .as_deref()
+            .is_some_and(|failure| failure.contains(&ad.id)),
+        "unexpected promo caps failure: {:?}",
+        check.failure
+    );
 }
 
 #[test]
@@ -860,7 +1130,7 @@ fn cross_venue_settlements_preserve_conservation_escrow_promo_and_intake() {
             world.world_time_ms,
         )
         .expect("market buy");
-    assert!(!market_buy.trades.is_empty(), "market buy should fill");
+    assert_ne!(market_buy.trades.len(), 0, "market buy should fill");
     assert!(
         world
             .owned_stacks(&bob)
@@ -1484,8 +1754,9 @@ fn randomized_command_harness_preserves_invariants_and_replays_deterministically
             && stats_a.orders_placed > 0
             && stats_a.cancels > 0
             && stats_a.checkouts > 0
-            && stats_a.buybacks > 0,
-        "random harness must exercise fills/orders/cancels/vault/buyback: {stats_a:?}"
+            && stats_a.buybacks > 0
+            && stats_a.wanted_fills > 0,
+        "random harness must exercise fills/orders/cancels/vault/buyback/wanted: {stats_a:?}"
     );
     let snapshot_a = world_a.to_snapshot_value().expect("snapshot a");
     let snapshot_b = world_b.to_snapshot_value().expect("snapshot b");
@@ -1674,22 +1945,23 @@ fn full_catalog_staged_1000_agent_world_passes_bounded_invariants() {
         "staged world must expose executable quotes"
     );
     let ask = book.asks[0].clone();
-    let filled = world.place_order(
-        &trader,
-        &OrderRequest {
-            kind: "market".to_string(),
-            side: "buy".to_string(),
-            sku: sku.clone(),
-            qty: 1,
-            max_price_per_unit_cents: Some(ask.price_cents),
-            quote_id: Some(ask.quote_id.clone()),
-            ..OrderRequest::default()
-        },
-        world.world_time_ms,
-    );
-    if let Ok(outcome) = filled {
-        assert_ne!(outcome.trades.len(), 0);
-    }
+    let filled = world
+        .place_order(
+            &trader,
+            &OrderRequest {
+                kind: "market".to_string(),
+                side: "buy".to_string(),
+                sku: sku.clone(),
+                qty: 1,
+                max_price_per_unit_cents: Some(ask.price_cents),
+                quote_id: Some(ask.quote_id.clone()),
+                ..OrderRequest::default()
+            },
+            world.world_time_ms,
+        )
+        .expect("staged 1k executable quote fill");
+    assert_ne!(filled.trades.len(), 0);
+    assert_eq!(filled.order.filled_qty, 1);
     world.advance_ticks(2);
     let scope = InvariantScope::sampled(&world, 24);
     let report = check_world(&world, &scope);

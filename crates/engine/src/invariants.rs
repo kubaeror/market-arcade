@@ -155,6 +155,7 @@ impl InvariantScope {
     /// liquidity mandates, active promos, touched market/Vault state) plus an
     /// evenly spaced sample of tradable catalog SKUs up to `sample_limit`.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub fn sampled(world: &World, sample_limit: usize) -> Self {
         let mut touched: BTreeSet<String> = BTreeSet::new();
         for order in world.market.orders.values() {
@@ -165,6 +166,45 @@ impl InvariantScope {
         }
         for mandate in world.liquidity.mandates.values() {
             touched.insert(mandate.sku.clone());
+        }
+        for ad in world.wanted.ads.values() {
+            if ad.status == crate::wanted::WantedStatus::Open
+                && let Some(sku) = &ad.criteria.sku
+            {
+                touched.insert(sku.clone());
+            }
+        }
+        for indication in world.quiet.indications.values() {
+            if indication.qty_remaining > 0 && indication.expires_at_ms > world.world_time_ms {
+                touched.insert(indication.sku.clone());
+            }
+        }
+        for deal in world.quiet.deals.values() {
+            if !deal.status.is_open() {
+                continue;
+            }
+            for line in &deal.give_stacks {
+                touched.insert(line.sku.clone());
+            }
+            for line in &deal.receive_stacks {
+                touched.insert(line.sku.clone());
+            }
+            for summary in &deal.give_instance_summaries {
+                touched.insert(summary.sku.clone());
+            }
+            for summary in &deal.receive_instance_summaries {
+                touched.insert(summary.sku.clone());
+            }
+        }
+        for lot in world.lots.lots.values() {
+            if !lot.is_live() {
+                continue;
+            }
+            for item in &lot.items {
+                if !item.sku.is_empty() {
+                    touched.insert(item.sku.clone());
+                }
+            }
         }
         for promo in &world.vault.promos {
             if promo.is_active(world.world_time_ms)
@@ -190,8 +230,6 @@ impl InvariantScope {
                     touched.insert(sku.clone());
                 }
             }
-        } else if sample_limit > 0 {
-            // no state keys to sample
         }
         let mut tradable: Vec<String> = world
             .catalog
@@ -774,7 +812,7 @@ fn check_money_conservation(
 #[allow(clippy::too_many_lines)]
 fn check_escrow_and_locks(
     world: &World,
-    scope: &InvariantScope,
+    _scope: &InvariantScope,
 ) -> Result<InvariantOutcome, InvariantViolation> {
     if !world.market.book_index_consistent() {
         return Err(fail(
@@ -1105,7 +1143,6 @@ fn check_escrow_and_locks(
             ));
         }
     }
-    let _ = scope;
     Ok(InvariantOutcome { samples })
 }
 
@@ -1249,21 +1286,40 @@ fn check_market_book_integrity(
                 format!("`{sku}` liquidity book: {err}"),
             )
         })?;
-        if book.executable && (book.bids.is_empty() || book.asks.is_empty()) {
-            return Err(fail(
-                "market_book_integrity",
-                format!("`{sku}` executable liquidity book is one-sided"),
-            ));
-        }
-        if world.liquidity_executable_enabled()
-            && world.is_sku_tradable(sku)
-            && (book.bids.iter().any(|level| !level.executable)
-                || book.asks.iter().any(|level| !level.executable))
-        {
-            return Err(fail(
-                "market_book_integrity",
-                format!("`{sku}` derived book exposes non-executable levels"),
-            ));
+        let requires_executable =
+            world.liquidity_executable_enabled() && world.is_sku_tradable(sku);
+        if requires_executable {
+            let has_executable_bid = book
+                .bids
+                .iter()
+                .any(|level| level.executable && level.price_cents > 0 && level.remaining_qty > 0);
+            let has_executable_ask = book
+                .asks
+                .iter()
+                .any(|level| level.executable && level.price_cents > 0 && level.remaining_qty > 0);
+            if !has_executable_bid || !has_executable_ask {
+                let missing = match (has_executable_bid, has_executable_ask) {
+                    (false, false) => "bid and ask sides",
+                    (false, true) => "bid side",
+                    (true, false) => "ask side",
+                    (true, true) => "level",
+                };
+                return Err(fail(
+                    "market_book_integrity",
+                    format!("`{sku}` missing executable derived {missing}"),
+                ));
+            }
+            if book
+                .bids
+                .iter()
+                .chain(&book.asks)
+                .any(|level| !level.executable)
+            {
+                return Err(fail(
+                    "market_book_integrity",
+                    format!("`{sku}` derived book exposes non-executable levels"),
+                ));
+            }
         }
         for pair in book.bids.windows(2) {
             if pair[0].price_cents < pair[1].price_cents {
@@ -1391,10 +1447,7 @@ fn check_vault_pricing(
         .clamp(0, 9_999);
     let mut samples = 0u64;
     for sku in &scope.liquidity_skus {
-        let Some(meta) = world.catalog.sku(sku) else {
-            continue;
-        };
-        if !world.is_sku_retail_sellable(sku) {
+        if world.catalog.sku(sku).is_none() || !world.is_sku_retail_sellable(sku) {
             continue;
         }
         let quote = sku_quote(world, sku, None)
@@ -1419,9 +1472,6 @@ fn check_vault_pricing(
                     format!("`{sku}` buyback {buyback} exceeds guard cap {cap}"),
                 ));
             }
-        }
-        if !meta.stackable && quote.buyback_cents.is_some() {
-            let _ = meta;
         }
         if let Some(promo) = world.vault_active_promo(sku) {
             if promo.discount_bps == 0 || promo.discount_bps >= 10_000 || promo.remaining() == 0 {
@@ -1647,7 +1697,6 @@ fn check_promo_aware_caps(
     scope: &InvariantScope,
 ) -> Result<InvariantOutcome, InvariantViolation> {
     let mut samples = 0u64;
-    let scope_set: BTreeSet<&str> = scope.liquidity_skus.iter().map(String::as_str).collect();
     for sku in &scope.liquidity_skus {
         if world.catalog.sku(sku).is_none() {
             continue;
@@ -1690,7 +1739,7 @@ fn check_promo_aware_caps(
         let Some(price) = order.price_cents else {
             continue;
         };
-        if !scope_set.contains(order.sku.as_str()) && !world.catalog.skus.contains_key(&order.sku) {
+        if !world.catalog.skus.contains_key(&order.sku) {
             continue;
         }
         let cap = active_automated_buy_cap(world, &order.sku, price);
@@ -1716,9 +1765,6 @@ fn check_promo_aware_caps(
         let Some(sku) = ad.criteria.sku.as_deref() else {
             continue;
         };
-        if !scope_set.contains(sku) {
-            continue;
-        }
         let cap = active_automated_buy_cap(world, sku, ad.price_per_unit_cents);
         if ad.price_per_unit_cents > cap {
             return Err(fail(
@@ -1739,8 +1785,6 @@ fn check_quote_capacity(
     world: &World,
     scope: &InvariantScope,
 ) -> Result<InvariantOutcome, InvariantViolation> {
-    let current_tick =
-        u64::try_from(world.world_time_ms.div_euclid(world.rules.tick_ms.max(1))).unwrap_or(0);
     let desk_ids: BTreeSet<&str> = world
         .liquidity
         .desks
@@ -1867,20 +1911,6 @@ fn check_quote_capacity(
         // remaining ask capacity above; persisted mandate counters are checked
         // against the same finite capacity without requiring an exact snapshot
         // match (other-SKU desk cash flows may shift active reservations).
-        for mandate in world
-            .liquidity
-            .mandates
-            .values()
-            .filter(|mandate| mandate.sku == *sku)
-        {
-            let active = mandate.generation > 0
-                && mandate.issued_tick < mandate.expires_tick
-                && current_tick < mandate.expires_tick;
-            if !active {
-                continue;
-            }
-            samples = samples.saturating_add(1);
-        }
     }
     Ok(InvariantOutcome { samples })
 }

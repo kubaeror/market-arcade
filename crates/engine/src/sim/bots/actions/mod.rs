@@ -141,6 +141,13 @@ impl World {
         self.automated_max_buy_price(sku, desired_max_cents)
     }
 
+    /// Caps bot sell prices only on promo-affected SKUs (active promo sale or
+    /// post-promo cooling ramp) so spreads stay bounded without extending the
+    /// cross-venue automated buy cap to every retail-sellable ask.
+    pub(crate) fn bot_promo_aware_max_sell_price(&self, sku: &str, desired_cents: i64) -> i64 {
+        self.promo_aware_max_buy_price(sku, desired_cents)
+    }
+
     /// Taker IOC order with a strict weekly budget pre-check.
     pub(crate) fn bot_market_take(
         &mut self,

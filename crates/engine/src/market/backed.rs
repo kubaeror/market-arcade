@@ -919,7 +919,7 @@ impl World {
     /// active MM buy quotes above the promo-aware cap are re-priced (or marked
     /// pending inside a tick). Unrelated or non-binding promos do not churn
     /// quotes.
-    pub(crate) fn market_maker_on_promo_change(&mut self, sku: &str, now_ms: i64) {
+    pub(crate) fn market_maker_on_promo_change(&mut self, sku: &str, _now_ms: i64) {
         if !self.market_maker.seeded
             || !self.market_maker_backed_enabled()
             || self.market_maker.status != MarketMakerVenueStatus::Active
@@ -944,10 +944,9 @@ impl World {
                     && order.sku == sku
                     && order.side == OrderSide::Buy
                     && order.status.is_open()
-                    && order.price_cents.is_some_and(|price| {
-                        let _ = now_ms;
-                        price > self.automated_max_buy_price(sku, price)
-                    })
+                    && order
+                        .price_cents
+                        .is_some_and(|price| price > self.automated_max_buy_price(sku, price))
             });
         if !affected {
             return;

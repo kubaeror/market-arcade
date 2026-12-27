@@ -1330,10 +1330,12 @@ impl World {
         self.liquidity.generation = self.liquidity.generation.saturating_add(1);
     }
 
-    /// Recomputes one persisted mandate's active reservation summary and
-    /// ladder signature from the current derived book after a fill. Keeps
-    /// stored capacity counters synchronized with the executable quotes so
-    /// stale pre-fill reservations are released instead of overcommitting.
+    /// Recomputes one persisted mandate's stored reservation summary and
+    /// ladder signature from this desk's raw quote ladder after a fill. These
+    /// counters are capacity bookkeeping and may differ from the globally
+    /// normalized executable book after cross-desk/real-order clamps; the
+    /// `quote_capacity_reservations` invariant separately bounds active
+    /// executable levels and stored counters against finite desk capacity.
     fn sync_mandate_reservations(&mut self, desk_actor: &str, sku: &str) {
         let Some(desk_index) = self
             .liquidity

@@ -134,6 +134,7 @@ impl crate::world::World {
                     *self = trial;
                     if !outcome.trades.is_empty() {
                         self.cancel_overpriced_automated_buy_orders_for_sku(&request.sku, now_ms);
+                        self.cancel_overpriced_automated_wanted_ads_for_sku(&request.sku, now_ms);
                     }
                     Ok(outcome)
                 }
@@ -147,6 +148,7 @@ impl crate::world::World {
             .is_ok_and(|outcome| !outcome.trades.is_empty())
         {
             self.cancel_overpriced_automated_buy_orders_for_sku(&request.sku, now_ms);
+            self.cancel_overpriced_automated_wanted_ads_for_sku(&request.sku, now_ms);
         }
         result
     }

@@ -115,7 +115,7 @@ impl World {
             }
             // Cap both sides consistently on promo-affected SKUs so spreads do
             // not explode while bots still refuse overpaying active/cooling promos.
-            ask = self.bot_promo_aware_max_buy_price(&sku, ask).max(1);
+            ask = self.bot_promo_aware_max_sell_price(&sku, ask).max(1);
             // Never cross the current public book.
             if let Some(best_ask) = quote.best_ask_cents {
                 bid = bid.min(best_ask.saturating_sub(1).max(1));

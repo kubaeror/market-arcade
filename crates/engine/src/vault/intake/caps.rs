@@ -763,7 +763,9 @@ impl crate::world::World {
         total
     }
 
-    fn vault_virtual_category_cap_status(&self, category: &str) -> CategoryCapStatus {
+    /// Category cap usage snapshot.
+    #[must_use]
+    pub fn vault_category_cap_status(&self, category: &str) -> CategoryCapStatus {
         if let Some(status) = self.vault_all_category_statuses().get(category) {
             return status.clone();
         }
@@ -784,13 +786,18 @@ impl crate::world::World {
                 .count(),
         )
         .unwrap_or(u64::MAX);
-        let cap = effective_virtual_category_cap(
-            &configured_cap,
-            category,
-            category_skus,
-            total_skus,
-            10_000,
-        );
+        let virtual_seed = self.vault_virtual_stock_enabled().then_some(self.seed);
+        let cap = if virtual_seed.is_some() {
+            effective_virtual_category_cap(
+                &configured_cap,
+                category,
+                category_skus,
+                total_skus,
+                10_000,
+            )
+        } else {
+            configured_cap
+        };
         let max_units = cap.max_units.max(1);
         let max_fvm = cap.max_fvm_cents.max(1);
         let max_share = i64::try_from(cap.max_share_house_bps).unwrap_or(1_500);
@@ -805,102 +812,6 @@ impl crate::world::World {
             at_cap: false,
             near_cap: false,
             state: IntakeState::Open,
-        }
-    }
-
-    /// Category cap usage snapshot.
-    #[must_use]
-    pub fn vault_category_cap_status(&self, category: &str) -> CategoryCapStatus {
-        if self.vault_virtual_stock_enabled() {
-            return self.vault_virtual_category_cap_status(category);
-        }
-        let mut units = 0u64;
-        let mut fvm_cents = 0i64;
-        let mut any_limited = false;
-        let mut any_reopening = false;
-        let mut all_full = true;
-        let mut any_sku = false;
-        for (sku, meta) in &self.catalog.skus {
-            if meta.category != category {
-                continue;
-            }
-            if !self.catalog.sku_meta_is_retail_sellable(meta) {
-                continue;
-            }
-            any_sku = true;
-            let stock = self.vault_stock_units(sku);
-            units = units.saturating_add(stock);
-            let unit_fvm = self.sku_fvm_cents(sku).max(1);
-            fvm_cents = fvm_cents.saturating_add(
-                i64::try_from(stock)
-                    .unwrap_or(i64::MAX)
-                    .saturating_mul(unit_fvm),
-            );
-            if let Some(state) = self.vault.skus.get(sku) {
-                match state.intake_state {
-                    IntakeState::Limited => any_limited = true,
-                    IntakeState::Reopening => any_reopening = true,
-                    IntakeState::Full => {}
-                    IntakeState::Open => all_full = false,
-                }
-                if state.intake_state != IntakeState::Full {
-                    all_full = false;
-                }
-            } else {
-                all_full = false;
-            }
-        }
-        if !any_sku {
-            all_full = false;
-        }
-        let cap = self
-            .rules
-            .vault
-            .intake
-            .category_caps
-            .get(category)
-            .cloned()
-            .unwrap_or_default();
-        let total_stock_fvm = self.vault_total_stock_fvm_cents();
-        let house_capital = self
-            .vault
-            .house
-            .treasury
-            .reserve_cents
-            .max(0)
-            .saturating_add(total_stock_fvm)
-            .max(1);
-        let share_bps = mul_div_sat(fvm_cents.max(0), 10_000, house_capital);
-        let units_cap_hit = units >= cap.max_units.max(1);
-        let fvm_cap_hit = fvm_cents >= cap.max_fvm_cents.max(1);
-        let share_cap_hit = share_bps >= i64::try_from(cap.max_share_house_bps).unwrap_or(1_500);
-        let at_cap = units_cap_hit || fvm_cap_hit || share_cap_hit;
-        let near_cap = units.saturating_mul(100) >= cap.max_units.max(1).saturating_mul(95)
-            || fvm_cents.saturating_mul(100) >= cap.max_fvm_cents.max(1).saturating_mul(95)
-            || share_bps.saturating_mul(100)
-                >= i64::try_from(cap.max_share_house_bps)
-                    .unwrap_or(1_500)
-                    .saturating_mul(95);
-        let state = if at_cap || (any_sku && all_full) {
-            IntakeState::Full
-        } else if any_limited || near_cap {
-            IntakeState::Limited
-        } else if any_reopening {
-            IntakeState::Reopening
-        } else {
-            IntakeState::Open
-        };
-        CategoryCapStatus {
-            category: category.to_string(),
-            units,
-            max_units: cap.max_units,
-            fvm_cents,
-            max_fvm_cents: cap.max_fvm_cents,
-            capital_share_bps: share_bps,
-            max_share_house_bps: i64::try_from(cap.max_share_house_bps).unwrap_or(1_500),
-            at_cap,
-            near_cap,
-            state,
         }
     }
 

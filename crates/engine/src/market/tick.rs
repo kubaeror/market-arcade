@@ -204,6 +204,7 @@ impl crate::world::World {
         self.requote_liquidity(tick_end_ms);
         self.on_auto_buy_tick(tick_end_ms);
         self.cancel_overpriced_automated_buy_orders_tick(tick_end_ms);
+        self.cancel_overpriced_automated_wanted_ads_tick(tick_end_ms);
         self.prune_touched_market_states();
     }
 

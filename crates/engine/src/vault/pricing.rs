@@ -581,7 +581,7 @@ pub fn effective_retail_ask_cents(world: &crate::world::World, sku: &str) -> Opt
     if !world.is_sku_retail_sellable(sku) {
         return None;
     }
-    let meta = world.catalog.sku(sku)?;
+    world.catalog.sku(sku)?;
     let reference = world.market_reference_price(sku).ok()?.max(1);
     let difficulty = difficulty_for(world, None);
     let state = world.vault_effective_sku_state(sku);
@@ -589,7 +589,6 @@ pub fn effective_retail_ask_cents(world: &crate::world::World, sku: &str) -> Opt
     let promo = world.vault_active_promo(sku);
     let (sale_bps, _pressure) = sku_sale_bps(world, sku, &state, stock, difficulty, promo.as_ref());
     let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
-    let _ = meta;
     Some(round_bps(reference, sale_bps.max(1)).max(min_sale))
 }
 
