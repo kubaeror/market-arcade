@@ -1202,9 +1202,16 @@ fn promo_buy_wanted_and_exchange_pay_at_most_promo_aware_value() {
             .vault_active_promo_at(&unique, world.world_time_ms)
             .is_some()
     );
-    assert!(world.wanted.ads.values().all(|ad| {
-        ad.criteria.sku.as_deref() != Some(unique.as_str()) || ad.price_per_unit_cents <= sale
-    }));
+    let current_sale = sku_quote(&world, &unique, Some(&alice))
+        .expect("current promo quote")
+        .sale_cents;
+    assert!(
+        world.wanted.ads.values().all(|ad| {
+            ad.criteria.sku.as_deref() != Some(unique.as_str())
+                || ad.price_per_unit_cents <= current_sale
+        }),
+        "bot wanted ads must respect the current active promo sale"
+    );
     let ad = world
         .wanted
         .ads

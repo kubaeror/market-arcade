@@ -197,26 +197,6 @@ impl crate::world::World {
         })
     }
 
-    /// Discount from `unit_price_cents * qty` needed to keep promo-purchased
-    /// stack lots at or below their permanent cost-basis guard while paying
-    /// normal price for any non-promo lots in the same planned sale.
-    pub(crate) fn promo_purchase_stack_discount_cents(
-        &self,
-        owner_id: &str,
-        sku: &str,
-        qty: u64,
-        unit_price_cents: i64,
-    ) -> Option<i64> {
-        let line = self.promo_purchase_stack_guard_line(owner_id, sku, qty, unit_price_cents)?;
-        if !line.any_promo {
-            return None;
-        }
-        let full = unit_price_cents
-            .max(0)
-            .saturating_mul(i64::try_from(qty).unwrap_or(i64::MAX));
-        Some(full.saturating_sub(line.total_cents).max(0))
-    }
-
     /// Whether a Market actor is an automated bot/venue rather than a human
     /// profile. Used by A-1 to keep promo-purchased units out of automated
     /// buy liquidity permanently while preserving human-to-human trading.

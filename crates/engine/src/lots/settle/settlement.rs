@@ -195,7 +195,6 @@ impl crate::world::World {
                         instance.origin_source = "liquidation".to_string();
                     }
                     instance.owner_id = buyer_id.to_string();
-                    instance.promo_purchase = false;
                     instance.escrow_order_id = None;
                     instance.acquired_at_ms = self.world_time_ms;
                     instance.apply_trade_lock(
@@ -262,6 +261,7 @@ impl crate::world::World {
                         lock_kind: Some(LockKind::Purchase),
                         lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
                         acquired_at_ms: Some(self.world_time_ms),
+                        promo_purchase: item.promo_purchase,
                         ..crate::inventory::StackMintSpec::default()
                     },
                 )?;

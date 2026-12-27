@@ -240,7 +240,6 @@ impl crate::world::World {
                 );
                 instance.cost_basis_cents = value;
                 instance.source = "exchange".to_string();
-                instance.promo_purchase = false;
                 instance.locker_id = None;
             }
             if let Some(old_owner) = old_owner {
@@ -285,6 +284,12 @@ impl crate::world::World {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
+            let promo_purchase = takes.iter().any(|take| {
+                self.inventory
+                    .stacks
+                    .get(&take.stack_id)
+                    .is_some_and(|stack| stack.promo_purchase)
+            });
             for take in &takes {
                 if let Some(stack) = self.inventory.stacks.get(&take.stack_id) {
                     let source = stack.effective_origin_source().to_string();
@@ -313,6 +318,7 @@ impl crate::world::World {
                     lock_kind: Some(LockKind::Purchase),
                     lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
                     acquired_at_ms: Some(self.world_time_ms),
+                    promo_purchase,
                     ..crate::inventory::StackMintSpec::default()
                 },
             )?;
@@ -372,7 +378,6 @@ impl crate::world::World {
                 );
                 instance.cost_basis_cents = basis;
                 instance.source = "exchange".to_string();
-                instance.promo_purchase = false;
                 instance.locker_id = None;
             }
             if let Some(old_owner) = old_owner {
@@ -424,6 +429,12 @@ impl crate::world::World {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
+            let promo_purchase = takes.iter().any(|take| {
+                self.inventory
+                    .stacks
+                    .get(&take.stack_id)
+                    .is_some_and(|stack| stack.promo_purchase)
+            });
             let lots = self.apply_stack_plan(&partner.actor_id, &line.sku, &takes)?;
             let origin = lots
                 .first()
@@ -443,6 +454,7 @@ impl crate::world::World {
                     lock_kind: Some(LockKind::Purchase),
                     lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
                     acquired_at_ms: Some(self.world_time_ms),
+                    promo_purchase,
                     ..crate::inventory::StackMintSpec::default()
                 },
             )?;

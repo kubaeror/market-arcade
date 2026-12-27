@@ -573,6 +573,26 @@ pub fn instance_quote(
     })
 }
 
+/// Effective Vault retail sale price (cents) for `sku` under Standard
+/// difficulty using the same price path as [`sku_quote`] without computing
+/// buyback/quota side data. Used by cross-venue automated buy caps.
+#[must_use]
+pub fn effective_retail_ask_cents(world: &crate::world::World, sku: &str) -> Option<i64> {
+    if !world.is_sku_retail_sellable(sku) {
+        return None;
+    }
+    let meta = world.catalog.sku(sku)?;
+    let reference = world.market_reference_price(sku).ok()?.max(1);
+    let difficulty = difficulty_for(world, None);
+    let state = world.vault_effective_sku_state(sku);
+    let stock = world.vault_stock_units(sku);
+    let promo = world.vault_active_promo(sku);
+    let (sale_bps, _pressure) = sku_sale_bps(world, sku, &state, stock, difficulty, promo.as_ref());
+    let min_sale = world.rules.vault.pricing.min_sale_cents.max(1);
+    let _ = meta;
+    Some(round_bps(reference, sale_bps.max(1)).max(min_sale))
+}
+
 /// Computes the normal (non-promo) retail sale price in cents for one unique
 /// instance under viewer difficulty, including its attribute premiums.
 ///

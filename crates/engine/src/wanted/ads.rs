@@ -296,11 +296,19 @@ impl crate::world::World {
         if self.profile(poster_id).is_some() {
             return self.create_wanted_ad(poster_id, request, now_ms);
         }
+        let price_per_unit_cents =
+            request
+                .criteria
+                .sku
+                .as_deref()
+                .map_or(request.price_per_unit_cents, |sku| {
+                    self.automated_max_buy_price(sku, request.price_per_unit_cents)
+                        .max(1)
+                });
         let serial = self.wanted.next_ad_serial;
         self.wanted.next_ad_serial = serial.saturating_add(1);
         let id = format!("wanted_{serial:06}");
-        let total = request
-            .price_per_unit_cents
+        let total = price_per_unit_cents
             .checked_mul(i64::try_from(request.quantity).unwrap_or(i64::MAX))
             .ok_or_else(|| WorldError::InvalidAmount("wanted escrow overflow".to_string()))?;
         self.debit_venue_wallet(
@@ -323,7 +331,7 @@ impl crate::world::World {
             quantity: request.quantity,
             remaining: request.quantity,
             filled_units: 0,
-            price_per_unit_cents: request.price_per_unit_cents,
+            price_per_unit_cents,
             partial_fill: request.partial_fill,
             escrow_remaining_cents: total,
             status: WantedStatus::Open,

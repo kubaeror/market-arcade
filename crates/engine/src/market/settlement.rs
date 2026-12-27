@@ -59,6 +59,7 @@ struct SkuTradeUpdate<'a> {
 }
 
 impl crate::world::World {
+    #[allow(clippy::too_many_lines)]
     fn transfer_sold_units(
         &mut self,
         params: &FillParams<'_>,
@@ -102,7 +103,6 @@ impl crate::world::World {
                     instance.cost_basis_cents = params.unit_price_cents;
                     instance.preserve_origin_before_transfer();
                     instance.source = "market".to_string();
-                    instance.promo_purchase = false;
                     if let Some(old_owner) = old_owner {
                         self.inventory.on_instance_owner_changed(&id, &old_owner);
                     }
@@ -121,10 +121,13 @@ impl crate::world::World {
                     .first()
                     .map(|lot| lot.origin_source.as_str())
                     .filter(|origin| !origin.is_empty())
-                    .unwrap_or("market");
+                    .unwrap_or("market")
+                    .to_string();
                 // Escrowed stack units were already minted and remain live
                 // while in the order escrow; a fill transfers their ownership
-                // bucket instead of minting new supply.
+                // bucket instead of minting new supply. Preserve the permanent
+                // promo-purchase taint so a promo unit resold through Market can
+                // never be flipped back to Vault buyback for a riskless profit.
                 self.record_supply_transfer(
                     params.sku,
                     params.qty,
@@ -132,18 +135,49 @@ impl crate::world::World {
                     params.buyer_id,
                     None,
                 )?;
-                self.construct_stack_with_metadata(crate::inventory::StackMintSpec {
-                    owner_id: params.buyer_id.to_string(),
-                    sku: params.sku.to_string(),
-                    qty: params.qty,
-                    cost_basis_total_cents: params.gross_cents,
-                    source: "market".to_string(),
-                    origin_source: origin.to_string(),
-                    unlock_at_ms: Some(unlock_at_ms),
-                    lock_kind: Some(LockKind::Purchase),
-                    lock_scope: TradePlatform::Market.acquisition_lock_scope(),
-                    ..crate::inventory::StackMintSpec::default()
-                })?;
+                let mut groups: Vec<(bool, Vec<crate::inventory::StackLot>)> = Vec::new();
+                for lot in lots {
+                    if let Some((_, group)) = groups
+                        .iter_mut()
+                        .find(|(promo, _)| *promo == lot.promo_purchase)
+                    {
+                        group.push(lot);
+                    } else {
+                        groups.push((lot.promo_purchase, vec![lot]));
+                    }
+                }
+                let total_qty = params.qty.max(1);
+                let mut allocated_basis = 0_i64;
+                for (index, (promo_purchase, group)) in groups.iter().enumerate() {
+                    let group_qty: u64 = group.iter().map(|lot| lot.qty).sum();
+                    if group_qty == 0 {
+                        continue;
+                    }
+                    let basis = if index + 1 == groups.len() {
+                        params.gross_cents.saturating_sub(allocated_basis)
+                    } else {
+                        let share = crate::valuation::mul_div_sat(
+                            params.gross_cents,
+                            i64::try_from(group_qty).unwrap_or(i64::MAX),
+                            i64::try_from(total_qty).unwrap_or(i64::MAX),
+                        );
+                        allocated_basis = allocated_basis.saturating_add(share);
+                        share
+                    };
+                    self.construct_stack_with_metadata(crate::inventory::StackMintSpec {
+                        owner_id: params.buyer_id.to_string(),
+                        sku: params.sku.to_string(),
+                        qty: group_qty,
+                        cost_basis_total_cents: basis,
+                        source: "market".to_string(),
+                        origin_source: origin.clone(),
+                        unlock_at_ms: Some(unlock_at_ms),
+                        lock_kind: Some(LockKind::Purchase),
+                        lock_scope: TradePlatform::Market.acquisition_lock_scope(),
+                        promo_purchase: *promo_purchase,
+                        ..crate::inventory::StackMintSpec::default()
+                    })?;
+                }
             }
         }
         Ok(())

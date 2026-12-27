@@ -5,9 +5,14 @@
 
 mod agent;
 mod boom;
+pub mod invariants;
 mod stress;
 
 pub use boom::{BoomMetrics, PromoLoopMetrics};
+pub use invariants::{
+    HARNESS_INVARIANT_SAMPLE_LIMIT, HarnessInvariantMetrics, assert_harness_invariants,
+    check_harness_invariants, check_harness_invariants_full,
+};
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -138,6 +143,8 @@ pub struct AgentMetrics {
     pub active_boom_kinds: Vec<String>,
     /// Serialized world snapshot size in bytes.
     pub snapshot_bytes: usize,
+    /// Shared engine invariant registry metrics for the final world.
+    pub invariants: HarnessInvariantMetrics,
 }
 
 /// Stress-scenario metrics (corner plus Vault flood cycle).
@@ -161,6 +168,8 @@ pub struct StressMetrics {
     pub flood_states_seen: Vec<String>,
     /// Final intake state.
     pub flood_final_state: String,
+    /// Shared engine invariant registry metrics across both stress worlds.
+    pub invariants: HarnessInvariantMetrics,
 }
 
 /// Full harness report.
@@ -255,6 +264,14 @@ impl HarnessReport {
                 m.booms_seen,
                 m.active_boom_kinds.join(",")
             );
+            println!(
+                "  invariants_runs={} checks={}/{} scope_skus={} samples={}",
+                m.invariants.runs,
+                m.invariants.checks_passed,
+                m.invariants.checks_run,
+                m.invariants.scope_skus,
+                m.invariants.total_samples
+            );
         }
         for s in &self.stress {
             println!("[stress {}]", s.difficulty);
@@ -269,6 +286,14 @@ impl HarnessReport {
                 s.flood_full_reached,
                 s.flood_states_seen.join("->"),
                 s.flood_final_state
+            );
+            println!(
+                "  invariants_runs={} checks={}/{} scope_skus={} samples={}",
+                s.invariants.runs,
+                s.invariants.checks_passed,
+                s.invariants.checks_run,
+                s.invariants.scope_skus,
+                s.invariants.total_samples
             );
         }
         let b = &self.boom;
@@ -328,6 +353,22 @@ impl HarnessReport {
             p.bot_orders_above_promo,
             p.bot_wanted_above_promo,
             p.bot_quotes_above_cooling
+        );
+        println!(
+            "  invariants_runs={} checks={}/{} scope_skus={} samples={}",
+            p.invariants.runs,
+            p.invariants.checks_passed,
+            p.invariants.checks_run,
+            p.invariants.scope_skus,
+            p.invariants.total_samples
+        );
+        println!(
+            "  boom_invariants_runs={} checks={}/{} scope_skus={} samples={}",
+            b.invariants.runs,
+            b.invariants.checks_passed,
+            b.invariants.checks_run,
+            b.invariants.scope_skus,
+            b.invariants.total_samples
         );
         println!("total_ms={}", self.total_ms);
     }

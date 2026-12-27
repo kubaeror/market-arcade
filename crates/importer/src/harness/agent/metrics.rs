@@ -2,13 +2,19 @@
 
 use std::collections::BTreeMap;
 
+use crate::harness::invariants::{
+    HARNESS_INVARIANT_SAMPLE_LIMIT, HarnessInvariantMetrics, assert_harness_invariants,
+};
 use domain::enums::Difficulty;
 use engine::world::World;
 
 use super::AgentMetrics;
 use super::actions::{ScriptProfile, theme_average_fvm};
 
-pub(super) fn assert_invariants(world: &World, state: &ScriptProfile) -> Result<(), String> {
+pub(super) fn assert_invariants(
+    world: &World,
+    state: &ScriptProfile,
+) -> Result<HarnessInvariantMetrics, String> {
     for profile in &world.profiles {
         if profile.balances.market_cents < 0 || profile.balances.vault_cents < 0 {
             return Err(format!("profile {} has negative balance", profile.id));
@@ -53,7 +59,7 @@ pub(super) fn assert_invariants(world: &World, state: &ScriptProfile) -> Result<
     {
         return Err("primary profile negative vault balance".to_string());
     }
-    Ok(())
+    assert_harness_invariants(world, "agent simulation", HARNESS_INVARIANT_SAMPLE_LIMIT)
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -67,6 +73,7 @@ pub(super) fn collect_metrics(
     sim_ms: u128,
     catchup_7d_estimated_ms: u128,
     non_open_samples: u64,
+    invariants: HarnessInvariantMetrics,
 ) -> Result<AgentMetrics, String> {
     let profile = world
         .profile(&state.primary)
@@ -244,5 +251,6 @@ pub(super) fn collect_metrics(
         booms_seen,
         active_boom_kinds,
         snapshot_bytes,
+        invariants,
     })
 }

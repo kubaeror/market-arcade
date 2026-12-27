@@ -95,7 +95,7 @@ pub fn partner_line_value_cents(
     if side == PartnerItemSide::PartnerReceives && model != PartnerModel::Profile {
         let cap = crate::valuation::mul_div_sat(unit_fvm, PARTNER_RECEIVE_CAP_BPS, 10_000).max(1);
         unit_value = unit_value.min(cap).max(1);
-        unit_value = world.promo_aware_max_buy_price(sku, unit_value);
+        unit_value = world.automated_max_buy_price(sku, unit_value);
         // A-1 permanent guard: promo-purchased instances can never fetch more
         // than their purchase cost-basis cap, regardless of promo/overhang
         // expiry.

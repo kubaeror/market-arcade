@@ -11,6 +11,9 @@ use engine::vault::{BuybackLineRequest, BuybackRequest, IntakeState};
 use engine::world::{World, initialize_new_world};
 
 use super::StressMetrics;
+use crate::harness::invariants::{
+    HARNESS_INVARIANT_SAMPLE_LIMIT, HarnessInvariantMetrics, assert_harness_invariants,
+};
 
 const T0: i64 = 7 * 86_400_000 * 1000;
 
@@ -61,7 +64,7 @@ fn run_corner(
     catalog: &Catalog,
     content: &ContentBundle,
     difficulty: Difficulty,
-) -> Result<(Option<String>, i64, i64), String> {
+) -> Result<(Option<String>, i64, i64, World), String> {
     let mut world = new_world(catalog, content)?;
     let profile = world
         .create_profile("Corner Script", difficulty, None, T0)
@@ -69,7 +72,7 @@ fn run_corner(
         .id;
     world.advance_ticks(24);
     let Some(sku) = find_ask_sku(&world, &profile) else {
-        return Ok((None, 0, 0));
+        return Ok((None, 0, 0, world));
     };
     let before = fvm(&world, &sku);
     let preview_request = OrderRequest {
@@ -80,14 +83,14 @@ fn run_corner(
         ..OrderRequest::default()
     };
     let Ok(preview) = world.preview_order(&profile, &preview_request) else {
-        return Ok((Some(sku), 0, 0));
+        return Ok((Some(sku), 0, 0, world));
     };
     let qty = preview.immediate_fill_qty.min(5);
     if qty == 0 {
-        return Ok((Some(sku), 0, 0));
+        return Ok((Some(sku), 0, 0, world));
     }
     let Some(confirm) = preview.confirm_price_cents else {
-        return Ok((Some(sku), 0, 0));
+        return Ok((Some(sku), 0, 0, world));
     };
     let buy_request = OrderRequest {
         qty: i64::try_from(qty).unwrap_or(1),
@@ -95,7 +98,7 @@ fn run_corner(
         ..preview_request
     };
     let Ok(outcome) = world.place_order(&profile, &buy_request, world.world_time_ms) else {
-        return Ok((Some(sku), 0, 0));
+        return Ok((Some(sku), 0, 0, world));
     };
     let after_buy = fvm(&world, &sku);
     let entry_impact = impact_bps(before, after_buy);
@@ -126,7 +129,7 @@ fn run_corner(
     } else {
         impact_bps(before, fvm(&world, &sku))
     };
-    Ok((Some(sku), entry_impact, exit_impact))
+    Ok((Some(sku), entry_impact, exit_impact, world))
 }
 
 #[allow(clippy::too_many_lines, clippy::type_complexity)]
@@ -134,7 +137,7 @@ fn run_flood(
     catalog: &Catalog,
     content: &ContentBundle,
     difficulty: Difficulty,
-) -> Result<(Option<String>, u64, bool, Vec<String>, String), String> {
+) -> Result<(Option<String>, u64, bool, Vec<String>, String, World), String> {
     let mut world = new_world(catalog, content)?;
     let profile = world
         .create_profile("Flood Script", difficulty, None, T0)
@@ -173,7 +176,7 @@ fn run_flood(
     };
     let sku = pick(true).or_else(|| pick(false));
     let Some(sku) = sku else {
-        return Ok((None, 0, false, Vec::new(), "open".to_string()));
+        return Ok((None, 0, false, Vec::new(), "open".to_string(), world));
     };
     let basis = world
         .catalog
@@ -255,7 +258,14 @@ fn run_flood(
             return Err("flood scenario produced negative balance".to_string());
         }
     }
-    Ok((Some(sku), units_sold, full_reached, states, final_state))
+    Ok((
+        Some(sku),
+        units_sold,
+        full_reached,
+        states,
+        final_state,
+        world,
+    ))
 }
 
 /// Runs corner and flood stress scenarios for one difficulty.
@@ -269,10 +279,24 @@ pub fn run_stress_scenarios(
     difficulty: Difficulty,
     _seed: u64,
 ) -> Result<StressMetrics, String> {
-    let (corner_sku, corner_entry_impact_bps, corner_exit_impact_bps) =
+    let (corner_sku, corner_entry_impact_bps, corner_exit_impact_bps, corner_world) =
         run_corner(catalog, content, difficulty)?;
-    let (flood_sku, flood_units_sold, flood_full_reached, flood_states_seen, flood_final_state) =
-        run_flood(catalog, content, difficulty)?;
+    let mut invariants: HarnessInvariantMetrics = assert_harness_invariants(
+        &corner_world,
+        "stress corner",
+        HARNESS_INVARIANT_SAMPLE_LIMIT,
+    )?;
+    let (
+        flood_sku,
+        flood_units_sold,
+        flood_full_reached,
+        flood_states_seen,
+        flood_final_state,
+        flood_world,
+    ) = run_flood(catalog, content, difficulty)?;
+    let flood_invariants: HarnessInvariantMetrics =
+        assert_harness_invariants(&flood_world, "stress flood", HARNESS_INVARIANT_SAMPLE_LIMIT)?;
+    invariants.merge(&flood_invariants);
     Ok(StressMetrics {
         difficulty: difficulty.as_str().to_string(),
         corner_sku,
@@ -283,5 +307,6 @@ pub fn run_stress_scenarios(
         flood_full_reached,
         flood_states_seen,
         flood_final_state,
+        invariants,
     })
 }

@@ -380,7 +380,7 @@ fn best_maker_in_level(
         }
         if opposite_side == OrderSide::Buy
             && world.is_automated_market_actor(&order.owner_id)
-            && (taker_promo_sell || price > world.promo_aware_max_buy_price(&order.sku, price))
+            && (taker_promo_sell || price > world.automated_max_buy_price(&order.sku, price))
         {
             continue;
         }

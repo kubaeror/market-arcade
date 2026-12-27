@@ -611,7 +611,7 @@ impl World {
         bid_prices = bid_prices
             .into_iter()
             .filter_map(|price| {
-                let capped = self.promo_aware_max_buy_price(sku, price);
+                let capped = self.automated_max_buy_price(sku, price);
                 (capped > 0).then_some(price.min(capped))
             })
             .collect();
@@ -925,7 +925,24 @@ impl World {
                 .then_with(|| a.owner_id.cmp(&b.owner_id))
                 .then_with(|| a.level.cmp(&b.level))
         });
-        normalize_derived_book(&mut bids, &mut asks, &mut mid_cents, &mut spread_bps);
+        let real_best_bid = self
+            .market
+            .book_index
+            .best_level(sku, OrderSide::Buy)
+            .map(|(price, _)| price);
+        let real_best_ask = self
+            .market
+            .book_index
+            .best_level(sku, OrderSide::Sell)
+            .map(|(price, _)| price);
+        normalize_derived_book(
+            &mut bids,
+            &mut asks,
+            &mut mid_cents,
+            &mut spread_bps,
+            real_best_bid,
+            real_best_ask,
+        );
         let executable = !bids.is_empty() && !asks.is_empty();
         Ok(LiquidityBook {
             sku: sku.to_string(),
@@ -1000,7 +1017,7 @@ impl World {
             if maker_side == OrderSide::Buy
                 && self.is_automated_market_actor(&level.owner_id)
                 && (taker_promo_sell
-                    || level.price_cents > self.promo_aware_max_buy_price(sku, level.price_cents))
+                    || level.price_cents > self.automated_max_buy_price(sku, level.price_cents))
             {
                 continue;
             }
@@ -1274,6 +1291,7 @@ impl World {
             }
             entry.2 = entry.2.saturating_add(1);
         }
+        let mut touched_keys: Vec<(String, String)> = Vec::new();
         for ((desk_actor, sku), (sold_qty, bought_qty, fill_count)) in grouped {
             let _ = self.mandate_mut(&desk_actor, &sku);
             let mandate_key = mandate_key(&desk_actor, &sku);
@@ -1299,13 +1317,71 @@ impl World {
                 mandate.expires_tick = current_tick.saturating_add(ttl);
                 mandate.fill_count = mandate.fill_count.saturating_add(fill_count);
                 mandate.last_requote_tick = current_tick;
-                // Let the next requote adopt the updated skew/signature without
-                // an extra invalidation bump.
+                mandate.bid_reserved_cash_cents = 0;
+                mandate.ask_reserved_units = 0;
                 mandate.quote_signature = 0;
             }
+            touched_keys.push((desk_actor, sku));
+        }
+        for (desk_actor, sku) in touched_keys {
+            self.sync_mandate_reservations(&desk_actor, &sku);
         }
         self.liquidity.revision = self.liquidity.revision.saturating_add(1);
         self.liquidity.generation = self.liquidity.generation.saturating_add(1);
+    }
+
+    /// Recomputes one persisted mandate's active reservation summary and
+    /// ladder signature from the current derived book after a fill. Keeps
+    /// stored capacity counters synchronized with the executable quotes so
+    /// stale pre-fill reservations are released instead of overcommitting.
+    fn sync_mandate_reservations(&mut self, desk_actor: &str, sku: &str) {
+        let Some(desk_index) = self
+            .liquidity
+            .desks
+            .iter()
+            .position(|desk| desk.actor_id == desk_actor)
+        else {
+            if let Some(mandate) = self
+                .liquidity
+                .mandates
+                .get_mut(&mandate_key(desk_actor, sku))
+            {
+                mandate.bid_reserved_cash_cents = 0;
+                mandate.ask_reserved_units = 0;
+            }
+            return;
+        };
+        let desk = self.liquidity.desks[desk_index].clone();
+        let Some(anchor) = compute_quote_anchor(self, sku).ok().flatten() else {
+            return;
+        };
+        let rank = eligible_desks(self, sku)
+            .iter()
+            .position(|index| *index == desk_index)
+            .unwrap_or(0);
+        let Some((_mid, _spread, bids, asks)) =
+            self.build_desk_quote_levels(&desk, sku, rank, &anchor)
+        else {
+            return;
+        };
+        let bid_reserved = bids
+            .iter()
+            .map(|level| level.reserved_cash_cents)
+            .fold(0_i64, i64::saturating_add);
+        let ask_reserved = asks
+            .iter()
+            .map(|level| level.reserved_units)
+            .fold(0_u64, u64::saturating_add);
+        let signature = quote_ladder_signature(&bids, &asks);
+        if let Some(entry) = self
+            .liquidity
+            .mandates
+            .get_mut(&mandate_key(desk_actor, sku))
+        {
+            entry.bid_reserved_cash_cents = bid_reserved;
+            entry.ask_reserved_units = ask_reserved;
+            entry.quote_signature = signature;
+        }
     }
 
     /// Prevalidates desk cash (bids) and lazy ask capacity for all derived
@@ -1535,13 +1611,79 @@ fn update_level_price(level: &mut LiquidityQuoteLevel, price_cents: i64) {
 }
 
 /// Enforces a globally non-crossing merged derived book across all desks and
-/// owners, updating quote ids/cash reservations for any repriced level.
+/// owners (and against resting real opposite orders), updating quote
+/// ids/cash reservations for any repriced level.
+#[allow(clippy::too_many_lines)]
 fn normalize_derived_book(
-    bids: &mut [LiquidityQuoteLevel],
-    asks: &mut [LiquidityQuoteLevel],
+    bids: &mut Vec<LiquidityQuoteLevel>,
+    asks: &mut Vec<LiquidityQuoteLevel>,
     mid_cents: &mut i64,
     spread_bps: &mut i64,
+    real_best_bid: Option<i64>,
+    real_best_ask: Option<i64>,
 ) {
+    let sort_bids = |levels: &mut Vec<LiquidityQuoteLevel>| {
+        levels.sort_by(|a, b| {
+            b.price_cents
+                .cmp(&a.price_cents)
+                .then_with(|| a.owner_id.cmp(&b.owner_id))
+                .then_with(|| a.level.cmp(&b.level))
+        });
+    };
+    let sort_asks = |levels: &mut Vec<LiquidityQuoteLevel>| {
+        levels.sort_by(|a, b| {
+            a.price_cents
+                .cmp(&b.price_cents)
+                .then_with(|| a.owner_id.cmp(&b.owner_id))
+                .then_with(|| a.level.cmp(&b.level))
+        });
+    };
+    // Cap derived bids below both the derived best ask and any resting real
+    // ask so a fast upward move can never create a cross/riskless loop.
+    let mut bid_cap: Option<i64> = None;
+    if let Some(best_ask) = asks.iter().map(|level| level.price_cents).min() {
+        bid_cap = Some(bid_cap.map_or(best_ask.saturating_sub(1), |cap| {
+            cap.min(best_ask.saturating_sub(1))
+        }));
+    }
+    if let Some(real_ask) = real_best_ask {
+        bid_cap = Some(bid_cap.map_or(real_ask.saturating_sub(1), |cap| {
+            cap.min(real_ask.saturating_sub(1))
+        }));
+    }
+    if let Some(cap) = bid_cap {
+        if cap < 1 {
+            bids.clear();
+        } else {
+            for level in bids.iter_mut() {
+                if level.price_cents > cap {
+                    update_level_price(level, cap);
+                }
+            }
+        }
+    }
+    // Floor derived asks above both the derived best bid and any resting real
+    // bid so a fast downward move can never create a cross/riskless loop.
+    let mut ask_floor: Option<i64> = None;
+    if let Some(best_bid) = bids.iter().map(|level| level.price_cents).max() {
+        ask_floor = Some(ask_floor.map_or(best_bid.saturating_add(1), |floor| {
+            floor.max(best_bid.saturating_add(1))
+        }));
+    }
+    if let Some(real_bid) = real_best_bid {
+        ask_floor = Some(ask_floor.map_or(real_bid.saturating_add(1), |floor| {
+            floor.max(real_bid.saturating_add(1))
+        }));
+    }
+    if let Some(floor) = ask_floor {
+        for level in asks.iter_mut() {
+            if level.price_cents < floor {
+                update_level_price(level, floor);
+            }
+        }
+    }
+    sort_bids(bids);
+    sort_asks(asks);
     if let (Some(best_bid), Some(best_ask)) = (
         bids.first().map(|level| level.price_cents),
         asks.first().map(|level| level.price_cents),
@@ -1561,18 +1703,8 @@ fn normalize_derived_book(
                 update_level_price(level, clamped);
             }
         }
-        bids.sort_by(|a, b| {
-            b.price_cents
-                .cmp(&a.price_cents)
-                .then_with(|| a.owner_id.cmp(&b.owner_id))
-                .then_with(|| a.level.cmp(&b.level))
-        });
-        asks.sort_by(|a, b| {
-            a.price_cents
-                .cmp(&b.price_cents)
-                .then_with(|| a.owner_id.cmp(&b.owner_id))
-                .then_with(|| a.level.cmp(&b.level))
-        });
+        sort_bids(bids);
+        sort_asks(asks);
     }
     if let (Some(best_bid), Some(best_ask)) = (
         bids.first().map(|level| level.price_cents),

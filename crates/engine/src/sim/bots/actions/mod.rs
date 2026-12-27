@@ -138,7 +138,7 @@ impl World {
     /// pay more for a SKU than the storefront's own promo quote (suppresses
     /// guaranteed promo→market/wanted flips while promos remain attractive).
     pub(crate) fn bot_promo_aware_max_buy_price(&self, sku: &str, desired_max_cents: i64) -> i64 {
-        self.promo_aware_max_buy_price(sku, desired_max_cents)
+        self.automated_max_buy_price(sku, desired_max_cents)
     }
 
     /// Taker IOC order with a strict weekly budget pre-check.

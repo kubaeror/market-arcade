@@ -116,7 +116,6 @@ impl World {
             );
             stored.cost_basis_cents = price;
             stored.source = "liquidation".to_string();
-            stored.promo_purchase = false;
         }
         self.inventory
             .on_instance_owner_changed(instance_id, &old_owner);
@@ -201,6 +200,7 @@ impl World {
             unlock_at_ms: Some(lock_until_ms),
             lock_kind: Some(LockKind::Purchase),
             lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
+            promo_purchase: stack.promo_purchase,
             ..crate::inventory::StackMintSpec::default()
         });
         self.liquidation_print(actor_id, &stack.sku, take, price, None, now_ms);

@@ -31,7 +31,7 @@ fn guarded_give_value_cap(
         };
         let fvm = world.venue_unit_fvm_cents(&instance.sku, Some(id)).max(1);
         let desired = crate::valuation::mul_div_sat(fvm, pct_bps, 10_000).max(1);
-        let mut cap = world.promo_aware_max_buy_price(&instance.sku, desired);
+        let mut cap = world.automated_max_buy_price(&instance.sku, desired);
         if instance.promo_purchase {
             cap = cap.min(world.promo_purchase_guard_cap(instance.cost_basis_cents));
         }
@@ -43,7 +43,7 @@ fn guarded_give_value_cap(
     for lot in &escrow.stack_lots {
         let fvm = world.venue_unit_fvm_cents(&lot.sku, None).max(1);
         let desired = crate::valuation::mul_div_sat(fvm, pct_bps, 10_000).max(1);
-        let cap = world.promo_aware_max_buy_price(&lot.sku, desired);
+        let cap = world.automated_max_buy_price(&lot.sku, desired);
         if cap < desired {
             any_capped = true;
         }
@@ -359,6 +359,13 @@ impl crate::world::World {
         let mut basis_given = 0i64;
         let mut sold_sources: Vec<String> = Vec::new();
         let marker = format!("quiet:{}", deal.id);
+        let mut give_stack_promo_by_sku = BTreeMap::<String, bool>::new();
+        for lot in &escrow.stack_lots {
+            let entry = give_stack_promo_by_sku
+                .entry(lot.sku.clone())
+                .or_insert(false);
+            *entry = *entry || lot.promo_purchase;
+        }
         for (index, id) in deal.give_instances.iter().enumerate() {
             let alloc = give_allocs.get(index).copied().unwrap_or(0);
             let old_owner = self
@@ -405,7 +412,6 @@ impl crate::world::World {
             );
             instance.cost_basis_cents = alloc;
             instance.source = "quiet".to_string();
-            instance.promo_purchase = false;
             instance.locker_id = None;
             if let Some(old_owner) = old_owner {
                 self.inventory.on_instance_owner_changed(id, &old_owner);
@@ -427,6 +433,10 @@ impl crate::world::World {
                 sold_sources.push(origin.to_string());
             }
             if lot.qty > 0 {
+                let promo_purchase = give_stack_promo_by_sku
+                    .get(&lot.sku)
+                    .copied()
+                    .unwrap_or(lot.promo_purchase);
                 self.transfer_stack_with_metadata(
                     &profile_id,
                     crate::inventory::StackMintSpec {
@@ -440,6 +450,7 @@ impl crate::world::World {
                         lock_kind: Some(LockKind::Purchase),
                         lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
                         acquired_at_ms: Some(self.world_time_ms),
+                        promo_purchase,
                         ..crate::inventory::StackMintSpec::default()
                     },
                 )?;
@@ -498,7 +509,6 @@ impl crate::world::World {
             );
             instance.cost_basis_cents = alloc;
             instance.source = "quiet".to_string();
-            instance.promo_purchase = false;
             instance.locker_id = None;
             if let Some(old_owner) = old_owner {
                 self.inventory.on_instance_owner_changed(id, &old_owner);
@@ -526,6 +536,12 @@ impl crate::world::World {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
+            let promo_purchase = takes.iter().any(|take| {
+                self.inventory
+                    .stacks
+                    .get(&take.stack_id)
+                    .is_some_and(|stack| stack.promo_purchase)
+            });
             let lots = self.apply_stack_plan(&counterparty_actor, &line.sku, &takes)?;
             let origin = lots
                 .first()
@@ -545,6 +561,7 @@ impl crate::world::World {
                     lock_kind: Some(LockKind::Purchase),
                     lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
                     acquired_at_ms: Some(self.world_time_ms),
+                    promo_purchase,
                     ..crate::inventory::StackMintSpec::default()
                 },
             )?;

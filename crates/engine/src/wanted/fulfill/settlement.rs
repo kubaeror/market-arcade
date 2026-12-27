@@ -162,7 +162,6 @@ impl crate::world::World {
                 );
                 instance.cost_basis_cents = price;
                 instance.source = "wanted".to_string();
-                instance.promo_purchase = false;
                 instance.locker_id = None;
             }
             if let Some(old_owner) = old_owner {
@@ -202,6 +201,12 @@ impl crate::world::World {
                 crate::inventory::SellPlan::Stacks(takes) => takes,
                 crate::inventory::SellPlan::Instances(_) => Vec::new(),
             };
+            let promo_purchase = takes.iter().any(|take| {
+                self.inventory
+                    .stacks
+                    .get(&take.stack_id)
+                    .is_some_and(|stack| stack.promo_purchase)
+            });
             basis_given = basis_given
                 .saturating_add(takes.iter().map(|take| take.cost_basis_cents).sum::<i64>());
             for take in &takes {
@@ -233,6 +238,7 @@ impl crate::world::World {
                     lock_kind: Some(LockKind::Purchase),
                     lock_scope: TradePlatform::NonMarket.acquisition_lock_scope(),
                     acquired_at_ms: Some(self.world_time_ms),
+                    promo_purchase,
                     ..crate::inventory::StackMintSpec::default()
                 },
             )?;

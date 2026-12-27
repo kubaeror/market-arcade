@@ -6,6 +6,7 @@ use domain::enums::Difficulty;
 use engine::world::initialize_new_world;
 
 use super::metrics::{BoomMetrics, T0, avg_demand, avg_fvm, avg_reference, bps_change};
+use crate::harness::invariants::{HARNESS_INVARIANT_SAMPLE_LIMIT, assert_harness_invariants};
 
 /// Runs the deterministic Sticker Boom lifecycle scenario and asserts the
 /// core boom invariants.
@@ -148,6 +149,8 @@ pub fn run_boom_scenario(
     if supply_injected_qty == 0 {
         return Err("sticker boom supply wave missing".to_string());
     }
+    let invariants =
+        assert_harness_invariants(&world, "sticker boom", HARNESS_INVARIANT_SAMPLE_LIMIT)?;
     Ok(BoomMetrics {
         difficulty: Difficulty::Standard.as_str().to_string(),
         kind: "sticker_boom".to_string(),
@@ -176,5 +179,6 @@ pub fn run_boom_scenario(
             "tick_ms={} boom_duration_ms={} mid_ticks={} end_demand={}",
             world.rules.tick_ms, duration, mid_ticks, end_demand
         ),
+        invariants,
     })
 }

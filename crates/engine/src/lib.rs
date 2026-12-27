@@ -21,6 +21,7 @@ pub mod error;
 pub mod exchange;
 pub mod games;
 pub mod idempotency;
+pub mod invariants;
 pub mod inventory;
 pub mod items;
 pub mod ledger;

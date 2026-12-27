@@ -251,7 +251,7 @@ pub(super) fn promo_aware_line_value_cents(
         };
         let fvm = world.venue_unit_fvm_cents(&instance.sku, Some(id)).max(1);
         let desired = crate::valuation::mul_div_sat(fvm, pct_bps.max(1), 10_000).max(1);
-        let mut cap = world.promo_aware_max_buy_price(&instance.sku, desired);
+        let mut cap = world.automated_max_buy_price(&instance.sku, desired);
         if instance.promo_purchase {
             cap = cap.min(world.promo_purchase_guard_cap(instance.cost_basis_cents));
         }
@@ -263,7 +263,7 @@ pub(super) fn promo_aware_line_value_cents(
     for line in stacks {
         let fvm = world.venue_unit_fvm_cents(&line.sku, None).max(1);
         let desired = crate::valuation::mul_div_sat(fvm, pct_bps.max(1), 10_000).max(1);
-        let cap = world.promo_aware_max_buy_price(&line.sku, desired);
+        let cap = world.automated_max_buy_price(&line.sku, desired);
         if cap < desired {
             any_capped = true;
         }

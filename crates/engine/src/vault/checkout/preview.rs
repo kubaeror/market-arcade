@@ -426,13 +426,26 @@ fn price_lines(
         }
     }
     for line in &mut lines {
-        if matches!(line.kind.as_str(), "stack" | "bulk")
-            && line.valid
-            && let Some(total_demand) = stack_demands.get(&line.sku)
-            && *total_demand > line.available
-        {
+        if !line.valid || line.sku.is_empty() {
+            continue;
+        }
+        let Some(total_demand) = stack_demands.get(&line.sku).copied() else {
+            continue;
+        };
+        let has_promo = line.promo_id.is_some();
+        let capacity = match line.kind.as_str() {
+            "instance" if has_promo => line.promo_available_units.unwrap_or(line.available),
+            "stack" | "bulk" => line.available,
+            _ => continue,
+        };
+        if total_demand > capacity {
             line.valid = false;
-            line.reason = Some("out_of_stock".to_string());
+            let stock = world.vault_purchasable_stock_units_at(&line.sku, world.world_time_ms);
+            line.reason = Some(if has_promo && stock >= total_demand {
+                "promo_changed".to_string()
+            } else {
+                "out_of_stock".to_string()
+            });
         }
     }
     Ok(lines)

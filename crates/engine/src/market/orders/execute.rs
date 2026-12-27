@@ -132,12 +132,23 @@ impl crate::world::World {
             return match result {
                 Ok(outcome) => {
                     *self = trial;
+                    if !outcome.trades.is_empty() {
+                        self.cancel_overpriced_automated_buy_orders_for_sku(&request.sku, now_ms);
+                    }
                     Ok(outcome)
                 }
                 Err(err) => Err(err),
             };
         }
-        self.place_order_internal_inner(owner_id, request, selection, now_ms, bump_revision)
+        let result =
+            self.place_order_internal_inner(owner_id, request, selection, now_ms, bump_revision);
+        if result
+            .as_ref()
+            .is_ok_and(|outcome| !outcome.trades.is_empty())
+        {
+            self.cancel_overpriced_automated_buy_orders_for_sku(&request.sku, now_ms);
+        }
+        result
     }
 
     /// Cheap pre-check so orders that cannot touch derived liquidity skip the

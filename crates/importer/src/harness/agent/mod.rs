@@ -89,7 +89,7 @@ pub fn run_agent_simulation(
     let seven_day_ticks = ticks_per_day.saturating_mul(7);
     let catchup_7d_estimated_ms =
         u128::from(seven_day_ticks).saturating_mul(sim_ms) / u128::from(total_ticks.max(1));
-    assert_invariants(&world, &state)?;
+    let invariants = assert_invariants(&world, &state)?;
     let metrics = collect_metrics(
         &world,
         &state,
@@ -100,6 +100,7 @@ pub fn run_agent_simulation(
         sim_ms,
         catchup_7d_estimated_ms,
         non_open_samples,
+        invariants,
     )
     .map_err(|err| format!("collect metrics: {err}"))?;
     Ok(metrics)

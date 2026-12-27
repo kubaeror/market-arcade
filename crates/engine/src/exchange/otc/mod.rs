@@ -430,7 +430,7 @@ impl crate::world::World {
         };
         if side == "sell" {
             quote_price = self
-                .promo_aware_max_buy_price(&request.sku, quote_price)
+                .automated_max_buy_price(&request.sku, quote_price)
                 .max(1);
             if let Some(cap) = promo_basis_cap {
                 quote_price = quote_price.min(cap);
@@ -449,7 +449,7 @@ impl crate::world::World {
         // cooled quote.
         let max_unit = if side == "sell" {
             let capped = self
-                .promo_aware_max_buy_price(&request.sku, band_max)
+                .automated_max_buy_price(&request.sku, band_max)
                 .max(quote_price);
             let capped = promo_basis_cap.map_or(capped, |cap| capped.min(cap));
             capped.max(min_unit)

@@ -290,10 +290,11 @@ fn ioc_market_orders_partial_slippage_confirm_and_cancel() {
         1
     );
 
-    let bot_buyer = "bot:buyer";
-    world.adjust_actor_cash(bot_buyer, 100_000);
+    // A human counterparty bid below the automated retail-ask guard is used
+    // here to exercise generic matching/partial-sell behavior.
+    let counterparty = profile(&mut world, "Carol", Difficulty::Standard);
     let bid = world
-        .place_order(bot_buyer, &limit("buy", STACK, 110, 1, None), T0)
+        .place_order(&counterparty, &limit("buy", STACK, 110, 1, None), T0)
         .expect("bid");
     world
         .mint_stack(&bob, STACK, 3, 0, "test", None, None)

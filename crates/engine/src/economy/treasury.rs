@@ -342,6 +342,9 @@ pub fn repay_external_credit_principal(world: &mut World, amount_cents: i64) {
     economy.external_sector_balance_cents = economy
         .external_sector_balance_cents
         .saturating_add(amount_cents);
+    economy.external_remittance_cents = economy
+        .external_remittance_cents
+        .saturating_add(amount_cents);
     economy.external_net_inflow_cents = economy
         .external_net_inflow_cents
         .saturating_sub(amount_cents);

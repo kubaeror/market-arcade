@@ -244,8 +244,12 @@ offers while the deterministic bot ecosystem (finite-capital market makers,
 flippers, snipers, collectors, whales, cohorts, unboxers and analysts) runs the
 normal tick pipeline. The harness asserts non-negative profile/venue/bot
 balances, bot weekly budgets, the Vault buyback guard on sampled SKUs, that
-Quiet settlements append no public tape entries, and that promo-aware bot caps
-hold in the active and post-expiry cooling probes.
+Quiet settlements append no public tape entries, that promo-aware bot caps
+hold in the active and post-expiry cooling probes, and runs the shared
+cross-venue invariant registry (`engine::invariants`,
+`crates/importer/src/harness/invariants.rs`, reused by T58) on final agent,
+stress, Sticker Boom and promo-loop worlds, reporting
+`invariants_runs`/`checks`/`scope_skus`/`samples` in metrics.
 
 ### Long run — release, seed 730, 14 game days / 4 032 ticks
 

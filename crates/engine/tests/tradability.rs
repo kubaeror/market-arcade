@@ -2019,7 +2019,10 @@ fn mixed_promo_and_normal_stack_lots_are_guarded_per_lot_not_whole_qty() {
         )
         .expect("quiet mixed preview");
     let quiet_fvm = world.venue_unit_fvm_cents(HIGH_STACK, None).max(1);
-    let quiet_desired = engine::valuation::mul_div_sat(quiet_fvm, 15_000, 10_000).max(1);
+    let quiet_desired = world.automated_max_buy_price(
+        HIGH_STACK,
+        engine::valuation::mul_div_sat(quiet_fvm, 15_000, 10_000).max(1),
+    );
     let quiet_expected = quiet_desired
         .saturating_mul(2)
         .saturating_add(quiet_desired.min(promo_take_cap));

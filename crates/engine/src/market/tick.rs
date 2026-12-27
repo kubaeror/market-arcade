@@ -203,6 +203,7 @@ impl crate::world::World {
         self.on_market_maker_tick(tick_end_ms);
         self.requote_liquidity(tick_end_ms);
         self.on_auto_buy_tick(tick_end_ms);
+        self.cancel_overpriced_automated_buy_orders_tick(tick_end_ms);
         self.prune_touched_market_states();
     }
 
@@ -351,7 +352,7 @@ impl crate::world::World {
         side: crate::market::OrderSide,
         related_ids: Vec<String>,
         fee_cents: i64,
-        _now_ms: i64,
+        now_ms: i64,
     ) -> Result<crate::tape::TapeEntry, WorldError> {
         if !self.market.seeds.contains_key(sku) {
             return Err(WorldError::InvalidSku(sku.to_string()));
@@ -375,6 +376,7 @@ impl crate::world::World {
         });
         self.apply_venue_print_effect(sku, qty, unit_price_cents, gross_cents, venue, side)?;
         self.emit_venue_print_signals(&entry, trade_id);
+        self.cancel_overpriced_automated_buy_orders_for_sku(sku, now_ms);
         Ok(entry)
     }
 

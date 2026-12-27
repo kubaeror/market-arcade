@@ -89,7 +89,7 @@ fn guard_allows(
         && opposite == OrderSide::Buy
         && world.is_automated_market_actor(&order.owner_id)
         && (taker_promo_sell
-            || price_cents > world.promo_aware_max_buy_price(&order.sku, price_cents))
+            || price_cents > world.automated_max_buy_price(&order.sku, price_cents))
     {
         return false;
     }
@@ -339,7 +339,7 @@ fn simulate_match_inner(
                     world.is_automated_market_actor(&level.owner_id)
                         && (taker_promo_sell
                             || level.price_cents
-                                > world.promo_aware_max_buy_price(&level.sku, level.price_cents))
+                                > world.automated_max_buy_price(&level.sku, level.price_cents))
                 })
             {
                 derived_idx += 1;

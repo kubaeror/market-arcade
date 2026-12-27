@@ -945,7 +945,8 @@ impl World {
                     && order.side == OrderSide::Buy
                     && order.status.is_open()
                     && order.price_cents.is_some_and(|price| {
-                        price > self.promo_aware_max_buy_price_at(sku, price, now_ms)
+                        let _ = now_ms;
+                        price > self.automated_max_buy_price(sku, price)
                     })
             });
         if !affected {
@@ -1260,7 +1261,7 @@ impl World {
             bid_prices = bid_prices
                 .into_iter()
                 .filter_map(|price| {
-                    let capped = self.promo_aware_max_buy_price(sku, price);
+                    let capped = self.automated_max_buy_price(sku, price);
                     (capped > 0).then_some(price.min(capped))
                 })
                 .collect();
