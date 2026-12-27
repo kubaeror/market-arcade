@@ -525,13 +525,7 @@ impl World {
         profile_id: &str,
         request: &BattleRequest,
     ) -> Result<BattleQuote, WorldError> {
-        self.ensure_actor_can_act(profile_id)?;
-        let profile = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?;
-        if profile.retired {
-            return Err(WorldError::ProfileRetired);
-        }
+        let actor = self.resolve_game_actor(profile_id)?;
         if !self.games_catalog.is_available() {
             return Err(WorldError::GamesUnavailable);
         }
@@ -622,6 +616,9 @@ impl World {
         let mut selected_bots = Vec::new();
         if let Some(fee) = entry_fee_cents {
             eligible_bots = eligible_battle_bots_read_only(self, fee);
+            if !actor.is_profile() {
+                eligible_bots.retain(|bot| bot.actor_id != actor.id);
+            }
             if opponents_in_bounds {
                 selected_bots = select_battle_bots(
                     self,
@@ -686,13 +683,8 @@ impl World {
         request: &BattleRequest,
         now_ms: i64,
     ) -> Result<BattleResult, WorldError> {
-        self.ensure_actor_can_act(profile_id)?;
-        let profile = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?;
-        if profile.retired {
-            return Err(WorldError::ProfileRetired);
-        }
+        let actor = self.resolve_game_actor(profile_id)?;
+        let actor_id = actor.id.clone();
         if !self.games_catalog.is_available() {
             return Err(WorldError::GamesUnavailable);
         }
@@ -706,8 +698,8 @@ impl World {
 
         // 1-2. Shape/case/fee/bot selection and prevalidation on the trial.
         let (fee, case_cards, selected_bots) =
-            ensure_battle_request_valid(&trial, profile_id, request)?;
-        let player_available = trial.venue_balance(profile_id, Wallet::Vault);
+            ensure_battle_request_valid(&trial, &actor, request)?;
+        let player_available = trial.venue_balance(&actor_id, Wallet::Vault);
         if player_available < fee {
             return Err(WorldError::InsufficientFunds {
                 required_cents: fee,
@@ -806,7 +798,7 @@ impl World {
         // the whole battle atomic.
         let reference = Some(record_id.clone());
         trial.debit_venue_wallet(
-            profile_id,
+            &actor_id,
             Wallet::Vault,
             fee,
             LedgerKind::GameBattleEntry,
@@ -832,7 +824,7 @@ impl World {
             "game battle entry fee",
             now_ms,
         )?;
-        trial.record_fee_paid(profile_id, fee);
+        trial.record_fee_paid(&actor_id, fee);
         for bot in &selected_bots {
             trial.record_fee_paid(&bot.actor_id, fee);
         }
@@ -913,14 +905,11 @@ impl World {
 
         // 7. Mint all planned outcomes directly to the winner with the
         // winner's own fee allocated across all outcomes in mint order.
-        let player_name = trial
-            .profile(profile_id)
-            .map_or_else(String::new, |profile| profile.name.clone());
         let mut seat_actors: Vec<SeatActor> = Vec::with_capacity(seat_count);
         seat_actors.push(SeatActor {
-            id: profile_id.to_string(),
-            kind: "profile".to_string(),
-            name: player_name,
+            id: actor_id.clone(),
+            kind: actor.actor_kind_str().to_string(),
+            name: actor.name.clone(),
         });
         for bot in &selected_bots {
             seat_actors.push(SeatActor {
@@ -933,11 +922,12 @@ impl World {
             .get(usize::from(winner_seat))
             .cloned()
             .unwrap_or(SeatActor {
-                id: profile_id.to_string(),
-                kind: "profile".to_string(),
+                id: actor_id.clone(),
+                kind: actor.actor_kind_str().to_string(),
                 name: String::new(),
             });
         let winner_owner_id = winner_actor.id.clone();
+        let winner_is_profile = winner_actor.kind == "profile";
         let planned_values: Vec<i64> = planned.iter().map(|outcome| outcome.value_cents).collect();
         let bases = allocate_battle_basis(fee, &planned_values);
         let mut minted: Vec<GamePrizeOutcome> = Vec::with_capacity(planned.len());
@@ -947,10 +937,10 @@ impl World {
                 .map_or_else(String::new, |case| case.id.clone());
             let opener_actor_id = seat_actors
                 .get(usize::from(outcome.seat_index))
-                .map_or_else(|| profile_id.to_string(), |actor| actor.id.clone());
+                .map_or_else(|| actor_id.clone(), |seat_actor| seat_actor.id.clone());
             let note = format!(
                 "battle opener {} seat {} case {} winner {} mode {}",
-                profile_id,
+                actor_id,
                 opener_actor_id,
                 case_id,
                 winner_owner_id,
@@ -966,7 +956,7 @@ impl World {
                 "game_battle",
                 &note,
                 Some(big_pull_threshold),
-                !winner_is_player,
+                !winner_is_profile,
                 outcome.attrs,
             )?;
             minted.push(prize);
@@ -1062,7 +1052,12 @@ impl World {
             )));
         }
         trial.games.next_serial = next_serial;
-        if !trial.games.push_history(profile_id, record) {
+        let history_pushed = if actor.is_profile() {
+            trial.games.push_history(&actor_id, record)
+        } else {
+            trial.games.push_npc_history(&actor_id, record)
+        };
+        if !history_pushed {
             return Err(WorldError::InvalidGameRequest(format!(
                 "battle history record exceeds {GAME_HISTORY_RECORD_MAX_BYTES} bytes"
             )));
@@ -1079,45 +1074,57 @@ impl World {
         } else {
             &[]
         };
-        let games_profile = trial.games.profile_mut_or_insert(profile_id);
-        crate::games::progression::ensure_current_season_on_write(games_profile, world_time_ms);
-        games_profile.record_battle(
-            request.mode,
-            winner_is_player,
-            fee,
-            player_outcome_values,
-            total_outcome_value_cents,
-            world_time_ms,
-        );
-        let _ = crate::games::progression::sync_lifetime_achievements(
-            &mut trial,
-            profile_id,
-            world_time_ms,
-        );
-        trial.games.prune_inactive_bot_stats(&trial.bots);
-        for (offset, bot) in selected_bots.iter().enumerate() {
-            let bot_won = winner_seat == u8::try_from(offset + 1).unwrap_or(u8::MAX);
-            trial
-                .games
-                .record_bot_battle(&bot.firm_id, request.mode, bot_won, world_time_ms);
+        if actor.is_profile() {
+            let games_profile = trial.games.profile_mut_or_insert(&actor_id);
+            crate::games::progression::ensure_current_season_on_write(games_profile, world_time_ms);
+            games_profile.record_battle(
+                request.mode,
+                winner_is_player,
+                fee,
+                player_outcome_values,
+                total_outcome_value_cents,
+                world_time_ms,
+            );
+            let _ = crate::games::progression::sync_lifetime_achievements(
+                &mut trial,
+                &actor_id,
+                world_time_ms,
+            );
+            trial.games.prune_inactive_bot_stats(&trial.bots);
+            for (offset, bot) in selected_bots.iter().enumerate() {
+                let bot_won = winner_seat == u8::try_from(offset + 1).unwrap_or(u8::MAX);
+                trial
+                    .games
+                    .record_bot_battle(&bot.firm_id, request.mode, bot_won, world_time_ms);
+            }
+            let first_case = cases.first();
+            trial.games.push_feed(GameFeedEntry {
+                id: format!("game_feed_{serial}_0"),
+                at_ms: now_ms,
+                world_time_ms,
+                kind: "battle_win".to_string(),
+                actor_id: winner_actor.id.clone(),
+                actor_kind: winner_actor.kind.clone(),
+                actor_name: winner_actor.name.clone(),
+                case_id: first_case.map(|case| case.id.clone()),
+                case_rarity: first_case.map(|case| case.rarity),
+                pool_type: first_case.map(|case| case.pool_type),
+                sku: None,
+                value_cents: total_outcome_value_cents,
+                mode: Some(request.mode),
+                big_pull: total_outcome_value_cents >= big_pull_threshold,
+            });
+        } else if let Some(npc) = trial.games.npc_state_mut_or_insert(&actor_id) {
+            npc.stats.record_battle(
+                request.mode,
+                winner_is_player,
+                fee,
+                player_outcome_values,
+                total_outcome_value_cents,
+                world_time_ms,
+            );
+            trial.games.prune_inactive_npc_actors(&trial.bots);
         }
-        let first_case = cases.first();
-        trial.games.push_feed(GameFeedEntry {
-            id: format!("game_feed_{serial}_0"),
-            at_ms: now_ms,
-            world_time_ms,
-            kind: "battle_win".to_string(),
-            actor_id: winner_actor.id.clone(),
-            actor_kind: winner_actor.kind.clone(),
-            actor_name: winner_actor.name.clone(),
-            case_id: first_case.map(|case| case.id.clone()),
-            case_rarity: first_case.map(|case| case.rarity),
-            pool_type: first_case.map(|case| case.pool_type),
-            sku: None,
-            value_cents: total_outcome_value_cents,
-            mode: Some(request.mode),
-            big_pull: total_outcome_value_cents >= big_pull_threshold,
-        });
         let message = if winner_is_player {
             format!(
                 "Won {seat_count}-seat {} case battle as winner {}: entry {}, outcomes worth {}",
@@ -1135,7 +1142,9 @@ impl World {
                 format_usd_cents(total_outcome_value_cents)
             )
         };
-        if let Some(profile) = trial.profile_mut(profile_id) {
+        if actor.is_profile()
+            && let Some(profile) = trial.profile_mut(&actor_id)
+        {
             let (kind, title) = if winner_is_player {
                 ("game_battle_win", "Case battle win")
             } else {
@@ -1144,7 +1153,7 @@ impl World {
             profile.push_notification(now_ms, world_time_ms, kind, title, &message);
             profile.push_journal(now_ms, world_time_ms, kind, &message);
         }
-        if winner_is_player {
+        if actor.is_profile() && winner_is_player {
             let alerts: Vec<GamePrizeAlert> = minted
                 .iter()
                 .map(|prize| GamePrizeAlert {
@@ -1153,20 +1162,25 @@ impl World {
                     sku: prize.sku.clone(),
                 })
                 .collect();
-            emit_game_alerts(&mut trial, profile_id, &alerts, now_ms);
+            emit_game_alerts(&mut trial, &actor_id, &alerts, now_ms);
         }
 
         // 10. Opt-in auto-sell of the player's won outcomes, then bump
         // revision and commit the trial atomically.
-        let player_outcomes: Vec<crate::games::GameOutcomeWire> = if winner_is_player {
-            seats_result
-                .iter()
-                .flat_map(|seat| seat.outcomes.iter().map(|entry| entry.outcome.clone()))
-                .collect()
+        let player_outcomes: Vec<crate::games::GameOutcomeWire> =
+            if actor.is_profile() && winner_is_player {
+                seats_result
+                    .iter()
+                    .flat_map(|seat| seat.outcomes.iter().map(|entry| entry.outcome.clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        let auto_sell = if actor.is_profile() {
+            trial.auto_sell_game_results(&actor_id, &player_outcomes, now_ms)?
         } else {
-            Vec::new()
+            None
         };
-        let auto_sell = trial.auto_sell_game_results(profile_id, &player_outcomes, now_ms)?;
         trial.revision = trial.revision.saturating_add(1);
         *self = trial;
 
@@ -1215,15 +1229,9 @@ struct SeatActor {
 /// than `request.opponents` bots are eligible, and fee errors.
 pub(crate) fn ensure_battle_request_valid(
     world: &World,
-    profile_id: &str,
+    actor: &crate::games::GameActor,
     request: &BattleRequest,
 ) -> Result<(i64, Vec<BattleCaseInfo>, Vec<BattleBotView>), WorldError> {
-    let profile = world
-        .profile(profile_id)
-        .ok_or(WorldError::ProfileNotFound)?;
-    if profile.retired {
-        return Err(WorldError::ProfileRetired);
-    }
     if !world.games_catalog.is_available() {
         return Err(WorldError::GamesUnavailable);
     }
@@ -1251,7 +1259,10 @@ pub(crate) fn ensure_battle_request_valid(
             .ok_or_else(|| WorldError::GameCaseNotFound(case_id.clone()))?;
         case_cards.push(case_info(world, case));
     }
-    let eligible = eligible_battle_bots_read_only(world, fee);
+    let mut eligible = eligible_battle_bots_read_only(world, fee);
+    if !actor.is_profile() {
+        eligible.retain(|bot| bot.actor_id != actor.id);
+    }
     let selected = select_battle_bots(world, &eligible, request.opponents, world.games.next_serial);
     if selected.len() < usize::try_from(request.opponents).unwrap_or(usize::MAX) {
         return Err(WorldError::InsufficientBattleBots {

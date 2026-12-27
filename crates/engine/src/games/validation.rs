@@ -85,12 +85,8 @@ pub(crate) fn plan_upgrade_stake(
     profile_id: &str,
     request: &UpgradeRequest,
 ) -> Result<UpgradeStakePlan, WorldError> {
-    let profile = world
-        .profile(profile_id)
-        .ok_or(WorldError::ProfileNotFound)?;
-    if profile.retired {
-        return Err(WorldError::ProfileRetired);
-    }
+    let actor = world.resolve_game_actor(profile_id)?;
+    let owner_id = actor.id.as_str();
 
     let requested_units_u64 = request.instance_ids.len() as u64
         + request
@@ -159,9 +155,9 @@ pub(crate) fn plan_upgrade_stake(
         let instance = world.inventory.instances.get(instance_id).ok_or_else(|| {
             WorldError::UpgradeItemUnavailable(format!("instance `{instance_id}` was not found"))
         })?;
-        if instance.owner_id != profile_id {
+        if instance.owner_id != owner_id {
             return Err(WorldError::UpgradeItemUnavailable(format!(
-                "instance `{instance_id}` is not owned by the profile"
+                "instance `{instance_id}` is not owned by the actor"
             )));
         }
         if !world.is_sku_tradable(&instance.sku) {
@@ -219,13 +215,13 @@ pub(crate) fn plan_upgrade_stake(
             .stacks
             .values()
             .filter(|stack| {
-                stack.owner_id == profile_id
+                stack.owner_id == owner_id
                     && stack.sku == stack_request.sku
                     && stack.qty > 0
                     && !stack.is_locked_for(now, TradePlatform::NonMarket)
                     && !stack.is_collateral()
                     && !stack.promo_purchase
-                    && !stack_lot_reserved(world, profile_id, stack)
+                    && !stack_lot_reserved(world, owner_id, stack)
             })
             .collect();
         lots.sort_by(|left, right| {

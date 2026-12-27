@@ -1,6 +1,7 @@
 //! VAULT730 Games Arcade engine primitives: shared intrinsic valuation,
 //! exact-SKU prize minting, runtime catalog and bounded persisted state.
 
+pub mod actor;
 pub(crate) mod alerts;
 pub mod battles;
 pub mod cases;
@@ -15,6 +16,7 @@ pub mod upgrader;
 pub(crate) mod validation;
 pub mod value;
 
+pub use actor::{GameActor, GameActorKind};
 pub use battles::{
     BattleBotView, BattleCaseInfo, BattleOutcomeWire, BattleQuote, BattleRequest, BattleResult,
     BattleSeatResult, BattleTieBreakWire,
@@ -48,8 +50,8 @@ pub use results::{
 pub use state::{
     BattleOutcomeRecord, BattleSeatRecord, BattleTieBreakRecord, BotGameStats, CompactOutcome,
     GameFeedEntry, GameOutcomeWire, GamePreferencesPatch, GameRecord, GameValidationIssue,
-    GamesPreferences, GamesState, ProfileGameStats, ProfileGamesState, SeasonProgress,
-    UpgradeInputRecord, UpgradeStepRecord, validate_preferences_shape,
+    GamesPreferences, GamesState, NpcGameActorState, ProfileGameStats, ProfileGamesState,
+    SeasonProgress, UpgradeInputRecord, UpgradeStepRecord, validate_preferences_shape,
 };
 pub use upgrader::{
     UpgradeInputSummary, UpgradePreset, UpgradePreview, UpgradePreviewResult, UpgradeRequest,

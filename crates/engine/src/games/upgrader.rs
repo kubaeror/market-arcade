@@ -393,18 +393,15 @@ fn parse_target_cursor(cursor: &str) -> Result<usize, WorldError> {
 }
 
 impl World {
-    fn ensure_active_games_profile(&self, profile_id: &str) -> Result<(), WorldError> {
-        self.ensure_actor_can_act(profile_id)?;
-        let profile = self
-            .profile(profile_id)
-            .ok_or(WorldError::ProfileNotFound)?;
-        if profile.retired {
-            return Err(WorldError::ProfileRetired);
-        }
+    fn ensure_active_games_actor(
+        &self,
+        profile_id: &str,
+    ) -> Result<crate::games::GameActor, WorldError> {
+        let actor = self.resolve_game_actor(profile_id)?;
         if !self.games_catalog.is_available() {
             return Err(WorldError::GamesUnavailable);
         }
-        Ok(())
+        Ok(actor)
     }
 
     fn build_upgrade_preview(
@@ -465,8 +462,8 @@ impl World {
         profile_id: &str,
         request: &UpgradeRequest,
     ) -> Result<UpgradePreviewResult, WorldError> {
-        self.ensure_active_games_profile(profile_id)?;
-        match self.build_upgrade_preview(profile_id, request) {
+        let actor = self.ensure_active_games_actor(profile_id)?;
+        match self.build_upgrade_preview(&actor.id, request) {
             Ok(preview) => Ok(UpgradePreviewResult {
                 valid: true,
                 errors: Vec::new(),
@@ -509,11 +506,8 @@ impl World {
         }
         let profile = match profile_id {
             Some(id) => {
-                let profile = self.profile(id).ok_or(WorldError::ProfileNotFound)?;
-                if profile.retired {
-                    return Err(WorldError::ProfileRetired);
-                }
-                Some(profile)
+                let actor = self.resolve_game_actor(id)?;
+                actor.is_profile().then_some(actor)
             }
             None => None,
         };
@@ -584,7 +578,8 @@ impl World {
             ));
         }
         let favorite_skus: BTreeSet<String> = profile
-            .and_then(|profile| self.games.profile(&profile.id))
+            .as_ref()
+            .and_then(|actor| self.games.profile(&actor.id))
             .map_or_else(BTreeSet::new, |state| {
                 state
                     .preferences
@@ -758,9 +753,10 @@ impl World {
         request: &UpgradeRequest,
         now_ms: i64,
     ) -> Result<UpgradeResult, WorldError> {
-        self.ensure_active_games_profile(profile_id)?;
+        let actor = self.ensure_active_games_actor(profile_id)?;
+        let actor_id = actor.id.clone();
         let step_requests = resolve_upgrade_steps(self, request)?;
-        let plan = plan_upgrade_stake(self, profile_id, request)?;
+        let plan = plan_upgrade_stake(self, &actor_id, request)?;
         let resolved =
             validate_and_price_upgrade_steps(self, plan.stake_value_cents, &step_requests)?;
         let (final_target_sku, final_target_expected, final_step_number) = resolved
@@ -781,12 +777,10 @@ impl World {
             .checked_add(1)
             .ok_or_else(|| WorldError::InvalidGameRequest("game serial overflow".to_string()))?;
         let record_id = format!("game_{serial:06}");
-        let actor_name = trial
-            .profile(profile_id)
-            .map_or_else(String::new, |profile| profile.name.clone());
+        let actor_name = actor.name.clone();
         let mut rng = StreamRng::derive(trial.seed, "games_upgrade", serial);
 
-        apply_upgrade_stake_consumption(&mut trial, profile_id, &plan)?;
+        apply_upgrade_stake_consumption(&mut trial, &actor_id, &plan)?;
 
         let mut step_results: Vec<UpgradeStepResult> = Vec::with_capacity(resolved.len());
         let mut still_winning = true;
@@ -839,7 +833,7 @@ impl World {
                 .unwrap_or(0);
             let big_pull_threshold = Some(trial.rules.crafting.containers.big_pull_threshold_cents);
             let note = format!(
-                "{profile_id} won upgrader target {final_target_sku} in {} step(s)",
+                "{actor_id} won upgrader target {final_target_sku} in {} step(s)",
                 resolved.len()
             );
             let mut collisions =
@@ -847,14 +841,14 @@ impl World {
             let prize = mint_exact_sku_prize(
                 &mut trial,
                 &mut rng,
-                profile_id,
+                &actor_id,
                 &final_target_sku,
                 plan.consumed_basis_cents,
                 "upgrader",
                 "game_upgrader",
                 &note,
                 big_pull_threshold,
-                false,
+                actor.bot_safe(),
                 &mut collisions,
             )?;
             delivered_big_pull = prize.big_pull;
@@ -922,33 +916,49 @@ impl World {
             )));
         }
         trial.games.next_serial = next_serial;
-        if !trial.games.push_history(profile_id, record) {
+        let history_pushed = if actor.is_profile() {
+            trial.games.push_history(&actor_id, record)
+        } else {
+            trial.games.push_npc_history(&actor_id, record)
+        };
+        if !history_pushed {
             return Err(WorldError::InvalidGameRequest(format!(
                 "upgrade history record exceeds {GAME_HISTORY_RECORD_MAX_BYTES} bytes"
             )));
         }
-        let games_profile = trial.games.profile_mut_or_insert(profile_id);
-        crate::games::progression::ensure_current_season_on_write(games_profile, world_time_ms);
-        games_profile.record_upgrade(
-            plan.stake_value_cents,
-            resolved.len(),
-            won,
-            delivered_expected.unwrap_or(0),
-            delivered_actual.unwrap_or(0),
-            world_time_ms,
-        );
-        let _ = crate::games::progression::sync_lifetime_achievements(
-            &mut trial,
-            profile_id,
-            world_time_ms,
-        );
-        if won {
+        if actor.is_profile() {
+            let games_profile = trial.games.profile_mut_or_insert(&actor_id);
+            crate::games::progression::ensure_current_season_on_write(games_profile, world_time_ms);
+            games_profile.record_upgrade(
+                plan.stake_value_cents,
+                resolved.len(),
+                won,
+                delivered_expected.unwrap_or(0),
+                delivered_actual.unwrap_or(0),
+                world_time_ms,
+            );
+            let _ = crate::games::progression::sync_lifetime_achievements(
+                &mut trial,
+                &actor_id,
+                world_time_ms,
+            );
+        } else if let Some(npc) = trial.games.npc_state_mut_or_insert(&actor_id) {
+            npc.stats.record_upgrade(
+                plan.stake_value_cents,
+                resolved.len(),
+                won,
+                delivered_expected.unwrap_or(0),
+                delivered_actual.unwrap_or(0),
+                world_time_ms,
+            );
+        }
+        if won && actor.is_profile() {
             trial.games.push_feed(GameFeedEntry {
                 id: format!("game_feed_{serial}_0"),
                 at_ms: now_ms,
                 world_time_ms,
                 kind: "upgrader_win".to_string(),
-                actor_id: profile_id.to_string(),
+                actor_id: actor_id.clone(),
                 actor_kind: "profile".to_string(),
                 actor_name,
                 case_id: None,
@@ -975,7 +985,9 @@ impl World {
                 format_usd_cents(plan.stake_value_cents)
             )
         };
-        if let Some(profile) = trial.profile_mut(profile_id) {
+        if actor.is_profile()
+            && let Some(profile) = trial.profile_mut(&actor_id)
+        {
             if won {
                 let summary = format!(
                     "Won {final_target_name} worth {} from {} stake in {} step(s) (basis {})",
@@ -1010,16 +1022,21 @@ impl World {
                 profile.push_journal(now_ms, world_time_ms, "game_upgrade_loss", &summary);
             }
         }
-        if let Some(delivered) = &delivered_wire {
+        if actor.is_profile()
+            && let Some(delivered) = &delivered_wire
+        {
             let alerts = [GamePrizeAlert {
                 kind: delivered.kind,
                 item_id: delivered.item_id.clone(),
                 sku: delivered.sku.clone(),
             }];
-            emit_game_alerts(&mut trial, profile_id, &alerts, now_ms);
+            emit_game_alerts(&mut trial, &actor_id, &alerts, now_ms);
         }
-        let auto_sell =
-            trial.auto_sell_game_results(profile_id, delivered_wire.as_slice(), now_ms)?;
+        let auto_sell = if actor.is_profile() {
+            trial.auto_sell_game_results(&actor_id, delivered_wire.as_slice(), now_ms)?
+        } else {
+            None
+        };
         trial.revision = trial.revision.saturating_add(1);
         *self = trial;
 

@@ -377,15 +377,11 @@ fn is_game_origin_source(source: &str) -> bool {
     matches!(source, "game_case" | "upgrader" | "game_battle")
 }
 
-fn ensure_active_profile(world: &World, profile_id: &str) -> Result<(), WorldError> {
-    world.ensure_actor_can_act(profile_id)?;
-    let profile = world
-        .profile(profile_id)
-        .ok_or(WorldError::ProfileNotFound)?;
-    if profile.retired {
-        return Err(WorldError::ProfileRetired);
-    }
-    Ok(())
+fn ensure_active_actor(
+    world: &World,
+    actor_id: &str,
+) -> Result<crate::games::GameActor, WorldError> {
+    world.resolve_game_actor(actor_id)
 }
 
 fn validate_result_request(
@@ -658,14 +654,15 @@ impl World {
         profile_id: &str,
         request: &GameResultSellRequest,
     ) -> Result<GameResultSellPreview, WorldError> {
-        ensure_active_profile(self, profile_id)?;
+        let actor = ensure_active_actor(self, profile_id)?;
+        let actor_id = actor.id.as_str();
         if !self.games_catalog.is_available() {
             return Err(WorldError::GamesUnavailable);
         }
         let normalized = validate_result_request(request)?;
         let mut lines = Vec::with_capacity(normalized.len());
         for item in &normalized {
-            match self.resolve_result_ref(profile_id, item) {
+            match self.resolve_result_ref(actor_id, item) {
                 Ok(resolved) => {
                     let selected = request
                         .threshold_cents
@@ -733,7 +730,7 @@ impl World {
                     line.qty,
                 )],
             };
-            match trial.execute_buyback(profile_id, &request, simulated_at_ms) {
+            match trial.execute_buyback(actor_id, &request, simulated_at_ms) {
                 Ok(result) => {
                     let unit_cents = match line.kind {
                         GameResultItemKind::Stack => result
@@ -761,7 +758,7 @@ impl World {
         let selected_count =
             u32::try_from(lines.iter().filter(|line| line.selected).count()).unwrap_or(u32::MAX);
         let can_execute = selected_count > 0 && lines.iter().all(|line| line.error.is_none());
-        let wallet_vault_cents = self.venue_balance(profile_id, Wallet::Vault);
+        let wallet_vault_cents = self.venue_balance(actor_id, Wallet::Vault);
         Ok(GameResultSellPreview {
             lines,
             selected_count,
@@ -787,7 +784,8 @@ impl World {
         request: &GameResultSellRequest,
         now_ms: i64,
     ) -> Result<GameResultSellResult, WorldError> {
-        ensure_active_profile(self, profile_id)?;
+        let actor = ensure_active_actor(self, profile_id)?;
+        let actor_id = actor.id.clone();
         if !self.games_catalog.is_available() {
             return Err(WorldError::GamesUnavailable);
         }
@@ -796,7 +794,7 @@ impl World {
         let mut first_validation_error: Option<(String, Option<String>, WorldError)> = None;
         let mut any_missing_price = false;
         for item in &normalized {
-            match self.resolve_result_ref(profile_id, item) {
+            match self.resolve_result_ref(&actor_id, item) {
                 Ok(value) => resolved.push(Some(value)),
                 Err(ref_error) => {
                     if ref_error.missing_price {
@@ -871,7 +869,7 @@ impl World {
                 )],
             };
             let result = trial
-                .execute_buyback(profile_id, &buyback_request, now_ms)
+                .execute_buyback(&actor_id, &buyback_request, now_ms)
                 .map_err(|err| WorldError::GameResultActionFailed {
                     item_id: resolved.item_id.clone(),
                     code: err.code().to_string(),
@@ -889,7 +887,7 @@ impl World {
                 ledger_entry_id: (result.ledger_entry_id > 0).then_some(result.ledger_entry_id),
             });
         }
-        let wallet_vault_after_cents = trial.venue_balance(profile_id, Wallet::Vault);
+        let wallet_vault_after_cents = trial.venue_balance(&actor_id, Wallet::Vault);
         let mut sold_groups = Vec::new();
         for line in &sold {
             push_sold_group(
@@ -945,8 +943,12 @@ impl World {
         outcomes: &[GameOutcomeWire],
         now_ms: i64,
     ) -> Result<Option<GameAutoSellResult>, WorldError> {
-        ensure_active_profile(self, profile_id)?;
-        let preferences = self.game_preferences(profile_id)?;
+        let actor = ensure_active_actor(self, profile_id)?;
+        if !actor.is_profile() {
+            return Ok(None);
+        }
+        let actor_id = actor.id.clone();
+        let preferences = self.game_preferences(&actor_id)?;
         let Some(threshold_cents) = preferences.auto_sell_threshold_cents else {
             return Ok(None);
         };
@@ -987,7 +989,7 @@ impl World {
                 item_id: group.item_id.clone(),
                 qty: group.qty,
             };
-            match self.resolve_result_ref(profile_id, &resolved_ref) {
+            match self.resolve_result_ref(&actor_id, &resolved_ref) {
                 Ok(resolved) => {
                     let display_name = self
                         .catalog
@@ -1039,7 +1041,7 @@ impl World {
             let preview_refs: Vec<GameResultItemRef> =
                 candidates.iter().map(ref_for_candidate).collect();
             match self.sell_game_results_preview(
-                profile_id,
+                &actor_id,
                 &GameResultSellRequest {
                     items: preview_refs,
                     threshold_cents: None,
@@ -1095,12 +1097,12 @@ impl World {
 
         let mut sold_groups = Vec::new();
         let mut total_proceeds_cents = 0_i64;
-        let mut wallet_vault_after_cents = self.venue_balance(profile_id, Wallet::Vault);
+        let mut wallet_vault_after_cents = self.venue_balance(&actor_id, Wallet::Vault);
         if !candidates.is_empty() {
             let sell_refs: Vec<GameResultItemRef> =
                 candidates.iter().map(ref_for_candidate).collect();
             match self.sell_game_results_to_vault(
-                profile_id,
+                &actor_id,
                 &GameResultSellRequest {
                     items: sell_refs,
                     threshold_cents: None,
