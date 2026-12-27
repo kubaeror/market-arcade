@@ -2,6 +2,8 @@ import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
+// Rival cards link to the generated-agent directory route.
+
 import type { InventoryItem, RivalView } from '../api/types'
 import { RivalCard } from './portfolio/rivals/RivalCard'
 import { ScreenerAlertsBanner } from './screener/ScreenerAlertsBanner'
@@ -78,13 +80,15 @@ describe('P1 naming component surfaces', () => {
       messages: [],
     } as unknown as RivalView
     render(
-      <RivalCard
-        rival={rival}
-        onViewProfile={vi.fn()}
-        onChallenge={vi.fn()}
-        hasActiveChallenge={false}
-        names={new Map([['crate-4669_stack', 'CS20 Case']])}
-      />,
+      <MemoryRouter>
+        <RivalCard
+          rival={rival}
+          onViewProfile={vi.fn()}
+          onChallenge={vi.fn()}
+          hasActiveChallenge={false}
+          names={new Map([['crate-4669_stack', 'CS20 Case']])}
+        />
+      </MemoryRouter>,
     )
     expect(screen.getByText('CS20 Case')).toBeInTheDocument()
     expect(screen.queryByText('Container #4669')).not.toBeInTheDocument()

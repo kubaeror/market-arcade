@@ -97,6 +97,13 @@ pub struct LeaderboardItem {
     /// Cumulative fees paid in cents.
     #[serde(default)]
     pub fees_cents: i64,
+    /// Lifecycle status (`active`, `former`, `bankrupt`, `retired`).
+    #[serde(default = "default_leaderboard_status")]
+    pub status: String,
+}
+
+fn default_leaderboard_status() -> String {
+    "active".to_string()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

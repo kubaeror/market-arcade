@@ -655,6 +655,66 @@ export interface ActorDirectoryResponse {
   world_time_ms: number
 }
 
+export interface AgentPublicStats {
+  prints: number
+  volume_cents: number
+  buy_cents: number
+  sell_cents: number
+  last_print_ms: number | null
+  skus: string[]
+}
+
+export interface AgentPublicPrintView {
+  tape_id: number
+  world_time_ms: number
+  sku: string
+  item_name: string
+  qty: number
+  unit_price_cents: number
+  gross_cents: number
+  venue: string
+  role: string
+  counterparty_name: string
+}
+
+export interface AgentPublicProfileView {
+  id: string
+  slug: string
+  name: string
+  archetype: string
+  archetype_label: string
+  initials: string
+  avatar_color: string
+  tagline: string
+  bio: string
+  strategy_traits: string[]
+  home_categories: string[]
+  risk_profile: string
+  capital_tier: number
+  status: string
+  is_former: boolean
+  is_analyst: boolean
+  joined_at_ms: number
+  became_former_at_ms: number | null
+  tenure_ms: number
+  public_stats: AgentPublicStats
+  recent_prints: AgentPublicPrintView[]
+}
+
+export interface AgentPublicProfileResponse extends AgentPublicProfileView {
+  revision: number
+  world_time_ms: number
+}
+
+export interface AgentDirectoryResponse {
+  items: AgentPublicProfileView[]
+  total: number
+  limit: number
+  next_cursor: string | null
+  revision: number
+  world_time_ms: number
+}
+
 export interface ProfilesResponse {
   items: ProfileSummary[]
   total: number
@@ -5534,11 +5594,50 @@ export interface RivalView {
   capital_condition: string
   public_volume_cents: number
   public_prints: number
+  net_worth_cents?: number
+  realized_pnl_cents?: number
+  unrealized_pnl_cents?: number
+  fees_cents?: number
+  weekly_budget_cents?: number
+  status?: string
   assigned_at_ms: number
   path: string
   ledger: RivalryLedgerEntry
   challenges: ChallengeProgressView[]
   messages: RivalMessageView[]
+}
+
+export interface NpcRivalryView {
+  key: string
+  firm_a: string
+  firm_b: string
+  firm_a_name: string
+  firm_b_name: string
+  shared_skus: string[]
+  shared_sku_names: string[]
+  top_sku?: string | null
+  top_sku_name: string
+  a_fills: number
+  b_fills: number
+  a_volume_cents: number
+  b_volume_cents: number
+  a_liquidity_share_bps: number
+  b_liquidity_share_bps: number
+  price_war_bps: number
+  competition_score: number
+  intensity_bps: number
+  status: string
+  first_seen_ms: number
+  last_updated_ms: number
+  history_points: number
+}
+
+export interface NpcRivalryStats {
+  total_pairs: number
+  active_pairs: number
+  archived_pairs: number
+  max_intensity_bps: number
+  tracked_shared_skus: number
 }
 
 export interface RivalChallengeTemplateView {
@@ -5559,6 +5658,8 @@ export interface RivalsResponse {
   challenges: ChallengeProgressView[]
   templates: RivalChallengeTemplateView[]
   inbox: RivalMessageView[]
+  npc_rivalries?: NpcRivalryView[]
+  npc_rivalry_stats?: NpcRivalryStats
   revision: number
   world_time_ms: number
 }
@@ -5567,6 +5668,7 @@ export interface RivalProfileResponse {
   firm: RivalView
   recent_public_prints: TapeEntry[]
   ledger_with_profiles: RivalryLedgerEntry[]
+  npc_rivalries?: NpcRivalryView[]
   revision: number
   world_time_ms: number
 }
@@ -5752,6 +5854,10 @@ export interface LeaderboardItem {
   change_7d_cents: number | null
   week_score_cents: number | null
   external_inflow_cents: number
+  realized_pnl_cents?: number
+  unrealized_pnl_cents?: number
+  fees_cents?: number
+  status?: string
 }
 
 export interface LeaderboardResponse {
@@ -5759,6 +5865,8 @@ export interface LeaderboardResponse {
   total: number
   profiles_count: number
   bots_count: number
+  limit?: number
+  next_cursor?: string | null
   revision: number
   world_time_ms: number
 }

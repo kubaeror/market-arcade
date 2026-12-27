@@ -7201,18 +7201,25 @@ Endpoints:
   membership: LeagueMembership}`; `409 not_in_league` if absent.
 - `GET /api/leaderboard` — public, read-only; query `type` (`all`/`profiles`/
   `bots`, invalid → `400 invalid_request`), optional `division`, `query`
-  (case-insensitive participant id/name search, max 100 chars), `limit`
-  (default 100, clamped to 200; `0`/malformed → `400 invalid_request`) and
-  `cursor` (opaque `net_worth_cents:participant_type:participant_id` value
-  cursor ordered by `(net_worth desc, type asc, id asc)`; max 200 chars;
-  malformed non-empty cursor → `400 invalid_request`; no page-1 replay when
-  the cursor participant moved or retired). Returns flattened `{items: [{rank,
-  participant_id, participant_type, name, initials, avatar_color, archetype,
-  difficulty, division_id, titles, net_worth_cents, change_7d_cents,
-  week_score_cents, external_inflow_cents}], total, limit, next_cursor,
-  profiles_count, bots_count, revision, world_time_ms}` sorted by net worth;
-  generated/founder agents participate via live agent accounts and archived
-  former agents remain resolvable in historical rows/obituaries.
+  (case-insensitive participant id/name search, max 100 chars), `archetype`
+  (optional canonical `AGENT_ARCHETYPES` id; filters bot firms and excludes
+  profiles; unknown → `400 invalid_request`), `status` (optional `active` |
+  `former` | `bankrupt` | `retired` | `all`; filters the row `status` field;
+  live rankings contain active participants only, so `former`/`retired`/
+  `bankrupt` return an empty ranked page and archived firms remain browsable
+  via `/api/agents`; invalid → `400 invalid_request`), `limit` (default 100,
+  clamped to 200; `0`/malformed → `400 invalid_request`) and `cursor` (opaque
+  `net_worth_cents:participant_type:participant_id` value cursor ordered by
+  `(net_worth desc, type asc, id asc)`; max 200 chars; malformed non-empty
+  cursor → `400 invalid_request`; no page-1 replay when the cursor participant
+  moved or retired). Returns flattened `{items: [{rank, participant_id,
+  participant_type, name, initials, avatar_color, archetype, difficulty,
+  division_id, titles, net_worth_cents, change_7d_cents, week_score_cents,
+  external_inflow_cents, realized_pnl_cents, unrealized_pnl_cents, fees_cents,
+  status}], total, limit, next_cursor, profiles_count, bots_count, revision,
+  world_time_ms}` sorted by net worth; generated/founder agents participate
+  via live agent accounts and archived former agents remain resolvable in
+  historical rows/obituaries.
 
 ### Task 9 error code additions
 

@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, MessageSquare, Shield } from 'lucide-react'
+import { ArrowRight, MessageSquare, Shield, Swords } from 'lucide-react'
 
 import { useRivalProfile } from '../../../hooks/portfolioQueries'
 import {
@@ -8,6 +8,11 @@ import {
   capitalConditionTone,
   rivalryLabelTone,
 } from '../../../lib/league'
+import {
+  agentStatusLabel,
+  isActiveAgentStatus,
+  rivalNoPrintsCopy,
+} from '../../../lib/agents'
 import { venueLabel } from '../../../lib/enumLabels'
 import {
   formatSignedUsd,
@@ -15,6 +20,7 @@ import {
   formatWorldTime,
   humanizeKey,
 } from '../../../lib/format'
+import { AgentStatusBadge } from '../../agents/AgentStatusBadge'
 import { Avatar } from '../../ui/Avatar'
 import { Badge } from '../../ui/Badge'
 import { Button } from '../../ui/Button'
@@ -40,6 +46,8 @@ export function RivalProfileModal({
     [profile],
   )
   const printLookup = useSkuLookup(printSkus)
+  const status = profile?.firm.status
+  const active = isActiveAgentStatus(status)
   return (
     <Modal
       open={Boolean(firmId)}
@@ -48,9 +56,22 @@ export function RivalProfileModal({
       title={profile ? profile.firm.name : 'Rival profile'}
       description={profile ? `${profile.firm.spokesperson} · ${profile.firm.tagline}` : undefined}
       footer={
-        <Button variant="secondary" size="sm" onClick={onClose}>
-          Close
-        </Button>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          {firmId ? (
+            <Link
+              to={`/directory/${encodeURIComponent(firmId)}`}
+              onClick={onClose}
+              className="inline-flex items-center gap-1 text-[11px] text-lavender-dim hover:underline"
+            >
+              Open agent directory profile <ArrowRight className="size-3" aria-hidden />
+            </Link>
+          ) : (
+            <span />
+          )}
+          <Button variant="secondary" size="sm" onClick={onClose}>
+            Close
+          </Button>
+        </div>
       }
     >
       {profileQuery.isLoading && !profile ? (
@@ -64,6 +85,17 @@ export function RivalProfileModal({
         />
       ) : (
         <div className="space-y-4">
+          {!active && (
+            <div
+              role="status"
+              className="rounded-card border border-line bg-bg/40 px-3 py-2 text-[11px] leading-relaxed text-text2"
+            >
+              <span className="font-semibold text-text">
+                {agentStatusLabel(status)} firm — public record preserved.
+              </span>{' '}
+              This firm can no longer be challenged; its public stats and prints remain visible.
+            </div>
+          )}
           <div className="flex items-start gap-3">
             <Avatar
               initials={profile.firm.initials}
@@ -75,6 +107,7 @@ export function RivalProfileModal({
               <div className="flex flex-wrap items-center gap-1.5">
                 <h3 className="font-display text-lg font-bold text-text">{profile.firm.name}</h3>
                 <Badge tone="neutral">{profile.firm.archetype_label}</Badge>
+                <AgentStatusBadge status={status} />
                 <Badge tone={capitalConditionTone(profile.firm.capital_condition)}>
                   Capital: {capitalConditionLabel(profile.firm.capital_condition)}
                 </Badge>
@@ -98,6 +131,36 @@ export function RivalProfileModal({
             <ProfileStat label="Public prints" value={String(profile.firm.public_prints)} />
             <ProfileStat label="Public volume" value={formatUsd(profile.firm.public_volume_cents)} />
             <ProfileStat
+              label="Net worth"
+              value={
+                profile.firm.net_worth_cents != null
+                  ? formatUsd(profile.firm.net_worth_cents)
+                  : '—'
+              }
+            />
+            <ProfileStat
+              label="Realized P/L"
+              value={
+                profile.firm.realized_pnl_cents != null
+                  ? formatSignedUsd(profile.firm.realized_pnl_cents)
+                  : '—'
+              }
+            />
+            <ProfileStat
+              label="Fees paid"
+              value={
+                profile.firm.fees_cents != null ? formatUsd(profile.firm.fees_cents) : '—'
+              }
+            />
+            <ProfileStat
+              label="Weekly budget"
+              value={
+                profile.firm.weekly_budget_cents != null
+                  ? formatUsd(profile.firm.weekly_budget_cents)
+                  : '—'
+              }
+            />
+            <ProfileStat
               label="Profile vs rival P/L"
               value={`${formatSignedUsd(profile.firm.ledger.profile_public_pnl_cents)} / ${formatSignedUsd(profile.firm.ledger.rival_public_pnl_cents)}`}
             />
@@ -113,10 +176,13 @@ export function RivalProfileModal({
             </p>
             {profile.recent_public_prints.length === 0 ? (
               <p className="rounded-card border border-dashed border-line px-3 py-4 text-center text-[11px] text-text3">
-                No public prints from this firm yet.
+                {rivalNoPrintsCopy(status)}
               </p>
             ) : (
               <Table>
+                <caption className="sr-only">
+                  Recent public prints for {profile.firm.name}
+                </caption>
                 <THead>
                   <TR>
                     <TH>Time</TH>
@@ -137,7 +203,10 @@ export function RivalProfileModal({
                         className="max-w-[180px] truncate text-[11px]"
                         title={`${itemDisplayName({ name: printLookup.get(print.sku)?.name, sku: print.sku })} · ${print.sku}`}
                       >
-                        {itemDisplayName({ name: printLookup.get(print.sku)?.name, sku: print.sku })}
+                        {itemDisplayName({
+                          name: printLookup.get(print.sku)?.name,
+                          sku: print.sku,
+                        })}
                       </TD>
                       <TD className="text-[11px]">
                         <span className="flex flex-wrap items-center gap-1">
@@ -155,23 +224,60 @@ export function RivalProfileModal({
             )}
           </div>
 
+          {(profile.npc_rivalries ?? []).length > 0 && (
+            <div>
+              <p className="micro-label mb-1.5 flex items-center gap-1.5 text-text3">
+                <Swords className="size-3.5" aria-hidden /> Firm rivalries
+              </p>
+              <ul className="space-y-1.5">
+                {(profile.npc_rivalries ?? []).slice(0, 4).map((rivalry) => (
+                  <li
+                    key={rivalry.key}
+                    className="rounded-card border border-line bg-bg/35 px-3 py-2 text-[11px]"
+                  >
+                    <p className="font-medium text-text">
+                      {rivalry.firm_a_name} vs {rivalry.firm_b_name}
+                    </p>
+                    <p className="mt-0.5 text-text2">
+                      {rivalry.a_fills} fills · {rivalry.b_fills} fills ·{' '}
+                      {formatUsd(rivalry.a_volume_cents)} / {formatUsd(rivalry.b_volume_cents)} ·{' '}
+                      {humanizeKey(rivalry.status)}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-text3">
+                      Intensity {(rivalry.intensity_bps / 100).toFixed(0)}% · price war{' '}
+                      {rivalry.price_war_bps} bps
+                      {rivalry.top_sku_name ? ` · top SKU ${rivalry.top_sku_name}` : ''}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div>
             <p className="micro-label mb-1.5 flex items-center gap-1.5 text-text3">
               <MessageSquare className="size-3.5" aria-hidden /> Rival inbox messages
             </p>
             {profile.firm.messages.length === 0 ? (
-              <p className="text-[11px] text-text3">No messages from this rival yet.</p>
+              <p className="text-[11px] text-text3">
+                {active
+                  ? 'No messages from this rival yet.'
+                  : 'No rival messages from this archived firm.'}
+              </p>
             ) : (
               <ul className="space-y-1.5">
-                {profile.firm.messages.slice(-4).reverse().map((message) => (
-                  <li
-                    key={message.id}
-                    className="rounded-card border border-line bg-bg/35 px-3 py-2 text-[11px]"
-                  >
-                    <p className="font-medium text-text">{message.subject}</p>
-                    <p className="mt-0.5 text-text2">{message.body}</p>
-                  </li>
-                ))}
+                {profile.firm.messages
+                  .slice(-4)
+                  .reverse()
+                  .map((message) => (
+                    <li
+                      key={message.id}
+                      className="rounded-card border border-line bg-bg/35 px-3 py-2 text-[11px]"
+                    >
+                      <p className="font-medium text-text">{message.subject}</p>
+                      <p className="mt-0.5 text-text2">{message.body}</p>
+                    </li>
+                  ))}
               </ul>
             )}
           </div>

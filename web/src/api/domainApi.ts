@@ -2,6 +2,11 @@
  * analyst, rivals, league, journal annotations, operator, regime, screener). */
 
 import { api, request, type QueryParams } from './client'
+import {
+  normalizeLeaderboardQuery,
+  type LeaderboardQueryParams,
+  type NormalizedLeaderboardQuery,
+} from '../lib/cursorPagination'
 import type {
   ChallengeMutationResponse,
   ConsensusListResponse,
@@ -234,8 +239,10 @@ export const leagueApi = {
   view: () => api.get<LeagueView>('/league'),
   join: () => api.post<LeagueJoinResponse>('/league/join', {}),
   leave: () => api.post<LeagueLeaveResponse>('/league/leave', {}),
-  leaderboard: (type: 'all' | 'profiles' | 'bots' = 'all', division?: string) =>
-    api.get<LeaderboardResponse>('/leaderboard', { type, division }),
+  leaderboard: (params: LeaderboardQueryParams = {}) => {
+    const safe: NormalizedLeaderboardQuery = normalizeLeaderboardQuery(params)
+    return api.get<LeaderboardResponse>('/leaderboard', safe as unknown as QueryParams)
+  },
 }
 
 export const tradeJournalApi = {

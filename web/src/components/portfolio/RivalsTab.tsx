@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Award, Crosshair, MessageSquare, Swords, Trophy } from 'lucide-react'
 
 import type { ChallengeProgressView } from '../../api/types'
@@ -7,6 +8,7 @@ import { useChallengeAction, useOfferChallenge, useRivals } from '../../hooks/po
 import { useWorldNow } from '../../hooks/useWorldNow'
 import { resolveSkuName } from '../../lib/itemNames'
 import { cn } from '../../lib/cn'
+import { isActiveAgentStatus } from '../../lib/agents'
 import {
   formatDateTime,
   formatSignedUsd,
@@ -14,6 +16,7 @@ import {
   humanizeKey,
 } from '../../lib/format'
 import { rivalryLabelTone, rivalrySummary } from '../../lib/league'
+import { AgentStatusBadge } from '../agents/AgentStatusBadge'
 import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
 import { useToast } from '../ui/ToastContext'
@@ -51,6 +54,11 @@ export function RivalsTab() {
     () => new Map(rivals.map((rival) => [rival.firm_id, rival.name])),
     [rivals],
   )
+  const activeRivalCount = useMemo(
+    () => rivals.filter((rival) => isActiveAgentStatus(rival.status)).length,
+    [rivals],
+  )
+  const formerRivalCount = rivals.length - activeRivalCount
   const sharedSkus = useMemo(
     () => rivals.flatMap((rival) => rival.ledger.shared_skus ?? []),
     [rivals],
@@ -99,6 +107,8 @@ export function RivalsTab() {
     )
   }
 
+  const npcRivalries = data?.npc_rivalries ?? []
+
   return (
     <div className="space-y-4">
       <section className="panel-surface overflow-hidden">
@@ -110,13 +120,20 @@ export function RivalsTab() {
             <div>
               <h2 className="font-display text-sm font-semibold text-text">Your rivals</h2>
               <p className="text-[11px] text-text3">
-                {rivals.length} active rival firm{rivals.length === 1 ? '' : 's'} matched to your path
+                <span>
+                  {`${activeRivalCount} active rival firm${activeRivalCount === 1 ? '' : 's'}${
+                    formerRivalCount > 0 ? ` · ${formerRivalCount} former` : ''
+                  }`}
+                </span>{' '}
+                matched to your path
                 {data?.path ? ` (${humanizeKey(data.path)})` : ''} · capital condition reflects only
                 public observations
               </p>
             </div>
           </div>
-          <Badge tone="lavender">{challenges.length} challenge{challenges.length === 1 ? '' : 's'}</Badge>
+          <Badge tone="lavender">
+            {challenges.length} challenge{challenges.length === 1 ? '' : 's'}
+          </Badge>
         </header>
         <div className="p-4">
           {rivals.length === 0 ? (
@@ -168,7 +185,7 @@ export function RivalsTab() {
             <EmptyState
               icon={<Swords className="size-5" />}
               title="No challenges yet"
-              description="Pick a rival and press Challenge to send an optional 7-day contest. Declining is always allowed and challenges never block any mechanics."
+              description="Pick an active rival and press Challenge to send an optional 7-day contest. Declining is always allowed and challenges never block any mechanics."
             />
           ) : (
             <div className="grid gap-3 lg:grid-cols-2">
@@ -176,7 +193,7 @@ export function RivalsTab() {
                 <ChallengeCard
                   key={challenge.id}
                   challenge={challenge}
-                  rivalName={rivalNames.get(challenge.rival_id) ?? challenge.rival_id}
+                  rivalName={rivalNames.get(challenge.rival_id) ?? 'Rival firm'}
                   worldNow={worldNow}
                   pending={pending}
                   onAccept={() => runAction('accept', challenge)}
@@ -204,13 +221,18 @@ export function RivalsTab() {
         </header>
         {rivals.length === 0 ? (
           <div className="p-4">
-            <EmptyState title="Ledger empty" description="Rivalry contests and public shared-SKU stats will be recorded once rivals are assigned." />
+            <EmptyState
+              title="Ledger empty"
+              description="Rivalry contests and public shared-SKU stats will be recorded once rivals are assigned."
+            />
           </div>
         ) : (
           <Table>
+            <caption className="sr-only">Rivalry ledger for assigned public rivals</caption>
             <THead>
               <TR>
                 <TH>Rival</TH>
+                <TH>Status</TH>
                 <TH>Rivalry</TH>
                 <TH>Contests</TH>
                 <TH>Winner</TH>
@@ -237,9 +259,14 @@ export function RivalsTab() {
                           <p className="truncate font-display text-xs font-semibold text-text">
                             {rival.name}
                           </p>
-                          <p className="truncate text-[10px] text-text3">{rival.archetype_label}</p>
+                          <p className="truncate text-[10px] text-text3">
+                            {rival.archetype_label}
+                          </p>
                         </div>
                       </div>
+                    </TD>
+                    <TD>
+                      <AgentStatusBadge status={rival.status} />
                     </TD>
                     <TD>
                       <div className="flex flex-wrap items-center gap-1">
@@ -331,7 +358,7 @@ export function RivalsTab() {
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-text2">{message.body}</p>
                   <p className="mt-1 text-[10px] text-text3">
-                    {rivalNames.get(message.rival_id) ?? message.rival_id}
+                    {rivalNames.get(message.rival_id) ?? 'Rival firm'}
                     {message.read ? '' : ' · unread'}
                   </p>
                 </li>
@@ -341,13 +368,84 @@ export function RivalsTab() {
         )}
       </section>
 
-      <RivalProfileModal
-        firmId={profileFirmId}
-        onClose={() => setProfileFirmId(null)}
-      />
+      {npcRivalries.length > 0 && (
+        <section className="panel-surface overflow-hidden">
+          <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex size-8 items-center justify-center rounded-card border border-line bg-raised text-warn">
+                <Swords className="size-4" aria-hidden />
+              </span>
+              <div>
+                <h2 className="font-display text-sm font-semibold text-text">Firm rivalries</h2>
+                <p className="text-[11px] text-text3">
+                  Public NPC-vs-NPC competition: shared SKU fills, volume, liquidity share and price
+                  war pressure
+                </p>
+              </div>
+            </div>
+            {data?.npc_rivalry_stats && (
+              <Badge tone="outline">
+                {data.npc_rivalry_stats.active_pairs} active /{' '}
+                {data.npc_rivalry_stats.total_pairs} pairs
+              </Badge>
+            )}
+          </header>
+          <ul className="grid gap-2 p-4 lg:grid-cols-2">
+            {npcRivalries.slice(0, 8).map((rivalry) => (
+              <li
+                key={rivalry.key}
+                className="rounded-card border border-line bg-bg/35 px-3 py-2.5 text-[11px]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-display text-xs font-semibold text-text">
+                    <Link
+                      to={`/directory/${encodeURIComponent(rivalry.firm_a)}`}
+                      aria-label={`Open profile for ${rivalry.firm_a_name}`}
+                      className="hover:text-lavender-dim"
+                    >
+                      {rivalry.firm_a_name}
+                    </Link>{' '}
+                    vs{' '}
+                    <Link
+                      to={`/directory/${encodeURIComponent(rivalry.firm_b)}`}
+                      aria-label={`Open profile for ${rivalry.firm_b_name}`}
+                      className="hover:text-lavender-dim"
+                    >
+                      {rivalry.firm_b_name}
+                    </Link>
+                  </p>
+                  <Badge tone={rivalry.status === 'active' ? 'warn' : 'neutral'}>
+                    {humanizeKey(rivalry.status)}
+                  </Badge>
+                </div>
+                <p className="mt-1 text-text2">
+                  {`${rivalry.a_fills} fills · ${rivalry.b_fills} fills · ${formatUsd(
+                    rivalry.a_volume_cents,
+                  )} / ${formatUsd(rivalry.b_volume_cents)}`}
+                </p>
+                <p className="mt-1 text-[10px] text-text3">
+                  Shared SKUs:{' '}
+                  {(rivalry.shared_sku_names.length > 0
+                    ? rivalry.shared_sku_names
+                    : rivalry.shared_skus.map((sku) => resolveSkuName(sku, skuNames))
+                  )
+                    .slice(0, 3)
+                    .join(', ') || 'None yet'}{' '}
+                  · intensity {(rivalry.intensity_bps / 100).toFixed(0)}% · price war{' '}
+                  {rivalry.price_war_bps} bps
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <RivalProfileModal firmId={profileFirmId} onClose={() => setProfileFirmId(null)} />
       <ChallengePickerModal
         rivalId={challengeRivalId}
-        rivalName={challengeRivalId ? rivalNames.get(challengeRivalId) ?? challengeRivalId : ''}
+        rivalName={
+          challengeRivalId ? (rivalNames.get(challengeRivalId) ?? 'Rival firm') : ''
+        }
         templates={data?.templates ?? []}
         pending={offerMutation.isPending}
         onClose={() => setChallengeRivalId(null)}
@@ -358,7 +456,7 @@ export function RivalsTab() {
             {
               onSuccess: (result) => {
                 toast.success(
-                  `Challenge offered to ${rivalNames.get(rivalId) ?? rivalId}: ${result.challenge.name}.`,
+                  `Challenge offered to ${rivalNames.get(rivalId) ?? 'rival firm'}: ${result.challenge.name}.`,
                   'Challenge offered',
                 )
                 setChallengeRivalId(null)

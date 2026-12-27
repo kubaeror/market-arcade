@@ -1,8 +1,16 @@
 /** Typed endpoint functions matching docs/API.md. */
 
 import { api, request, type QueryParams } from './client'
+import {
+  normalizeAgentDirectoryQuery,
+  type AgentDirectoryQueryParams,
+  type LeaderboardQueryParams,
+  type NormalizedAgentDirectoryQuery,
+} from '../lib/cursorPagination'
 import type {
   ActorDirectoryResponse,
+  AgentDirectoryResponse,
+  AgentPublicProfileResponse,
   ApplyRulesResponse,
   ArmoryChallengesResponse,
   ArmoryHistoryView,
@@ -292,6 +300,18 @@ export const worldApi = {
 }
 
 export type MarketItemsQuery = MarketItemsParams & QueryParams
+
+export type AgentDirectoryParams = AgentDirectoryQueryParams
+export type LeaderboardParams = LeaderboardQueryParams
+
+export const agentsApi = {
+  directory: (params: AgentDirectoryParams = {}) => {
+    const safe: NormalizedAgentDirectoryQuery = normalizeAgentDirectoryQuery(params)
+    return api.get<AgentDirectoryResponse>('/agents', safe as unknown as QueryParams)
+  },
+  profile: (id: string) =>
+    api.get<AgentPublicProfileResponse>(`/agents/${encodeURIComponent(id)}`),
+}
 
 export interface VaultIntakeQuery extends QueryParams {
   page?: number

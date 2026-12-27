@@ -194,6 +194,11 @@ impl World {
                     realized_pnl_cents: live_financials.realized_pnl_cents,
                     unrealized_pnl_cents: live_financials.unrealized_pnl_cents,
                     fees_cents: live_financials.fees_cents,
+                    status: if profile.retired {
+                        "retired".to_string()
+                    } else {
+                        "active".to_string()
+                    },
                 });
             }
         }
@@ -295,6 +300,10 @@ impl World {
                     realized_pnl_cents: financials.map_or(0, |f| f.realized_pnl_cents),
                     unrealized_pnl_cents: financials.map_or(0, |f| f.unrealized_pnl_cents),
                     fees_cents: financials.map_or(0, |f| f.fees_cents),
+                    status: self.firm_status(&firm.id).map_or_else(
+                        || "active".to_string(),
+                        |status| status.as_str().to_string(),
+                    ),
                 });
             }
         }

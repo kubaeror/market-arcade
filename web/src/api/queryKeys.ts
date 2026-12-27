@@ -14,11 +14,21 @@ import type {
   GameLeaderboardQueryParams,
   UpgraderTargetRequest,
 } from './games'
+import type {
+  NormalizedAgentDirectoryQuery,
+  NormalizedLeaderboardQuery,
+} from '../lib/cursorPagination'
 
 export const queryKeys = {
   bootstrap: ['bootstrap'] as const,
   status: ['world', 'status'] as const,
   actors: ['actors'] as const,
+  agents: {
+    all: ['agents'] as const,
+    directory: (params: NormalizedAgentDirectoryQuery) =>
+      ['agents', 'directory', params] as const,
+    profile: (id: string) => ['agents', 'profile', id] as const,
+  },
   profiles: ['profiles'] as const,
   calendar: ['calendar'] as const,
   me: ['me'] as const,
@@ -126,7 +136,7 @@ export const queryKeys = {
   rival: (id: string) => ['rivals', id] as const,
   challenges: ['challenges'] as const,
   league: ['league'] as const,
-  leaderboard: (type: string, division: string) => ['leaderboard', type, division] as const,
+  leaderboard: (params: NormalizedLeaderboardQuery) => ['leaderboard', params] as const,
   tradeJournal: ['trade-journal'] as const,
   operator: (scope: string) => ['operator', scope] as const,
   screener: ['screener'] as const,

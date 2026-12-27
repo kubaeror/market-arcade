@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { leagueApi, rivalsApi } from '../api/domainApi'
-import { portfolioApi } from '../api/endpoints'
+import { portfolioApi, type LeaderboardParams } from '../api/endpoints'
 import { queryKeys } from '../api/queryKeys'
+import { normalizeLeaderboardQuery } from '../lib/cursorPagination'
 
 export function usePortfolioHistory(enabled = true) {
   return useQuery({
@@ -91,14 +92,11 @@ export function useLeagueLeave() {
   })
 }
 
-export function useLeaderboard(
-  type: 'all' | 'profiles' | 'bots' = 'all',
-  division = '',
-  enabled = true,
-) {
+export function useLeaderboard(params: LeaderboardParams = {}, enabled = true) {
+  const safe = normalizeLeaderboardQuery(params)
   return useQuery({
-    queryKey: queryKeys.leaderboard(type, division),
-    queryFn: () => leagueApi.leaderboard(type, division || undefined),
+    queryKey: queryKeys.leaderboard(safe),
+    queryFn: () => leagueApi.leaderboard(safe),
     enabled,
     placeholderData: (previous) => previous,
     staleTime: 5_000,

@@ -17,6 +17,7 @@ const EXACT_ROUTES: Record<string, RoutePageKey> = {
   '/games/progression': 'gamesProgression',
   '/games/leaderboards': 'gamesLeaderboards',
   '/collections': 'collections',
+  '/directory': 'directory',
   '/hall-of-fame': 'hallOfFame',
   '/vault': 'vault',
   '/vault730': 'vault',
@@ -43,6 +44,7 @@ const EXACT_ROUTES: Record<string, RoutePageKey> = {
 
 const DYNAMIC_ROUTES: Array<[RegExp, RoutePageKey]> = [
   [/^\/market\/[^/]+$/, 'marketDetail'],
+  [/^\/directory\/[^/]+$/, 'directory'],
   [/^\/games\/cases\/[^/]+$/, 'gamesCases'],
   [/^\/vault\/[^/]+$/, 'vaultDetail'],
   [/^\/predictions\/[^/]+$/, 'predictionDetail'],

@@ -23,6 +23,7 @@ const GamesBattlesPage = page('gamesBattles', 'GamesBattlesPage')
 const GamesProgressionPage = page('gamesProgression', 'GamesProgressionPage')
 const GamesLeaderboardsPage = page('gamesLeaderboards', 'GamesLeaderboardsPage')
 const CollectionsPage = page('collections', 'CollectionsPage')
+const AgentDirectoryPage = page('directory', 'AgentDirectoryPage')
 const HallOfFamePage = page('hallOfFame', 'HallOfFamePage')
 const VaultPage = page('vault', 'VaultPage')
 const VaultDetailPage = page('vaultDetail', 'VaultDetailPage')
@@ -101,6 +102,8 @@ export function AppRoutes() {
           <Route path="/games/progression" element={<GamesProgressionPage />} />
           <Route path="/games/leaderboards" element={<GamesLeaderboardsPage />} />
           <Route path="/collections" element={<CollectionsPage />} />
+          <Route path="/directory" element={<AgentDirectoryPage />} />
+          <Route path="/directory/:agentId" element={<AgentDirectoryPage />} />
           <Route path="/hall-of-fame" element={<HallOfFamePage />} />
           <Route path="/vault" element={<VaultPage />} />
           <Route path="/vault/:sku" element={<VaultDetailPage />} />

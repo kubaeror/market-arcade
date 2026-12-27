@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
+use domain::content::agent::AGENT_ARCHETYPES;
 use engine::world_events::leagues::LeaderboardItem;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -148,6 +149,7 @@ fn item_after_cursor(item: &LeaderboardItem, cursor: &(i64, String, String)) -> 
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn leaderboard(
     State(state): State<AppState>,
     Query(query): Query<BTreeMap<String, String>>,
@@ -195,6 +197,33 @@ async fn leaderboard(
             "query must be at most 100 characters",
         ));
     }
+    let archetype = query
+        .get("archetype")
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    if let Some(archetype) = &archetype
+        && !AGENT_ARCHETYPES.contains(&archetype.as_str())
+    {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "archetype must be a canonical agent archetype",
+        ));
+    }
+    let status = query
+        .get("status")
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty());
+    if let Some(status) = &status
+        && !matches!(
+            status.as_str(),
+            "active" | "former" | "bankrupt" | "retired" | "all"
+        )
+    {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "status must be active, former, bankrupt, retired or all",
+        ));
+    }
     let cursor = query
         .get("cursor")
         .map(|value| value.trim().to_string())
@@ -209,6 +238,38 @@ async fn leaderboard(
                 || item.name.to_ascii_lowercase().contains(needle)
         });
     }
+    if let Some(archetype) = archetype.as_deref() {
+        response.items.retain(|item| {
+            item.archetype
+                .as_deref()
+                .is_some_and(|value| value.eq_ignore_ascii_case(archetype))
+        });
+    }
+    if let Some(status) = status.as_deref() {
+        response.items.retain(|item| {
+            let item_status = if item.status.is_empty() {
+                "active"
+            } else {
+                item.status.as_str()
+            };
+            match status {
+                "all" => true,
+                "active" => item_status == "active",
+                "former" => !matches!(item_status, "active"),
+                other => item_status == other,
+            }
+        });
+    }
+    response.profiles_count = response
+        .items
+        .iter()
+        .filter(|item| item.participant_type == "profile")
+        .count();
+    response.bots_count = response
+        .items
+        .iter()
+        .filter(|item| item.participant_type != "profile")
+        .count();
     let total = response.items.len();
     if let Some(cursor) = cursor.as_ref() {
         response

@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  AGENT_DIRECTORY_DEFAULT_LIMIT,
+  AGENT_DIRECTORY_MAX_LIMIT,
+  LEADERBOARD_PAGE_LIMIT,
+  computeTotalPages,
+  normalizeAgentDirectoryQuery,
+  normalizeCursor,
+  normalizeLeaderboardQuery,
+  normalizeSearchQuery,
+} from './cursorPagination'
+
+describe('shared cursor pagination helpers', () => {
+  it('normalizes search text and rejects oversized cursors', () => {
+    expect(normalizeSearchQuery('  Aurora Capital  ')).toBe('Aurora Capital')
+    expect(normalizeSearchQuery('   ')).toBeUndefined()
+    expect(normalizeSearchQuery('x'.repeat(150))).toHaveLength(100)
+    expect(normalizeCursor('  firm_001  ')).toBe('firm_001')
+    expect(normalizeCursor('')).toBeUndefined()
+    expect(normalizeCursor('x'.repeat(161), 160)).toBeUndefined()
+    expect(normalizeCursor('x'.repeat(160), 160)).toHaveLength(160)
+  })
+
+  it('clamps agent directory params to bounded defaults and caps', () => {
+    expect(normalizeAgentDirectoryQuery({})).toEqual({
+      limit: AGENT_DIRECTORY_DEFAULT_LIMIT,
+    })
+    expect(
+      normalizeAgentDirectoryQuery({
+        query: '  aurora  ',
+        archetype: 'all',
+        status: 'all',
+        limit: 9_999,
+        cursor: 'firm_020',
+      }),
+    ).toEqual({
+      query: 'aurora',
+      limit: AGENT_DIRECTORY_MAX_LIMIT,
+      cursor: 'firm_020',
+    })
+    expect(
+      normalizeAgentDirectoryQuery({
+        archetype: 'flipper',
+        status: 'former',
+        limit: 0,
+        cursor: 'x'.repeat(200),
+      }),
+    ).toEqual({
+      archetype: 'flipper',
+      status: 'former',
+      limit: AGENT_DIRECTORY_DEFAULT_LIMIT,
+    })
+  })
+
+  it('clamps leaderboard params and defaults type/limit', () => {
+    expect(normalizeLeaderboardQuery({})).toEqual({
+      type: 'all',
+      limit: LEADERBOARD_PAGE_LIMIT,
+    })
+    expect(
+      normalizeLeaderboardQuery({
+        type: 'bots',
+        division: '  gold  ',
+        query: '  aurora ',
+        archetype: 'all',
+        status: 'all',
+        limit: 500,
+        cursor: '1000:bot:firm_001',
+      }),
+    ).toEqual({
+      type: 'bots',
+      division: 'gold',
+      query: 'aurora',
+      limit: 200,
+      cursor: '1000:bot:firm_001',
+    })
+    expect(
+      normalizeLeaderboardQuery({
+        type: 'invalid' as never,
+        archetype: 'whale',
+        status: 'former',
+        limit: 0,
+      }),
+    ).toEqual({
+      type: 'all',
+      archetype: 'whale',
+      status: 'former',
+      limit: LEADERBOARD_PAGE_LIMIT,
+    })
+  })
+
+  it('computes bounded page counts for 1k/2k fixtures', () => {
+    expect(computeTotalPages(0, 20)).toBe(1)
+    expect(computeTotalPages(1, 20)).toBe(1)
+    expect(computeTotalPages(2_000, 20)).toBe(100)
+    expect(computeTotalPages(1_000, 25)).toBe(40)
+    expect(computeTotalPages(1, 0)).toBe(1)
+  })
+})

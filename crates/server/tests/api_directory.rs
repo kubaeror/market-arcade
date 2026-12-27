@@ -440,3 +440,66 @@ async fn leaderboard_value_cursor_is_stable_when_cursor_item_moves_or_retires() 
         assert_eq!(bad.json["error"]["code"], "invalid_request", "{uri}");
     }
 }
+
+#[tokio::test]
+async fn leaderboard_supports_archetype_and_status_filters_and_status_field() {
+    let (app, _state) = test_app(304).await;
+    let all_bots = get(&app, "/api/leaderboard?type=bots&limit=200").await;
+    assert_eq!(all_bots.status, StatusCode::OK);
+    let items = all_bots.json["items"].as_array().expect("bot leaderboard");
+    assert!(
+        !items.is_empty(),
+        "seeded bot firms rank on the leaderboard"
+    );
+    let archetype = items[0]["archetype"]
+        .as_str()
+        .expect("bot archetype")
+        .to_string();
+    for item in items {
+        assert_eq!(item["status"], "active");
+    }
+
+    let filtered = get(
+        &app,
+        &format!("/api/leaderboard?type=bots&archetype={archetype}&limit=200"),
+    )
+    .await;
+    assert_eq!(filtered.status, StatusCode::OK);
+    let filtered_items = filtered.json["items"]
+        .as_array()
+        .expect("filtered bot leaderboard");
+    assert!(!filtered_items.is_empty());
+    for item in filtered_items {
+        assert_eq!(item["archetype"], archetype);
+        assert_eq!(item["status"], "active");
+    }
+
+    let active = get(&app, "/api/leaderboard?status=active&limit=200").await;
+    assert_eq!(active.status, StatusCode::OK);
+    assert!(
+        active.json["total"].as_u64().unwrap_or(0) > 0,
+        "active filter keeps ranked participants"
+    );
+    for item in active.json["items"].as_array().expect("active items") {
+        assert_eq!(item["status"], "active");
+    }
+
+    let former = get(&app, "/api/leaderboard?status=former&limit=20").await;
+    assert_eq!(former.status, StatusCode::OK);
+    assert_eq!(former.json["total"].as_u64(), Some(0));
+    assert!(
+        former.json["items"]
+            .as_array()
+            .expect("former items")
+            .is_empty()
+    );
+
+    for uri in [
+        "/api/leaderboard?archetype=bogus",
+        "/api/leaderboard?status=bogus",
+    ] {
+        let bad = get(&app, uri).await;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{uri}");
+        assert_eq!(bad.json["error"]["code"], "invalid_request", "{uri}");
+    }
+}
