@@ -183,8 +183,7 @@ pub fn load_content_data(content_dir: &Path) -> Result<ContentBundle, DomainErro
 }
 
 fn snapshot_from_world(world: &World, saved_at_ms: i64) -> Result<StoredWorld, BootstrapError> {
-    let value = world.to_snapshot_value()?;
-    Ok(StoredWorld::from_world_value(value, saved_at_ms)?)
+    Ok(StoredWorld::from_world(world, saved_at_ms)?)
 }
 
 /// Connects to PostgreSQL when configured, runs migrations, then boots with
@@ -339,7 +338,8 @@ async fn bootstrap_inner(
     let loaded = store.load().await?;
     let (world, last_saved_revision) = if let Some(stored) = loaded {
         let row_revision = stored.revision;
-        let mut world = World::from_snapshot_value(stored.state)?;
+        let value = persistence::decode_snapshot_value(&stored.state)?;
+        let mut world = World::from_snapshot_value(value)?;
         world.hydrate_loaded_snapshot(&catalog, &content)?;
         if let Some(loaded) = &loaded_games {
             world.attach_games_catalog_arc(Arc::clone(&loaded.catalog))?;

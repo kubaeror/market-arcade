@@ -1,9 +1,7 @@
 //! PostgreSQL snapshot store and migrations.
 
 use async_trait::async_trait;
-use serde_json::Value;
 use sqlx::PgPool;
-use sqlx::types::Json;
 
 use crate::error::StoreError;
 use crate::store::{StoredWorld, WorldStore};
@@ -47,25 +45,29 @@ impl WorldStore for PgWorldStore {
     }
 
     async fn load(&self) -> Result<Option<StoredWorld>, StoreError> {
-        let row = sqlx::query_as::<_, (i64, i64, Json<Value>)>(
+        let row = sqlx::query_as::<_, (i64, i64, Vec<u8>)>(
             "SELECT revision, ((EXTRACT(EPOCH FROM saved_at) * 1000)::BIGINT), state \
              FROM world_state WHERE id = 1",
         )
         .fetch_optional(&self.pool)
         .await?;
-        let Some((revision, saved_at_ms, Json(state))) = row else {
+        let Some((revision, saved_at_ms, state)) = row else {
             return Ok(None);
         };
-        let revision = u64::try_from(revision)
+        let row_revision = u64::try_from(revision)
             .map_err(|_| StoreError::InvalidSnapshot("negative revision".into()))?;
-        Ok(Some(StoredWorld {
-            revision,
-            saved_at_ms,
-            state,
-        }))
+        let stored = StoredWorld::from_encoded(state, saved_at_ms)?;
+        if stored.revision != row_revision {
+            return Err(StoreError::InvalidSnapshot(format!(
+                "stored row revision {row_revision} does not match snapshot revision {}",
+                stored.revision
+            )));
+        }
+        Ok(Some(stored))
     }
 
     async fn save(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        let attempted_revision = snapshot.revision;
         let revision = i64::try_from(snapshot.revision)
             .map_err(|_| StoreError::InvalidSnapshot("revision out of range".into()))?;
         let saved = sqlx::query_scalar::<_, i64>(
@@ -80,7 +82,7 @@ impl WorldStore for PgWorldStore {
         )
         .bind(revision)
         .bind(snapshot.saved_at_ms)
-        .bind(Json(snapshot.state))
+        .bind(snapshot.state)
         .fetch_optional(&self.pool)
         .await?;
         if saved.is_some() {
@@ -91,13 +93,14 @@ impl WorldStore for PgWorldStore {
             .await?;
         Err(StoreError::RevisionConflict {
             stored: stored.and_then(|value| u64::try_from(value).ok()),
-            attempted: snapshot.revision,
+            attempted: attempted_revision,
         })
     }
 
     async fn save_checkpoint(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
         let revision = i64::try_from(snapshot.revision)
             .map_err(|_| StoreError::InvalidSnapshot("revision out of range".into()))?;
+        let attempted_revision = snapshot.revision;
         let saved = sqlx::query_scalar::<_, i64>(
             "INSERT INTO world_state (id, revision, saved_at, state) \
              VALUES (1, $1, to_timestamp($2::DOUBLE PRECISION / 1000.0), $3) \
@@ -110,7 +113,7 @@ impl WorldStore for PgWorldStore {
         )
         .bind(revision)
         .bind(snapshot.saved_at_ms)
-        .bind(Json(snapshot.state))
+        .bind(snapshot.state)
         .fetch_optional(&self.pool)
         .await?;
         if saved.is_some() {
@@ -121,7 +124,7 @@ impl WorldStore for PgWorldStore {
             .await?;
         Err(StoreError::RevisionConflict {
             stored: stored.and_then(|value| u64::try_from(value).ok()),
-            attempted: snapshot.revision,
+            attempted: attempted_revision,
         })
     }
 
@@ -138,7 +141,7 @@ impl WorldStore for PgWorldStore {
         )
         .bind(revision)
         .bind(snapshot.saved_at_ms)
-        .bind(Json(snapshot.state))
+        .bind(snapshot.state)
         .execute(&self.pool)
         .await?;
         Ok(())

@@ -52,7 +52,8 @@ async fn postgres_bootstrap_persists_world_and_restarts() {
 
     let initial = store.load().await.expect("load").expect("persisted row");
     assert_eq!(initial.revision, 1);
-    assert_eq!(initial.state["schema_version"], 1);
+    let initial_value = initial.decoded_value().expect("decode persisted snapshot");
+    assert_eq!(initial_value["schema_version"], 2);
 
     let first_app = build_router(first_state.clone());
     let health = send_json(&first_app, Method::GET, "/api/health", &[], None).await;
@@ -65,7 +66,10 @@ async fn postgres_bootstrap_persists_world_and_restarts() {
     assert_eq!(first_revision, 2);
     let persisted = store.load().await.expect("load").expect("persisted row");
     assert_eq!(persisted.revision, first_revision);
-    assert_eq!(persisted.state["revision"], first_revision);
+    let persisted_value = persisted
+        .decoded_value()
+        .expect("decode persisted snapshot");
+    assert_eq!(persisted_value["revision"], first_revision);
 
     drop(first_app);
     drop(first_state);

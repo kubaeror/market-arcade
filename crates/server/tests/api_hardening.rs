@@ -353,10 +353,11 @@ async fn slow_mutation_commit_is_not_cancelled_by_read_timeout() {
     );
     assert!(!state.last_persistence_failed.load(Ordering::SeqCst));
     let stored = store.peek().await.expect("snapshot stored");
+    let stored_value = stored.decoded_value().expect("decode snapshot stored");
     let world = state.world.lock().await;
     assert_eq!(stored.revision, world.revision);
     assert_eq!(
-        stored.state["profiles"].as_array().map(|profiles| profiles
+        stored_value["profiles"].as_array().map(|profiles| profiles
             .iter()
             .any(|profile| profile["name"] == "Slow Alice")),
         Some(true)
@@ -819,7 +820,8 @@ async fn lazy_pedigree_get_commit_is_not_cancelled_by_read_timeout() {
     assert!(instance.provenance.backfilled);
     assert!(instance.provenance.activated_at_ms.is_some());
     assert_eq!(
-        stored.state["inventory"]["instances"][&instance_id]["provenance"]["backfilled"],
+        stored.decoded_value().expect("decode stored snapshot")["inventory"]["instances"]
+            [&instance_id]["provenance"]["backfilled"],
         json!(true)
     );
     drop(world);

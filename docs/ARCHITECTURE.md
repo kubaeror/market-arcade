@@ -25,7 +25,7 @@ server  (Axum REST/SSE, sessions, CLI/admin, thin transport)
 | --- | --- | --- |
 | `crates/domain` | Zero-I/O vocabulary and parsing: `Money` (i64 cents), `Bps`/`Micro` checked integer math, seeded `RngState`/`StreamRng`, enums (`Difficulty`, `Wallet`, `Venue`, `ContactId`, lock/objective/venue kinds), catalog/content/pricebook/games JSON schemas and validators, structured `DomainError`. No filesystem or network access. | `money.rs`, `rng.rs`, `catalog.rs`, `pricebook.rs`, `games.rs`, `config.rs`, `content/` (config, contacts, quests, events, office, firms schema), `enums/`, `error.rs` |
 | `crates/engine` | Pure deterministic game systems over one serializable `World`. All economic rules, matching, valuation, progression, bots and world events live here; every mutation is a public engine operation returning typed results/errors. | `world/` (`init.rs` world rules + initialization, `profiles.rs`, `session.rs`, `codes.rs`, `mod.rs`), `market/` (book/orders/ladder/iceberg/basket/matching/settlement/valuation hooks, candles, tape), `vault/` (pricing, intake, meta, promos, house, checkout, buyback, seed), `inventory/` (instances/stacks/escrow/locks/lockers/moves/rules/watchlist), `items/` (containers, trade-up, stickers, provenance/certification), `exchange/` (offers/OTC/partners/trade inventory query/shop trade, rich seed/backfill), `wanted/`, `quiet/` (books/indications/deals/leak/tick), `lots/` (bundle/auction/liquidation settlement), `contacts.rs`, `progression/` (contacts/trust/perks, campaign/paths, quests evaluators/rewards, achievements, Armory, events), `world_events/` (director/calendar/macro, news/Gazette/wires/rumors, rivals/challenges, analyst, leagues), `predictions/` (CPMM/tick/resolve/trade), `credit/` (Lombard/accrual/margin/liquidation), `office/`, `games/` (catalog, state, cases, upgrader, battles, results, progression, leaderboards, alerts, prizes, read_models, validation, value), `sim.rs` + `sim/` (bots, regimes/whale/float, catch-up, offline report, watchlist), `mib.rs`, `tape.rs`, `valuation*.rs`, `venues*.rs`, `catalog_index.rs`, `subsystems.rs`, `profile.rs`, `ledger.rs`, `codes.rs`, `error.rs` |
-| `crates/persistence` | Versioned JSONB world snapshot store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`, `acquire_writer_guard`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state JSONB)`; `PgWriterLock` / `WriterGuard` enforce one PostgreSQL writer via a fixed database-scoped session advisory lock on a dedicated pooled connection held for the process lifetime (health probe/keepalive, release/close-on-drop). Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `db.rs`, `postgres.rs`, `store.rs`, `writer_lock.rs`, `migrations/`, `error.rs` |
+| `crates/persistence` | Versioned compact snapshot store and SQLx migrations: `WorldStore` trait (`load`, optimistic `save`, atomic unconditional `replace` for operator reset, `clear`, `seed`, `acquire_writer_guard`) with `PgWorldStore` and explicit `MemoryWorldStore`; single row `world_state(id=1, revision, saved_at, state BYTEA)` storing the deterministic compressed snapshot envelope; `codec.rs` owns the `V730SNAP` format header (envelope format/schema version, revision, lengths, FNV-1a fingerprint, CRC-32 checksum, zstd payload); `PgWriterLock` / `WriterGuard` enforce one PostgreSQL writer via a fixed database-scoped session advisory lock on a dedicated pooled connection held for the process lifetime (health probe/keepalive, release/close-on-drop). Store implementations do not decide boot fallback; fail-closed startup lives in `crates/server/src/bootstrap.rs`. | `codec.rs`, `db.rs`, `postgres.rs`, `store.rs`, `writer_lock.rs`, `migrations/`, `error.rs` |
 | `crates/server` | Thin Axum transport: fail-closed bootstrap (a configured `DATABASE_URL` must connect, acquire the exclusive writer guard and migrate or startup aborts; `MemoryWorldStore` only without `DATABASE_URL` plus explicit `ALLOW_MEMORY_STORE=1` dev/E2E opt-in and has no cross-process guard), env validation/config (`config.rs`), runtime hardening (`hardening.rs`), structured logs/request IDs/access logs and public `/api/metrics` + `/api/client-errors` (`observability.rs`, `trace.rs`), wiring, signed `vault_session` cookie sessions, virtual-clock ticker/idle watchdog/deferred catch-up worker, writer-lock keepalive, off-lock snapshot serialization and coalesced tick persistence (`snapshot.rs`), revisioned SSE hub with epoch IDs/replay/resync (`sse.rs`), static `/images/*`, optional offline PriceBook loader (`pricebook.rs`; fail-closed validation, no network, no hot reload), operator Bearer auth, structured `ApiError` envelopes, DTO/views, operator CLI helpers (`serve`/`migrate`/`reset`; `reset` takes the same writer lock), optional `TEST_HELPERS=1` routes. No game rules. | `main.rs`, `admin.rs`, `bootstrap.rs`, `pricebook.rs`, `config.rs`, `hardening.rs`, `observability.rs`, `trace.rs`, `app.rs`, `state.rs`, `snapshot.rs`, `clock.rs`, `session.rs`, `sse.rs`, `operator_auth.rs`, `media.rs`, `error.rs`, `extract.rs`, `views.rs`, `dto/`, `routes/` (one module per domain: market, market_data, vault, inventory, items, exchange, wanted, quiet, lots, contacts, quests, armory, calendar, news, rivals, analyst, league, predictions, credit, office, sim, games, operator, world, profiles, portfolio, session, codes, health, metrics, client_errors, test_helpers) |
 | `crates/importer` | Developer/runtime-free tooling: CS2 catalog builder and image cache, content pack generator, PriceBook offline importer/validator (`import-pricebook`, `validate-pricebook`; see `docs/PRICEBOOK.md`), games artifact generator/validator/docs (`gen-games`, `validate-games`; see `docs/GAMES.md`), validators (`validate`, `validate-content`), docs generators, and the headless balance harness (`harness`). Network access exists only in `import-catalog` and `import-pricebook`. | `import.rs`, `source.rs`, `selection.rs`, `builder/`, `pricing.rs`, `drop_tables.rs`, `images.rs`, `fetch.rs`, `pricebook.rs`, `games/` (blueprint/generate/validate/docs/progression), `docs.rs`, `validate/`, `content/` (generate/validate), `harness/` (agent/stress/report) |
 | `web/` | Frontend (Tasks 13–17) React 19 + TypeScript + Vite + Tailwind v4 + TanStack Query + React Router; renders API data only, formats USD on the client, SSE live updates, route-level code splitting. Pages for Market, VAULT730, Inventory/Container Bay/Lockers/Trade-Up/Stickers/Provenance, Exchange/Wanted/Quiet/Lot House, Network/Quests/Paths/Jobs/Armory, Predictions/Credit/Office, Newsroom/Gazette/Wires, Portfolio/League/Rivals/Analyst, Screener/Journal/Replay, Games Arcade (hub/cases/upgrader/battles/history/progression/leaderboards), Operator Control Room and Offline Report. Vitest component tests in `web/src/`, Playwright specs in `web/e2e/`. | `web/src/` |
@@ -297,7 +297,8 @@ synthetic baseline only for genuinely unmaterialized SKUs.
   `GamesState::validate_invariants` checks bounds, monotonic record serials,
   unique ids, non-negative values, preference/claim shapes and record byte
   budgets on snapshot load (`validate_against_catalog` calls
-  `validate_stored_game_refs`). `WORLD_SCHEMA_VERSION` stays `1` with no
+  `validate_stored_game_refs`). `WORLD_SCHEMA_VERSION` is `2` (T46 compact
+  snapshot format; games fields remain additive under serde defaults/hydration)
   migration; legacy snapshots without a `games` field decode to empty state and
   serialize byte-identically (empty games usage never changes the golden
   snapshot), while hydrated/restarted worlds reattach the transient catalog.
@@ -367,19 +368,54 @@ synthetic baseline only for genuinely unmaterialized SKUs.
 ### Snapshot schema versioning and migrations
 
 - **Ownership and version:** `engine::world::snapshot` owns
-  `WORLD_SCHEMA_VERSION` (currently `1`), `SNAPSHOT_MIGRATIONS` (ordered
-  `SnapshotMigrationStep { from, to, name, migrate }` entries, currently
-  empty), `migrate_snapshot` and the optional `World::snapshot_meta`
+  `WORLD_SCHEMA_VERSION` (currently `2`), `OLDEST_SUPPORTED_SCHEMA_VERSION`
+  (`1`), `SNAPSHOT_MIGRATIONS` (ordered `SnapshotMigrationStep { from, to,
+  name, migrate }` entries; currently the single contiguous `v1_to_v2` step),
+  `migrate_snapshot` and the optional `World::snapshot_meta`
   (`SnapshotMetadata`). The persisted `schema_version` field is checked
-  before deserialization.
+  before deserialization. Persistence independently owns the envelope codec
+  (`crates/persistence/src/codec.rs`, envelope format version `1`, zstd
+  codec id `1`, magic `V730SNAP`); the envelope carries the snapshot schema
+  version, revision, uncompressed/compressed lengths, FNV-1a fingerprint and
+  CRC-32 checksum. `StoredWorld.state` holds encoded envelope bytes and the
+  PostgreSQL row stores them in `BYTEA`.
+- **Envelope codec and SQL column migration:** `persistence::codec` encodes
+  deterministic canonical JSON (`serde_json::to_vec`) into a `V730SNAP`
+  header (`52` bytes: magic, envelope format version `1`, zstd codec id `1`,
+  flags `0`, snapshot schema version, revision, uncompressed length,
+  compressed length, FNV-1a fingerprint, CRC-32 checksum) plus a fixed-level
+  zstd payload; re-encoding the same snapshot is byte-identical and no
+  timestamps/random headers are included. Decoding validates header/length
+  bounds (`512 MiB` uncompressed / `128 MiB` compressed), checksum, zstd
+  stream, uncompressed length, fingerprint, JSON shape, header/payload schema
+  and revision consistency, and returns structured `StoreError::SnapshotCodec`
+  errors without panicking. SQLx migration
+  `crates/persistence/migrations/0002_world_state_bytes.sql` implements the
+  approved full-wipe policy for the column change: it deletes any existing
+  legacy JSONB row, drops the JSONB `state` column, and adds `state BYTEA NOT
+  NULL CHECK (octet_length(state) > 0)`; fresh installs run `0001` then
+  `0002` with an empty table. Snapshot schema v1 JSON remains decodable via
+  the engine migration (`v1_to_v2`) for fixture/codec tests, while legacy raw
+  JSONB rows are not converted by the SQL migration.
 - **Migration behavior:** `migrate_snapshot` is deterministic and pure.
   Current-version snapshots pass through unchanged; older versions apply
   contiguous `N -> N+1` steps in order (updating `schema_version` after each
-  step); future versions fail with `DomainError::UnsupportedSchema` mapped to
-  `WorldError::Domain`; snapshots with missing, invalid or zero
-  `schema_version` fail with a clear `WorldError::Snapshot` error (the stored
-  format has always included `schema_version` since v1). Malformed payloads
-  fail at decode with a structured snapshot error. `World::from_snapshot_value`
+  step). The `v1_to_v2` step (T46 compact snapshot schema bump) drops legacy
+  derived `catalog` and `market.seeds` maps that are already ignored by serde
+  and rebuilt by hydration, producing the canonical v2 shape. Future versions
+  fail with `DomainError::UnsupportedSchema` mapped to `WorldError::Domain`;
+  snapshots with missing, invalid or zero `schema_version` fail with a clear
+  `WorldError::Snapshot` error (the stored format has always included
+  `schema_version` since v1). Malformed payloads fail at decode with a
+  structured snapshot error. The envelope codec rejects truncated headers,
+  bad magic, unknown envelope format/codec/flags, unknown snapshot schema
+  versions outside `OLDEST_SUPPORTED_SCHEMA_VERSION..=WORLD_SCHEMA_VERSION`,
+  header/payload schema or revision mismatches, payload length mismatches
+  and trailing bytes, declared/actual lengths above the `512 MiB`
+  uncompressed / `128 MiB` compressed decompression-bomb bounds, CRC-32
+  checksum corruption, zstd corruption, FNV-1a fingerprint mismatch and
+  invalid JSON with structured `StoreError::SnapshotCodec(CodecError)` values;
+  decoding never panics. `World::from_snapshot_value`
   also validates lightweight intrinsic invariants (positive tick/locks,
   ascending speed presets including 1, offline speed 1, heartbeat bounds,
   required difficulties, unique profile ids, active-session profile/speed
@@ -454,13 +490,17 @@ synthetic baseline only for genuinely unmaterialized SKUs.
   market `seeds` fields decode with those fields ignored and hydrate the same
   way.
 - **Golden fixtures:** `crates/engine/tests/fixtures/snapshots/` contains
-  `v1_current.json` (canonical current-schema world with metadata, omitting
-  derived catalog/seeds),
+  `v2_current.json` (canonical current-schema world with metadata, omitting
+  derived catalog/seeds), `v1_pre_bump.json` (pre-v2 golden exercising the
+  `v1_to_v2` migration, legacy derived-map removal and hydration),
   `legacy_v1_minimal.json` (pre-metadata/newer-field snapshot exercising
   serde defaults and hydration), `future_v99.json` (future version rejection),
   `malformed_missing_version.json` and `malformed_v1_truncated.json`.
   Tests: `crates/engine/tests/snapshot_migrations.rs`,
-  `crates/server/tests/api_snapshot_migrations.rs` and domain parser tests.
+  `crates/persistence/tests/codec.rs` (golden/full/legacy codec roundtrip,
+  corruption/bomb errors, deterministic re-encode and synthetic 1k/2k account
+  compressed size budgets below 32 MiB), `crates/server/tests/api_snapshot_migrations.rs`
+  and domain parser tests.
 - **Version bump procedure:** additive optional fields with `#[serde(default)]`
   plus hydration do **not** require a version bump. Bump
   `WORLD_SCHEMA_VERSION` and add a contiguous `from -> to` step to
@@ -475,9 +515,11 @@ synthetic baseline only for genuinely unmaterialized SKUs.
   snapshots; restore the pre-upgrade dump to roll back). Coordinate snapshot
   field additions with persistence lifecycle changes (atomicity/catch-up).
   Any additive field that is serialized in the canonical snapshot changes
-  `v1_current.json`'s roundtrip shape: regenerate the current golden fixture
-  (and add a legacy fixture missing the field if hydration/default behavior
-  matters) even when no schema-version bump is needed.
+  the current golden fixture's roundtrip shape (now `v2_current.json`):
+  regenerate the current golden fixture (and add a legacy fixture missing the
+  field if hydration/default behavior matters) even when no schema-version
+  bump is needed. Envelope format changes bump `SNAPSHOT_FORMAT_VERSION` in
+  `crates/persistence/src/codec.rs` independently of `WORLD_SCHEMA_VERSION`.
 
 ### Runtime data validation
 
@@ -1171,7 +1213,7 @@ The implementation plan §0.3 and SDD ledger rulings apply across all tasks:
 - **R1 (§0.3)**: Modular monolith — one `api` container hosts Axum plus the
   in-process engine behind a Tokio mutex; `engine` remains a pure crate with no
   HTTP/DB dependencies so a later process split is mechanical. PostgreSQL 18
-  JSONB snapshot + single service (no TimescaleDB/Valkey). REST + SSE instead of
+  compact compressed `BYTEA` snapshot envelope + single service (no TimescaleDB/Valkey). REST + SSE instead of
   WebSocket. Full catalog (17,969 base items across 17 categories, 38,330 SKUs, 473
   containers) with cached WebP images.
 - **R2**: Task 5 owns inventory instance/stack primitives, escrow and locks;

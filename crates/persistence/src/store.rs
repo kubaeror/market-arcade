@@ -3,31 +3,55 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use engine::world::World;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
+use crate::codec::{
+    decode_snapshot_value, decode_world_snapshot, encode_snapshot_envelope, inspect_snapshot,
+};
 use crate::error::StoreError;
 use crate::writer_lock::WriterGuard;
 
 /// One persisted world snapshot row.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// `state` is the deterministic compressed snapshot envelope produced by
+/// [`crate::codec`], stored as PostgreSQL `BYTEA` or in-memory bytes. The
+/// remaining fields mirror validated envelope header metadata so callers and
+/// stores can inspect format size/version/fingerprint without decompressing.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredWorld {
     /// Optimistic revision of the world state.
     pub revision: u64,
     /// Real UTC timestamp (milliseconds) when the snapshot was saved.
     pub saved_at_ms: i64,
-    /// Serialized engine `World` JSON.
-    pub state: Value,
+    /// Encoded compressed snapshot envelope bytes.
+    pub state: Vec<u8>,
+    /// Envelope format version (`codec::SNAPSHOT_FORMAT_VERSION`).
+    pub format_version: u16,
+    /// Compression codec id (`codec::SNAPSHOT_CODEC_ZSTD`).
+    pub codec: u8,
+    /// Snapshot schema version embedded in the header.
+    pub schema_version: u32,
+    /// Uncompressed canonical JSON length in bytes.
+    pub uncompressed_bytes: u64,
+    /// FNV-1a 64-bit fingerprint of the uncompressed canonical JSON.
+    pub fingerprint: u64,
+    /// CRC-32 checksum of the compressed payload.
+    pub checksum: u32,
 }
 
 impl StoredWorld {
     /// Builds a stored snapshot from a serialized world value, reading the
-    /// optimistic revision from the snapshot itself.
+    /// optimistic revision from the snapshot itself and encoding the compact
+    /// deterministic envelope.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::InvalidSnapshot`] when `state` has no positive
-    /// integer `revision`.
+    /// integer `revision`, or a structured [`StoreError::SnapshotCodec`] error
+    /// when the value cannot be encoded.
+    #[allow(clippy::needless_pass_by_value)]
     pub fn from_world_value(state: Value, saved_at_ms: i64) -> Result<Self, StoreError> {
         let revision = state
             .get("revision")
@@ -36,11 +60,79 @@ impl StoredWorld {
             .ok_or_else(|| {
                 StoreError::InvalidSnapshot("snapshot has no positive integer revision".into())
             })?;
+        let (encoded, meta) = encode_snapshot_envelope(&state)?;
         Ok(Self {
             revision,
             saved_at_ms,
-            state,
+            state: encoded,
+            format_version: meta.format_version,
+            codec: meta.codec,
+            schema_version: meta.schema_version,
+            uncompressed_bytes: meta.uncompressed_len,
+            fingerprint: meta.fingerprint,
+            checksum: meta.checksum,
         })
+    }
+
+    /// Builds a stored snapshot directly from an engine [`World`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidSnapshot`] when serialization fails or a
+    /// structured codec error when the envelope cannot be encoded.
+    pub fn from_world(world: &World, saved_at_ms: i64) -> Result<Self, StoreError> {
+        let state = world
+            .to_snapshot_value()
+            .map_err(|err| StoreError::InvalidSnapshot(err.to_string()))?;
+        Self::from_world_value(state, saved_at_ms)
+    }
+
+    /// Rebuilds a stored snapshot from persisted envelope bytes, validating
+    /// header format/codec/schema/size/length/checksum metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns a structured [`StoreError::SnapshotCodec`] error when the
+    /// envelope is corrupt, truncated or uses an unsupported format/schema.
+    pub fn from_encoded(state: Vec<u8>, saved_at_ms: i64) -> Result<Self, StoreError> {
+        let meta = inspect_snapshot(&state)?;
+        Ok(Self {
+            revision: meta.revision,
+            saved_at_ms,
+            state,
+            format_version: meta.format_version,
+            codec: meta.codec,
+            schema_version: meta.schema_version,
+            uncompressed_bytes: meta.uncompressed_len,
+            fingerprint: meta.fingerprint,
+            checksum: meta.checksum,
+        })
+    }
+
+    /// Decodes this snapshot into its raw JSON value (no schema migration).
+    ///
+    /// # Errors
+    ///
+    /// Returns a structured codec error when the envelope/payload is corrupt.
+    pub fn decoded_value(&self) -> Result<Value, StoreError> {
+        decode_snapshot_value(&self.state)
+    }
+
+    /// Decodes this snapshot into a hydrated [`World`] with ordered schema
+    /// migrations and invariant validation applied.
+    ///
+    /// # Errors
+    ///
+    /// Returns a structured codec error or [`StoreError::InvalidSnapshot`]
+    /// when the payload is not a valid world.
+    pub fn decoded_world(&self) -> Result<World, StoreError> {
+        decode_world_snapshot(&self.state)
+    }
+
+    /// Compressed stored payload bytes (including envelope header).
+    #[must_use]
+    pub fn stored_bytes(&self) -> u64 {
+        u64::try_from(self.state.len()).unwrap_or(u64::MAX)
     }
 }
 
@@ -173,17 +265,23 @@ mod tests {
     use crate::error::StoreError;
 
     fn snapshot(revision: u64) -> StoredWorld {
-        StoredWorld::from_world_value(json!({ "revision": revision }), 1000).unwrap()
+        StoredWorld::from_world_value(
+            json!({ "schema_version": engine::world::WORLD_SCHEMA_VERSION, "revision": revision }),
+            1000,
+        )
+        .unwrap()
     }
 
     #[tokio::test]
     async fn roundtrip_and_clear() {
         let store = MemoryWorldStore::new();
         assert!(store.load().await.unwrap().is_none());
-        store.save(snapshot(2)).await.unwrap();
+        let expected = snapshot(2);
+        store.save(expected.clone()).await.unwrap();
         let loaded = store.load().await.unwrap().unwrap();
         assert_eq!(loaded.revision, 2);
-        assert_eq!(loaded.state, json!({ "revision": 2 }));
+        assert_eq!(loaded.state, expected.state);
+        assert_eq!(loaded.decoded_value().unwrap()["revision"], json!(2));
         store.clear().await.unwrap();
         assert!(store.load().await.unwrap().is_none());
     }
@@ -203,11 +301,17 @@ mod tests {
     #[tokio::test]
     async fn checkpoint_save_allows_equal_revision_without_weakening_save() {
         let store = MemoryWorldStore::new();
-        let mut first = snapshot(5);
-        first.state = serde_json::json!({"revision": 5, "progress": 1});
+        let first = StoredWorld::from_world_value(
+            json!({ "schema_version": engine::world::WORLD_SCHEMA_VERSION, "revision": 5, "progress": 1 }),
+            1000,
+        )
+        .unwrap();
         store.save(first).await.unwrap();
-        let mut checkpoint = snapshot(5);
-        checkpoint.state = serde_json::json!({"revision": 5, "progress": 2});
+        let checkpoint = StoredWorld::from_world_value(
+            json!({ "schema_version": engine::world::WORLD_SCHEMA_VERSION, "revision": 5, "progress": 2 }),
+            1000,
+        )
+        .unwrap();
         store.save_checkpoint(checkpoint.clone()).await.unwrap();
         let loaded = store.load().await.unwrap().unwrap();
         assert_eq!(loaded.revision, 5);

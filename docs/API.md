@@ -953,6 +953,7 @@ released before the response is built; no game state is mutated.
     "last_serialize_ms": 2,
     "last_store_save_ms": 11,
     "last_serialized_bytes": 248320,
+    "last_stored_bytes": 57012,
     "last_save_lock_wait_ms": 0,
     "max_save_lock_wait_ms": 4,
     "last_world_lock_wait_ms": 0,
@@ -994,6 +995,9 @@ released before the response is built; no game state is mutated.
   `tick_persist_*`, lock wait/hold and serialization/store-duration fields
   expose the full bounded tick-coalescing and readiness persistence counters
   (same source as `AppState::persistence_metrics()`).
+  `last_serialized_bytes` is the uncompressed canonical JSON length and
+  `last_stored_bytes` is the compressed encoded snapshot envelope length
+  persisted to `world_state.state`.
 - `sse.subscribers` and `sse.connections_total` come from the SSE hub
   (`SseHub::subscriber_count()`/`connections_total()`), not the legacy raw
   broadcast channel; `resyncs_total` counts emitted `resync_required` events,
@@ -2109,7 +2113,7 @@ Operator summary of the single world.
 ```json
 {
   "revision": 5,
-  "schema_version": 1,
+  "schema_version": 2,
   "seed": 730,
   "world_time_ms": 1766210000000,
   "created_at_ms": 1766210000000,
@@ -4797,10 +4801,11 @@ state, value contracts, snapshot compatibility and cleanup semantics live in
   different canonical body returns `409 idempotency_key_reused`. All request
   DTOs/engine request structs use `#[serde(deny_unknown_fields)]`: unknown
   fields return `422 invalid_request` (never `invalid_upgrade_plan`).
-- **Legacy snapshots:** `WORLD_SCHEMA_VERSION` remains `1`. Persisted games
-  state is omitted while empty, so legacy snapshots without games usage stay
-  byte-identical and decode with empty games state; denormalized history/feed
-  remains readable without the artifact.
+- **Legacy snapshots:** `WORLD_SCHEMA_VERSION` is `2` (T46 compact snapshot
+  schema; v1 snapshots migrate via `SNAPSHOT_MIGRATIONS`). Persisted games
+  state is omitted while empty, so snapshots without games usage stay
+  byte-identical at the JSON layer and decode with empty games state;
+  denormalized history/feed remains readable without the artifact.
 
 ### Public reads and cache contract
 
@@ -5542,8 +5547,15 @@ read via `GET /api/offline-report`.
   returning speed to x1, persisting and broadcasting an `idle_timeout` session
   event.
 - **Persistence:** PostgreSQL `world_state` table (single row `id = 1` with
-  `revision BIGINT`, `saved_at TIMESTAMPTZ`, `state JSONB`), migrations
-  embedded and run at startup. Normal saves are serialized and use an
+  `revision BIGINT`, `saved_at TIMESTAMPTZ`, `state BYTEA` holding the
+  deterministic compressed `V730SNAP` snapshot envelope from
+  `persistence::codec`: magic, envelope format version, zstd codec, snapshot
+  schema version, revision, uncompressed/compressed lengths, FNV-1a
+  fingerprint and CRC-32 checksum), migrations embedded and run at startup.
+  `StoredWorld.state` is encoded envelope bytes; malformed/truncated/bad
+  checksum/bad magic/unknown version or schema/decompression-bomb payloads
+  fail with structured `StoreError::SnapshotCodec` errors. Normal saves are
+  serialized and use an
   optimistic revision check (`WHERE world_state.revision < EXCLUDED.revision`);
   catch-up progress checkpoints persist revision-neutrally (same row revision
   while updating progress/time snapshot bookkeeping, never bumping

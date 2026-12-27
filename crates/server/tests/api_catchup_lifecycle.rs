@@ -39,6 +39,10 @@ async fn get(app: &Router, uri: &str) -> common::TestResponse {
     common::send_json(app, Method::GET, uri, &[], None).await
 }
 
+fn stored_value(stored: &StoredWorld) -> Value {
+    stored.decoded_value().expect("decode stored snapshot")
+}
+
 async fn wait_until(
     app: &Router,
     state: &AppState,
@@ -231,10 +235,11 @@ async fn bounded_startup_recovery_worker_completes_to_final_snapshot() {
     );
     let stored = store.peek().await.expect("final snapshot");
     assert_eq!(stored.revision, revision);
-    assert_eq!(stored.state["revision"], json!(revision));
-    assert_eq!(stored.state["active_session"], Value::Null);
-    assert_eq!(stored.state["catchup_progress"], Value::Null);
-    assert_eq!(stored.state["ticks_processed"], json!(total_ticks));
+    let value = stored_value(&stored);
+    assert_eq!(value["revision"], json!(revision));
+    assert_eq!(value["active_session"], Value::Null);
+    assert_eq!(value["catchup_progress"], Value::Null);
+    assert_eq!(value["ticks_processed"], json!(total_ticks));
 }
 
 #[tokio::test]
@@ -320,20 +325,15 @@ async fn shutdown_drains_catchup_worker_before_final_snapshot_and_resumes() {
     assert!(saved_revision >= pre_revision);
     let stored = store.peek().await.expect("persisted cancelled snapshot");
     assert_eq!(stored.revision, saved_revision);
-    assert_eq!(stored.state["revision"], json!(saved_revision));
-    assert_eq!(stored.state["active_session"]["catching_up"], true);
+    let value = stored_value(&stored);
+    assert_eq!(value["revision"], json!(saved_revision));
+    assert_eq!(value["active_session"]["catching_up"], true);
+    assert_eq!(value["active_session"]["id"], json!(session_id.as_str()));
     assert_eq!(
-        stored.state["active_session"]["id"],
-        json!(session_id.as_str())
-    );
-    assert_eq!(
-        stored.state["catchup_progress"]["processed_ticks"],
+        value["catchup_progress"]["processed_ticks"],
         json!(processed)
     );
-    assert_eq!(
-        stored.state["catchup_progress"]["total_ticks"],
-        json!(total_ticks)
-    );
+    assert_eq!(value["catchup_progress"]["total_ticks"], json!(total_ticks));
     // No stale overwrite: a repeated save is a no-op and the stored snapshot
     // remains the same revision.
     assert_eq!(
@@ -375,12 +375,10 @@ async fn shutdown_drains_catchup_worker_before_final_snapshot_and_resumes() {
         );
     }
     let stored_after_resume = store.peek().await.expect("resumed snapshot");
-    assert_eq!(stored_after_resume.state["active_session"], Value::Null);
-    assert_eq!(stored_after_resume.state["catchup_progress"], Value::Null);
-    assert_eq!(
-        stored_after_resume.state["ticks_processed"],
-        json!(total_ticks)
-    );
+    let value = stored_value(&stored_after_resume);
+    assert_eq!(value["active_session"], Value::Null);
+    assert_eq!(value["catchup_progress"], Value::Null);
+    assert_eq!(value["ticks_processed"], json!(total_ticks));
 }
 
 #[tokio::test]
@@ -435,11 +433,9 @@ async fn bootstrap_resumes_deferred_recovery_with_strictly_newer_revision() {
         stored.revision > before.revision,
         "partial resume must persist a strictly newer revision"
     );
-    assert_eq!(stored.state["revision"], json!(stored.revision));
-    assert_eq!(
-        stored.state["catchup_progress"]["processed_ticks"],
-        json!(5)
-    );
+    let value = stored_value(&stored);
+    assert_eq!(value["revision"], json!(stored.revision));
+    assert_eq!(value["catchup_progress"]["processed_ticks"], json!(5));
     shutdown_background_tasks(&state, Vec::new()).await;
 }
 
@@ -522,9 +518,10 @@ async fn bootstrap_persists_synchronously_completed_pending_recovery() {
             stored.revision > before.revision,
             "completed pending recovery must persist a newer revision"
         );
-        assert_eq!(stored.state["revision"], json!(stored.revision));
-        assert_eq!(stored.state["active_session"], Value::Null);
-        assert_eq!(stored.state["catchup_progress"], Value::Null);
+        let value = stored_value(&stored);
+        assert_eq!(value["revision"], json!(stored.revision));
+        assert_eq!(value["active_session"], Value::Null);
+        assert_eq!(value["catchup_progress"], Value::Null);
         assert_eq!(
             state.last_saved_revision.load(Ordering::SeqCst),
             stored.revision
@@ -585,8 +582,9 @@ async fn bootstrap_persists_synchronously_completed_pending_recovery() {
         assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.json);
         let after_mutation = store.peek().await.expect("stored after mutation");
         assert!(after_mutation.revision > stored.revision);
-        assert_eq!(after_mutation.state["active_session"], Value::Null);
-        assert_eq!(after_mutation.state["catchup_progress"], Value::Null);
+        let after_value = stored_value(&after_mutation);
+        assert_eq!(after_value["active_session"], Value::Null);
+        assert_eq!(after_value["catchup_progress"], Value::Null);
 
         shutdown_background_tasks(&state, Vec::new()).await;
         let final_revision = state.persist_world().await.expect("final save");
@@ -666,9 +664,10 @@ async fn checkpoint_persistence_preserves_revision_and_tape_parity() {
     assert!(final_value["tape"]["entries"].is_array());
     let stored = store.peek().await.expect("stored final parity snapshot");
     assert_eq!(stored.revision, final_revision);
-    assert_eq!(stored.state["revision"], json!(final_revision));
-    assert_eq!(stored.state["active_session"], Value::Null);
-    assert_eq!(stored.state["catchup_progress"], Value::Null);
+    let stored_state = stored_value(&stored);
+    assert_eq!(stored_state["revision"], json!(final_revision));
+    assert_eq!(stored_state["active_session"], Value::Null);
+    assert_eq!(stored_state["catchup_progress"], Value::Null);
     let expected_time = base_time
         + i64::try_from(total_ticks)
             .unwrap_or(i64::MAX)
@@ -774,9 +773,10 @@ async fn worker_chains_restart_phases_and_shutdown_drains_restart_offline() {
         .await
         .expect("stored restart offline checkpoint");
     assert_eq!(checkpoint.revision, pre_checkpoint_revision);
-    assert_eq!(checkpoint.state["active_session"], Value::Null);
+    let checkpoint_state = stored_value(&checkpoint);
+    assert_eq!(checkpoint_state["active_session"], Value::Null);
     assert_eq!(
-        checkpoint.state["catchup_progress"]["origin"],
+        checkpoint_state["catchup_progress"]["origin"],
         "restart_offline"
     );
     assert!(before.revision <= checkpoint.revision);
@@ -811,10 +811,11 @@ async fn worker_chains_restart_phases_and_shutdown_drains_restart_offline() {
     };
     let stored_final = store.peek().await.expect("stored final resumed snapshot");
     assert_eq!(stored_final.revision, final_revision);
-    assert_eq!(stored_final.state["active_session"], Value::Null);
-    assert_eq!(stored_final.state["catchup_progress"], Value::Null);
+    let stored_final_state = stored_value(&stored_final);
+    assert_eq!(stored_final_state["active_session"], Value::Null);
+    assert_eq!(stored_final_state["catchup_progress"], Value::Null);
     assert_eq!(
-        stored_final.state["ticks_processed"],
+        stored_final_state["ticks_processed"],
         json!(12 + offline_total)
     );
 }

@@ -39,16 +39,16 @@ fn load_fixture(name: &str) -> Value {
 }
 
 #[test]
-fn current_v1_fixture_migrates_deterministically_and_roundtrips() {
-    let value = load_fixture("v1_current.json");
+fn current_v2_fixture_migrates_deterministically_and_roundtrips() {
+    let value = load_fixture("v2_current.json");
     assert_eq!(value["schema_version"], json!(WORLD_SCHEMA_VERSION));
 
-    let first = migrate_snapshot(value.clone()).expect("migrate current v1");
-    let second = migrate_snapshot(value.clone()).expect("migrate current v1 again");
+    let first = migrate_snapshot(value.clone()).expect("migrate current v2");
+    let second = migrate_snapshot(value.clone()).expect("migrate current v2 again");
     assert_eq!(first, second, "migration must be deterministic");
     assert_eq!(first, value, "current snapshots are preserved verbatim");
 
-    let world = World::from_snapshot_value(first).expect("decode current v1 fixture");
+    let world = World::from_snapshot_value(first).expect("decode current v2 fixture");
     assert_eq!(world.schema_version, WORLD_SCHEMA_VERSION);
     let metadata = world
         .snapshot_meta
@@ -81,6 +81,36 @@ fn current_v1_fixture_migrates_deterministically_and_roundtrips() {
     );
     let decoded_again = World::from_snapshot_value(reserialized).expect("decode reserialized");
     assert_eq!(decoded_again, world);
+}
+
+#[test]
+fn pre_bump_v1_fixture_migrates_deterministically_to_v2() {
+    let value = load_fixture("v1_pre_bump.json");
+    assert_eq!(value["schema_version"], json!(1));
+    assert!(value.get("catalog").is_some());
+    assert!(value["market"].get("seeds").is_some());
+
+    let first = migrate_snapshot(value.clone()).expect("migrate v1 golden");
+    let second = migrate_snapshot(value.clone()).expect("migrate v1 golden again");
+    assert_eq!(first, second, "v1 -> v2 migration must be deterministic");
+    assert_eq!(first["schema_version"], json!(WORLD_SCHEMA_VERSION));
+    assert!(
+        first.get("catalog").is_none(),
+        "legacy derived catalog dropped"
+    );
+    assert!(
+        first["market"].get("seeds").is_none(),
+        "legacy derived seeds dropped"
+    );
+    let rerun = migrate_snapshot(first.clone()).expect("migrated v2 is a no-op");
+    assert_eq!(rerun, first);
+
+    let world = World::from_snapshot_value(first.clone()).expect("migrated v1 world decodes");
+    assert_eq!(world.schema_version, WORLD_SCHEMA_VERSION);
+    assert_eq!(world.revision, 7);
+    assert_eq!(world.catalog.skus.len(), 0);
+    let reserialized = world.to_snapshot_value().expect("serialize migrated world");
+    assert_eq!(reserialized["schema_version"], json!(WORLD_SCHEMA_VERSION));
 }
 
 #[test]
@@ -232,8 +262,18 @@ fn legacy_fixture_loads_defaults_hydrates_and_reports_missing_metadata() {
     let mut value = load_fixture("legacy_v1_minimal.json");
     assert!(value.get("snapshot_meta").is_none());
     value["catalog_schema_version"] = json!(0);
-    let migrated = migrate_snapshot(value.clone()).expect("legacy v1 is current schema version");
-    assert_eq!(migrated, value);
+    let migrated = migrate_snapshot(value.clone()).expect("legacy v1 migrates to v2");
+    let mut expected_migrated = value.clone();
+    expected_migrated["schema_version"] = json!(WORLD_SCHEMA_VERSION);
+    let mutated_expected = expected_migrated.as_object_mut().expect("legacy object");
+    mutated_expected.remove("catalog");
+    if let Some(market) = mutated_expected
+        .get_mut("market")
+        .and_then(Value::as_object_mut)
+    {
+        market.remove("seeds");
+    }
+    assert_eq!(migrated, expected_migrated);
     let mut world = World::from_snapshot_value(migrated).expect("decode legacy fixture");
 
     assert!(world.snapshot_meta.is_none());
@@ -339,17 +379,17 @@ fn malformed_fixtures_are_rejected_with_clear_errors() {
 
 #[test]
 fn invalid_snapshot_invariants_are_rejected() {
-    let mut zero_tick = load_fixture("v1_current.json");
+    let mut zero_tick = load_fixture("v2_current.json");
     zero_tick["rules"]["tick_ms"] = json!(0);
     let err = World::from_snapshot_value(zero_tick).expect_err("zero tick rejected");
     assert!(err.to_string().contains("tick_ms"), "{err}");
 
-    let mut zero_revision = load_fixture("v1_current.json");
+    let mut zero_revision = load_fixture("v2_current.json");
     zero_revision["revision"] = json!(0);
     let err = World::from_snapshot_value(zero_revision).expect_err("revision 0 rejected");
     assert!(err.to_string().contains("revision"), "{err}");
 
-    let mut bad_speed = load_fixture("v1_current.json");
+    let mut bad_speed = load_fixture("v2_current.json");
     bad_speed["rules"]["speed_presets"] = json!([1, 1]);
     let err = World::from_snapshot_value(bad_speed).expect_err("bad speed presets rejected");
     assert!(err.to_string().contains("speed_presets"), "{err}");

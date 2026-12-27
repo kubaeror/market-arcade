@@ -2542,7 +2542,7 @@
       }
     }
   },
-  "schema_version": 1,
+  "schema_version": 2,
   "seed": 730,
   "session_ended_at_ms": null,
   "snapshot_meta": {

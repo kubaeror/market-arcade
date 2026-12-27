@@ -154,6 +154,7 @@ struct PreparedWorld {
     fingerprint: u64,
     snapshot: StoredWorld,
     serialized_bytes: u64,
+    stored_bytes: u64,
     serialize_ms: u64,
     bumped_revision: bool,
 }
@@ -165,6 +166,7 @@ impl From<PreparedSnapshot> for PreparedWorld {
             fingerprint: prepared.fingerprint,
             snapshot: prepared.snapshot,
             serialized_bytes: prepared.serialized_bytes,
+            stored_bytes: prepared.stored_bytes,
             serialize_ms: prepared.serialize_ms,
             bumped_revision: prepared.bumped_revision,
         }
@@ -578,6 +580,7 @@ impl AppState {
                     revision,
                     duration_ms = self.persistence_metrics().last_save_duration_ms,
                     bytes = self.persistence_metrics().last_serialized_bytes,
+                    stored_bytes = self.persistence_metrics().last_stored_bytes,
                     "coalesced tick snapshot persisted"
                 );
             }
@@ -932,8 +935,11 @@ impl AppState {
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
-            self.persistence_stats
-                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            self.persistence_stats.record_prepared(
+                prepared.serialize_ms,
+                prepared.serialized_bytes,
+                prepared.stored_bytes,
+            );
             let store_start = Instant::now();
             let save_result = if prepared.revision == last_revision {
                 self.store.save_checkpoint(prepared.snapshot).await
@@ -1032,8 +1038,11 @@ impl AppState {
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
-            self.persistence_stats
-                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            self.persistence_stats.record_prepared(
+                prepared.serialize_ms,
+                prepared.serialized_bytes,
+                prepared.stored_bytes,
+            );
             let store_start = Instant::now();
             let save_result = if prepared.revision == last_revision {
                 self.store.save_checkpoint(prepared.snapshot).await
@@ -1117,8 +1126,11 @@ impl AppState {
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
-            self.persistence_stats
-                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            self.persistence_stats.record_prepared(
+                prepared.serialize_ms,
+                prepared.serialized_bytes,
+                prepared.stored_bytes,
+            );
             let store_start = Instant::now();
             let save_result = self.store.save(prepared.snapshot).await;
             self.persistence_stats
@@ -1271,8 +1283,11 @@ impl AppState {
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
-            self.persistence_stats
-                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            self.persistence_stats.record_prepared(
+                prepared.serialize_ms,
+                prepared.serialized_bytes,
+                prepared.stored_bytes,
+            );
             let world_time_ms = trial.world_time_ms;
             let store_start = Instant::now();
             let save_result = self.store.save(prepared.snapshot).await;
@@ -1486,8 +1501,11 @@ impl AppState {
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
-            self.persistence_stats
-                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            self.persistence_stats.record_prepared(
+                prepared.serialize_ms,
+                prepared.serialized_bytes,
+                prepared.stored_bytes,
+            );
             let store_start = Instant::now();
             let save_result = self.store.save(prepared.snapshot).await;
             self.persistence_stats
@@ -1568,8 +1586,11 @@ impl AppState {
             self.probe_writer_lock_writable().await?;
             let prepared = PreparedWorld::from(prepared);
             self.persistence_stats.record_attempt();
-            self.persistence_stats
-                .record_prepared(prepared.serialize_ms, prepared.serialized_bytes);
+            self.persistence_stats.record_prepared(
+                prepared.serialize_ms,
+                prepared.serialized_bytes,
+                prepared.stored_bytes,
+            );
             let store_start = Instant::now();
             let replace_result = self.store.replace(prepared.snapshot).await;
             self.persistence_stats

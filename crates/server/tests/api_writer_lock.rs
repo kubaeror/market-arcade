@@ -310,7 +310,8 @@ async fn shutdown_persists_final_snapshot_before_releasing_writer_lock() {
 
     let stored = store.inner.peek().await.expect("persisted snapshot");
     assert_eq!(stored.revision, revision);
-    assert!(stored.state["profiles"].as_array().is_some_and(|profiles| {
+    let stored_value = stored.decoded_value().expect("decode persisted snapshot");
+    assert!(stored_value["profiles"].as_array().is_some_and(|profiles| {
         profiles
             .iter()
             .any(|profile| profile["id"] == json!(profile_id))

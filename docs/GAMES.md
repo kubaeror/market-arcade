@@ -132,7 +132,7 @@ from game math; `instance_value_cents` remains display-only in inventory/Market.
   profile, newest first, and remains readable without the artifact via denormalized
   fallback keys/values. The persisted `World.games` state is omitted while empty so
   legacy snapshots without game usage serialize byte-identically
-  (`WORLD_SCHEMA_VERSION` stays `1`).
+  (`WORLD_SCHEMA_VERSION` is `2`).
 
 ## Result actions and sell-below batch
 

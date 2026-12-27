@@ -233,8 +233,8 @@ pub fn render_games_doc(artifact: &GamesArtifact, summary: &GamesValidationSumma
            catalog with SKU fallback. History is bounded to `{GAME_HISTORY_LIMIT}` records per\n  \
            profile, newest first, and remains readable without the artifact via denormalized\n  \
            fallback keys/values. The persisted `World.games` state is omitted while empty so\n  \
-           legacy snapshots without game usage serialize byte-identically\n  \
-           (`WORLD_SCHEMA_VERSION` stays `1`).\n"
+           legacy snapshots without game usage serialize unchanged at the JSON\n  \
+           layer (`WORLD_SCHEMA_VERSION` is `2`).\n"
     );
 
     let _ = writeln!(

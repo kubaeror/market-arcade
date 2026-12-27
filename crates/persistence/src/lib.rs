@@ -9,12 +9,20 @@
 //! `DATABASE_URL` and with explicit `ALLOW_MEMORY_STORE=1` for local
 //! development/E2E.
 
+pub mod codec;
 pub mod db;
 pub mod error;
 pub mod postgres;
 pub mod store;
 pub mod writer_lock;
 
+pub use codec::{
+    CodecError, MAX_SNAPSHOT_COMPRESSED_BYTES, MAX_SNAPSHOT_UNCOMPRESSED_BYTES,
+    SNAPSHOT_CODEC_ZSTD, SNAPSHOT_COMPRESSION_LEVEL, SNAPSHOT_FORMAT_VERSION, SNAPSHOT_HEADER_LEN,
+    SNAPSHOT_MAGIC, SNAPSHOT_SIZE_TARGET_BYTES, SnapshotEnvelopeMeta, decode_snapshot_value,
+    decode_world_snapshot, encode_snapshot_value, encode_world_snapshot, inspect_snapshot,
+    snapshot_within_size_target,
+};
 pub use error::StoreError;
 pub use postgres::{PgWorldStore, run_migrations};
 pub use sqlx;

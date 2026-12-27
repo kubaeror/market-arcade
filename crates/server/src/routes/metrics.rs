@@ -75,6 +75,7 @@ pub async fn metrics(State(state): State<AppState>) -> Json<MetricsResponse> {
             last_serialize_ms: persist.last_serialize_ms,
             last_store_save_ms: persist.last_store_save_ms,
             last_serialized_bytes: persist.last_serialized_bytes,
+            last_stored_bytes: persist.last_stored_bytes,
             last_save_lock_wait_ms: persist.last_save_lock_wait_ms,
             max_save_lock_wait_ms: persist.max_save_lock_wait_ms,
             last_world_lock_wait_ms: persist.last_world_lock_wait_ms,

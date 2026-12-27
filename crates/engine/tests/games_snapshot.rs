@@ -143,8 +143,8 @@ fn sample_state(profile_id: &str) -> GamesState {
 
 #[test]
 fn legacy_v1_golden_fixture_roundtrips_byte_identically_without_games_field() {
-    let text = fs::read_to_string(fixture_path("v1_current.json")).expect("read fixture");
-    let value = load_fixture("v1_current.json");
+    let text = fs::read_to_string(fixture_path("v2_current.json")).expect("read fixture");
+    let value = load_fixture("v2_current.json");
     assert_eq!(value["schema_version"], json!(WORLD_SCHEMA_VERSION));
     let migrated = migrate_snapshot(value.clone()).expect("migrate fixture");
     let world = World::from_snapshot_value(migrated).expect("decode fixture");

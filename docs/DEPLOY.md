@@ -206,7 +206,7 @@ values; only `.env.example` is tracked).
 | `RUST_LOG` | no | `info` | API tracing filter (`info` normally; `debug` for local troubleshooting only — access logs omit query strings, cookies, auth headers, bodies and voucher codes; operator code paths are normalized/redacted and `debug` request spans redact the operator revoke voucher code to `<redacted>` but log URIs, so do not enable `debug` on shared logs). Validated as a tracing env-filter directive at startup |
 | `LOG_FORMAT` | no | `human` | API log format: `human` (default) or `json` (newline-delimited structured JSON with request/span fields such as `request_id`, `method`, `path`, `status`, `latency_ms`). Unknown values fall back to `human` |
 | `CADDY_TRUSTED_PROXIES` | no | `127.0.0.1/32 ::1` (web service) | Space-separated exact proxy IPs/CIDRs Caddy trusts for `X-Forwarded-*`. Default loopback-only ignores spoofed XFF/XFP from direct private/LAN peers. Behind Traefik set the exact Traefik container IP/CIDR (e.g. `172.18.0.2/32`; multiple values space-separated) so real client IP/Secure TLS detection work; never use broad `private_ranges`/LAN subnet. Without it Traefik headers are ignored (per-client limits see Traefik IP; TLS proto not honored), but spoofing stays blocked |
-| `TICK_PERSIST_INTERVAL_MS` | no | `1500` | Coalesced background tick snapshot interval (positive integer ms; invalid/0 fails startup). Bounds tick-only JSONB write cadence; mutations/session commands/catch-up checkpoints and shutdown remain immediately durable. Lower for a smaller tick-only crash window, raise to reduce DB write amplification |
+| `TICK_PERSIST_INTERVAL_MS` | no | `1500` | Coalesced background tick snapshot interval (positive integer ms; invalid/0 fails startup). Bounds tick-only snapshot write cadence; mutations/session commands/catch-up checkpoints and shutdown remain immediately durable. Lower for a smaller tick-only crash window, raise to reduce DB write amplification |
 | `STARTUP_CATCHUP_MAX_TICKS` | no | `32` | Maximum restart-recovery catch-up ticks applied synchronously during bootstrap before remaining progress is deferred to the background catch-up worker (unsigned 64-bit integer; empty/unset uses the engine default 32 ticks = 160 game minutes). Deferred progress persists revision-neutrally and resumes across restarts; `0` defers all recovery ticks |
 | `WORLD_SEED` | no | unset (random) | Optional u64 seed used only when initializing a brand-new empty world; ignored when a snapshot already exists |
 | `SSE_REPLAY_EVENTS` | no | `256` | Bound of the in-memory SSE replay ring for `Last-Event-ID` reconnects (max 4096; `0` disables replay). Bounded memory; a larger ring widens replay catch-up, not durable event storage. Event ids are `<boot-epoch>-<seq>` so stale ids from a prior process always resync |
@@ -637,11 +637,12 @@ The canonical verified backup/restore tooling and runbook are
 retention, offsite/encrypted hook, restore drills). The manual commands below
 remain a fallback.
 
-Only the PostgreSQL database holds mutable world state (single JSONB snapshot
-row plus SQLx migrations); the catalog/content/images are committed under
-`data/` and mounted read-only, so they are reproducible from git. Secrets
-live in Coolify env and are not in the dump. World snapshots are ~19–24 MB
-JSON, so full `pg_dump` backups are cheap.
+Only the PostgreSQL database holds mutable world state (single `BYTEA`
+compressed snapshot row plus SQLx migrations); the catalog/content/images are
+committed under `data/` and mounted read-only, so they are reproducible from
+git. Secrets live in Coolify env and are not in the dump. The logical
+canonical world JSON snapshot is ~19–24 MB and the stored `V730SNAP` zstd
+envelope (`state BYTEA`) is smaller, so full `pg_dump` backups remain cheap.
 
 1. Find the runtime `db` container name (Coolify resource → db container, or
    `docker ps --format '{{.Names}}\t{{.Label "com.docker.compose.service"}}'`):
@@ -698,7 +699,9 @@ guards.
 
    `dropdb --force` terminates any remaining sessions and removes the old
    snapshot; `createdb` recreates an empty database and `pg_restore` restores
-   the SQLx migrations table + `world_state` snapshot.
+   the SQLx migrations table + `world_state` snapshot row (`BYTEA` envelope as
+   of T46; a pre-T46 dump restores JSONB and must be followed by the matching
+   older image or the T46 migration wipe/rebuild).
 3. Start/redeploy `api` (Coolify restart or start). Startup runs any pending
    migrations, loads the restored snapshot, clears any stale active session,
    catches up offline time at x1, and persists recovery.
@@ -718,7 +721,12 @@ guards.
    image build validates the baked catalog/content pack before publishing the
    image. `pgdata` survives; `api` startup applies pending SQL migrations,
    runs ordered snapshot schema migrations, validates loaded data and hydrates
-   older snapshots per subsystem. Legacy snapshots without `snapshot_meta` are
+   older snapshots per subsystem. **T46 full-wipe migration:** SQLx migration
+   `0002_world_state_bytes.sql` clears any legacy JSONB `world_state` row,
+   drops the JSONB column and recreates it as `BYTEA` for the compressed
+   `V730SNAP` envelope; deployments upgrading from the JSONB schema therefore
+   start from a fresh world snapshot (approved full-wipe policy) and old JSONB
+   rows are not converted. Legacy snapshots without `snapshot_meta` are
    accepted with metadata attached in memory and persisted on the next
    snapshot write (idle clean restarts stay revision-neutral and may log the
    legacy warning again until a write occurs); catalog/content/config
@@ -741,12 +749,14 @@ guards.
 1. Prefer Coolify's rollback to the previous deployment/commit (or redeploy
    the previous commit) if the database schema/snapshot is unchanged.
 2. If the new release upgraded the snapshot schema (`schema_version`, via an
-   explicit migration step in `SNAPSHOT_MIGRATIONS`), the old binary will
-   reject the newer snapshot with `unsupported snapshot schema version`.
-   Stop `api`, restore the pre-upgrade dump from before the upgrade, then
-   redeploy/start the previous image. Preserve the failed deployment's dump
-   for inspection. Metadata fingerprint drift alone is warning-only and does
-   not require a dump restore during a forward upgrade.
+   explicit migration step in `SNAPSHOT_MIGRATIONS`) or the persisted envelope
+   format/SQL column (`BYTEA` migration `0002_world_state_bytes.sql`), the old
+   binary will reject newer envelopes/snapshots (for example `unsupported
+   snapshot schema version` or malformed envelope). Stop `api`, restore the
+   pre-upgrade dump from before the upgrade, then redeploy/start the previous
+   image. Preserve the failed deployment's dump for inspection. Metadata
+   fingerprint drift alone is warning-only and does not require a dump restore
+   during a forward upgrade.
 3. Re-run `/api/health` and smoke verification after rollback.
 
 ## Prebuilt GHCR images (optional)

@@ -59,7 +59,7 @@ async fn postgres_roundtrip_conflict_and_clear() {
     assert!(store.load().await.expect("load").is_none());
 
     let first = StoredWorld::from_world_value(
-        serde_json::json!({ "revision": 2, "hello": "world" }),
+        serde_json::json!({ "schema_version": 2, "revision": 2, "hello": "world" }),
         1_700_000_000_000,
     )
     .unwrap();
@@ -67,18 +67,28 @@ async fn postgres_roundtrip_conflict_and_clear() {
     let loaded = store.load().await.expect("load").expect("row");
     assert_eq!(loaded.revision, 2);
     assert_eq!(loaded.state, first.state);
+    assert_eq!(
+        loaded.decoded_value().expect("decode stored snapshot"),
+        first.decoded_value().expect("decode first snapshot")
+    );
+    assert_eq!(loaded.schema_version, 2);
+    assert!(loaded.uncompressed_bytes > loaded.state.len() as u64);
 
-    let stale =
-        StoredWorld::from_world_value(serde_json::json!({ "revision": 2 }), 1_700_000_000_000)
-            .unwrap();
+    let stale = StoredWorld::from_world_value(
+        serde_json::json!({ "schema_version": 2, "revision": 2 }),
+        1_700_000_000_000,
+    )
+    .unwrap();
     assert!(matches!(
         store.save(stale).await,
         Err(persistence::StoreError::RevisionConflict { .. })
     ));
 
-    let newer =
-        StoredWorld::from_world_value(serde_json::json!({ "revision": 3 }), 1_700_000_000_001)
-            .unwrap();
+    let newer = StoredWorld::from_world_value(
+        serde_json::json!({ "schema_version": 2, "revision": 3 }),
+        1_700_000_000_001,
+    )
+    .unwrap();
     store.save(newer).await.expect("save newer");
     assert_eq!(store.load().await.expect("load").unwrap().revision, 3);
     store.clear().await.expect("clear");

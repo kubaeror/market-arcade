@@ -209,21 +209,22 @@ async fn loaded_pricebook_applies_live_median_reports_status_and_survives_restar
 
     // Persisted snapshot contains applied version/hash and reference map.
     let stored = store.load().await.expect("load").expect("stored");
+    let stored_value = stored.decoded_value().expect("decode stored snapshot");
     assert_eq!(
-        stored.state["applied_pricebook"]["pricebook_version"],
+        stored_value["applied_pricebook"]["pricebook_version"],
         "1.0.0"
     );
-    assert_eq!(stored.state["applied_pricebook"]["sha256"], expected_sha);
+    assert_eq!(stored_value["applied_pricebook"]["sha256"], expected_sha);
     assert_eq!(
-        stored.state["market"]["pricebook_references"][REDLINE],
+        stored_value["market"]["pricebook_references"][REDLINE],
         1_500
     );
     assert_eq!(
-        stored.state["market"]["supply_tiers"][REDLINE], 1,
+        stored_value["market"]["supply_tiers"][REDLINE], 1,
         "quantity 5 maps to tier 1"
     );
     assert_eq!(
-        stored.state["market"]["supply_tiers"][BANANA], 0,
+        stored_value["market"]["supply_tiers"][BANANA], 0,
         "quantity 0 maps to tier 0"
     );
 
@@ -351,7 +352,10 @@ async fn changed_pricebook_applies_before_pending_restart_recovery() {
         assert_eq!(world.market.seeds[REDLINE].seed_price_cents, 1_600);
     }
     let stored = store.load().await.expect("load").expect("stored snapshot");
-    assert_eq!(stored.state["applied_pricebook"]["sha256"], changed_sha);
+    assert_eq!(
+        stored.decoded_value().expect("decode stored snapshot")["applied_pricebook"]["sha256"],
+        changed_sha
+    );
 }
 
 #[tokio::test]
@@ -830,27 +834,29 @@ async fn full_production_catalog_and_pricebook_bootstrap_status_and_snapshot() {
         .await
         .expect("load")
         .expect("stored full snapshot");
-    let encoded = serde_json::to_vec(&stored.state).expect("encode stored snapshot");
+    let stored_value = stored.decoded_value().expect("decode stored snapshot");
+    let encoded = &stored.state;
     assert!(
-        stored.state["market"]["supply_tiers"].is_object(),
+        stored_value["market"]["supply_tiers"].is_object(),
         "supply tier metadata persisted"
     );
     eprintln!(
-        "full production PriceBook snapshot_bytes={} supply_tiers={}",
+        "full production PriceBook snapshot_uncompressed_bytes={} snapshot_stored_bytes={} supply_tiers={}",
+        stored.uncompressed_bytes,
         encoded.len(),
-        stored.state["market"]["supply_tiers"]
+        stored_value["market"]["supply_tiers"]
             .as_object()
             .map_or(0, serde_json::Map::len)
     );
     assert!(
         encoded.len() < 32 * 1024 * 1024,
-        "full snapshot must stay below 32 MB, got {}",
+        "full compressed snapshot must stay below 32 MB, got {}",
         encoded.len()
     );
 
     // Restart hydrates the full snapshot with the unchanged PriceBook artifact.
     let revision = stored.revision;
-    let applied_sha = stored.state["applied_pricebook"]["sha256"]
+    let applied_sha = stored_value["applied_pricebook"]["sha256"]
         .as_str()
         .expect("applied sha")
         .to_string();

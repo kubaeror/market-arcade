@@ -36,7 +36,7 @@ use crate::error::WorldError;
 use super::World;
 
 /// Current snapshot schema version written by this build.
-pub const WORLD_SCHEMA_VERSION: u32 = 1;
+pub const WORLD_SCHEMA_VERSION: u32 = 2;
 /// Oldest snapshot schema version this build can migrate.
 pub const OLDEST_SUPPORTED_SCHEMA_VERSION: u32 = 1;
 
@@ -57,10 +57,26 @@ pub struct SnapshotMigrationStep {
 /// Ordered snapshot schema migrations from older versions to
 /// [`WORLD_SCHEMA_VERSION`].
 ///
-/// Versions start at 1, so no migration steps exist yet. When v2 is
-/// introduced, prepend `1 -> 2` here and add a golden pre-bump fixture that
-/// exercises it; see `docs/ARCHITECTURE.md`.
-pub const SNAPSHOT_MIGRATIONS: &[SnapshotMigrationStep] = &[];
+/// v1 -> v2 is the T46 compact snapshot schema bump: v1 snapshots that still
+/// carried legacy derived maps (`catalog` index and `market.seeds`, both
+/// ignored by serde and rebuilt by hydration) are normalized to the v2
+/// canonical shape by dropping those fields; `schema_version` is then set to
+/// `2` by the migration runner. The step is deterministic and idempotent.
+pub const SNAPSHOT_MIGRATIONS: &[SnapshotMigrationStep] = &[SnapshotMigrationStep {
+    from: 1,
+    to: 2,
+    name: "v1_to_v2",
+    migrate: migrate_v1_to_v2,
+}];
+
+#[allow(clippy::unnecessary_wraps)]
+fn migrate_v1_to_v2(object: &mut Map<String, Value>) -> Result<(), WorldError> {
+    object.remove("catalog");
+    if let Some(market) = object.get_mut("market").and_then(Value::as_object_mut) {
+        market.remove("seeds");
+    }
+    Ok(())
+}
 
 /// Optional snapshot provenance metadata stored alongside the world state.
 ///
@@ -980,8 +996,37 @@ mod tests {
         let rerun =
             run_migration_steps(first.clone(), 3, STEPS).expect("already-migrated is a no-op");
         assert_eq!(rerun, first);
-        assert!(SNAPSHOT_MIGRATIONS.is_empty());
+        assert_eq!(WORLD_SCHEMA_VERSION, 2);
         assert_eq!(OLDEST_SUPPORTED_SCHEMA_VERSION, 1);
+        assert_eq!(SNAPSHOT_MIGRATIONS.len(), 1);
+        assert_eq!(SNAPSHOT_MIGRATIONS[0].from, 1);
+        assert_eq!(SNAPSHOT_MIGRATIONS[0].to, 2);
+        assert_eq!(SNAPSHOT_MIGRATIONS[0].name, "v1_to_v2");
+    }
+
+    #[test]
+    fn v1_to_v2_migration_drops_legacy_derived_maps_deterministically() {
+        let input = json!({
+            "schema_version": 1,
+            "revision": 7,
+            "catalog": {"skus": {"k": {}}, "bases": {}},
+            "market": {"seeds": {"k": {"seed_price_cents": 1}}, "orders": {}},
+            "unrelated": true
+        });
+        let first = migrate_snapshot(input.clone()).expect("migrates");
+        let second = migrate_snapshot(input).expect("migrates deterministically");
+        assert_eq!(first, second);
+        assert_eq!(
+            first,
+            json!({
+                "schema_version": 2,
+                "revision": 7,
+                "market": {"orders": {}},
+                "unrelated": true
+            })
+        );
+        let rerun = migrate_snapshot(first.clone()).expect("already migrated is no-op");
+        assert_eq!(rerun, first);
     }
 
     #[test]
@@ -990,7 +1035,7 @@ mod tests {
         assert!(matches!(gap, WorldError::Snapshot(_)));
         let err = run_migration_steps(
             json!({"schema_version": 1}),
-            2,
+            3,
             &[SnapshotMigrationStep {
                 from: 1,
                 to: 3,
@@ -1016,7 +1061,7 @@ mod tests {
                 .contains("no migration path from schema version 2 to 3"),
             "{err}"
         );
-        let err = run_migration_steps(json!({"schema_version": 1}), 2, &[]).unwrap_err();
+        let err = run_migration_steps(json!({"schema_version": 1}), 3, &[]).unwrap_err();
         assert!(err.to_string().contains("no migration path"));
     }
 

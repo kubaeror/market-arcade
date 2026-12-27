@@ -27,6 +27,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres"] }
 clap = { version = "4", features = ["derive"] }
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
+zstd = "0.14.6"
 
 # dev-only
 tempfile = "3"

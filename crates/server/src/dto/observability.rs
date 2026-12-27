@@ -60,8 +60,10 @@ pub struct PersistenceMetrics {
     pub last_serialize_ms: u64,
     /// Store save call duration of the last attempt in milliseconds.
     pub last_store_save_ms: u64,
-    /// Serialized JSON payload bytes of the last prepared snapshot.
+    /// Serialized uncompressed JSON payload bytes of the last prepared snapshot.
     pub last_serialized_bytes: u64,
+    /// Compressed stored envelope bytes of the last prepared snapshot.
+    pub last_stored_bytes: u64,
     /// Last wait for the save/commit lock in milliseconds.
     pub last_save_lock_wait_ms: u64,
     /// Maximum observed wait for the save/commit lock in milliseconds.

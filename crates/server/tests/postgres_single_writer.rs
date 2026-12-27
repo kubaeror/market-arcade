@@ -134,7 +134,8 @@ async fn cli_reset_refuses_while_writer_lock_held_and_succeeds_after_release() {
         .expect("load reset snapshot")
         .expect("row");
     assert_eq!(stored.revision, summary.revision);
-    assert_eq!(stored.state["seed"], serde_json::json!(888));
+    let stored_value = stored.decoded_value().expect("decode reset snapshot");
+    assert_eq!(stored_value["seed"], serde_json::json!(888));
 
     // A second reset immediately after the first also acquires and releases
     // the lock cleanly.

@@ -17,9 +17,14 @@ pub enum StoreError {
         /// Revision the caller attempted to save.
         attempted: u64,
     },
-    /// The snapshot payload is missing or has an invalid `revision` field.
+    /// The snapshot payload is missing or has an invalid `revision` field or
+    /// fails world decode/invariant validation.
     #[error("invalid snapshot payload: {0}")]
     InvalidSnapshot(String),
+    /// The compact snapshot envelope failed format/version/checksum/size
+    /// validation.
+    #[error(transparent)]
+    SnapshotCodec(#[from] crate::codec::CodecError),
     /// Another API writer or maintenance process holds the PostgreSQL
     /// single-writer advisory lock.
     #[error(

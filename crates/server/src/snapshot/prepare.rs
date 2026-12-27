@@ -16,9 +16,11 @@ pub struct PreparedSnapshot {
     pub fingerprint: u64,
     /// Snapshot row ready for `WorldStore::save`.
     pub snapshot: StoredWorld,
-    /// Number of JSON bytes serialized for the snapshot payload.
+    /// Number of uncompressed JSON bytes serialized for the snapshot payload.
     pub serialized_bytes: u64,
-    /// Wall duration of snapshot value conversion + fingerprinting in ms.
+    /// Number of compressed stored envelope bytes (header + payload).
+    pub stored_bytes: u64,
+    /// Wall duration of snapshot value conversion + encoding in ms.
     pub serialize_ms: u64,
     /// `true` when the revision was bumped for a volatile-only change.
     pub bumped_revision: bool,
@@ -45,10 +47,10 @@ fn prepare_snapshot_blocking(
 ) -> Result<SnapshotPrepOutcome, String> {
     let serialize_start = std::time::Instant::now();
     let mut value = world.to_snapshot_value().map_err(|err| err.to_string())?;
-    let (fingerprint, serialized_bytes) =
+    let (value_fingerprint, _) =
         snapshot_fingerprint_with_len(&value).map_err(|err| err.to_string())?;
     if world.revision <= last_revision {
-        if last_fingerprint == Some(fingerprint) {
+        if last_fingerprint == Some(value_fingerprint) {
             return Ok(SnapshotPrepOutcome {
                 world,
                 prepared: None,
@@ -63,17 +65,16 @@ fn prepare_snapshot_blocking(
         if let Value::Object(map) = &mut value {
             map.insert("revision".to_string(), Value::from(world.revision));
         }
-        let (fingerprint, serialized_bytes) =
-            snapshot_fingerprint_with_len(&value).map_err(|err| err.to_string())?;
         let snapshot =
             StoredWorld::from_world_value(value, saved_at_ms).map_err(|err| err.to_string())?;
         return Ok(SnapshotPrepOutcome {
             world,
             prepared: Some(PreparedSnapshot {
                 revision: snapshot.revision,
-                fingerprint,
+                fingerprint: snapshot.fingerprint,
+                stored_bytes: snapshot.stored_bytes(),
+                serialized_bytes: snapshot.uncompressed_bytes,
                 snapshot,
-                serialized_bytes,
                 serialize_ms: elapsed_ms(serialize_start),
                 bumped_revision: true,
             }),
@@ -81,13 +82,18 @@ fn prepare_snapshot_blocking(
     }
     let snapshot =
         StoredWorld::from_world_value(value, saved_at_ms).map_err(|err| err.to_string())?;
+    debug_assert_eq!(
+        snapshot.fingerprint, value_fingerprint,
+        "codec fingerprint must match streaming JSON fingerprint"
+    );
     Ok(SnapshotPrepOutcome {
         world,
         prepared: Some(PreparedSnapshot {
             revision: snapshot.revision,
-            fingerprint,
+            fingerprint: snapshot.fingerprint,
+            stored_bytes: snapshot.stored_bytes(),
+            serialized_bytes: snapshot.uncompressed_bytes,
             snapshot,
-            serialized_bytes,
             serialize_ms: elapsed_ms(serialize_start),
             bumped_revision: false,
         }),
@@ -136,7 +142,7 @@ pub async fn prepare_checkpoint_snapshot_off_executor(
     tokio::task::spawn_blocking(move || {
         let serialize_start = std::time::Instant::now();
         let value = world.to_snapshot_value().map_err(|err| err.to_string())?;
-        let (fingerprint, serialized_bytes) =
+        let (fingerprint, _) =
             snapshot_fingerprint_with_len(&value).map_err(|err| err.to_string())?;
         if world.revision <= last_revision && last_fingerprint == Some(fingerprint) {
             return Ok(None);
@@ -146,9 +152,10 @@ pub async fn prepare_checkpoint_snapshot_off_executor(
         let revision = snapshot.revision;
         Ok(Some(PreparedSnapshot {
             revision,
-            fingerprint,
+            fingerprint: snapshot.fingerprint,
+            stored_bytes: snapshot.stored_bytes(),
+            serialized_bytes: snapshot.uncompressed_bytes,
             snapshot,
-            serialized_bytes,
             serialize_ms: elapsed_ms(serialize_start),
             bumped_revision: false,
         }))
@@ -175,15 +182,22 @@ pub fn patch_idempotency_snapshot(
     idempotency: &engine::idempotency::IdempotencyState,
 ) -> Result<(), String> {
     let start = std::time::Instant::now();
+    let mut value = prepared
+        .snapshot
+        .decoded_value()
+        .map_err(|err| format!("snapshot decode failed: {err}"))?;
     let cache = serde_json::to_value(idempotency).map_err(|err| err.to_string())?;
-    let Value::Object(map) = &mut prepared.snapshot.state else {
+    let Value::Object(map) = &mut value else {
         return Err("prepared snapshot payload is not a JSON object".to_string());
     };
     map.insert("idempotency".to_string(), cache);
-    let (fingerprint, serialized_bytes) =
-        snapshot_fingerprint_with_len(&prepared.snapshot.state).map_err(|err| err.to_string())?;
-    prepared.fingerprint = fingerprint;
-    prepared.serialized_bytes = serialized_bytes;
+    let snapshot = StoredWorld::from_world_value(value, prepared.snapshot.saved_at_ms)
+        .map_err(|err| err.to_string())?;
+    prepared.revision = snapshot.revision;
+    prepared.fingerprint = snapshot.fingerprint;
+    prepared.serialized_bytes = snapshot.uncompressed_bytes;
+    prepared.stored_bytes = snapshot.stored_bytes();
+    prepared.snapshot = snapshot;
     prepared.serialize_ms = prepared.serialize_ms.saturating_add(elapsed_ms(start));
     Ok(())
 }

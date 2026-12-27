@@ -22,6 +22,7 @@ pub struct PersistenceStats {
     last_serialize_ms: AtomicU64,
     last_store_save_ms: AtomicU64,
     last_serialized_bytes: AtomicU64,
+    last_stored_bytes: AtomicU64,
     last_save_lock_wait_ms: AtomicU64,
     max_save_lock_wait_ms: AtomicU64,
     last_world_lock_wait_ms: AtomicU64,
@@ -58,8 +59,10 @@ pub struct PersistenceStatsSnapshot {
     pub last_serialize_ms: u64,
     /// Store save call duration of the last attempt in ms.
     pub last_store_save_ms: u64,
-    /// Serialized JSON payload bytes of the last prepared snapshot.
+    /// Serialized uncompressed JSON payload bytes of the last prepared snapshot.
     pub last_serialized_bytes: u64,
+    /// Compressed stored envelope bytes of the last prepared snapshot.
+    pub last_stored_bytes: u64,
     /// Last wait for the save/commit lock in ms.
     pub last_save_lock_wait_ms: u64,
     /// Maximum observed wait for the save/commit lock in ms.
@@ -101,11 +104,18 @@ impl PersistenceStats {
         self.save_attempted.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn record_prepared(&self, serialize_ms: u64, serialized_bytes: u64) {
+    pub(crate) fn record_prepared(
+        &self,
+        serialize_ms: u64,
+        serialized_bytes: u64,
+        stored_bytes: u64,
+    ) {
         self.last_serialize_ms
             .store(serialize_ms, Ordering::Relaxed);
         self.last_serialized_bytes
             .store(serialized_bytes, Ordering::Relaxed);
+        self.last_stored_bytes
+            .store(stored_bytes, Ordering::Relaxed);
     }
 
     pub(crate) fn record_store_save(&self, elapsed: Duration) {
@@ -173,6 +183,7 @@ impl PersistenceStats {
             last_serialize_ms: self.last_serialize_ms.load(Ordering::Relaxed),
             last_store_save_ms: self.last_store_save_ms.load(Ordering::Relaxed),
             last_serialized_bytes: self.last_serialized_bytes.load(Ordering::Relaxed),
+            last_stored_bytes: self.last_stored_bytes.load(Ordering::Relaxed),
             last_save_lock_wait_ms: self.last_save_lock_wait_ms.load(Ordering::Relaxed),
             max_save_lock_wait_ms: self.max_save_lock_wait_ms.load(Ordering::Relaxed),
             last_world_lock_wait_ms: self.last_world_lock_wait_ms.load(Ordering::Relaxed),

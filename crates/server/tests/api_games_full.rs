@@ -230,12 +230,13 @@ async fn curated_without_games_artifact_bootstraps_and_reports_unavailable() {
     }
     assert!(state.games_catalog.is_none());
     let snapshot = store.load().await.expect("load").expect("snapshot");
+    let snapshot_value = snapshot.decoded_value().expect("decode snapshot");
     assert!(
-        snapshot.state.get("games").is_none(),
+        snapshot_value.get("games").is_none(),
         "empty games state must stay omitted from snapshots"
     );
     assert!(
-        snapshot.state.get("games_catalog").is_none(),
+        snapshot_value.get("games_catalog").is_none(),
         "transient games catalog must never serialize"
     );
 }
@@ -478,11 +479,12 @@ async fn absent_artifact_preserves_persisted_games_state_in_snapshot() {
     drop(app);
     drop(state);
     let stored = store.load().await.expect("load").expect("stored snapshot");
+    let stored_value = stored.decoded_value().expect("decode stored snapshot");
     assert!(
-        stored.state.get("games").is_some(),
+        stored_value.get("games").is_some(),
         "non-empty games state must persist"
     );
-    assert!(stored.state.get("games_catalog").is_none());
+    assert!(stored_value.get("games_catalog").is_none());
 
     let state = bootstrap_with_store(test_config(31), store)
         .await

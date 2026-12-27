@@ -55,22 +55,28 @@ async fn legacy_snapshot_fixture_boots_attaches_metadata_and_hydrates() {
     // attached in memory and persisted with the next snapshot write.
     let before_write = store.load().await.expect("load").expect("stored snapshot");
     assert_eq!(before_write.revision, 1);
-    assert!(before_write.state.get("snapshot_meta").is_none());
+    let before_value = before_write
+        .decoded_value()
+        .expect("decode stored snapshot");
+    assert!(before_value.get("snapshot_meta").is_none());
 
     let app = server::app::build_router(state.clone());
     let profile = common::create_profile(&app, "Legacy", "standard").await;
     assert_eq!(profile, "p_0001");
     let after_write = store.load().await.expect("load").expect("stored snapshot");
     assert!(after_write.revision > 1);
+    let after_value = after_write
+        .decoded_value()
+        .expect("decode written snapshot");
     assert_eq!(
-        after_write.state.get("snapshot_meta"),
+        after_value.get("snapshot_meta"),
         Some(&serde_json::to_value(&expected).expect("metadata json"))
     );
 }
 
 #[tokio::test]
 async fn drifted_snapshot_metadata_is_accepted_and_attached_in_memory() {
-    let mut value = load_fixture("v1_current.json");
+    let mut value = load_fixture("v2_current.json");
     let metadata = value
         .get_mut("snapshot_meta")
         .and_then(Value::as_object_mut)
@@ -112,10 +118,9 @@ async fn future_and_malformed_snapshots_fail_bootstrapping() {
             panic!("fixture {fixture} should fail bootstrap");
         };
         match err {
-            BootstrapError::World(WorldError::Domain(DomainError::UnsupportedSchema {
-                found,
-                ..
-            })) => {
+            BootstrapError::Store(persistence::StoreError::SnapshotCodec(
+                persistence::CodecError::UnsupportedSchemaVersion { found, .. },
+            )) => {
                 assert_eq!(fixture, "future_v99.json");
                 assert_eq!(found, 99);
             }
