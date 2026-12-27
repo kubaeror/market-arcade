@@ -36,6 +36,21 @@ fn signed_noise(seed: u64, label: &str, salt: u64, bound: i64) -> i64 {
     i64::try_from(mixed % span).unwrap_or(0) - bound
 }
 
+struct PreparedAnalyst<'a> {
+    analyst: &'a super::content::AnalystPersona,
+    id_hash: u64,
+}
+
+fn prepare_analysts(analysts: &[super::content::AnalystPersona]) -> Vec<PreparedAnalyst<'_>> {
+    analysts
+        .iter()
+        .map(|analyst| PreparedAnalyst {
+            analyst,
+            id_hash: fnv1a(analyst.id.as_bytes()),
+        })
+        .collect()
+}
+
 impl World {
     fn analyst_expected_bps(
         &self,
@@ -179,26 +194,38 @@ impl World {
 
     /// Computes one SKU consensus purely from current/past public data.
     #[must_use]
-    #[allow(clippy::too_many_lines)]
     pub fn compute_analyst_consensus(
         &self,
         sku: &str,
         day: u64,
         updated_at_ms: i64,
     ) -> Option<ConsensusSnapshot> {
+        let analysts = self.active_analyst_personas();
+        let prepared = prepare_analysts(&analysts);
+        self.compute_analyst_consensus_prepared(sku, day, updated_at_ms, &prepared, true)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn compute_analyst_consensus_prepared(
+        &self,
+        sku: &str,
+        day: u64,
+        updated_at_ms: i64,
+        analysts: &[PreparedAnalyst<'_>],
+        include_estimates: bool,
+    ) -> Option<ConsensusSnapshot> {
         if !self.is_sku_tradable(sku) {
             return None;
         }
         let meta = self.catalog.sku(sku)?;
+        if analysts.is_empty() {
+            return None;
+        }
         let state = self.market.skus.get(sku);
         let reference = state.map_or_else(
             || self.sku_fvm_cents(sku),
             |state| state.reference_price_cents.max(1),
         );
-        let analysts = self.active_analyst_personas();
-        if analysts.is_empty() {
-            return None;
-        }
         let seed_price = state.map_or(reference, |s| s.seed_price_cents.max(1));
         let recent_close = state
             .and_then(|s| s.daily_candles.last())
@@ -227,11 +254,18 @@ impl World {
         )
         .clamp(-1_500, 1_500);
         let sku_hash = fnv1a(sku.as_bytes()).rotate_left(17);
-        let mut estimates = Vec::with_capacity(analysts.len());
+        let event_bias =
+            (self.event_shock_bps_for_sku(sku).clamp(-1_500, 1_500) / 3).clamp(-500, 500);
+        let mut estimates = if include_estimates {
+            Vec::with_capacity(analysts.len())
+        } else {
+            Vec::new()
+        };
         let mut targets = Vec::with_capacity(analysts.len());
         let mut bullish = 0usize;
         let mut bearish = 0usize;
-        for analyst in &analysts {
+        for prepared in analysts {
+            let analyst = prepared.analyst;
             let home = analyst.home_categories.iter().any(|c| c == &meta.category);
             let home_bias = if home { 90 } else { 0 };
             let style_bias = match analyst.style.as_str() {
@@ -241,13 +275,10 @@ impl World {
                 "momentum" => lagged_momentum / 2 + home_bias,
                 _ => lagged_momentum / 12 + reversion_bps / 8,
             };
-            let salt = splitmix64(
-                day.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ fnv1a(analyst.id.as_bytes()) ^ sku_hash,
-            );
+            let salt =
+                splitmix64(day.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ prepared.id_hash ^ sku_hash);
             let noise = signed_noise(self.seed, "analyst_estimate", salt, ANALYST_NOISE_BPS);
             let lag_anchor = signed_noise(self.seed, "analyst_lag", salt.wrapping_add(1), 120);
-            let event_bias =
-                (self.event_shock_bps_for_sku(sku).clamp(-1_500, 1_500) / 3).clamp(-500, 500);
             let expected = (style_bias + noise / 2 + lag_anchor + event_bias)
                 .clamp(-ANALYST_TARGET_BOUND_BPS, ANALYST_TARGET_BOUND_BPS);
             let target = crate::valuation::mul_div_sat(reference, 10_000 + expected, 10_000).max(1);
@@ -259,19 +290,20 @@ impl World {
             } else if rel <= -50 {
                 bearish += 1;
             }
-            estimates.push(AnalystEstimate {
-                analyst_id: analyst.id.clone(),
-                analyst_name: analyst.name.clone(),
-                style: analyst.style.clone(),
-                target_cents: target,
-            });
+            if include_estimates {
+                estimates.push(AnalystEstimate {
+                    analyst_id: analyst.id.clone(),
+                    analyst_name: analyst.name.clone(),
+                    style: analyst.style.clone(),
+                    target_cents: target,
+                });
+            }
         }
         let count = targets.len();
-        let mut sorted = targets.clone();
-        sorted.sort_unstable();
-        let median = sorted[count / 2];
-        let low = *sorted.first().unwrap_or(&median);
-        let high = *sorted.last().unwrap_or(&median);
+        targets.sort_unstable();
+        let median = targets[count / 2];
+        let low = *targets.first().unwrap_or(&median);
+        let high = *targets.last().unwrap_or(&median);
         let expected_change_bps = crate::valuation::mul_div_sat(
             median.saturating_sub(reference),
             10_000,
@@ -392,10 +424,18 @@ impl World {
         {
             return;
         }
+        // Compact daily snapshots omit per-analyst estimates from persisted
+        // world state (36k SKUs * 50 analysts would be ~1.8M strings). Public
+        // reads hydrate estimates on demand for a single SKU, while lists and
+        // screener reads use these compact aggregates.
+        let analysts = self.active_analyst_personas();
+        let prepared = prepare_analysts(&analysts);
         let mut consensus = BTreeMap::new();
         let mut movers: Vec<(i64, String)> = Vec::new();
         for sku in self.catalog.skus.keys() {
-            if let Some(snapshot) = self.compute_analyst_consensus(sku, day, now_ms) {
+            if let Some(snapshot) =
+                self.compute_analyst_consensus_prepared(sku, day, now_ms, &prepared, false)
+            {
                 let previous = self
                     .leagues
                     .analyst
@@ -433,7 +473,7 @@ impl World {
         let sentiment = self.compute_sentiment_poll(day, &consensus, now_ms);
         self.leagues.analyst = AnalystState {
             consensus_day: day,
-            consensus,
+            consensus: consensus.into(),
             sentiment: Some(sentiment),
         };
         for (sku, expected_bps, confidence_bps, category) in signals {
@@ -468,40 +508,93 @@ impl World {
         }
     }
 
-    /// Consensus for one SKU (stored current-day snapshot or pure computation).
+    /// Full consensus for one SKU including per-analyst estimates (computed
+    /// on demand; persisted daily state stores compact aggregates only).
     #[must_use]
     pub fn analyst_consensus_for_sku(&self, sku: &str, now_ms: i64) -> Option<ConsensusSnapshot> {
+        let day = day_index(now_ms);
+        self.compute_analyst_consensus(sku, day, now_ms)
+    }
+
+    /// Compact consensus for one SKU (no per-analyst estimates).
+    #[must_use]
+    pub fn analyst_consensus_summary_for_sku(
+        &self,
+        sku: &str,
+        now_ms: i64,
+    ) -> Option<ConsensusSnapshot> {
         let day = day_index(now_ms);
         if let Some(stored) = self.leagues.analyst.consensus.get(sku)
             && stored.day == day
         {
-            return Some(stored.clone());
+            let mut snapshot = stored.clone();
+            snapshot.estimates.clear();
+            return Some(snapshot);
         }
-        self.compute_analyst_consensus(sku, day, now_ms)
+        let analysts = self.active_analyst_personas();
+        let prepared = prepare_analysts(&analysts);
+        self.compute_analyst_consensus_prepared(sku, day, now_ms, &prepared, false)
     }
 
-    /// Consensus for every tradable catalog SKU at `now_ms` (bounded stored
-    /// state or pure computation for the requested day); non-tradable keys,
-    /// all collectibles and souvenir-only stickers are excluded consistently
-    /// with the Market/Vault/Screener read models.
+    /// Compact consensus rows for every tradable catalog SKU at `now_ms`.
+    /// Used by list/screener/sentiment/gazette read models without materializing
+    /// or cloning per-analyst estimates.
     #[must_use]
-    pub fn analyst_consensus_list(&self, now_ms: i64) -> Vec<ConsensusSnapshot> {
+    pub fn analyst_consensus_summaries(&self, now_ms: i64) -> Vec<ConsensusSnapshot> {
         let day = day_index(now_ms);
-        if self.leagues.analyst.consensus_day == day {
+        if self.leagues.analyst.consensus_day == day && !self.leagues.analyst.consensus.is_empty() {
             return self
                 .leagues
                 .analyst
                 .consensus
                 .values()
                 .filter(|snapshot| self.is_sku_tradable(&snapshot.sku))
-                .cloned()
+                .map(|snapshot| {
+                    let mut compact = snapshot.clone();
+                    compact.estimates.clear();
+                    compact
+                })
+                .collect();
+        }
+        let analysts = self.active_analyst_personas();
+        let prepared = prepare_analysts(&analysts);
+        self.catalog
+            .skus
+            .keys()
+            .filter(|sku| self.is_sku_tradable(sku))
+            .filter_map(|sku| {
+                self.compute_analyst_consensus_prepared(sku, day, now_ms, &prepared, false)
+            })
+            .collect()
+    }
+
+    /// Consensus for every tradable catalog SKU at `now_ms`, including
+    /// per-analyst estimates (kept for engine/tests; server list endpoints use
+    /// [`Self::analyst_consensus_summaries`]).
+    #[must_use]
+    pub fn analyst_consensus_list(&self, now_ms: i64) -> Vec<ConsensusSnapshot> {
+        let day = day_index(now_ms);
+        let analysts = self.active_analyst_personas();
+        let prepared = prepare_analysts(&analysts);
+        if self.leagues.analyst.consensus_day == day && !self.leagues.analyst.consensus.is_empty() {
+            return self
+                .leagues
+                .analyst
+                .consensus
+                .keys()
+                .filter(|sku| self.is_sku_tradable(sku))
+                .filter_map(|sku| {
+                    self.compute_analyst_consensus_prepared(sku, day, now_ms, &prepared, true)
+                })
                 .collect();
         }
         self.catalog
             .skus
             .keys()
             .filter(|sku| self.is_sku_tradable(sku))
-            .filter_map(|sku| self.compute_analyst_consensus(sku, day, now_ms))
+            .filter_map(|sku| {
+                self.compute_analyst_consensus_prepared(sku, day, now_ms, &prepared, true)
+            })
             .collect()
     }
 
@@ -515,7 +608,7 @@ impl World {
             return poll.clone();
         }
         let consensus: BTreeMap<String, ConsensusSnapshot> = self
-            .analyst_consensus_list(now_ms)
+            .analyst_consensus_summaries(now_ms)
             .into_iter()
             .map(|snapshot| (snapshot.sku.clone(), snapshot))
             .collect();
@@ -530,9 +623,9 @@ impl World {
             if self.leagues.analyst.consensus_day == day
                 && !self.leagues.analyst.consensus.is_empty()
             {
-                self.leagues.analyst.consensus.clone()
+                (*self.leagues.analyst.consensus).clone()
             } else {
-                self.analyst_consensus_list(now_ms)
+                self.analyst_consensus_summaries(now_ms)
                     .into_iter()
                     .map(|snapshot| (snapshot.sku.clone(), snapshot))
                     .collect()

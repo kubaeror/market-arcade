@@ -2,7 +2,6 @@
 //! explicit (possibly projected idle) world time without mutating state.
 
 use crate::error::WorldError;
-use crate::market::MarketQuote;
 use crate::valuation::mul_div_sat;
 use crate::vault::pricing::{round_bps, sku_normal_sale_from_reference};
 use crate::vault::state::{Promo, PromoCampaign};
@@ -80,7 +79,8 @@ impl World {
     pub(super) fn campaign_item_from_quote(
         &self,
         sku: &str,
-        market_quote: &MarketQuote,
+        reference_price_cents: i64,
+        fvm_cents: i64,
         normal_sale: i64,
         promo: Option<&Promo>,
         now_ms: i64,
@@ -97,7 +97,7 @@ impl World {
                 && self.is_sku_promo_eligible(sku)
                 && self.is_sku_retail_sellable(sku)
         });
-        let reference = market_quote.reference_price_cents.max(1);
+        let reference = reference_price_cents.max(1);
         let min_sale = self.rules.vault.pricing.min_sale_cents.max(1);
         let sale_price = match active_promo {
             Some(promo) => {
@@ -130,8 +130,8 @@ impl World {
             rarity: meta.rarity.clone(),
             collection: meta.collection.clone(),
             stackable: meta.stackable,
-            reference_price_cents: market_quote.reference_price_cents,
-            fvm_cents: market_quote.fvm_cents,
+            reference_price_cents,
+            fvm_cents,
             price_cents: normal_sale,
             sale_price_cents: sale_price,
             discount_bps,
@@ -167,7 +167,8 @@ impl World {
         )?;
         Ok(Some(self.campaign_item_from_quote(
             sku,
-            &market_quote,
+            market_quote.reference_price_cents,
+            market_quote.fvm_cents,
             normal_sale,
             promo,
             now_ms,

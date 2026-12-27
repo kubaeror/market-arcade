@@ -191,6 +191,69 @@ pub struct IdempotentCommit {
     pub world_time_ms: i64,
 }
 
+/// One cached precomputed market-list row (owned scalar fields so it can be
+/// reused across requests until the world revision changes).
+#[derive(Debug, Clone)]
+pub(crate) struct MarketListCoreRow {
+    pub(crate) sku_index: usize,
+    pub(crate) listed: i64,
+    pub(crate) effective_price: i64,
+    pub(crate) reference_price_cents: i64,
+    pub(crate) best_bid_cents: Option<i64>,
+    pub(crate) best_ask_cents: Option<i64>,
+    pub(crate) discount_bps: Option<i64>,
+    pub(crate) spread_bps: Option<i64>,
+    pub(crate) volume_24h_qty: u64,
+    pub(crate) volume_24h_gross_cents: i64,
+}
+
+/// Bounded revision/viewer-keyed cache of the all-SKU market-list price scan.
+/// Catalog scan quotes depend only on the world revision (sub-tick clock
+/// advances do not alter prices), so repeated filtered/sorted/paginated market
+/// requests in the same revision reuse this compact row set.
+#[derive(Debug, Default)]
+pub(crate) struct MarketListCoreCache {
+    entries: VecDeque<(u64, Option<String>, Arc<Vec<MarketListCoreRow>>)>,
+}
+
+impl MarketListCoreCache {
+    const MAX_ENTRIES: usize = 4;
+
+    pub(crate) fn get(
+        &self,
+        revision: u64,
+        viewer: Option<&str>,
+    ) -> Option<Arc<Vec<MarketListCoreRow>>> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|(entry_revision, entry_viewer, _)| {
+                *entry_revision == revision && entry_viewer.as_deref() == viewer
+            })
+            .map(|(_, _, rows)| Arc::clone(rows))
+    }
+
+    pub(crate) fn insert(
+        &mut self,
+        revision: u64,
+        viewer: Option<&str>,
+        rows: Arc<Vec<MarketListCoreRow>>,
+    ) {
+        self.entries.retain(|(entry_revision, entry_viewer, _)| {
+            !(*entry_revision == revision && entry_viewer.as_deref() == viewer)
+        });
+        while self.entries.len() >= Self::MAX_ENTRIES {
+            self.entries.pop_front();
+        }
+        self.entries
+            .push_back((revision, viewer.map(str::to_string), rows));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
 /// Bounded revision-keyed cache of compact Screener rows. At most two
 /// revision/viewer snapshots are retained so memory stays bounded while
 /// repeated Screener queries in one revision avoid rebuilding all rows.
@@ -535,6 +598,8 @@ pub struct AppState {
     pub read_model_builds: Arc<AtomicU64>,
     /// Bounded revision-keyed compact Screener row cache.
     pub(crate) screener_cache: Arc<StdMutex<ScreenerCache>>,
+    /// Bounded revision-keyed market-list all-SKU price scan cache.
+    pub(crate) market_list_core_cache: Arc<StdMutex<MarketListCoreCache>>,
     /// Bounded revision-keyed operator economy aggregate cache.
     pub(crate) economy_metrics_cache: Arc<StdMutex<EconomyMetricsCache>>,
     /// Bounded revision-keyed projection cache (serialized list read models).
@@ -2009,6 +2074,10 @@ impl AppState {
             self.persistence_stats
                 .record_world_lock_hold(hold.elapsed());
             self.screener_cache
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
+            self.market_list_core_cache
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clear();

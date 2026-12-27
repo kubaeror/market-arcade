@@ -89,6 +89,7 @@ export interface ConsensusParams extends QueryParams {
   page?: number
   per_page?: number
   limit?: number
+  sort?: 'sku' | 'abs_change'
 }
 
 export const predictionsApi = {
@@ -206,6 +207,26 @@ export const analystApi = {
   consensus: (params: ConsensusParams = {}) =>
     api.get<ConsensusListResponse>('/analyst/consensus', params),
   sentiment: () => api.get<SentimentResponse>('/analyst/sentiment'),
+}
+
+/** Fetches the top consensus movers by absolute expected 7-day change. */
+export async function fetchConsensusMovers(limit = 5): Promise<{
+  items: ConsensusListResponse['items']
+  analysts: ConsensusListResponse['analysts']
+  revision: number
+  world_time_ms: number
+}> {
+  const response = await analystApi.consensus({
+    page: 1,
+    per_page: limit,
+    sort: 'abs_change',
+  })
+  return {
+    items: response.items,
+    analysts: response.analysts,
+    revision: response.revision,
+    world_time_ms: response.world_time_ms,
+  }
 }
 
 /** Fetches every consensus row across bounded pages (max 500 per page). */

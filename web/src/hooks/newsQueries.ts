@@ -3,6 +3,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/rea
 import {
   analystApi,
   fetchAllConsensus,
+  fetchConsensusMovers,
   newsApi,
   type NewsListParams,
 } from '../api/domainApi'
@@ -78,6 +79,15 @@ export function useConsensusAll(enabled = true) {
   return useQuery({
     queryKey: queryKeys.consensusAll,
     queryFn: fetchAllConsensus,
+    enabled,
+    staleTime: QUERY_STALE_MS.reference,
+  })
+}
+
+export function useConsensusMovers(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.consensusMovers,
+    queryFn: () => fetchConsensusMovers(5),
     enabled,
     staleTime: QUERY_STALE_MS.reference,
   })

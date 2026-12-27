@@ -27,6 +27,13 @@ pub const LIQUIDITY_DESK_SOURCE: &str = "liquidity_desk";
 /// First tick/quote revision generation.
 const QUOTE_ID_PREFIX: &str = "dq_";
 
+/// Optional precomputed effective Vault retail ask cap for desk pricing.
+#[derive(Clone, Copy)]
+enum RetailAskOverride {
+    Auto,
+    Precomputed(Option<i64>),
+}
+
 /// One deterministic liquidity desk bound to a real T28 `market_maker`
 /// firm account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -534,6 +541,7 @@ impl World {
         sku: &str,
         rank: usize,
         anchor: &QuoteAnchor,
+        precomputed_retail_ask: RetailAskOverride,
     ) -> Option<(i64, i64, Vec<LiquidityQuoteLevel>, Vec<LiquidityQuoteLevel>)> {
         if !self.is_sku_tradable(sku) {
             return None;
@@ -607,11 +615,25 @@ impl World {
             *price = price.saturating_add(rank_i64).max(1);
         }
         // Promo/clearance guard: never rest a desk bid above the promo-aware
-        // maximum buy price.
+        // maximum buy price. The retail ask cap is independent of the desk,
+        // level and desired bid, so callers that build multiple desks for one
+        // SKU precompute it once instead of recomputing Vault state per level.
+        let retail_ask = match precomputed_retail_ask {
+            RetailAskOverride::Precomputed(ask) => ask,
+            RetailAskOverride::Auto => crate::vault::pricing::effective_retail_ask_cents(self, sku),
+        };
         bid_prices = bid_prices
             .into_iter()
             .filter_map(|price| {
-                let capped = self.automated_max_buy_price(sku, price);
+                let promo_capped = self.promo_aware_max_buy_price(sku, price);
+                let capped = if promo_capped <= 0 {
+                    0
+                } else {
+                    match retail_ask {
+                        Some(sale) if sale > 0 => promo_capped.min(sale),
+                        _ => promo_capped,
+                    }
+                };
                 (capped > 0).then_some(price.min(capped))
             })
             .collect();
@@ -881,6 +903,9 @@ impl World {
             return Ok(LiquidityBook::empty(sku));
         };
         let indices = eligible_desks(self, sku);
+        let retail_ask = RetailAskOverride::Precomputed(
+            crate::vault::pricing::effective_retail_ask_cents(self, sku),
+        );
         let mut bids = Vec::new();
         let mut asks = Vec::new();
         let mut mid_cents = 0_i64;
@@ -893,7 +918,7 @@ impl World {
                 continue;
             };
             let Some((mid, spread, mut desk_bids, mut desk_asks)) =
-                self.build_desk_quote_levels(desk, sku, owner_rank, &anchor)
+                self.build_desk_quote_levels(desk, sku, owner_rank, &anchor, retail_ask)
             else {
                 continue;
             };
@@ -957,6 +982,179 @@ impl World {
         })
     }
 
+    /// Price-only mirror of [`Self::build_desk_quote_levels`] for all-SKU
+    /// scanners: computes the best bid/ask prices for one desk without
+    /// allocating quote ids, level structs or full ladders. Must stay in sync
+    /// with the executable level construction above.
+    #[allow(clippy::too_many_lines)]
+    fn desk_best_prices_for_scan(
+        &self,
+        desk: &LiquidityDesk,
+        sku: &str,
+        rank: usize,
+        anchor: &QuoteAnchor,
+        precomputed_retail_ask: RetailAskOverride,
+    ) -> Option<(Option<i64>, Option<i64>)> {
+        if !self.is_sku_tradable(sku) {
+            return None;
+        }
+        if !self
+            .firm_id_for_actor_alias(&desk.actor_id)
+            .and_then(|firm_id| self.bots.bots.get(&firm_id))
+            .is_some_and(crate::sim::bots::BotFirm::is_active)
+        {
+            return None;
+        }
+        self.catalog.sku(sku)?;
+        let config = &self.rules.simulation.liquidity;
+        let key = mandate_key(&desk.actor_id, sku);
+        let mandate = self.liquidity.mandates.get(&key);
+        let levels_count = usize::from(config.levels_per_side.clamp(1, 5));
+        let inventory_delta = mandate.map_or(0, |m| m.inventory_delta_units);
+        let fundamental_pressure = self.fundamental_pressure_bps(sku).clamp(-1_000, 1_000);
+        let regime = self.bots.regime.current.as_str();
+        let regime_premium = match regime {
+            "crash" | "fear" => 150_i64,
+            "euphoria" => 100_i64,
+            _ => 0_i64,
+        };
+        let spread_cap = i64::try_from(self.rules.market_maker.max_spread_bps)
+            .unwrap_or(1_200)
+            .max(1);
+        let spread_floor = i64::try_from(self.rules.market_maker.min_spread_bps)
+            .unwrap_or(60)
+            .max(1);
+        let rivalry_tightening = self.npc_rivalry_spread_tightening_for_actor(&desk.actor_id, sku);
+        let base_spread = anchor
+            .spread_bps
+            .saturating_add(fundamental_pressure.abs() / 4)
+            .saturating_add(regime_premium)
+            .clamp(spread_floor, spread_cap);
+        let max_skew = i64::try_from(self.rules.market_maker.inventory_skew_max_bps)
+            .unwrap_or(450)
+            .max(0);
+        let inventory_skew = (inventory_delta
+            .saturating_mul(-25)
+            .saturating_add(fundamental_pressure / 2))
+        .clamp(-max_skew, max_skew);
+        let mid_cents = scale_bps(
+            anchor.mid_cents.max(1),
+            10_000_i64.saturating_add(inventory_skew),
+        )
+        .max(1);
+        let step_bps = i64::try_from(self.rules.market_maker.level_step_bps)
+            .unwrap_or(80)
+            .max(0);
+        let (mut bid_prices, mut ask_prices) =
+            ladder_prices(mid_cents, base_spread, levels_count, step_bps);
+        if rivalry_tightening > 0 {
+            let bid_step = scale_bps(mid_cents, rivalry_tightening).max(1);
+            for price in &mut bid_prices {
+                *price = price.saturating_add(bid_step).max(1);
+            }
+        }
+        let rank_i64 = i64::try_from(rank).unwrap_or(i64::MAX).min(4);
+        for price in &mut bid_prices {
+            *price = price.saturating_sub(rank_i64).max(1);
+        }
+        for price in &mut ask_prices {
+            *price = price.saturating_add(rank_i64).max(1);
+        }
+        let retail_ask = match precomputed_retail_ask {
+            RetailAskOverride::Precomputed(ask) => ask,
+            RetailAskOverride::Auto => crate::vault::pricing::effective_retail_ask_cents(self, sku),
+        };
+        bid_prices = bid_prices
+            .into_iter()
+            .filter_map(|price| {
+                let promo_capped = self.promo_aware_max_buy_price(sku, price);
+                let capped = if promo_capped <= 0 {
+                    0
+                } else {
+                    match retail_ask {
+                        Some(sale) if sale > 0 => promo_capped.min(sale),
+                        _ => promo_capped,
+                    }
+                };
+                (capped > 0).then_some(price.min(capped))
+            })
+            .collect();
+        for index in 1..bid_prices.len() {
+            let previous = bid_prices[index - 1];
+            bid_prices[index] = bid_prices[index].min(previous.saturating_sub(1)).max(1);
+        }
+        bid_prices.dedup();
+        for index in 1..ask_prices.len() {
+            let previous = ask_prices[index - 1];
+            ask_prices[index] = ask_prices[index]
+                .max(previous.saturating_add(1))
+                .max(bid_prices.first().copied().unwrap_or(1).saturating_add(1));
+        }
+        if let (Some(best_bid), Some(best_ask)) =
+            (bid_prices.first().copied(), ask_prices.first().copied())
+            && best_bid >= best_ask
+        {
+            if best_ask > 1 {
+                bid_prices[0] = best_ask - 1;
+                for index in 1..bid_prices.len() {
+                    let previous = bid_prices[index - 1];
+                    bid_prices[index] = bid_prices[index].min(previous.saturating_sub(1)).max(1);
+                }
+                bid_prices.retain(|price| *price > 0);
+                bid_prices.sort_unstable_by(|a, b| b.cmp(a));
+                bid_prices.dedup();
+            } else {
+                bid_prices.clear();
+            }
+        }
+        let max_quote_notional = config.max_quote_notional_cents.max(1);
+        let available_cash = self.owner_available_cash(&desk.actor_id).max(0);
+        let reserve = self
+            .rules
+            .market_maker
+            .min_reserve_cents
+            .max(0)
+            .min(available_cash / 4);
+        let spendable = available_cash.saturating_sub(reserve).max(0);
+        let per_sku_budget = (spendable
+            / i64::try_from(desk.assigned_sku_count.max(1)).unwrap_or(1))
+        .clamp(0, max_quote_notional);
+        if per_sku_budget <= 0 {
+            bid_prices.clear();
+        } else {
+            let max_levels = bid_prices.len().min(levels_count);
+            bid_prices.truncate(max_levels);
+            let affordable_levels = usize::try_from(per_sku_budget).unwrap_or(0).max(1);
+            bid_prices.truncate(affordable_levels);
+            let sum_prices: i64 = bid_prices.iter().copied().fold(0_i64, i64::saturating_add);
+            if sum_prices > per_sku_budget && sum_prices > 0 {
+                for price in &mut bid_prices {
+                    let scaled = mul_div_sat(*price, per_sku_budget, sum_prices);
+                    *price = scaled.max(1);
+                }
+                bid_prices.sort_unstable_by(|a, b| b.cmp(a));
+                bid_prices.dedup();
+                for index in 1..bid_prices.len() {
+                    let previous = bid_prices[index - 1];
+                    bid_prices[index] = bid_prices[index].min(previous.saturating_sub(1)).max(1);
+                }
+                bid_prices.dedup();
+            }
+        }
+        let baseline = mandate
+            .map_or_else(|| baseline_lazy_units(self, sku), |m| m.lazy_baseline_units)
+            .max(1);
+        let issued = mandate.map_or(0, |m| m.lazy_issued_units);
+        let remaining_capacity = baseline.saturating_sub(issued);
+        let best_bid = bid_prices.first().copied();
+        let best_ask = if remaining_capacity > 0 && !ask_prices.is_empty() {
+            ask_prices.first().copied()
+        } else {
+            None
+        };
+        Some((best_bid, best_ask))
+    }
+
     /// Best derived bid/ask prices excluding one owner (self-trade aware).
     #[must_use]
     pub(crate) fn derived_best_bid_ask(
@@ -967,20 +1165,105 @@ impl World {
         if !self.liquidity_executable_enabled() || !self.is_sku_tradable(sku) {
             return (None, None);
         }
-        let Ok(book) = self.liquidity_book(sku) else {
+        // Desk owners are bot actors; profile viewers never collide, so the
+        // fast best-price path is exact for the common public/profile reads.
+        // Fall back to the full level book when an excluded owner is a desk.
+        if excluded_owner.is_some_and(|owner| {
+            self.liquidity
+                .desks
+                .iter()
+                .any(|desk| desk.actor_id == owner)
+        }) {
+            let Ok(book) = self.liquidity_book(sku) else {
+                return (None, None);
+            };
+            let bid = book
+                .bids
+                .iter()
+                .find(|level| excluded_owner.is_none_or(|owner| level.owner_id != owner))
+                .map(|level| level.price_cents);
+            let ask = book
+                .asks
+                .iter()
+                .find(|level| excluded_owner.is_none_or(|owner| level.owner_id != owner))
+                .map(|level| level.price_cents);
+            return (bid, ask);
+        }
+        let Some(anchor) = compute_quote_anchor(self, sku).ok().flatten() else {
             return (None, None);
         };
-        let bid = book
-            .bids
-            .iter()
-            .find(|level| excluded_owner.is_none_or(|owner| level.owner_id != owner))
-            .map(|level| level.price_cents);
-        let ask = book
-            .asks
-            .iter()
-            .find(|level| excluded_owner.is_none_or(|owner| level.owner_id != owner))
-            .map(|level| level.price_cents);
-        (bid, ask)
+        let indices = eligible_desks(self, sku);
+        let retail_ask = RetailAskOverride::Precomputed(
+            crate::vault::pricing::effective_retail_ask_cents(self, sku),
+        );
+        let mut max_bid: Option<i64> = None;
+        let mut min_ask: Option<i64> = None;
+        let mut owner_rank = 0usize;
+        for index in indices {
+            let Some(desk) = self.liquidity.desks.get(index) else {
+                continue;
+            };
+            let Some((bid, ask)) =
+                self.desk_best_prices_for_scan(desk, sku, owner_rank, &anchor, retail_ask)
+            else {
+                continue;
+            };
+            if let Some(bid) = bid {
+                max_bid = Some(max_bid.map_or(bid, |current| current.max(bid)));
+            }
+            if let Some(ask) = ask {
+                min_ask = Some(min_ask.map_or(ask, |current| current.min(ask)));
+            }
+            owner_rank = owner_rank.saturating_add(1);
+        }
+        let real_best_bid = self
+            .market
+            .book_index
+            .best_level(sku, OrderSide::Buy)
+            .map(|(price, _)| price);
+        let real_best_ask = self
+            .market
+            .book_index
+            .best_level(sku, OrderSide::Sell)
+            .map(|(price, _)| price);
+        let mut bid_cap: Option<i64> = None;
+        if let Some(best_ask) = min_ask {
+            bid_cap = Some(best_ask.saturating_sub(1));
+        }
+        if let Some(real_ask) = real_best_ask {
+            bid_cap = Some(bid_cap.map_or(real_ask.saturating_sub(1), |cap| {
+                cap.min(real_ask.saturating_sub(1))
+            }));
+        }
+        if let Some(cap) = bid_cap {
+            if cap < 1 {
+                max_bid = None;
+            } else if let Some(bid) = max_bid {
+                max_bid = Some(bid.min(cap));
+            }
+        }
+        let mut ask_floor: Option<i64> = None;
+        if let Some(best_bid) = max_bid {
+            ask_floor = Some(best_bid.saturating_add(1));
+        }
+        if let Some(real_bid) = real_best_bid {
+            ask_floor = Some(ask_floor.map_or(real_bid.saturating_add(1), |floor| {
+                floor.max(real_bid.saturating_add(1))
+            }));
+        }
+        if let Some(floor) = ask_floor
+            && let Some(ask) = min_ask
+        {
+            min_ask = Some(ask.max(floor));
+        }
+        if let (Some(bid), Some(ask)) = (max_bid, min_ask)
+            && bid >= ask
+        {
+            let pivot = ((bid.saturating_add(ask)) / 2).max(1);
+            max_bid = Some(bid.min(pivot).max(1));
+            min_ask = Some(ask.max(pivot.saturating_add(1)).max(1));
+        }
+        (max_bid, min_ask)
     }
 
     /// Finds the best executable derived quote from a frozen side ladder,
@@ -1137,9 +1420,13 @@ impl World {
             let Some(anchor) = compute_quote_anchor(self, &mandate.sku).ok().flatten() else {
                 continue;
             };
-            let Some((_mid, _spread, bids, asks)) =
-                self.build_desk_quote_levels(&desk, &mandate.sku, rank, &anchor)
-            else {
+            let Some((_mid, _spread, bids, asks)) = self.build_desk_quote_levels(
+                &desk,
+                &mandate.sku,
+                rank,
+                &anchor,
+                RetailAskOverride::Auto,
+            ) else {
                 continue;
             };
             let signature = quote_ladder_signature(&bids, &asks);
@@ -1374,7 +1661,7 @@ impl World {
             .position(|index| *index == desk_index)
             .unwrap_or(0);
         let Some((_mid, _spread, bids, asks)) =
-            self.build_desk_quote_levels(&desk, sku, rank, &anchor)
+            self.build_desk_quote_levels(&desk, sku, rank, &anchor, RetailAskOverride::Auto)
         else {
             return;
         };
