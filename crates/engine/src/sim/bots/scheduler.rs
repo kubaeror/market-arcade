@@ -439,6 +439,25 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+fn overdue_upper_bound(tick_index: u64, fairness_window: u64) -> Option<u64> {
+    if tick_index < fairness_window.max(1) {
+        None
+    } else {
+        Some(tick_index.saturating_sub(fairness_window).saturating_add(1))
+    }
+}
+
+fn scheduler_arch_eligible(
+    arch_dispatched: &BTreeMap<String, usize>,
+    archetype: &str,
+    queue_len: usize,
+    max_arch: usize,
+    max_per_agent: usize,
+) -> bool {
+    let dispatched = arch_dispatched.get(archetype).copied().unwrap_or(0);
+    dispatched < max_arch && dispatched < queue_len.saturating_mul(max_per_agent.max(1))
+}
+
 impl BotSchedulerState {
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -482,7 +501,9 @@ impl BotSchedulerState {
         let cursor = self.cursors.entry(archetype.to_string()).or_insert(0);
         *cursor = (*cursor).min(u64::try_from(len.saturating_sub(1)).unwrap_or(0));
         if let Some(last) = self.last_turns.get(firm_id).copied() {
-            self.turn_order.insert((last, firm_id.to_string()));
+            let baseline = last.max(first_seen_tick);
+            self.last_turns.insert(firm_id.to_string(), baseline);
+            self.turn_order.insert((baseline, firm_id.to_string()));
             self.unserved_order
                 .remove(&(first_seen_tick, firm_id.to_string()));
         } else {
@@ -530,30 +551,64 @@ impl BotSchedulerState {
         self.turn_order.insert((tick_index, firm_id.to_string()));
     }
 
-    fn flat_len(&self) -> usize {
-        self.active_by_archetype.values().map(Vec::len).sum()
+    fn flat_len_filtered(
+        &self,
+        arch_dispatched: &BTreeMap<String, usize>,
+        max_arch: usize,
+        max_per_agent: usize,
+    ) -> usize {
+        self.active_by_archetype
+            .iter()
+            .filter(|(archetype, queue)| {
+                !queue.is_empty()
+                    && scheduler_arch_eligible(
+                        arch_dispatched,
+                        archetype,
+                        queue.len(),
+                        max_arch,
+                        max_per_agent,
+                    )
+            })
+            .map(|(_, queue)| queue.len())
+            .sum()
     }
 
     /// Maps a deterministic flat cursor ordinal to the old level-major
     /// archetype-interleaved slot order without materializing that list.
-    fn flat_slot_at(&self, ordinal: usize) -> Option<(&str, &BotSchedulerSlot)> {
-        let entries: Vec<(&str, &Vec<BotSchedulerSlot>)> = self
-            .active_by_archetype
-            .iter()
-            .filter(|(_, queue)| !queue.is_empty())
-            .map(|(archetype, queue)| (archetype.as_str(), queue))
-            .collect();
-        if entries.is_empty() {
+    /// Archetypes that are capped or fully selected are excluded before
+    /// ordinal math so cap-saturated ticks do not walk blocked slots.
+    fn flat_slot_at_filtered(
+        &self,
+        ordinal: usize,
+        arch_dispatched: &BTreeMap<String, usize>,
+        max_arch: usize,
+        max_per_agent: usize,
+    ) -> Option<(&str, &BotSchedulerSlot)> {
+        let eligible = |archetype: &str, queue: &Vec<BotSchedulerSlot>| {
+            !queue.is_empty()
+                && scheduler_arch_eligible(
+                    arch_dispatched,
+                    archetype,
+                    queue.len(),
+                    max_arch,
+                    max_per_agent,
+                )
+        };
+        let mut max_len = 0usize;
+        let mut any = false;
+        for (archetype, queue) in &self.active_by_archetype {
+            if eligible(archetype, queue) {
+                any = true;
+                max_len = max_len.max(queue.len());
+            }
+        }
+        if !any {
             return None;
         }
-        let max_len = entries
-            .iter()
-            .map(|(_, queue)| queue.len())
-            .max()
-            .unwrap_or(0);
         let before = |level: usize| -> usize {
-            entries
+            self.active_by_archetype
                 .iter()
+                .filter(|(archetype, queue)| eligible(archetype, queue))
                 .map(|(_, queue)| queue.len().min(level))
                 .sum()
         };
@@ -573,10 +628,10 @@ impl BotSchedulerState {
         }
         let level = low;
         let mut offset = ordinal.saturating_sub(before(level));
-        for (archetype, queue) in entries {
-            if queue.len() > level {
+        for (archetype, queue) in &self.active_by_archetype {
+            if eligible(archetype, queue) && queue.len() > level {
                 if offset == 0 {
-                    return Some((archetype, &queue[level]));
+                    return Some((archetype.as_str(), &queue[level]));
                 }
                 offset = offset.saturating_sub(1);
             }
@@ -585,7 +640,9 @@ impl BotSchedulerState {
     }
 
     fn overdue_count(&self, tick_index: u64, fairness_window: u64) -> usize {
-        let upper = tick_index.saturating_sub(fairness_window).saturating_add(1);
+        let Some(upper) = overdue_upper_bound(tick_index, fairness_window) else {
+            return 0;
+        };
         self.turn_order.range(..(upper, String::new())).count()
     }
 
@@ -1282,6 +1339,7 @@ impl World {
                 .max(1);
             let mut total = 0usize;
             let mut stale_checks = 0usize;
+            let mut overdue_lower: Option<(u64, String)> = None;
             while total < max_total && stale_checks < max_stale_checks {
                 let Some((firm_id, archetype, via_overdue, first_seen)) = self
                     .bot_pick_scheduler_agent(
@@ -1297,6 +1355,7 @@ impl World {
                         &mut stale_checks,
                         max_stale_checks,
                         &mut late_skips_this_tick,
+                        &mut overdue_lower,
                     )
                 else {
                     break;
@@ -1495,61 +1554,71 @@ impl World {
         stale_checks: &mut usize,
         stale_limit: usize,
         late_skips: &mut u32,
+        overdue_lower: &mut Option<(u64, String)>,
     ) -> Option<(String, String, bool, u64)> {
-        let overdue_upper = tick_index.saturating_sub(fairness_window).saturating_add(1);
-        let mut lower: Option<(u64, String)> = None;
-        loop {
-            if *stale_checks >= stale_limit {
-                return None;
-            }
-            let next = match &lower {
-                Some(key) => scheduler
-                    .turn_order
-                    .range((
-                        Bound::Excluded(key.clone()),
-                        Bound::Excluded((overdue_upper, String::new())),
-                    ))
-                    .next()
-                    .cloned(),
-                None => scheduler
-                    .turn_order
-                    .range(..(overdue_upper, String::new()))
-                    .next()
-                    .cloned(),
-            };
-            let Some(key) = next else {
-                break;
-            };
-            lower = Some(key.clone());
-            let firm_id = key.1.clone();
-            stats.scheduler_agents_visited = stats.scheduler_agents_visited.saturating_add(1);
-            let Some(bot) = self.bots.bots.get(&firm_id) else {
-                scheduler.turn_order.remove(&key);
+        let max_pick_visits = scheduler
+            .active_by_archetype
+            .len()
+            .max(1)
+            .saturating_mul(8)
+            .max(64);
+        let mut visited_this_pick = 0usize;
+        if let Some(overdue_upper) = overdue_upper_bound(tick_index, fairness_window) {
+            loop {
+                if *stale_checks >= stale_limit || visited_this_pick >= max_pick_visits {
+                    return None;
+                }
+                let next = match overdue_lower.clone() {
+                    Some(key) => scheduler
+                        .turn_order
+                        .range((
+                            Bound::Excluded(key),
+                            Bound::Excluded((overdue_upper, String::new())),
+                        ))
+                        .next()
+                        .cloned(),
+                    None => scheduler
+                        .turn_order
+                        .range(..(overdue_upper, String::new()))
+                        .next()
+                        .cloned(),
+                };
+                let Some(key) = next else {
+                    break;
+                };
+                *overdue_lower = Some(key.clone());
+                visited_this_pick = visited_this_pick.saturating_add(1);
+                let firm_id = key.1.clone();
+                stats.scheduler_agents_visited = stats.scheduler_agents_visited.saturating_add(1);
+                let Some(bot) = self.bots.bots.get(&firm_id) else {
+                    scheduler.turn_order.remove(&key);
+                    *stale_checks = stale_checks.saturating_add(1);
+                    *late_skips = late_skips.saturating_add(1);
+                    continue;
+                };
+                let archetype = bot.archetype.clone();
+                let active = bot.is_active()
+                    && !self.firm_actor_is_inactive(&bot.actor_id)
+                    && !self.leagues.bankrupt_firms.contains(&firm_id);
+                if !active {
+                    scheduler.remove_agent(&firm_id, &archetype);
+                    *stale_checks = stale_checks.saturating_add(1);
+                    *late_skips = late_skips.saturating_add(1);
+                    continue;
+                }
+                let count = selected_counts.get(&firm_id).copied().unwrap_or(0);
+                let arch_done = arch_dispatched.get(&archetype).copied().unwrap_or(0) >= max_arch;
+                if count < max_per_agent && !arch_done && !extra_exhausted.contains(&firm_id) {
+                    return Some((firm_id, archetype, true, key.0));
+                }
                 *stale_checks = stale_checks.saturating_add(1);
-                *late_skips = late_skips.saturating_add(1);
-                continue;
-            };
-            let archetype = bot.archetype.clone();
-            let active = bot.is_active()
-                && !self.firm_actor_is_inactive(&bot.actor_id)
-                && !self.leagues.bankrupt_firms.contains(&firm_id);
-            if !active {
-                scheduler.remove_agent(&firm_id, &archetype);
-                *stale_checks = stale_checks.saturating_add(1);
-                *late_skips = late_skips.saturating_add(1);
-                continue;
-            }
-            let count = selected_counts.get(&firm_id).copied().unwrap_or(0);
-            let arch_done = arch_dispatched.get(&archetype).copied().unwrap_or(0) >= max_arch;
-            if count < max_per_agent && !arch_done && !extra_exhausted.contains(&firm_id) {
-                return Some((firm_id, archetype, true, key.0));
             }
         }
         loop {
-            if *stale_checks >= stale_limit {
+            if *stale_checks >= stale_limit || visited_this_pick >= max_pick_visits {
                 return None;
             }
-            let flat_len = scheduler.flat_len();
+            let flat_len = scheduler.flat_len_filtered(arch_dispatched, max_arch, max_per_agent);
             if flat_len == 0 {
                 return None;
             }
@@ -1561,18 +1630,19 @@ impl World {
             .unwrap_or(0);
             let mut restart = false;
             for step in 0..flat_len {
-                if *stale_checks >= stale_limit {
+                if *stale_checks >= stale_limit || visited_this_pick >= max_pick_visits {
                     return None;
                 }
                 let ordinal = (start + step) % flat_len;
                 let Some((archetype, slot)) = scheduler
-                    .flat_slot_at(ordinal)
+                    .flat_slot_at_filtered(ordinal, arch_dispatched, max_arch, max_per_agent)
                     .map(|(arch, slot)| (arch.to_string(), slot.clone()))
                 else {
                     break;
                 };
                 let firm_id = slot.firm_id;
                 let first_seen = slot.first_seen_tick;
+                visited_this_pick = visited_this_pick.saturating_add(1);
                 stats.scheduler_agents_visited = stats.scheduler_agents_visited.saturating_add(1);
                 let Some(bot) = self.bots.bots.get(&firm_id) else {
                     scheduler.remove_agent(&firm_id, &archetype);
@@ -1606,6 +1676,7 @@ impl World {
                     }
                     return Some((firm_id, archetype, false, first_seen));
                 }
+                *stale_checks = stale_checks.saturating_add(1);
             }
             if restart {
                 continue;
@@ -1792,5 +1863,45 @@ impl World {
         } else {
             BotActionOutcome::Success
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BotSchedulerState, overdue_upper_bound};
+
+    #[test]
+    fn overdue_window_math_ignores_ticks_before_window() {
+        assert_eq!(overdue_upper_bound(3, 20), None);
+        assert_eq!(overdue_upper_bound(19, 20), None);
+        assert_eq!(overdue_upper_bound(20, 20), Some(1));
+        let mut state = BotSchedulerState::default();
+        state.turn_order.insert((0, "firm_a".to_string()));
+        state.last_turns.insert("firm_a".to_string(), 0);
+        assert_eq!(state.overdue_count(3, 20), 0);
+        assert_eq!(state.overdue_count(19, 20), 0);
+        assert_eq!(state.overdue_count(20, 20), 1);
+    }
+
+    #[test]
+    fn register_agent_reactivation_uses_max_last_turn_and_first_seen() {
+        let mut state = BotSchedulerState::default();
+        state.last_turns.insert("firm_a".to_string(), 1);
+        state.register_agent("firm_a", "flipper", 10);
+        assert_eq!(state.last_turns.get("firm_a"), Some(&10));
+        assert!(state.turn_order.contains(&(10, "firm_a".to_string())));
+        assert!(!state.turn_order.contains(&(1, "firm_a".to_string())));
+        let (violations, gap) = state.fairness_snapshot(12, 5);
+        assert_eq!(violations, 0);
+        assert_eq!(gap, 2);
+
+        state.remove_agent("firm_a", "flipper");
+        state.last_turns.insert("firm_a".to_string(), 50);
+        state.register_agent("firm_a", "flipper", 10);
+        assert_eq!(state.last_turns.get("firm_a"), Some(&50));
+        assert!(state.turn_order.contains(&(50, "firm_a".to_string())));
+        let (violations, gap) = state.fairness_snapshot(51, 5);
+        assert_eq!(violations, 0);
+        assert_eq!(gap, 1);
     }
 }

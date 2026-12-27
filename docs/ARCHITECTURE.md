@@ -941,7 +941,11 @@ initialization, births, splits, retire/bankrupt and rival bankruptcy hooks;
 per-tick selection inspects only budget-bounded slots
 (`scheduler_agents_visited`; `active_agents_scanned` is zero outside legacy
 index rebuilds) using the deterministic level-major archetype-interleaved
-order without rebuilding/cloning all active agents. New agents accumulate the
+order without rebuilding/cloning all active agents. Cap-saturated or fully
+selected archetypes are excluded before ordinal math, overdue scanning uses a
+persisted per-tick lower cursor and underflow-safe window math (`tick < window`
+has no overdue agents), and each pick has a constant candidate-visit bound
+with stale/cap-blocked skips counted toward the bounded stale budget. New agents accumulate the
 fairness window from first activation, preventing birth false positives.
 `speed`-scaled budgets
 (`SpeedSemantics::scheduler_action_budget_bps`: x1 10 000 bps, x1000 3 076 bps

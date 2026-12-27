@@ -428,6 +428,107 @@ fn scheduler_2000_agents_touched_work_is_budget_bounded() {
     eprintln!("2000-agent max agent slots visited/tick={max_visited}");
 }
 
+fn cap_saturated_bands(factor: u32) -> BTreeMap<String, u32> {
+    [
+        ("market_maker", 485 * factor),
+        ("flipper", 485 * factor),
+        ("sniper", 5 * factor),
+        ("collector_fund", 5 * factor),
+        ("whale", 5 * factor),
+        ("casual_cohort", 5 * factor),
+        ("unboxer_alchemist", 5 * factor),
+        ("analyst", 5 * factor),
+    ]
+    .into_iter()
+    .map(|(archetype, count)| (archetype.to_string(), count))
+    .collect()
+}
+
+fn run_cap_saturated(factor: u32, seed: u64) -> u32 {
+    let max_arch = 25 * factor;
+    let bands = cap_saturated_bands(factor);
+    assert_eq!(bands.values().sum::<u32>(), 1_000 * factor);
+    let mut world = population_world_with(seed, bands, |config| {
+        config.simulation.population.max_active = 2_000 * factor;
+        config.simulation.scheduler.agent_actions_per_tick = 100;
+        config.simulation.scheduler.max_actions_per_agent_per_tick = 1;
+        config
+            .simulation
+            .scheduler
+            .max_actions_per_archetype_per_tick = max_arch;
+        config.simulation.scheduler.max_actions_per_venue_per_tick = 100;
+        config.simulation.scheduler.fairness_window_ticks = 20;
+    });
+    let active_count = world.bot_scheduler_active_count();
+    assert!(active_count >= usize::try_from(1_000 * factor).unwrap_or(1_000));
+    let mut twin = world.clone();
+    let mut max_visited = 0u32;
+    let mut archetypes_seen: BTreeSet<String> = BTreeSet::new();
+    for tick in 0..4 {
+        world.advance_ticks(1);
+        twin.advance_ticks(1);
+        let stats = world.bot_scheduler_last_tick_stats().clone();
+        assert_eq!(stats.active_agents_scanned, 0);
+        assert_eq!(stats.scheduler_index_rebuilds, 0);
+        assert!(stats.total_actions <= 100);
+        assert!(
+            stats.agent_actions.values().all(|count| *count <= 1),
+            "per-agent cap violated at tick {tick}"
+        );
+        assert!(
+            stats
+                .archetype_actions
+                .values()
+                .all(|count| *count <= max_arch),
+            "per-archetype cap violated at tick {tick}: {:?}",
+            stats.archetype_actions
+        );
+        assert!(stats.venue_actions.values().all(|count| *count <= 100));
+        assert!(
+            stats.scheduler_agents_visited <= 2 * 100 + 64,
+            "cap-saturated visited work too high: {} at {} active",
+            stats.scheduler_agents_visited,
+            active_count
+        );
+        assert!(
+            usize::try_from(stats.scheduler_agents_visited).unwrap_or(usize::MAX)
+                < active_count / 4,
+            "cap-saturated selection walked too many active slots: {} / {}",
+            stats.scheduler_agents_visited,
+            active_count
+        );
+        max_visited = max_visited.max(stats.scheduler_agents_visited);
+        archetypes_seen.extend(stats.archetype_actions.keys().cloned());
+    }
+    assert_eq!(
+        world.to_snapshot_value().expect("cap saturated world"),
+        twin.to_snapshot_value().expect("cap saturated twin"),
+        "cap-saturated scheduling must stay deterministic"
+    );
+    assert_eq!(archetypes_seen.len(), 8, "all archetypes still progress");
+    let total_actions = world.bot_scheduler_counters().total_actions;
+    assert!(
+        total_actions < u64::try_from(active_count).unwrap_or(u64::MAX),
+        "cap-saturated run should not exhaust all active agents"
+    );
+    eprintln!(
+        "{factor}000-agent cap-saturated max agent slots visited/tick={max_visited} active={active_count}"
+    );
+    max_visited
+}
+
+#[test]
+fn scheduler_cap_saturated_1000_and_2000_visited_work_is_bounded() {
+    let visited_1k = run_cap_saturated(1, 746);
+    let visited_2k = run_cap_saturated(2, 747);
+    assert!(visited_1k <= 2 * 100 + 64);
+    assert!(visited_2k <= 2 * 100 + 64);
+    assert!(
+        visited_2k.saturating_sub(visited_1k) <= 64,
+        "visited work must not scale with active population: 1k={visited_1k} 2k={visited_2k}"
+    );
+}
+
 #[test]
 fn scheduler_lifecycle_birth_and_retirement_preserve_fairness_counters() {
     let configure = |config: &mut GameConfig| {
