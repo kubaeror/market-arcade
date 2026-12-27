@@ -735,8 +735,10 @@ impl World {
                 .then_with(|| a.former_id.cmp(&b.former_id))
         });
         let founder_counts = self.lifecycle_founder_counts();
-        let targets: BTreeMap<String, usize> = super::try_population_targets(&config, false)
-            .unwrap_or_default()
+        let Ok(targets) = super::try_population_targets(&config, false) else {
+            return 0;
+        };
+        let targets: BTreeMap<String, usize> = targets
             .into_iter()
             .map(|(archetype, band)| {
                 let target = if config.include_founders {
@@ -1187,6 +1189,38 @@ mod tests {
         content.config.simulation.population.stress_multiplier_bps = 10_000;
         content.config.simulation.population.max_active = 60;
         initialize_new_world(&catalog, &content, &content.config, 730, T0).expect("world")
+    }
+
+    #[test]
+    fn lifecycle_birth_and_death_counters_track_transitions() {
+        let mut world = enabled_world();
+        let before_births = world.bots.lifecycle_births_total;
+        let before_deaths = world.bots.lifecycle_deaths_total;
+        let firm_id = world
+            .bots
+            .bots
+            .values()
+            .find(|bot| bot.is_active() && bot.archetype != "market_maker")
+            .expect("retirable non-market-maker firm")
+            .id
+            .clone();
+        let archetype = world
+            .bots
+            .bots
+            .get(&firm_id)
+            .expect("firm")
+            .archetype
+            .clone();
+        assert!(world.retire_agent(&firm_id, T0 + 1_000));
+        assert_eq!(world.bots.lifecycle_deaths_total, before_deaths + 1);
+        let former = world
+            .bots
+            .former_agents
+            .get(&firm_id)
+            .expect("archived former");
+        assert_eq!(former.status, AgentStatus::Retired);
+        assert!(world.birth_agent(&archetype, T0 + 2_000).is_some());
+        assert_eq!(world.bots.lifecycle_births_total, before_births + 1);
     }
 
     #[test]

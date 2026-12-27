@@ -4,12 +4,64 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
 use axum::Router;
 use axum::http::{Method, StatusCode};
 use common::{TestResponse, bearer, create_profile, select_profile, send_json, test_app};
 use domain::enums::Venue;
 use engine::tape::TapePrintInput;
+use persistence::{MemoryWorldStore, StoreError, StoredDelta, StoredWorld, WorldStore};
 use serde_json::{Value, json};
+
+/// Test store whose journal append is deliberately slow to verify tick latency
+/// counters exclude persistence/serialization time.
+struct SlowAppendStore {
+    inner: MemoryWorldStore,
+    delay: Duration,
+}
+
+#[async_trait]
+impl WorldStore for SlowAppendStore {
+    async fn load(&self) -> Result<Option<StoredWorld>, StoreError> {
+        self.inner.load().await
+    }
+
+    async fn save(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        self.inner.save(snapshot).await
+    }
+
+    async fn save_checkpoint(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        self.inner.save_checkpoint(snapshot).await
+    }
+
+    async fn replace(&self, snapshot: StoredWorld) -> Result<(), StoreError> {
+        self.inner.replace(snapshot).await
+    }
+
+    async fn clear(&self) -> Result<(), StoreError> {
+        self.inner.clear().await
+    }
+
+    fn supports_journal(&self) -> bool {
+        true
+    }
+
+    async fn append_delta(&self, delta: StoredDelta) -> Result<(), StoreError> {
+        tokio::time::sleep(self.delay).await;
+        self.inner.append_delta(delta).await
+    }
+
+    async fn load_journal(&self) -> Result<Vec<StoredDelta>, StoreError> {
+        self.inner.load_journal().await
+    }
+
+    async fn journal_len(&self) -> Result<usize, StoreError> {
+        self.inner.journal_len().await
+    }
+}
 
 async fn get(app: &Router, uri: &str) -> TestResponse {
     send_json(app, Method::GET, uri, &[], None).await
@@ -229,6 +281,13 @@ async fn economy_controls_pause_step_resume_idempotency_bounds_and_ticks() {
     let (app, state) = test_app(5003).await;
     let alice = create_profile(&app, "Control Tester", "standard").await;
     let (_cookie, _) = select_profile(&app, &alice, false).await;
+    // Warm the simulation once so the measured step covers steady-state tick
+    // work rather than one-time debug initialization.
+    {
+        let mut world = state.world.lock().await;
+        world.advance_ticks(1);
+        world.revision = world.revision.saturating_add(1);
+    }
 
     // Auth required for controls.
     let unauth = send_json(
@@ -358,6 +417,24 @@ async fn economy_controls_pause_step_resume_idempotency_bounds_and_ticks() {
     assert_eq!(after_step.0, paused_world_time + 2 * tick_ms as i64);
     assert_eq!(after_step.1, before_tick.1 + 2);
 
+    // Tick latency counters record the executed tick work only (actual ticks)
+    // and must not be inflated into a false deadline alert by commit persistence.
+    let metrics_after_step = op_get(&app, "/api/operator/economy/metrics").await;
+    assert_eq!(metrics_after_step.status, StatusCode::OK);
+    let tick_latency = &metrics_after_step.json["runtime"]["latency"]["tick"];
+    assert_eq!(tick_latency["batches_total"], 1);
+    assert_eq!(tick_latency["ticks_total"], 2);
+    assert!(tick_latency["max_ms"].as_u64().is_some());
+    let alerts = metrics_after_step.json["alerts"]["items"]
+        .as_array()
+        .expect("alerts");
+    assert!(
+        !alerts
+            .iter()
+            .any(|alert| alert["code"] == "tick_deadline_exceeded"),
+        "manual step must not raise tick_deadline_exceeded: {alerts:?}"
+    );
+
     // Replay does not advance again.
     let replay_step = op_post(
         &app,
@@ -404,6 +481,240 @@ async fn economy_controls_pause_step_resume_idempotency_bounds_and_ticks() {
     .await;
     assert_eq!(not_paused.status, StatusCode::CONFLICT);
     assert_eq!(not_paused.json["error"]["code"], "paused_required");
+}
+
+#[tokio::test]
+async fn economy_pause_survives_journal_replay_and_restart() {
+    let store = Arc::new(MemoryWorldStore::new());
+    let (app, _state) = common::test_app_with_store(5006, Arc::clone(&store)).await;
+    let _ = create_profile(&app, "Journal Pause", "standard").await;
+
+    let paused = op_post(
+        &app,
+        "/api/operator/economy/pause",
+        &[("X-Idempotency-Key", "journal-pause")],
+        json!({ "paused": true, "confirm": "PAUSE" }),
+    )
+    .await;
+    assert_eq!(paused.status, StatusCode::OK, "{:?}", paused.json);
+
+    // The journal delta must explicitly set operator_paused (not rely on serde default).
+    let journal = store.load_journal().await.expect("load journal");
+    assert!(
+        !journal.is_empty(),
+        "pause commit should append a journal delta"
+    );
+    let last_delta = journal
+        .last()
+        .expect("journal row")
+        .decoded_delta()
+        .expect("decode delta");
+    assert_eq!(
+        last_delta.sets.get("operator_paused"),
+        Some(&json!(true)),
+        "pause journal delta must persist operator_paused: {last_delta:?}"
+    );
+
+    // Simulated restart materializes baseline + journal deltas; pause stays set.
+    let (restarted_app, restarted_state) =
+        common::test_app_with_store(5006, Arc::clone(&store)).await;
+    assert!(restarted_state.world.lock().await.operator_paused);
+    let metrics = op_get(&restarted_app, "/api/operator/economy/metrics").await;
+    assert_eq!(metrics.status, StatusCode::OK);
+    assert_eq!(metrics.json["controls"]["paused"], true);
+    let before = {
+        let world = restarted_state.world.lock().await;
+        (world.world_time_ms, world.ticks_processed)
+    };
+    server::clock::tick_once(&restarted_state).await;
+    {
+        let world = restarted_state.world.lock().await;
+        assert_eq!((world.world_time_ms, world.ticks_processed), before);
+    }
+
+    // Resume delta must remove the skipped flag and survive another replay.
+    let resumed = op_post(
+        &restarted_app,
+        "/api/operator/economy/pause",
+        &[("X-Idempotency-Key", "journal-resume")],
+        json!({ "paused": false, "confirm": "RESUME" }),
+    )
+    .await;
+    assert_eq!(resumed.status, StatusCode::OK, "{:?}", resumed.json);
+    let journal = store.load_journal().await.expect("load journal");
+    let last_delta = journal
+        .last()
+        .expect("journal row")
+        .decoded_delta()
+        .expect("decode delta");
+    assert!(
+        last_delta
+            .removes
+            .iter()
+            .any(|name| name == "operator_paused"),
+        "resume journal delta must remove skipped operator_paused: {last_delta:?}"
+    );
+    assert!(
+        !last_delta.sets.contains_key("operator_paused"),
+        "resume delta should not explicitly set false for a skipped field"
+    );
+    let (_, final_state) = common::test_app_with_store(5006, Arc::clone(&store)).await;
+    assert!(!final_state.world.lock().await.operator_paused);
+
+    // Full snapshot serialization also preserves paused true (checkpoint path).
+    let snapshot = {
+        let mut world = final_state.world.lock().await;
+        world.operator_paused = true;
+        world.revision = world.revision.saturating_add(1);
+        world.to_snapshot_value().expect("snapshot value")
+    };
+    assert_eq!(snapshot["operator_paused"], true);
+    let decoded =
+        engine::world::World::from_snapshot_value(snapshot).expect("decode paused snapshot");
+    assert!(decoded.operator_paused);
+}
+
+#[tokio::test]
+async fn economy_step_latency_excludes_slow_commit_persistence() {
+    let store = Arc::new(SlowAppendStore {
+        inner: MemoryWorldStore::new(),
+        delay: Duration::from_millis(400),
+    });
+    let state = server::bootstrap::bootstrap_with_store(
+        common::test_config(5008),
+        Arc::clone(&store) as Arc<dyn WorldStore>,
+    )
+    .await
+    .expect("bootstrap slow store app");
+    let app = server::app::build_router(state.clone());
+    let _alice = create_profile(&app, "Slow Store", "standard").await;
+    {
+        let mut world = state.world.lock().await;
+        world.advance_ticks(1);
+        world.revision = world.revision.saturating_add(1);
+    }
+    let paused = op_post(
+        &app,
+        "/api/operator/economy/pause",
+        &[],
+        json!({ "paused": true, "confirm": "PAUSE" }),
+    )
+    .await;
+    assert_eq!(paused.status, StatusCode::OK, "{:?}", paused.json);
+    let stepped = op_post(
+        &app,
+        "/api/operator/economy/step",
+        &[],
+        json!({ "ticks": 2, "confirm": "STEP" }),
+    )
+    .await;
+    assert_eq!(stepped.status, StatusCode::OK, "{:?}", stepped.json);
+    let metrics = op_get(&app, "/api/operator/economy/metrics").await;
+    assert_eq!(metrics.status, StatusCode::OK);
+    let tick = &metrics.json["runtime"]["latency"]["tick"];
+    assert_eq!(tick["batches_total"], 1);
+    assert_eq!(tick["ticks_total"], 2);
+    assert!(
+        tick["max_ms"].as_u64().is_some_and(|ms| ms < 400),
+        "tick latency must exclude the 400ms journal append: {tick}"
+    );
+    assert!(
+        metrics.json["runtime"]["latency"]["commit_max_ms"]
+            .as_u64()
+            .is_some_and(|ms| ms >= 400),
+        "slow journal commit should still be visible in commit latency: {:?}",
+        metrics.json["runtime"]["latency"]
+    );
+    let alerts = metrics.json["alerts"]["items"].as_array().expect("alerts");
+    assert!(
+        !alerts
+            .iter()
+            .any(|alert| alert["code"] == "tick_deadline_exceeded"),
+        "slow persistence must not trigger tick_deadline_exceeded: {alerts:?}"
+    );
+}
+
+#[tokio::test]
+async fn economy_paused_world_blocks_session_select_catchup_and_steps() {
+    let (app, state) = test_app(5007).await;
+    let alice = create_profile(&app, "Paused Select", "standard").await;
+
+    let paused = op_post(
+        &app,
+        "/api/operator/economy/pause",
+        &[],
+        json!({ "paused": true, "confirm": "PAUSE" }),
+    )
+    .await;
+    assert_eq!(paused.status, StatusCode::OK, "{:?}", paused.json);
+
+    let (baseline_time, baseline_ticks, tick_ms) = {
+        let mut world = state.world.lock().await;
+        let tick_ms = world.rules.tick_ms;
+        // Simulate elapsed wall time since pause without advancing ticks.
+        world.last_clock_real_ms = world
+            .last_clock_real_ms
+            .saturating_sub(tick_ms.saturating_mul(10));
+        world.revision = world.revision.saturating_add(1);
+        (world.world_time_ms, world.ticks_processed, tick_ms)
+    };
+
+    // No active session before select: paused session select must not catch up.
+    let (_, selected) = select_profile(&app, &alice, false).await;
+    assert_eq!(selected["offline"]["ticks"], 0);
+    {
+        let world = state.world.lock().await;
+        assert_eq!(world.world_time_ms, baseline_time);
+        assert_eq!(world.ticks_processed, baseline_ticks);
+        assert!(world.catchup_progress.is_none());
+        assert!(!world.active_session.as_ref().expect("session").catching_up);
+    }
+    assert!(state.catchup_task.lock().await.is_none());
+
+    // Defensive catch-up step/finish guards must not advance while paused.
+    let now = server::state::now_ms();
+    {
+        let mut world = state.world.lock().await;
+        let session = world.active_session.clone().expect("session");
+        world.active_session.as_mut().expect("session").catching_up = true;
+        world.catchup_progress = Some(engine::sim::catchup::CatchupProgress {
+            profile_id: alice.clone(),
+            session_id: session.id,
+            origin: engine::sim::catchup::CatchupOrigin::Session,
+            start_world_ms: baseline_time,
+            target_world_time_ms: baseline_time + tick_ms * 10,
+            total_ticks: 10,
+            processed_ticks: 0,
+            ..engine::sim::catchup::CatchupProgress::default()
+        });
+        let step = world.advance_catchup_step(5);
+        assert_eq!(step.processed_ticks, 0);
+        assert_eq!(step.total_ticks, 10);
+        assert!(!step.done);
+        assert_eq!(world.world_time_ms, baseline_time);
+        assert_eq!(world.ticks_processed, baseline_ticks);
+        assert!(world.finish_deferred_catchup(now).is_none());
+        assert!(world.catchup_progress.is_some());
+        world.catchup_progress = None;
+        world.active_session.as_mut().expect("session").catching_up = false;
+    }
+
+    // Explicit bounded operator step still works while paused and stays paused.
+    let stepped = op_post(
+        &app,
+        "/api/operator/economy/step",
+        &[],
+        json!({ "ticks": 2, "confirm": "STEP" }),
+    )
+    .await;
+    assert_eq!(stepped.status, StatusCode::OK, "{:?}", stepped.json);
+    assert_eq!(stepped.json["paused"], true);
+    {
+        let world = state.world.lock().await;
+        assert_eq!(world.world_time_ms, baseline_time + tick_ms * 2);
+        assert_eq!(world.ticks_processed, baseline_ticks + 2);
+        assert!(world.operator_paused);
+    }
 }
 
 #[tokio::test]
@@ -606,4 +917,60 @@ async fn economy_population_control_respects_t28a_config_bounds_and_idempotency(
         Some(mm_after_seed + 2)
     );
     assert_eq!(metrics.json["population"]["agents"]["births_total"], 2);
+
+    // Scale validates the T28a config fail-closed before mutating.
+    {
+        let mut world = state.world.lock().await;
+        let before = world.active_agent_count();
+        world.rules.simulation.population.max_active = 0;
+        world.revision = world.revision.saturating_add(1);
+        assert_eq!(world.active_agent_count(), before);
+    }
+    let invalid_scale = op_post(
+        &app,
+        "/api/operator/economy/population",
+        &[("X-Idempotency-Key", "scale-invalid-key")],
+        json!({ "mode": "scale", "confirm": "SCALE" }),
+    )
+    .await;
+    assert_eq!(invalid_scale.status, StatusCode::BAD_REQUEST);
+    assert_eq!(invalid_scale.json["error"]["code"], "invalid_request");
+    assert_eq!(
+        state.world.lock().await.active_agent_count() as u64,
+        seeded_active + 2
+    );
+
+    // Restore valid config and exercise lifecycle death/archived status count.
+    {
+        let mut world = state.world.lock().await;
+        world.rules.simulation.population.max_active =
+            u32::try_from(seeded_active + 4).unwrap_or(100_000);
+        let firm_id = world
+            .bots
+            .bots
+            .values()
+            .find(|bot| bot.is_active() && bot.archetype != "market_maker")
+            .expect("retirable agent")
+            .id
+            .clone();
+        assert!(world.retire_agent(&firm_id, server::state::now_ms()));
+        world.revision = world.revision.saturating_add(1);
+    }
+    let metrics_after_death = op_get(&app, "/api/operator/economy/metrics").await;
+    assert_eq!(metrics_after_death.status, StatusCode::OK);
+    assert!(
+        metrics_after_death.json["population"]["agents"]["deaths_total"]
+            .as_u64()
+            .is_some_and(|n| n >= 1)
+    );
+    assert!(
+        metrics_after_death.json["population"]["agents"]["by_status"]["retired"]
+            .as_u64()
+            .is_some_and(|n| n >= 1)
+    );
+    assert!(
+        metrics_after_death.json["population"]["agents"]["archived"]
+            .as_u64()
+            .is_some_and(|n| n >= 1)
+    );
 }

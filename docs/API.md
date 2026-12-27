@@ -2203,6 +2203,12 @@ tape, aggregate counters) and executes while holding the world lock only on a
 cache miss. Auth class is explicit (`auth_class: "operator_bearer"`) and the
 payload is aggregate-only (`redaction: "aggregate_only_no_pii"`): no profile
 names/ids, account labels, private profiles, cookies or secrets are returned.
+`runtime.snapshot` byte/save/persistence counters are part of the cached
+snapshot and are keyed by `(revision, world_time_ms)`; counters that advance
+on a same-revision coalesced save/checkpoint can therefore lag in repeated
+cached reads until the world enters a new revision/time cache entry (fresh
+`controls`, `server_time_ms`, tick/commit latency on a new step, and alerts
+still follow the cache contract).
 
 Top-level sections (all integers in cents/bps/counts; `server_time_ms` and
 `controls` are fresh per request, the rest is cached):

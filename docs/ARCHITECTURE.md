@@ -973,7 +973,10 @@ Snapshot save/load and tick performance are measured in release mode by
   rivalry/news/NPC games/seasonality, snapshot codec bytes, tick/commit latency,
   scheduler starvation/deadlines and deterministic alerts) cached per
   `(revision, world_time_ms)` in a two-entry `EconomyMetricsCache` and cleared on
-  world reset; responses are aggregate-only (`aggregate_only_no_pii`). The
+  world reset; responses are aggregate-only (`aggregate_only_no_pii`).
+  Persistence byte/save counters inside `runtime.snapshot` share that cache
+  key, so same-revision coalesced saves may lag in repeated cached reads until
+  the next revision/time cache entry. The
   operator controls `pause`/`step`/`population` persist through the same
   `commit_idempotent_mutation` single-writer path (typed confirm, optional
   `X-Idempotency-Key`, writer-lock fail-closed, audit log + SSE). `World`

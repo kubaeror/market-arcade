@@ -51,6 +51,22 @@ function severityTone(severity: string): BadgeTone {
   return severity === 'critical' ? 'loss' : 'warn'
 }
 
+function formatAlertValue(metric: string, value: number): string {
+  if (metric.endsWith('_cents')) {
+    return formatSignedUsd(value)
+  }
+  if (metric.endsWith('_bps')) {
+    return formatPercentBps(value, { signed: false })
+  }
+  if (metric.endsWith('_bytes')) {
+    return formatBytes(value)
+  }
+  if (metric.endsWith('_ms')) {
+    return `${formatQty(value)} ms`
+  }
+  return formatQty(value)
+}
+
 export function EconomyDashboard({
   operatorKey,
   metricsQuery,
@@ -337,7 +353,8 @@ export function EconomyDashboard({
                       </div>
                       <p className="mt-0.5 text-text2">{alert.message}</p>
                       <p className="num mt-0.5 text-micro text-text3">
-                        Observed {formatQty(alert.observed)} · threshold {formatQty(alert.threshold)}
+                        Observed {formatAlertValue(alert.metric, alert.observed)} · threshold{' '}
+                        {formatAlertValue(alert.metric, alert.threshold)}
                       </p>
                     </div>
                   </li>

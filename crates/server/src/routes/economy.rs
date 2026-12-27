@@ -1057,7 +1057,9 @@ pub async fn step(
     let key = idempotency_key(&headers)?;
     let request_hash = request_hash(&request)?;
     let ticks = request.ticks;
-    let started = Instant::now();
+    let tick_stats: Arc<std::sync::Mutex<Option<(std::time::Duration, u64)>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let tick_stats_apply = Arc::clone(&tick_stats);
     let commit = state
         .commit_idempotent_mutation(
             "operator",
@@ -1082,7 +1084,13 @@ pub async fn step(
                     ));
                 }
                 let now = now_ms();
+                let tick_start = Instant::now();
                 let summary = world.advance_ticks(ticks);
+                let tick_elapsed = tick_start.elapsed();
+                *tick_stats_apply
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    Some((tick_elapsed, summary.ticks));
                 world.last_clock_real_ms = world.last_clock_real_ms.max(now);
                 if let Some(session) = world.active_session.as_mut() {
                     session.last_heartbeat_ms = now;
@@ -1101,12 +1109,19 @@ pub async fn step(
         )
         .await?;
     if !commit.replayed {
-        state
-            .observability
-            .metrics()
-            .record_tick_latency(started.elapsed(), ticks);
+        if let Some((elapsed, advanced)) = tick_stats
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            state
+                .observability
+                .metrics()
+                .record_tick_latency(elapsed, advanced);
+        }
+        let advanced = commit.body["ticks"].as_u64().unwrap_or(0);
         info!(
-            ticks,
+            ticks = advanced,
             revision = commit.revision,
             "operator economy step control applied"
         );
@@ -1114,7 +1129,7 @@ pub async fn step(
             "type": "tick",
             "revision": commit.revision,
             "world_time_ms": commit.world_time_ms,
-            "ticks": ticks,
+            "ticks": advanced,
             "reason": "operator_economy_step",
             "paused": true,
         }));
@@ -1193,27 +1208,28 @@ pub async fn population(
                         "simulation.population.enabled is false for this world",
                     ));
                 }
-                if mode == "seed" {
-                    if world.bots.initialized {
-                        return Err(ApiError::new(
-                            StatusCode::CONFLICT,
-                            "population_already_initialized",
-                            "Agent population is already initialized; use scale or guarded world reset",
-                        ));
-                    }
-                    engine::sim::bots::try_population_targets(pop, stress).map_err(|err| {
-                        ApiError::bad_request(
-                            "invalid_request",
-                            format!("population configuration is invalid: {err}"),
-                        )
-                    })?;
-                } else if !world.bots.initialized {
+                if mode == "seed" && world.bots.initialized {
+                    return Err(ApiError::new(
+                        StatusCode::CONFLICT,
+                        "population_already_initialized",
+                        "Agent population is already initialized; use scale or guarded world reset",
+                    ));
+                }
+                if mode == "scale" && !world.bots.initialized {
                     return Err(ApiError::new(
                         StatusCode::CONFLICT,
                         "population_not_initialized",
                         "Seed the agent population before scaling it",
                     ));
                 }
+                engine::sim::bots::try_population_targets(pop, mode == "seed" && stress).map_err(
+                    |err| {
+                        ApiError::bad_request(
+                            "invalid_request",
+                            format!("population configuration is invalid: {err}"),
+                        )
+                    },
+                )?;
                 let before = world.active_agent_count();
                 let now = now_ms();
                 if mode == "seed" {

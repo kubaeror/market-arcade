@@ -366,7 +366,7 @@ describe('EconomyDashboard', () => {
       screen.getByText('Total wallet cash differs from tracked external net inflow.'),
     ).toBeInTheDocument()
     expect(screen.getByText('critical')).toBeInTheDocument()
-    expect(screen.getByText(/Observed -7 · threshold 0/)).toBeInTheDocument()
+    expect(screen.getByText(/Observed -\$0\.07 · threshold \$0\.00/)).toBeInTheDocument()
   })
 
   it('shows an error state and retries the metrics query', async () => {

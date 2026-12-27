@@ -330,6 +330,9 @@ async fn run_catchup_worker(state: &AppState, kind: &CatchupWorkerKind) -> bool 
             if state.shutdown.is_cancelled() {
                 return true;
             }
+            if world.operator_paused {
+                return true;
+            }
             let Some(progress_before) = world.catchup_progress.clone() else {
                 return false;
             };

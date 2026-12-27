@@ -44,6 +44,7 @@ pub struct WorldRawSnapshot {
     active_session: Option<super::init::ActiveSession>,
     speed: u64,
     speed_epoch: u64,
+    operator_paused: bool,
     session_ended_at_ms: Option<i64>,
     last_catchup: Option<super::init::CatchupRecord>,
     next_ledger_id: u64,
@@ -247,6 +248,7 @@ impl World {
             "active_session",
             "speed",
             "speed_epoch",
+            "operator_paused",
             "session_ended_at_ms",
             "last_catchup",
             "next_ledger_id",
@@ -276,6 +278,7 @@ impl World {
             active_session: self.active_session.clone(),
             speed: self.speed,
             speed_epoch: self.speed_epoch,
+            operator_paused: self.operator_paused,
             session_ended_at_ms: self.session_ended_at_ms,
             last_catchup: self.last_catchup,
             next_ledger_id: self.next_ledger_id,
@@ -312,6 +315,7 @@ impl World {
         mix(marker.raw.ticks_processed);
         mix(marker.raw.speed);
         mix(marker.raw.speed_epoch);
+        mix(u64::from(marker.raw.operator_paused));
         mix(u64::from(marker.raw.active_session.is_some()));
         if let Some(session) = marker.raw.active_session.as_ref() {
             for byte in session.id.bytes() {
@@ -463,6 +467,13 @@ impl World {
                 sets.insert("speed_epoch".to_string(), value);
             }
         }
+        if previous.operator_paused != self.operator_paused {
+            if self.operator_paused {
+                sets.insert("operator_paused".to_string(), Value::Bool(true));
+            } else {
+                removes.push("operator_paused".to_string());
+            }
+        }
         set_if_changed!(
             "session_ended_at_ms",
             previous.session_ended_at_ms,
@@ -585,6 +596,7 @@ impl World {
             "active_session",
             "speed",
             "speed_epoch",
+            "operator_paused",
             "session_ended_at_ms",
             "last_catchup",
             "next_ledger_id",
@@ -600,6 +612,46 @@ impl World {
 mod tests {
     use super::World;
     use serde_json::Value;
+
+    #[test]
+    fn operator_paused_delta_sets_and_removes_roundtrip() {
+        let value: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/snapshots/v2_current.json"
+        ))
+        .expect("fixture JSON");
+        let mut base = value.clone();
+        let mut world = World::from_snapshot_value(value).expect("fixture decodes");
+        assert!(!world.operator_paused);
+        let marker = world.persistence_marker();
+        let saved_revision = world.revision;
+        world.operator_paused = true;
+        world.revision = world.revision.saturating_add(1);
+        let delta = world
+            .delta_since(&marker, saved_revision)
+            .expect("delta builds")
+            .expect("pause changes delta");
+        assert_eq!(delta.sets.get("operator_paused"), Some(&Value::Bool(true)));
+        World::apply_delta_value(&mut base, &delta).expect("apply pause delta");
+        let paused = World::from_snapshot_value(base.clone()).expect("decode paused base");
+        assert!(paused.operator_paused);
+
+        let marker = world.persistence_marker();
+        let saved_revision = world.revision;
+        world.operator_paused = false;
+        world.revision = world.revision.saturating_add(1);
+        let delta = world
+            .delta_since(&marker, saved_revision)
+            .expect("delta builds")
+            .expect("resume changes delta");
+        assert!(
+            delta.removes.iter().any(|name| name == "operator_paused"),
+            "resume delta must remove skipped operator_paused: {delta:?}"
+        );
+        assert!(!delta.sets.contains_key("operator_paused"));
+        World::apply_delta_value(&mut base, &delta).expect("apply resume delta");
+        let resumed = World::from_snapshot_value(base).expect("decode resumed base");
+        assert!(!resumed.operator_paused);
+    }
 
     #[test]
     fn persisted_field_inventory_covers_fixture_and_skipped_fields() {
@@ -626,6 +678,7 @@ mod tests {
             "games",
             "snapshot_meta",
             "speed_epoch",
+            "operator_paused",
         ] {
             assert!(
                 declared.contains(&skipped),
