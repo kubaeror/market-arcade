@@ -20,7 +20,9 @@ use crate::error::ApiError;
 use crate::float_view::FloatViewFields;
 use crate::http_cache::{CacheMeta, EtagBuilder, not_modified, with_cache_headers};
 use crate::routes::market::{optional_viewer, query_bool, query_i64};
-use crate::routes::pagination::{encode_offset_cursor, parse_page_request};
+use crate::routes::pagination::{
+    MAX_FILTER_QUERY_BYTES, encode_offset_cursor, parse_filter_query, parse_page_request,
+};
 use crate::state::AppState;
 
 /// Precomputes the cheapest open ask order per SKU in one pass over the book.
@@ -234,10 +236,20 @@ fn normalize_taxonomy_value(raw: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-fn taxonomy_filter(query: &BTreeMap<String, String>, key: &str) -> Option<String> {
-    query
-        .get(key)
-        .map(|value| normalize_taxonomy_value(value).unwrap_or_default())
+fn taxonomy_filter(
+    query: &BTreeMap<String, String>,
+    key: &str,
+) -> Result<Option<String>, ApiError> {
+    if !query.contains_key(key) {
+        return Ok(None);
+    }
+    let bounded = parse_filter_query(query, key, MAX_FILTER_QUERY_BYTES)?;
+    Ok(Some(
+        bounded
+            .as_deref()
+            .and_then(normalize_taxonomy_value)
+            .unwrap_or_default(),
+    ))
 }
 
 fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilters, ApiError> {
@@ -266,24 +278,20 @@ fn parse_list_filters(query: &BTreeMap<String, String>) -> Result<MarketListFilt
     }
     let page_request = parse_page_request(query, 24, 100)?;
     Ok(MarketListFilters {
-        search: query
-            .get("search")
-            .map(|value| value.trim().to_lowercase())
-            .filter(|value| !value.is_empty()),
-        category: query.get("category").map(|value| value.trim().to_string()),
-        rarity: query.get("rarity").map(|value| value.trim().to_string()),
-        collection: query
-            .get("collection")
-            .map(|value| value.trim().to_string()),
-        wear: query.get("wear").map(|value| value.trim().to_string()),
-        edition: query.get("edition").map(|value| value.trim().to_string()),
-        sticker_type: taxonomy_filter(query, "sticker_type"),
+        search: parse_filter_query(query, "search", MAX_FILTER_QUERY_BYTES)?
+            .map(|value| value.to_lowercase()),
+        category: parse_filter_query(query, "category", MAX_FILTER_QUERY_BYTES)?,
+        rarity: parse_filter_query(query, "rarity", MAX_FILTER_QUERY_BYTES)?,
+        collection: parse_filter_query(query, "collection", MAX_FILTER_QUERY_BYTES)?,
+        wear: parse_filter_query(query, "wear", MAX_FILTER_QUERY_BYTES)?,
+        edition: parse_filter_query(query, "edition", MAX_FILTER_QUERY_BYTES)?,
+        sticker_type: taxonomy_filter(query, "sticker_type")?,
         // Presence of the primary key wins even when blank (matches no tag);
         // the `effect` alias is only consulted when `sticker_effect` is absent.
-        sticker_effect: taxonomy_filter(query, "sticker_effect")
-            .or_else(|| taxonomy_filter(query, "effect")),
-        tournament: taxonomy_filter(query, "tournament"),
-        team: taxonomy_filter(query, "team"),
+        sticker_effect: taxonomy_filter(query, "sticker_effect")?
+            .or(taxonomy_filter(query, "effect")?),
+        tournament: taxonomy_filter(query, "tournament")?,
+        team: taxonomy_filter(query, "team")?,
         min_price: query_i64(query, "price_min_cents")?,
         max_price: query_i64(query, "price_max_cents")?,
         float_min: query_i64(query, "float_min_micro")?,

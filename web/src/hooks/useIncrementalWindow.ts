@@ -51,7 +51,7 @@ export function useIncrementalWindow({
   if (current !== state) {
     setState(current)
   }
-  const visibleCount = Math.max(1, current.visible)
+  const visibleCount = safeTotal === 0 ? 0 : Math.max(1, current.visible)
   const remaining = Math.max(0, safeTotal - visibleCount)
   const hasMore = visibleCount < safeTotal
   const showMore = () => {
@@ -68,7 +68,7 @@ export function useIncrementalWindow({
     visibleCount,
     remaining,
     hasMore,
-    slice: Math.floor((visibleCount - 1) / safeStep) + 1,
+    slice: safeTotal === 0 ? 0 : Math.floor((visibleCount - 1) / safeStep) + 1,
     showMore,
   }
 }

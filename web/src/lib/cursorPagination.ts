@@ -29,11 +29,6 @@ export interface CursorEnvelope<T> {
   next_cursor?: string | number | null
 }
 
-export interface NormalizedListQuery {
-  limit: number
-  cursor?: string
-}
-
 export interface NormalizedTapeQuery {
   limit: number
   cursor?: string
@@ -213,25 +208,6 @@ export function normalizeListLimit(
   max = LIST_MAX_LIMIT,
 ): number {
   return clampLimit(limit, Math.min(fallback, max), max)
-}
-
-/** Normalizes a bounded offset/id list query (`limit`, `cursor`). */
-export function normalizeListQuery(
-  params: { limit?: number; cursor?: string | number | null } = {},
-  fallbackLimit = LIST_DEFAULT_LIMIT,
-  maxLimit = LIST_MAX_LIMIT,
-): NormalizedListQuery {
-  const normalized: NormalizedListQuery = {
-    limit: normalizeListLimit(params.limit, fallbackLimit, maxLimit),
-  }
-  const cursor = normalizeCursor(
-    typeof params.cursor === 'number' ? String(params.cursor) : params.cursor,
-    AGENT_MAX_CURSOR_LENGTH,
-  )
-  if (cursor) {
-    normalized.cursor = cursor
-  }
-  return normalized
 }
 
 /** Normalizes public tape query params before hitting `/api/tape`. */

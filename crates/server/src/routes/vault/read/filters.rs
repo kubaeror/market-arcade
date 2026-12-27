@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::error::ApiError;
 use crate::routes::market::{query_bool, query_i64};
-use crate::routes::pagination::parse_page_request;
+use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, parse_filter_query, parse_page_request};
 
 pub(super) struct ListFilters {
     pub(super) category: Option<String>,
@@ -29,13 +29,7 @@ pub(super) struct ListFilters {
 }
 
 pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilters, ApiError> {
-    let get = |key: &str| {
-        query
-            .get(key)
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-    };
-    let sort = get("sort")
+    let sort = parse_filter_query(query, "sort", MAX_FILTER_QUERY_BYTES)?
         .unwrap_or_else(|| "name".to_string())
         .to_ascii_lowercase();
     if !matches!(
@@ -56,7 +50,8 @@ pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilt
             format!("unknown vault sort `{sort}`"),
         ));
     }
-    let intake_state = get("intake_state").map(|value| value.to_ascii_lowercase());
+    let intake_state = parse_filter_query(query, "intake_state", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_ascii_lowercase());
     if let Some(state) = &intake_state
         && !matches!(state.as_str(), "open" | "limited" | "full" | "reopening")
     {
@@ -67,6 +62,12 @@ pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilt
     }
     let categories = match query.get("categories") {
         Some(raw) => {
+            if raw.len() > 1_000 {
+                return Err(ApiError::bad_request(
+                    "invalid_request",
+                    "categories must be at most 1000 bytes",
+                ));
+            }
             let trimmed = raw.trim();
             if trimmed.is_empty() {
                 return Err(ApiError::bad_request(
@@ -83,6 +84,12 @@ pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilt
                         "categories contains an empty category",
                     ));
                 }
+                if value.len() > MAX_FILTER_QUERY_BYTES {
+                    return Err(ApiError::bad_request(
+                        "invalid_request",
+                        format!("categories values must be at most {MAX_FILTER_QUERY_BYTES} bytes"),
+                    ));
+                }
                 if !parsed.iter().any(|existing| existing == value) {
                     parsed.push(value.to_string());
                 }
@@ -93,13 +100,14 @@ pub(super) fn parse_filters(query: &BTreeMap<String, String>) -> Result<ListFilt
     };
     let page_request = parse_page_request(query, 24, 100)?;
     Ok(ListFilters {
-        category: get("category"),
+        category: parse_filter_query(query, "category", MAX_FILTER_QUERY_BYTES)?,
         categories,
-        rarity: get("rarity"),
-        collection: get("collection"),
-        wear: get("wear"),
-        edition: get("edition"),
-        search: get("search").map(|value| value.to_lowercase()),
+        rarity: parse_filter_query(query, "rarity", MAX_FILTER_QUERY_BYTES)?,
+        collection: parse_filter_query(query, "collection", MAX_FILTER_QUERY_BYTES)?,
+        wear: parse_filter_query(query, "wear", MAX_FILTER_QUERY_BYTES)?,
+        edition: parse_filter_query(query, "edition", MAX_FILTER_QUERY_BYTES)?,
+        search: parse_filter_query(query, "search", MAX_FILTER_QUERY_BYTES)?
+            .map(|value| value.to_lowercase()),
         min_price: query_i64(query, "min_price_cents")?,
         max_price: query_i64(query, "max_price_cents")?,
         min_discount_bps: query_i64(query, "min_discount_bps")?,

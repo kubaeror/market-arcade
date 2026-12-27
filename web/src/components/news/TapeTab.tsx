@@ -561,7 +561,11 @@ export function TapeTab() {
             )}
             <ListWindowControls
               visible={visibleEntries.length}
-              total={total}
+              total={
+                entries.length > TAPE_MAX_ROWS
+                  ? visibleEntries.length
+                  : Math.max(visibleEntries.length, total)
+              }
               step={50}
               hasMore={Boolean(tapeQuery.hasNextPage)}
               onShowMore={() => void tapeQuery.fetchNextPage()}

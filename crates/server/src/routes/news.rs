@@ -13,7 +13,8 @@ use crate::routes::market::{
     broadcast_market_revision, mutation_claims, query_bool, query_u64, verified_owner,
 };
 use crate::routes::pagination::{
-    MAX_CURSOR_BYTES, parse_cursor, parse_limit_aliases, parse_page_request,
+    MAX_CURSOR_BYTES, MAX_FILTER_QUERY_BYTES, parse_cursor, parse_filter_query,
+    parse_limit_aliases, parse_page_request,
 };
 use crate::state::AppState;
 
@@ -28,13 +29,6 @@ pub fn router() -> axum::Router<AppState> {
         .route("/wires", get(list_wires))
 }
 
-fn query_string(query: &BTreeMap<String, String>, key: &str) -> Option<String> {
-    query
-        .get(key)
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
 async fn list_news(
     State(state): State<AppState>,
     Query(query): Query<BTreeMap<String, String>>,
@@ -42,12 +36,14 @@ async fn list_news(
     let page_request = parse_page_request(&query, 20, 100)?;
     let page = page_request.page;
     let per_page = page_request.limit;
-    let category = query_string(&query, "category").map(|value| value.to_ascii_lowercase());
-    let channel = query_string(&query, "channel");
-    let section = query_string(&query, "section");
-    let sku = query_string(&query, "sku");
-    let event_id = query_string(&query, "event_id");
-    let search = query_string(&query, "q").map(|value| value.to_ascii_lowercase());
+    let category = parse_filter_query(&query, "category", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_ascii_lowercase());
+    let channel = parse_filter_query(&query, "channel", MAX_FILTER_QUERY_BYTES)?;
+    let section = parse_filter_query(&query, "section", MAX_FILTER_QUERY_BYTES)?;
+    let sku = parse_filter_query(&query, "sku", MAX_FILTER_QUERY_BYTES)?;
+    let event_id = parse_filter_query(&query, "event_id", MAX_FILTER_QUERY_BYTES)?;
+    let search = parse_filter_query(&query, "q", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_ascii_lowercase());
     let rumors_only = query_bool(&query, "rumor")?;
     let world = state.world.lock().await;
     let mut matches: Vec<_> = world
@@ -254,7 +250,8 @@ async fn list_wires(
     State(state): State<AppState>,
     Query(query): Query<BTreeMap<String, String>>,
 ) -> Result<Json<Value>, ApiError> {
-    let channel = query_string(&query, "channel").map(|value| value.to_ascii_lowercase());
+    let channel = parse_filter_query(&query, "channel", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_ascii_lowercase());
     if let Some(channel) = &channel
         && !matches!(
             channel.as_str(),

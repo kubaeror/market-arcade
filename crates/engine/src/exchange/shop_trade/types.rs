@@ -419,10 +419,13 @@ pub struct ShopCatalogQuery {
     pub min_discount_bps: Option<i64>,
     /// Sort key.
     pub sort: ShopCatalogSort,
-    /// 1-based page number.
+    /// 1-based page number (derived from `offset`/`per_page` when offset set).
     pub page: usize,
     /// Page size (clamped to 1..=60).
     pub per_page: usize,
+    /// Explicit zero-based item offset (shared opaque cursor offset); when
+    /// `None`, legacy `(page - 1) * per_page` is used.
+    pub offset: Option<usize>,
 }
 
 impl Default for ShopCatalogQuery {
@@ -442,6 +445,7 @@ impl Default for ShopCatalogQuery {
             sort: ShopCatalogSort::NameAsc,
             page: 1,
             per_page: 24,
+            offset: None,
         }
     }
 }

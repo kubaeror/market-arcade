@@ -118,7 +118,7 @@ pub fn parse_cursor(
     if raw.len() > max_bytes {
         return Err(ApiError::bad_request(
             "invalid_request",
-            format!("cursor must be at most {max_bytes} characters"),
+            format!("cursor must be at most {max_bytes} bytes"),
         ));
     }
     if !raw.bytes().all(|byte| byte.is_ascii_graphic()) {
@@ -147,7 +147,7 @@ pub fn parse_filter_query(
     if raw.len() > max_bytes {
         return Err(ApiError::bad_request(
             "invalid_request",
-            format!("{key} must be at most {max_bytes} characters"),
+            format!("{key} must be at most {max_bytes} bytes"),
         ));
     }
     Ok(Some(raw.to_string()))

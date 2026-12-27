@@ -4,6 +4,7 @@ import { api, request, type QueryParams } from './client'
 import {
   normalizeAgentDirectoryQuery,
   normalizeNotificationsQuery,
+  normalizePortfolioHistoryQuery,
   normalizeTapeQuery,
   type AgentDirectoryQueryParams,
   type LeaderboardQueryParams,
@@ -360,15 +361,24 @@ export const marketApi = {
     interval: CandleInterval,
     limit = 200,
     options: { bucket_ticks?: number; cursor?: string } = {},
-  ) =>
-    api.get<CandlesResponse>(`/market/items/${encodeURIComponent(sku)}/candles`, {
+  ) => {
+    const safeLimit =
+      Number.isFinite(limit) && limit > 0 ? Math.min(500, Math.trunc(limit)) : 200
+    const safeCursor =
+      typeof options.cursor === 'string' &&
+      options.cursor.trim().length > 0 &&
+      new TextEncoder().encode(options.cursor.trim()).length <= 160
+        ? options.cursor.trim()
+        : undefined
+    return api.get<CandlesResponse>(`/market/items/${encodeURIComponent(sku)}/candles`, {
       interval,
-      limit,
+      limit: safeLimit,
       ...(options.bucket_ticks && options.bucket_ticks > 1
         ? { bucket_ticks: Math.min(10_000, Math.trunc(options.bucket_ticks)) }
         : {}),
-      ...(options.cursor ? { cursor: options.cursor } : {}),
-    }),
+      ...(safeCursor ? { cursor: safeCursor } : {}),
+    })
+  },
   previewOrder: (body: OrderRequest) =>
     api.post<OrderPreviewResponse>('/market/orders/preview', body),
   placeOrder: (body: OrderRequest) => api.post<PlaceOrderResponse>('/market/orders', body),
@@ -411,11 +421,13 @@ export const marketDataApi = {
 }
 
 export const portfolioApi = {
-  history: (limit = 90, cursor?: string) =>
-    api.get<PortfolioHistoryResponse>(
+  history: (limit = 90, cursor?: string) => {
+    const safe = normalizePortfolioHistoryQuery({ limit, cursor })
+    return api.get<PortfolioHistoryResponse>(
       '/portfolio/history',
-      cursor ? { limit, cursor } : { limit },
-    ),
+      safe as unknown as QueryParams,
+    )
+  },
   watchlist: () => api.get<WatchlistResponse>('/watchlist'),
   toggleWatchlist: (sku: string, watched?: boolean) =>
     api.post<WatchlistResponse>('/watchlist', { sku, watched }),

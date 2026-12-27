@@ -419,8 +419,11 @@ pub fn query_trade_inventory(
 ) -> TradeInventoryPage {
     let all_items = collect_trade_items(world, partner, viewer, true);
     let facets = build_facets(&all_items);
-    let page = query.page.max(1);
     let per_page = query.per_page.clamp(1, 60);
+    let start = query
+        .offset
+        .unwrap_or_else(|| query.page.max(1).saturating_sub(1).saturating_mul(per_page));
+    let page = start / per_page + 1;
     let now = world.world_time_ms;
     let mut items: Vec<TradeInventoryItem> = all_items
         .into_iter()
@@ -429,7 +432,6 @@ pub fn query_trade_inventory(
     sort_items(&mut items, query.sort);
     let total = items.len();
     let total_pages = total.div_ceil(per_page).max(1);
-    let start = (page - 1).saturating_mul(per_page);
     let page_items = items.into_iter().skip(start).take(per_page).collect();
     TradeInventoryPage {
         items: page_items,

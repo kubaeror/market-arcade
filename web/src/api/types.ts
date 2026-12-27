@@ -3702,9 +3702,11 @@ export interface ShopCatalogItem {
 export interface ShopCatalogResponse {
   items: ShopCatalogItem[]
   total: number
+  limit?: number
   page: number
   per_page: number
   total_pages: number
+  next_cursor?: string | null
   facets: ShopFacets
   revision: number
   world_time_ms: number

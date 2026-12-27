@@ -223,14 +223,8 @@ pub async fn notifications(
     let claims = require_claims(&state, &headers)?;
     let search = parse_filter_query(&query, "query", MAX_FILTER_QUERY_BYTES)?
         .map(|value| value.to_ascii_lowercase());
-    let unread_only = query
-        .get("unread")
-        .map(|value| value.trim().to_ascii_lowercase())
-        .is_some_and(|value| matches!(value.as_str(), "true" | "1"));
-    let kind = query
-        .get("kind")
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
+    let unread_only = crate::routes::market::query_bool(&query, "unread")?;
+    let kind = parse_filter_query(&query, "kind", MAX_FILTER_QUERY_BYTES)?;
     let world = state.world.lock().await;
     let profile = verify_session(&world, &claims)?;
     let unread_count = profile.unread_notification_count();

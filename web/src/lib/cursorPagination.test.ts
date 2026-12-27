@@ -8,7 +8,6 @@ import {
   normalizeAgentDirectoryQuery,
   normalizeCursor,
   normalizeLeaderboardQuery,
-  normalizeListQuery,
   normalizeNotificationsQuery,
   normalizePortfolioHistoryQuery,
   normalizeSearchQuery,
@@ -112,13 +111,7 @@ describe('shared cursor pagination helpers', () => {
     ).toEqual({ type: 'all', limit: LEADERBOARD_PAGE_LIMIT })
   })
 
-  it('normalizes shared list/tape/history/notification cursor params', () => {
-    expect(normalizeListQuery({})).toEqual({ limit: 50 })
-    expect(normalizeListQuery({ limit: 9_999, cursor: ' p:25 ' })).toEqual({
-      limit: 200,
-      cursor: 'p:25',
-    })
-    expect(normalizeListQuery({ limit: 0, cursor: 'x'.repeat(161) })).toEqual({ limit: 50 })
+  it('normalizes shared tape/history/notification cursor params', () => {
     expect(normalizeTapeQuery({})).toEqual({ limit: 50 })
     expect(
       normalizeTapeQuery({ limit: 500, cursor: 42, rollup_ms: 300_000 }),

@@ -27,6 +27,7 @@ struct CacheEntry {
 struct CacheInner {
     revision: Option<(u64, i64)>,
     entries: HashMap<String, CacheEntry>,
+    bytes: usize,
     clock: u64,
 }
 
@@ -79,8 +80,21 @@ impl ProjectionCache {
         }
         let cleared = !inner.entries.is_empty();
         inner.entries.clear();
+        inner.bytes = 0;
         inner.revision = Some((revision, world_time_ms));
         cleared
+    }
+
+    /// Clears cached projections (e.g. after an operator world reset).
+    pub fn clear(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let had_entries = !inner.entries.is_empty();
+        inner.entries.clear();
+        inner.bytes = 0;
+        inner.revision = None;
+        if had_entries {
+            self.invalidations.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     /// Looks up a cached projection body for the exact key/revision/time.
@@ -131,33 +145,36 @@ impl ProjectionCache {
         }
         inner.clock = inner.clock.wrapping_add(1);
         let now = inner.clock;
-        let replaced = inner.entries.insert(
+        if let Some(previous) = inner.entries.remove(key) {
+            inner.bytes = inner.bytes.saturating_sub(previous.bytes.len());
+        }
+        inner.bytes = inner.bytes.saturating_add(bytes.len());
+        inner.entries.insert(
             key.to_string(),
             CacheEntry {
                 bytes: Arc::clone(&bytes),
                 last_used: now,
             },
         );
-        if replaced.is_none() {
-            let current_bytes: usize = inner.entries.values().map(|entry| entry.bytes.len()).sum();
-            while inner.entries.len() > MAX_PROJECTION_CACHE_ENTRIES
-                || (current_bytes > MAX_PROJECTION_CACHE_BYTES && inner.entries.len() > 1)
-            {
-                let Some((oldest_key, _)) = inner
-                    .entries
-                    .iter()
-                    .min_by(|(left_key, left), (right_key, right)| {
-                        left.last_used
-                            .cmp(&right.last_used)
-                            .then_with(|| left_key.cmp(right_key))
-                    })
-                    .map(|(key, entry)| (key.clone(), entry.last_used))
-                else {
-                    break;
-                };
-                inner.entries.remove(&oldest_key);
-                self.evictions.fetch_add(1, Ordering::Relaxed);
+        while inner.entries.len() > MAX_PROJECTION_CACHE_ENTRIES
+            || inner.bytes > MAX_PROJECTION_CACHE_BYTES
+        {
+            let Some(oldest_key) = inner
+                .entries
+                .iter()
+                .min_by(|(left_key, left), (right_key, right)| {
+                    left.last_used
+                        .cmp(&right.last_used)
+                        .then_with(|| left_key.cmp(right_key))
+                })
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            if let Some(evicted) = inner.entries.remove(&oldest_key) {
+                inner.bytes = inner.bytes.saturating_sub(evicted.bytes.len());
             }
+            self.evictions.fetch_add(1, Ordering::Relaxed);
         }
         Ok(bytes)
     }
@@ -166,7 +183,7 @@ impl ProjectionCache {
     #[must_use]
     pub fn snapshot(&self) -> ProjectionSnapshot {
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let cached_bytes = inner.entries.values().map(|entry| entry.bytes.len()).sum();
+        let cached_bytes = inner.bytes;
         ProjectionSnapshot {
             hits: self.hits.load(Ordering::Relaxed),
             misses: self.misses.load(Ordering::Relaxed),
@@ -183,7 +200,7 @@ impl ProjectionCache {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_PROJECTION_CACHE_ENTRIES, ProjectionCache};
+    use super::{MAX_PROJECTION_CACHE_BYTES, MAX_PROJECTION_CACHE_ENTRIES, ProjectionCache};
     use serde_json::json;
 
     #[test]
@@ -216,5 +233,53 @@ mod tests {
         let snap = cache.snapshot();
         assert_eq!(snap.entries, MAX_PROJECTION_CACHE_ENTRIES);
         assert!(snap.evictions >= 5);
+    }
+
+    #[test]
+    fn byte_cap_evicts_only_until_under_limit_and_replacement_tracks_bytes() {
+        let cache = ProjectionCache::new();
+        let big = "x".repeat(1_600_000);
+        for index in 0..3 {
+            cache
+                .put(&format!("big{index}"), 9, 100, &json!({"body": big}))
+                .expect("serialize");
+            let snap = cache.snapshot();
+            assert!(snap.cached_bytes <= MAX_PROJECTION_CACHE_BYTES);
+            assert_eq!(snap.entries, (index + 1).min(2));
+        }
+        let snap = cache.snapshot();
+        assert_eq!(snap.entries, 2, "third 1.6MB body evicts only the oldest");
+        assert!(snap.cached_bytes > 3_000_000 && snap.cached_bytes <= MAX_PROJECTION_CACHE_BYTES);
+
+        // Replacing the same key does not double-count bytes and re-enforces cap.
+        cache
+            .put("big2", 9, 100, &json!({"body": big}))
+            .expect("replace");
+        let snap = cache.snapshot();
+        assert_eq!(snap.entries, 2);
+        assert!(snap.cached_bytes <= MAX_PROJECTION_CACHE_BYTES);
+
+        // Replacement with a body larger than cap evicts down to the cap.
+        let huge = "y".repeat(4_500_000);
+        cache
+            .put("big2", 9, 100, &json!({"body": huge}))
+            .expect("grow");
+        let snap = cache.snapshot();
+        assert_eq!(snap.entries, 0);
+        assert_eq!(snap.cached_bytes, 0);
+
+        // Small replacement keeps exact bytes, then clear drops everything.
+        cache
+            .put("small", 9, 100, &json!({"body": "a".repeat(100)}))
+            .expect("small");
+        let before = cache.snapshot().cached_bytes;
+        cache
+            .put("small", 9, 100, &json!({"body": "b".repeat(100)}))
+            .expect("replace small");
+        assert_eq!(cache.snapshot().cached_bytes, before);
+        cache.clear();
+        let snap = cache.snapshot();
+        assert_eq!(snap.entries, 0);
+        assert_eq!(snap.cached_bytes, 0);
     }
 }

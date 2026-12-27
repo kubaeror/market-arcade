@@ -21,7 +21,9 @@ use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, query_bool, query_i64, query_u64,
     verified_owner, verified_read_owner,
 };
-use crate::routes::pagination::{encode_offset_cursor, parse_page_request};
+use crate::routes::pagination::{
+    MAX_FILTER_QUERY_BYTES, encode_offset_cursor, parse_filter_query, parse_page_request,
+};
 use crate::state::AppState;
 
 fn parse_trade_int(query: &BTreeMap<String, String>, key: &str) -> Result<Option<i64>, ApiError> {
@@ -220,13 +222,13 @@ fn parse_trade_query(
     let page = page_request.page;
     let per_page = page_request.limit;
     Ok(TradeQuery {
-        search: get("search"),
+        search: parse_filter_query(query, "search", MAX_FILTER_QUERY_BYTES)?,
         categories,
         wears,
         editions,
-        rarity: get("rarity"),
-        collection: get("collection"),
-        pattern_tier: get("pattern_tier"),
+        rarity: parse_filter_query(query, "rarity", MAX_FILTER_QUERY_BYTES)?,
+        collection: parse_filter_query(query, "collection", MAX_FILTER_QUERY_BYTES)?,
+        pattern_tier: parse_filter_query(query, "pattern_tier", MAX_FILTER_QUERY_BYTES)?,
         min_price_cents,
         max_price_cents,
         min_discount_bps,
@@ -242,6 +244,7 @@ fn parse_trade_query(
         sort,
         page,
         per_page,
+        offset: Some(page_request.offset),
     })
 }
 
@@ -272,10 +275,16 @@ pub(super) async fn trade_items(
     }
     let partner = engine::exchange::resolve_partner(&world, &partner_id, viewer.as_deref())
         .map_err(ApiError::from)?;
+    let start = parsed.offset.unwrap_or_else(|| {
+        parsed
+            .page
+            .saturating_sub(1)
+            .saturating_mul(parsed.per_page)
+    });
     let page = query_trade_inventory(&world, &partner, viewer.as_deref(), &parsed);
     let info = engine::exchange::partners::partner_info(&world, partner, viewer.as_deref());
-    let next_cursor = (page.page < page.total_pages)
-        .then(|| encode_offset_cursor(page.page.saturating_mul(page.per_page)));
+    let end = start.saturating_add(page.items.len());
+    let next_cursor = (end < page.total).then(|| encode_offset_cursor(end));
     Ok(Json(json!({
         "partner": info,
         "items": page.items,

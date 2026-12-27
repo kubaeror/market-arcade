@@ -18,7 +18,7 @@ use crate::error::ApiError;
 use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, verified_owner,
 };
-use crate::routes::pagination::paginate_query;
+use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, paginate_query, parse_filter_query};
 use crate::state::AppState;
 
 /// Contacts sub-router (paths relative to `/api`).
@@ -211,13 +211,11 @@ async fn list_contacts(
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let world = state.world.lock().await;
     let viewer = optional_viewer(&state, &headers, &world);
-    let only_unlocked = query
-        .get("unlocked")
-        .is_some_and(|value| matches!(value.as_str(), "true" | "1"));
-    let path_filter = query.get("path").map(|value| value.trim().to_lowercase());
-    let service_filter = query
-        .get("service")
-        .map(|value| value.trim().to_lowercase());
+    let only_unlocked = crate::routes::market::query_bool(&query, "unlocked")?;
+    let path_filter = parse_filter_query(&query, "path", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_lowercase());
+    let service_filter = parse_filter_query(&query, "service", MAX_FILTER_QUERY_BYTES)?
+        .map(|value| value.to_lowercase());
     let mut items = Vec::new();
     for contact_id in ContactId::ALL {
         let Some(definition) = world.contacts.get(&contact_id) else {

@@ -17,7 +17,7 @@ use crate::routes::market::{
     broadcast_market_revision, mutation_claims, optional_viewer, query_bool, verified_owner,
     verified_read_owner,
 };
-use crate::routes::pagination::paginate_query;
+use crate::routes::pagination::{MAX_FILTER_QUERY_BYTES, paginate_query, parse_filter_query};
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -73,7 +73,8 @@ async fn list_lots(
         status: get("status").map(|value| value.to_ascii_lowercase()),
         owner: get("owner"),
         watching: query_bool(&query, "watching")?,
-        search: get("search").map(|value| value.to_lowercase()),
+        search: parse_filter_query(&query, "search", MAX_FILTER_QUERY_BYTES)?
+            .map(|value| value.to_lowercase()),
     };
     if let Some(kind) = &filter.kind
         && !matches!(

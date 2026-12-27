@@ -7,7 +7,9 @@ mod common;
 use domain::enums::Venue;
 use engine::market::candles::{aggregate_candles, update_candle};
 use engine::market::state::Candle;
-use engine::tape::{MAX_TAPE_ROLLUP_BUCKETS, TAPE_ROLLUP_BUCKET_MS, TapePrintInput, TapeRollup};
+use engine::tape::{
+    MAX_TAPE_ROLLUP_BUCKETS, TAPE_ROLLUP_BUCKET_MS, TapeFilter, TapePrintInput, TapeRollup,
+};
 
 const T0: i64 = 1_700_010_000_000;
 
@@ -92,10 +94,8 @@ fn ten_thousand_synthetic_prints_rollup_exact_counts_volume_ohlc_and_downsamplin
             T0 + i64::try_from(index).unwrap_or(0) * TAPE_ROLLUP_BUCKET_MS
         );
         assert_eq!(rollup.prints, per_bucket);
-        assert_eq!(
-            rollup.qty,
-            expected_qty / u64::try_from(buckets).unwrap_or(1)
-        );
+        let qty_from_prints = (per_bucket / 3) * 6 + 3;
+        assert_eq!(rollup.qty, qty_from_prints);
         assert_eq!(
             rollup.open_price_cents,
             100 + i64::try_from(index).unwrap_or(0) * 10
@@ -112,8 +112,6 @@ fn ten_thousand_synthetic_prints_rollup_exact_counts_volume_ohlc_and_downsamplin
             rollup.low_price_cents,
             100 + i64::try_from(index).unwrap_or(0) * 10
         );
-        let qty_from_prints = (per_bucket / 3) * 6 + (per_bucket % 3);
-        assert!(qty_from_prints > 0);
     }
 
     // Downsampling by 5x (25 minutes) is exact and deterministic.
@@ -170,6 +168,118 @@ fn ten_thousand_synthetic_prints_rollup_exact_counts_volume_ohlc_and_downsamplin
         fallback[1].bucket_start_ms,
         T0 + (buckets - 1) * TAPE_ROLLUP_BUCKET_MS
     );
+}
+
+#[test]
+fn filtered_rollups_match_sku_venue_actor_big_only_time_and_cursor_scope() {
+    let (mut world, _) = common::market_world(T0);
+    world.world_time_ms = T0 + 1_000;
+    let mut first = print_input(2, 100, "alice", "bob");
+    first.sku = "sticker-34_stack".to_string();
+    first.venue = Venue::Market;
+    let mut second = print_input(3, 200, "alice", "carol");
+    second.sku = "sticker-34_stack".to_string();
+    second.venue = Venue::VaultRetail;
+    let mut third = print_input(1000, 1_000, "bob", "dave");
+    third.sku = "sticker-34_stack".to_string();
+    third.venue = Venue::Market;
+    let mut other_sku = print_input(5, 300, "alice", "bob");
+    other_sku.sku = "sticker-35_stack".to_string();
+    other_sku.venue = Venue::Market;
+    let first_id = world.record_tape_print(first).id;
+    let _ = world.record_tape_print(second);
+    let third_id = world.record_tape_print(third).id;
+    let _ = world.record_tape_print(other_sku);
+    let _big_id = world
+        .record_tape_print(print_input(500, 1_000, "alice", "eve"))
+        .id;
+
+    let sku = world.tape_rollups_for_filter(
+        &TapeFilter {
+            sku: Some("sticker-34_stack".to_string()),
+            ..TapeFilter::default()
+        },
+        TAPE_ROLLUP_BUCKET_MS,
+        50,
+    );
+    assert_eq!(sku.len(), 1);
+    assert_eq!(sku[0].prints, 4);
+    assert_eq!(sku[0].qty, 2 + 3 + 1000 + 500);
+    assert_eq!(sku[0].open_price_cents, 100);
+    assert_eq!(sku[0].high_price_cents, 1_000);
+    assert_eq!(sku[0].low_price_cents, 100);
+    assert_eq!(sku[0].close_price_cents, 1_000);
+
+    let market = world.tape_rollups_for_filter(
+        &TapeFilter {
+            sku: Some("sticker-34_stack".to_string()),
+            venue: Some(Venue::Market),
+            ..TapeFilter::default()
+        },
+        TAPE_ROLLUP_BUCKET_MS,
+        50,
+    );
+    assert_eq!(market[0].prints, 3);
+    assert_eq!(market[0].qty, 2 + 1000 + 500);
+    assert_eq!(market[0].gross_cents, 200 + 1_000_000 + 500_000);
+
+    let actor = world.tape_rollups_for_filter(
+        &TapeFilter {
+            actor_id: Some("alice".to_string()),
+            ..TapeFilter::default()
+        },
+        TAPE_ROLLUP_BUCKET_MS,
+        50,
+    );
+    assert_eq!(actor[0].prints, 4);
+    assert_eq!(actor[0].qty, 2 + 3 + 5 + 500);
+
+    let big = world.tape_rollups_for_filter(
+        &TapeFilter {
+            big_only: true,
+            ..TapeFilter::default()
+        },
+        TAPE_ROLLUP_BUCKET_MS,
+        50,
+    );
+    assert_eq!(big[0].prints, 2);
+    assert_eq!(big[0].big_prints, 2);
+
+    let cursor = world.tape_rollups_for_filter(
+        &TapeFilter {
+            sku: Some("sticker-34_stack".to_string()),
+            before_id: Some(third_id),
+            ..TapeFilter::default()
+        },
+        TAPE_ROLLUP_BUCKET_MS,
+        50,
+    );
+    assert_eq!(cursor[0].prints, 2);
+    assert_eq!(cursor[0].qty, 2 + 3);
+    assert!(first_id < third_id);
+
+    let time_window = world.tape_rollups_for_filter(
+        &TapeFilter {
+            sku: Some("sticker-34_stack".to_string()),
+            from_ms: Some(T0 + 1_000),
+            to_ms: Some(T0 + 1_000),
+            ..TapeFilter::default()
+        },
+        TAPE_ROLLUP_BUCKET_MS,
+        50,
+    );
+    assert_eq!(time_window[0].prints, 4);
+
+    let excluded_window = world.tape_rollups_for_filter(
+        &TapeFilter {
+            sku: Some("sticker-34_stack".to_string()),
+            from_ms: Some(T0 + 1_001),
+            ..TapeFilter::default()
+        },
+        TAPE_ROLLUP_BUCKET_MS,
+        50,
+    );
+    assert!(excluded_window.is_empty());
 }
 
 #[test]

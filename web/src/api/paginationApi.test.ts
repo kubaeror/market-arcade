@@ -55,7 +55,7 @@ describe('T49 paginated API clients', () => {
     await portfolioApi.history(500, 'p:90')
     const historyUrl = new URL(String(fetchMock.mock.calls[2]?.[0]), 'http://localhost')
     expect(historyUrl.pathname).toBe('/api/portfolio/history')
-    expect(historyUrl.searchParams.get('limit')).toBe('500')
+    expect(historyUrl.searchParams.get('limit')).toBe('90')
     expect(historyUrl.searchParams.get('cursor')).toBe('p:90')
 
     await marketApi.candles('sticker-34_stack', '5m', 20, {

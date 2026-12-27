@@ -387,11 +387,7 @@ async fn tape_rollups_and_candles_http_exact_at_ten_thousand_prints_and_capped_p
     }
     assert_eq!(expected_prints, 10_000);
 
-    let tape = get(
-        &app,
-        "/api/tape?limit=100&rollup_ms=300000&include_rollups=true",
-    )
-    .await;
+    let tape = get(&app, "/api/tape?limit=100&rollup_ms=300000").await;
     assert_eq!(tape.status, StatusCode::OK);
     assert_eq!(tape.json["items"].as_array().unwrap().len(), 100);
     assert_eq!(tape.json["limit"], 100);
@@ -524,6 +520,230 @@ async fn read_projections_avoid_world_clone_serialize_and_cache_projection_bytes
         clones_before,
         "cache hits must stay clone-free"
     );
+}
+
+#[tokio::test]
+async fn filtered_tape_and_trades_rollups_match_filter_scope() {
+    let (app, state) = test_app(4906).await;
+    let sku = "sticker-34_stack";
+    let other_sku = "sticker-35_stack";
+    {
+        let mut world = state.world.lock().await;
+        let base = world.world_time_ms - world.world_time_ms.rem_euclid(TAPE_ROLLUP_BUCKET_MS);
+        world.world_time_ms = base + 1_000;
+        let mut first = tape_print(1, world.world_time_ms, 2, 100);
+        first.sku = sku.to_string();
+        first.venue = Venue::Market;
+        first.buyer_id = "alice".to_string();
+        first.seller_id = "bob".to_string();
+        let mut second = tape_print(2, world.world_time_ms, 3, 200);
+        second.sku = sku.to_string();
+        second.venue = Venue::VaultRetail;
+        second.buyer_id = "carol".to_string();
+        second.seller_id = "bob".to_string();
+        let mut third = tape_print(3, world.world_time_ms, 4, 300);
+        third.sku = other_sku.to_string();
+        third.venue = Venue::Market;
+        third.buyer_id = "alice".to_string();
+        third.seller_id = "bob".to_string();
+        let mut big = tape_print(4, world.world_time_ms, 1_000, 1_000);
+        big.sku = sku.to_string();
+        big.venue = Venue::Market;
+        big.buyer_id = "alice".to_string();
+        big.seller_id = "bob".to_string();
+        for input in [first, second, third, big] {
+            world.record_tape_print(input);
+        }
+    }
+
+    let filtered = get(
+        &app,
+        &format!("/api/tape?sku={sku}&venue=market&rollup_ms=300000"),
+    )
+    .await;
+    assert_eq!(filtered.status, StatusCode::OK);
+    let rollups = filtered.json["rollups"]
+        .as_array()
+        .expect("filtered rollups");
+    assert_eq!(rollups.len(), 1);
+    assert_eq!(rollups[0]["prints"], 2);
+    assert_eq!(rollups[0]["qty"], 1_002);
+    assert_eq!(rollups[0]["gross_cents"], 200 + 1_000_000);
+    assert_eq!(rollups[0]["open_price_cents"], 100);
+    assert_eq!(rollups[0]["high_price_cents"], 1_000);
+    assert_eq!(rollups[0]["low_price_cents"], 100);
+    assert_eq!(rollups[0]["close_price_cents"], 1_000);
+
+    let trades = get(
+        &app,
+        &format!("/api/market/items/{sku}/trades?rollup_ms=300000"),
+    )
+    .await;
+    assert_eq!(trades.status, StatusCode::OK);
+    let trade_rollups = trades.json["rollups"].as_array().expect("trade rollups");
+    assert_eq!(trade_rollups[0]["prints"], 3);
+    assert_eq!(trade_rollups[0]["qty"], 1_005);
+    assert_eq!(trade_rollups[0]["gross_cents"], 200 + 600 + 1_000_000);
+    assert_eq!(trades.json["total"], 3);
+
+    let actor = get(&app, "/api/tape?actor=carol&rollup_ms=300000").await;
+    assert_eq!(actor.json["rollups"][0]["prints"], 1);
+    assert_eq!(actor.json["rollups"][0]["qty"], 3);
+
+    let big = get(&app, "/api/tape?big_only=true&rollup_ms=300000").await;
+    assert_eq!(big.json["rollups"][0]["prints"], 1);
+    assert_eq!(big.json["rollups"][0]["big_prints"], 1);
+
+    let cursor = get(&app, "/api/tape?before_id=3&rollup_ms=300000").await;
+    assert_eq!(cursor.json["rollups"][0]["prints"], 2);
+    assert_eq!(cursor.json["rollups"][0]["qty"], 2 + 3);
+
+    let base = state.world.lock().await.world_time_ms;
+    let window = get(
+        &app,
+        &format!("/api/tape?from_ms={}&rollup_ms=300000", base + 1),
+    )
+    .await;
+    assert_eq!(window.json["items"], json!([]));
+    assert!(
+        window.json.get("rollups").is_none()
+            || window.json["rollups"].as_array().is_some_and(Vec::is_empty)
+    );
+}
+
+#[tokio::test]
+async fn exchange_trade_and_shop_cursors_preserve_offsets_across_changed_limits() {
+    let (app, _state) = test_app(4907).await;
+    let trade_two = get(&app, "/api/exchange/trade/items?limit=2").await;
+    assert_eq!(trade_two.status, StatusCode::OK, "{}", trade_two.json);
+    let trade_two_items = trade_two.json["items"].as_array().expect("trade page");
+    assert_eq!(trade_two_items.len(), 2);
+    let trade_cursor = trade_two.json["next_cursor"]
+        .as_str()
+        .expect("trade cursor");
+    assert_eq!(trade_cursor, "p:2");
+    let trade_five = get(&app, "/api/exchange/trade/items?limit=5").await;
+    let trade_five_items = trade_five.json["items"].as_array().expect("trade five");
+    assert!(trade_five_items.len() >= 5);
+    assert_eq!(trade_two_items.as_slice(), &trade_five_items[..2]);
+    let trade_next = get(
+        &app,
+        &format!("/api/exchange/trade/items?limit=3&cursor={trade_cursor}"),
+    )
+    .await;
+    assert_eq!(trade_next.status, StatusCode::OK);
+    let trade_next_items = trade_next.json["items"].as_array().expect("trade next");
+    assert_eq!(trade_next_items.len(), 3);
+    assert_eq!(trade_next_items.as_slice(), &trade_five_items[2..5]);
+    assert_eq!(trade_next.json["next_cursor"], "p:5");
+    let trade_unaligned = get(&app, "/api/exchange/trade/items?limit=2&cursor=p:3").await;
+    assert_eq!(
+        trade_unaligned.json["items"].as_array().unwrap().as_slice(),
+        &trade_five_items[3..5]
+    );
+    assert_eq!(trade_unaligned.json["next_cursor"], "p:5");
+
+    let shop_two = get(&app, "/api/exchange/shop/items?limit=2").await;
+    assert_eq!(shop_two.status, StatusCode::OK, "{}", shop_two.json);
+    let shop_two_items = shop_two.json["items"].as_array().expect("shop page");
+    assert_eq!(shop_two_items.len(), 2);
+    let shop_cursor = shop_two.json["next_cursor"].as_str().expect("shop cursor");
+    assert_eq!(shop_cursor, "p:2");
+    let shop_five = get(&app, "/api/exchange/shop/items?limit=5").await;
+    let shop_five_items = shop_five.json["items"].as_array().expect("shop five");
+    assert!(shop_five_items.len() >= 5);
+    assert_eq!(shop_two_items.as_slice(), &shop_five_items[..2]);
+    let shop_next = get(
+        &app,
+        &format!("/api/exchange/shop/items?limit=3&cursor={shop_cursor}"),
+    )
+    .await;
+    assert_eq!(shop_next.status, StatusCode::OK);
+    let shop_next_items = shop_next.json["items"].as_array().expect("shop next");
+    assert_eq!(shop_next_items.len(), 3);
+    assert_eq!(shop_next_items.as_slice(), &shop_five_items[2..5]);
+    assert_eq!(shop_next.json["next_cursor"], "p:5");
+    let shop_unaligned = get(&app, "/api/exchange/shop/items?limit=2&cursor=p:3").await;
+    assert_eq!(
+        shop_unaligned.json["items"].as_array().unwrap().as_slice(),
+        &shop_five_items[3..5]
+    );
+    assert_eq!(shop_unaligned.json["next_cursor"], "p:5");
+}
+
+#[tokio::test]
+async fn free_text_filters_are_capped_at_one_hundred_bytes_everywhere() {
+    let (app, _state) = test_app(4908).await;
+    let alice = create_profile(&app, "Filter Alice", "casual").await;
+    let (cookie, _) = select_profile(&app, &alice, false).await;
+    let too_long = "x".repeat(101);
+    let long_queries = [
+        format!("/api/market/items?search={too_long}"),
+        format!("/api/vault/items?search={too_long}"),
+        format!("/api/news?q={too_long}"),
+        format!("/api/news?category={too_long}"),
+        format!("/api/exchange/trade/items?search={too_long}"),
+        format!("/api/exchange/shop/items?search={too_long}"),
+        format!("/api/exchange/shop/items?q={too_long}"),
+        format!("/api/contacts?path={too_long}"),
+        format!("/api/contacts?service={too_long}"),
+        format!("/api/lots?search={too_long}"),
+        format!("/api/me/notifications?kind={too_long}"),
+    ];
+    for uri in &long_queries {
+        let response = get_cookie(&app, uri, &cookie).await;
+        assert_eq!(response.status, StatusCode::BAD_REQUEST, "{uri}");
+        assert_eq!(response.json["error"]["code"], "invalid_request", "{uri}");
+        assert!(
+            response.json["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("100 bytes")),
+            "{uri}: {}",
+            response.json
+        );
+    }
+    let exact = "x".repeat(100);
+    for uri in [
+        format!("/api/market/items?search={exact}"),
+        format!("/api/vault/items?search={exact}"),
+        format!("/api/news?q={exact}"),
+        format!("/api/exchange/trade/items?search={exact}"),
+        format!("/api/exchange/shop/items?search={exact}"),
+        format!("/api/contacts?path={exact}"),
+        format!("/api/me/notifications?query={exact}"),
+    ] {
+        let response = get_cookie(&app, &uri, &cookie).await;
+        assert_eq!(response.status, StatusCode::OK, "{uri}: {}", response.json);
+    }
+    let bad_unread = get_cookie(&app, "/api/me/notifications?unread=maybe", &cookie).await;
+    assert_eq!(bad_unread.status, StatusCode::BAD_REQUEST);
+    let conflicting_candles = get(
+        &app,
+        "/api/market/items/sticker-34_stack/candles?interval=5m&bucket_ticks=2&rollup_ticks=3",
+    )
+    .await;
+    assert_eq!(conflicting_candles.status, StatusCode::BAD_REQUEST);
+    assert_eq!(conflicting_candles.json["error"]["code"], "invalid_request");
+}
+
+#[tokio::test]
+async fn replace_world_clears_projection_cache() {
+    let (app, state) = test_app(4909).await;
+    let first = get(&app, "/api/actors?limit=3").await;
+    assert_eq!(first.status, StatusCode::OK);
+    assert!(state.projection_metrics().entries >= 1);
+    let replacement = { state.world.lock().await.clone() };
+    let revision = state
+        .replace_world(replacement)
+        .await
+        .expect("replace world");
+    assert!(revision > 0);
+    let snap = state.projection_metrics();
+    assert_eq!(snap.entries, 0);
+    assert_eq!(snap.cached_bytes, 0);
+    let after = get(&app, "/api/actors?limit=3").await;
+    assert_eq!(after.status, StatusCode::OK);
+    assert_eq!(after.json, first.json);
 }
 
 #[tokio::test]

@@ -39,9 +39,9 @@ describe('useIncrementalWindow', () => {
     const { result } = renderHook(() =>
       useIncrementalWindow({ total: 0, step: 0, initial: -3, resetKey: 'empty' }),
     )
-    expect(result.current.visibleCount).toBe(1)
+    expect(result.current.visibleCount).toBe(0)
     expect(result.current.hasMore).toBe(false)
     expect(result.current.remaining).toBe(0)
-    expect(result.current.slice).toBe(1)
+    expect(result.current.slice).toBe(0)
   })
 })

@@ -394,34 +394,93 @@ impl crate::world::World {
         to_ms: Option<i64>,
         limit: usize,
     ) -> Vec<TapeRollup> {
-        let width = if bucket_ms >= TAPE_ROLLUP_BUCKET_MS && bucket_ms % TAPE_ROLLUP_BUCKET_MS == 0
-        {
-            bucket_ms
-        } else {
-            TAPE_ROLLUP_BUCKET_MS
-        };
-        let limit = limit.clamp(1, MAX_TAPE_ROLLUP_BUCKETS);
         let filtered = self.tape.rollups.iter().filter(|rollup| {
             from_ms.is_none_or(|from| rollup.bucket_start_ms >= from)
                 && to_ms.is_none_or(|to| rollup.bucket_start_ms < to)
         });
-        let rollups: Vec<TapeRollup> = if width == TAPE_ROLLUP_BUCKET_MS {
-            filtered.cloned().collect()
-        } else {
-            let factor = width / TAPE_ROLLUP_BUCKET_MS;
-            let mut buckets: BTreeMap<i64, TapeRollup> = BTreeMap::new();
-            for rollup in filtered {
-                let base_bucket = rollup.bucket_start_ms.div_euclid(TAPE_ROLLUP_BUCKET_MS);
-                let target_bucket = base_bucket.div_euclid(factor) * factor;
-                let target = target_bucket * TAPE_ROLLUP_BUCKET_MS;
-                buckets
-                    .entry(target)
-                    .or_insert_with(|| TapeRollup::empty(target, width))
-                    .merge(rollup);
-            }
-            buckets.into_values().collect()
-        };
-        let skip = rollups.len().saturating_sub(limit);
-        rollups.into_iter().skip(skip).collect()
+        downsample_tape_rollups(filtered, bucket_ms, limit)
     }
+
+    /// Aggregates tape prints matching `filter` with the same scope as
+    /// [`Self::tape_query`]: sku, venue, actor (buyer or seller), big-only,
+    /// print-time `from_ms`/`to_ms` (inclusive), and `before_id` cursor all
+    /// apply before bucketing. When no filter is active, the persisted bounded
+    /// base rollups are used (exact beyond the retained print ring); filtered
+    /// requests aggregate the retained bounded print ring exactly.
+    #[must_use]
+    pub fn tape_rollups_for_filter(
+        &self,
+        filter: &TapeFilter,
+        bucket_ms: i64,
+        limit: usize,
+    ) -> Vec<TapeRollup> {
+        let filtered = filter.sku.is_some()
+            || filter.venue.is_some()
+            || filter.actor_id.is_some()
+            || filter.big_only
+            || filter.from_ms.is_some()
+            || filter.to_ms.is_some()
+            || filter.before_id.is_some();
+        if !filtered {
+            return self.tape_rollups(bucket_ms, None, None, limit);
+        }
+        let mut buckets: BTreeMap<i64, TapeRollup> = BTreeMap::new();
+        for entry in &self.tape.entries {
+            if filter.sku.as_deref().is_some_and(|sku| entry.sku != sku)
+                || filter.venue.is_some_and(|venue| entry.venue != venue)
+                || filter
+                    .actor_id
+                    .as_deref()
+                    .is_some_and(|actor| entry.buyer_id != actor && entry.seller_id != actor)
+                || (filter.big_only && !entry.big_print)
+                || filter
+                    .from_ms
+                    .is_some_and(|from| entry.world_time_ms < from)
+                || filter.to_ms.is_some_and(|to| entry.world_time_ms > to)
+                || filter.before_id.is_some_and(|before| entry.id >= before)
+            {
+                continue;
+            }
+            let bucket_start =
+                entry.world_time_ms.div_euclid(TAPE_ROLLUP_BUCKET_MS) * TAPE_ROLLUP_BUCKET_MS;
+            buckets
+                .entry(bucket_start)
+                .or_insert_with(|| TapeRollup::empty(bucket_start, TAPE_ROLLUP_BUCKET_MS))
+                .apply_print(entry);
+        }
+        let base: Vec<TapeRollup> = buckets.into_values().collect();
+        let skip = base.len().saturating_sub(MAX_TAPE_ROLLUP_BUCKETS);
+        downsample_tape_rollups(base.iter().skip(skip), bucket_ms, limit)
+    }
+}
+
+fn downsample_tape_rollups<'a>(
+    base: impl Iterator<Item = &'a TapeRollup>,
+    bucket_ms: i64,
+    limit: usize,
+) -> Vec<TapeRollup> {
+    let width = if bucket_ms >= TAPE_ROLLUP_BUCKET_MS && bucket_ms % TAPE_ROLLUP_BUCKET_MS == 0 {
+        bucket_ms
+    } else {
+        TAPE_ROLLUP_BUCKET_MS
+    };
+    let limit = limit.clamp(1, MAX_TAPE_ROLLUP_BUCKETS);
+    let rollups: Vec<TapeRollup> = if width == TAPE_ROLLUP_BUCKET_MS {
+        base.cloned().collect()
+    } else {
+        let factor = width / TAPE_ROLLUP_BUCKET_MS;
+        let mut buckets: BTreeMap<i64, TapeRollup> = BTreeMap::new();
+        for rollup in base {
+            let base_bucket = rollup.bucket_start_ms.div_euclid(TAPE_ROLLUP_BUCKET_MS);
+            let target_bucket = base_bucket.div_euclid(factor) * factor;
+            let target = target_bucket * TAPE_ROLLUP_BUCKET_MS;
+            buckets
+                .entry(target)
+                .or_insert_with(|| TapeRollup::empty(target, width))
+                .merge(rollup);
+        }
+        buckets.into_values().collect()
+    };
+    let skip = rollups.len().saturating_sub(limit);
+    rollups.into_iter().skip(skip).collect()
 }

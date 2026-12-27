@@ -1939,6 +1939,7 @@ impl AppState {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clear();
+            self.projections.clear();
             drop(world);
             Ok(prepared.revision)
         })

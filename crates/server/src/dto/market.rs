@@ -302,7 +302,9 @@ pub struct CandlesResponse {
     /// Opaque cursor for the next older candle page, when more remain.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
-    /// Effective rollup/downsample bucket width in ticks (`1` = native).
+    /// Effective rollup/downsample bucket width in base-interval units:
+    /// for `5m` and `1h` this is world ticks (hour native = `3600000/tick_ms`,
+    /// e.g. `12` at 5m ticks); for `1d` this is day-index units (`1` = native).
     pub rollup_bucket_ticks: u64,
     /// Number of native candles aggregated into `items`.
     pub source_count: usize,

@@ -132,8 +132,7 @@ pub async fn tape(
     response.revision = world.revision;
     response.world_time_ms = world.world_time_ms;
     if let Some(bucket_ms) = rollup_bucket_ms {
-        response.rollups =
-            world.tape_rollups(bucket_ms, filter.from_ms, filter.to_ms, filter.limit);
+        response.rollups = world.tape_rollups_for_filter(&filter, bucket_ms, filter.limit);
         response.rollup_bucket_ms = Some(bucket_ms);
     }
     Ok(Json(response))

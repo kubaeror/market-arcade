@@ -212,8 +212,7 @@ pub async fn item_trades(
     response.revision = world.revision;
     response.world_time_ms = world.world_time_ms;
     if let Some(bucket_ms) = rollup_bucket_ms {
-        response.rollups =
-            world.tape_rollups(bucket_ms, filter.from_ms, filter.to_ms, filter.limit);
+        response.rollups = world.tape_rollups_for_filter(&filter, bucket_ms, filter.limit);
         response.rollup_bucket_ms = Some(bucket_ms);
     }
     Ok(Json(response))
@@ -337,24 +336,40 @@ fn parse_candle_cursor(query: &BTreeMap<String, String>) -> Result<Option<u64>, 
         .map_err(|_| ApiError::bad_request("invalid_request", "invalid cursor"))
 }
 
-fn parse_rollup_ticks(query: &BTreeMap<String, String>) -> Result<u64, ApiError> {
-    let raw = query
-        .get("bucket_ticks")
-        .or_else(|| query.get("rollup_ticks"))
-        .map(|value| value.trim());
-    let Some(raw) = raw.filter(|value| !value.is_empty()) else {
-        return Ok(1);
+fn parse_rollup_param(
+    query: &BTreeMap<String, String>,
+    key: &str,
+) -> Result<Option<u64>, ApiError> {
+    let Some(raw) = query.get(key).map(|value| value.trim()) else {
+        return Ok(None);
     };
+    if raw.is_empty() {
+        return Ok(None);
+    }
     let value = raw
         .parse::<u64>()
-        .map_err(|_| ApiError::bad_request("invalid_request", "invalid `bucket_ticks`"))?;
+        .map_err(|_| ApiError::bad_request("invalid_request", format!("invalid `{key}`")))?;
     if !(1..=10_000).contains(&value) {
         return Err(ApiError::bad_request(
             "invalid_request",
             "bucket_ticks must be within 1..=10000",
         ));
     }
-    Ok(value)
+    Ok(Some(value))
+}
+
+fn parse_rollup_ticks(query: &BTreeMap<String, String>) -> Result<u64, ApiError> {
+    let bucket = parse_rollup_param(query, "bucket_ticks")?;
+    let rollup = parse_rollup_param(query, "rollup_ticks")?;
+    if let (Some(bucket), Some(rollup)) = (bucket, rollup)
+        && bucket != rollup
+    {
+        return Err(ApiError::bad_request(
+            "invalid_request",
+            "`bucket_ticks` and `rollup_ticks` must agree",
+        ));
+    }
+    Ok(bucket.or(rollup).unwrap_or(1))
 }
 
 fn humanize_tag_value(value: &str) -> String {

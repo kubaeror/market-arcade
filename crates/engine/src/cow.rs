@@ -6,6 +6,7 @@
 //! clones for transactional commits proportional to the changed partitions
 //! rather than the whole world.
 
+use std::cell::Cell;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
@@ -15,23 +16,30 @@ use serde::de::Deserialize;
 use serde::ser::Serialize;
 use serde::{Deserializer, Serializer};
 
-static COW_CLONE_COUNT: AtomicU64 = AtomicU64::new(0);
-static COW_SERIALIZE_COUNT: AtomicU64 = AtomicU64::new(0);
+thread_local! {
+    /// Per-thread count of `CowSlot` clones (isolated across parallel tests
+    /// and tasks; a full `World` clone clones every top-level slot while read
+    /// projections must not increment this on the reading thread).
+    static COW_CLONE_COUNT: Cell<u64> = const { Cell::new(0) };
+    /// Per-thread count of `CowSlot` serializations (full-world serialization
+    /// increments this once per top-level slot; read projections must not).
+    static COW_SERIALIZE_COUNT: Cell<u64> = const { Cell::new(0) };
+}
 static NEXT_COW_LINEAGE: AtomicU64 = AtomicU64::new(1);
 static COW_PARTITION_COPY_BYTES: AtomicU64 = AtomicU64::new(0);
 
-/// Process-wide count of `CowSlot` clones (a full `World` clone clones every
+/// Current-thread count of `CowSlot` clones (a full `World` clone clones every
 /// top-level slot; read projections must not increment this).
 #[must_use]
 pub fn clone_count() -> u64 {
-    COW_CLONE_COUNT.load(Ordering::Relaxed)
+    COW_CLONE_COUNT.with(Cell::get)
 }
 
-/// Process-wide count of `CowSlot` serializations (full-world serialization
+/// Current-thread count of `CowSlot` serializations (full-world serialization
 /// increments this once per top-level slot; read projections must not).
 #[must_use]
 pub fn serialize_count() -> u64 {
-    COW_SERIALIZE_COUNT.load(Ordering::Relaxed)
+    COW_SERIALIZE_COUNT.with(Cell::get)
 }
 
 /// Process-wide measured inline storage bytes copied by `Arc::make_mut`
@@ -153,7 +161,7 @@ impl<T: Default> Default for CowSlot<T> {
 
 impl<T: Clone> Clone for CowSlot<T> {
     fn clone(&self) -> Self {
-        COW_CLONE_COUNT.fetch_add(1, Ordering::Relaxed);
+        COW_CLONE_COUNT.with(|count| count.set(count.get().saturating_add(1)));
         Self {
             inner: Arc::clone(&self.inner),
             generation: self.generation,
@@ -236,7 +244,7 @@ impl<T: Serialize> Serialize for CowSlot<T> {
     where
         S: Serializer,
     {
-        COW_SERIALIZE_COUNT.fetch_add(1, Ordering::Relaxed);
+        COW_SERIALIZE_COUNT.with(|count| count.set(count.get().saturating_add(1)));
         (**self).serialize(serializer)
     }
 }

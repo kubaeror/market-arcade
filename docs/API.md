@@ -172,10 +172,13 @@ List reads share one additive envelope and validation contract (implemented in
 - `limit`/`per_page` defaults are route-specific and capped (`<=100`/`<=200`;
   `limit=0` or non-integers return `400 invalid_request` with code
   `invalid_request`). Oversized or malformed cursors (including non-ASCII/
-  whitespace cursors; opaque list cursors `<=160` chars, rich leaderboard value
-  cursors `<=200`) return structured `400 invalid_request` (`message:
-  "invalid cursor"`). Free-text filters (`query`/`q`) are capped at 100 UTF-8
-  bytes.
+  whitespace cursors; opaque list cursors `<=160` bytes, rich leaderboard value
+  cursors `<=200` bytes) return structured `400 invalid_request` (`message:
+  "invalid cursor"`). Free-text filters (`query`/`q`/`search`/catalog search
+  and taxonomy strings, news `q`/filters, contact `path`/`service`,
+  notification `kind`, exchange search/filter ids) are capped at 100 UTF-8
+  bytes with structured `400 invalid_request` (`"<param> must be at most 100
+  bytes"`).
 - Covered reads include market books/list/detail/trades/candles, vault list/
   detail, tape, leaderboard, directory/actors, rivals/challenges, exchange
   partners/offers/desks/OTC history, Quiet indications/counterparties/deals/
@@ -188,13 +191,22 @@ List reads share one additive envelope and validation contract (implemented in
   returning additive `limit`, `rollup_bucket_ms` and exact `rollups[]` buckets
   (`prints`, `trades`, `qty`, `gross_cents`, `fee_cents`, `big_prints`,
   `buy_qty`, `sell_qty`, OHLC `open/high/low/close_price_cents`,
-  `bucket_start_ms`, `bucket_ms`) from the bounded 4,032-bucket (5-minute)
-  ring, exact even after the 5,000-print tape tail evicts older prints.
+  `bucket_start_ms`, `bucket_ms`). Unfiltered requests read the bounded
+  4,032-bucket (5-minute) persisted base ring and stay exact after the
+  5,000-print tape tail evicts older prints; filtered requests (`sku`, `venue`,
+  `actor`, `big_only`, `from_ms`/`to_ms` inclusive print-time, `before_id`)
+  aggregate the retained bounded print ring with the identical filter scope so
+  rollups always match the filtered `items` page (legacy snapshots that
+  predate rollups start with empty rollups until new prints arrive; the
+  planned full DB wipe removes legacy state).
 - `GET /api/market/items/{sku}/candles` preserves OHLCV chart semantics and
   accepts additive `cursor` (`t:<tick>`/numeric exclusive upper tick) and
-  `bucket_ticks`/`rollup_ticks` (1..=10000 exact rollup multiple) with
-  additive `limit`, `next_cursor`, `rollup_bucket_ticks`, `source_count`,
-  `volume_qty`, `volume_gross_cents` and `trades` totals.
+  `bucket_ticks`/`rollup_ticks` (1..=10000 exact rollup multiple; conflicting
+  values return `400 invalid_request`) with additive `limit`, `next_cursor`,
+  `rollup_bucket_ticks`, `source_count`, `volume_qty`, `volume_gross_cents`
+  and `trades` totals. `rollup_bucket_ticks` is expressed in base-interval
+  units (world ticks for `5m`/`1h` where `1h` native = `3600000/tick_ms`, day
+  index for `1d`).
 - Projection reads never clone or serialize the full `World`: serialized list
   projections are cached by `(route/filter/viewer, revision, world_time_ms)`
   in a bounded 128-entry / 4 MiB cache (`serialization` outside the world

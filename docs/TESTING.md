@@ -267,10 +267,10 @@ list windowing controls (no new runtime dependencies):
 
 | Asset | Measured raw | Budget raw | Measured gzip | Budget gzip |
 | --- | ---: | ---: | ---: | ---: |
-| Total JS (all chunks) | 2,521,578 B | 2,530,000 B | 774,578 B | 780,000 B |
+| Total JS (all chunks) | 2,521,928 B | 2,530,000 B | 775,039 B | 780,000 B |
 | Total CSS (1 file) | 197,553 B | 207,000 B | 27,801 B | 29,000 B |
-| Largest JS chunk (`assets/index-sp-Zfv51.js`) | 479,184 B | 600,000 B | 147,545 B | 175,000 B |
-| Entry JS (`assets/index-sp-Zfv51.js`) | 479,184 B | 600,000 B | 147,545 B | 175,000 B |
+| Largest JS chunk (`assets/index-wu6QJglC.js`) | 479,479 B | 600,000 B | 147,636 B | 175,000 B |
+| Entry JS (`assets/index-wu6QJglC.js`) | 479,479 B | 600,000 B | 147,636 B | 175,000 B |
 | Entry CSS (`assets/index-DLRF3qRB.css`) | 197,553 B | 207,000 B | 27,801 B | 29,000 B |
 
 Budgets carry ~0.3–0.7% headroom over the measured baseline (total JS ~0.3%
