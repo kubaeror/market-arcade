@@ -7,10 +7,12 @@ import {
   agentStatusLabel,
   agentStatusTone,
   isActiveAgentStatus,
+  publicFirmLedger,
   rivalNoPrintsCopy,
   rivalNoSharedSkuCopy,
   rivalRecentMoveCopy,
 } from './agents'
+import { makeRival } from '../test/agentFixtures'
 
 describe('agent presentation helpers', () => {
   it('exposes canonical archetype and lifecycle filter options', () => {
@@ -60,7 +62,13 @@ describe('agent presentation helpers', () => {
     )
     expect(rivalNoPrintsCopy('active')).toBe('No public prints yet.')
     expect(rivalNoPrintsCopy('retired')).toBe(
-      'No public activity recorded before this firm retired.',
+      'No public activity recorded before this firm became inactive.',
+    )
+    expect(rivalNoPrintsCopy('former')).toBe(
+      'No public activity recorded before this firm became inactive.',
+    )
+    expect(rivalNoPrintsCopy('bankrupt')).toBe(
+      'No public activity recorded before this firm became inactive.',
     )
     expect(rivalNoSharedSkuCopy('active')).toBe('No overlapping tape activity yet.')
     expect(rivalNoSharedSkuCopy('former')).toBe('No shared tape activity on record.')
@@ -80,9 +88,17 @@ describe('agent presentation helpers', () => {
         status: 'active',
         prints: 3,
         latestSubject: '',
-        firstSharedMove: 'crate-4090_stack',
+        firstSharedMove: 'CS20 Case',
       }),
-    ).toBe('First shared tape move: crate-4090_stack')
+    ).toBe('First shared tape move: CS20 Case')
+    expect(
+      rivalRecentMoveCopy({
+        status: 'active',
+        prints: 0,
+        latestSubject: '',
+        firstSharedMove: 'none',
+      }),
+    ).toBe('No public activity yet.')
     expect(
       rivalRecentMoveCopy({
         status: 'active',
@@ -107,5 +123,38 @@ describe('agent presentation helpers', () => {
         firstSharedMove: '',
       }),
     ).toBe('Recent public activity on the tape.')
+  })
+
+  it('maps firm-level public ledger fields from the rival profile API', () => {
+    const active = makeRival()
+    const summary = publicFirmLedger({
+      public_volume_cents: active.public_volume_cents,
+      ledger: {
+        rival_id: active.firm_id,
+        shared_skus: ['crate-4090_stack'],
+        profile_volume_cents: 0,
+        rival_volume_cents: 765_432,
+        profile_public_pnl_cents: 0,
+        rival_public_pnl_cents: 85_000,
+        profile_auction_wins: 0,
+        rival_auction_wins: 2,
+        profile_wanted_posts: 0,
+        rival_wanted_posts: 3,
+        first_shared_move: 'none',
+        rivalry_score: 0,
+        rivalry_label: 'Neutral',
+        challenges_played: 4,
+        challenges_won: 3,
+      },
+    })
+    expect(summary).toEqual({
+      publicVolumeCents: 765_432,
+      publicPnlCents: 85_000,
+      sharedSkus: ['crate-4090_stack'],
+      auctionWins: 2,
+      wantedPosts: 3,
+      challengesPlayed: 4,
+      challengesWon: 3,
+    })
   })
 })

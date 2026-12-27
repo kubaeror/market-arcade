@@ -3,6 +3,7 @@ import type {
   LeaderboardItem,
   RivalProfileResponse,
   RivalView,
+  RivalryLedgerEntry,
 } from '../api/types'
 
 export function makeAgent(overrides: Partial<AgentPublicProfileView> = {}): AgentPublicProfileView {
@@ -136,29 +137,68 @@ export function makeRival(overrides: Partial<RivalView> = {}): RivalView {
   }
 }
 
-export function makeRivalProfile(overrides: Partial<RivalProfileResponse> = {}): RivalProfileResponse {
+/**
+ * Firm-level public ledger summary matching `/api/rivals/{firm_id}`:
+ * profile-relative fields are zero; firm public stats are real-derived.
+ */
+export function makePublicRivalLedger(
+  firm: RivalView,
+  overrides: Partial<RivalryLedgerEntry> = {},
+): RivalryLedgerEntry {
+  const hasActivity = firm.public_prints > 0 || firm.public_volume_cents > 0
   return {
-    firm: makeRival(),
-    recent_public_prints: [
-      {
-        id: 1,
-        world_time_ms: 1_700_086_400_000,
-        sku: 'crate-4090_stack',
-        qty: 2,
-        unit_price_cents: 5_000,
-        gross_cents: 10_000,
-        venue: 'market',
-        buyer_id: 'firm_0001',
-        seller_id: 'vault_retail',
-        side: 'buy',
-        related_ids: [],
-        big_print: false,
-      },
-    ],
+    rival_id: firm.firm_id,
+    shared_skus: hasActivity ? ['crate-4090_stack', 'sticker-34_stack'] : [],
+    profile_volume_cents: 0,
+    rival_volume_cents: firm.public_volume_cents,
+    profile_public_pnl_cents: 0,
+    rival_public_pnl_cents: hasActivity ? 85_000 : 0,
+    profile_auction_wins: 0,
+    rival_auction_wins: hasActivity ? 2 : 0,
+    profile_wanted_posts: 0,
+    rival_wanted_posts: hasActivity ? 2 : 0,
+    first_shared_move: 'none',
+    rivalry_score: 0,
+    rivalry_label: 'Neutral',
+    challenges_played: hasActivity ? 2 : 0,
+    challenges_won: hasActivity ? 1 : 0,
+    ...overrides,
+  }
+}
+
+export function makeRivalProfile(overrides: Partial<RivalProfileResponse> = {}): RivalProfileResponse {
+  const baseFirm = overrides.firm ?? makeRival()
+  const firm: RivalView = {
+    ...baseFirm,
+    ledger: makePublicRivalLedger(baseFirm),
+  }
+  const hasActivity = firm.public_prints > 0
+  return {
+    recent_public_prints:
+      overrides.recent_public_prints ??
+      (hasActivity
+        ? [
+            {
+              id: 1,
+              world_time_ms: 1_700_086_400_000,
+              sku: 'crate-4090_stack',
+              qty: 2,
+              unit_price_cents: 5_000,
+              gross_cents: 10_000,
+              venue: 'market',
+              buyer_id: firm.firm_id,
+              seller_id: 'vault_retail',
+              side: 'buy',
+              related_ids: [],
+              big_print: false,
+            },
+          ]
+        : []),
     ledger_with_profiles: [],
     npc_rivalries: [],
     revision: 3,
     world_time_ms: 1_700_086_400_000,
     ...overrides,
+    firm,
   }
 }

@@ -143,7 +143,10 @@ export function LeaderboardTab() {
               aria-label="Filter by status"
               options={AGENT_STATUS_OPTIONS.map((option) => ({
                 value: option.value,
-                label: option.label,
+                label:
+                  option.value === 'all' || option.value === 'active'
+                    ? option.label
+                    : `${option.label} (not ranked)`,
               }))}
             />
             <Select

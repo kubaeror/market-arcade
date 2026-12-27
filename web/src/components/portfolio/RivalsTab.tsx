@@ -194,6 +194,11 @@ export function RivalsTab() {
                   key={challenge.id}
                   challenge={challenge}
                   rivalName={rivalNames.get(challenge.rival_id) ?? 'Rival firm'}
+                  rivalHref={
+                    rivalNames.has(challenge.rival_id)
+                      ? `/directory/${encodeURIComponent(challenge.rival_id)}`
+                      : undefined
+                  }
                   worldNow={worldNow}
                   pending={pending}
                   onAccept={() => runAction('accept', challenge)}
@@ -257,7 +262,13 @@ export function RivalsTab() {
                         />
                         <div className="min-w-0">
                           <p className="truncate font-display text-xs font-semibold text-text">
-                            {rival.name}
+                            <Link
+                              to={`/directory/${encodeURIComponent(rival.firm_id)}`}
+                              aria-label={`Open agent profile for ${rival.name}`}
+                              className="hover:text-lavender-dim hover:underline"
+                            >
+                              {rival.name}
+                            </Link>
                           </p>
                           <p className="truncate text-[10px] text-text3">
                             {rival.archetype_label}
@@ -358,7 +369,19 @@ export function RivalsTab() {
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-text2">{message.body}</p>
                   <p className="mt-1 text-[10px] text-text3">
-                    {rivalNames.get(message.rival_id) ?? 'Rival firm'}
+                    {rivalNames.has(message.rival_id) ? (
+                      <Link
+                        to={`/directory/${encodeURIComponent(message.rival_id)}`}
+                        aria-label={`Open agent profile for ${
+                          rivalNames.get(message.rival_id) ?? 'Rival firm'
+                        }`}
+                        className="hover:text-lavender-dim hover:underline"
+                      >
+                        {rivalNames.get(message.rival_id)}
+                      </Link>
+                    ) : (
+                      'Rival firm'
+                    )}
                     {message.read ? '' : ' · unread'}
                   </p>
                 </li>

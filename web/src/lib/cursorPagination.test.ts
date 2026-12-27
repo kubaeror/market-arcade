@@ -16,10 +16,15 @@ describe('shared cursor pagination helpers', () => {
     expect(normalizeSearchQuery('  Aurora Capital  ')).toBe('Aurora Capital')
     expect(normalizeSearchQuery('   ')).toBeUndefined()
     expect(normalizeSearchQuery('x'.repeat(150))).toHaveLength(100)
+    const multibyte = normalizeSearchQuery('é'.repeat(60))
+    expect(multibyte).toBeDefined()
+    expect(new TextEncoder().encode(multibyte).length).toBeLessThanOrEqual(100)
+    expect(multibyte?.length).toBe(50)
     expect(normalizeCursor('  firm_001  ')).toBe('firm_001')
     expect(normalizeCursor('')).toBeUndefined()
     expect(normalizeCursor('x'.repeat(161), 160)).toBeUndefined()
     expect(normalizeCursor('x'.repeat(160), 160)).toHaveLength(160)
+    expect(normalizeCursor('é'.repeat(101), 200)).toBeUndefined()
   })
 
   it('clamps agent directory params to bounded defaults and caps', () => {
@@ -51,6 +56,13 @@ describe('shared cursor pagination helpers', () => {
       status: 'former',
       limit: AGENT_DIRECTORY_DEFAULT_LIMIT,
     })
+    expect(
+      normalizeAgentDirectoryQuery({
+        archetype: 'bogus',
+        status: 'bogus',
+        query: 'x',
+      }),
+    ).toEqual({ query: 'x', limit: AGENT_DIRECTORY_DEFAULT_LIMIT })
   })
 
   it('clamps leaderboard params and defaults type/limit', () => {
@@ -88,6 +100,12 @@ describe('shared cursor pagination helpers', () => {
       status: 'former',
       limit: LEADERBOARD_PAGE_LIMIT,
     })
+    expect(
+      normalizeLeaderboardQuery({
+        archetype: 'bogus',
+        status: 'bogus',
+      }),
+    ).toEqual({ type: 'all', limit: LEADERBOARD_PAGE_LIMIT })
   })
 
   it('computes bounded page counts for 1k/2k fixtures', () => {

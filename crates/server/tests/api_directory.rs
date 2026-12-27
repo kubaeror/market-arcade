@@ -484,15 +484,18 @@ async fn leaderboard_supports_archetype_and_status_filters_and_status_field() {
         assert_eq!(item["status"], "active");
     }
 
-    let former = get(&app, "/api/leaderboard?status=former&limit=20").await;
-    assert_eq!(former.status, StatusCode::OK);
-    assert_eq!(former.json["total"].as_u64(), Some(0));
-    assert!(
-        former.json["items"]
-            .as_array()
-            .expect("former items")
-            .is_empty()
-    );
+    for status in ["former", "retired", "bankrupt"] {
+        let archived = get(&app, &format!("/api/leaderboard?status={status}&limit=20")).await;
+        assert_eq!(archived.status, StatusCode::OK, "{status}");
+        assert_eq!(archived.json["total"].as_u64(), Some(0), "{status}");
+        assert!(
+            archived.json["items"]
+                .as_array()
+                .expect("archived items")
+                .is_empty(),
+            "{status}"
+        );
+    }
 
     for uri in [
         "/api/leaderboard?archetype=bogus",

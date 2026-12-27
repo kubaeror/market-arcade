@@ -205,6 +205,48 @@ impl World {
         }
     }
 
+    /// Firm-level public ledger summary for `/api/rivals/{firm_id}` (no viewer
+    /// profile context): real public volume/PnL flow, bounded traded SKUs,
+    /// auction/wanted counts and aggregate challenge record. Profile-relative
+    /// fields stay zero; per-profile rows are returned in `ledger_with_profiles`.
+    fn firm_public_ledger(&self, firm_id: &str, stats: &PublicTapeStats) -> RivalryLedgerEntry {
+        let aliases = self.firm_actor_aliases(firm_id);
+        let mut challenges_played = 0u32;
+        let mut profile_challenge_wins = 0u32;
+        for challenge in &self.leagues.rival_challenges {
+            if challenge.rival_id != firm_id {
+                continue;
+            }
+            if matches!(
+                challenge.status.as_str(),
+                "active" | "completed" | "claimed" | "expired" | "lost"
+            ) {
+                challenges_played = challenges_played.saturating_add(1);
+                if challenge.status == "claimed" {
+                    profile_challenge_wins = profile_challenge_wins.saturating_add(1);
+                }
+            }
+        }
+        let shared_skus: Vec<String> = stats.skus.iter().take(12).cloned().collect();
+        RivalryLedgerEntry {
+            rival_id: firm_id.to_string(),
+            shared_skus,
+            profile_volume_cents: 0,
+            rival_volume_cents: stats.volume_cents,
+            profile_public_pnl_cents: 0,
+            rival_public_pnl_cents: stats.sell_cents.saturating_sub(stats.buy_cents),
+            profile_auction_wins: 0,
+            rival_auction_wins: self.public_auction_wins(&aliases),
+            profile_wanted_posts: 0,
+            rival_wanted_posts: self.public_wanted_posts(&aliases),
+            first_shared_move: "none".to_string(),
+            rivalry_score: 0,
+            rivalry_label: "Neutral".to_string(),
+            challenges_played,
+            challenges_won: challenges_played.saturating_sub(profile_challenge_wins),
+        }
+    }
+
     /// Public rival profile view for any resolvable active/archived firm.
     #[must_use]
     pub fn rival_profile_view(&self, firm_id: &str, now_ms: i64) -> Option<RivalProfileView> {
@@ -232,7 +274,8 @@ impl World {
             }
             ledger_with_profiles.push(self.compute_rivalry_ledger(&profile.id, firm_id));
         }
-        let view = self.rival_view(&firm, &stats, now_ms, Vec::new(), Vec::new());
+        let mut view = self.rival_view(&firm, &stats, now_ms, Vec::new(), Vec::new());
+        view.ledger = self.firm_public_ledger(firm_id, &stats);
         Some(RivalProfileView {
             firm: view,
             recent_public_prints,

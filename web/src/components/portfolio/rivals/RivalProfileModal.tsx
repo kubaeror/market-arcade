@@ -6,11 +6,11 @@ import { useRivalProfile } from '../../../hooks/portfolioQueries'
 import {
   capitalConditionLabel,
   capitalConditionTone,
-  rivalryLabelTone,
 } from '../../../lib/league'
 import {
   agentStatusLabel,
   isActiveAgentStatus,
+  publicFirmLedger,
   rivalNoPrintsCopy,
 } from '../../../lib/agents'
 import { venueLabel } from '../../../lib/enumLabels'
@@ -41,8 +41,14 @@ export function RivalProfileModal({
 }) {
   const profileQuery = useRivalProfile(firmId)
   const profile = profileQuery.data
+  const publicLedger = profile ? publicFirmLedger(profile.firm) : null
   const printSkus = useMemo(
-    () => [...new Set((profile?.recent_public_prints ?? []).map((print) => print.sku))],
+    () => [
+      ...new Set([
+        ...(profile?.recent_public_prints ?? []).map((print) => print.sku),
+        ...(profile?.firm.ledger?.shared_skus ?? []),
+      ]),
+    ],
     [profile],
   )
   const printLookup = useSkuLookup(printSkus)
@@ -57,7 +63,7 @@ export function RivalProfileModal({
       description={profile ? `${profile.firm.spokesperson} · ${profile.firm.tagline}` : undefined}
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
-          {firmId ? (
+          {firmId && profile && !profileQuery.isError ? (
             <Link
               to={`/directory/${encodeURIComponent(firmId)}`}
               onClick={onClose}
@@ -111,9 +117,6 @@ export function RivalProfileModal({
                 <Badge tone={capitalConditionTone(profile.firm.capital_condition)}>
                   Capital: {capitalConditionLabel(profile.firm.capital_condition)}
                 </Badge>
-                <Badge tone={rivalryLabelTone(profile.firm.ledger.rivalry_label)}>
-                  {profile.firm.ledger.rivalry_label}
-                </Badge>
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-text2">{profile.firm.bio}</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
@@ -127,48 +130,82 @@ export function RivalProfileModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
-            <ProfileStat label="Public prints" value={String(profile.firm.public_prints)} />
-            <ProfileStat label="Public volume" value={formatUsd(profile.firm.public_volume_cents)} />
-            <ProfileStat
-              label="Net worth"
-              value={
-                profile.firm.net_worth_cents != null
-                  ? formatUsd(profile.firm.net_worth_cents)
-                  : '—'
-              }
-            />
-            <ProfileStat
-              label="Realized P/L"
-              value={
-                profile.firm.realized_pnl_cents != null
-                  ? formatSignedUsd(profile.firm.realized_pnl_cents)
-                  : '—'
-              }
-            />
-            <ProfileStat
-              label="Fees paid"
-              value={
-                profile.firm.fees_cents != null ? formatUsd(profile.firm.fees_cents) : '—'
-              }
-            />
-            <ProfileStat
-              label="Weekly budget"
-              value={
-                profile.firm.weekly_budget_cents != null
-                  ? formatUsd(profile.firm.weekly_budget_cents)
-                  : '—'
-              }
-            />
-            <ProfileStat
-              label="Profile vs rival P/L"
-              value={`${formatSignedUsd(profile.firm.ledger.profile_public_pnl_cents)} / ${formatSignedUsd(profile.firm.ledger.rival_public_pnl_cents)}`}
-            />
-            <ProfileStat
-              label="Challenges"
-              value={`${profile.firm.ledger.challenges_won}W / ${profile.firm.ledger.challenges_played}`}
-            />
-          </div>
+          {publicLedger && (
+            <>
+              <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+                <ProfileStat label="Public prints" value={String(profile.firm.public_prints)} />
+                <ProfileStat
+                  label="Public volume"
+                  value={formatUsd(publicLedger.publicVolumeCents)}
+                />
+                <ProfileStat
+                  label="Net worth"
+                  value={
+                    profile.firm.net_worth_cents != null
+                      ? formatUsd(profile.firm.net_worth_cents)
+                      : '—'
+                  }
+                />
+                <ProfileStat
+                  label="Realized P/L"
+                  value={
+                    profile.firm.realized_pnl_cents != null
+                      ? formatSignedUsd(profile.firm.realized_pnl_cents)
+                      : '—'
+                  }
+                />
+                <ProfileStat
+                  label="Fees paid"
+                  value={
+                    profile.firm.fees_cents != null ? formatUsd(profile.firm.fees_cents) : '—'
+                  }
+                />
+                <ProfileStat
+                  label="Weekly budget"
+                  value={
+                    profile.firm.weekly_budget_cents != null
+                      ? formatUsd(profile.firm.weekly_budget_cents)
+                      : '—'
+                  }
+                />
+                <ProfileStat
+                  label="Public P/L"
+                  value={formatSignedUsd(publicLedger.publicPnlCents)}
+                />
+                <ProfileStat
+                  label="Auctions won"
+                  value={String(publicLedger.auctionWins)}
+                />
+              </div>
+              <div className="rounded-card border border-line bg-bg/40 px-3 py-2 text-[11px]">
+                <p className="text-micro tracking-wide text-text3 uppercase">
+                  Public ledger summary
+                </p>
+                <p className="num mt-0.5 text-text2">
+                  {`${publicLedger.challengesWon}W / ${publicLedger.challengesPlayed} challenges · ${publicLedger.wantedPosts} wanted posts`}
+                </p>
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {publicLedger.sharedSkus.length === 0 ? (
+                    <span className="text-[10px] text-text3">
+                      No public traded SKUs recorded.
+                    </span>
+                  ) : (
+                    publicLedger.sharedSkus.slice(0, 6).map((sku) => (
+                      <Badge
+                        key={sku}
+                        tone="outline"
+                        mono
+                        className="text-micro"
+                        title={sku}
+                      >
+                        {itemDisplayName({ name: printLookup.get(sku)?.name, sku })}
+                      </Badge>
+                    ))
+                  )}
+                </div>
+              </div>
+            </>
+          )}
 
           <div>
             <p className="micro-label mb-1.5 flex items-center gap-1.5 text-text3">

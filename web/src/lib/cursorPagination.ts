@@ -5,6 +5,8 @@
  * oversized cursors are dropped rather than forwarded.
  */
 
+import { AGENT_ARCHETYPE_OPTIONS, AGENT_STATUS_OPTIONS } from './agents'
+
 export const MAX_QUERY_LENGTH = 100
 export const MAX_CURSOR_LENGTH = 200
 export const AGENT_MAX_CURSOR_LENGTH = 160
@@ -52,7 +54,29 @@ export interface NormalizedLeaderboardQuery {
   cursor?: string
 }
 
-/** Trims search text and caps it at the server's maximum query length. */
+function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).length
+}
+
+function truncateUtf8Bytes(value: string, maxBytes: number): string {
+  const cap = Math.max(1, Math.floor(maxBytes))
+  if (utf8ByteLength(value) <= cap) {
+    return value
+  }
+  let truncated = ''
+  let used = 0
+  for (const char of value) {
+    const size = utf8ByteLength(char)
+    if (used + size > cap) {
+      break
+    }
+    truncated += char
+    used += size
+  }
+  return truncated
+}
+
+/** Trims search text and caps it at the server's UTF-8 byte length limit. */
 export function normalizeSearchQuery(
   raw: string | null | undefined,
   maxLength = MAX_QUERY_LENGTH,
@@ -61,16 +85,17 @@ export function normalizeSearchQuery(
   if (!trimmed) {
     return undefined
   }
-  return trimmed.slice(0, Math.max(1, Math.floor(maxLength)))
+  const truncated = truncateUtf8Bytes(trimmed, maxLength)
+  return truncated || undefined
 }
 
-/** Trims a cursor and rejects empty or oversized values. */
+/** Trims a cursor and rejects empty values or ones over the byte limit. */
 export function normalizeCursor(
   raw: string | null | undefined,
   maxLength = MAX_CURSOR_LENGTH,
 ): string | undefined {
   const trimmed = raw?.trim()
-  if (!trimmed || trimmed.length > maxLength) {
+  if (!trimmed || utf8ByteLength(trimmed) > maxLength) {
     return undefined
   }
   return trimmed
@@ -83,12 +108,19 @@ function clampLimit(limit: number | undefined, fallback: number, max: number): n
   return Math.min(max, Math.max(1, Math.trunc(limit)))
 }
 
-function normalizeFilter(raw: string | null | undefined, maxLength = 64): string | undefined {
-  const trimmed = raw?.trim()
-  if (!trimmed || trimmed.toLowerCase() === 'all') {
-    return undefined
-  }
-  return trimmed.slice(0, maxLength)
+const VALID_ARCHETYPES = new Set<string>(AGENT_ARCHETYPE_OPTIONS.map((option) => option.value))
+const VALID_STATUSES = new Set<string>(
+  AGENT_STATUS_OPTIONS.filter((option) => option.value !== 'all').map((option) => option.value),
+)
+
+function normalizeArchetype(raw: string | null | undefined): string | undefined {
+  const value = raw?.trim().toLowerCase()
+  return value && VALID_ARCHETYPES.has(value) ? value : undefined
+}
+
+function normalizeStatus(raw: string | null | undefined): string | undefined {
+  const value = raw?.trim().toLowerCase()
+  return value && VALID_STATUSES.has(value) ? value : undefined
 }
 
 export function normalizeAgentDirectoryQuery(
@@ -102,8 +134,8 @@ export function normalizeAgentDirectoryQuery(
     ),
   }
   const query = normalizeSearchQuery(params.query)
-  const archetype = normalizeFilter(params.archetype, AGENT_ARCHETYPE_MAX_LENGTH)
-  const status = normalizeFilter(params.status, 32)
+  const archetype = normalizeArchetype(params.archetype)
+  const status = normalizeStatus(params.status)
   const cursor = normalizeCursor(params.cursor, AGENT_MAX_CURSOR_LENGTH)
   if (query) normalized.query = query
   if (archetype) normalized.archetype = archetype
@@ -126,8 +158,8 @@ export function normalizeLeaderboardQuery(
   }
   const division = normalizeSearchQuery(params.division, 100)
   const query = normalizeSearchQuery(params.query)
-  const archetype = normalizeFilter(params.archetype, AGENT_ARCHETYPE_MAX_LENGTH)
-  const status = normalizeFilter(params.status, 32)
+  const archetype = normalizeArchetype(params.archetype)
+  const status = normalizeStatus(params.status)
   const cursor = normalizeCursor(params.cursor, MAX_CURSOR_LENGTH)
   if (division) normalized.division = division
   if (query) normalized.query = query

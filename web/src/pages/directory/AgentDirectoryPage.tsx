@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type MouseEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Building2, Users } from 'lucide-react'
 
@@ -36,6 +36,7 @@ export function AgentDirectoryPage() {
   const [search, setSearch] = useState('')
   const [archetype, setArchetype] = useState('all')
   const [status, setStatus] = useState('all')
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null)
   const debouncedSearch = useDebouncedValue(search.trim(), 250)
   const resetKey = `${debouncedSearch}|${archetype}|${status}`
   const pager = useCursorPager(resetKey)
@@ -62,7 +63,27 @@ export function AgentDirectoryPage() {
     setArchetype('all')
     setStatus('all')
   }
-  const closeProfile = () => navigate('/directory')
+  const activeAgentId = selectedAgentId ?? agentId ?? null
+  const openProfile = (id: string) => (event: MouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.button !== 0
+    ) {
+      return
+    }
+    event.preventDefault()
+    setSelectedAgentId(id)
+  }
+  const closeProfile = () => {
+    if (selectedAgentId) {
+      setSelectedAgentId(null)
+      return
+    }
+    navigate('/directory')
+  }
 
   return (
     <PageShell width="wide">
@@ -185,6 +206,7 @@ export function AgentDirectoryPage() {
                         <div className="min-w-0">
                           <Link
                             to={`/directory/${encodeURIComponent(agent.id)}`}
+                            onClick={openProfile(agent.id)}
                             className="block truncate font-display text-xs font-semibold text-text hover:text-lavender-dim"
                           >
                             {agent.name}
@@ -231,6 +253,7 @@ export function AgentDirectoryPage() {
                     <TD className="text-right">
                       <Link
                         to={`/directory/${encodeURIComponent(agent.id)}`}
+                        onClick={openProfile(agent.id)}
                         className="font-display text-[11px] font-semibold text-lavender-dim hover:underline"
                         aria-label={`View profile for ${agent.name}`}
                       >
@@ -258,7 +281,7 @@ export function AgentDirectoryPage() {
       </section>
 
       <AgentProfileModal
-        agentId={agentId ?? null}
+        agentId={activeAgentId}
         onClose={closeProfile}
       />
     </PageShell>

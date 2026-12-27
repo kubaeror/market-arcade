@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { formatWorldTime } from '../../lib/format'
 import { makeAgent, makeRival, makeRivalProfile } from '../../test/agentFixtures'
 
 const hoisted = vi.hoisted(() => ({
@@ -77,9 +78,49 @@ describe('AgentProfileModal', () => {
     expect(within(dialog).getAllByText('CS20 Case').length).toBeGreaterThan(0)
     expect(within(dialog).getByText('VAULT730 Store')).toBeInTheDocument()
     expect(within(dialog).getByText('Buyer')).toBeInTheDocument()
+    expect(
+      within(dialog).getAllByText(formatWorldTime(1_700_086_400_000)).length,
+    ).toBeGreaterThan(0)
     expect(within(dialog).getByText('$24,500.00')).toBeInTheDocument()
     expect(within(dialog).getByText('+$1,450.00')).toBeInTheDocument()
+    expect(within(dialog).getAllByText('2').length).toBeGreaterThan(0)
+    expect(
+      within(dialog).getByText('+$850.00 public P/L · $7,654.32 public volume'),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('2 challenges played · 1 won by firm · 2 wanted posts'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('Public traded SKUs')).toBeInTheDocument()
+    expect(within(dialog).getAllByText('Sticker | Banana').length).toBeGreaterThan(0)
     expect(within(dialog).queryByText('firm_0001')).not.toBeInTheDocument()
+  })
+
+  it('renders real zero values for a legitimate zero-activity firm without fake rivalry data', () => {
+    hoisted.useRivalProfile.mockReturnValue({
+      data: makeRivalProfile({
+        firm: makeRival({
+          public_prints: 0,
+          public_volume_cents: 0,
+          net_worth_cents: 0,
+          realized_pnl_cents: 0,
+          fees_cents: 0,
+          messages: [],
+        }),
+        recent_public_prints: [],
+      }),
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+    renderModal()
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('$0.00 public P/L · $0.00 public volume')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('No recorded challenges yet · 0 wanted posts'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('No public traded SKUs recorded.')).toBeInTheDocument()
+    expect(within(dialog).queryByText(/Neutral · 0/)).not.toBeInTheDocument()
   })
 
   it('shows archived state copy for a retired firm with no public activity', () => {

@@ -254,8 +254,6 @@ async fn leaderboard(
             };
             match status {
                 "all" => true,
-                "active" => item_status == "active",
-                "former" => !matches!(item_status, "active"),
                 other => item_status == other,
             }
         });

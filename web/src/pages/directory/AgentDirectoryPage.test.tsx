@@ -277,6 +277,67 @@ describe('AgentDirectoryPage', () => {
     expect(ALL_PAGE_SHORTCUTS.some((item) => item.to === '/directory')).toBe(true)
   })
 
+  it('preserves directory search, filters and page when opening and closing a profile', async () => {
+    hoisted.useAgentsDirectory.mockImplementation(() => ({
+      data: directoryResponse(
+        [
+          makeAgent({ id: 'firm_0020', name: 'Filtered Firm' }),
+        ],
+        { total: 2_000, limit: 20, next_cursor: 'firm_0040' },
+      ),
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      error: null,
+      refetch: vi.fn(),
+    }))
+    renderDirectory()
+    const user = userEvent.setup()
+    fireEvent.change(screen.getByLabelText('Search agents'), {
+      target: { value: 'aurora' },
+    })
+    await user.selectOptions(screen.getByLabelText('Filter by archetype'), 'flipper')
+    await user.selectOptions(screen.getByLabelText('Filter by status'), 'former')
+    await waitFor(
+      () => {
+        expect(hoisted.useAgentsDirectory).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            query: 'aurora',
+            archetype: 'flipper',
+            status: 'former',
+            limit: 20,
+          }),
+        )
+      },
+      { timeout: 1_500 },
+    )
+    await user.click(screen.getByRole('button', { name: 'Next page' }))
+    await waitFor(() => {
+      expect(hoisted.useAgentsDirectory).toHaveBeenLastCalledWith(
+        expect.objectContaining({ cursor: 'firm_0040', limit: 20 }),
+      )
+    })
+    await user.click(screen.getByRole('link', { name: 'Filtered Firm' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Close' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+    expect(screen.getByLabelText('Search agents')).toHaveValue('aurora')
+    expect(screen.getByLabelText('Filter by archetype')).toHaveValue('flipper')
+    expect(screen.getByLabelText('Filter by status')).toHaveValue('former')
+    expect(screen.getByText(/Page 2 of 100/)).toBeInTheDocument()
+    expect(hoisted.useAgentsDirectory).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: 'aurora',
+        archetype: 'flipper',
+        status: 'former',
+        cursor: 'firm_0040',
+        limit: 20,
+      }),
+    )
+  })
+
   it('opens the generated agent profile route with full public details', async () => {
     renderDirectory('/directory/firm_0001')
     const dialog = await screen.findByRole('dialog')

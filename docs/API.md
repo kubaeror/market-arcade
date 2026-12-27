@@ -7070,7 +7070,16 @@ Endpoints:
 - `GET /api/rivals/{firm_id}` — public; `{firm: RivalView,
   recent_public_prints: TapeEntry[], ledger_with_profiles:
   [RivalryLedgerEntry[]], npc_rivalries: [NpcRivalryView], revision,
-  world_time_ms}`; `404 rival_not_found`.
+  world_time_ms}`; `404 rival_not_found`. `firm.ledger` is a firm-level public
+  ledger summary (no viewer profile): `shared_skus` holds up to 12 traded
+  public SKUs, `rival_volume_cents` mirrors `firm.public_volume_cents`,
+  `rival_public_pnl_cents` is the public sell-minus-buy flow proxy (zero for
+  firms with no public prints), `rival_auction_wins`/`rival_wanted_posts` are
+  real public counts, and `challenges_played`/`challenges_won` aggregate
+  recorded profile-vs-firm challenges from the firm's perspective
+  (`challenges_won = played - profile-claimed`). Profile-relative fields
+  (`profile_*`, `first_shared_move`) remain neutral/zero and per-profile rows
+  are returned in `ledger_with_profiles`.
 - `GET /api/challenges` — optional cookie; `{items: [ChallengeProgressView],
   templates: [RivalChallengeTemplateView], inbox: [RivalMessageView],
   revision, world_time_ms}`.

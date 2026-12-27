@@ -366,6 +366,14 @@ async fn rivals_challenges_analyst_and_market_consensus_routes() {
     assert_eq!(claimed.status, StatusCode::OK, "{:?}", claimed.json);
     assert_eq!(claimed.json["challenge"]["status"], "claimed");
     assert!(claimed.json["revision"].as_u64().is_some());
+    let firm_after_claim = get(&app, &format!("/api/rivals/{firm_id}")).await;
+    assert_eq!(firm_after_claim.status, StatusCode::OK);
+    assert!(
+        firm_after_claim.json["firm"]["ledger"]["challenges_played"]
+            .as_u64()
+            .is_some_and(|played| played >= 1),
+        "firm profile ledger reflects real challenge records"
+    );
     let double = post(
         &app,
         &format!("/api/challenges/{challenge_id}/claim"),
@@ -424,6 +432,93 @@ async fn rivals_challenges_analyst_and_market_consensus_routes() {
     let item = get(&app, &format!("/api/market/items/{sku}")).await;
     assert_eq!(item.status, StatusCode::OK);
     assert_eq!(item.json["consensus"]["sku"], sku);
+}
+
+#[tokio::test]
+async fn rival_profile_populates_real_public_ledger_and_zero_activity_firm() {
+    let (app, state) = test_app(94).await;
+    let _alice = create_profile(&app, "Ledger Alice", "standard").await;
+    let (active_id, quiet_id) = {
+        let mut world = state.world.lock().await;
+        let now = world.world_time_ms;
+        world.ensure_bots_initialized(now);
+        let active_id = world.birth_agent("flipper", now).expect("active firm");
+        let quiet_id = world.birth_agent("sniper", now).expect("quiet firm");
+        let actor = world
+            .bots
+            .bots
+            .get(&active_id)
+            .expect("active actor")
+            .actor_id
+            .clone();
+        world.record_tape_print(TapePrintInput {
+            sku: "crate-4090_stack".to_string(),
+            qty: 1,
+            unit_price_cents: 5_000,
+            gross_cents: 5_000,
+            venue: Venue::Market,
+            buyer_id: actor.clone(),
+            seller_id: "vault_retail".to_string(),
+            side: Some(OrderSide::Buy),
+            trade_id: None,
+            order_id: None,
+            maker_order_id: None,
+            related_ids: Vec::new(),
+            fee_cents: 0,
+        });
+        world.record_tape_print(TapePrintInput {
+            sku: "crate-4090_stack".to_string(),
+            qty: 1,
+            unit_price_cents: 6_000,
+            gross_cents: 6_000,
+            venue: Venue::Market,
+            buyer_id: "vault_retail".to_string(),
+            seller_id: actor,
+            side: Some(OrderSide::Sell),
+            trade_id: None,
+            order_id: None,
+            maker_order_id: None,
+            related_ids: Vec::new(),
+            fee_cents: 0,
+        });
+        (active_id, quiet_id)
+    };
+
+    let active = get(&app, &format!("/api/rivals/{active_id}")).await;
+    assert_eq!(active.status, StatusCode::OK);
+    let firm = &active.json["firm"];
+    assert_eq!(firm["public_prints"], 2);
+    assert_eq!(firm["public_volume_cents"], 11_000);
+    let ledger = &firm["ledger"];
+    assert_eq!(ledger["rival_id"], active_id);
+    assert_eq!(ledger["rival_volume_cents"], 11_000);
+    assert_eq!(ledger["rival_public_pnl_cents"], 1_000);
+    assert_eq!(ledger["profile_volume_cents"], 0);
+    assert_eq!(ledger["profile_public_pnl_cents"], 0);
+    assert!(
+        ledger["shared_skus"]
+            .as_array()
+            .is_some_and(|skus| skus.iter().any(|sku| sku == "crate-4090_stack"))
+    );
+    assert!(
+        active.json["ledger_with_profiles"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    );
+
+    let quiet = get(&app, &format!("/api/rivals/{quiet_id}")).await;
+    assert_eq!(quiet.status, StatusCode::OK);
+    assert_eq!(quiet.json["firm"]["public_prints"], 0);
+    assert_eq!(quiet.json["firm"]["public_volume_cents"], 0);
+    assert_eq!(quiet.json["firm"]["ledger"]["rival_volume_cents"], 0);
+    assert_eq!(quiet.json["firm"]["ledger"]["rival_public_pnl_cents"], 0);
+    assert_eq!(
+        quiet.json["firm"]["ledger"]["shared_skus"]
+            .as_array()
+            .expect("quiet shared skus")
+            .len(),
+        0
+    );
 }
 
 #[tokio::test]

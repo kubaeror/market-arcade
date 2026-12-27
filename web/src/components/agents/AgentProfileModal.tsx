@@ -1,4 +1,3 @@
-import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Building2, MessageSquare, Shield } from 'lucide-react'
 
@@ -9,11 +8,12 @@ import {
   agentNoActivityCopy,
   agentStatusLabel,
   capitalTierLabel,
+  isActiveAgentStatus,
+  publicFirmLedger,
   workflowRoleLabel,
 } from '../../lib/agents'
 import { venueLabel } from '../../lib/enumLabels'
 import {
-  formatDateTime,
   formatDuration,
   formatSignedUsd,
   formatUsd,
@@ -41,13 +41,11 @@ export function AgentProfileModal({
   const rivalQuery = useRivalProfile(agentId)
   const profile = profileQuery.data
   const rival = rivalQuery.data?.firm
-  const skus = useMemo(
-    () => [
-      ...(profile?.public_stats.skus ?? []),
-      ...(rival?.ledger.shared_skus ?? []),
-    ],
-    [profile?.public_stats.skus, rival?.ledger.shared_skus],
-  )
+  const publicLedger = rival ? publicFirmLedger(rival) : null
+  const skus = [
+    ...(profile?.public_stats.skus ?? []),
+    ...(publicLedger?.sharedSkus ?? []),
+  ]
   const skuNames = useCatalogNames(skus)
   const emptyActivityCopy = profile ? agentNoActivityCopy(profile.status) : ''
 
@@ -83,7 +81,7 @@ export function AgentProfileModal({
         />
       ) : (
         <div className="space-y-4">
-          {profile.status !== 'active' && (
+          {!isActiveAgentStatus(profile.status) && (
             <div
               role="status"
               className="rounded-card border border-line bg-bg/40 px-3 py-2 text-[11px] leading-relaxed text-text2"
@@ -160,7 +158,7 @@ export function AgentProfileModal({
               label="Last public print"
               value={
                 profile.public_stats.last_print_ms != null
-                  ? formatDateTime(profile.public_stats.last_print_ms)
+                  ? formatWorldTime(profile.public_stats.last_print_ms)
                   : '—'
               }
             />
@@ -251,10 +249,10 @@ export function AgentProfileModal({
             )}
           </div>
 
-          {rival && (
+          {rival && publicLedger && (
             <div>
               <p className="micro-label mb-1.5 flex items-center gap-1.5 text-text3">
-                <MessageSquare className="size-3.5" aria-hidden /> Public performance &amp; rivalry
+                <MessageSquare className="size-3.5" aria-hidden /> Public performance &amp; ledger
               </p>
               <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
                 <ProfileStat
@@ -277,36 +275,37 @@ export function AgentProfileModal({
                   label="Fees paid"
                   value={rival.fees_cents != null ? formatUsd(rival.fees_cents) : '—'}
                 />
-                <ProfileStat
-                  label="Rivalry"
-                  value={`${rival.ledger.rivalry_label || 'Neutral'} · ${rival.ledger.rivalry_score}`}
-                />
+                <ProfileStat label="Auctions won" value={String(publicLedger.auctionWins)} />
               </div>
               <div className="mt-2 grid gap-2 text-[11px] sm:grid-cols-2">
                 <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
-                  <p className="text-micro tracking-wide text-text3 uppercase">Rivalry ledger</p>
+                  <p className="text-micro tracking-wide text-text3 uppercase">Public ledger</p>
                   <p className="num mt-0.5 text-[11px] text-text2">
-                    {`${formatSignedUsd(rival.ledger.profile_public_pnl_cents)} vs ${formatSignedUsd(
-                      rival.ledger.rival_public_pnl_cents,
-                    )} public P/L · ${formatUsd(
-                      rival.ledger.rival_volume_cents,
-                    )} rival volume`}
+                    {`${formatSignedUsd(publicLedger.publicPnlCents)} public P/L · ${formatUsd(
+                      publicLedger.publicVolumeCents,
+                    )} public volume`}
                   </p>
                   <p className="mt-1 text-[10px] text-text3">
-                    {rival.ledger.challenges_played > 0
-                      ? `${rival.ledger.challenges_played} challenge${
-                          rival.ledger.challenges_played === 1 ? '' : 's'
-                        } played · ${rival.ledger.challenges_won} won`
-                      : 'No head-to-head challenges recorded yet.'}
+                    {publicLedger.challengesPlayed > 0
+                      ? `${publicLedger.challengesPlayed} challenge${
+                          publicLedger.challengesPlayed === 1 ? '' : 's'
+                        } played · ${publicLedger.challengesWon} won by firm · ${
+                          publicLedger.wantedPosts
+                        } wanted posts`
+                      : `No recorded challenges yet · ${publicLedger.wantedPosts} wanted posts`}
                   </p>
                 </div>
                 <div className="rounded-card border border-line bg-bg/40 px-3 py-2">
-                  <p className="text-micro tracking-wide text-text3 uppercase">Shared SKUs</p>
+                  <p className="text-micro tracking-wide text-text3 uppercase">
+                    Public traded SKUs
+                  </p>
                   <div className="mt-1 flex flex-wrap gap-1">
-                    {rival.ledger.shared_skus.length === 0 ? (
-                      <span className="text-[10px] text-text3">None recorded.</span>
+                    {publicLedger.sharedSkus.length === 0 ? (
+                      <span className="text-[10px] text-text3">
+                        No public traded SKUs recorded.
+                      </span>
                     ) : (
-                      rival.ledger.shared_skus.slice(0, 4).map((sku) => (
+                      publicLedger.sharedSkus.slice(0, 4).map((sku) => (
                         <Badge key={sku} tone="outline" mono className="text-micro" title={sku}>
                           {resolveSkuName(sku, skuNames)}
                         </Badge>

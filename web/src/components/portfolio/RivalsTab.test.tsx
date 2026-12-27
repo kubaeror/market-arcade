@@ -148,7 +148,9 @@ beforeEach(() => {
   hoisted.useChallengeAction.mockReturnValue(mutation)
   hoisted.useWorldNow.mockReturnValue(1_700_100_000_000)
   hoisted.useCatalogNames.mockReturnValue(new Map([['crate-4090_stack', 'CS20 Case']]))
-  hoisted.useSkuLookup.mockReturnValue(new Map())
+  hoisted.useSkuLookup.mockReturnValue(
+    new Map([['crate-4090_stack', { name: 'CS20 Case', image: '' }]]),
+  )
 })
 
 function renderTab() {
@@ -170,8 +172,13 @@ describe('generated-firm rivals integration', () => {
       'href',
       '/directory/firm_0001',
     )
+    expect(
+      screen.getByRole('link', { name: 'Open agent profile for Aurora Capital' }),
+    ).toHaveAttribute('href', '/directory/firm_0001')
     expect(screen.getAllByText('Retired').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('No public activity recorded before this firm retired.').length).toBeGreaterThan(0)
+    expect(
+      screen.getAllByText('No public activity recorded before this firm became inactive.').length,
+    ).toBeGreaterThan(0)
     expect(screen.getByText('No shared tape activity on record.')).toBeInTheDocument()
     expect(screen.getByText('Archived firm — no recent public moves.')).toBeInTheDocument()
     expect(screen.queryByText('firm_0001')).not.toBeInTheDocument()
@@ -212,7 +219,30 @@ describe('generated-firm rivals integration', () => {
     )
   })
 
-  it('renders rival profile modal with status, live financials and generated links', () => {
+  it('resolves the recent-move fallback shared SKU to a catalog display name', () => {
+    render(
+      <MemoryRouter>
+        <RivalCard
+          rival={makeRival({
+            messages: [],
+            public_prints: 4,
+            ledger: {
+              ...makeRival().ledger,
+              first_shared_move: 'crate-4090_stack',
+            },
+          })}
+          onViewProfile={vi.fn()}
+          onChallenge={vi.fn()}
+          hasActiveChallenge={false}
+          names={new Map([['crate-4090_stack', 'CS20 Case']])}
+        />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('First shared tape move: CS20 Case')).toBeInTheDocument()
+    expect(screen.queryByText(/First shared tape move: crate-4090_stack/)).not.toBeInTheDocument()
+  })
+
+  it('renders rival profile modal with real server-derived public ledger values and links', () => {
     hoisted.useRivalProfile.mockReturnValue({
       data: makeRivalProfile({
         firm: makeRival({ status: 'former' }),
@@ -233,10 +263,79 @@ describe('generated-firm rivals integration', () => {
     expect(within(dialog).getByText(/Former firm — public record preserved/)).toBeInTheDocument()
     expect(within(dialog).getAllByText('$24,500.00').length).toBeGreaterThan(0)
     expect(within(dialog).getAllByText('+$1,450.00').length).toBeGreaterThan(0)
-    expect(within(dialog).getByText('No public activity recorded before this firm retired.')).toBeInTheDocument()
+    expect(within(dialog).getByText('$7,654.32')).toBeInTheDocument()
+    expect(within(dialog).getByText('+$850.00')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('1W / 2 challenges · 2 wanted posts'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getAllByText('CS20 Case').length).toBeGreaterThan(0)
+    expect(
+      within(dialog).getByText('No public activity recorded before this firm became inactive.'),
+    ).toBeInTheDocument()
     expect(within(dialog).getByRole('link', { name: /Open agent directory profile/ })).toHaveAttribute(
       'href',
       '/directory/firm_0001',
     )
+    expect(within(dialog).queryByText(/No public activity recorded before this firm retired/)).not.toBeInTheDocument()
+  })
+
+  it('renders zero public ledger values for a legitimate zero-activity firm', () => {
+    hoisted.useRivalProfile.mockReturnValue({
+      data: makeRivalProfile({
+        firm: makeRival({
+          public_prints: 0,
+          public_volume_cents: 0,
+          net_worth_cents: 0,
+          realized_pnl_cents: 0,
+          fees_cents: 0,
+          weekly_budget_cents: 0,
+        }),
+        recent_public_prints: [],
+      }),
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+    render(
+      <MemoryRouter>
+        <RivalProfileModal firmId="firm_0001" onClose={vi.fn()} />
+      </MemoryRouter>,
+    )
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('Public prints')).toBeInTheDocument()
+    expect(within(dialog).getAllByText('$0.00').length).toBeGreaterThan(0)
+    expect(within(dialog).getByText('0W / 0 challenges · 0 wanted posts')).toBeInTheDocument()
+    expect(within(dialog).getByText('No public traded SKUs recorded.')).toBeInTheDocument()
+    expect(within(dialog).getByText('No public prints yet.')).toBeInTheDocument()
+  })
+
+  it('does not render the directory profile link while loading or errored', () => {
+    hoisted.useRivalProfile.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+    const { rerender } = render(
+      <MemoryRouter>
+        <RivalProfileModal firmId="firm_0001" onClose={vi.fn()} />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByRole('link', { name: /Open agent directory profile/ })).not.toBeInTheDocument()
+    hoisted.useRivalProfile.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error('missing'),
+      refetch: vi.fn(),
+    })
+    rerender(
+      <MemoryRouter>
+        <RivalProfileModal firmId="firm_missing" onClose={vi.fn()} />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByRole('link', { name: /Open agent directory profile/ })).not.toBeInTheDocument()
   })
 })

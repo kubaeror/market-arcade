@@ -1,5 +1,6 @@
 /** Shared generated-agent lifecycle/filter/activity presentation helpers. */
 
+import type { RivalView } from '../api/types'
 import { humanizeKey } from './format'
 
 export type AgentStatusTone = 'profit' | 'neutral' | 'loss' | 'info'
@@ -71,7 +72,7 @@ export function agentNoActivityCopy(status: string | null | undefined): string {
 export function rivalNoPrintsCopy(status: string | null | undefined): string {
   return isActiveAgentStatus(status)
     ? 'No public prints yet.'
-    : 'No public activity recorded before this firm retired.'
+    : 'No public activity recorded before this firm became inactive.'
 }
 
 export function rivalNoSharedSkuCopy(status: string | null | undefined): string {
@@ -89,6 +90,7 @@ export function rivalRecentMoveCopy({
   status: string | null | undefined
   prints: number
   latestSubject?: string | null
+  /** Already-resolved display label (never a raw SKU id). */
   firstSharedMove?: string | null
 }): string {
   const subject = latestSubject?.trim()
@@ -96,7 +98,7 @@ export function rivalRecentMoveCopy({
     return subject
   }
   const shared = firstSharedMove?.trim()
-  if (shared) {
+  if (shared && shared !== 'none') {
     return `First shared tape move: ${shared}`
   }
   if (!isActiveAgentStatus(status)) {
@@ -106,6 +108,32 @@ export function rivalRecentMoveCopy({
     return 'Recent public activity on the tape.'
   }
   return 'No public activity yet.'
+}
+
+export interface PublicFirmLedgerSummary {
+  publicVolumeCents: number
+  publicPnlCents: number
+  sharedSkus: string[]
+  auctionWins: number
+  wantedPosts: number
+  challengesPlayed: number
+  challengesWon: number
+}
+
+/** Maps the firm-level public `firm.ledger` summary from `/api/rivals/{id}`. */
+export function publicFirmLedger(
+  firm: Pick<RivalView, 'public_volume_cents' | 'ledger'>,
+): PublicFirmLedgerSummary {
+  const ledger = firm.ledger
+  return {
+    publicVolumeCents: firm.public_volume_cents ?? ledger?.rival_volume_cents ?? 0,
+    publicPnlCents: ledger?.rival_public_pnl_cents ?? 0,
+    sharedSkus: ledger?.shared_skus ?? [],
+    auctionWins: ledger?.rival_auction_wins ?? 0,
+    wantedPosts: ledger?.rival_wanted_posts ?? 0,
+    challengesPlayed: ledger?.challenges_played ?? 0,
+    challengesWon: ledger?.challenges_won ?? 0,
+  }
 }
 
 export function capitalTierLabel(tier: number | null | undefined): string {
