@@ -822,7 +822,7 @@
   },
   "simulation": {
     "population": {
-      "enabled": false,
+      "enabled": true,
       "include_founders": true,
       "bands": {
         "analyst": 50,
