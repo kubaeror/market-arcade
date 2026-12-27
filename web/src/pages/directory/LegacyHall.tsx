@@ -158,7 +158,12 @@ export function LegacyHall() {
   const obituaries = hall?.obituaries ?? []
   const factions = narratives?.factions ?? []
   const flows = narratives?.inter_faction_flows ?? []
-  const empty = entries.length === 0 && arcs.length === 0 && obituaries.length === 0
+  const empty =
+    entries.length === 0 &&
+    arcs.length === 0 &&
+    obituaries.length === 0 &&
+    factions.length === 0 &&
+    flows.length === 0
 
   return (
     <PageShell width="wide">

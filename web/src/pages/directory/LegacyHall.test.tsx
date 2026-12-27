@@ -122,7 +122,7 @@ describe('LegacyHall', () => {
       refetch: vi.fn(),
     })
     hoisted.useNarratives.mockReturnValue({
-      data: makeNarratives({ enabled: true, factions: [makeFaction({ member_count: 0 })], arcs: [] }),
+      data: makeNarratives({ enabled: true, factions: [], arcs: [] }),
       isLoading: false,
       isError: false,
       error: null,
@@ -135,5 +135,22 @@ describe('LegacyHall', () => {
     )
     expect(screen.getByText('No archived firms yet')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Browse active firms' })).toBeInTheDocument()
+
+    // Faction-only legacy worlds still render faction metadata instead of the
+    // empty state.
+    hoisted.useNarratives.mockReturnValue({
+      data: makeNarratives({ enabled: true, factions: [makeFaction({ member_count: 0 })], arcs: [] }),
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+    rerender(
+      <MemoryRouter initialEntries={['/legacy-hall']}>
+        <LegacyHall />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByText('No archived firms yet')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Obsidian Cartel').length).toBeGreaterThan(0)
   })
 })

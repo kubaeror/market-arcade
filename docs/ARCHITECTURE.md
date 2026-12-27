@@ -1243,7 +1243,12 @@ from realized outcomes with bounded decay, rebrand history/aliases
 (`former_names`/`former_slugs`/`rebrand_history[<=8]`; stable id/actor kept and
 old refs resolve), and spin-off lineage (`parent_firm_id`/`lineage_root_id`/
 `spin_off_generation` with bounded trait/metadata inheritance and separate
-funded accounts). Reputation/trust feed bounded partner priority, interbank
+funded accounts). Older aliases beyond the bounded 8-per-type history are
+evicted deterministically oldest-first; the public DTO exposes at most 16
+combined aliases and at most 8 career/rebrand history rows. Snapshot hydration
+(`hydrate_agent_realism`) clamps all T32 scalar bounds, prunes/dedupes histories
+and aliases, clears future daily markers, and bounds NPC challenges/guards.
+Reputation/trust feed bounded partner priority, interbank
 credit risk pricing and order-flow spread tightening. NPC-vs-NPC challenges
 (`LeaguesState::npc_challenges`, max 128, max 2 active per firm) derive from
 active rivalry records, resolve on liquidity-share lead or 7-day TTL, archive
@@ -1258,7 +1263,10 @@ tape flow aggregates (max 64), seasonal narrative arcs (max 32, aligned with
 T55 season metadata) and legacy hall entries (max 128 with archived former
 public stats, aliases, obituaries and faction links). Public
 `GET /api/narratives` and `GET /api/legacy-hall` read models stay empty with
-`enabled:false` and zero state/revision/delta/snapshot mutation when disabled.
+`enabled:false` when disabled. Disabling at runtime deterministically clears any
+populated narrative state on the next refresh/tick (already-clean disabled
+worlds do not bump revision), `to_snapshot_value` omits the key while disabled,
+and re-enabling rebuilds metadata from current state.
 
 ### Matching, valuation and atomicity highlights
 

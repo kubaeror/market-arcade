@@ -6,13 +6,15 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use domain::enums::Venue;
+use domain::enums::{Difficulty, Venue};
 use engine::economy::money_supply;
 use engine::sim::bots::{
-    AgentCareerEvent, AgentRebrandRecord, MAX_CAREER_EVENTS, MAX_REBRAND_HISTORY,
+    AgentCareerEvent, AgentRebrandRecord, MAX_ALIAS_HISTORY, MAX_CAREER_EVENTS,
+    MAX_NPC_CHALLENGE_SERIAL, MAX_REBRAND_HISTORY,
 };
 use engine::tape::TapePrintInput;
 use engine::world::World;
+use engine::world_events::state::{MAX_NPC_CHALLENGES, NpcChallengeRecord};
 
 const T0: i64 = 1_700_006_400_000;
 const TICK_MS: i64 = 1_000;
@@ -81,7 +83,7 @@ fn tape_print(buyer: &str, seller: &str, price: i64) -> TapePrintInput {
 }
 
 #[test]
-fn generated_same_archetype_firms_have_distinct_metadata_and_behavior() {
+fn generated_same_archetype_firms_have_distinct_metadata_and_behavior_profiles() {
     let world = enabled_world(730, |_| {});
     let flippers: Vec<_> = world
         .bots
@@ -511,4 +513,536 @@ fn npc_rivalries_and_challenges_are_bounded_archived_and_profile_visible() {
         .expect("archived profile resolves");
     assert_eq!(old_profile.firm.status, "retired");
     assert_conserved(&mut world, "npc rivalry challenge archive");
+}
+
+#[test]
+fn hostile_snapshot_hydration_clamps_t32_state_and_bounds_dtos() {
+    let (catalog, content) = common::load_catalog_and_content(&common::curated_data_dir());
+    let mut world = enabled_world(736, |_| {});
+    let active_id = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active() && bot.id.starts_with("firm_"))
+        .map(|bot| bot.id.clone())
+        .expect("active firm");
+    let retired_id = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active() && bot.id.starts_with("firm_") && bot.id != active_id)
+        .map(|bot| bot.id.clone())
+        .expect("retire candidate");
+    assert!(world.retire_agent(&retired_id, T0 + 100));
+    let future_ms = T0 + 100 * DAY_MS;
+    {
+        let bot = world.bots.bots.get_mut(&active_id).expect("active bot");
+        bot.reputation = 999_999;
+        bot.trust_bps = -50_000;
+        bot.career_tier = 250;
+        bot.risk_tolerance_bps = 1_000_000;
+        bot.horizon_ticks = u32::MAX;
+        bot.spin_off_generation = 255;
+        bot.strategy_style = "x".repeat(500);
+        bot.last_reputation_day = Some(u64::MAX);
+        bot.last_career_review_day = Some(u64::MAX);
+        for index in 0..40 {
+            bot.former_names.push(if index % 2 == 0 {
+                "HOSTILE ALIAS".to_string()
+            } else {
+                format!("Alias {index}")
+            });
+            bot.former_slugs.push(if index % 3 == 0 {
+                "same-slug".to_string()
+            } else {
+                format!("slug-{index}")
+            });
+            bot.rebrand_history.push(AgentRebrandRecord {
+                at_ms: future_ms + i64::try_from(index).unwrap_or(0),
+                old_name: format!("Old {index}"),
+                old_slug: format!("old-{index}"),
+                new_name: "New".to_string(),
+                new_slug: "new".to_string(),
+            });
+            bot.career_history.push(AgentCareerEvent {
+                at_ms: future_ms + i64::try_from(index).unwrap_or(0),
+                kind: if index % 4 == 0 {
+                    "bogus".to_string()
+                } else if index % 2 == 0 {
+                    "promotion".to_string()
+                } else {
+                    "demotion".to_string()
+                },
+                from_tier: 200,
+                to_tier: 200,
+                note: "n".repeat(300),
+            });
+        }
+    }
+    {
+        let former = world
+            .bots
+            .former_agents
+            .get_mut(&retired_id)
+            .expect("archived former");
+        former.reputation = -99_999;
+        former.trust_bps = 99_999;
+        former.career_tier = 200;
+        former.risk_tolerance_bps = 99_999;
+        former.horizon_ticks = 99_999;
+        former.spin_off_generation = 200;
+        former.former_names = (0..40).map(|i| format!("Former {i}")).collect();
+        former.former_slugs = (0..40).map(|i| format!("former-{i}")).collect();
+        former.rebrand_history = (0..30)
+            .map(|i| AgentRebrandRecord {
+                at_ms: future_ms,
+                old_name: format!("Old {i}"),
+                old_slug: format!("old-{i}"),
+                new_name: "New".to_string(),
+                new_slug: "new".to_string(),
+            })
+            .collect();
+        former.career_history = (0..30)
+            .map(|_| AgentCareerEvent {
+                at_ms: future_ms,
+                kind: "promotion".to_string(),
+                from_tier: 99,
+                to_tier: 99,
+                note: "x".repeat(300),
+            })
+            .collect();
+    }
+    let mut hostile: Vec<NpcChallengeRecord> = Vec::new();
+    for index in 0..(MAX_NPC_CHALLENGES + 80) {
+        let id = if index % 5 == 0 {
+            "npc_chal_1".to_string()
+        } else {
+            format!("npc_chal_{}", index + 10)
+        };
+        hostile.push(NpcChallengeRecord {
+            id,
+            key: format!("pair-{index}"),
+            firm_a: "firm_a".to_string(),
+            firm_b: "firm_b".to_string(),
+            challenger: "firm_a".to_string(),
+            challenged: "firm_b".to_string(),
+            kind: "k".repeat(100),
+            status: match index % 4 {
+                0 => "active".to_string(),
+                1 => "offered".to_string(),
+                2 => "resolved".to_string(),
+                _ => "bogus".to_string(),
+            },
+            target_bps: 99_999_999,
+            challenger_value_bps: -5,
+            challenged_value_bps: 99_999,
+            created_at_ms: future_ms,
+            resolved_at_ms: Some(future_ms),
+            updated_at_ms: future_ms + i64::try_from(index).unwrap_or(0),
+            resolution: "r".repeat(500),
+        });
+    }
+    world.leagues.npc_challenges = hostile;
+    world.leagues.next_npc_challenge_serial = u64::MAX;
+    for index in 0..5_000 {
+        world.leagues.npc_rivalry_daily_guards.insert(
+            format!("guard-{index}"),
+            engine::world_events::state::NpcRivalryDailyGuard {
+                last_effect_day: Some(u64::MAX),
+                last_story_day: Some(u64::MAX),
+                last_challenge_day: Some(u64::MAX),
+                last_seen_ms: future_ms,
+            },
+        );
+    }
+
+    let raw_snapshot = world.to_snapshot_value().expect("hostile snapshot");
+    let mut decoded = World::from_snapshot_value(raw_snapshot).expect("hostile snapshot decodes");
+    decoded
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("hostile snapshot hydrates");
+    let bot = decoded.bots.bots.get(&active_id).expect("bot");
+    assert_eq!(bot.reputation, 1_000);
+    assert!((0..=10_000).contains(&bot.trust_bps));
+    assert!((1..=5).contains(&bot.career_tier));
+    assert!((1_000..=9_000).contains(&bot.risk_tolerance_bps));
+    assert!((4..=2_880).contains(&bot.horizon_ticks));
+    assert!(bot.spin_off_generation <= 8);
+    assert!(bot.strategy_style.len() <= 32);
+    assert!(bot.former_names.len() <= MAX_ALIAS_HISTORY);
+    assert!(bot.former_slugs.len() <= MAX_ALIAS_HISTORY);
+    assert!(bot.rebrand_history.len() <= MAX_REBRAND_HISTORY);
+    assert!(bot.career_history.len() <= MAX_CAREER_EVENTS);
+    assert!(
+        bot.rebrand_history
+            .iter()
+            .all(|r| r.at_ms <= T0 && r.at_ms >= 0)
+    );
+    assert!(bot.career_history.iter().all(|e| {
+        e.at_ms <= T0
+            && (e.kind == "promotion" || e.kind == "demotion")
+            && e.from_tier <= 5
+            && e.to_tier <= 5
+            && e.note.len() <= 160
+    }));
+    assert!(bot.last_reputation_day.is_none());
+    assert!(bot.last_career_review_day.is_none());
+    let former = decoded.bots.former_agents.get(&retired_id).expect("former");
+    assert_eq!(former.reputation, -1_000);
+    assert_eq!(former.trust_bps, 10_000);
+    assert_eq!(former.career_tier, 5);
+    assert!((1_000..=9_000).contains(&former.risk_tolerance_bps));
+    assert!((4..=2_880).contains(&former.horizon_ticks));
+    assert!(former.spin_off_generation <= 8);
+    assert!(former.former_names.len() <= MAX_ALIAS_HISTORY);
+    assert!(former.rebrand_history.len() <= MAX_REBRAND_HISTORY);
+    assert!(former.career_history.len() <= MAX_CAREER_EVENTS);
+    assert!(decoded.leagues.npc_challenges.len() <= MAX_NPC_CHALLENGES);
+    assert!(
+        decoded.leagues.next_npc_challenge_serial >= 1
+            && decoded.leagues.next_npc_challenge_serial <= MAX_NPC_CHALLENGE_SERIAL
+    );
+    let ids: BTreeSet<_> = decoded
+        .leagues
+        .npc_challenges
+        .iter()
+        .map(|challenge| challenge.id.clone())
+        .collect();
+    assert_eq!(ids.len(), decoded.leagues.npc_challenges.len());
+    for challenge in &decoded.leagues.npc_challenges {
+        assert!(matches!(
+            challenge.status.as_str(),
+            "active" | "offered" | "resolved" | "archived" | "declined"
+        ));
+        assert!((1..=5_000).contains(&challenge.target_bps));
+        assert!((0..=10_000).contains(&challenge.challenger_value_bps));
+        assert!((0..=10_000).contains(&challenge.challenged_value_bps));
+        assert!(challenge.created_at_ms <= T0);
+        assert!(challenge.updated_at_ms <= T0);
+        assert!(challenge.resolution.len() <= 64);
+    }
+    assert!(decoded.leagues.npc_rivalry_daily_guards.len() <= 4_096);
+    assert!(
+        decoded
+            .leagues
+            .npc_rivalry_daily_guards
+            .values()
+            .all(|guard| guard.last_effect_day.is_none()
+                && guard.last_story_day.is_none()
+                && guard.last_challenge_day.is_none()
+                && guard.last_seen_ms <= T0)
+    );
+    let profile = decoded
+        .agent_public_profile(&active_id, T0)
+        .expect("profile DTO");
+    assert!(profile.rebrand_history.len() <= MAX_REBRAND_HISTORY);
+    assert!(profile.career_history.len() <= MAX_CAREER_EVENTS);
+    assert!(profile.aliases.len() <= 16);
+    assert!(profile.npc_challenges.len() <= 6);
+    let rival_view = decoded
+        .rival_profile_view(&active_id, T0)
+        .expect("rival DTO");
+    assert!(rival_view.firm.aliases.len() <= 16);
+    let bounded_snapshot = decoded.to_snapshot_value().expect("bounded snapshot");
+    let bot_json = &bounded_snapshot["bots"]["bots"][&active_id];
+    assert!(
+        bot_json["career_history"]
+            .as_array()
+            .is_some_and(|items| items.len() <= MAX_CAREER_EVENTS)
+    );
+    assert!(
+        bot_json["rebrand_history"]
+            .as_array()
+            .is_some_and(|items| items.len() <= MAX_REBRAND_HISTORY)
+    );
+    assert!(
+        bounded_snapshot["leagues"]["npc_challenges"]
+            .as_array()
+            .is_some_and(|items| items.len() <= MAX_NPC_CHALLENGES)
+    );
+    let mut decoded_twice =
+        World::from_snapshot_value(bounded_snapshot).expect("bounded snapshot decodes");
+    decoded_twice
+        .hydrate_loaded_snapshot(&catalog, &content)
+        .expect("bounded snapshot hydrates");
+    assert_eq!(decoded.bots.bots, decoded_twice.bots.bots);
+    assert_eq!(decoded.bots.former_agents, decoded_twice.bots.former_agents);
+    assert_eq!(
+        decoded.leagues.npc_challenges,
+        decoded_twice.leagues.npc_challenges
+    );
+    assert_conserved(&mut decoded, "hostile hydration");
+}
+
+#[test]
+fn default_legacy_population_disabled_agents_get_daily_reputation_and_career_updates() {
+    let (catalog, mut content) = common::load_catalog_and_content(&common::curated_data_dir());
+    content.config.clock.tick_ms = u64::try_from(TICK_MS).unwrap_or(1_000);
+    content.config.simulation.population.enabled = false;
+    let config = content.config.clone();
+    let mut world =
+        engine::world::initialize_new_world(&catalog, &content, &config, 737, T0).expect("world");
+    world
+        .create_profile("Legacy Ticker", Difficulty::Standard, None, T0)
+        .expect("profile");
+    let now = world.world_time_ms;
+    world.ensure_bots_initialized(now);
+    assert!(!world.rules.simulation.population.enabled);
+    let firm_id = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active() && bot.archetype != "analyst")
+        .map(|bot| bot.id.clone())
+        .expect("legacy active firm");
+    assert!(world.record_agent_behavior_outcome(&firm_id, 400, 3_000, T0 + 1));
+    let before = world.bots.bots.get(&firm_id).expect("firm").clone();
+    let day_ms = T0 + DAY_MS + 1;
+    world.on_sim_bots_maintenance(day_ms);
+    let after = world.bots.bots.get(&firm_id).expect("firm").clone();
+    assert!(
+        after.career_tier > before.career_tier && after.promotions > before.promotions,
+        "legacy population-disabled firm must receive daily career updates"
+    );
+    assert!(after.last_reputation_day.is_some());
+    assert!(after.last_career_review_day.is_some());
+    // Same-day repeat must not double-promote or double-apply outcomes.
+    let promotions = after.promotions;
+    let reputation = after.reputation;
+    world.on_sim_bots_maintenance(day_ms + TICK_MS);
+    let repeat = world.bots.bots.get(&firm_id).expect("firm").clone();
+    assert_eq!(repeat.promotions, promotions);
+    assert_eq!(repeat.reputation, reputation);
+
+    // Population-enabled worlds still get exactly one daily update per day.
+    let mut enabled = enabled_world(738, |_| {});
+    let enabled_id = enabled
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active() && bot.id.starts_with("firm_"))
+        .map(|bot| bot.id.clone())
+        .expect("generated firm");
+    assert!(enabled.record_agent_behavior_outcome(&enabled_id, 400, 3_000, T0 + 1));
+    let before_enabled = enabled.bots.bots.get(&enabled_id).expect("firm").clone();
+    enabled.on_sim_bots_maintenance(T0 + DAY_MS + 1);
+    let after_enabled = enabled.bots.bots.get(&enabled_id).expect("firm").clone();
+    assert_eq!(
+        after_enabled.promotions,
+        before_enabled.promotions.saturating_add(1),
+        "enabled population must not double-apply realism refresh"
+    );
+    let promotions_enabled = after_enabled.promotions;
+    enabled.on_sim_bots_maintenance(T0 + DAY_MS + 1 + TICK_MS);
+    assert_eq!(
+        enabled.bots.bots.get(&enabled_id).expect("firm").promotions,
+        promotions_enabled
+    );
+    assert_conserved(&mut world, "legacy realism updates");
+    assert_conserved(&mut enabled, "enabled realism updates");
+}
+
+#[test]
+fn npc_challenge_actions_resolve_decline_expire_and_preserve_accounts() {
+    let mut world = enabled_world(739, |_| {});
+    let firms: Vec<(String, String)> = world
+        .bots
+        .bots
+        .values()
+        .filter(|bot| bot.is_active() && bot.archetype == "market_maker")
+        .map(|bot| (bot.id.clone(), bot.actor_id.clone()))
+        .take(2)
+        .collect();
+    assert_eq!(firms.len(), 2);
+    let (firm_a, actor_a) = firms[0].clone();
+    let (firm_b, actor_b) = firms[1].clone();
+    let firm_c = world
+        .bots
+        .bots
+        .values()
+        .find(|bot| bot.is_active() && bot.id != firm_a && bot.id != firm_b)
+        .map(|bot| bot.id.clone())
+        .expect("third firm");
+    let now = T0 + 10 * TICK_MS;
+    world.world_time_ms = now;
+    let _ = world.record_tape_print(tape_print(&actor_a, &actor_b, 5_000));
+    let _ = world.record_tape_print(tape_print(&actor_a, "external_sector", 5_500));
+    let _ = world.record_tape_print(tape_print(&actor_b, "external_sector", 5_200));
+    world.refresh_npc_rivalries(now);
+    let initial = world
+        .leagues
+        .npc_challenges
+        .iter()
+        .find(|challenge| {
+            (challenge.firm_a == firm_a && challenge.firm_b == firm_b)
+                || (challenge.firm_a == firm_b && challenge.firm_b == firm_a)
+        })
+        .cloned()
+        .expect("generated challenge for active pair");
+    assert_eq!(initial.status, "active");
+    let key = initial.key.clone();
+    let challenge_id = initial.id.clone();
+    let challenger = initial.challenger.clone();
+    let challenged = initial.challenged.clone();
+    let challenger_actor = world.firm_actor_id(&challenger).expect("challenger actor");
+    let initial_accounts = world.venue_accounts.accounts.clone();
+    let initial_ledger_len = world.ledger.len();
+    let initial_supply = money_supply(&world);
+
+    // Bias real public tape volume toward the challenger -> challenger_won.
+    for _ in 0..8 {
+        let _ = world.record_tape_print(tape_print(&challenger_actor, "external_sector", 60_000));
+    }
+    let resolve_at = now + TICK_MS;
+    world.world_time_ms = resolve_at;
+    world.refresh_npc_rivalries(resolve_at);
+    world.refresh_npc_challenges(resolve_at);
+    let resolved = world
+        .leagues
+        .npc_challenges
+        .iter()
+        .find(|challenge| challenge.id == challenge_id)
+        .cloned()
+        .expect("resolved challenge retained");
+    assert_eq!(resolved.status, "resolved");
+    assert_eq!(resolved.resolution, "challenger_won");
+    assert!(resolved.resolved_at_ms.is_some());
+    let resolved_snapshot = resolved.clone();
+    world.refresh_npc_challenges(resolve_at + TICK_MS);
+    let resolved_again = world
+        .leagues
+        .npc_challenges
+        .iter()
+        .find(|challenge| challenge.id == challenge_id)
+        .cloned()
+        .expect("resolved challenge retained");
+    assert_eq!(
+        (resolved_again.status, resolved_again.resolution),
+        (resolved_snapshot.status, resolved_snapshot.resolution)
+    );
+    assert_eq!(
+        world
+            .npc_challenges_for_firm(&firm_a, 8)
+            .iter()
+            .filter(|challenge| challenge.id == challenge_id)
+            .count(),
+        1,
+        "resolved challenge visible via profile/rival DTO"
+    );
+    assert_eq!(
+        world
+            .leagues
+            .npc_challenges
+            .iter()
+            .filter(|challenge| challenge.key == key
+                && (challenge.status == "active" || challenge.status == "offered"))
+            .count(),
+        0
+    );
+
+    // Propose + accept + deterministic challenged_won resolution from the
+    // opposite side's real dominance (the original challenger now leads).
+    let incoming = world
+        .propose_npc_challenge(&challenged, &challenger, resolve_at + TICK_MS)
+        .expect("proposed incoming challenge");
+    assert_eq!(incoming.status, "offered");
+    let accepted = world
+        .accept_npc_challenge(&incoming.id, resolve_at + 2 * TICK_MS)
+        .expect("accepted challenge");
+    assert_eq!(accepted.status, "active");
+    let revision_after_accept = world.revision;
+    let accepted_again = world
+        .accept_npc_challenge(&incoming.id, resolve_at + 2 * TICK_MS)
+        .expect("idempotent accept");
+    assert_eq!(accepted_again.status, "active");
+    assert_eq!(world.revision, revision_after_accept);
+    world.refresh_npc_challenges(resolve_at + 3 * TICK_MS);
+    let challenged_won = world
+        .leagues
+        .npc_challenges
+        .iter()
+        .find(|challenge| challenge.id == incoming.id)
+        .cloned()
+        .expect("incoming challenge");
+    assert_eq!(challenged_won.status, "resolved");
+    assert_eq!(challenged_won.resolution, "challenged_won");
+
+    // Accept/decline actions with idempotency (no ledger movement).
+    let open = world
+        .propose_npc_challenge(&firm_a, &firm_c, resolve_at + 4 * TICK_MS)
+        .expect("open challenge");
+    let active_open = world
+        .accept_npc_challenge(&open.id, resolve_at + 4 * TICK_MS)
+        .expect("accept open");
+    assert_eq!(active_open.status, "active");
+    let declined_offer = world
+        .propose_npc_challenge(&firm_b, &firm_c, resolve_at + 5 * TICK_MS)
+        .expect("declined offer");
+    let declined = world
+        .decline_npc_challenge(&declined_offer.id, resolve_at + 5 * TICK_MS)
+        .expect("decline");
+    assert_eq!(declined.status, "resolved");
+    assert_eq!(declined.resolution, "declined");
+    let revision_after_decline = world.revision;
+    let declined_again = world
+        .decline_npc_challenge(&declined_offer.id, resolve_at + 5 * TICK_MS)
+        .expect("idempotent decline");
+    assert_eq!(declined_again.resolution, "declined");
+    assert_eq!(world.revision, revision_after_decline);
+    assert!(
+        world
+            .accept_npc_challenge(&declined_offer.id, resolve_at + 5 * TICK_MS)
+            .is_none()
+    );
+    assert!(
+        world
+            .propose_npc_challenge("missing_firm", &firm_a, resolve_at + 5 * TICK_MS)
+            .is_none()
+    );
+
+    // Expire an active challenge past the 7-day TTL with no rivalry record.
+    let active_expiring = active_open.clone();
+    assert_eq!(active_expiring.status, "active");
+    world.leagues.npc_rivalries.clear();
+    let late = resolve_at + 8 * DAY_MS;
+    world.world_time_ms = late;
+    world.refresh_npc_challenges(late);
+    let expired = world
+        .leagues
+        .npc_challenges
+        .iter()
+        .find(|challenge| challenge.id == active_expiring.id)
+        .cloned()
+        .expect("expired challenge retained");
+    assert_eq!(expired.status, "resolved");
+    assert!(
+        expired.resolution == "expired" || expired.resolution == "expired_no_rivalry",
+        "unexpected expiry resolution {}",
+        expired.resolution
+    );
+    assert!(expired.resolved_at_ms.is_some());
+
+    assert_eq!(world.venue_accounts.accounts, initial_accounts);
+    assert_eq!(world.ledger.len(), initial_ledger_len);
+    let supply_after = money_supply(&world);
+    assert_eq!(supply_after.total_cents, initial_supply.total_cents);
+    assert_eq!(
+        supply_after.external_net_inflow_cents,
+        initial_supply.external_net_inflow_cents
+    );
+    assert_eq!(supply_after.conservation_residual_cents, 0);
+    assert!(world.leagues.npc_challenges.len() <= MAX_NPC_CHALLENGES);
+    assert!(world.leagues.next_npc_challenge_serial <= MAX_NPC_CHALLENGE_SERIAL);
+    assert!(
+        world
+            .venue_accounts
+            .accounts
+            .keys()
+            .all(|actor| !actor.starts_with("npc_chal_"))
+    );
+    let reopened = world
+        .rival_profile_view(&challenger, late)
+        .expect("archived actor/ref still resolves");
+    assert!(!reopened.npc_challenges.is_empty());
+    assert_conserved(&mut world, "npc challenge actions");
 }

@@ -1,5 +1,6 @@
 // Task T33 narrative/faction/legacy-hall state and public views.
-// Included in `social.rs` so `NarrativesState` lives in the same state module.
+// This file defines the T33 state/view types and is included by `social.rs`
+// so `NarrativesState` is exported from the same `world_events::state` module.
 
 /// Maximum bounded factions/syndicates.
 pub const MAX_FACTIONS: usize = 8;

@@ -198,6 +198,10 @@ impl World {
         let tick_index = u64::try_from(tick_end_ms.div_euclid(tick_ms)).unwrap_or(0);
         // T14 business cost/payroll/dividend hook (config-gated/no-op disabled).
         self.on_agent_business_tick(tick_end_ms);
+        // T32 daily reputation/career refresh runs for any initialized active
+        // agent roster (including the default legacy small world where the
+        // generated-population flag is disabled).
+        self.on_agent_realism_tick(tick_end_ms);
         // Lifecycle scheduler (cadences from T28a config) runs every tick;
         // the heavier accounting/bankruptcy maintenance below stays on its
         // 72-tick cadence.

@@ -10,20 +10,35 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::BotFirm;
-use super::identity::generate_rebrand_parts;
+use super::identity::{generate_rebrand_parts, personality_metadata_for_id};
+use super::{BotFirm, FormerAgent};
 use crate::progression::time::day_index;
 use crate::valuation::mul_div_sat;
 use crate::world::World;
+use crate::world_events::state::{MAX_NPC_CHALLENGES, NpcChallengeRecord};
 
 /// Maximum career audit events retained per firm.
 pub const MAX_CAREER_EVENTS: usize = 8;
 /// Maximum rebrand audit records retained per firm.
 pub const MAX_REBRAND_HISTORY: usize = 8;
-/// Maximum old names/slugs retained per firm.
+/// Maximum old names/slugs retained per firm. Older aliases are evicted
+/// deterministically (oldest-first) once this cap is reached; the DTO exposes
+/// at most 16 combined aliases from the bounded history.
 pub const MAX_ALIAS_HISTORY: usize = 8;
 /// Maximum career tier.
 pub const MAX_CAREER_TIER: u8 = 5;
+/// Maximum spin-off lineage generation retained.
+pub const MAX_SPIN_OFF_GENERATION: u8 = 8;
+/// Lower bound for personality risk tolerance metadata in bps.
+pub const MIN_RISK_TOLERANCE_BPS: i64 = 1_000;
+/// Upper bound for personality risk tolerance metadata in bps.
+pub const MAX_RISK_TOLERANCE_BPS: i64 = 9_000;
+/// Minimum planning horizon metadata in ticks.
+pub const MIN_HORIZON_TICKS: u32 = 4;
+/// Maximum planning horizon metadata in ticks.
+pub const MAX_HORIZON_TICKS: u32 = 2_880;
+/// Maximum persisted NPC challenge id serial.
+pub const MAX_NPC_CHALLENGE_SERIAL: u64 = 1_000_000_000;
 /// Minimum trust scalar in bps.
 pub const MIN_TRUST_BPS: i64 = 0;
 /// Maximum trust scalar in bps.
@@ -32,6 +47,232 @@ pub const MAX_TRUST_BPS: i64 = 10_000;
 pub const NEUTRAL_TRUST_BPS: i64 = 5_000;
 /// Hard reputation bound.
 pub const MAX_REPUTATION: i64 = 1_000;
+/// Maximum persisted T32 text/alias length in characters.
+const MAX_ALIAS_TEXT_LEN: usize = 80;
+const MAX_SHORT_TEXT_LEN: usize = 160;
+
+fn sanitize_text(value: &str, max_len: usize) -> String {
+    let cleaned: String = value
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(max_len)
+        .collect();
+    cleaned.trim().to_string()
+}
+
+fn sanitize_alias_list(items: &mut Vec<String>) {
+    let mut kept_rev: Vec<String> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for raw in items.iter().rev() {
+        let cleaned = sanitize_text(raw, MAX_ALIAS_TEXT_LEN);
+        if cleaned.is_empty() {
+            continue;
+        }
+        let key = cleaned.to_ascii_lowercase();
+        if seen.insert(key) {
+            kept_rev.push(cleaned);
+            if kept_rev.len() >= MAX_ALIAS_HISTORY {
+                break;
+            }
+        }
+    }
+    kept_rev.reverse();
+    *items = kept_rev;
+}
+
+fn sanitize_career_history(items: &mut Vec<AgentCareerEvent>, max_ms: i64) {
+    let mut cleaned: Vec<AgentCareerEvent> = Vec::new();
+    for event in items.drain(..) {
+        let kind = match event.kind.trim() {
+            "promotion" => "promotion".to_string(),
+            "demotion" => "demotion".to_string(),
+            _ => continue,
+        };
+        cleaned.push(AgentCareerEvent {
+            at_ms: event.at_ms.clamp(0, max_ms.max(0)),
+            kind,
+            from_tier: event.from_tier.clamp(1, MAX_CAREER_TIER),
+            to_tier: event.to_tier.clamp(1, MAX_CAREER_TIER),
+            note: sanitize_text(&event.note, MAX_SHORT_TEXT_LEN),
+        });
+    }
+    cleaned.sort_by(|a, b| {
+        a.at_ms
+            .cmp(&b.at_ms)
+            .then_with(|| a.kind.cmp(&b.kind))
+            .then_with(|| a.from_tier.cmp(&b.from_tier))
+            .then_with(|| a.to_tier.cmp(&b.to_tier))
+            .then_with(|| a.note.cmp(&b.note))
+    });
+    cleaned.dedup();
+    if cleaned.len() > MAX_CAREER_EVENTS {
+        let overflow = cleaned.len() - MAX_CAREER_EVENTS;
+        cleaned.drain(0..overflow);
+    }
+    *items = cleaned;
+}
+
+fn sanitize_rebrand_history(items: &mut Vec<AgentRebrandRecord>, max_ms: i64) {
+    let mut cleaned: Vec<AgentRebrandRecord> = Vec::new();
+    for record in items.drain(..) {
+        let old_name = sanitize_text(&record.old_name, MAX_ALIAS_TEXT_LEN);
+        let old_slug = sanitize_text(&record.old_slug, MAX_ALIAS_TEXT_LEN);
+        let new_name = sanitize_text(&record.new_name, MAX_ALIAS_TEXT_LEN);
+        let new_slug = sanitize_text(&record.new_slug, MAX_ALIAS_TEXT_LEN);
+        if old_name.is_empty() && old_slug.is_empty() {
+            continue;
+        }
+        cleaned.push(AgentRebrandRecord {
+            at_ms: record.at_ms.clamp(0, max_ms.max(0)),
+            old_name,
+            old_slug,
+            new_name,
+            new_slug,
+        });
+    }
+    cleaned.sort_by(|a, b| {
+        a.at_ms
+            .cmp(&b.at_ms)
+            .then_with(|| a.old_slug.cmp(&b.old_slug))
+            .then_with(|| a.new_slug.cmp(&b.new_slug))
+            .then_with(|| a.old_name.cmp(&b.old_name))
+            .then_with(|| a.new_name.cmp(&b.new_name))
+    });
+    cleaned.dedup();
+    if cleaned.len() > MAX_REBRAND_HISTORY {
+        let overflow = cleaned.len() - MAX_REBRAND_HISTORY;
+        cleaned.drain(0..overflow);
+    }
+    *items = cleaned;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sanitize_t32_scalars(
+    id: &str,
+    archetype: &str,
+    strategy_style: &mut String,
+    risk_tolerance_bps: &mut i64,
+    horizon_ticks: &mut u32,
+    career_tier: &mut u8,
+    reputation: &mut i64,
+    trust_bps: &mut i64,
+    spin_off_generation: &mut u8,
+    lineage_root_id: &mut String,
+) {
+    let (default_style, default_risk, default_horizon) = personality_metadata_for_id(id, archetype);
+    let style = sanitize_text(strategy_style, 32);
+    *strategy_style = if style.is_empty() {
+        default_style
+    } else {
+        style
+    };
+    *risk_tolerance_bps = if *risk_tolerance_bps == 0 {
+        default_risk
+    } else {
+        (*risk_tolerance_bps).clamp(MIN_RISK_TOLERANCE_BPS, MAX_RISK_TOLERANCE_BPS)
+    };
+    *horizon_ticks = if *horizon_ticks == 0 {
+        default_horizon
+    } else {
+        (*horizon_ticks).clamp(MIN_HORIZON_TICKS, MAX_HORIZON_TICKS)
+    };
+    *career_tier = (*career_tier).clamp(1, MAX_CAREER_TIER);
+    *reputation = clamp_reputation(*reputation);
+    *trust_bps = clamp_trust(*trust_bps);
+    *spin_off_generation = (*spin_off_generation).min(MAX_SPIN_OFF_GENERATION);
+    *lineage_root_id = sanitize_text(lineage_root_id, MAX_ALIAS_TEXT_LEN);
+}
+
+fn sanitize_former_agent_realism(former: &mut FormerAgent, max_ms: i64) {
+    sanitize_t32_scalars(
+        &former.id,
+        &former.archetype,
+        &mut former.strategy_style,
+        &mut former.risk_tolerance_bps,
+        &mut former.horizon_ticks,
+        &mut former.career_tier,
+        &mut former.reputation,
+        &mut former.trust_bps,
+        &mut former.spin_off_generation,
+        &mut former.lineage_root_id,
+    );
+    sanitize_alias_list(&mut former.former_names);
+    sanitize_alias_list(&mut former.former_slugs);
+    sanitize_rebrand_history(&mut former.rebrand_history, max_ms);
+    sanitize_career_history(&mut former.career_history, max_ms);
+}
+
+#[allow(clippy::similar_names)]
+fn sanitize_npc_challenge(record: &NpcChallengeRecord, max_ms: i64) -> Option<NpcChallengeRecord> {
+    let id = sanitize_text(&record.id, MAX_ALIAS_TEXT_LEN);
+    if id.is_empty() {
+        return None;
+    }
+    let status = match record.status.trim() {
+        "active" | "offered" | "resolved" | "archived" | "declined" => {
+            record.status.trim().to_string()
+        }
+        _ => "archived".to_string(),
+    };
+    let created_at_ms = record.created_at_ms.clamp(0, max_ms.max(0));
+    let updated_at_ms = record.updated_at_ms.clamp(created_at_ms, max_ms.max(0));
+    let resolved_at_ms = if status == "active" || status == "offered" || status == "declined" {
+        None
+    } else {
+        Some(
+            record
+                .resolved_at_ms
+                .unwrap_or(updated_at_ms)
+                .clamp(created_at_ms, max_ms.max(0)),
+        )
+    };
+    let mut resolution = sanitize_text(&record.resolution, 64);
+    if status == "active" || status == "offered" || status == "declined" {
+        resolution = if status == "declined" {
+            "declined".to_string()
+        } else {
+            String::new()
+        };
+    } else if resolution.is_empty() {
+        resolution = "expired".to_string();
+    }
+    let challenger_value_bps = record.challenger_value_bps.clamp(0, 10_000);
+    let challenged_value_bps = record.challenged_value_bps.clamp(0, 10_000);
+    Some(NpcChallengeRecord {
+        id: id.clone(),
+        key: if record.key.trim().is_empty() {
+            id
+        } else {
+            sanitize_text(&record.key, MAX_ALIAS_TEXT_LEN)
+        },
+        firm_a: sanitize_text(&record.firm_a, MAX_ALIAS_TEXT_LEN),
+        firm_b: sanitize_text(&record.firm_b, MAX_ALIAS_TEXT_LEN),
+        challenger: sanitize_text(&record.challenger, MAX_ALIAS_TEXT_LEN),
+        challenged: sanitize_text(&record.challenged, MAX_ALIAS_TEXT_LEN),
+        kind: {
+            let kind = sanitize_text(&record.kind, 32);
+            if kind.is_empty() {
+                "liquidity_share".to_string()
+            } else {
+                kind
+            }
+        },
+        status,
+        target_bps: record.target_bps.clamp(1, 5_000),
+        challenger_value_bps,
+        challenged_value_bps,
+        created_at_ms,
+        resolved_at_ms,
+        updated_at_ms,
+        resolution,
+    })
+}
+
+fn npc_challenge_serial_from_id(id: &str) -> u64 {
+    id.strip_prefix("npc_chal_")
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0)
+}
 
 /// Default neutral trust scalar for legacy/new firms.
 #[must_use]
@@ -120,6 +361,93 @@ fn clamp_trust(value: i64) -> i64 {
 }
 
 impl World {
+    /// Deterministically clamps/prunes all persisted T32/T33 state on snapshot
+    /// load: bot/former personality scalar bounds, bounded histories/aliases,
+    /// invalid/future timestamps, and bounded NPC challenge records/serial.
+    pub fn hydrate_agent_realism(&mut self) {
+        let max_ms = self.world_time_ms.max(0);
+        let current_day = day_index(max_ms);
+        for bot in self.bots.bots.values_mut() {
+            sanitize_t32_scalars(
+                &bot.id,
+                &bot.archetype,
+                &mut bot.strategy_style,
+                &mut bot.risk_tolerance_bps,
+                &mut bot.horizon_ticks,
+                &mut bot.career_tier,
+                &mut bot.reputation,
+                &mut bot.trust_bps,
+                &mut bot.spin_off_generation,
+                &mut bot.lineage_root_id,
+            );
+            sanitize_alias_list(&mut bot.former_names);
+            sanitize_alias_list(&mut bot.former_slugs);
+            sanitize_rebrand_history(&mut bot.rebrand_history, max_ms);
+            sanitize_career_history(&mut bot.career_history, max_ms);
+            bot.last_reputation_day = bot.last_reputation_day.filter(|day| *day <= current_day);
+            bot.last_career_review_day =
+                bot.last_career_review_day.filter(|day| *day <= current_day);
+        }
+        for former in self.bots.former_agents.values_mut() {
+            sanitize_former_agent_realism(former, max_ms);
+        }
+        let mut challenges: Vec<NpcChallengeRecord> = self
+            .leagues
+            .npc_challenges
+            .drain(..)
+            .filter_map(|record| sanitize_npc_challenge(&record, max_ms))
+            .collect();
+        challenges.sort_by(|a, b| {
+            let a_open = a.status == "active" || a.status == "offered";
+            let b_open = b.status == "active" || b.status == "offered";
+            b_open
+                .cmp(&a_open)
+                .then_with(|| b.updated_at_ms.cmp(&a.updated_at_ms))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let mut seen_ids = BTreeSet::new();
+        challenges.retain(|challenge| seen_ids.insert(challenge.id.clone()));
+        challenges.truncate(MAX_NPC_CHALLENGES);
+        challenges.sort_by(|a, b| a.id.cmp(&b.id));
+        let has_challenges = !challenges.is_empty();
+        let next_from_ids = challenges
+            .iter()
+            .map(|challenge| npc_challenge_serial_from_id(&challenge.id))
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        let persisted_serial = self
+            .leagues
+            .next_npc_challenge_serial
+            .min(MAX_NPC_CHALLENGE_SERIAL);
+        self.leagues.npc_challenges = challenges;
+        self.leagues.next_npc_challenge_serial = if persisted_serial == 0 && !has_challenges {
+            0
+        } else {
+            persisted_serial.max(next_from_ids).max(1)
+        };
+        let guard_cap = 4_096;
+        if self.leagues.npc_rivalry_daily_guards.len() > guard_cap {
+            let mut keys: Vec<(i64, String)> = self
+                .leagues
+                .npc_rivalry_daily_guards
+                .iter()
+                .map(|(key, guard)| (guard.last_seen_ms, key.clone()))
+                .collect();
+            keys.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let overflow = keys.len().saturating_sub(guard_cap);
+            for (_, key) in keys.into_iter().take(overflow) {
+                self.leagues.npc_rivalry_daily_guards.remove(&key);
+            }
+        }
+        for guard in self.leagues.npc_rivalry_daily_guards.values_mut() {
+            guard.last_seen_ms = guard.last_seen_ms.clamp(0, max_ms);
+            guard.last_effect_day = guard.last_effect_day.filter(|day| *day <= current_day);
+            guard.last_story_day = guard.last_story_day.filter(|day| *day <= current_day);
+            guard.last_challenge_day = guard.last_challenge_day.filter(|day| *day <= current_day);
+        }
+    }
+
     /// Resolves a firm id, slug, display name or historical alias to its
     /// stable canonical firm id. Unknown inputs are returned trimmed.
     #[must_use]
@@ -297,6 +625,8 @@ impl World {
     }
 
     /// Records a bounded deterministic behavior outcome for one firm.
+    /// `now_ms` is an audit-compatibility parameter reserved for future
+    /// persisted outcome timestamps; clamping is immediate and revision-based.
     pub fn record_agent_behavior_outcome(
         &mut self,
         firm_id: &str,

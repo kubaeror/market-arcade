@@ -889,15 +889,26 @@ pub(crate) fn generate_rebrand_parts(
             bio,
         );
     }
-    // Bounded id-derived fallback (always collision-safe with id suffix).
-    let name = format!("Firm {} Rebrand", id_dash.replace('-', " "));
+    // Guaranteed unique id-derived fallback: suffix space exceeds the finite
+    // used name/slug sets, so the bounded loop always finds a free value.
+    let max_tries = used_names_lower
+        .len()
+        .max(used_slugs_lower.len())
+        .saturating_add(MAX_COLLISION_ATTEMPTS)
+        .max(MAX_COLLISION_ATTEMPTS);
+    let mut name = format!("Firm {} Rebrand", id_dash.replace('-', " "));
     let mut slug = slugify(&format!("{id_dash}-rebrand"));
-    let mut suffix = 1usize;
-    while used_slugs_lower.contains(&slug) || slug == old_slug.to_ascii_lowercase() {
-        slug = slugify(&format!("{id_dash}-rebrand-{suffix}"));
-        suffix = suffix.saturating_add(1);
-        if suffix > MAX_COLLISION_ATTEMPTS {
+    for suffix in 1..=max_tries {
+        let name_ok = !used_names_lower.contains(&name.to_ascii_lowercase());
+        let slug_ok = !used_slugs_lower.contains(&slug) && slug != old_slug.to_ascii_lowercase();
+        if name_ok && slug_ok {
             break;
+        }
+        if !name_ok {
+            name = format!("Firm {} Rebrand {suffix}", id_dash.replace('-', " "));
+        }
+        if !slug_ok {
+            slug = slugify(&format!("{id_dash}-rebrand-{suffix}"));
         }
     }
     let tagline = format!(

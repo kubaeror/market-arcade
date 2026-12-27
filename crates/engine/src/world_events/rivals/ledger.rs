@@ -9,6 +9,25 @@ use super::types::{
 };
 use crate::world::World;
 
+fn bounded_rival_aliases(former_names: &[String], former_slugs: &[String]) -> Vec<String> {
+    let mut aliases: Vec<String> = Vec::new();
+    for value in former_names.iter().chain(former_slugs.iter()).rev() {
+        let value = value.trim();
+        if !value.is_empty()
+            && !aliases
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(value))
+        {
+            aliases.push(value.to_string());
+            if aliases.len() >= 16 {
+                break;
+            }
+        }
+    }
+    aliases.reverse();
+    aliases
+}
+
 impl World {
     pub(super) fn public_tape_stats(&self, actor_id: &str) -> PublicTapeStats {
         let mut stats = PublicTapeStats::default();
@@ -327,11 +346,7 @@ impl World {
                 bot.reputation.clamp(-1_000, 1_000),
                 bot.trust_bps.clamp(0, 10_000),
                 bot.parent_firm_id.clone(),
-                bot.former_names
-                    .iter()
-                    .chain(bot.former_slugs.iter())
-                    .cloned()
-                    .collect(),
+                bounded_rival_aliases(&bot.former_names, &bot.former_slugs),
             )
         } else if let Some(former) = self.bots.former_agents.get(&canonical) {
             (
@@ -342,12 +357,7 @@ impl World {
                 former.reputation.clamp(-1_000, 1_000),
                 former.trust_bps.clamp(0, 10_000),
                 former.parent_firm_id.clone(),
-                former
-                    .former_names
-                    .iter()
-                    .chain(former.former_slugs.iter())
-                    .cloned()
-                    .collect(),
+                bounded_rival_aliases(&former.former_names, &former.former_slugs),
             )
         } else {
             (String::new(), 0, 0, 1, 0, 5_000, None, Vec::new())
@@ -379,11 +389,11 @@ impl World {
                 |status| status.as_str().to_string(),
             ),
             strategy_style,
-            risk_tolerance_bps,
-            horizon_ticks,
-            career_tier,
-            reputation,
-            trust_bps,
+            risk_tolerance_bps: risk_tolerance_bps.clamp(1_000, 9_000),
+            horizon_ticks: horizon_ticks.clamp(4, 2_880),
+            career_tier: career_tier.clamp(1, crate::sim::bots::MAX_CAREER_TIER),
+            reputation: reputation.clamp(-1_000, 1_000),
+            trust_bps: trust_bps.clamp(0, 10_000),
             parent_firm_id,
             aliases,
             faction_id,

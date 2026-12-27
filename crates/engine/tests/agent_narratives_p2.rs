@@ -286,6 +286,98 @@ fn narratives_disabled_leaves_state_snapshot_api_and_revision_clean() {
 }
 
 #[test]
+fn narratives_disable_clears_populated_state_and_re_enable_rebuilds_deterministically() {
+    let mut world = enabled_world(734, true);
+    let now = T0 + DAY_MS;
+    world.world_time_ms = now;
+    let actors: Vec<String> = world
+        .bots
+        .bots
+        .values()
+        .filter(|bot| bot.is_active() && bot.id.starts_with("firm_"))
+        .take(2)
+        .map(|bot| bot.actor_id.clone())
+        .collect();
+    assert_eq!(actors.len(), 2);
+    let _ = world.record_tape_print(tape_print(&actors[0], &actors[1], 8_000));
+    world.refresh_narratives(now);
+    assert!(!world.narratives_view().factions.is_empty());
+    let populated_snapshot = world.to_snapshot_value().expect("snapshot");
+    let populated_text = serde_json::to_string(&populated_snapshot).expect("json");
+    assert!(populated_text.contains("\"narratives\""));
+
+    let ledger_before = world.ledger.len();
+    let accounts_before = world.venue_accounts.accounts.clone();
+    let revision_before_disable = world.revision;
+    world.rules.simulation.narratives_enabled = false;
+    // Even before refresh/tick, snapshots omit narrative state while disabled.
+    let early_clean = world.to_snapshot_value().expect("snapshot");
+    assert!(
+        !serde_json::to_string(&early_clean)
+            .expect("json")
+            .contains("\"narratives\"")
+    );
+    world.refresh_narratives(now + 1_000);
+    assert!(world.leagues.narratives.is_empty());
+    assert_eq!(world.revision, revision_before_disable.saturating_add(1));
+    let view = world.narratives_view();
+    assert!(!view.enabled);
+    assert!(view.factions.is_empty());
+    assert!(view.inter_faction_flows.is_empty());
+    assert!(view.arcs.is_empty());
+    let hall = world.legacy_hall_view(now);
+    assert!(!hall.enabled);
+    assert!(hall.entries.is_empty());
+    assert!(hall.obituaries.is_empty());
+    assert!(hall.seasonal_arcs.is_empty());
+    let clean_snapshot = world.to_snapshot_value().expect("clean snapshot");
+    assert!(
+        !serde_json::to_string(&clean_snapshot)
+            .expect("json")
+            .contains("\"narratives\"")
+    );
+    assert_eq!(world.ledger.len(), ledger_before);
+    assert_eq!(world.venue_accounts.accounts, accounts_before);
+    // Disabled refresh on already-empty state does not mutate revision.
+    let revision_clean = world.revision;
+    world.refresh_narratives(now + 2_000);
+    assert_eq!(world.revision, revision_clean);
+
+    // Re-enabling rebuilds the metadata deterministically from current state.
+    world.rules.simulation.narratives_enabled = true;
+    world.refresh_narratives(now + 3_000);
+    assert!(world.narratives_view().enabled);
+    assert!(!world.narratives_view().factions.is_empty());
+    assert!(
+        world
+            .to_snapshot_value()
+            .expect("reenabled snapshot")
+            .to_string()
+            .contains("\"narratives\"")
+    );
+
+    // Populated state reloaded under a disabled config is cleared by hydration
+    // (including the raw serde snapshot that still contains the state).
+    world.rules.simulation.narratives_enabled = false;
+    let raw_populated = serde_json::to_value(&world).expect("raw snapshot");
+    assert!(raw_populated.to_string().contains("\"narratives\""));
+    let mut decoded = World::from_snapshot_value(raw_populated).expect("decode disabled");
+    assert!(decoded.leagues.narratives.is_empty());
+    assert!(decoded.narratives_view().factions.is_empty());
+    assert!(
+        !decoded
+            .to_snapshot_value()
+            .expect("disabled snapshot")
+            .to_string()
+            .contains("\"narratives\"")
+    );
+    decoded.refresh_narratives(now + 4_000);
+    assert!(decoded.leagues.narratives.is_empty());
+    assert_conserved(&mut decoded, "disabled populated narrative reload");
+    assert_conserved(&mut world, "disabled populated narrative state");
+}
+
+#[test]
 fn narratives_storage_is_bounded_and_conserves_with_snapshot_roundtrip() {
     let (catalog, mut content) = common::load_catalog_and_content(&common::curated_data_dir());
     content.config.simulation.population.enabled = true;

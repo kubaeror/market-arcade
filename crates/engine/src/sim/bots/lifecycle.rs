@@ -869,7 +869,8 @@ impl World {
         now_ms: i64,
         force_fault: bool,
     ) -> Option<String> {
-        let parent_id = parent_firm_id.trim();
+        let canonical_parent = self.canonical_firm_id(parent_firm_id);
+        let parent_id = canonical_parent.as_str();
         let parent = self.bots.bots.get(parent_id)?.clone();
         if !parent.is_active() {
             return None;
@@ -1199,7 +1200,6 @@ impl World {
         if tick_index == 0 {
             return;
         }
-        self.on_agent_realism_tick(tick_end_ms);
         let config = self.rules.simulation.population.clone();
         if config.birth_cadence_ticks > 0
             && tick_index.is_multiple_of(config.birth_cadence_ticks)

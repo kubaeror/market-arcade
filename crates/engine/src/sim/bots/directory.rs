@@ -204,6 +204,11 @@ pub struct AgentDirectoryPage {
 const MAX_PUBLIC_SKUS: usize = 12;
 const MAX_RECENT_PRINTS: usize = 8;
 
+fn bounded_tail<T: Clone>(items: &[T], cap: usize) -> Vec<T> {
+    let start = items.len().saturating_sub(cap);
+    items[start..].to_vec()
+}
+
 struct ResolvedAgent<'a> {
     bot: Option<&'a BotFirm>,
     former: Option<&'a FormerAgent>,
@@ -648,7 +653,7 @@ impl World {
                 bot.strategy_style.clone(),
                 bot.risk_tolerance_bps,
                 bot.horizon_ticks,
-                bot.career_tier.max(1),
+                bot.career_tier.clamp(1, super::MAX_CAREER_TIER),
                 bot.promotions,
                 bot.demotions,
                 bot.reputation.clamp(-1_000, 1_000),
@@ -660,15 +665,15 @@ impl World {
                     bot.lineage_root_id.clone()
                 },
                 Self::agent_alias_list(&bot.former_names, &bot.former_slugs, &bot.rebrand_history),
-                bot.rebrand_history.clone(),
-                bot.career_history.clone(),
+                bounded_tail(&bot.rebrand_history, super::MAX_REBRAND_HISTORY),
+                bounded_tail(&bot.career_history, super::MAX_CAREER_EVENTS),
             )
         } else if let Some(former) = resolved.former {
             (
                 former.strategy_style.clone(),
                 former.risk_tolerance_bps,
                 former.horizon_ticks,
-                former.career_tier.max(1),
+                former.career_tier.clamp(1, super::MAX_CAREER_TIER),
                 former.promotions,
                 former.demotions,
                 former.reputation.clamp(-1_000, 1_000),
@@ -684,8 +689,8 @@ impl World {
                     &former.former_slugs,
                     &former.rebrand_history,
                 ),
-                former.rebrand_history.clone(),
-                former.career_history.clone(),
+                bounded_tail(&former.rebrand_history, super::MAX_REBRAND_HISTORY),
+                bounded_tail(&former.career_history, super::MAX_CAREER_EVENTS),
             )
         } else {
             let (style, risk_tol, horizon) =
@@ -754,13 +759,13 @@ impl World {
             public_stats,
             recent_prints,
             strategy_style,
-            risk_tolerance_bps,
-            horizon_ticks,
-            career_tier,
+            risk_tolerance_bps: risk_tolerance_bps.clamp(1_000, 9_000),
+            horizon_ticks: horizon_ticks.clamp(4, 2_880),
+            career_tier: career_tier.clamp(1, super::MAX_CAREER_TIER),
             promotions,
             demotions,
-            reputation,
-            trust_bps,
+            reputation: reputation.clamp(-1_000, 1_000),
+            trust_bps: trust_bps.clamp(0, 10_000),
             parent_firm_id,
             lineage_root_id,
             aliases,

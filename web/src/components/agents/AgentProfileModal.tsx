@@ -173,7 +173,7 @@ export function AgentProfileModal({
                 label="Trust"
                 value={
                   profile.trust_bps != null
-                    ? `${((profile.trust_bps / 100) * 1).toFixed(1)}%`
+                    ? `${(profile.trust_bps / 100).toFixed(1)}%`
                     : '—'
                 }
               />

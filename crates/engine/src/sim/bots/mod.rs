@@ -39,8 +39,10 @@ pub use models::{
     agent_model_private_noise_bps, compute_agent_order_intention, compute_agent_reservation_quote,
 };
 pub use realism::{
-    AgentCareerEvent, AgentRebrandRecord, MAX_CAREER_EVENTS, MAX_CAREER_TIER, MAX_REBRAND_HISTORY,
-    MAX_TRUST_BPS, MIN_TRUST_BPS, default_trust_bps, is_default_trust,
+    AgentCareerEvent, AgentRebrandRecord, MAX_ALIAS_HISTORY, MAX_CAREER_EVENTS, MAX_CAREER_TIER,
+    MAX_NPC_CHALLENGE_SERIAL, MAX_REBRAND_HISTORY, MAX_REPUTATION, MAX_RISK_TOLERANCE_BPS,
+    MAX_SPIN_OFF_GENERATION, MAX_TRUST_BPS, MIN_RISK_TOLERANCE_BPS, MIN_TRUST_BPS,
+    default_trust_bps, is_default_trust,
 };
 pub use scheduler::{
     BotActivityCounters, BotActivityMetrics, BotSchedulerCounters, BotSchedulerSlot,

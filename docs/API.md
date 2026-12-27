@@ -1287,7 +1287,8 @@ career_tier, promotions, demotions, reputation, trust_bps, parent_firm_id,
 lineage_root_id, aliases[<=16], rebrand_history[<=8], career_history[<=8],
 npc_rivalries[<=6], npc_challenges[<=6]`, plus T33 `faction_id/faction_name`
 when narratives are enabled. Old names/slugs in `aliases` resolve back to the
-stable firm id/actor and archived public stats. Response
+stable firm id/actor and archived public stats; alias history evicts oldest
+entries past the bounded 8-per-type cap (DTO cap 16). Response
 envelope is `{items, total, limit, next_cursor, revision, world_time_ms}`.
 Archived former/bankrupt/retired agents remain listed and resolvable via
 bounded `FormerAgent` tombstones (capped by

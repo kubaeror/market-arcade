@@ -422,7 +422,14 @@ impl World {
     ///
     /// Returns [`WorldError::Snapshot`] when serialization fails.
     pub fn to_snapshot_value(&self) -> Result<Value, WorldError> {
-        serde_json::to_value(self).map_err(|err| WorldError::Snapshot(err.to_string()))
+        let mut value =
+            serde_json::to_value(self).map_err(|err| WorldError::Snapshot(err.to_string()))?;
+        if !self.narratives_enabled()
+            && let Some(leagues) = value.get_mut("leagues").and_then(Value::as_object_mut)
+        {
+            leagues.remove("narratives");
+        }
+        Ok(value)
     }
 
     /// Decodes a snapshot value, applying the schema migration hook first.
@@ -438,6 +445,8 @@ impl World {
         let mut world: Self = serde_json::from_value(migrated)
             .map_err(|err| WorldError::Snapshot(err.to_string()))?;
         world.hydrate_agent_models();
+        world.hydrate_agent_realism();
+        world.hydrate_narratives();
         world.rebuild_market_book_index();
         world.validate_invariants()?;
         Ok(world)

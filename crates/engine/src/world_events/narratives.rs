@@ -507,10 +507,24 @@ impl World {
         entries
     }
 
-    /// Deterministic narrative/faction/legacy refresh. When disabled this is
-    /// a pure no-op leaving state/revision/snapshot untouched.
+    /// Clears stale in-memory narrative state when the feature is disabled.
+    /// Already-empty disabled worlds are untouched (no revision bump).
+    fn clear_disabled_narratives(&mut self) {
+        if self.narratives_enabled() {
+            return;
+        }
+        if !self.leagues.narratives.is_empty() {
+            self.leagues.narratives = NarrativesState::default();
+            self.revision = self.revision.saturating_add(1);
+        }
+    }
+
+    /// Deterministic narrative/faction/legacy refresh. When disabled this
+    /// clears any previously populated narrative state deterministically and
+    /// is a no-op when state is already empty.
     pub fn refresh_narratives(&mut self, now_ms: i64) {
         if !self.narratives_enabled() {
+            self.clear_disabled_narratives();
             return;
         }
         let factions = self.form_factions(now_ms);
@@ -536,6 +550,7 @@ impl World {
     /// Daily narrative hook called from world-events tick.
     pub(crate) fn narrative_daily_tick(&mut self, now_ms: i64) {
         if !self.narratives_enabled() {
+            self.clear_disabled_narratives();
             return;
         }
         let day = day_index(now_ms);
@@ -751,7 +766,7 @@ impl World {
 
     /// Hydrates/clamps narrative state on legacy snapshot load and clears it
     /// when narratives are disabled.
-    pub(crate) fn hydrate_narratives(&mut self) {
+    pub fn hydrate_narratives(&mut self) {
         if !self.narratives_enabled() {
             self.leagues.narratives = NarrativesState::default();
             return;
@@ -760,10 +775,15 @@ impl World {
         state.factions.truncate(MAX_FACTIONS);
         for faction in &mut state.factions {
             faction.member_ids.truncate(MAX_FACTION_MEMBERS);
+            faction.member_ids.sort();
+            faction.member_ids.dedup();
             faction
                 .archived_member_ids
                 .truncate(MAX_FACTION_ARCHIVED_MEMBERS);
+            faction.archived_member_ids.sort();
+            faction.archived_member_ids.dedup();
         }
+        state.factions.sort_by(|a, b| a.id.cmp(&b.id));
         state.inter_faction_flows.truncate(MAX_INTER_FACTION_FLOWS);
         state.arcs.truncate(MAX_NARRATIVE_ARCS);
         state.legacy_entries.truncate(MAX_LEGACY_HALL_ENTRIES);

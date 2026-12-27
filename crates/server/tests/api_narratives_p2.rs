@@ -130,16 +130,30 @@ async fn agent_profile_exposes_realism_metadata_and_narrative_routes_when_enable
 #[tokio::test]
 async fn narrative_routes_are_clean_and_empty_when_disabled() {
     let (app, state) = test_app(442).await;
-    let revision_before;
+    let revision_clean;
     {
         let mut world = state.world.lock().await;
-        world.rules.simulation.narratives_enabled = false;
         let now = world.world_time_ms;
         world.ensure_bots_initialized(now);
-        revision_before = world.revision;
-        world.refresh_narratives(now);
-        world.refresh_narratives(now + 86_400_000);
-        assert_eq!(world.revision, revision_before);
+        // Populate narrative state first, then disable at runtime.
+        world.world_time_ms = now + 1_000;
+        world.refresh_narratives(now + 1_000);
+        assert!(world.narratives_view().enabled);
+        assert!(!world.narratives_view().factions.is_empty());
+        world.rules.simulation.narratives_enabled = false;
+        world.refresh_narratives(now + 2_000);
+        assert!(world.leagues.narratives.is_empty());
+        revision_clean = world.revision;
+        // Disabled refresh on already-clean state is mutation-free.
+        world.refresh_narratives(now + 3_000);
+        assert_eq!(world.revision, revision_clean);
+        assert!(
+            !world
+                .to_snapshot_value()
+                .expect("clean snapshot")
+                .to_string()
+                .contains("\"narratives\"")
+        );
     }
     let narratives = get(&app, "/api/narratives").await;
     assert_eq!(narratives.status, StatusCode::OK);
@@ -152,7 +166,7 @@ async fn narrative_routes_are_clean_and_empty_when_disabled() {
             .is_empty()
     );
     assert!(narratives.json["arcs"].as_array().unwrap().is_empty());
-    assert_eq!(narratives.json["revision"].as_u64(), Some(revision_before));
+    assert_eq!(narratives.json["revision"].as_u64(), Some(revision_clean));
 
     let hall = get(&app, "/api/legacy-hall").await;
     assert_eq!(hall.status, StatusCode::OK);
@@ -160,5 +174,11 @@ async fn narrative_routes_are_clean_and_empty_when_disabled() {
     assert!(hall.json["entries"].as_array().unwrap().is_empty());
     assert!(hall.json["obituaries"].as_array().unwrap().is_empty());
     assert!(hall.json["seasonal_arcs"].as_array().unwrap().is_empty());
-    assert_eq!(hall.json["revision"].as_u64(), Some(revision_before));
+    assert_eq!(hall.json["revision"].as_u64(), Some(revision_clean));
+    let narratives_again = get(&app, "/api/narratives").await;
+    assert_eq!(
+        narratives_again.json["revision"].as_u64(),
+        Some(revision_clean),
+        "disabled GET routes must not mutate revision"
+    );
 }
