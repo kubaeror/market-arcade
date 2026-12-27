@@ -2186,7 +2186,8 @@ world_time_ms, items, total, limit, next_cursor, has_more}` sorted newest id
 first. Each item is `{id, at_ms, world_time_ms, wallet, amount_cents,
 balance_after_cents, kind, note, counterparty, profile_id, profile_name}`:
 operator rows include the profile id and public profile name, public
-counterparty labels and USD-formatted notes, but never raw ledger references,
+counterparty labels and structured USD cents (transfer notes include USD;
+some system notes are label-only), but never raw ledger references,
 session cookies, secrets or private actor ids. The endpoint is behind the
 operator bearer middleware; player-facing reads use the session-scoped
 `GET /api/me/economy/ledger` below.
@@ -7657,24 +7658,32 @@ are validated at config load.
 
 Engine: `crates/engine/src/credit/interbank.rs` exposes
 `open_interbank_offer`, `cancel_interbank_offer`, `draw_interbank_loan`,
-`repay_interbank_loan`, `on_interbank_tick` (called from `on_credit_tick` only
-when enabled), `interbank_quote_risk_rate`, and scheduler-independent agent
-strategy hooks `interbank_agent_offer`/`interbank_agent_borrow`/
-`interbank_agent_repay`. Principal moves lender → borrower Vault via
-`post_transfer` (`interbank_lending`), never the house credit faucet; interest
-accrues deterministically at the loan's risk-priced daily rate, transfers
-borrower → lender (`interbank_interest`) and can route an explicit
-`house_fee_bps` share to the House Treasury (`Fee`). Risk pricing adds bounded
+`repay_interbank_loan`, `on_interbank_tick` (called from `on_credit_tick`;
+gates internally on `credit.interbank.enabled`), `interbank_quote_risk_rate`,
+and scheduler-independent agent strategy hooks
+`interbank_agent_offer`/`interbank_agent_borrow`/`interbank_agent_repay`.
+Principal moves lender → borrower Vault via `post_transfer`
+(`interbank_lending`), never the house credit faucet; interest accrues
+deterministically at the loan's risk-priced daily rate, transfers borrower →
+lender (`interbank_interest`) and can route an explicit `house_fee_bps` share
+to the House Treasury (`Fee`). Risk pricing adds bounded
 LTV/equity/reputation premiums clamped to the configured rate bounds.
-Collateral is pledged through the existing credit collateral escrow
-(`collateral_id = "credit"`) while no active house loan exists on the
-borrower; full repayment releases it. On due/liquidation-LTV ticks the borrower's
-available Vault cash is applied to debt first, then remaining loan collateral
-is seized in kind to the lender with matching supply-ledger ownership transfers
-(no negative wallets, no money creation, item supply conserved) and uncovered
-shortfall is booked as bounded bad debt. State lives in
-`CreditState.interbank` (serde default/skip-empty) with deterministic offer and
-loan ids, bounded offer/loan retention and an idempotent per-tick index.
+Interbank collateral uses its own isolated registry (`collateral_id =
+"interbank"`) and is never stored in the house-credit account collateral
+lists: house collateral removal/borrow/liquidation/retirement cannot see,
+unpledge or reuse it, and interbank draw cannot reuse house-pledged collateral
+or open while a house credit loan is active (house borrow is symmetrically
+rejected while an active interbank loan exists). Full repayment releases the
+loan's exact collateral. Unsecured credit lines (`require_collateral = false`)
+have no LTV liquidation trigger and run to maturity. On due or secured
+liquidation-LTV ticks the borrower's available Vault cash is applied to debt
+first, then remaining loan collateral is seized in kind to the lender with
+matching supply-ledger ownership transfers (no negative wallets, no money
+creation, item supply conserved) and uncovered shortfall is booked as bounded
+bad debt. Profile retirement/bot lifecycle settlement cancels offers and
+settles active loans. State lives in `CreditState.interbank` (serde
+default/skip-empty) with deterministic offer and loan ids, bounded offer/loan
+retention and an idempotent per-tick index.
 
 Routes (session cookie; `401 unauthorized` without session):
 
@@ -7705,12 +7714,16 @@ capped 200, `limit=0` invalid; flexible filters `wallet=market|vault`,
 `kind=<snake_case kind>`, cursor `p:<offset>`). Items expose `{id, at_ms,
 world_time_ms, wallet, amount_cents, balance_after_cents, kind, note,
 counterparty}` where `counterparty` is the public label of the other party,
-`note` contains public names/USD amounts, and raw references, other profiles'
+`note` is human-readable public copy (transfer notes include public names/USD;
+some system notes such as investor contributions are label-only while the USD
+amount is always in `amount_cents`), and raw references, other profiles'
 entries and private identifiers are never returned. Errors: `401
-unauthorized`, `400 invalid_request`, `500 internal_error`. The `/ledger` web
-page renders `components/economy/LedgerExplorer.tsx` with formatted USD,
-kind/wallet filters, pagination, loading/empty/error states and accessible
-table semantics.
+unauthorized`, `400 invalid_request`, `409 no_active_session`/`session_mismatch`,
+`403 profile_retired`, `500 internal_error`. The `/ledger` web page and the
+operator Control Room `Ledger explorer` tab render
+`components/economy/LedgerExplorer.tsx` with formatted USD, kind/wallet
+filters, pagination, loading/empty/error states and accessible table semantics;
+the operator tab uses `mode="operator"` against the full ledger endpoint.
 
 Agent business flows (config-gated by `simulation.agent_business`, default
 `enabled: false`) live in `crates/engine/src/economy/business.rs`:
@@ -7722,11 +7735,17 @@ external holders); external contributions use tracked
 buybacks use `LedgerKind::InvestorBuyback` bounded by remaining contributed
 capital and caps. A minimal per-agent share register
 (`BusinessState.ownership`, separate from T32 firm career/ownership metadata)
-drives dividend allocation; unallocated remainder stays with the agent.
-`AgentFinancials` exposes live `operating_costs_cents`, `payroll_cents`,
+drives dividend allocation; unallocated remainder (including self-held shares)
+stays with the agent and never creates fake self-transfer ledger entries.
+Scheduled dividends distribute `dividend_payout_bps` of the current positive
+realized `PnL` each interval (a fraction of remaining cumulative PnL because
+prior dividends reduce net worth/PnL); actor-keyed business maps are pruned
+deterministically to bounded sizes. `AgentFinancials` exposes live
+`operating_costs_cents`, `payroll_cents`,
 `dividends_cents`, `investor_contributions_cents` and
-`investor_buybacks_cents`; flows update wallets, PnL, risk budget and ledger
-entries immediately. Disabled config returns `409 business_disabled` for
+`investor_buybacks_cents`; every cost/payroll/dividend/contribution/buyback
+flow immediately refreshes live wallets, PnL, stored risk budgets, leaderboard
+and rival snapshots, and ledger entries. Disabled config returns `409 business_disabled` for
 explicit operations and leaves tick/state/snapshot unchanged. New ledger kinds
 `operating_cost`, `payroll`, `dividend`, `investor_contribution`,
 `investor_buyback`, `interbank_lending`, `interbank_repayment` and

@@ -27,11 +27,13 @@ import { CodesTab } from '../../components/operator/CodesTab'
 import { ProfilesTab } from '../../components/operator/ProfilesTab'
 import { ResetTab } from '../../components/operator/ResetTab'
 import { WorldTab } from '../../components/operator/WorldTab'
+import { LedgerExplorer } from '../../components/economy/LedgerExplorer'
 import { EconomyDashboard } from './EconomyDashboard'
 
 const TABS = [
   { id: 'world', label: 'World summary' },
   { id: 'economy', label: 'Economy metrics' },
+  { id: 'ledger', label: 'Ledger explorer' },
   { id: 'codes', label: 'Voucher codes' },
   { id: 'profiles', label: 'Profiles & delete' },
   { id: 'reset', label: 'Danger zone' },
@@ -292,6 +294,7 @@ export function OperatorPage() {
           {tab === 'economy' && (
             <EconomyDashboard operatorKey={operatorKey} metricsQuery={economyQuery} />
           )}
+          {tab === 'ledger' && <LedgerExplorer mode="operator" operatorKey={operatorKey} />}
           {tab === 'codes' && (
             <CodesTab
               operatorKey={operatorKey}

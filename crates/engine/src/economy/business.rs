@@ -31,6 +31,8 @@ use crate::world::World;
 pub const EXTERNAL_INVESTOR_PREFIX: &str = "investor:";
 /// Maximum distinct business-state actors retained (deterministic pruning).
 const MAX_BUSINESS_ACTORS: usize = 4_096;
+/// Maximum retained investors/shareholders per actor in nested maps.
+const MAX_BUSINESS_INVESTORS_PER_ACTOR: usize = 64;
 
 /// One ownership/dividend share of an agent in bps.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,15 +130,35 @@ impl BusinessState {
         })
     }
 
-    fn prune_bounded(&mut self) {
-        if self.ownership.len() > MAX_BUSINESS_ACTORS {
-            while self.ownership.len() > MAX_BUSINESS_ACTORS {
-                let Some(key) = self.ownership.keys().next().cloned() else {
+    fn prune_actor_map<K: Ord + Clone, V>(map: &mut BTreeMap<K, V>) {
+        while map.len() > MAX_BUSINESS_ACTORS {
+            let Some(key) = map.keys().next().cloned() else {
+                break;
+            };
+            map.remove(&key);
+        }
+    }
+
+    fn prune_nested_map(map: &mut BTreeMap<String, BTreeMap<String, i64>>) {
+        Self::prune_actor_map(map);
+        for inner in map.values_mut() {
+            while inner.len() > MAX_BUSINESS_INVESTORS_PER_ACTOR {
+                let Some(key) = inner.keys().next().cloned() else {
                     break;
                 };
-                self.ownership.remove(&key);
+                inner.remove(&key);
             }
         }
+    }
+
+    fn prune_bounded(&mut self) {
+        Self::prune_actor_map(&mut self.ownership);
+        Self::prune_nested_map(&mut self.investor_contributions);
+        Self::prune_nested_map(&mut self.investor_buybacks);
+        Self::prune_nested_map(&mut self.dividend_payouts);
+        Self::prune_actor_map(&mut self.operating_costs);
+        Self::prune_actor_map(&mut self.payroll_paid);
+        Self::prune_actor_map(&mut self.dividends_paid);
     }
 }
 
@@ -421,6 +443,8 @@ impl World {
             .entry(actor_id.to_string())
             .or_insert(0);
         *entry = entry.saturating_add(charged);
+        self.economy.business.prune_bounded();
+        self.refresh_agent_accounting_if_bot(actor_id);
         self.revision = self.revision.saturating_add(1);
         Ok(charged)
     }
@@ -497,6 +521,11 @@ impl World {
             .entry(actor_id.to_string())
             .or_insert(0);
         *entry = entry.saturating_add(amount_cents);
+        self.economy.business.prune_bounded();
+        self.refresh_agent_accounting_if_bot(actor_id);
+        if !external {
+            self.refresh_agent_accounting_if_bot(payee_actor);
+        }
         self.revision = self.revision.saturating_add(1);
         Ok(amount_cents)
     }
@@ -544,6 +573,11 @@ impl World {
         let mut payouts: Vec<(String, i64, bool)> = Vec::with_capacity(shares.len());
         let mut total = 0i64;
         for share in &shares {
+            // Self-held shares are retained automatically; never create fake
+            // self-transfer ledger rows.
+            if share.holder_id == agent_actor {
+                continue;
+            }
             let payout = mul_div_sat(
                 amount_cents,
                 i64::try_from(share.share_bps).unwrap_or(10_000),
@@ -616,6 +650,13 @@ impl World {
                 let entry = per_holder.entry(holder.clone()).or_insert(0);
                 *entry = entry.saturating_add(*payout);
             }
+            self.economy.business.prune_bounded();
+            self.refresh_agent_accounting_if_bot(agent_actor);
+            for (holder, _, external) in &payouts {
+                if !*external {
+                    self.refresh_agent_accounting_if_bot(holder);
+                }
+            }
             self.revision = self.revision.saturating_add(1);
         }
         Ok(total)
@@ -683,6 +724,8 @@ impl World {
             .entry(investor_id.trim().to_string())
             .or_insert(0);
         *entry = entry.saturating_add(amount_cents);
+        self.economy.business.prune_bounded();
+        self.refresh_agent_accounting_if_bot(agent_actor);
         self.revision = self.revision.saturating_add(1);
         Ok(())
     }
@@ -771,7 +814,6 @@ impl World {
             self.set_latest_ledger_counterparty(agent_actor, "External investor");
         }
         adjust_actor_external_inflow(self, agent_actor, -amount_cents);
-        self.refresh_agent_accounting_if_bot(agent_actor);
         self.economy.investor_buybacks_cents = self
             .economy
             .investor_buybacks_cents
@@ -785,14 +827,19 @@ impl World {
             .entry(investor_key)
             .or_insert(0);
         *entry = entry.saturating_add(amount_cents);
+        self.economy.business.prune_bounded();
+        self.refresh_agent_accounting_if_bot(agent_actor);
         self.revision = self.revision.saturating_add(1);
         Ok(())
     }
 
     /// Deterministic scheduled business hook (operating costs, payroll and
     /// dividends) honoring configured tick intervals and idempotent per tick.
-    /// Called from bot maintenance and safe to call independently from the
-    /// scheduler (T29/T30/T43).
+    /// Scheduled dividends distribute `dividend_payout_bps` of the current
+    /// positive realized `PnL` at each interval (a fraction of remaining
+    /// cumulative PnL, since prior dividends reduce net worth/PnL). Called from
+    /// bot maintenance and safe to call independently from the scheduler
+    /// (T29/T30/T43).
     #[allow(clippy::too_many_lines)]
     pub fn on_agent_business_tick(&mut self, tick_end_ms: i64) {
         if !self.rules.simulation.agent_business.enabled {

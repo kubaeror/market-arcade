@@ -478,9 +478,11 @@ impl World {
             }
         }
 
-        // 7. Credit: close loans, repay from available balance, release
-        // collateral, book bounded bad debt; never liquidate/notify.
+        // 7. Credit: close house loans, repay from available balance, release
+        // house collateral, book bounded bad debt; never liquidate/notify.
         self.close_credit_for_retirement(profile_id, now_ms);
+        // Settle isolated interbank offers/loans before retirement finalizes.
+        self.settle_interbank_for_actor(profile_id, now_ms);
 
         // 8. Office.
         if self.office.offices.remove(profile_id).is_some() {

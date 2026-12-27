@@ -90,6 +90,13 @@ impl World {
         }
         let mut trial = self.clone();
         trial.credit_sync_actor(actor_id, now_ms);
+        for id in &request.instance_ids {
+            if trial.interbank_loan_holds_instance(actor_id, id) {
+                return Err(WorldError::CollateralLocked {
+                    item_id: id.clone(),
+                });
+            }
+        }
         let Some(account) = trial.credit.accounts.get(actor_id) else {
             return Err(WorldError::CreditNoLoan);
         };

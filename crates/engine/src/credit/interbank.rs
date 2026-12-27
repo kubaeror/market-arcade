@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use domain::Wallet;
 
-use super::DAY_MS;
+use super::{DAY_MS, INTERBANK_COLLATERAL_MARKER};
 use crate::economy::{EXTERNAL_SECTOR_ACTOR, post_fee_to_house, post_transfer};
 use crate::error::WorldError;
 use crate::ledger::LedgerKind;
@@ -227,6 +227,26 @@ fn actor_is_eligible(world: &World, actor_id: &str) -> Result<(), WorldError> {
 }
 
 impl World {
+    /// Whether an actor has an active interbank loan as borrower.
+    #[must_use]
+    pub fn has_active_interbank_loan(&self, actor_id: &str) -> bool {
+        self.credit
+            .interbank
+            .loans
+            .values()
+            .any(|loan| loan.is_active() && loan.borrower_actor == actor_id)
+    }
+
+    /// Whether an active interbank loan holds this instance as collateral.
+    #[must_use]
+    pub fn interbank_loan_holds_instance(&self, actor_id: &str, instance_id: &str) -> bool {
+        self.credit.interbank.loans.values().any(|loan| {
+            loan.is_active()
+                && loan.borrower_actor == actor_id
+                && loan.collateral_instances.iter().any(|id| id == instance_id)
+        })
+    }
+
     /// Outstanding active interbank debt for one borrower (used by
     /// [`crate::economy::AgentFinancials`] net worth).
     #[must_use]
@@ -532,12 +552,13 @@ impl World {
                 });
             }
         }
-        let (pledged_instances, pledged_stacks) =
-            if request.instance_ids.is_empty() && request.stacks.is_empty() {
-                (Vec::new(), Vec::new())
-            } else {
-                self.credit_pledge_internal(borrower_actor, &request.instance_ids, &request.stacks)?
-            };
+        let (pledged_instances, pledged_stacks) = if request.instance_ids.is_empty()
+            && request.stacks.is_empty()
+        {
+            (Vec::new(), Vec::new())
+        } else {
+            self.interbank_pledge_internal(borrower_actor, &request.instance_ids, &request.stacks)?
+        };
         let rate = self.interbank_quote_risk_rate(
             &offer.lender_actor,
             borrower_actor,
@@ -865,6 +886,7 @@ impl World {
         for id in &loan.collateral_instances {
             if let Some(instance) = self.inventory.instances.get(id)
                 && instance.owner_id == loan.borrower_actor
+                && instance.collateral_id.as_deref() == Some(INTERBANK_COLLATERAL_MARKER)
             {
                 let value = self.credit_guarded_instance_market_value(instance);
                 let (coll, _) = self.credit_collateral_value_for_sku(&instance.sku, value);
@@ -875,6 +897,7 @@ impl World {
         for id in &loan.collateral_stacks {
             if let Some(stack) = self.inventory.stacks.get(id)
                 && stack.owner_id == loan.borrower_actor
+                && stack.collateral_id.as_deref() == Some(INTERBANK_COLLATERAL_MARKER)
             {
                 let value = self.credit_guarded_stack_units_market_value(stack, stack.qty);
                 let (coll, _) = self.credit_collateral_value_for_sku(&stack.sku, value);
@@ -892,19 +915,13 @@ impl World {
         stacks: &[String],
         seize_to: Option<&str>,
     ) {
-        if let Some(account) = self.credit.accounts.get_mut(borrower_actor) {
-            for id in instances {
-                account.collateral_instances.retain(|item| item != id);
-            }
-            for id in stacks {
-                account.collateral_stacks.retain(|item| item != id);
-            }
-        }
         for id in instances {
             let Some(instance) = self.inventory.instances.get(id).cloned() else {
                 continue;
             };
-            if instance.owner_id != borrower_actor {
+            if instance.owner_id != borrower_actor
+                || instance.collateral_id.as_deref() != Some(INTERBANK_COLLATERAL_MARKER)
+            {
                 continue;
             }
             if let Some(to) = seize_to {
@@ -922,7 +939,9 @@ impl World {
             let Some(stack) = self.inventory.stacks.get(id).cloned() else {
                 continue;
             };
-            if stack.owner_id != borrower_actor {
+            if stack.owner_id != borrower_actor
+                || stack.collateral_id.as_deref() != Some(INTERBANK_COLLATERAL_MARKER)
+            {
                 continue;
             }
             if let Some(to) = seize_to {
@@ -1105,10 +1124,17 @@ impl World {
             if !loan.is_active() {
                 continue;
             }
+            let has_collateral =
+                !loan.collateral_instances.is_empty() || !loan.collateral_stacks.is_empty();
             let (collateral_value, _) = self.interbank_loan_collateral_value(&loan);
-            let ltv = Self::credit_ltv_bps(loan.debt_cents(), collateral_value);
+            let ltv_breached = has_collateral
+                && collateral_value > 0
+                && loan.debt_cents() > 0
+                && Self::credit_ltv_bps(loan.debt_cents(), collateral_value) >= liquidation_ltv;
             let due = loan.due_at_ms <= at;
-            if due || (loan.debt_cents() > 0 && ltv >= liquidation_ltv) {
+            if due || ltv_breached {
+                // Unsecured credit lines have no LTV trigger and run to
+                // maturity; secured loans liquidate on collateral LTV breach.
                 self.liquidate_interbank_loan(&loan_id, at);
             }
         }
@@ -1334,21 +1360,26 @@ impl World {
             .collect();
         ids.sort();
         let mut repaid_any = false;
+        let effective_now = self.credit_effective_now(now_ms);
         for id in ids {
+            // Accrue first so the hook computes the repayment amount from the
+            // post-accrual wallet balance and debt.
+            self.accrue_interbank_loan_to(&id, effective_now);
             let Some(loan) = self.credit.interbank.loans.get(&id).cloned() else {
                 continue;
             };
             let balance = self.venue_balance(borrower_actor, Wallet::Vault).max(0);
-            let amount = balance.min(loan.debt_cents().max(0));
-            if amount <= 0 {
+            let debt = loan.debt_cents().max(0);
+            if balance <= 0 || debt <= 0 {
                 continue;
             }
+            let amount = if balance >= debt { None } else { Some(balance) };
             if self
                 .repay_interbank_loan(
                     borrower_actor,
                     &InterbankRepayRequest {
                         loan_id: id,
-                        amount_cents: Some(amount),
+                        amount_cents: amount,
                     },
                     now_ms,
                 )

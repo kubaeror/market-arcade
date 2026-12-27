@@ -1080,13 +1080,17 @@ fn check_escrow_and_locks(
         }
         samples = samples.saturating_add(1);
     }
-    // Collateral markers match credit account references on both sides.
-    let mut collateral_instances: BTreeMap<&str, &str> = BTreeMap::new();
-    let mut collateral_stacks: BTreeMap<&str, &str> = BTreeMap::new();
+    // Collateral markers match either the house credit account registry or
+    // the isolated active interbank loan registry (never both).
+    let mut collateral_instances: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    let mut collateral_stacks: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
     for (actor, account) in &world.credit.accounts {
         for id in &account.collateral_instances {
             if collateral_instances
-                .insert(id.as_str(), actor.as_str())
+                .insert(
+                    id.as_str(),
+                    (actor.as_str(), crate::credit::COLLATERAL_MARKER),
+                )
                 .is_some()
             {
                 return Err(fail(
@@ -1107,7 +1111,10 @@ fn check_escrow_and_locks(
         }
         for id in &account.collateral_stacks {
             if collateral_stacks
-                .insert(id.as_str(), actor.as_str())
+                .insert(
+                    id.as_str(),
+                    (actor.as_str(), crate::credit::COLLATERAL_MARKER),
+                )
                 .is_some()
             {
                 return Err(fail(
@@ -1127,19 +1134,107 @@ fn check_escrow_and_locks(
             }
         }
     }
+    for loan in world
+        .credit
+        .interbank
+        .loans
+        .values()
+        .filter(|loan| loan.is_active())
+    {
+        for id in &loan.collateral_instances {
+            if collateral_instances
+                .insert(
+                    id.as_str(),
+                    (
+                        &loan.borrower_actor,
+                        crate::credit::INTERBANK_COLLATERAL_MARKER,
+                    ),
+                )
+                .is_some()
+            {
+                return Err(fail(
+                    "escrow_and_lock_balance",
+                    format!("instance `{id}` pledged twice across credit/interbank loans"),
+                ));
+            }
+            let ok = world.inventory.instances.get(id).is_some_and(|instance| {
+                instance.owner_id == loan.borrower_actor
+                    && instance.collateral_id.as_deref()
+                        == Some(crate::credit::INTERBANK_COLLATERAL_MARKER)
+            });
+            if !ok {
+                return Err(fail(
+                    "escrow_and_lock_balance",
+                    format!(
+                        "interbank loan `{}` collateral instance `{id}` mismatch",
+                        loan.id
+                    ),
+                ));
+            }
+        }
+        for id in &loan.collateral_stacks {
+            if collateral_stacks
+                .insert(
+                    id.as_str(),
+                    (
+                        &loan.borrower_actor,
+                        crate::credit::INTERBANK_COLLATERAL_MARKER,
+                    ),
+                )
+                .is_some()
+            {
+                return Err(fail(
+                    "escrow_and_lock_balance",
+                    format!("stack `{id}` pledged twice across credit/interbank loans"),
+                ));
+            }
+            let ok = world.inventory.stacks.get(id).is_some_and(|stack| {
+                stack.owner_id == loan.borrower_actor
+                    && stack.collateral_id.as_deref()
+                        == Some(crate::credit::INTERBANK_COLLATERAL_MARKER)
+            });
+            if !ok {
+                return Err(fail(
+                    "escrow_and_lock_balance",
+                    format!(
+                        "interbank loan `{}` collateral stack `{id}` mismatch",
+                        loan.id
+                    ),
+                ));
+            }
+        }
+    }
     for (id, instance) in &world.inventory.instances {
-        if instance.collateral_id.is_some() && !collateral_instances.contains_key(id.as_str()) {
+        let Some(marker) = instance.collateral_id.as_deref() else {
+            continue;
+        };
+        let Some((owner, expected_marker)) = collateral_instances.get(id.as_str()) else {
             return Err(fail(
                 "escrow_and_lock_balance",
                 format!("instance `{id}` has collateral marker without credit account reference"),
             ));
+        };
+        if *owner != instance.owner_id.as_str() || *expected_marker != marker {
+            return Err(fail(
+                "escrow_and_lock_balance",
+                format!("instance `{id}` collateral owner/marker mismatch"),
+            ));
         }
     }
     for (id, stack) in &world.inventory.stacks {
-        if stack.collateral_id.is_some() && !collateral_stacks.contains_key(id.as_str()) {
+        let Some(marker) = stack.collateral_id.as_deref() else {
+            continue;
+        };
+        let Some((owner, expected_marker)) = collateral_stacks.get(id.as_str()) else {
             return Err(fail(
                 "escrow_and_lock_balance",
                 format!("stack `{id}` has collateral marker without credit account reference"),
+            ));
+        };
+        if *owner != stack.owner_id.as_str() || *expected_marker != marker {
+            return Err(fail(
+                "escrow_and_lock_balance",
+                format!("stack `{id}` collateral owner/marker mismatch"),
             ));
         }
     }

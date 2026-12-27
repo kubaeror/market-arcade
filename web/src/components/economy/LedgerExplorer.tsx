@@ -4,33 +4,12 @@ import { ReceiptText, RefreshCw } from 'lucide-react'
 import type { EconomyLedgerEntryView } from '../../api/types'
 import { useEconomyLedger, useOperatorEconomyLedger } from '../../hooks/economyQueries'
 import { formatSignedUsd, formatUsd, formatWorldTime, humanizeKey } from '../../lib/format'
+import { LEDGER_KINDS } from '../../lib/ledgerKinds'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { SkeletonRows } from '../ui/Skeleton'
 import { EmptyState, ErrorState } from '../ui/States'
 import { Table, TBody, TD, TH, THead, TR } from '../ui/Table'
-
-const LEDGER_KINDS = [
-  'starting_balance',
-  'code_redeem',
-  'external_flow',
-  'market_settlement',
-  'vault_purchase',
-  'vault_buyback',
-  'exchange_settlement',
-  'credit_disbursement',
-  'credit_repayment',
-  'interbank_lending',
-  'interbank_repayment',
-  'interbank_interest',
-  'operating_cost',
-  'payroll',
-  'dividend',
-  'investor_contribution',
-  'investor_buyback',
-  'fee',
-  'other',
-] as const
 
 export interface LedgerExplorerProps {
   /** `profile` calls the session-scoped endpoint; `operator` calls the full view. */

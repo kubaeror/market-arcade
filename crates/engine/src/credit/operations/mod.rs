@@ -273,22 +273,57 @@ impl World {
         value
     }
 
-    /// Moves validated items into collateral escrow on `actor_id`.
+    /// Moves validated items into the house-credit collateral registry on
+    /// `actor_id` with the house marker.
     pub(crate) fn credit_pledge_internal(
         &mut self,
         actor_id: &str,
         instance_ids: &[String],
         stacks: &[StackLine],
     ) -> Result<(Vec<String>, Vec<String>), WorldError> {
+        self.credit_pledge_with_marker(actor_id, instance_ids, stacks, COLLATERAL_MARKER, true)
+    }
+
+    /// Moves validated items into the isolated interbank collateral registry
+    /// (never added to the house-credit account lists) with the interbank
+    /// marker.
+    pub(crate) fn interbank_pledge_internal(
+        &mut self,
+        actor_id: &str,
+        instance_ids: &[String],
+        stacks: &[StackLine],
+    ) -> Result<(Vec<String>, Vec<String>), WorldError> {
+        self.credit_pledge_with_marker(
+            actor_id,
+            instance_ids,
+            stacks,
+            super::INTERBANK_COLLATERAL_MARKER,
+            false,
+        )
+    }
+
+    fn credit_pledge_with_marker(
+        &mut self,
+        actor_id: &str,
+        instance_ids: &[String],
+        stacks: &[StackLine],
+        marker: &str,
+        record_in_account: bool,
+    ) -> Result<(Vec<String>, Vec<String>), WorldError> {
         let _ = self.credit_validate_extra_collateral(actor_id, instance_ids, stacks)?;
         let mut new_instances = Vec::new();
         for id in instance_ids {
             if let Some(instance) = self.inventory.instances.get_mut(id) {
-                instance.collateral_id = Some(COLLATERAL_MARKER.to_string());
+                instance.collateral_id = Some(marker.to_string());
                 new_instances.push(id.clone());
             }
         }
         let mut new_stacks = Vec::new();
+        let source = if record_in_account {
+            "credit_collateral"
+        } else {
+            "interbank_collateral"
+        };
         for line in stacks {
             let plan = self.plan_sell_for(
                 TradePlatform::NonMarket,
@@ -308,7 +343,7 @@ impl World {
                     continue;
                 }
                 let origin = if lot.origin_source.is_empty() {
-                    "credit".to_string()
+                    marker.to_string()
                 } else {
                     lot.origin_source
                 };
@@ -319,14 +354,14 @@ impl World {
                     sku: lot.sku.clone(),
                     qty: lot.qty,
                     cost_basis_total_cents: lot.cost_basis_cents,
-                    source: "credit_collateral".to_string(),
+                    source: source.to_string(),
                     origin_source: origin.clone(),
                     unlock_at_ms: lot.unlock_at_ms,
                     lock_kind: lot.lock_kind,
                     lock_scope: lot.lock_scope,
                     locker_id: lot.locker_id.clone(),
                     promo_purchase: lot.promo_purchase,
-                    collateral_id: Some(COLLATERAL_MARKER.to_string()),
+                    collateral_id: Some(marker.to_string()),
                     acquired_at_ms: lot.acquired_at_ms,
                 })?;
                 if !new_stacks.iter().any(|item| item == &id) {
@@ -334,15 +369,17 @@ impl World {
                 }
             }
         }
-        let account = self.credit_account_mut(actor_id);
-        for id in &new_instances {
-            if !account.collateral_instances.iter().any(|item| item == id) {
-                account.collateral_instances.push(id.clone());
+        if record_in_account {
+            let account = self.credit_account_mut(actor_id);
+            for id in &new_instances {
+                if !account.collateral_instances.iter().any(|item| item == id) {
+                    account.collateral_instances.push(id.clone());
+                }
             }
-        }
-        for id in &new_stacks {
-            if !account.collateral_stacks.iter().any(|item| item == id) {
-                account.collateral_stacks.push(id.clone());
+            for id in &new_stacks {
+                if !account.collateral_stacks.iter().any(|item| item == id) {
+                    account.collateral_stacks.push(id.clone());
+                }
             }
         }
         Ok((new_instances, new_stacks))
@@ -358,12 +395,16 @@ impl World {
         let instances = std::mem::take(&mut account.collateral_instances);
         let stacks = std::mem::take(&mut account.collateral_stacks);
         for id in &instances {
-            if let Some(instance) = self.inventory.instances.get_mut(id) {
+            if let Some(instance) = self.inventory.instances.get_mut(id)
+                && instance.collateral_id.as_deref() == Some(COLLATERAL_MARKER)
+            {
                 instance.collateral_id = None;
             }
         }
         for id in &stacks {
-            if let Some(stack) = self.inventory.stacks.get_mut(id) {
+            if let Some(stack) = self.inventory.stacks.get_mut(id)
+                && stack.collateral_id.as_deref() == Some(COLLATERAL_MARKER)
+            {
                 stack.collateral_id = None;
             }
         }

@@ -36,6 +36,11 @@ impl World {
         {
             return Err(WorldError::CreditLoanExists);
         }
+        if self.has_active_interbank_loan(actor_id) {
+            return Err(WorldError::InterbankRuleViolation(
+                "borrower already has an active interbank loan".to_string(),
+            ));
+        }
         let existing_collateral = self.credit_account_collateral_values(actor_id).0;
         let extra_collateral = self.credit_validate_extra_collateral(
             actor_id,

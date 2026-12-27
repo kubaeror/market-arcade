@@ -83,6 +83,36 @@ fn total_cash(world: &World, actor: &str) -> i64 {
     world.venue_balance(actor, Wallet::Market) + world.venue_balance(actor, Wallet::Vault)
 }
 
+fn assert_bot_accounting_synced(world: &World, firm_id: &str) {
+    let bot = world.bots.bots.get(firm_id).expect("bot firm");
+    let fin = world
+        .agent_financials(&bot.actor_id)
+        .expect("bot financials");
+    let computed = world.agent_risk_budget(bot);
+    let expected_budget = if bot.weekly_budget_overridden {
+        bot.weekly_budget_cents
+    } else {
+        computed
+    }
+    .max(bot.weekly_spent_cents);
+    assert_eq!(
+        bot.weekly_budget_cents, expected_budget,
+        "stored weekly budget must refresh to computed risk budget"
+    );
+    assert_eq!(fin.weekly_budget_cents, bot.weekly_budget_cents);
+    assert_eq!(bot.realized_pnl_cents, fin.realized_pnl_cents);
+    assert_eq!(bot.last_net_worth_cents, fin.net_worth_cents);
+    assert_eq!(bot.last_unrealized_pnl_cents, fin.unrealized_pnl_cents);
+    let leader = world
+        .leaderboard(Some("bots"), None)
+        .items
+        .into_iter()
+        .find(|item| item.participant_id == firm_id)
+        .expect("bot leaderboard row");
+    assert_eq!(leader.net_worth_cents, fin.net_worth_cents);
+    assert_eq!(leader.realized_pnl_cents, fin.realized_pnl_cents);
+}
+
 #[test]
 fn business_config_is_disabled_by_default_and_has_no_state_delta() {
     let (mut world, alice) = setup();
@@ -167,7 +197,13 @@ fn operating_cost_is_capped_conserved_and_updates_financials_immediately() {
         fin_before.realized_pnl_cents - 500
     );
     assert_eq!(fin_after.operating_costs_cents, 500);
-    assert!(fin_after.weekly_budget_cents <= budget_before);
+    assert_bot_accounting_synced(&world, &bot.id);
+    assert!(
+        fin_after.weekly_budget_cents < budget_before,
+        "operating cost must immediately lower the live risk budget ({} vs {})",
+        fin_after.weekly_budget_cents,
+        budget_before
+    );
     assert_eq!(world.economy.business.operating_costs[&bot.actor_id], 500);
     let supply_after = money_supply(&world);
     assert_eq!(supply_after.total_cents, supply_before.total_cents);
@@ -266,6 +302,36 @@ fn payroll_transfers_to_recipient_with_ledger_and_limits() {
     );
     assert_eq!(world.economy.business.payroll_paid[&owner], 3_000);
     assert_conserved(&world);
+    // Bot payer and bot recipient both refresh live accounting/risk budget.
+    let bot_before = world.agent_financials(&bot.actor_id).expect("bot before");
+    let bot_budget_before = bot_before.weekly_budget_cents;
+    world
+        .pay_agent_payroll(&bot.actor_id, &alice, 2_000, T0)
+        .expect("bot payroll");
+    let bot_after = world.agent_financials(&bot.actor_id).expect("bot after");
+    assert_eq!(
+        bot_after.net_worth_cents,
+        bot_before.net_worth_cents - 2_000
+    );
+    assert!(bot_after.weekly_budget_cents < bot_budget_before);
+    assert_bot_accounting_synced(&world, &bot.id);
+    let recipient_before = world
+        .agent_financials(&bot.actor_id)
+        .expect("recipient before");
+    let recipient_budget_before = recipient_before.weekly_budget_cents;
+    world
+        .pay_agent_payroll(&owner, &bot.actor_id, 1_000, T0)
+        .expect("payroll to bot");
+    let recipient_after = world
+        .agent_financials(&bot.actor_id)
+        .expect("recipient after");
+    assert_eq!(
+        recipient_after.net_worth_cents,
+        recipient_before.net_worth_cents + 1_000
+    );
+    assert!(recipient_after.weekly_budget_cents > recipient_budget_before);
+    assert_bot_accounting_synced(&world, &bot.id);
+    assert_conserved(&world);
 
     let before_error = world.clone();
     assert!(matches!(
@@ -273,7 +339,6 @@ fn payroll_transfers_to_recipient_with_ledger_and_limits() {
         Err(WorldError::BusinessRuleViolation(_))
     ));
     assert_eq!(world, before_error);
-    let _ = bot;
 }
 
 #[test]
@@ -314,6 +379,7 @@ fn dividends_allocate_ownership_shares_and_track_external_investor() {
     let alice_before = total_cash(&world, &alice);
     let supply_before = money_supply(&world);
     let fin_before = world.agent_financials(&bot.actor_id).expect("fin before");
+    let budget_before = fin_before.weekly_budget_cents;
     let gross = 20_000;
     let distributed = world
         .pay_agent_dividend(&bot.actor_id, gross, T0)
@@ -338,6 +404,8 @@ fn dividends_allocate_ownership_shares_and_track_external_investor() {
         fin_before.net_worth_cents - 15_000
     );
     assert_eq!(fin_after.dividends_cents, 15_000);
+    assert_bot_accounting_synced(&world, &bot.id);
+    assert!(fin_after.weekly_budget_cents < budget_before);
     assert_eq!(world.economy.business.dividends_paid[&bot.actor_id], 15_000);
     assert_eq!(
         world.economy.business.dividend_payouts[&bot.actor_id]["investor:alpha"],
@@ -469,7 +537,15 @@ fn external_investor_contribution_and_buyback_are_tracked_and_conserved() {
         "external investor contribution is capital, not trading profit"
     );
     assert_eq!(fin_after_contribution.investor_contributions_cents, 50_000);
-    assert!(fin_after_contribution.weekly_budget_cents >= budget_before);
+    assert_bot_accounting_synced(&world, &bot.id);
+    assert_eq!(
+        fin_after_contribution.weekly_budget_cents,
+        world.agent_risk_budget(world.bots.bots.get(&bot.id).expect("bot"))
+    );
+    assert!(
+        fin_after_contribution.weekly_budget_cents > budget_before,
+        "contribution must immediately raise the live risk budget"
+    );
     assert_eq!(world.economy.minted_investor_capital_cents, 50_000);
     assert_eq!(
         world.economy.business.investor_contributions[&bot.actor_id]["investor:alpha"],
@@ -507,6 +583,8 @@ fn external_investor_contribution_and_buyback_are_tracked_and_conserved() {
         "buyback returns capital without changing realized PnL"
     );
     assert_eq!(fin_after_buyback.investor_buybacks_cents, 20_000);
+    assert_bot_accounting_synced(&world, &bot.id);
+    assert!(fin_after_buyback.weekly_budget_cents < fin_after_contribution.weekly_budget_cents);
     assert_eq!(world.economy.investor_buybacks_cents, 20_000);
     assert_eq!(
         world.economy.business.investor_buybacks[&bot.actor_id]["investor:alpha"],
@@ -628,9 +706,136 @@ fn scheduled_business_tick_is_idempotent_bounded_and_respects_intervals() {
         "dividend interval fired"
     );
     assert_conserved(&world);
+    assert_bot_accounting_synced(&world, &bot.id);
     assert!(world.venue_balance(&bot.actor_id, Wallet::Vault) >= 0);
     assert!(world.venue_balance(&bot.actor_id, Wallet::Market) >= 0);
     assert!(world.validate_invariants().is_ok());
+}
+
+#[test]
+fn scheduled_dividends_use_remaining_positive_pnl_and_self_shares_are_retained() {
+    let (mut world, alice) = setup();
+    enable_business(&mut world);
+    let bot = active_bot(&world);
+    world
+        .rules
+        .simulation
+        .agent_business
+        .dividend_interval_ticks = 4;
+    world.rules.simulation.agent_business.dividend_payout_bps = 5_000;
+    world
+        .rules
+        .simulation
+        .agent_business
+        .max_dividend_per_period_cents = 10_000_000;
+    world
+        .rules
+        .simulation
+        .agent_business
+        .operating_cost_interval_ticks = 1_000;
+    world
+        .rules
+        .simulation
+        .agent_business
+        .payroll_cents_per_period = 0;
+    fund_external_contribution(
+        &mut world,
+        &alice,
+        Wallet::Vault,
+        20_000,
+        ExternalFundingKind::ExternalTopUp,
+        None,
+        "owner funding",
+        T0,
+    )
+    .expect("fund owner");
+    // Self-held half is retained; Alice receives the distributed half only.
+    world
+        .set_agent_ownership(
+            &bot.actor_id,
+            &[
+                OwnershipShare {
+                    holder_id: bot.actor_id.clone(),
+                    share_bps: 5_000,
+                },
+                OwnershipShare {
+                    holder_id: alice.clone(),
+                    share_bps: 5_000,
+                },
+            ],
+            T0,
+        )
+        .expect("ownership");
+    let cash_before = total_cash(&world, &bot.actor_id);
+    let alice_before = total_cash(&world, &alice);
+    let ledger_before = world.ledger.len();
+    let paid = world
+        .pay_agent_dividend(&bot.actor_id, 10_000, T0)
+        .expect("self-share dividend");
+    assert_eq!(paid, 5_000, "self-held half is retained, not transferred");
+    assert_eq!(total_cash(&world, &bot.actor_id), cash_before - 5_000);
+    assert_eq!(total_cash(&world, &alice), alice_before + 5_000);
+    assert_eq!(world.economy.business.dividends_paid[&bot.actor_id], 5_000);
+    assert!(
+        !world.economy.business.dividend_payouts[&bot.actor_id].contains_key(&bot.actor_id),
+        "no fake self-share payout record"
+    );
+    assert!(world.ledger.len() > ledger_before);
+    assert!(
+        world
+            .ledger
+            .iter()
+            .skip(ledger_before)
+            .all(|entry| entry.profile_id == alice)
+    );
+    assert_bot_accounting_synced(&world, &bot.id);
+
+    // Repeated scheduled dividends use the remaining positive cumulative PnL.
+    world
+        .set_agent_ownership(
+            &bot.actor_id,
+            &[OwnershipShare {
+                holder_id: alice.clone(),
+                share_bps: 10_000,
+            }],
+            T0,
+        )
+        .expect("pure owner ownership");
+    post_transfer(
+        &mut world,
+        &alice,
+        &bot.actor_id,
+        Wallet::Vault,
+        10_000,
+        LedgerKind::ExternalFlow,
+        None,
+        "profit fixture",
+        T0,
+    )
+    .expect("profit");
+    let pre1 = world.agent_financials(&bot.actor_id).expect("pre1");
+    let expected1 = (pre1.realized_pnl_cents.max(0) * 5_000 / 10_000)
+        .min(10_000_000)
+        .min(total_cash(&world, &bot.actor_id));
+    assert!(expected1 > 0);
+    world.on_agent_business_tick(T0 + 4 * TICK_MS);
+    assert_eq!(
+        world.economy.business.dividends_paid[&bot.actor_id],
+        5_000 + expected1
+    );
+    assert_bot_accounting_synced(&world, &bot.id);
+    let pre2 = world.agent_financials(&bot.actor_id).expect("pre2");
+    let expected2 = (pre2.realized_pnl_cents.max(0) * 5_000 / 10_000)
+        .min(10_000_000)
+        .min(total_cash(&world, &bot.actor_id));
+    assert!(expected2 > 0 && expected2 < expected1);
+    world.on_agent_business_tick(T0 + 8 * TICK_MS);
+    assert_eq!(
+        world.economy.business.dividends_paid[&bot.actor_id],
+        5_000 + expected1 + expected2
+    );
+    assert_bot_accounting_synced(&world, &bot.id);
+    assert_conserved(&world);
 }
 
 #[test]

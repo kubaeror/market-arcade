@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { economyApi, operatorApi } from '../../api/domainApi'
 import type { EconomyLedgerResponse } from '../../api/types'
+import { LEDGER_KINDS } from '../../lib/ledgerKinds'
 import { LedgerExplorer } from './LedgerExplorer'
 
 vi.mock('../../api/domainApi', () => ({
@@ -76,6 +77,43 @@ describe('LedgerExplorer', () => {
   })
   afterEach(() => {
     vi.restoreAllMocks()
+  })
+
+  it('offers every ledger kind accepted by the API filter', () => {
+    expect(LEDGER_KINDS).toEqual([
+      'starting_balance',
+      'code_redeem',
+      'quest_cash_reward',
+      'external_flow',
+      'market_settlement',
+      'vault_purchase',
+      'vault_buyback',
+      'exchange_settlement',
+      'wanted_settlement',
+      'otc_settlement',
+      'quiet_settlement',
+      'lot_settlement',
+      'armory_pass',
+      'fee',
+      'prediction_trade',
+      'prediction_payout',
+      'credit_disbursement',
+      'credit_repayment',
+      'credit_fee',
+      'game_case_open',
+      'game_battle_entry',
+      'liquidation_proceeds',
+      'adjustment',
+      'interbank_lending',
+      'interbank_repayment',
+      'interbank_interest',
+      'operating_cost',
+      'payroll',
+      'dividend',
+      'investor_contribution',
+      'investor_buyback',
+      'other',
+    ])
   })
 
   it('renders formatted USD entries, counterparties and kinds', async () => {

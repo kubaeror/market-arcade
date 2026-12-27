@@ -10,11 +10,13 @@ use domain::content::config::InterbankConfig;
 use domain::enums::{Difficulty, Wallet};
 use engine::WorldError;
 use engine::credit::{
-    COLLATERAL_MARKER, InterbankDrawRequest, InterbankOfferRequest, InterbankRepayRequest,
+    COLLATERAL_MARKER, INTERBANK_COLLATERAL_MARKER, InterbankDrawRequest, InterbankOfferRequest,
+    InterbankRepayRequest,
 };
 use engine::economy::{
     ExternalFundingKind, fund_external_contribution, money_supply, open_venue_account,
 };
+use engine::ledger::LedgerKind;
 use engine::world::World;
 
 const T0: i64 = 1_700_006_400_000;
@@ -190,14 +192,34 @@ fn interbank_offer_draw_accrual_and_repayment_transfer_and_conserve() {
     let supply_after_draw = money_supply(&world);
     assert_eq!(supply_after_draw.total_cents, supply_before.total_cents);
     assert_eq!(supply_after_draw.conservation_residual_cents, 0);
-    // Collateral is pledged through the existing credit collateral escrow.
+    // Collateral uses the isolated interbank registry/marker, never house
+    // credit account collateral lists.
     assert_eq!(
         world.inventory.instances[&instance]
             .collateral_id
             .as_deref(),
-        Some(COLLATERAL_MARKER)
+        Some(INTERBANK_COLLATERAL_MARKER)
     );
     assert_eq!(world.inventory.instances[&instance].owner_id, borrower);
+    assert!(
+        world
+            .credit
+            .accounts
+            .get(&borrower)
+            .is_none_or(|account| account.collateral_instances.is_empty())
+    );
+    assert!(world.ledger.iter().any(|entry| {
+        entry.profile_id == borrower
+            && entry.kind == LedgerKind::InterbankLending
+            && entry.amount_cents == principal
+            && entry.reference.as_deref() == Some(loan.id.as_str())
+    }));
+    assert!(world.ledger.iter().any(|entry| {
+        entry.profile_id == lender
+            && entry.kind == LedgerKind::InterbankLending
+            && entry.amount_cents == -principal
+            && entry.reference.as_deref() == Some(loan.id.as_str())
+    }));
     let borrower_net_after = world.agent_financials(&borrower).expect("after fin");
     assert_eq!(
         borrower_net_before.net_worth_cents,
@@ -223,6 +245,18 @@ fn interbank_offer_draw_accrual_and_repayment_transfer_and_conserve() {
         world.credit.interbank.total_interest_paid_cents,
         expected_interest
     );
+    assert!(world.ledger.iter().any(|entry| {
+        entry.profile_id == borrower
+            && entry.kind == LedgerKind::InterbankInterest
+            && entry.amount_cents == -expected_interest
+            && entry.reference.as_deref() == Some(loan.id.as_str())
+    }));
+    assert!(world.ledger.iter().any(|entry| {
+        entry.profile_id == lender
+            && entry.kind == LedgerKind::InterbankInterest
+            && entry.amount_cents == expected_interest
+            && entry.reference.as_deref() == Some(loan.id.as_str())
+    }));
     assert_conserved(&world);
 
     let borrower_cash = world.venue_balance(&borrower, Wallet::Vault);
@@ -247,12 +281,26 @@ fn interbank_offer_draw_accrual_and_repayment_transfer_and_conserve() {
         world.venue_balance(&borrower, Wallet::Vault),
         borrower_cash - principal
     );
+    assert!(world.ledger.iter().any(|entry| {
+        entry.profile_id == borrower
+            && entry.kind == LedgerKind::InterbankRepayment
+            && entry.amount_cents == -principal
+            && entry.reference.as_deref() == Some(loan.id.as_str())
+    }));
+    assert!(world.ledger.iter().any(|entry| {
+        entry.profile_id == lender
+            && entry.kind == LedgerKind::InterbankRepayment
+            && entry.amount_cents == principal
+            && entry.reference.as_deref() == Some(loan.id.as_str())
+    }));
     assert_eq!(world.inventory.instances[&instance].collateral_id, None);
     assert_eq!(world.inventory.instances[&instance].owner_id, borrower);
     assert!(
-        world.credit.accounts[&borrower]
-            .collateral_instances
-            .is_empty()
+        world
+            .credit
+            .accounts
+            .get(&borrower)
+            .is_none_or(|account| account.collateral_instances.is_empty())
     );
     assert_conserved(&world);
     world.validate_invariants().expect("invariants");
@@ -681,6 +729,365 @@ fn interbank_offer_operations_on_venue_accounts_and_validation() {
     let reserialized = restored.to_snapshot_value().expect("reserialize");
     assert_eq!(reserialized, snapshot);
     assert_conserved(&world);
+}
+
+#[test]
+fn interbank_collateral_is_isolated_from_house_credit_remove_and_borrow() {
+    let mut world = setup_world();
+    let lender = add_profile(&mut world, "Lender");
+    let borrower = add_profile(&mut world, "Borrower");
+    fund_vault(&mut world, &lender, 500_000);
+    let (instance, _sku, collateral_value) = mint_collateral(&mut world, &borrower);
+    let principal = (collateral_value * 4_000 / 10_000).min(10_000).max(1_000);
+    let offer = world
+        .open_interbank_offer(
+            &lender,
+            &InterbankOfferRequest {
+                amount_cents: 100_000,
+                daily_rate_bps: 100,
+                tenor_days: 10,
+                max_ltv_bps: Some(6_000),
+            },
+            T0,
+        )
+        .expect("offer");
+    let loan = world
+        .draw_interbank_loan(
+            &borrower,
+            &InterbankDrawRequest {
+                offer_id: offer.id,
+                principal_cents: principal,
+                instance_ids: vec![instance.clone()],
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect("interbank draw");
+    assert_eq!(
+        world.inventory.instances[&instance]
+            .collateral_id
+            .as_deref(),
+        Some(INTERBANK_COLLATERAL_MARKER)
+    );
+    // House collateral removal cannot unpledge interbank collateral.
+    let remove = world.remove_credit_collateral(
+        &borrower,
+        &engine::credit::CreditCollateralRequest {
+            instance_ids: vec![instance.clone()],
+            stacks: Vec::new(),
+        },
+        T0,
+    );
+    assert!(matches!(remove, Err(WorldError::CollateralLocked { .. })));
+    assert_eq!(
+        world.inventory.instances[&instance]
+            .collateral_id
+            .as_deref(),
+        Some(INTERBANK_COLLATERAL_MARKER)
+    );
+    assert!(world.credit.interbank.loans[&loan.id].is_active());
+    // House collateral add cannot double-pledge the same interbank item.
+    let add = world.add_credit_collateral(
+        &borrower,
+        &engine::credit::CreditCollateralRequest {
+            instance_ids: vec![instance.clone()],
+            stacks: Vec::new(),
+        },
+        T0,
+    );
+    assert!(matches!(add, Err(WorldError::InvalidCollateral(_))));
+    // House borrow is rejected while an active interbank loan exists and the
+    // interbank pledge stays intact.
+    let borrow = world.borrow_credit(
+        &borrower,
+        &engine::credit::CreditBorrowRequest {
+            principal_cents: 1_000,
+            instance_ids: vec![instance.clone()],
+            stacks: Vec::new(),
+        },
+        T0,
+    );
+    assert!(matches!(borrow, Err(WorldError::InterbankRuleViolation(_))));
+    assert!(world.credit.interbank.loans[&loan.id].is_active());
+    assert_eq!(
+        world.inventory.instances[&instance]
+            .collateral_id
+            .as_deref(),
+        Some(INTERBANK_COLLATERAL_MARKER)
+    );
+    assert_conserved(&world);
+    world.validate_invariants().expect("invariants");
+
+    // Conversely, house-pledged collateral cannot be drawn by an interbank loan.
+    let other = add_profile(&mut world, "Other Borrower");
+    let (house_instance, _sku, _value) = mint_collateral(&mut world, &other);
+    world
+        .add_credit_collateral(
+            &other,
+            &engine::credit::CreditCollateralRequest {
+                instance_ids: vec![house_instance.clone()],
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect("house pledge");
+    assert_eq!(
+        world.inventory.instances[&house_instance]
+            .collateral_id
+            .as_deref(),
+        Some(COLLATERAL_MARKER)
+    );
+    let offer2 = world
+        .open_interbank_offer(
+            &lender,
+            &InterbankOfferRequest {
+                amount_cents: 50_000,
+                daily_rate_bps: 100,
+                tenor_days: 10,
+                max_ltv_bps: Some(6_000),
+            },
+            T0,
+        )
+        .expect("offer2");
+    let draw2 = world.draw_interbank_loan(
+        &other,
+        &InterbankDrawRequest {
+            offer_id: offer2.id,
+            principal_cents: 1_000,
+            instance_ids: vec![house_instance.clone()],
+            stacks: Vec::new(),
+        },
+        T0,
+    );
+    assert!(matches!(draw2, Err(WorldError::InvalidCollateral(_))));
+    assert_eq!(
+        world.inventory.instances[&house_instance]
+            .collateral_id
+            .as_deref(),
+        Some(COLLATERAL_MARKER)
+    );
+    assert_conserved(&world);
+    world.validate_invariants().expect("invariants");
+}
+
+#[test]
+fn uncollateralized_interbank_loan_runs_to_maturity_without_next_tick_seizure() {
+    let mut world = setup_world();
+    world.rules.credit.interbank.require_collateral = false;
+    let lender = add_profile(&mut world, "Lender");
+    let borrower = add_profile(&mut world, "Borrower");
+    fund_vault(&mut world, &lender, 200_000);
+    let offer = world
+        .open_interbank_offer(
+            &lender,
+            &InterbankOfferRequest {
+                amount_cents: 100_000,
+                daily_rate_bps: 100,
+                tenor_days: 10,
+                max_ltv_bps: None,
+            },
+            T0,
+        )
+        .expect("offer");
+    let loan = world
+        .draw_interbank_loan(
+            &borrower,
+            &InterbankDrawRequest {
+                offer_id: offer.id,
+                principal_cents: 20_000,
+                instance_ids: Vec::new(),
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect("unsecured draw");
+    // One day into a 10-day loan: accrual happens, no immediate LTV seizure.
+    world.world_time_ms = T0 + DAY_MS;
+    world.on_interbank_tick(T0 + DAY_MS);
+    let mid = world.credit.interbank.loans[&loan.id].clone();
+    assert!(mid.is_active());
+    assert_eq!(mid.status, "active");
+    assert_eq!(world.credit.interbank.total_defaults, 0);
+    assert_eq!(world.credit.interbank.total_liquidations, 0);
+    assert!(mid.total_interest_paid_cents > 0);
+    assert_conserved(&world);
+    // Mid-tenor multi-day tick still active until due date.
+    world.world_time_ms = T0 + 9 * DAY_MS;
+    world.on_interbank_tick(T0 + 9 * DAY_MS);
+    assert!(world.credit.interbank.loans[&loan.id].is_active());
+    // Maturity tick settles the unsecured credit line.
+    world.world_time_ms = T0 + 10 * DAY_MS;
+    world.on_interbank_tick(T0 + 10 * DAY_MS);
+    let due = world.credit.interbank.loans[&loan.id].clone();
+    assert!(!due.is_active());
+    assert_eq!(world.interbank_active_debt_cents(&borrower), 0);
+    assert_conserved(&world);
+    world.validate_invariants().expect("invariants");
+}
+
+#[test]
+fn interbank_agent_repay_hook_handles_accrued_interest_and_partial_then_full_repay() {
+    let mut world = setup_world();
+    world.rules.credit.interbank.require_collateral = false;
+    let lender = add_profile(&mut world, "Lender");
+    let borrower = add_profile(&mut world, "Borrower");
+    fund_vault(&mut world, &lender, 200_000);
+    let offer = world
+        .open_interbank_offer(
+            &lender,
+            &InterbankOfferRequest {
+                amount_cents: 100_000,
+                daily_rate_bps: 100,
+                tenor_days: 10,
+                max_ltv_bps: None,
+            },
+            T0,
+        )
+        .expect("offer");
+    let loan = world
+        .draw_interbank_loan(
+            &borrower,
+            &InterbankDrawRequest {
+                offer_id: offer.id,
+                principal_cents: 20_000,
+                instance_ids: Vec::new(),
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect("draw");
+    // Leave borrower with exactly 19,000 Vault cash (< principal 20,000).
+    let cash = world.venue_balance(&borrower, Wallet::Vault);
+    let drain = cash.saturating_sub(19_000);
+    engine::economy::post_transfer(
+        &mut world,
+        &borrower,
+        &lender,
+        Wallet::Vault,
+        drain,
+        LedgerKind::ExternalFlow,
+        None,
+        "drain for hook repay",
+        T0,
+    )
+    .expect("drain");
+    assert_eq!(world.venue_balance(&borrower, Wallet::Vault), 19_000);
+    // Five days of accrued interest (1,000) are charged during hook accrual;
+    // old hook amount (19,000) would exceed post-accrual balance (18,000).
+    let repay_at = T0 + 5 * DAY_MS;
+    world.world_time_ms = repay_at;
+    assert!(
+        world
+            .interbank_agent_repay(&borrower, Some(&loan.id), repay_at)
+            .expect("hook repay partial")
+    );
+    let partial = world.credit.interbank.loans[&loan.id].clone();
+    let expected_accrued = 20_000i64
+        .saturating_mul(loan.daily_rate_bps)
+        .saturating_mul(5)
+        / 10_000;
+    let post_accrual_cash = 19_000 - expected_accrued;
+    assert!(expected_accrued > 0);
+    assert!(partial.is_active());
+    assert_eq!(partial.principal_cents, 20_000 - post_accrual_cash);
+    assert_eq!(partial.accrued_interest_cents, 0);
+    assert_eq!(world.venue_balance(&borrower, Wallet::Vault), 0);
+    assert_conserved(&world);
+    // Top up and repay the remaining principal after another elapsed day.
+    fund_vault(&mut world, &borrower, 10_000);
+    let later = T0 + 6 * DAY_MS;
+    world.world_time_ms = later;
+    assert!(
+        world
+            .interbank_agent_repay(&borrower, Some(&loan.id), later)
+            .expect("hook repay full")
+    );
+    let full = world.credit.interbank.loans[&loan.id].clone();
+    assert!(!full.is_active());
+    assert_eq!(full.debt_cents(), 0);
+    assert_conserved(&world);
+    world.validate_invariants().expect("invariants");
+}
+
+#[test]
+fn profile_retirement_settles_interbank_loans_offers_and_collateral() {
+    let mut world = setup_world();
+    let lender = add_profile(&mut world, "Lender");
+    let borrower = add_profile(&mut world, "Borrower");
+    fund_vault(&mut world, &lender, 500_000);
+    let (instance, _sku, collateral_value) = mint_collateral(&mut world, &borrower);
+    let principal = (collateral_value * 5_000 / 10_000).min(20_000).max(1_000);
+    let lender_offer = world
+        .open_interbank_offer(
+            &lender,
+            &InterbankOfferRequest {
+                amount_cents: 100_000,
+                daily_rate_bps: 100,
+                tenor_days: 10,
+                max_ltv_bps: Some(6_000),
+            },
+            T0,
+        )
+        .expect("lender offer");
+    let loan = world
+        .draw_interbank_loan(
+            &borrower,
+            &InterbankDrawRequest {
+                offer_id: lender_offer.id.clone(),
+                principal_cents: principal,
+                instance_ids: vec![instance.clone()],
+                stacks: Vec::new(),
+            },
+            T0,
+        )
+        .expect("draw");
+    // Borrower also has an active offer that retirement must cancel.
+    let borrower_offer = world
+        .open_interbank_offer(
+            &borrower,
+            &InterbankOfferRequest {
+                amount_cents: 1_000,
+                daily_rate_bps: 100,
+                tenor_days: 5,
+                max_ltv_bps: None,
+            },
+            T0,
+        )
+        .expect("borrower offer");
+    // Drain borrower Vault cash so retirement liquidation seizes collateral.
+    let cash = world.venue_balance(&borrower, Wallet::Vault);
+    if cash > 0 {
+        engine::economy::post_transfer(
+            &mut world,
+            &borrower,
+            &lender,
+            Wallet::Vault,
+            cash,
+            LedgerKind::ExternalFlow,
+            None,
+            "drain for retirement",
+            T0,
+        )
+        .expect("drain");
+    }
+    world
+        .retire_profile(&borrower, T0 + DAY_MS)
+        .expect("retire borrower");
+    assert!(world.profile(&borrower).expect("borrower").retired);
+    assert!(!world.credit.interbank.offers[&borrower_offer.id].active);
+    let settled = world.credit.interbank.loans[&loan.id].clone();
+    assert!(!settled.is_active());
+    assert_eq!(world.interbank_active_debt_cents(&borrower), 0);
+    assert_eq!(world.inventory.instances[&instance].owner_id, lender);
+    assert_eq!(world.inventory.instances[&instance].collateral_id, None);
+    // Retiring the lender cancels its remaining active offer too.
+    world
+        .retire_profile(&lender, T0 + DAY_MS)
+        .expect("retire lender");
+    assert!(!world.credit.interbank.offers[&lender_offer.id].active);
+    assert_conserved(&world);
+    assert!(world.venue_balance(&borrower, Wallet::Vault) >= 0);
+    world.validate_invariants().expect("invariants");
 }
 
 #[test]
