@@ -36,14 +36,11 @@ export function RivalCard({
   const latestMessage = rival.messages[rival.messages.length - 1]
   const ledger = rival.ledger
   const active = isActiveAgentStatus(rival.status)
-  const firstSharedMoveLabel = ledger.first_shared_move?.trim()
-    ? resolveSkuName(ledger.first_shared_move, names)
-    : ''
   const recentMove = rivalRecentMoveCopy({
     status: rival.status,
     prints: rival.public_prints,
     latestSubject: latestMessage?.subject,
-    firstSharedMove: firstSharedMoveLabel,
+    firstSharedMove: ledger.first_shared_move,
   })
   return (
     <article className="card-surface flex flex-col overflow-hidden">

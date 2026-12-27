@@ -5521,6 +5521,8 @@ export interface SentimentResponse {
 // Rivals, challenges, league and leaderboard (Task 9 API)
 // ---------------------------------------------------------------------------
 
+export type FirstSharedMove = 'profile' | 'rival' | 'none'
+
 export interface RivalryLedgerEntry {
   rival_id: string
   shared_skus: string[]
@@ -5532,7 +5534,7 @@ export interface RivalryLedgerEntry {
   rival_auction_wins: number
   profile_wanted_posts: number
   rival_wanted_posts: number
-  first_shared_move: string
+  first_shared_move: FirstSharedMove
   rivalry_score: number
   rivalry_label: string
   challenges_played: number

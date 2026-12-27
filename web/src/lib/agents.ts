@@ -81,6 +81,19 @@ export function rivalNoSharedSkuCopy(status: string | null | undefined): string 
     : 'No shared tape activity on record.'
 }
 
+/** Maps the server direction enum `first_shared_move` to public copy (never a SKU). */
+export function firstSharedMoveCopy(firstSharedMove: string | null | undefined): string | null {
+  switch (firstSharedMove?.trim().toLowerCase()) {
+    case 'profile':
+      return 'You moved first on a shared SKU.'
+    case 'rival':
+      return 'Rival moved first on a shared SKU.'
+    case 'none':
+    default:
+      return null
+  }
+}
+
 export function rivalRecentMoveCopy({
   status,
   prints,
@@ -90,16 +103,16 @@ export function rivalRecentMoveCopy({
   status: string | null | undefined
   prints: number
   latestSubject?: string | null
-  /** Already-resolved display label (never a raw SKU id). */
+  /** Server direction enum: `profile` | `rival` | `none`. */
   firstSharedMove?: string | null
 }): string {
   const subject = latestSubject?.trim()
   if (subject) {
     return subject
   }
-  const shared = firstSharedMove?.trim()
-  if (shared && shared !== 'none') {
-    return `First shared tape move: ${shared}`
+  const sharedCopy = firstSharedMoveCopy(firstSharedMove)
+  if (sharedCopy) {
+    return sharedCopy
   }
   if (!isActiveAgentStatus(status)) {
     return 'Archived firm — no recent public moves.'

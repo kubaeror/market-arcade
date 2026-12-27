@@ -292,7 +292,11 @@ export function AgentProfileModal({
                         } played · ${publicLedger.challengesWon} won by firm · ${
                           publicLedger.wantedPosts
                         } wanted posts`
-                      : `No recorded challenges yet · ${publicLedger.wantedPosts} wanted posts`}
+                      : `${
+                          isActiveAgentStatus(profile.status)
+                            ? 'No recorded challenges yet'
+                            : 'No recorded challenges'
+                        } · ${publicLedger.wantedPosts} wanted posts`}
                   </p>
                 </div>
                 <div className="rounded-card border border-line bg-bg/40 px-3 py-2">

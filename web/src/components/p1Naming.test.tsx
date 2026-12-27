@@ -70,7 +70,7 @@ describe('P1 naming component surfaces', () => {
         rival_auction_wins: 0,
         profile_wanted_posts: 0,
         rival_wanted_posts: 0,
-        first_shared_move: '',
+        first_shared_move: 'none',
         rivalry_score: 1,
         rivalry_label: 'Rivals',
         challenges_played: 0,

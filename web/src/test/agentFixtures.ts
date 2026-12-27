@@ -116,7 +116,7 @@ export function makeRival(overrides: Partial<RivalView> = {}): RivalView {
       rival_auction_wins: 2,
       profile_wanted_posts: 1,
       rival_wanted_posts: 2,
-      first_shared_move: 'crate-4090_stack',
+      first_shared_move: 'profile',
       rivalry_score: 140,
       rivalry_label: 'Tense',
       challenges_played: 2,

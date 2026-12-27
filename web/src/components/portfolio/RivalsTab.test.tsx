@@ -78,7 +78,7 @@ const rivalsResponse = {
         shared_skus: [],
         rivalry_score: 0,
         rivalry_label: 'Neutral',
-        first_shared_move: '',
+        first_shared_move: 'none',
         challenges_played: 0,
         challenges_won: 0,
         rival_public_pnl_cents: 0,
@@ -219,27 +219,107 @@ describe('generated-firm rivals integration', () => {
     )
   })
 
-  it('resolves the recent-move fallback shared SKU to a catalog display name', () => {
-    render(
-      <MemoryRouter>
-        <RivalCard
-          rival={makeRival({
-            messages: [],
-            public_prints: 4,
-            ledger: {
-              ...makeRival().ledger,
-              first_shared_move: 'crate-4090_stack',
-            },
-          })}
-          onViewProfile={vi.fn()}
-          onChallenge={vi.fn()}
-          hasActiveChallenge={false}
-          names={new Map([['crate-4090_stack', 'CS20 Case']])}
-        />
-      </MemoryRouter>,
-    )
-    expect(screen.getByText('First shared tape move: CS20 Case')).toBeInTheDocument()
-    expect(screen.queryByText(/First shared tape move: crate-4090_stack/)).not.toBeInTheDocument()
+  it('renders direction-aware recent-move copy for real first_shared_move enum values', () => {
+    const renderCard = (first_shared_move: 'profile' | 'rival' | 'none', extra = {}) => {
+      const view = render(
+        <MemoryRouter>
+          <RivalCard
+            rival={makeRival({
+              messages: [],
+              public_prints: 4,
+              ledger: {
+                ...makeRival().ledger,
+                first_shared_move,
+              },
+              ...extra,
+            })}
+            onViewProfile={vi.fn()}
+            onChallenge={vi.fn()}
+            hasActiveChallenge={false}
+            names={new Map([['crate-4090_stack', 'CS20 Case']])}
+          />
+        </MemoryRouter>,
+      )
+      expect(screen.queryByText(/First shared tape move/)).not.toBeInTheDocument()
+      expect(screen.queryByText('None')).not.toBeInTheDocument()
+      expect(screen.queryByText(/^Profile$/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/^Rival$/)).not.toBeInTheDocument()
+      expect(screen.queryByText('crate-4090_stack')).not.toBeInTheDocument()
+      return view
+    }
+
+    const profileView = renderCard('profile')
+    expect(screen.getByText('You moved first on a shared SKU.')).toBeInTheDocument()
+    profileView.unmount()
+
+    const rivalView = renderCard('rival')
+    expect(screen.getByText('Rival moved first on a shared SKU.')).toBeInTheDocument()
+    rivalView.unmount()
+
+    const noneActiveView = renderCard('none')
+    expect(screen.getByText('Recent public activity on the tape.')).toBeInTheDocument()
+    noneActiveView.unmount()
+
+    const noneQuietView = renderCard('none', { public_prints: 0 })
+    expect(screen.getByText('No public activity yet.')).toBeInTheDocument()
+    noneQuietView.unmount()
+
+    const noneRetiredView = renderCard('none', { status: 'retired', public_prints: 0 })
+    expect(screen.getByText('Archived firm — no recent public moves.')).toBeInTheDocument()
+    noneRetiredView.unmount()
+  })
+
+  it('links challenge and inbox rival names to directory profiles', () => {
+    hoisted.useRivals.mockReturnValue({
+      data: {
+        ...rivalsResponse,
+        challenges: [
+          {
+            id: 'ch_1',
+            rival_id: 'firm_0001',
+            template_id: 'tpl',
+            name: 'Profit race',
+            description: 'Out-earn your rival.',
+            status: 'offered',
+            objective_kind: 'realized_profit',
+            target_count: 1,
+            current_value: 0,
+            required_value: 1,
+            rival_progress_value: 0,
+            sponsor: 'House',
+            rewards: [],
+            created_at_ms: 1_700_000_000_000,
+            accepted_at_ms: null,
+            ends_at_ms: null,
+            can_accept: true,
+            can_claim: false,
+            progress_bps: 0,
+          },
+        ],
+        inbox: [
+          {
+            id: 1,
+            rival_id: 'firm_0001',
+            subject: 'Challenge accepted',
+            body: 'Let us trade.',
+            at_ms: 1_700_000_000_000,
+            read: false,
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+    renderTab()
+    const profileLinks = screen.getAllByRole('link', {
+      name: 'Open agent profile for Aurora Capital',
+    })
+    expect(profileLinks).toHaveLength(3)
+    for (const link of profileLinks) {
+      expect(link).toHaveAttribute('href', '/directory/firm_0001')
+    }
   })
 
   it('renders rival profile modal with real server-derived public ledger values and links', () => {

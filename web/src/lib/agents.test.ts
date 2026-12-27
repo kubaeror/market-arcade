@@ -6,6 +6,7 @@ import {
   agentNoActivityCopy,
   agentStatusLabel,
   agentStatusTone,
+  firstSharedMoveCopy,
   isActiveAgentStatus,
   publicFirmLedger,
   rivalNoPrintsCopy,
@@ -74,13 +75,21 @@ describe('agent presentation helpers', () => {
     expect(rivalNoSharedSkuCopy('former')).toBe('No shared tape activity on record.')
   })
 
+  it('maps first_shared_move direction enum values to public copy (never SKUs)', () => {
+    expect(firstSharedMoveCopy('profile')).toBe('You moved first on a shared SKU.')
+    expect(firstSharedMoveCopy('rival')).toBe('Rival moved first on a shared SKU.')
+    expect(firstSharedMoveCopy('none')).toBeNull()
+    expect(firstSharedMoveCopy('crate-4090_stack')).toBeNull()
+    expect(firstSharedMoveCopy(undefined)).toBeNull()
+  })
+
   it('derives recent move copy without claiming archived firms are merely waiting', () => {
     expect(
       rivalRecentMoveCopy({
         status: 'active',
         prints: 3,
         latestSubject: 'Bought 4 cases',
-        firstSharedMove: '',
+        firstSharedMove: 'profile',
       }),
     ).toBe('Bought 4 cases')
     expect(
@@ -88,9 +97,33 @@ describe('agent presentation helpers', () => {
         status: 'active',
         prints: 3,
         latestSubject: '',
-        firstSharedMove: 'CS20 Case',
+        firstSharedMove: 'profile',
       }),
-    ).toBe('First shared tape move: CS20 Case')
+    ).toBe('You moved first on a shared SKU.')
+    expect(
+      rivalRecentMoveCopy({
+        status: 'active',
+        prints: 3,
+        latestSubject: '',
+        firstSharedMove: 'rival',
+      }),
+    ).toBe('Rival moved first on a shared SKU.')
+    expect(
+      rivalRecentMoveCopy({
+        status: 'active',
+        prints: 3,
+        latestSubject: '',
+        firstSharedMove: 'none',
+      }),
+    ).toBe('Recent public activity on the tape.')
+    expect(
+      rivalRecentMoveCopy({
+        status: 'active',
+        prints: 3,
+        latestSubject: '',
+        firstSharedMove: 'crate-4090_stack',
+      }),
+    ).toBe('Recent public activity on the tape.')
     expect(
       rivalRecentMoveCopy({
         status: 'active',
@@ -112,7 +145,7 @@ describe('agent presentation helpers', () => {
         status: 'retired',
         prints: 0,
         latestSubject: '',
-        firstSharedMove: '',
+        firstSharedMove: 'none',
       }),
     ).toBe('Archived firm — no recent public moves.')
     expect(
