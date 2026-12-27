@@ -220,6 +220,29 @@ fn game_config_validation_propagates_simulation_validation() {
 }
 
 #[test]
+fn game_config_validates_calendar_and_league_season_alignment() {
+    let bundle = parse_content(&content_texts()).expect("committed content parses");
+    let mut config = bundle.config.clone();
+    assert_eq!(
+        config.simulation.calendar.season_days,
+        u16::from(config.leagues.season_weeks) * 7
+    );
+    config.validate().expect("committed aligned config valid");
+
+    config.simulation.calendar.season_days = 49;
+    let err = config
+        .validate()
+        .expect_err("mismatched calendar/league season length rejected");
+    assert!(err.to_string().contains("season_days"), "{err}");
+
+    config.simulation.calendar.season_days = 28;
+    config.leagues.season_weeks = 4;
+    config
+        .validate()
+        .expect("aligned 4-week / 28-day seasons valid");
+}
+
+#[test]
 fn population_band_validation_rejects_unknown_missing_and_oversized_bands() {
     let mut config = SimulationConfig::default();
     config

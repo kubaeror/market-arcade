@@ -458,15 +458,19 @@ until T48/T61; game demand and optional P1/P2 surfaces stay disabled.
   `max_burst_actions_per_tick`. Multipliers clamp to 1..=50000 bps. T48/T55
   scheduler integration shortens due cadences only on high-activity windows,
   adds burst budget only up to `agent_actions_per_tick`/configured caps and
-  never reduces fairness floor/budgets; T54 demand scores and read hooks use
-  the same pure per-tick multiplier. Disabled `enabled=false` returns neutral
+  never reduces fairness floor/budgets; T54 demand scores (craft and Games
+  paths, public scoring hooks at tick boundary `(tick_index + 1) * tick_ms`)
+  and read hooks use the same pure per-tick multiplier. Disabled
+  `enabled=false` returns neutral
   10000 bps, no bursts and leaves scheduler behavior at T48 baseline. Seasons
   expose deterministic rotation/title/theme/campaign metadata (56 days =
   8 league weeks alignment); league views carry `current_season` and bounded
   `season_narratives` archive (max 16), with `season_title` on trophies.
   Calendar/burst state is derived per tick from config, seed and game time
   (not persisted), so x1/x1000/chunked catch-up schedules and fingerprints
-  match for the same game time.
+  match for the same game time. `GameConfig::validate` enforces
+  `calendar.season_days == leagues.season_weeks * 7` (default 56 = 8*7) so
+  league season narrative bounds and calendar season metadata stay aligned.
 - `narratives_enabled`: true (tests/configs can disable).
 - `order_profile` (T38): `advanced_orders_enabled`, `pegged_orders_enabled`,
   `stop_orders_enabled`, `trailing_stop_enabled` all false default;

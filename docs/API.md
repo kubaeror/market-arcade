@@ -6863,7 +6863,8 @@ spans a day boundary) and rendered by the Newsroom front page.
 
 `seasonality` (T55) is a pure read model derived from game time/config/seed:
 `weekday_index` is fixed-epoch Monday=0..Sunday=6, `bucket_index` splits the
-day into `buckets_per_day` deterministic buckets with 18:00–22:59 peak,
+day into `buckets_per_day` deterministic buckets with peak membership by bucket
+midpoint in 18:00–22:59,
 `archetype_multipliers_bps`/`venue_multipliers_bps` expose bounded
 per-archetype/venue activity multipliers, `active_burst`/`bursts_today`
 expose deterministic daily event/campaign burst windows capped by

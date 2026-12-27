@@ -1314,7 +1314,7 @@ impl World {
         let scheduler_budget_bps = semantics.scheduler_action_budget_bps(speed);
         let calendar_view = self.calendar_activity_view(now_ms);
         let calendar_activity_multiplier_bps =
-            self.calendar_activity_multiplier_bps(now_ms, None, None);
+            self.calendar_activity_multiplier_from_view(&calendar_view, None, None);
         let calendar_base_multiplier = calendar_view.base_activity_multiplier_bps.max(1);
         let scaled_total = usize::try_from(
             semantics.scaled_scheduler_budget(config.agent_actions_per_tick, speed),
@@ -1470,8 +1470,8 @@ impl World {
                 let primary_venue = Self::primary_venue_for(&firm.archetype);
                 let primary_base_due =
                     self.primary_cadence_due(&firm_id, &firm.archetype, tick_index);
-                let primary_activity = self.calendar_activity_multiplier_bps(
-                    now_ms,
+                let primary_activity = self.calendar_activity_multiplier_from_view(
+                    &calendar_view,
                     Some(&firm.archetype),
                     Some(primary_venue.as_str()),
                 );
@@ -1521,8 +1521,8 @@ impl World {
                                 continue;
                             }
                             let base_due = Self::venue_due(&firm_id, venue, tick_index);
-                            let activity = self.calendar_activity_multiplier_bps(
-                                now_ms,
+                            let activity = self.calendar_activity_multiplier_from_view(
+                                &calendar_view,
                                 Some(&firm.archetype),
                                 Some(venue.as_str()),
                             );

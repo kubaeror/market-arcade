@@ -204,7 +204,18 @@ impl GameConfig {
         self.promos.validate()?;
         self.booms.validate()?;
         self.armory.validate()?;
-        self.simulation.validate()
+        self.simulation.validate()?;
+        // T55 league season narrative bounds and calendar seasons share one
+        // game-day timeline; keep the configurable season lengths aligned.
+        let league_season_days = u64::from(self.leagues.season_weeks.max(1)) * 7;
+        if u64::from(self.simulation.calendar.season_days) != league_season_days
+            || self.leagues.season_weeks == 0
+        {
+            return Err(invalid_config(
+                "simulation.calendar.season_days must equal leagues.season_weeks * 7",
+            ));
+        }
+        Ok(())
     }
 
     /// Returns the profile for `difficulty`, falling back to a validation

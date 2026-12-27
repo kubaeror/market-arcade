@@ -318,7 +318,8 @@ impl World {
 }
 
 /// Maximum stable timezone-independent activity multiplier (5x).
-pub const MAX_ACTIVITY_MULTIPLIER_BPS: i64 = 50_000;
+pub const MAX_ACTIVITY_MULTIPLIER_BPS: i64 =
+    domain::content::config::MAX_CALENDAR_MULTIPLIER_BPS.cast_signed();
 /// Game-hour start of the deterministic peak bucket window (18:00).
 const PEAK_START_HOUR: u32 = 18;
 /// Game-hour end (exclusive) of the deterministic peak bucket window (23:00).
@@ -594,9 +595,16 @@ fn calendar_bucket_index(now_ms: i64, buckets_per_day: u8) -> u8 {
 }
 
 fn calendar_bucket_is_peak(bucket_index: u8, buckets_per_day: u8) -> bool {
-    let buckets = u32::from(buckets_per_day.max(1));
-    let hour = u32::from(bucket_index).saturating_mul(24) / buckets.min(24);
-    (PEAK_START_HOUR..PEAK_END_HOUR).contains(&hour)
+    let buckets = i128::from(buckets_per_day.max(1));
+    // Bucket midpoint hour determines peak membership; this matches exact
+    // hourly buckets and avoids counting the last coarse (e.g. 22:00-24:00)
+    // bucket as peak when its midpoint is 23:00.
+    let center_num = (i128::from(bucket_index) * 2 + 1) * i128::from(DAY_MS);
+    let peak_start_ms = i64::from(PEAK_START_HOUR) * 3_600_000;
+    let peak_end_ms = i64::from(PEAK_END_HOUR) * 3_600_000;
+    let peak_start_num = buckets * 2 * i128::from(peak_start_ms);
+    let peak_end_num = buckets * 2 * i128::from(peak_end_ms);
+    center_num >= peak_start_num && center_num < peak_end_num
 }
 
 fn season_phase_calendar_bps(now_ms: i64, season_days: u64) -> (u64, u64, i64) {
@@ -630,9 +638,17 @@ fn fnv1a_calendar(mut hash: u64, bytes: &[u8]) -> u64 {
 
 fn schedule_fingerprint_from_view(seed: u64, view: &CalendarActivityView) -> String {
     let mut hash = 0xCBF2_9CE4_8422_2325u64;
-    hash = fnv1a_calendar(hash, b"market-arcade-calendar-v1");
+    hash = fnv1a_calendar(hash, b"market-arcade-calendar-v2");
     hash = fnv1a_calendar(hash, &seed.to_le_bytes());
-    hash = fnv1a_calendar(hash, &[u8::from(view.enabled)]);
+    hash = fnv1a_calendar(
+        hash,
+        &[
+            u8::from(view.enabled),
+            u8::from(view.is_weekend),
+            u8::from(view.is_peak),
+            u8::from(view.campaign_active),
+        ],
+    );
     for value in [
         view.day_index,
         u64::from(view.weekday_index),
@@ -655,6 +671,24 @@ fn schedule_fingerprint_from_view(seed: u64, view: &CalendarActivityView) -> Str
         view.base_activity_multiplier_bps,
         view.activity_multiplier_bps,
     ] {
+        hash = fnv1a_calendar(hash, &value.to_le_bytes());
+    }
+    for campaign in &view.active_campaigns {
+        hash = fnv1a_calendar(hash, &[1]);
+        hash = fnv1a_calendar(hash, campaign.as_bytes());
+    }
+    for kind in &view.active_event_kinds {
+        hash = fnv1a_calendar(hash, &[2]);
+        hash = fnv1a_calendar(hash, kind.as_bytes());
+    }
+    for (archetype, value) in &view.archetype_multipliers_bps {
+        hash = fnv1a_calendar(hash, &[3]);
+        hash = fnv1a_calendar(hash, archetype.as_bytes());
+        hash = fnv1a_calendar(hash, &value.to_le_bytes());
+    }
+    for (venue, value) in &view.venue_multipliers_bps {
+        hash = fnv1a_calendar(hash, &[4]);
+        hash = fnv1a_calendar(hash, venue.as_bytes());
         hash = fnv1a_calendar(hash, &value.to_le_bytes());
     }
     if let Some(burst) = &view.active_burst {
@@ -756,7 +790,8 @@ impl World {
             .into_iter()
             .take(MAX_ACTIVE_EVENTS_VIEW)
             .collect();
-        let campaign_active = !active_campaigns.is_empty() || !active_event_kinds.is_empty();
+        let campaign_active =
+            cfg.enabled && (!active_campaigns.is_empty() || !active_event_kinds.is_empty());
         let campaign_bonus_bps = if campaign_active && cfg.enabled {
             i64::try_from(cfg.peak_activity_multiplier_bps.saturating_sub(10_000))
                 .unwrap_or(0)
@@ -892,12 +927,12 @@ impl World {
         view
     }
 
-    /// Effective activity multiplier in bps for `now_ms`, optional archetype
-    /// and optional venue. Disabled config always returns neutral 10 000 bps.
+    /// Effective activity multiplier derived from an already-built per-tick
+    /// `CalendarActivityView` without rebuilding maps/lists/fingerprint.
     #[must_use]
-    pub fn calendar_activity_multiplier_bps(
+    pub(crate) fn calendar_activity_multiplier_from_view(
         &self,
-        now_ms: i64,
+        view: &CalendarActivityView,
         archetype: Option<&str>,
         venue: Option<&str>,
     ) -> i64 {
@@ -905,7 +940,6 @@ impl World {
         if !cfg.enabled {
             return 10_000;
         }
-        let view = self.calendar_activity_view(now_ms);
         let factors = CalendarFactors {
             is_weekend: view.is_weekend,
             is_peak: view.is_peak,
@@ -925,6 +959,23 @@ impl World {
                 .map_or(0, |burst| burst.bonus_bps),
         };
         compute_activity_multiplier(cfg, factors, archetype, venue)
+    }
+
+    /// Effective activity multiplier in bps for `now_ms`, optional archetype
+    /// and optional venue. Disabled config always returns neutral 10 000 bps.
+    #[must_use]
+    pub fn calendar_activity_multiplier_bps(
+        &self,
+        now_ms: i64,
+        archetype: Option<&str>,
+        venue: Option<&str>,
+    ) -> i64 {
+        let cfg = &self.rules.simulation.calendar;
+        if !cfg.enabled {
+            return 10_000;
+        }
+        let view = self.calendar_activity_view(now_ms);
+        self.calendar_activity_multiplier_from_view(&view, archetype, venue)
     }
 
     /// T43/T50 read hook: effective calendar activity multiplier for an active

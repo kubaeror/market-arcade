@@ -104,6 +104,33 @@ fn calendar_epoch_helpers_are_fixed_and_disabled_config_is_neutral() {
             .all(|v| *v == 10_000)
     );
     assert!(view.venue_multipliers_bps.values().all(|v| *v == 10_000));
+
+    // Even with an active event, disabled calendar reports no active campaign.
+    let mut disabled_with_event = schedule_world_with(730, T0, 1, |config| {
+        config.simulation.calendar.enabled = false;
+    });
+    let _ = disabled_with_event
+        .trigger_event_template("evt_capsule_flood", "t55-disabled", T0)
+        .expect("event");
+    let disabled_event_view = disabled_with_event.calendar_activity_view(T0);
+    assert!(!disabled_event_view.enabled);
+    assert!(
+        !disabled_event_view.campaign_active,
+        "disabled calendar must not report campaign_active: {disabled_event_view:?}"
+    );
+    assert_eq!(disabled_event_view.activity_multiplier_bps, 10_000);
+
+    // Coarse buckets use midpoint semantics for the 18:00-22:59 peak window.
+    let coarse = schedule_world_with(730, T0, 1, |config| {
+        config.simulation.calendar.buckets_per_day = 12;
+    });
+    let evening = coarse.calendar_activity_view(T0 + 20 * 3_600_000);
+    let late = coarse.calendar_activity_view(T0 + 22 * 3_600_000);
+    assert!(evening.is_peak, "20:00 in 12-bucket day is inside peak");
+    assert!(
+        !late.is_peak,
+        "22:00-24:00 bucket midpoint 23:00 is outside 18:00-22:59 peak"
+    );
 }
 
 #[test]
@@ -206,6 +233,11 @@ fn casual_and_collector_activity_is_higher_on_weekend_evening_and_campaigns() {
     );
     assert!(boosted > base_world);
     assert!(boosted <= 50_000);
+    assert_ne!(
+        world.calendar_schedule_fingerprint(weekend_evening),
+        overridden.calendar_schedule_fingerprint(weekend_evening),
+        "override map changes must move the schedule fingerprint"
+    );
 
     // T43/T50 agent read hook uses the same pure per-archetype/venue multiplier.
     let mut hook_world = schedule_world_with(731, T0, 1, |_| {});
@@ -261,6 +293,11 @@ fn burst_schedule_respects_daily_caps_and_campaign_windows() {
     assert!(active.campaign_active);
     assert!(active.bursts_today <= active.max_bursts_per_day);
     assert!(active.bursts_today >= view.bursts_today);
+    assert_ne!(
+        world.calendar_schedule_fingerprint(T0),
+        with_event.calendar_schedule_fingerprint(T0),
+        "active event/campaign state must move the schedule fingerprint"
+    );
 }
 
 #[test]
@@ -357,13 +394,36 @@ fn x1_x1000_and_chunked_catchup_share_calendar_schedule_and_fingerprints() {
             x1.calendar_activity_view(now),
             x1000.calendar_activity_view(now)
         );
+        x1.advance_ticks(1);
+        x1000.advance_ticks(1);
+        let stats_x1_tick = x1.bot_scheduler_last_tick_stats();
+        let stats_x1000_tick = x1000.bot_scheduler_last_tick_stats();
+        assert_eq!(
+            stats_x1_tick.calendar_activity_multiplier_bps,
+            stats_x1000_tick.calendar_activity_multiplier_bps,
+            "per-tick calendar multiplier must match x1 vs x1000 at tick {tick}"
+        );
+        assert_eq!(
+            stats_x1_tick.calendar_season_index,
+            stats_x1000_tick.calendar_season_index
+        );
+        assert_eq!(
+            stats_x1_tick.calendar_burst_active,
+            stats_x1000_tick.calendar_burst_active
+        );
+        assert_eq!(
+            stats_x1_tick.calendar_burst_actions_cap,
+            stats_x1000_tick.calendar_burst_actions_cap
+        );
+        assert_eq!(
+            x1.calendar_schedule_fingerprint(x1.world_time_ms),
+            x1000.calendar_schedule_fingerprint(x1000.world_time_ms)
+        );
     }
 
-    x1.advance_ticks(24);
     chunked.advance_ticks(5);
     chunked.advance_ticks(7);
     chunked.advance_ticks(12);
-    x1000.advance_ticks(24);
 
     assert_eq!(
         normalize_revision_snapshot(&x1),
@@ -425,6 +485,10 @@ fn league_season_metadata_titles_and_archive_are_deterministic_and_bounded() {
     assert_eq!(
         view.current_season.season_index,
         season_index(view.current_season.start_ms, 56)
+    );
+    assert_eq!(
+        view.current_season.season_days,
+        u64::from(view.season_weeks) * 7
     );
     assert!(view.current_season.rotation_index < 4);
     assert_eq!(view.season_narratives.len(), view.seasons.len());
@@ -509,6 +573,15 @@ fn calendar_read_model_has_no_persisted_state_and_remains_bounded() {
     let view = world.calendar_activity_view(world.world_time_ms);
     assert_eq!(view.archetype_multipliers_bps.len(), 8);
     assert_eq!(view.venue_multipliers_bps.len(), 12);
+    let venues: Vec<&str> = engine::sim::bots::BotVenue::ALL
+        .iter()
+        .map(|venue| venue.as_str())
+        .collect();
+    assert_eq!(
+        venues,
+        domain::content::config::CALENDAR_VENUE_IDS.to_vec(),
+        "engine venue keys and domain calendar allowlist must not drift"
+    );
     assert!(view.active_campaigns.len() <= 8);
     assert!(view.active_event_kinds.len() <= 16);
 }

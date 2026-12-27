@@ -951,6 +951,67 @@ fn npc_game_demand_scores_respond_to_ev_price_regime_and_config_deterministicall
 }
 
 #[test]
+fn game_demand_calendar_multiplier_uses_tick_boundary_end_time() {
+    let (mut world, _profile) = full_world_at(T0);
+    let actor = "bot_npc_calendar_boundary";
+    add_agent(
+        &mut world,
+        "firm_npc_calendar_boundary",
+        actor,
+        "casual_cohort",
+        50_000_000,
+        "active",
+    );
+    configure_enabled_demand(&mut world);
+
+    let tick_ms = world.rules.tick_ms.max(1);
+    let peak_end_ms = T0 + 18 * 3_600_000;
+    let peak_tick = u64::try_from(peak_end_ms.div_euclid(tick_ms)).unwrap_or(0) - 1;
+    assert_eq!(
+        i64::try_from(peak_tick + 1).unwrap_or(0) * tick_ms,
+        peak_end_ms,
+        "tick_index maps to tick_end = (tick_index + 1) * tick_ms"
+    );
+    let peak_multiplier = world
+        .game_demand_calendar_multiplier_bps(actor, peak_tick)
+        .expect("peak calendar multiplier");
+    assert_eq!(
+        peak_multiplier,
+        world.calendar_activity_multiplier_bps(peak_end_ms, Some("casual_cohort"), Some("games")),
+        "Games demand hook must evaluate seasonality at tick_end_ms"
+    );
+
+    let offpeak_tick = peak_tick - 1;
+    let offpeak_end_ms = peak_end_ms - tick_ms;
+    let offpeak_multiplier = world
+        .game_demand_calendar_multiplier_bps(actor, offpeak_tick)
+        .expect("offpeak calendar multiplier");
+    assert_eq!(
+        offpeak_multiplier,
+        world.calendar_activity_multiplier_bps(
+            offpeak_end_ms,
+            Some("casual_cohort"),
+            Some("games")
+        )
+    );
+    assert!(
+        peak_multiplier > offpeak_multiplier,
+        "18:00 peak bucket must beat 17:55 offpeak bucket"
+    );
+
+    let peak_score = world
+        .game_demand_score_bps(actor, "case_open", peak_tick)
+        .expect("peak score");
+    let peak_score_explicit = world
+        .game_demand_score_bps_at(actor, "case_open", peak_tick, peak_end_ms)
+        .expect("explicit-time score");
+    assert_eq!(
+        peak_score, peak_score_explicit,
+        "public tick hook must use tick_end_ms consistently with explicit game time"
+    );
+}
+
+#[test]
 fn npc_game_demand_fresh_sim_runs_real_economy_paths_with_caps_and_conservation() {
     let (mut world, profile) = full_world_at(T0);
     let agents = [

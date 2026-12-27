@@ -224,16 +224,44 @@ impl World {
         &self.bots.game_demand.metrics
     }
 
+    /// Tick-boundary end timestamp for `tick_index` (`(tick_index + 1) * tick_ms`),
+    /// matching the scheduler's `now_ms = tick_end_ms` convention.
+    #[must_use]
+    pub fn game_demand_tick_end_ms(&self, tick_index: u64) -> i64 {
+        i64::try_from(tick_index.saturating_add(1))
+            .unwrap_or(i64::MAX)
+            .saturating_mul(self.rules.tick_ms.max(1))
+    }
+
     /// Deterministic NPC demand score in bps for `actor_id` / action key at
-    /// `tick_index`. Returns `None` when `simulation.game_demand.enabled` is
-    /// false or the actor/action is unknown. This is a read-only diagnostic
-    /// hook (T50/T58/T54 tests); it never mutates the world.
+    /// tick boundary `tick_index` (`now_ms = (tick_index + 1) * tick_ms`).
+    /// Returns `None` when `simulation.game_demand.enabled` is false or the
+    /// actor/action is unknown. Read-only diagnostic hook (T50/T58/T54).
     #[must_use]
     pub fn game_demand_score_bps(
         &self,
         actor_id: &str,
         action: &str,
         tick_index: u64,
+    ) -> Option<i64> {
+        self.game_demand_score_bps_at(
+            actor_id,
+            action,
+            tick_index,
+            self.game_demand_tick_end_ms(tick_index),
+        )
+    }
+
+    /// Deterministic NPC demand score with explicit game time `now_ms`
+    /// (normally the tick boundary end passed by the scheduler/action hooks).
+    /// Returns `None` when game demand is disabled or actor/action is unknown.
+    #[must_use]
+    pub fn game_demand_score_bps_at(
+        &self,
+        actor_id: &str,
+        action: &str,
+        tick_index: u64,
+        now_ms: i64,
     ) -> Option<i64> {
         if !self.rules.simulation.game_demand.enabled {
             return None;
@@ -246,7 +274,31 @@ impl World {
             return None;
         }
         let hot = self.bots.hot_skus.clone();
-        Some(self.compute_game_demand_score(firm, action, tick_index, &hot))
+        Some(self.compute_game_demand_score(firm, action, tick_index, now_ms, &hot))
+    }
+
+    /// Calendar activity multiplier actually used by the Games demand path for
+    /// `actor_id` at tick boundary `tick_index` (`now_ms = tick_end_ms`).
+    #[must_use]
+    pub fn game_demand_calendar_multiplier_bps(
+        &self,
+        actor_id: &str,
+        tick_index: u64,
+    ) -> Option<i64> {
+        if !self.rules.simulation.game_demand.enabled {
+            return None;
+        }
+        let actor = self.resolve_game_actor(actor_id).ok()?;
+        let firm_id = actor.firm_id?;
+        let firm = self.bots.bots.get(&firm_id)?;
+        if !firm.is_active() {
+            return None;
+        }
+        Some(self.calendar_activity_multiplier_bps(
+            self.game_demand_tick_end_ms(tick_index),
+            Some(&firm.archetype),
+            Some("games"),
+        ))
     }
 
     fn demand_attention_bonus(&self, firm: &BotFirm, skus: &[String]) -> i64 {
@@ -781,11 +833,13 @@ impl World {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn compute_game_demand_score(
         &self,
         firm: &BotFirm,
         action: GameDemandAction,
         tick: u64,
+        now_ms: i64,
         hot: &[String],
     ) -> i64 {
         let cfg = &self.rules.simulation.game_demand;
@@ -824,10 +878,6 @@ impl World {
             score = mul_div_sat(score, attention_factor, 10_000);
             score = mul_div_sat(score, risk_factor, 10_000);
         }
-        let tick_ms = self.rules.tick_ms.max(1);
-        let now_ms = i64::try_from(tick)
-            .unwrap_or(i64::MAX)
-            .saturating_mul(tick_ms);
         let calendar_multiplier =
             self.calendar_activity_multiplier_bps(now_ms, Some(&firm.archetype), Some("games"));
         score = mul_div_sat(score, calendar_multiplier, 10_000);
@@ -960,9 +1010,10 @@ impl World {
         firm: &BotFirm,
         action: GameDemandAction,
         tick: u64,
+        now_ms: i64,
         hot: &[String],
     ) -> i64 {
-        self.compute_game_demand_score(firm, action, tick, hot)
+        self.compute_game_demand_score(firm, action, tick, now_ms, hot)
     }
 
     /// Single shared unboxer/alchemist primary craft cycle entry point.
@@ -996,7 +1047,8 @@ impl World {
         tick: u64,
         now_ms: i64,
     ) {
-        let score = self.demand_action_score(firm, GameDemandAction::ContainerOpen, tick, hot);
+        let score =
+            self.demand_action_score(firm, GameDemandAction::ContainerOpen, tick, now_ms, hot);
         if score <= 0 {
             self.record_gated_skip();
             return;
@@ -1039,7 +1091,7 @@ impl World {
     }
 
     fn demand_craft_tradeup_action(&mut self, firm: &BotFirm, tick: u64, now_ms: i64) {
-        let score = self.demand_action_score(firm, GameDemandAction::TradeUp, tick, &[]);
+        let score = self.demand_action_score(firm, GameDemandAction::TradeUp, tick, now_ms, &[]);
         if score <= 0 {
             self.record_gated_skip();
             return;
@@ -1070,7 +1122,8 @@ impl World {
     }
 
     fn demand_craft_sticker_action(&mut self, firm: &BotFirm, tick: u64, now_ms: i64) {
-        let score = self.demand_action_score(firm, GameDemandAction::StickerCraft, tick, &[]);
+        let score =
+            self.demand_action_score(firm, GameDemandAction::StickerCraft, tick, now_ms, &[]);
         if score <= 0 {
             self.record_gated_skip();
             return;
@@ -1102,7 +1155,8 @@ impl World {
     }
 
     fn demand_craft_scrape_action(&mut self, firm: &BotFirm, tick: u64, now_ms: i64) {
-        let score = self.demand_action_score(firm, GameDemandAction::StickerScrape, tick, &[]);
+        let score =
+            self.demand_action_score(firm, GameDemandAction::StickerScrape, tick, now_ms, &[]);
         if score <= 0 {
             self.record_gated_skip();
             return;
@@ -1153,7 +1207,8 @@ impl World {
             crate::progression::state::PlayerArmoryState::active_pass_count,
         );
         let max_passes = usize::from(self.rules.armory.max_active_passes.max(1));
-        let pass_score = self.demand_action_score(&firm, GameDemandAction::ArmoryPass, tick, &[]);
+        let pass_score =
+            self.demand_action_score(&firm, GameDemandAction::ArmoryPass, tick, now_ms, &[]);
         if pass_score > 0
             && active_passes < max_passes
             && balance >= price.saturating_add(5_000)
@@ -1189,8 +1244,13 @@ impl World {
                 .find(|offer| i64::try_from(offer.cost_credits).unwrap_or(i64::MAX) <= credits)
                 .cloned()
             {
-                let redeem_score =
-                    self.demand_action_score(&firm, GameDemandAction::ArmoryRedeem, tick, &[]);
+                let redeem_score = self.demand_action_score(
+                    &firm,
+                    GameDemandAction::ArmoryRedeem,
+                    tick,
+                    now_ms,
+                    &[],
+                );
                 let credit_value = crate::progression::armory::armory_credit_value_cents(self);
                 let redemption_value = i64::try_from(offer.cost_credits)
                     .unwrap_or(i64::MAX)
@@ -1333,7 +1393,7 @@ impl World {
         now_ms: i64,
         hot: &[String],
     ) -> Option<bool> {
-        let score = self.demand_action_score(firm, GameDemandAction::CaseOpen, tick, hot);
+        let score = self.demand_action_score(firm, GameDemandAction::CaseOpen, tick, now_ms, hot);
         if score <= 0 {
             self.record_gated_skip();
             return None;
@@ -1399,7 +1459,7 @@ impl World {
         tick: u64,
         now_ms: i64,
     ) -> Option<bool> {
-        let score = self.demand_action_score(firm, GameDemandAction::Battle, tick, &[]);
+        let score = self.demand_action_score(firm, GameDemandAction::Battle, tick, now_ms, &[]);
         if score <= 0 {
             self.record_gated_skip();
             return None;
@@ -1454,7 +1514,7 @@ impl World {
         tick: u64,
         now_ms: i64,
     ) -> Option<bool> {
-        let score = self.demand_action_score(firm, GameDemandAction::Upgrader, tick, &[]);
+        let score = self.demand_action_score(firm, GameDemandAction::Upgrader, tick, now_ms, &[]);
         if score <= 0 {
             self.record_gated_skip();
             return None;
@@ -1653,6 +1713,12 @@ impl World {
             return None;
         }
         let hot = self.bots.hot_skus.clone();
-        Some(self.compute_game_demand_score(firm, action, tick_index, &hot))
+        Some(self.compute_game_demand_score(
+            firm,
+            action,
+            tick_index,
+            self.game_demand_tick_end_ms(tick_index),
+            &hot,
+        ))
     }
 }
