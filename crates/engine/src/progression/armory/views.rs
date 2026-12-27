@@ -120,9 +120,11 @@ impl World {
         let index = current_rotation_index(self);
         let started = current_rotation_start_ms(self);
         let span = super::super::time::rotation_ms(rotation_weeks);
-        let theme = super::offers::armory_offers(self, index)
-            .first()
-            .map_or_else(|| "Armory Picks".to_string(), |offer| offer.theme.clone());
+        let theme = if super::offers::rotation_has_offers(self, index) {
+            super::offers::rotation_theme_name(index).to_string()
+        } else {
+            "Armory Picks".to_string()
+        };
         ArmoryRotationView {
             rotation_index: index,
             theme,

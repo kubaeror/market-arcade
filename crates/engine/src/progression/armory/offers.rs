@@ -76,6 +76,30 @@ fn theme_for(rotation_index: u32) -> &'static Theme {
     &THEMES[index.min(THEMES.len() - 1)]
 }
 
+/// Stable display theme for a rotation without generating the full offer set.
+pub(crate) fn rotation_theme_name(rotation_index: u32) -> &'static str {
+    theme_for(rotation_index).name
+}
+
+/// Whether `armory_offers` would generate at least one offer for the rotation.
+pub(crate) fn rotation_has_offers(world: &World, rotation_index: u32) -> bool {
+    let theme = theme_for(rotation_index);
+    let theme_has = theme.categories.iter().any(|category| {
+        world.catalog.skus_in_category(category).iter().any(|sku| {
+            world
+                .catalog
+                .sku(sku)
+                .is_some_and(|meta| world.catalog.sku_meta_is_retail_sellable(meta))
+        })
+    });
+    theme_has
+        || world
+            .catalog
+            .skus
+            .values()
+            .any(|meta| !meta.stackable && world.catalog.sku_meta_is_retail_sellable(meta))
+}
+
 /// Sparse current-rotation offer membership cache used by fundamental
 /// valuation/agent paths to avoid rebuilding the offer catalog per SKU.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -154,6 +178,31 @@ pub(crate) fn credit_cost(world: &World, seed_price_cents: i64) -> u64 {
     raw.clamp(min.min(max), max.max(min))
 }
 
+fn merge_sorted_sku_lists<'a>(lists: &[Vec<&'a String>]) -> Vec<&'a String> {
+    let total: usize = lists.iter().map(Vec::len).sum();
+    let mut merged = Vec::with_capacity(total);
+    let mut heads = vec![0usize; lists.len()];
+    loop {
+        let mut best: Option<usize> = None;
+        for (index, list) in lists.iter().enumerate() {
+            let Some(sku) = list.get(heads[index]) else {
+                continue;
+            };
+            if best.is_none_or(|best_index| {
+                sku.as_str() < lists[best_index][heads[best_index]].as_str()
+            }) {
+                best = Some(index);
+            }
+        }
+        let Some(index) = best else {
+            break;
+        };
+        merged.push(lists[index][heads[index]]);
+        heads[index] += 1;
+    }
+    merged
+}
+
 fn take_random(rng: &mut StreamRng, pool: &mut Vec<&String>) -> Option<String> {
     if pool.is_empty() {
         return None;
@@ -169,36 +218,33 @@ fn take_random(rng: &mut StreamRng, pool: &mut Vec<&String>) -> Option<String> {
 pub fn armory_offers(world: &World, rotation_index: u32) -> Vec<ArmoryOffer> {
     let theme = theme_for(rotation_index);
     let mut rng = StreamRng::derive(world.seed, "armory_offers", u64::from(rotation_index));
-    let mut unique: Vec<&String> = world
-        .catalog
-        .skus
-        .iter()
-        .filter(|(sku, meta)| {
-            !meta.stackable
-                && world.is_sku_retail_sellable(sku)
-                && theme
-                    .categories
-                    .iter()
-                    .any(|category| *category == meta.category)
-        })
-        .map(|(sku, _)| sku)
-        .collect();
-    let mut stackables: Vec<&String> = world
-        .catalog
-        .skus
-        .iter()
-        .filter(|(sku, meta)| {
-            meta.stackable
-                && world.is_sku_retail_sellable(sku)
-                && theme
-                    .categories
-                    .iter()
-                    .any(|category| *category == meta.category)
-        })
-        .map(|(sku, _)| sku)
-        .collect();
-    unique.sort();
-    stackables.sort();
+    let mut unique_lists: Vec<Vec<&String>> = Vec::new();
+    let mut stackable_lists: Vec<Vec<&String>> = Vec::new();
+    for category in theme.categories {
+        let mut unique_list = Vec::new();
+        let mut stackable_list = Vec::new();
+        for sku in world.catalog.skus_in_category(category) {
+            let Some(meta) = world.catalog.sku(sku) else {
+                continue;
+            };
+            if !world.catalog.sku_meta_is_retail_sellable(meta) {
+                continue;
+            }
+            if meta.stackable {
+                stackable_list.push(sku);
+            } else {
+                unique_list.push(sku);
+            }
+        }
+        if !unique_list.is_empty() {
+            unique_lists.push(unique_list);
+        }
+        if !stackable_list.is_empty() {
+            stackable_lists.push(stackable_list);
+        }
+    }
+    let mut unique = merge_sorted_sku_lists(&unique_lists);
+    let mut stackables = merge_sorted_sku_lists(&stackable_lists);
     let mut chosen_unique = Vec::new();
     for _ in 0..10 {
         if let Some(sku) = take_random(&mut rng, &mut unique) {

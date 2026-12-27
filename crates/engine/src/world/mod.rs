@@ -307,6 +307,14 @@ pub struct World {
     /// order placement (never serialized).
     #[serde(skip, default)]
     pub(crate) market_maker_requoting: bool,
+    /// Transient guard set only while replaying a tick after an in-place order
+    /// failure; orders then run on trial clones to preserve atomicity.
+    #[serde(skip, default)]
+    pub(crate) tick_safe_mode: bool,
+    /// Transient flag set once the in-place order path has started mutating
+    /// world state (used to detect partial mutation before an error).
+    #[serde(skip, default)]
+    pub(crate) order_mutation_started: bool,
 }
 
 const fn speed_one() -> u64 {

@@ -210,6 +210,22 @@ pub(crate) struct QuoteCore {
     pub best_ask_cents: Option<i64>,
 }
 
+/// Compact screener quote fields: no sparkline/high/low history; only the
+/// values rendered/filtered by the Screener read model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenerQuoteCore {
+    pub reference_price_cents: i64,
+    pub fvm_cents: i64,
+    pub confidence_bps: i64,
+    pub best_bid_cents: Option<i64>,
+    pub best_ask_cents: Option<i64>,
+    pub spread_bps: Option<i64>,
+    pub change_24h_bps: Option<i64>,
+    pub change_7d_bps: Option<i64>,
+    pub volume_24h_qty: u64,
+    pub volume_24h_gross_cents: i64,
+}
+
 /// Minimal price fields for all-SKU list/scan read models: reference, FVM,
 /// executable top-of-book and stored 24h volume (no derived candle stats or
 /// sparkline history). Used to avoid computing dozens of derived samples per
@@ -361,6 +377,110 @@ impl crate::world::World {
             best_ask_cents: best_ask,
             volume_24h_qty,
             volume_24h_gross_cents,
+        })
+    }
+
+    /// Full screener row quote without sparkline/high/low derived samples.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WorldError::InvalidSku`] for unknown SKUs.
+    pub fn quote_screener_core_with_book(
+        &self,
+        sku: &str,
+        viewer: Option<&str>,
+        books: &valuation::TopOfBookSnapshot,
+    ) -> Result<ScreenerQuoteCore, WorldError> {
+        let derived = self.derived_market_state(sku)?;
+        let state = self.market.skus.get(sku);
+        let (fvm_cents, confidence_bps, mut best_bid, mut best_ask) =
+            valuation::fvm_and_public_book_for_viewer_with_book_derived(
+                &self.market,
+                sku,
+                viewer,
+                &derived,
+                &self.rules.valuation,
+                books,
+            )?;
+        if self.liquidity_executable_enabled() {
+            let (derived_bid, derived_ask) = self.derived_best_bid_ask(sku, viewer);
+            best_bid = match (best_bid, derived_bid) {
+                (Some(real), Some(derived)) => Some(real.max(derived)),
+                (None, derived) => derived,
+                (real, None) => real,
+            };
+            best_ask = match (best_ask, derived_ask) {
+                (Some(real), Some(derived)) => Some(real.min(derived)),
+                (None, derived) => derived,
+                (real, None) => real,
+            };
+        }
+        let (_, spread_bps) = mid_and_spread(best_bid, best_ask);
+        let tick_ms = self.rules.tick_ms.max(1);
+        let current_tick = u64::try_from(self.world_time_ms.div_euclid(tick_ms)).unwrap_or(0);
+        let ticks_per_day = u64::try_from((86_400_000i64 / tick_ms).max(1)).unwrap_or(288);
+        let quote_stats = if let Some(state) = state
+            && (!state.candles.is_empty() || !state.daily_candles.is_empty())
+        {
+            compute_quote_stats(state, current_tick, ticks_per_day, false)
+        } else {
+            self.derived_screener_stats(sku, current_tick, ticks_per_day)?
+        };
+        Ok(ScreenerQuoteCore {
+            reference_price_cents: derived.reference_cents,
+            fvm_cents,
+            confidence_bps,
+            best_bid_cents: best_bid,
+            best_ask_cents: best_ask,
+            spread_bps,
+            change_24h_bps: quote_stats.change_24h_bps,
+            change_7d_bps: quote_stats.change_7d_bps,
+            volume_24h_qty: quote_stats.volume_24h_qty,
+            volume_24h_gross_cents: quote_stats.volume_24h_gross_cents,
+        })
+    }
+
+    fn derived_screener_stats(
+        &self,
+        sku: &str,
+        current_tick: u64,
+        ticks_per_day: u64,
+    ) -> Result<QuoteStats, WorldError> {
+        let tick_ms = self.rules.tick_ms.max(1);
+        let elapsed = self.world_time_ms.saturating_sub(self.created_at_ms).max(0);
+        let ticks_elapsed = u64::try_from(elapsed.div_euclid(tick_ms)).unwrap_or(0);
+        if ticks_elapsed == 0 {
+            return Ok(QuoteStats::default());
+        }
+        let current_price = self.derived_market_state(sku)?.reference_cents;
+        let price_at_tick = |tick: u64| -> Result<i64, WorldError> {
+            let at_ms = i64::try_from(tick)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(tick_ms);
+            Ok(self
+                .derived_market_state_at_world_time(sku, at_ms)?
+                .reference_cents)
+        };
+        let history_ticks = ticks_elapsed.min(ticks_per_day).max(1);
+        let baseline_tick = current_tick.saturating_sub(history_ticks);
+        let baseline = price_at_tick(baseline_tick)?.max(1);
+        let change_24h_bps = Some(mul_div_sat(
+            current_price.saturating_sub(baseline),
+            10_000,
+            baseline,
+        ));
+        let week_ticks = ticks_per_day.saturating_mul(7);
+        let history_7d = ticks_elapsed.min(week_ticks).max(1);
+        let baseline_7d = price_at_tick(current_tick.saturating_sub(history_7d))?.max(1);
+        let change_7d_bps = Some(mul_div_sat(
+            current_price.saturating_sub(baseline_7d),
+            10_000,
+            baseline_7d,
+        ));
+        Ok(QuoteStats {
+            change_24h_bps,
+            change_7d_bps,
+            ..QuoteStats::default()
         })
     }
 

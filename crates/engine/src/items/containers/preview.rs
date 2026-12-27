@@ -122,11 +122,6 @@ fn container_drop_ev_cents(
     mul_div_sat(expected, row.probability_bps.clamp(0, 10_000), 10_000)
 }
 
-fn ev_of_entry(world: &crate::world::World, row: &crate::catalog_index::DropRow) -> i64 {
-    let (normal, stattrak) = entry_estimated_value(world, row);
-    container_drop_ev_cents(normal, stattrak, row)
-}
-
 /// Shared container EV per open in cents using a caller-supplied price basis.
 ///
 /// Filters the container drop table to tradable rows exactly like preview/open
@@ -162,11 +157,34 @@ impl crate::world::World {
         profile_id: &str,
         request: &ContainerOpenRequest,
     ) -> Result<ContainerPreview, WorldError> {
-        let mut container = resolve_container(self, &request.sku)?.clone();
-        container
+        self.preview_container_open_inner(profile_id, request, true)
+    }
+
+    /// Same preview availability/EV fields as [`Self::preview_container_open`]
+    /// without materializing the per-row odds list. Used by bot decision paths
+    /// that only inspect EV/capacity, avoiding hundreds of string clones and
+    /// duplicate FVM lookups for large containers.
+    pub(crate) fn preview_container_open_ev(
+        &self,
+        profile_id: &str,
+        request: &ContainerOpenRequest,
+    ) -> Result<ContainerPreview, WorldError> {
+        self.preview_container_open_inner(profile_id, request, false)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn preview_container_open_inner(
+        &self,
+        profile_id: &str,
+        request: &ContainerOpenRequest,
+        include_odds: bool,
+    ) -> Result<ContainerPreview, WorldError> {
+        let container = resolve_container(self, &request.sku)?;
+        if !container
             .drop_table
-            .retain(|row| self.is_sku_tradable(&row.target_sku));
-        if container.drop_table.is_empty() {
+            .iter()
+            .any(|row| self.is_sku_tradable(&row.target_sku))
+        {
             return Err(WorldError::ContainerNotOpenable(container.id.clone()));
         }
         let container_qty = stack_qty(self, profile_id, &container.sku);
@@ -218,11 +236,22 @@ impl crate::world::World {
                 Err(err) => (0, possible_opens, false, Some(err.code().to_string())),
             }
         };
-        let mut odds = Vec::with_capacity(container.drop_table.len());
+        let mut odds = if include_odds {
+            Vec::with_capacity(container.drop_table.len())
+        } else {
+            Vec::new()
+        };
         let mut ev_per_open = 0i64;
         for row in &container.drop_table {
+            if !self.is_sku_tradable(&row.target_sku) {
+                continue;
+            }
             let (normal, stattrak) = entry_estimated_value(self, row);
-            ev_per_open = ev_per_open.saturating_add(ev_of_entry(self, row));
+            ev_per_open =
+                ev_per_open.saturating_add(container_drop_ev_cents(normal, stattrak, row));
+            if !include_odds {
+                continue;
+            }
             let target_meta = self.catalog.sku(&row.target_sku);
             let target_base = self.catalog.base(&row.target_base_id);
             let target_name = target_meta

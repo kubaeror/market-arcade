@@ -42,34 +42,42 @@ impl World {
     }
 
     fn prediction_category_list(&self) -> Vec<String> {
-        let mut cats: BTreeSet<String> = self
+        let mut cats: BTreeSet<&str> = self
             .catalog
-            .skus
-            .values()
-            .map(|meta| meta.category.clone())
+            .category_skus
+            .keys()
+            .map(String::as_str)
             .collect();
         for key in self.vault.category_states.keys() {
-            cats.insert(key.clone());
+            cats.insert(key.as_str());
         }
-        cats.into_iter().collect()
+        cats.into_iter().map(str::to_string).collect()
     }
 
     fn prediction_liquid_skus(&self) -> Vec<String> {
-        let mut skus: Vec<(u8, String)> = self
-            .market
-            .seeds
-            .iter()
-            .map(|(sku, seed)| {
-                let rank = match seed.liquidity_tier.as_str() {
-                    "high" => 0,
-                    "medium" => 1,
-                    _ => 2,
-                };
-                (rank, sku.clone())
-            })
-            .collect();
-        skus.sort();
-        skus.into_iter().take(80).map(|(_, sku)| sku).collect()
+        // Seeds are already sorted by SKU, so bucket by liquidity tier and
+        // take the first 80 without cloning/sorting all ~38k rows.
+        let mut buckets: [Vec<String>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        for (sku, seed) in &self.market.seeds {
+            let rank = match seed.liquidity_tier.as_str() {
+                "high" => 0,
+                "medium" => 1,
+                _ => 2,
+            };
+            if buckets[rank].len() < 80 {
+                buckets[rank].push(sku.clone());
+            }
+        }
+        let mut out = Vec::with_capacity(80);
+        for bucket in buckets {
+            for sku in bucket {
+                if out.len() >= 80 {
+                    break;
+                }
+                out.push(sku);
+            }
+        }
+        out
     }
 
     fn prediction_render_question(
@@ -108,7 +116,13 @@ impl World {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn create_prediction_market(&mut self, serial: u64, now_ms: i64) -> Option<String> {
+    fn create_prediction_market(
+        &mut self,
+        serial: u64,
+        now_ms: i64,
+        categories: &[String],
+        liquid: &[String],
+    ) -> Option<String> {
         if self.predictions.templates.is_empty() {
             return None;
         }
@@ -148,7 +162,7 @@ impl World {
         if matches!(
             template.resolve_kind.as_str(),
             "league_rank_top" | "profile_upper_half"
-        ) && (self.active_firm_profiles().is_empty() || !has_profile)
+        ) && (!self.has_active_firm_profiles() || !has_profile)
         {
             return None;
         }
@@ -208,8 +222,6 @@ impl World {
             window_end_ms: Some(resolve_at_ms),
             ..Default::default()
         };
-        let categories = self.prediction_category_list();
-        let liquid = self.prediction_liquid_skus();
         match template.resolve_kind.as_str() {
             "category_intake_state" => {
                 if categories.is_empty() {
@@ -261,11 +273,28 @@ impl World {
                     .or_else(|| Some("rumor_confirmed".to_string()));
             }
             "league_rank_top" => {
-                let mut firms: Vec<String> = self
-                    .active_firm_profiles()
-                    .into_iter()
-                    .map(|firm| firm.id)
-                    .collect();
+                let mut firms: Vec<String> = if self.bots.bots.is_empty()
+                    && self.bots.former_agents.is_empty()
+                    && !self.bots.initialized
+                {
+                    self.leagues
+                        .content
+                        .firms
+                        .iter()
+                        .filter(|firm| !self.leagues.bankrupt_firms.contains(&firm.id))
+                        .map(|firm| firm.id.clone())
+                        .collect()
+                } else {
+                    self.bots
+                        .bots
+                        .values()
+                        .filter(|bot| {
+                            bot.agent_status().is_active()
+                                && !self.leagues.bankrupt_firms.contains(&bot.id)
+                        })
+                        .map(|bot| bot.id.clone())
+                        .collect()
+                };
                 firms.sort();
                 if firms.is_empty() {
                     return None;
@@ -405,12 +434,23 @@ impl World {
     /// Ensures the configured number of active prediction markets exists.
     pub fn ensure_prediction_markets(&mut self, now_ms: i64) -> usize {
         let target = self.rules.predictions.target_active_markets();
+        if self.predictions.active_count() >= target {
+            return 0;
+        }
+        // Building the category/liquid SKU lists scans/sorts tens of thousands
+        // of catalog/seeds entries; reuse one snapshot across every market
+        // created in this tick.
+        let categories = self.prediction_category_list();
+        let liquid = self.prediction_liquid_skus();
         let mut created = 0usize;
         let mut guard = 0usize;
         while self.predictions.active_count() < target && guard < target.saturating_mul(2).max(1) {
             guard += 1;
             let serial = self.predictions.next_market_serial;
-            if self.create_prediction_market(serial, now_ms).is_some() {
+            if self
+                .create_prediction_market(serial, now_ms, &categories, &liquid)
+                .is_some()
+            {
                 created += 1;
             } else {
                 self.predictions.next_market_serial = serial.saturating_add(1);

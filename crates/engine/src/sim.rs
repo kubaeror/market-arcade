@@ -79,6 +79,43 @@ fn run_boundaries(world: &mut World, tick_end_ms: i64) {
 /// 10. watchlist alerts, bot maintenance (bankruptcy/entrants), office
 ///     cleanup, 11. progression/quests/achievements LAST.
 pub fn run_one_tick(world: &mut World, tick_index: u64) {
+    let backup = world.clone();
+    world.tick_safe_mode = false;
+    world.order_mutation_started = false;
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_one_tick_inner(world, tick_index);
+    }));
+    match outcome {
+        Ok(()) => {
+            world.tick_safe_mode = false;
+            world.order_mutation_started = false;
+        }
+        Err(payload) => {
+            if payload
+                .downcast_ref::<crate::market::orders::OrderAtomicityAbort>()
+                .is_some()
+            {
+                *world = backup;
+                world.tick_safe_mode = true;
+                world.order_mutation_started = false;
+                let retry = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run_one_tick_inner(world, tick_index);
+                }));
+                world.tick_safe_mode = false;
+                world.order_mutation_started = false;
+                if let Err(payload) = retry {
+                    std::panic::resume_unwind(payload);
+                }
+            } else {
+                world.tick_safe_mode = false;
+                world.order_mutation_started = false;
+                std::panic::resume_unwind(payload);
+            }
+        }
+    }
+}
+
+fn run_one_tick_inner(world: &mut World, tick_index: u64) {
     world.inventory.ensure_owner_index();
     let tick_ms = world.rules.tick_ms.max(1);
     let tick_end_ms = i64::try_from(tick_index.saturating_add(1))
@@ -151,16 +188,23 @@ pub fn advance_ticks_with_context(
     let resolved_start = world.predictions.resolved_markets;
     let liquidations_start = world.credit.total_liquidations;
     world.tick_in_progress = true;
-    for index in 0..ticks {
-        let tick_index = first_tick.saturating_add(index);
-        let tick_end_ms = i64::try_from(tick_index.saturating_add(1))
-            .unwrap_or(i64::MAX)
-            .saturating_mul(tick_ms);
-        world.world_time_ms = tick_end_ms;
-        run_one_tick(world, tick_index);
-    }
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        for index in 0..ticks {
+            let tick_index = first_tick.saturating_add(index);
+            let tick_end_ms = i64::try_from(tick_index.saturating_add(1))
+                .unwrap_or(i64::MAX)
+                .saturating_mul(tick_ms);
+            world.world_time_ms = tick_end_ms;
+            run_one_tick(world, tick_index);
+        }
+        world.world_time_ms = batch_end_ms;
+    }));
     world.tick_in_progress = false;
-    world.world_time_ms = batch_end_ms;
+    world.tick_safe_mode = false;
+    world.order_mutation_started = false;
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
     SimDelta {
         ticks,
         tape_prints: world.tape.next_id.saturating_sub(tape_start),

@@ -27,26 +27,61 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
-fn signed_noise(seed: u64, label: &str, salt: u64, bound: i64) -> i64 {
+#[inline]
+fn signed_noise_hashed(seed: u64, label_hash: u64, salt: u64, bound: i64) -> i64 {
     if bound <= 0 {
         return 0;
     }
-    let mixed = splitmix64(seed ^ fnv1a(label.as_bytes()) ^ splitmix64(salt));
+    let mixed = splitmix64(seed ^ label_hash ^ splitmix64(salt));
     let span = u64::try_from(bound.saturating_mul(2).saturating_add(1)).unwrap_or(1);
     i64::try_from(mixed % span).unwrap_or(0) - bound
+}
+
+fn signed_noise(seed: u64, label: &str, salt: u64, bound: i64) -> i64 {
+    signed_noise_hashed(seed, fnv1a(label.as_bytes()), salt, bound)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AnalystStyle {
+    Bullish,
+    Bearish,
+    Value,
+    Momentum,
+    Other,
+}
+
+fn analyst_style(style: &str) -> AnalystStyle {
+    match style {
+        "bullish" => AnalystStyle::Bullish,
+        "bearish" => AnalystStyle::Bearish,
+        "value" => AnalystStyle::Value,
+        "momentum" => AnalystStyle::Momentum,
+        _ => AnalystStyle::Other,
+    }
 }
 
 struct PreparedAnalyst<'a> {
     analyst: &'a super::content::AnalystPersona,
     id_hash: u64,
+    estimate_label_hash: u64,
+    lag_label_hash: u64,
+    style: AnalystStyle,
 }
 
+type AnalystConsensusEntries = Vec<(String, ConsensusSnapshot)>;
+type AnalystConsensusBatch = (AnalystConsensusEntries, Vec<(i64, String)>);
+
 fn prepare_analysts(analysts: &[super::content::AnalystPersona]) -> Vec<PreparedAnalyst<'_>> {
+    let estimate_label_hash = fnv1a(b"analyst_estimate");
+    let lag_label_hash = fnv1a(b"analyst_lag");
     analysts
         .iter()
         .map(|analyst| PreparedAnalyst {
             analyst,
             id_hash: fnv1a(analyst.id.as_bytes()),
+            estimate_label_hash,
+            lag_label_hash,
+            style: analyst_style(&analyst.style),
         })
         .collect()
 }
@@ -107,9 +142,15 @@ impl World {
                 ^ fnv1a(analyst.id.as_bytes())
                 ^ fnv1a(sku.as_bytes()).rotate_left(17),
         );
-        let noise = signed_noise(self.seed, "analyst_estimate", salt, ANALYST_NOISE_BPS);
+        let noise = signed_noise_hashed(
+            self.seed,
+            fnv1a(b"analyst_estimate"),
+            salt,
+            ANALYST_NOISE_BPS,
+        );
         // Lag: models keep a small fraction of yesterday's view.
-        let lag_anchor = signed_noise(self.seed, "analyst_lag", salt.wrapping_add(1), 120);
+        let lag_anchor =
+            signed_noise_hashed(self.seed, fnv1a(b"analyst_lag"), salt.wrapping_add(1), 120);
         let event_bias =
             (self.event_shock_bps_for_sku(sku).clamp(-1_500, 1_500) / 3).clamp(-500, 500);
         (style_bias + noise / 2 + lag_anchor + event_bias)
@@ -205,7 +246,6 @@ impl World {
         self.compute_analyst_consensus_prepared(sku, day, updated_at_ms, &prepared, true)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn compute_analyst_consensus_prepared(
         &self,
         sku: &str,
@@ -218,6 +258,28 @@ impl World {
             return None;
         }
         let meta = self.catalog.sku(sku)?;
+        self.compute_analyst_consensus_with_meta(
+            sku,
+            meta,
+            day,
+            updated_at_ms,
+            analysts,
+            include_estimates,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+    fn compute_analyst_consensus_with_meta(
+        &self,
+        sku: &str,
+        meta: &crate::catalog_index::SkuMeta,
+        day: u64,
+        updated_at_ms: i64,
+        analysts: &[PreparedAnalyst<'_>],
+        include_estimates: bool,
+        home_biases: Option<&[i64]>,
+    ) -> Option<ConsensusSnapshot> {
         if analysts.is_empty() {
             return None;
         }
@@ -261,33 +323,64 @@ impl World {
         } else {
             Vec::new()
         };
-        let mut targets = Vec::with_capacity(analysts.len());
+        let mut stack_targets = [0i64; 128];
+        let mut heap_targets: Vec<i64> = Vec::new();
+        let targets: &mut [i64] = if analysts.len() <= stack_targets.len() {
+            &mut stack_targets[..analysts.len()]
+        } else {
+            heap_targets.resize(analysts.len(), 0);
+            &mut heap_targets[..]
+        };
         let mut bullish = 0usize;
         let mut bearish = 0usize;
-        for prepared in analysts {
+        for (index, prepared) in analysts.iter().enumerate() {
             let analyst = prepared.analyst;
-            let home = analyst.home_categories.iter().any(|c| c == &meta.category);
-            let home_bias = if home { 90 } else { 0 };
-            let style_bias = match analyst.style.as_str() {
-                "bullish" => 230 + lagged_momentum / 4 + home_bias,
-                "bearish" => -230 + lagged_momentum / 6 - home_bias,
-                "value" => reversion_bps / 2 - lagged_momentum / 8,
-                "momentum" => lagged_momentum / 2 + home_bias,
-                _ => lagged_momentum / 12 + reversion_bps / 8,
+            let home_bias = home_biases.map_or_else(
+                || {
+                    if analyst.home_categories.iter().any(|c| c == &meta.category) {
+                        90
+                    } else {
+                        0
+                    }
+                },
+                |biases| biases.get(index).copied().unwrap_or(0),
+            );
+            let style_bias = match prepared.style {
+                AnalystStyle::Bullish => 230 + lagged_momentum / 4 + home_bias,
+                AnalystStyle::Bearish => -230 + lagged_momentum / 6 - home_bias,
+                AnalystStyle::Value => reversion_bps / 2 - lagged_momentum / 8,
+                AnalystStyle::Momentum => lagged_momentum / 2 + home_bias,
+                AnalystStyle::Other => lagged_momentum / 12 + reversion_bps / 8,
             };
             let salt =
                 splitmix64(day.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ prepared.id_hash ^ sku_hash);
-            let noise = signed_noise(self.seed, "analyst_estimate", salt, ANALYST_NOISE_BPS);
-            let lag_anchor = signed_noise(self.seed, "analyst_lag", salt.wrapping_add(1), 120);
+            let noise = signed_noise_hashed(
+                self.seed,
+                prepared.estimate_label_hash,
+                salt,
+                ANALYST_NOISE_BPS,
+            );
+            let lag_anchor = signed_noise_hashed(
+                self.seed,
+                prepared.lag_label_hash,
+                salt.wrapping_add(1),
+                120,
+            );
             let expected = (style_bias + noise / 2 + lag_anchor + event_bias)
                 .clamp(-ANALYST_TARGET_BOUND_BPS, ANALYST_TARGET_BOUND_BPS);
             let target = crate::valuation::mul_div_sat(reference, 10_000 + expected, 10_000).max(1);
-            targets.push(target);
-            let rel =
-                crate::valuation::mul_div_sat(target.saturating_sub(reference), 10_000, reference);
-            if rel >= 50 {
-                bullish += 1;
-            } else if rel <= -50 {
+            targets[index] = target;
+            // Equivalent to comparing `mul_div_half_up(target - reference,
+            // 10_000, reference)` with +/-50 bps, without a per-analyst
+            // runtime division.
+            let diff = i128::from(target.saturating_sub(reference));
+            let half = i128::from(reference) / 2;
+            let scaled = diff * 10_000;
+            if target >= reference {
+                if scaled + half >= 50 * i128::from(reference) {
+                    bullish += 1;
+                }
+            } else if scaled - half <= -50 * i128::from(reference) {
                 bearish += 1;
             }
             if include_estimates {
@@ -300,10 +393,19 @@ impl World {
             }
         }
         let count = targets.len();
-        targets.sort_unstable();
-        let median = targets[count / 2];
-        let low = *targets.first().unwrap_or(&median);
-        let high = *targets.last().unwrap_or(&median);
+        let mut low = targets.first().copied().unwrap_or(0);
+        let mut high = low;
+        for &target in &targets[1..] {
+            if target < low {
+                low = target;
+            }
+            if target > high {
+                high = target;
+            }
+        }
+        let mid = count / 2;
+        targets.select_nth_unstable(mid);
+        let median = targets[mid];
         let expected_change_bps = crate::valuation::mul_div_sat(
             median.saturating_sub(reference),
             10_000,
@@ -361,25 +463,42 @@ impl World {
         }
         let mut bullish = 0u32;
         let mut bearish = 0u32;
-        let snapshots_by_category: Vec<(&str, i64)> = consensus
-            .iter()
-            .filter_map(|(sku, snapshot)| {
-                self.catalog
-                    .sku(sku)
-                    .map(|meta| (meta.category.as_str(), snapshot.expected_change_bps))
-            })
-            .collect();
+        // Aggregate per category once instead of scanning 36k SKU snapshots
+        // for every active firm.
+        let mut by_category: BTreeMap<&str, (i64, i64)> = BTreeMap::new();
+        for (sku, snapshot) in consensus {
+            let Some(meta) = self.catalog.sku(sku) else {
+                continue;
+            };
+            let entry = by_category.entry(meta.category.as_str()).or_insert((0, 0));
+            entry.0 = entry.0.saturating_add(snapshot.expected_change_bps);
+            entry.1 += 1;
+        }
+        let all_categories =
+            by_category
+                .values()
+                .fold((0i64, 0i64), |(sum, count), (part_sum, part_count)| {
+                    (sum.saturating_add(*part_sum), count + *part_count)
+                });
         for firm in &firms {
-            let mut sum = 0i64;
-            let mut count = 0i64;
-            for (category, expected) in &snapshots_by_category {
-                if firm.home_categories.is_empty()
-                    || firm.home_categories.iter().any(|c| c == category)
-                {
-                    sum = sum.saturating_add(*expected);
-                    count += 1;
+            let (sum, count) = if firm.home_categories.is_empty() {
+                all_categories
+            } else {
+                let mut sum = 0i64;
+                let mut count = 0i64;
+                let mut seen: Vec<&str> = Vec::with_capacity(firm.home_categories.len());
+                for category in &firm.home_categories {
+                    if seen.contains(&category.as_str()) {
+                        continue;
+                    }
+                    seen.push(category.as_str());
+                    if let Some((part_sum, part_count)) = by_category.get(category.as_str()) {
+                        sum = sum.saturating_add(*part_sum);
+                        count += *part_count;
+                    }
                 }
-            }
+                (sum, count)
+            };
             let base = if count > 0 { sum / count } else { 0 };
             let noise = signed_noise(
                 self.seed,
@@ -410,8 +529,83 @@ impl World {
         }
     }
 
+    fn compute_analyst_consensus_batch(
+        &self,
+        day: u64,
+        now_ms: i64,
+        prepared: &[PreparedAnalyst<'_>],
+        categories: &[&str],
+    ) -> AnalystConsensusBatch {
+        let mut entries = Vec::new();
+        let mut movers: Vec<(i64, String)> = Vec::with_capacity(5);
+        for category in categories {
+            let home_biases: Vec<i64> = prepared
+                .iter()
+                .map(|analyst| {
+                    if analyst
+                        .analyst
+                        .home_categories
+                        .iter()
+                        .any(|home| home == category)
+                    {
+                        90
+                    } else {
+                        0
+                    }
+                })
+                .collect();
+            for sku in self.catalog.tradable_skus_in_category(category) {
+                let Some(meta) = self.catalog.sku(sku) else {
+                    continue;
+                };
+                let Some(snapshot) = self.compute_analyst_consensus_with_meta(
+                    sku,
+                    meta,
+                    day,
+                    now_ms,
+                    prepared,
+                    false,
+                    Some(&home_biases),
+                ) else {
+                    continue;
+                };
+                let previous = self
+                    .leagues
+                    .analyst
+                    .consensus
+                    .get(sku)
+                    .map(|old| old.median_target_cents);
+                let changed = previous.is_none_or(|old| {
+                    let old_bps = crate::valuation::mul_div_sat(
+                        snapshot.median_target_cents.saturating_sub(old),
+                        10_000,
+                        old.max(1),
+                    );
+                    old_bps.abs() >= 150
+                });
+                if changed {
+                    let score = snapshot.expected_change_bps.abs();
+                    let better = movers.len() < 5
+                        || movers.last().is_some_and(|worst| {
+                            score > worst.0 || (score == worst.0 && sku < &worst.1)
+                        });
+                    if better {
+                        if movers.len() >= 5 {
+                            movers.pop();
+                        }
+                        movers.push((score, sku.clone()));
+                        movers.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+                    }
+                }
+                entries.push((sku.clone(), snapshot));
+            }
+        }
+        (entries, movers)
+    }
+
     /// Day boundary analyst computation: refreshes consensus for every catalog
     /// SKU, emits bounded consensus attention signals and updates sentiment.
+    #[allow(clippy::too_many_lines)]
     pub fn on_analyst_day_boundary(&mut self, now_ms: i64) {
         let day = day_index(now_ms);
         if self.leagues.analyst.consensus_day == day
@@ -430,33 +624,76 @@ impl World {
         // screener reads use these compact aggregates.
         let analysts = self.active_analyst_personas();
         let prepared = prepare_analysts(&analysts);
+        let categories: Vec<&str> = self
+            .catalog
+            .category_skus
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let threads = if self.catalog.skus.len() >= 6_000 {
+            std::thread::available_parallelism()
+                .map_or(1, std::num::NonZero::get)
+                .clamp(1, 4)
+                .min(categories.len().max(1))
+        } else {
+            1
+        };
         let mut consensus = BTreeMap::new();
-        let mut movers: Vec<(i64, String)> = Vec::new();
-        for sku in self.catalog.skus.keys() {
-            if let Some(snapshot) =
-                self.compute_analyst_consensus_prepared(sku, day, now_ms, &prepared, false)
-            {
-                let previous = self
-                    .leagues
-                    .analyst
-                    .consensus
-                    .get(sku)
-                    .map(|old| old.median_target_cents);
-                let changed = previous.is_none_or(|old| {
-                    let old_bps = crate::valuation::mul_div_sat(
-                        snapshot.median_target_cents.saturating_sub(old),
-                        10_000,
-                        old.max(1),
-                    );
-                    old_bps.abs() >= 150
-                });
-                if changed {
-                    movers.push((snapshot.expected_change_bps.abs(), sku.clone()));
-                }
-                consensus.insert(sku.clone(), snapshot);
+        let mut all_movers: Vec<(i64, String)> = Vec::new();
+        if threads <= 1 {
+            let (entries, movers) =
+                self.compute_analyst_consensus_batch(day, now_ms, &prepared, &categories);
+            consensus.extend(entries);
+            all_movers = movers;
+        } else {
+            // Partition category groups by tradable SKU count so each worker
+            // gets a similar share of the deterministic per-SKU consensus math.
+            let mut weights: Vec<(usize, &str)> = categories
+                .iter()
+                .map(|category| {
+                    (
+                        self.catalog.tradable_skus_in_category(category).len(),
+                        *category,
+                    )
+                })
+                .collect();
+            weights.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+            let mut chunks: Vec<Vec<&str>> = vec![Vec::new(); threads];
+            let mut loads: Vec<usize> = vec![0; threads];
+            for (weight, category) in weights {
+                let target = (0..threads)
+                    .min_by_key(|index| (loads[*index], *index))
+                    .unwrap_or(0);
+                loads[target] = loads[target].saturating_add(weight);
+                chunks[target].push(category);
             }
+            let batches: Vec<AnalystConsensusBatch> = std::thread::scope(|scope| {
+                let handles: Vec<_> = chunks
+                    .iter()
+                    .filter(|chunk| !chunk.is_empty())
+                    .map(|chunk| {
+                        scope.spawn(|| {
+                            self.compute_analyst_consensus_batch(day, now_ms, &prepared, chunk)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| {
+                        handle
+                            .join()
+                            .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+                    })
+                    .collect()
+            });
+            for (entries, movers) in batches {
+                consensus.extend(entries);
+                all_movers.extend(movers);
+            }
+            all_movers.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            all_movers.truncate(5);
         }
-        movers.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        let movers = all_movers;
         let mut signals = Vec::new();
         for (_, sku) in movers.into_iter().take(5) {
             if let Some(snapshot) = consensus.get(&sku) {

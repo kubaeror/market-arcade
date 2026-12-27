@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 
-use crate::catalog_index::CatalogIndex;
 use crate::valuation::mul_div_sat;
 use crate::vault::state::{MetaState, SkuVaultState};
 
@@ -77,7 +76,7 @@ pub(super) fn composite_popularity_bps(
 /// Computes one composite popularity value per catalog base item.
 #[must_use]
 pub(super) fn composite_by_base<'a>(
-    catalog: &'a CatalogIndex,
+    catalog: &'a crate::catalog_index::CatalogIndex,
     meta: &MetaState,
 ) -> HashMap<&'a str, i64> {
     let mut map = HashMap::with_capacity(catalog.bases.len());

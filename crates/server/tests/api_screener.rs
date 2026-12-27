@@ -595,6 +595,54 @@ async fn screener_conditional_get_cache_viewer_and_concurrency_semantics() {
 }
 
 #[tokio::test]
+async fn screener_cache_invalidates_on_world_time_change_without_revision_bump() {
+    let (app, state) = test_app(306).await;
+    let uri = "/api/screener?per_page=5&search=banana";
+    let first = get(&app, uri).await;
+    assert_eq!(first.status, StatusCode::OK);
+    let old_etag = first
+        .headers
+        .get("etag")
+        .and_then(|value| value.to_str().ok())
+        .expect("etag")
+        .to_string();
+    let sku = first.json["items"][0]["sku"]
+        .as_str()
+        .expect("screened sku")
+        .to_string();
+    let builds_before = state.read_model_builds.load(Ordering::Relaxed);
+    {
+        let mut world = state.world.lock().await;
+        let revision = world.revision;
+        world.world_time_ms = world.world_time_ms.saturating_add(300_000);
+        world.vault_ensure_sku_state(&sku).demand_bps = 12_345;
+        assert_eq!(
+            world.revision, revision,
+            "test must keep revision unchanged"
+        );
+    }
+    let second = send_json(
+        &app,
+        Method::GET,
+        uri,
+        &[("If-None-Match", old_etag.as_str())],
+        None,
+    )
+    .await;
+    assert_eq!(second.status, StatusCode::OK);
+    assert_ne!(
+        second.headers.get("etag").and_then(|v| v.to_str().ok()),
+        Some(old_etag.as_str())
+    );
+    assert_eq!(second.json["items"][0]["sku"], sku);
+    assert_eq!(second.json["items"][0]["demand_score_bps"], 12_345);
+    assert!(
+        state.read_model_builds.load(Ordering::Relaxed) > builds_before,
+        "changed world time without revision bump must rebuild rows"
+    );
+}
+
+#[tokio::test]
 async fn screener_validates_query_parameters_and_bounds() {
     let (app, _state) = test_app(305).await;
     let cases = [

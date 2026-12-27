@@ -48,7 +48,7 @@ pub use pricebook::{
     AppliedPriceBook, PRICEBOOK_STALE_AFTER_MS, PriceBookApplyOutcome, PriceBookFallbackCounts,
     pricebook_age_ms, pricebook_fetched_at_ms, pricebook_is_stale_at,
 };
-pub use queries::MarketPriceCore;
+pub use queries::{MarketPriceCore, ScreenerQuoteCore};
 pub use query_views::*;
 pub use requests::{
     BasketLegRequest, BasketRequest, LadderRequest, MarketOrderSelection, OrderRequest,

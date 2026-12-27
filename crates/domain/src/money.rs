@@ -247,9 +247,23 @@ impl Micro {
 /// Returns `None` when `denominator` is zero or the result does not fit in an
 /// `i64`.
 #[must_use]
+#[inline]
 pub fn mul_div_half_up(value: i64, numerator: i64, denominator: i64) -> Option<i64> {
     if denominator <= 0 {
         return None;
+    }
+    let half = denominator / 2;
+    // Fast i64 path: handles the overwhelming majority of calls without a
+    // software i128 division; overflow falls back to the exact i128 path.
+    if let Some(product) = value.checked_mul(numerator) {
+        let rounded = if product >= 0 {
+            product.checked_add(half).map(|sum| sum / denominator)
+        } else {
+            product.checked_sub(half).map(|diff| diff / denominator)
+        };
+        if let Some(result) = rounded {
+            return Some(result);
+        }
     }
     let product = i128::from(value) * i128::from(numerator);
     let den = i128::from(denominator);
@@ -355,6 +369,43 @@ mod tests {
         assert_eq!(Bps::from_bps(i64::MAX).checked_add(Bps::from_bps(1)), None);
         assert_eq!(Bps::from_bps(i64::MAX).apply_i64(i64::MAX), None);
         assert_eq!(mul_div_half_up(10, 1, 0), None);
+    }
+
+    #[test]
+    fn mul_div_half_up_matches_i128_reference_for_edges() {
+        let reference = |value: i64, numerator: i64, denominator: i64| -> Option<i64> {
+            if denominator <= 0 {
+                return None;
+            }
+            let product = i128::from(value) * i128::from(numerator);
+            let den = i128::from(denominator);
+            let half = den / 2;
+            let rounded = if product >= 0 {
+                (product + half) / den
+            } else {
+                (product - half) / den
+            };
+            i64::try_from(rounded).ok()
+        };
+        for &(value, numerator, denominator) in &[
+            (999, 50, 10_000),
+            (-999, 50, 10_000),
+            (3, 1667, 10_000),
+            (-3, 1667, 10_000),
+            (i64::MAX, 10_000, 10_000),
+            (i64::MAX, 1, 2),
+            (i64::MIN, 1, 2),
+            (i64::MIN, 3, 7),
+            (i64::MAX - 1, 10_000, 10_000),
+            (42, 0, 10_000),
+            (0, -5, 10_000),
+        ] {
+            assert_eq!(
+                mul_div_half_up(value, numerator, denominator),
+                reference(value, numerator, denominator),
+                "mismatch for ({value}, {numerator}, {denominator})"
+            );
+        }
     }
 
     #[test]
