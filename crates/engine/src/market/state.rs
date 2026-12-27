@@ -3,6 +3,9 @@
 //! groups and actor cash placeholders.
 
 use std::collections::BTreeMap;
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -159,6 +162,227 @@ pub struct SeedInfo {
     pub provenance_eligible: bool,
 }
 
+/// Copy-on-write catalog seed metadata map.
+///
+/// The seed map contains every catalog SKU (~38k rows in production) and is
+/// immutable during normal simulation. Wrapping it in a cheaply cloneable
+/// shared map means transaction trial-world clones and partition COW copies
+/// no longer deep-copy tens of thousands of seed rows; mutations (init and
+/// tests) transparently copy on write.
+static NEXT_DERIVED_MAP_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+fn next_derived_map_epoch() -> u64 {
+    NEXT_DERIVED_MAP_EPOCH.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone)]
+pub struct SeedMap {
+    map: Arc<BTreeMap<String, SeedInfo>>,
+    epoch: Arc<AtomicU64>,
+}
+
+impl SeedMap {
+    /// Builds a shared seed map from an owned map.
+    #[must_use]
+    pub fn new(map: BTreeMap<String, SeedInfo>) -> Self {
+        Self {
+            map: Arc::new(map),
+            epoch: Arc::new(AtomicU64::new(next_derived_map_epoch())),
+        }
+    }
+
+    /// Monotonic content epoch shared across clones; bumps on mutable access.
+    #[must_use]
+    pub fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::Relaxed)
+    }
+}
+
+impl Default for SeedMap {
+    fn default() -> Self {
+        Self::new(BTreeMap::new())
+    }
+}
+
+impl From<BTreeMap<String, SeedInfo>> for SeedMap {
+    fn from(map: BTreeMap<String, SeedInfo>) -> Self {
+        Self::new(map)
+    }
+}
+
+impl Deref for SeedMap {
+    type Target = BTreeMap<String, SeedInfo>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.map
+    }
+}
+
+impl DerefMut for SeedMap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.epoch.fetch_add(1, Ordering::Relaxed);
+        Arc::make_mut(&mut self.map)
+    }
+}
+
+impl PartialEq for SeedMap {
+    fn eq(&self, other: &Self) -> bool {
+        self.map == other.map
+    }
+}
+
+impl Eq for SeedMap {}
+
+impl std::fmt::Debug for SeedMap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.map.fmt(f)
+    }
+}
+
+impl std::ops::Index<&str> for SeedMap {
+    type Output = SeedInfo;
+
+    fn index(&self, key: &str) -> &Self::Output {
+        &self.map[key]
+    }
+}
+
+impl<'a> IntoIterator for &'a SeedMap {
+    type Item = (&'a String, &'a SeedInfo);
+    type IntoIter = std::collections::btree_map::Iter<'a, String, SeedInfo>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.map.iter()
+    }
+}
+
+impl Serialize for SeedMap {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.map.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SeedMap {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        BTreeMap::deserialize(deserializer).map(Self::new)
+    }
+}
+
+/// Copy-on-write supply-tier map with a content epoch shared across clones.
+///
+/// Any mutable access bumps the shared epoch so derived caches keyed on the
+/// virtual-stock baseline are invalidated for direct test/helper mutations too.
+#[derive(Clone)]
+pub struct SupplyTierMap {
+    map: Arc<BTreeMap<String, SupplyTier>>,
+    epoch: Arc<AtomicU64>,
+}
+
+impl SupplyTierMap {
+    /// Builds a shared supply-tier map from an owned map.
+    #[must_use]
+    pub fn new(map: BTreeMap<String, SupplyTier>) -> Self {
+        Self {
+            map: Arc::new(map),
+            epoch: Arc::new(AtomicU64::new(next_derived_map_epoch())),
+        }
+    }
+
+    /// Monotonic content epoch shared across clones; bumps on mutable access.
+    #[must_use]
+    pub fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::Relaxed)
+    }
+
+    /// Whether no supply tiers are mapped.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+}
+
+impl Default for SupplyTierMap {
+    fn default() -> Self {
+        Self::new(BTreeMap::new())
+    }
+}
+
+impl From<BTreeMap<String, SupplyTier>> for SupplyTierMap {
+    fn from(map: BTreeMap<String, SupplyTier>) -> Self {
+        Self::new(map)
+    }
+}
+
+impl Deref for SupplyTierMap {
+    type Target = BTreeMap<String, SupplyTier>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.map
+    }
+}
+
+impl DerefMut for SupplyTierMap {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.epoch.fetch_add(1, Ordering::Relaxed);
+        Arc::make_mut(&mut self.map)
+    }
+}
+
+impl PartialEq for SupplyTierMap {
+    fn eq(&self, other: &Self) -> bool {
+        self.map == other.map
+    }
+}
+
+impl Eq for SupplyTierMap {}
+
+impl std::fmt::Debug for SupplyTierMap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.map.fmt(f)
+    }
+}
+
+impl std::ops::Index<&str> for SupplyTierMap {
+    type Output = SupplyTier;
+
+    fn index(&self, key: &str) -> &Self::Output {
+        &self.map[key]
+    }
+}
+
+impl<'a> IntoIterator for &'a SupplyTierMap {
+    type Item = (&'a String, &'a SupplyTier);
+    type IntoIter = std::collections::btree_map::Iter<'a, String, SupplyTier>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.map.iter()
+    }
+}
+
+impl Serialize for SupplyTierMap {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.map.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SupplyTierMap {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        BTreeMap::deserialize(deserializer).map(Self::new)
+    }
+}
+
 /// Hard cap on persisted sparse touched per-SKU market states. Trading or
 /// explicit events touch at most this many SKUs; all other catalog SKUs derive
 /// state purely in O(1) without materializing entries.
@@ -186,7 +410,7 @@ pub struct MarketState {
     /// Catalog seed metadata per SKU (derived from the loaded catalog and
     /// not persisted; hydration always rebuilds it).
     #[serde(skip, default)]
-    pub seeds: BTreeMap<String, SeedInfo>,
+    pub seeds: SeedMap,
     /// Active per-SKU market state (created lazily on first touch).
     #[serde(default)]
     pub skus: BTreeMap<String, SkuMarketState>,
@@ -199,8 +423,8 @@ pub struct MarketState {
     /// listing quantities (`0..=5`, akin to `pricebook_references`). Empty when
     /// no pricebook was applied or no catalog SKU resolved; only used by
     /// virtual/large-catalog stock (curated stock is unchanged).
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub supply_tiers: BTreeMap<String, SupplyTier>,
+    #[serde(default, skip_serializing_if = "SupplyTierMap::is_empty")]
+    pub supply_tiers: SupplyTierMap,
     /// All orders (open plus bounded terminal history).
     #[serde(default)]
     pub orders: BTreeMap<String, Order>,
@@ -253,10 +477,10 @@ const fn one() -> u64 {
 impl Default for MarketState {
     fn default() -> Self {
         Self {
-            seeds: BTreeMap::new(),
+            seeds: SeedMap::default(),
             skus: BTreeMap::new(),
             pricebook_references: BTreeMap::new(),
-            supply_tiers: BTreeMap::new(),
+            supply_tiers: SupplyTierMap::default(),
             orders: BTreeMap::new(),
             book_index: MarketBookIndex::default(),
             ladders: BTreeMap::new(),
@@ -279,8 +503,9 @@ impl MarketState {
     #[must_use]
     pub fn from_catalog(catalog: &Catalog) -> Self {
         let mut state = Self::default();
+        let mut seeds = BTreeMap::new();
         for sku in &catalog.skus {
-            state.seeds.insert(
+            seeds.insert(
                 sku.id.clone(),
                 SeedInfo {
                     seed_price_cents: sku.seed_price_cents,
@@ -290,6 +515,7 @@ impl MarketState {
                 },
             );
         }
+        state.seeds = SeedMap::new(seeds);
         state.index_universe = build_index_universe(catalog);
         state
     }

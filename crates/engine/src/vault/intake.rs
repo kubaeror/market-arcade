@@ -95,6 +95,6 @@ pub struct BuybackAvailability {
     pub reason: Option<String>,
 }
 
-mod caps;
+pub(crate) mod caps;
 mod quota;
 mod states;

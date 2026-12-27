@@ -368,49 +368,55 @@ impl World {
             "care_package",
             fnv1a_local(firm_id.as_bytes()).wrapping_add(week.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
         );
-        let mut external = 0i64;
         let lock_ms = self
             .purchase_lock_ms()
             .max(i64::try_from(self.rules.reward_lock_ms.min(21_600_000)).unwrap_or(21_600_000));
         let unlock_at = self.world_time_ms.saturating_add(lock_ms);
-        for _ in 0..2 {
-            let sku = {
-                let category_pools: Vec<Vec<String>> = ["cases_capsules", "stickers", "keys"]
-                    .into_iter()
-                    .map(|category| {
-                        self.catalog
-                            .skus_in_category(category)
-                            .iter()
-                            .filter(|sku| self.is_sku_tradable(sku))
-                            .cloned()
-                            .collect::<Vec<_>>()
-                    })
-                    .filter(|pool| !pool.is_empty())
-                    .collect();
-                let total_options: u64 = category_pools
-                    .iter()
-                    .map(|pool| u64::try_from(pool.len()).unwrap_or(u64::MAX))
-                    .fold(0u64, u64::saturating_add);
-                if total_options == 0 {
-                    None
-                } else {
-                    let mut pick = rng.below(total_options);
-                    let mut chosen = None;
-                    for pool in &category_pools {
-                        let len = u64::try_from(pool.len()).unwrap_or(u64::MAX);
-                        if pick < len {
-                            chosen = pool.get(usize::try_from(pick).unwrap_or(0)).cloned();
-                            break;
+        // Pick both care-package items without cloning the full category
+        // pools (cases/stickers/keys contain thousands of tradable SKUs per
+        // first-week casual action).
+        let categories = ["cases_capsules", "stickers", "keys"];
+        let mut pools: Vec<(usize, &[String])> = Vec::with_capacity(categories.len());
+        let mut total_options = 0u64;
+        for category in categories {
+            let slice = self.catalog.tradable_skus_in_category(category);
+            let count = slice.len();
+            if count > 0 {
+                pools.push((count, slice));
+                total_options =
+                    total_options.saturating_add(u64::try_from(count).unwrap_or(u64::MAX));
+            }
+        }
+        let mut picks: Vec<(String, u64)> = Vec::with_capacity(2);
+        if total_options > 0 {
+            for _ in 0..2 {
+                let mut pick = rng.below(total_options);
+                let mut chosen: Option<String> = None;
+                for (count, slice) in &pools {
+                    let len = u64::try_from(*count).unwrap_or(u64::MAX);
+                    if pick < len {
+                        let mut remaining = usize::try_from(pick).unwrap_or(0);
+                        for sku in *slice {
+                            if remaining == 0 {
+                                chosen = Some(sku.clone());
+                                break;
+                            }
+                            remaining -= 1;
                         }
-                        pick = pick.saturating_sub(len);
+                        break;
                     }
-                    chosen
+                    pick = pick.saturating_sub(len);
                 }
-            };
-            let Some(sku) = sku else {
-                break;
-            };
-            let qty = 2u64 + rng.below(4);
+                let Some(sku) = chosen else {
+                    break;
+                };
+                let qty = 2u64 + rng.below(4);
+                picks.push((sku, qty));
+            }
+        }
+        drop(pools);
+        let mut external = 0i64;
+        for (sku, qty) in picks {
             let unit = self.sku_fvm_cents(&sku).max(1);
             let basis = unit.saturating_mul(i64::try_from(qty).unwrap_or(1));
             if self

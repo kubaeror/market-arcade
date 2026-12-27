@@ -15,6 +15,35 @@ use crate::market::state::{OrderEscrow, OrderKind, OrderSide, OrderStatus};
 use crate::market::views::{PlaceOrderOutcome, TradeView};
 use domain::enums::TradePlatform;
 
+/// Internal unwind marker used when an in-place tick order fails after it
+/// already mutated world state; `run_one_tick` rolls back and replays safely.
+#[derive(Debug)]
+pub(crate) struct OrderAtomicityAbort;
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_ORDER_AFTER_MUTATION: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+    static PANIC_NEXT_ORDER_AFTER_MUTATION: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+    static INJECTED_ORDER_FAILURE_FIRED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn take_injected_order_failure_after_mutation() -> bool {
+    let fired = FAIL_NEXT_ORDER_AFTER_MUTATION.with(|flag| flag.replace(false));
+    if fired {
+        INJECTED_ORDER_FAILURE_FIRED.with(|flag| flag.set(true));
+    }
+    fired
+}
+
+#[cfg(test)]
+fn take_injected_order_panic_after_mutation() -> bool {
+    PANIC_NEXT_ORDER_AFTER_MUTATION.with(|flag| flag.replace(false))
+}
+
 fn validate_owner_actor(world: &crate::world::World, owner_id: &str) -> Result<(), WorldError> {
     if owner_id.trim().is_empty() {
         return Err(WorldError::InvalidQty(
@@ -116,12 +145,74 @@ impl crate::world::World {
         now_ms: i64,
         bump_revision: bool,
     ) -> Result<PlaceOrderOutcome, WorldError> {
+        if self.tick_in_progress {
+            if self.tick_safe_mode {
+                // Retry pass after an in-place tick failure: commit every order
+                // atomically on a trial clone so a failing order cannot leave
+                // partial state. Only runs on the rare recovery path.
+                let mut trial = self.clone();
+                trial.order_mutation_started = false;
+                let result = trial.place_order_internal_inner(
+                    owner_id,
+                    request,
+                    selection,
+                    now_ms,
+                    bump_revision,
+                );
+                return match result {
+                    Ok(outcome) => {
+                        *self = trial;
+                        self.order_mutation_started = false;
+                        self.inventory.ensure_owner_index();
+                        if !outcome.trades.is_empty() {
+                            self.cancel_overpriced_automated_buy_orders_for_sku(
+                                &request.sku,
+                                now_ms,
+                            );
+                            self.cancel_overpriced_automated_wanted_ads_for_sku(
+                                &request.sku,
+                                now_ms,
+                            );
+                        }
+                        Ok(outcome)
+                    }
+                    Err(err) => Err(err),
+                };
+            }
+            // Bot trades inside a simulation tick execute in place to avoid
+            // cloning and dropping heavy partitions for every fill. Validation
+            // runs before the first mutation; if a later fallible step fails,
+            // unwind to `run_one_tick` which restores the tick-start backup and
+            // replays the tick in atomic safe mode.
+            self.order_mutation_started = false;
+            let result = self.place_order_internal_inner(
+                owner_id,
+                request,
+                selection,
+                now_ms,
+                bump_revision,
+            );
+            let mutated = self.order_mutation_started;
+            self.order_mutation_started = false;
+            if result.is_err() && mutated {
+                std::panic::resume_unwind(Box::new(OrderAtomicityAbort));
+            }
+            if result
+                .as_ref()
+                .is_ok_and(|outcome| !outcome.trades.is_empty())
+            {
+                self.cancel_overpriced_automated_buy_orders_for_sku(&request.sku, now_ms);
+                self.cancel_overpriced_automated_wanted_ads_for_sku(&request.sku, now_ms);
+            }
+            return result;
+        }
         if self.liquidity_executable_enabled() && self.request_may_fill_derived(owner_id, request) {
             // Account-backed derived fills can touch multiple desks, wallets,
             // inventory and supply ledger entries; commit the complete order
             // placement atomically on a trial clone so any failure leaves zero
             // partial mint/settlement/escrow mutation.
             let mut trial = self.clone();
+            trial.order_mutation_started = false;
             let result = trial.place_order_internal_inner(
                 owner_id,
                 request,
@@ -132,6 +223,8 @@ impl crate::world::World {
             return match result {
                 Ok(outcome) => {
                     *self = trial;
+                    self.order_mutation_started = false;
+                    self.inventory.ensure_owner_index();
                     if !outcome.trades.is_empty() {
                         self.cancel_overpriced_automated_buy_orders_for_sku(&request.sku, now_ms);
                         self.cancel_overpriced_automated_wanted_ads_for_sku(&request.sku, now_ms);
@@ -141,8 +234,10 @@ impl crate::world::World {
                 Err(err) => Err(err),
             };
         }
+        self.order_mutation_started = false;
         let result =
             self.place_order_internal_inner(owner_id, request, selection, now_ms, bump_revision);
+        self.order_mutation_started = false;
         if result
             .as_ref()
             .is_ok_and(|outcome| !outcome.trades.is_empty())
@@ -234,6 +329,7 @@ impl crate::world::World {
         }
         validate_required_cash(self, owner_id, &parsed, &sim)?;
         self.validate_derived_fill_plan(parsed.side, &parsed.sku, &sim)?;
+        self.order_mutation_started = true;
         if self.profile(owner_id).is_none() && !self.venue_accounts.accounts.contains_key(owner_id)
         {
             // Non-profile Market participants (buy or sell) must have an
@@ -259,6 +355,16 @@ impl crate::world::World {
                 .insert(owner_id.to_string(), market_cents);
         }
         let order_id = self.allocate_order_id();
+        #[cfg(test)]
+        if take_injected_order_failure_after_mutation() {
+            return Err(WorldError::InvalidPrice(
+                "injected order failure after mutation".to_string(),
+            ));
+        }
+        #[cfg(test)]
+        if take_injected_order_panic_after_mutation() {
+            panic!("injected order panic after mutation");
+        }
         let iceberg_id = if parsed.kind == RequestOrderKind::Iceberg {
             Some(self.allocate_iceberg_id())
         } else {
@@ -668,5 +774,107 @@ impl crate::world::World {
         taker.filled_qty = taker.filled_qty.saturating_add(fill_qty);
         taker.filled_notional_cents = taker.filled_notional_cents.saturating_add(gross_cents);
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use domain::catalog::parse_catalog;
+    use domain::content::{CONTENT_FILES, parse_content};
+
+    use super::*;
+    use crate::world::{World, initialize_new_world};
+
+    const T0: i64 = 1_700_006_400_000;
+
+    fn populated_world(seed: u64) -> World {
+        let data_dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/curated");
+        let catalog_text =
+            std::fs::read_to_string(data_dir.join("catalog.json")).expect("read curated catalog");
+        let catalog = parse_catalog(&catalog_text).expect("catalog parses");
+        let documents = CONTENT_FILES
+            .into_iter()
+            .map(|stem| {
+                let path = data_dir.join("content").join(format!("{stem}.json"));
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+                (stem.to_string(), text)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut content = parse_content(&documents).expect("content parses");
+        let bands: BTreeMap<String, u32> = [
+            "market_maker",
+            "flipper",
+            "sniper",
+            "collector_fund",
+            "whale",
+            "unboxer_alchemist",
+            "casual_cohort",
+            "analyst",
+        ]
+        .into_iter()
+        .map(|archetype| (archetype.to_string(), 4_u32))
+        .collect();
+        content.config.simulation.population.enabled = true;
+        content.config.simulation.population.include_founders = false;
+        content.config.simulation.population.bands = bands;
+        content.config.simulation.population.stress_multiplier_bps = 10_000;
+        content.config.simulation.population.max_active = 64;
+        content.config.simulation.population.max_archived = 64;
+        let config = content.config.clone();
+        let mut world = initialize_new_world(&catalog, &content, &config, seed, T0).expect("world");
+        world.rules.booms.enabled = false;
+        world.world_events.active_booms.clear();
+        world
+            .world_events
+            .events
+            .retain(|event| event.tier != "boom");
+        world.vault.promo_campaigns.clear();
+        world.vault.promos.clear();
+        world.vault.promo_overhangs.clear();
+        world.world_events.content.promo_campaigns.clear();
+        world.world_time_ms = T0;
+        world
+    }
+
+    #[test]
+    fn in_place_tick_order_failure_rolls_back_and_replays_atomically() {
+        let mut baseline = populated_world(777);
+        baseline.advance_ticks(1);
+        let expected = baseline.to_snapshot_value().expect("baseline snapshot");
+
+        let mut injected = populated_world(777);
+        INJECTED_ORDER_FAILURE_FIRED.with(|flag| flag.set(false));
+        FAIL_NEXT_ORDER_AFTER_MUTATION.with(|flag| flag.set(true));
+        injected.advance_ticks(1);
+
+        assert!(
+            INJECTED_ORDER_FAILURE_FIRED.with(|flag| flag.get()),
+            "tick must execute at least one in-place order"
+        );
+        assert!(!injected.tick_in_progress);
+        assert!(!injected.tick_safe_mode);
+        assert!(!injected.order_mutation_started);
+        assert_eq!(
+            injected.to_snapshot_value().expect("injected snapshot"),
+            expected,
+            "failed in-place order must roll back and replay identically"
+        );
+    }
+
+    #[test]
+    fn tick_panic_resets_transient_flags() {
+        let mut world = populated_world(778);
+        PANIC_NEXT_ORDER_AFTER_MUTATION.with(|flag| flag.set(true));
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            world.advance_ticks(1);
+        }));
+        assert!(outcome.is_err(), "injected panic must unwind");
+        assert!(!world.tick_in_progress);
+        assert!(!world.tick_safe_mode);
+        assert!(!world.order_mutation_started);
     }
 }

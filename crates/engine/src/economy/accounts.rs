@@ -272,7 +272,10 @@ impl World {
         };
         let debt_cents =
             house_debt_cents.saturating_add(self.interbank_active_debt_cents(actor_id).max(0));
-        let bot = self.bots.bots.values().find(|bot| bot.actor_id == actor_id);
+        let bot = self
+            .firm_id_for_actor_alias(actor_id)
+            .and_then(|firm_id| self.bots.bots.get(&firm_id))
+            .or_else(|| self.bots.bots.values().find(|bot| bot.actor_id == actor_id));
         let (external_inflow_cents, fees_cents, weekly_budget_cents, weekly_spent_cents) =
             if let Some(bot) = bot {
                 (
@@ -332,16 +335,28 @@ impl World {
         let Some(fin) = self.agent_financials(&firm.actor_id) else {
             return 0;
         };
+        Self::agent_risk_budget_from_financials(
+            &fin,
+            &firm.risk_profile,
+            firm.high_water_net_worth_cents,
+        )
+    }
+
+    fn agent_risk_budget_from_financials(
+        fin: &AgentFinancials,
+        risk_profile: &str,
+        previous_high_water_net_worth_cents: i64,
+    ) -> i64 {
         let equity = fin.net_worth_cents.max(0);
         if equity <= 0 {
             return 0;
         }
-        let risk_bps = base_weekly_risk_bps(&firm.risk_profile);
+        let risk_bps = base_weekly_risk_bps(risk_profile);
         let mut budget =
             i64::try_from(i128::from(equity) * i128::from(risk_bps.max(0)) / 10_000i128)
                 .unwrap_or(i64::MAX)
                 .max(0);
-        let high_water = firm.high_water_net_worth_cents.max(equity).max(1);
+        let high_water = previous_high_water_net_worth_cents.max(equity).max(1);
         let drawdown_bps =
             mul_div_sat(high_water.saturating_sub(equity).max(0), 10_000, high_water)
                 .clamp(0, 100_000);
@@ -366,30 +381,56 @@ impl World {
     /// immediately updates its public leaderboard/rival snapshots.
     #[must_use]
     pub fn refresh_agent_accounting(&mut self, actor_id: &str) -> Option<AgentFinancials> {
-        let firm = self
-            .bots
-            .bots
-            .values()
-            .find(|bot| bot.actor_id == actor_id)
-            .cloned();
-        let Some(firm) = firm else {
+        let Some(firm_id) = self
+            .firm_id_for_actor_alias(actor_id)
+            .filter(|firm_id| self.bots.bots.contains_key(firm_id))
+            .or_else(|| {
+                self.bots
+                    .bots
+                    .values()
+                    .find(|bot| bot.actor_id == actor_id)
+                    .map(|bot| bot.id.clone())
+            })
+        else {
+            return self.agent_financials(actor_id);
+        };
+        let Some((
+            risk_profile,
+            manual_override,
+            stored_weekly_budget,
+            weekly_spent,
+            previous_high_water,
+            external_inflow_cents,
+            fees_cents,
+        )) = self.bots.bots.get(&firm_id).map(|firm| {
+            (
+                firm.risk_profile.clone(),
+                firm.weekly_budget_overridden,
+                firm.weekly_budget_cents,
+                firm.weekly_spent_cents,
+                firm.high_water_net_worth_cents,
+                firm.external_inflow_cents,
+                firm.fees_cents,
+            )
+        })
+        else {
             return self.agent_financials(actor_id);
         };
         let mut fin = self.agent_financials(actor_id)?;
-        let computed_budget = self.agent_risk_budget(&firm);
+        let computed_budget =
+            Self::agent_risk_budget_from_financials(&fin, &risk_profile, previous_high_water);
         // Explicit override flag only: never infer a manual override from
         // comparing stored budget vs computed (the spend floor can differ).
-        let manual_override = firm.weekly_budget_overridden;
         let effective_budget = if manual_override {
-            firm.weekly_budget_cents
+            stored_weekly_budget
         } else {
             computed_budget
         }
-        .max(firm.weekly_spent_cents);
+        .max(weekly_spent);
         fin.weekly_budget_cents = effective_budget;
-        fin.fees_cents = firm.fees_cents;
-        fin.weekly_spent_cents = firm.weekly_spent_cents;
-        let high_water = firm.high_water_net_worth_cents.max(fin.net_worth_cents);
+        fin.fees_cents = fees_cents;
+        fin.weekly_spent_cents = weekly_spent;
+        let high_water = previous_high_water.max(fin.net_worth_cents);
         let drawdown_bps = if high_water > 0 {
             mul_div_sat(
                 high_water.saturating_sub(fin.net_worth_cents).max(0),
@@ -400,8 +441,7 @@ impl World {
         } else {
             0
         };
-        let external_inflow_cents = firm.external_inflow_cents;
-        if let Some(bot) = self.bots.bots.get_mut(&firm.id) {
+        if let Some(bot) = self.bots.bots.get_mut(&firm_id) {
             bot.realized_pnl_cents = fin.realized_pnl_cents;
             bot.last_net_worth_cents = fin.net_worth_cents;
             bot.last_unrealized_pnl_cents = fin.unrealized_pnl_cents;
@@ -413,7 +453,7 @@ impl World {
         let now_ms = self.world_time_ms;
         let liquidation_value = fin.net_worth_cents.max(0);
         self.update_league_bot_snapshot(
-            &firm.id,
+            &firm_id,
             fin.net_worth_cents,
             external_inflow_cents,
             liquidation_value,
@@ -423,7 +463,7 @@ impl World {
         let debt_cents = credit_debt_cents(self, actor_id);
         let cash_cents = fin.market_cents.saturating_add(fin.vault_cents).max(0);
         self.update_rival_capital_observation(
-            &firm.id,
+            &firm_id,
             fin.net_worth_cents,
             cash_cents,
             debt_cents,
@@ -436,7 +476,11 @@ impl World {
 
     /// Refreshes accounting only when the given actor is a registered bot.
     pub(crate) fn refresh_agent_accounting_if_bot(&mut self, actor_id: &str) {
-        if self.bots.bots.values().any(|bot| bot.actor_id == actor_id) {
+        if self
+            .firm_id_for_actor_alias(actor_id)
+            .is_some_and(|firm_id| self.bots.bots.contains_key(&firm_id))
+            || self.bots.bots.values().any(|bot| bot.actor_id == actor_id)
+        {
             let _ = self.refresh_agent_accounting(actor_id);
         }
     }
@@ -451,11 +495,15 @@ impl World {
             profile.fees_cents = profile.fees_cents.saturating_add(amount_cents);
         }
         let bot_id = self
-            .bots
-            .bots
-            .values()
-            .find(|bot| bot.actor_id == actor_id)
-            .map(|bot| bot.id.clone());
+            .firm_id_for_actor_alias(actor_id)
+            .filter(|firm_id| self.bots.bots.contains_key(firm_id))
+            .or_else(|| {
+                self.bots
+                    .bots
+                    .values()
+                    .find(|bot| bot.actor_id == actor_id)
+                    .map(|bot| bot.id.clone())
+            });
         if let Some(bot_id) = bot_id {
             if let Some(bot) = self.bots.bots.get_mut(&bot_id) {
                 bot.fees_cents = bot.fees_cents.saturating_add(amount_cents);

@@ -40,7 +40,7 @@ impl World {
                 }
                 .max(1);
                 let expected_bps = self
-                    .analyst_consensus_for_sku(sku, self.world_time_ms)
+                    .analyst_consensus_summary_for_sku(sku, self.world_time_ms)
                     .map_or(0, |snapshot| snapshot.expected_change_bps / 3)
                     .clamp(-1_500, 1_500);
                 let target = mul_div_sat(current, 10_000 + expected_bps, 10_000).max(1);

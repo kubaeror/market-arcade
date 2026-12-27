@@ -482,6 +482,8 @@ pub fn initialize_new_world_with_pricebook(
         seed_only: false,
         tick_in_progress: false,
         market_maker_requoting: false,
+        tick_safe_mode: false,
+        order_mutation_started: false,
     };
     let tick_ms = world.rules.tick_ms.max(1);
     world.market.dynamics_last_tick =

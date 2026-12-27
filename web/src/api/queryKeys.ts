@@ -141,6 +141,7 @@ export const queryKeys = {
   wiresList: (channel: string) => ['wires', channel] as const,
   regime: ['regime'] as const,
   consensusAll: ['analyst', 'consensus', 'all'] as const,
+  consensusMovers: ['analyst', 'consensus', 'movers'] as const,
   sentiment: ['analyst', 'sentiment'] as const,
   rivals: ['rivals'] as const,
   rival: (id: string) => ['rivals', id] as const,

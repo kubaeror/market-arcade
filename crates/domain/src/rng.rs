@@ -160,6 +160,7 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
 
 /// `SplitMix64` finalizer: strong avalanche mixing of a single word.
 #[must_use]
+#[inline]
 pub const fn splitmix64(mut x: u64) -> u64 {
     x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut z = x;

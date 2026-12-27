@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 
 import { useCalendar, useMarketItems, useWorldStatus } from '../../hooks/queries'
 import {
-  useConsensusAll,
+  useConsensusMovers,
   useNewsList,
   useRegime,
   useSentiment,
@@ -29,7 +29,7 @@ export function NewsFrontPage({ onOpenArticle }: NewsFrontPageProps) {
   const newsQuery = useNewsList({ page: 1, per_page: 18 })
   const moversQuery = useMarketItems({ sort: 'top_volume', page: 1, per_page: 100 })
   const sentimentQuery = useSentiment()
-  const consensusQuery = useConsensusAll(true)
+  const consensusQuery = useConsensusMovers(true)
   const calendarQuery = useCalendar()
 
   const articles = useMemo(() => newsQuery.data?.items ?? [], [newsQuery.data?.items])
@@ -37,13 +37,10 @@ export function NewsFrontPage({ onOpenArticle }: NewsFrontPageProps) {
     () => topMovers(moversQuery.data?.items ?? [], 5),
     [moversQuery.data?.items],
   )
-  const consensusMovers = useMemo(() => {
-    const items = [...(consensusQuery.data?.items ?? [])]
-    items.sort(
-      (a, b) => Math.abs(b.expected_change_bps) - Math.abs(a.expected_change_bps),
-    )
-    return items.slice(0, 5)
-  }, [consensusQuery.data?.items])
+  const consensusMovers = useMemo(
+    () => (consensusQuery.data?.items ?? []).slice(0, 5),
+    [consensusQuery.data?.items],
+  )
   const sentiment = sentimentQuery.data
   const calendar = calendarQuery.data
   const activeEvents = calendar?.active_events ?? []

@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::cow::CowSlot;
+
 use super::super::content::{ChallengeObjective, ChallengeReward, FirmsContent};
 use super::news::LeagueBotWeekResult;
 
@@ -177,7 +179,7 @@ pub struct AnalystState {
     #[serde(default)]
     pub consensus_day: u64,
     #[serde(default)]
-    pub consensus: BTreeMap<String, ConsensusSnapshot>,
+    pub consensus: CowSlot<BTreeMap<String, ConsensusSnapshot>>,
     #[serde(default)]
     pub sentiment: Option<SentimentPoll>,
 }
