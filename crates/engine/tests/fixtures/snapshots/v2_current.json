@@ -2584,7 +2584,7 @@
     "catalog_structure_fingerprint": "d7e32dcc165fc709",
     "catalog_version": "1.0.0",
     "config_fingerprint": "6221b6a9a06e7c6d",
-    "content_fingerprint": "3543c4f817b41270",
+    "content_fingerprint": "dd5a67a46fa58d0a",
     "content_version": "1.0.0"
   },
   "speed": 1,
@@ -2679,6 +2679,7 @@
       "boom_events": [],
       "flash_events": [],
       "macro_events": [],
+      "narrative_events": [],
       "news": {
         "channels": [],
         "gazette_sections": [],
@@ -2687,8 +2688,10 @@
         "wire_templates": []
       },
       "promo_campaigns": [],
+      "regulatory_events": [],
       "rival_challenges": [],
       "rumors": [],
+      "tournament_events": [],
       "world_events": []
     },
     "cooldowns": {},
