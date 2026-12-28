@@ -490,6 +490,17 @@ per profile, watchlist seen-promo history). These bounds keep 7-day and
 14-day snapshots bounded (~19–24 MB with the expanded 4,108-SKU catalog, as
 in the table above) without unbounded growth during long catch-ups.
 
+### Stage A baseline (A0, HEAD 5633eeee)
+
+Release benchmark `cargo test --release --locked -p server --test perf_stage_a
+-- --ignored --nocapture` (full `data/`, seed 730, 1,000 active agents, 900
+single ticks, dev container): mean tick **748.9 ms**, p50 **396.9 ms**, p95
+**1,896.4 ms** (1.90 s), p99 **3,774.1 ms** (3.77 s), max **4,396.4 ms**; first
+100 vs last 100 mean ticks **295.4 → 1,168.8 ms** (**3.96×** trend). Snapshot
+grew from **31.3 MB** JSON / **2.69 MB** compressed at tick 100 to **48.5 MB**
+JSON / **3.82 MB** compressed at tick 900. The 900-tick benchmark test wall time
+was **~678.6 s** (11m19s), so this test stays ignored for routine runs.
+
 ### Snapshot persistence efficiency and tick coalescing (P1-2 / H-1)
 
 - **Cadence trade-off:** ticker tick boundaries previously persisted the full
