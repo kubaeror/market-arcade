@@ -323,7 +323,6 @@ const ROUTE_WORLD_LOCK_ALLOWLIST: &[(&str, usize)] = &[
     ("realism.rs", 3),
     ("rivals.rs", 9),
     ("screener.rs", 1),
-    ("session.rs", 1),
     ("sim.rs", 6),
     ("test_helpers.rs", 1),
     ("trade_journal.rs", 4),

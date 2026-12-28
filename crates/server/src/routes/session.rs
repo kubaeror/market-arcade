@@ -19,7 +19,7 @@ use crate::session::{
 };
 use crate::state::{AppState, now_ms};
 use crate::views::{
-    active_profile_summary, offline_report_summary, profile_summary, session_info, value_or_null,
+    active_profile_summary, offline_report_summary, profile_summary, value_or_null,
 };
 
 /// `POST /api/session/select` — starts the single active session, enforces
@@ -204,28 +204,12 @@ pub async fn heartbeat(
 ) -> Result<Response, ApiError> {
     let claims = require_claims(&state, &headers)?;
     let now = now_ms();
-    let (revision, world_time_ms, session) = {
-        // Heartbeat mutates volatile session state without saving immediately;
-        // serialize it with commits/saves so an in-flight mutation snapshot
-        // cannot swap over a concurrent heartbeat update.
-        let _save_guard = state.save_lock.lock().await;
-        let mut world = state.world.lock().await;
-        if world.restart_catchup_pending() {
-            return Err(crate::routes::market::catching_up_error());
-        }
-        verify_session(&world, &claims)?;
-        world
-            .heartbeat(&claims.session_id, now)
-            .map_err(ApiError::from)?;
-        let session = session_info(&world).ok_or_else(|| {
-            ApiError::new(
-                StatusCode::CONFLICT,
-                "no_active_session",
-                "No active session",
-            )
-        })?;
-        (world.revision, world.world_time_ms, session)
-    };
+    // Heartbeat mutates volatile session state without saving immediately and
+    // deliberately bypasses `save_lock` so it stays responsive while a commit
+    // holds the lock. `heartbeat_session` records a volatile runtime heartbeat
+    // that commit/save/idle paths reconcile by session id, so a trial world
+    // cloned before this update cannot swap over it.
+    let (revision, world_time_ms, session) = state.heartbeat_session(&claims, now).await?;
     let body = HeartbeatResponse {
         ok: true,
         revision,

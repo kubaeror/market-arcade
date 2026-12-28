@@ -290,7 +290,14 @@ pub async fn idle_check_once(state: &AppState) {
         if world.operator_paused {
             None
         } else {
-            world.end_idle_session(now).map(|ended| {
+            // Reconcile a heartbeat recorded without `save_lock` so a freshly
+            // active session is not ended from a stale world copy.
+            state.merge_runtime_heartbeat(&mut world);
+            let ended = world.end_idle_session(now);
+            if ended.is_some() {
+                state.clear_runtime_heartbeat();
+            }
+            ended.map(|ended| {
                 let revision = world.revision;
                 let world_time_ms = world.world_time_ms;
                 (ended, revision, world_time_ms)
@@ -924,5 +931,30 @@ mod tests {
         assert_eq!(event["active"], json!(null));
         assert_eq!(event["ended_profile_id"], json!(profile_id));
         assert_eq!(event["ended_session_id"], json!(session_id));
+    }
+
+    #[tokio::test]
+    async fn stale_runtime_heartbeat_does_not_extend_different_session() {
+        let state = test_state().await;
+        let session_id = {
+            let mut world = state.world.lock().await;
+            let now = now_ms();
+            let profile = world
+                .create_profile("Session B", domain::Difficulty::Standard, None, now)
+                .expect("profile");
+            let start = world
+                .select_session(&profile.id, false, now)
+                .expect("session");
+            let active = world.active_session.as_mut().expect("active");
+            active.last_heartbeat_ms = now.saturating_sub(31_000);
+            start.session.id
+        };
+        state.record_runtime_heartbeat("s_stale_other_session", now_ms());
+        idle_check_once(&state).await;
+        let world = state.world.lock().await;
+        assert!(
+            world.active_session.is_none(),
+            "stale cache for another session must not extend {session_id}"
+        );
     }
 }
