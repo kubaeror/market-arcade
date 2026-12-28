@@ -34,6 +34,8 @@ import { SearchInput } from '../ui/SearchInput'
 import { SelectCheckbox } from '../inventory/InventoryTileParts'
 import { IntakeStateBadge } from './IntakeParts'
 
+const DEFAULT_RARITY_COLOR = '#888888'
+
 function groupCheckboxLabel(
   group: SellGroup,
   worldTimeMs: number,
@@ -198,7 +200,7 @@ export function SellCandidateList({
                       <span
                         className="size-11 shrink-0 overflow-hidden rounded-lg border border-line bg-bg"
                         style={{
-                          background: `radial-gradient(100% 100% at 50% 0%, ${(first?.rarityColor ?? '#888888')}2c, var(--color-hero-to) 72%)`,
+                          background: `radial-gradient(100% 100% at 50% 0%, ${(first?.rarityColor ?? DEFAULT_RARITY_COLOR)}2c, var(--color-hero-to) 72%)`,
                         }}
                       >
                         <ItemImage

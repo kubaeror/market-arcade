@@ -13,7 +13,7 @@ import {
   type BulkCsvRow,
 } from '../../lib/bulkCsv'
 import { formatUsd } from '../../lib/format'
-import type { SkuNameSource } from '../../lib/itemNames'
+import { resolveSkuName, type SkuNameSource } from '../../lib/itemNames'
 import type { BasketTemplate, BasketTemplateLeg, BulkPresetKind } from '../../lib/bulkPresets'
 import { Button } from '../ui/Button'
 
@@ -322,7 +322,7 @@ export function BulkImportExport({
                       {parseResult.rows.map((row) => (
                         <tr key={row.sku} className="border-t border-line/70">
                           <td className="px-2 py-1 text-text">
-                            {row.name || row.sku}
+                            {resolveSkuName(row.sku, names)}
                           </td>
                           <td className="num px-2 py-1 text-text2">{row.qty}</td>
                           <td className="num px-2 py-1 text-right text-profit">
@@ -433,7 +433,7 @@ export function BulkImportExport({
                             .slice(0, 3)
                             .map(
                               (leg) =>
-                                `${leg.sku} ×${leg.qty} @ ${formatUsd(leg.price_cents)}`,
+                                `${resolveSkuName(leg.sku, names)} ×${leg.qty} @ ${formatUsd(leg.price_cents)}`,
                             )
                             .join(' · ')}
                           {template.legs.length > 3 ? ' …' : ''}
@@ -536,7 +536,7 @@ export function BulkImportExport({
               <ul className="mt-1 space-y-0.5">
                 {runResult.summary.details.map((detail, index) => (
                   <li key={`${detail.sku}:${index}`} className="text-text2">
-                    <span className="num">{detail.sku}</span> · {detail.status}
+                    <span>{resolveSkuName(detail.sku, names)}</span> · {detail.status}
                     {detail.message ? ` — ${detail.message}` : ''}
                   </li>
                 ))}

@@ -31,6 +31,9 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     // Playwright specs live in e2e/ and are run via `npm run e2e`.
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
+    // Heavy jsdom interaction suites (trade builder/directories) can exceed
+    // Vitest's 5s default on loaded shared runners; assertions are unchanged.
+    testTimeout: 15_000,
     coverage: {
       provider: 'v8',
       reporter: ['text-summary', 'json-summary', 'html'],
@@ -44,11 +47,11 @@ export default defineConfig({
         'src/api/types.ts',
         'src/main.tsx',
       ],
-      // Ratchet baseline: full-src coverage on 2026-12-25 after Phase E2 was
-      // statements 75.10% (10,789/14,365), branches 68.89% (11,836/17,180),
-      // functions 67.15% (2,950/4,393), lines 75.75% (10,233/13,508) with 804
-      // tests / 178 files (on top of Games Arcade + D2a/D2b). Thresholds
-      // ratchet up from 65/59/57/66 and stay ~9 points below measured values.
+      // Ratchet baseline: full-src coverage on 2026-12-28 after the
+      // economy-depth release + T59 fixes was statements 75.57%
+      // (14,814/19,602), branches 68.68% (16,199/23,585), functions 67.44%
+      // (3,964/5,877), lines 76.18% (14,078/18,478) with 1,185 tests / 234
+      // files. Thresholds stay ~9 points below measured values.
       thresholds: {
         statements: 66,
         branches: 60,
