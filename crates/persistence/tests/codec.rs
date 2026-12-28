@@ -377,6 +377,7 @@ fn stored_world_preserves_metadata_and_decodes_after_encode() {
 fn synthetic_world(base: &World, accounts: usize) -> World {
     let mut world = base.clone();
     world.profiles.clear();
+    world.bots.bots.clear();
     let template = world
         .create_profile("Synthetic Template", Difficulty::Standard, None, T0)
         .expect("profile");
