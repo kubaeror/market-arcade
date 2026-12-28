@@ -45,6 +45,7 @@ pub mod scenario;
 pub mod sim;
 pub mod subsystems;
 pub mod tape;
+mod tick_checkpoint;
 pub mod trade_journal;
 pub(crate) mod util;
 pub mod valuation;

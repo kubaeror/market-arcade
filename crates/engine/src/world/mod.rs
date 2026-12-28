@@ -354,6 +354,13 @@ pub struct World {
     /// world state (used to detect partial mutation before an error).
     #[serde(skip, default)]
     pub(crate) order_mutation_started: bool,
+    /// Transient periodic tick snapshot shared across a bounded checkpoint
+    /// window for atomicity rollback (never serialized).
+    #[serde(skip, default)]
+    pub(crate) tick_checkpoint_snapshot: crate::tick_checkpoint::TickCheckpointSnapshot,
+    /// Transient metadata for the active tick checkpoint window.
+    #[serde(skip, default)]
+    pub(crate) tick_checkpoint_meta: crate::tick_checkpoint::TickCheckpointMeta,
 }
 
 const fn speed_one() -> u64 {

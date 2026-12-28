@@ -490,6 +490,8 @@ pub fn initialize_new_world_with_pricebook(
         market_maker_requoting: false,
         tick_safe_mode: false,
         order_mutation_started: false,
+        tick_checkpoint_snapshot: crate::tick_checkpoint::TickCheckpointSnapshot::default(),
+        tick_checkpoint_meta: crate::tick_checkpoint::TickCheckpointMeta::default(),
     };
     let tick_ms = world.rules.tick_ms.max(1);
     world.market.dynamics_last_tick =

@@ -151,9 +151,9 @@ pub fn run_one_tick_observed_full<F, B, S>(
     B: FnMut(BotStage, TickStagePhase),
     S: FnMut(SchedulerStep, TickStagePhase, Option<BotVenue>, &str),
 {
-    let backup = world.clone();
     world.tick_safe_mode = false;
     world.order_mutation_started = false;
+    let entry = world.begin_tick_checkpoint();
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_one_tick_inner(
             world,
@@ -167,13 +167,39 @@ pub fn run_one_tick_observed_full<F, B, S>(
         Ok(()) => {
             world.tick_safe_mode = false;
             world.order_mutation_started = false;
+            world.finish_tick_checkpoint(tick_index, entry);
         }
         Err(payload) => {
             if payload
                 .downcast_ref::<crate::market::orders::OrderAtomicityAbort>()
                 .is_some()
             {
-                *world = backup;
+                let Some((snapshot, meta)) = world.take_tick_checkpoint_for_rollback() else {
+                    world.tick_safe_mode = false;
+                    world.order_mutation_started = false;
+                    std::panic::resume_unwind(payload);
+                };
+                let restored = (*snapshot).clone();
+                *world = restored;
+                for (index, record) in meta.records.iter().enumerate() {
+                    let mut noop_stage = |_: DeadlineStage, _: TickStagePhase| {};
+                    let mut noop_bot = |_: BotStage, _: TickStagePhase| {};
+                    let mut noop_scheduler =
+                        |_: SchedulerStep, _: TickStagePhase, _: Option<BotVenue>, _: &str| {};
+                    run_one_tick_inner(
+                        world,
+                        record.tick_index,
+                        &mut noop_stage,
+                        &mut noop_bot,
+                        &mut noop_scheduler,
+                    );
+                    let next_scalar = meta
+                        .records
+                        .get(index.saturating_add(1))
+                        .map_or(&entry.scalars, |next| &next.entry);
+                    next_scalar.restore(world);
+                }
+                entry.scalars.restore(world);
                 world.tick_safe_mode = true;
                 world.order_mutation_started = false;
                 let retry = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -187,12 +213,21 @@ pub fn run_one_tick_observed_full<F, B, S>(
                 }));
                 world.tick_safe_mode = false;
                 world.order_mutation_started = false;
-                if let Err(payload) = retry {
-                    std::panic::resume_unwind(payload);
+                match retry {
+                    Ok(()) => {
+                        world.finish_tick_checkpoint_after_rollback(
+                            snapshot, meta, tick_index, entry,
+                        );
+                    }
+                    Err(payload) => {
+                        world.clear_tick_checkpoint();
+                        std::panic::resume_unwind(payload);
+                    }
                 }
             } else {
                 world.tick_safe_mode = false;
                 world.order_mutation_started = false;
+                world.clear_tick_checkpoint();
                 std::panic::resume_unwind(payload);
             }
         }

@@ -942,6 +942,72 @@ mod tests {
     }
 
     #[test]
+    fn in_place_tick_order_failure_replays_prior_ticks_in_checkpoint_window() {
+        let mut baseline = populated_world(779);
+        for _ in 0..5 {
+            baseline.advance_ticks(1);
+        }
+        let expected = baseline.to_snapshot_value().expect("baseline snapshot");
+
+        let mut injected = populated_world(779);
+        for _ in 0..4 {
+            injected.advance_ticks(1);
+        }
+        assert!(injected.tick_checkpoint_snapshot.is_some());
+        INJECTED_ORDER_FAILURE_FIRED.with(|flag| flag.set(false));
+        FAIL_NEXT_ORDER_AFTER_MUTATION.with(|flag| flag.set(true));
+        injected.advance_ticks(1);
+
+        assert!(
+            INJECTED_ORDER_FAILURE_FIRED.with(std::cell::Cell::get),
+            "fifth tick must execute at least one in-place order"
+        );
+        assert!(!injected.tick_in_progress);
+        assert!(!injected.tick_safe_mode);
+        assert!(!injected.order_mutation_started);
+        assert_eq!(
+            injected.to_snapshot_value().expect("injected snapshot"),
+            expected,
+            "checkpoint rollback must replay prior window ticks before safe retry"
+        );
+    }
+
+    #[test]
+    fn in_place_tick_order_failure_refreshes_checkpoint_after_external_partition_mutation() {
+        let mut baseline = populated_world(780);
+        baseline.advance_ticks(2);
+        let now = baseline.world_time_ms;
+        let _ = baseline.create_profile(
+            "External Mutation",
+            domain::enums::Difficulty::Standard,
+            None,
+            now,
+        );
+        baseline.advance_ticks(1);
+        let expected = baseline.to_snapshot_value().expect("baseline snapshot");
+
+        let mut injected = populated_world(780);
+        injected.advance_ticks(2);
+        let now = injected.world_time_ms;
+        let _ = injected.create_profile(
+            "External Mutation",
+            domain::enums::Difficulty::Standard,
+            None,
+            now,
+        );
+        INJECTED_ORDER_FAILURE_FIRED.with(|flag| flag.set(false));
+        FAIL_NEXT_ORDER_AFTER_MUTATION.with(|flag| flag.set(true));
+        injected.advance_ticks(1);
+
+        assert!(INJECTED_ORDER_FAILURE_FIRED.with(std::cell::Cell::get));
+        assert_eq!(
+            injected.to_snapshot_value().expect("injected snapshot"),
+            expected,
+            "external CowSlot mutation must invalidate the old checkpoint window"
+        );
+    }
+
+    #[test]
     fn tick_panic_resets_transient_flags() {
         let mut world = populated_world(778);
         PANIC_NEXT_ORDER_AFTER_MUTATION.with(|flag| flag.set(true));
