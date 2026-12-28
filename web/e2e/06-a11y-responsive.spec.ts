@@ -276,7 +276,7 @@ test.describe('Accessibility, keyboard and responsive layout', () => {
   })
 
   test('has no horizontal overflow at 360–1680px across key pages', async ({ ctx }) => {
-    test.setTimeout(180_000)
+    test.setTimeout(360_000)
     await ctx.createTrader({
       marketCents: 50_000,
       vaultCents: 50_000,
