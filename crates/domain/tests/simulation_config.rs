@@ -198,12 +198,14 @@ fn simulation_config_roundtrips_and_rejects_unknown_fields() {
 }
 
 #[test]
-fn committed_config_contains_the_staged_simulation_section() {
+fn committed_config_contains_the_enabled_simulation_section() {
     let bundle = parse_content(&content_texts()).expect("committed content parses");
     let simulation = &bundle.config.simulation;
-    assert_eq!(simulation, &SimulationConfig::default());
+    let mut expected = SimulationConfig::default();
+    expected.population.enabled = true;
+    assert_eq!(simulation, &expected);
     let raw = bundle.raw("config").expect("raw config");
-    assert_eq!(raw["simulation"]["population"]["enabled"], json!(false));
+    assert_eq!(raw["simulation"]["population"]["enabled"], json!(true));
     assert_eq!(
         raw["simulation"]["population"]["bands"]["analyst"],
         json!(50)

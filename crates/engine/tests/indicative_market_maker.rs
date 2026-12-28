@@ -454,6 +454,8 @@ fn spread_clamps_and_level_configuration_are_respected() {
 #[test]
 fn full_production_catalog_smoke_builds_display_only_depth_for_every_sku() {
     let (catalog, content) = common::load_catalog_and_content(&common::repository_data_dir());
+    let mut content = content.clone();
+    content.config.simulation.population.enabled = false;
     let config = content.config.clone();
     let world = initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
     assert!(catalog.skus.len() >= 38_000);

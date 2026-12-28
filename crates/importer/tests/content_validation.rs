@@ -80,15 +80,16 @@ fn committed_content_validates_against_full_catalog() {
 }
 
 #[test]
-fn committed_config_contains_staged_simulation_section() {
-    let (catalog, bundle) = committed();
+fn committed_config_contains_enabled_simulation_section() {
+    let dir = data_dir();
+    let catalog = load_catalog(&dir).unwrap();
+    let bundle = load_content(&dir.join("content")).unwrap();
     validate_bundle(&catalog, &bundle).expect("committed content validates");
     let simulation = &bundle.config.payload.simulation;
-    assert_eq!(
-        simulation,
-        &domain::content::config::SimulationConfig::default()
-    );
-    assert!(!simulation.population.enabled);
+    let mut expected = domain::content::config::SimulationConfig::default();
+    expected.population.enabled = true;
+    assert_eq!(simulation, &expected);
+    assert!(simulation.population.enabled);
     assert_eq!(simulation.population.bands.len(), 8);
     assert_eq!(simulation.population.bands.values().sum::<u32>(), 1_000);
     assert_eq!(simulation.population.stress_multiplier_bps, 20_000);

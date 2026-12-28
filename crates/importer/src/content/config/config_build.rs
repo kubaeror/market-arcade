@@ -488,7 +488,7 @@ pub fn build() -> ContentEnvelope<Config> {
             },
             simulation: SimulationConfig {
                 population: SimulationPopulationConfig {
-                    enabled: false,
+                    enabled: true,
                     include_founders: true,
                     bands: DEFAULT_POPULATION_BANDS
                         .iter()
@@ -695,7 +695,7 @@ pub fn build() -> ContentEnvelope<Config> {
                 ("market_maker".to_owned(), "Display-only deterministic indicative Market Maker depth (spread by liquidity/supply tier/confidence/volatility, inventory skew, level step/weights and spread bounds) plus bounded ledger-backed venue quotes in large-catalog (at least 6,000 SKUs) worlds: capital, active SKU cap, levels, units, requote/TTL, inventory/category exposure, reserve and drawdown circuit breaker.".to_owned()),
                 ("promos".to_owned(), "CS.MONEY-style VAULT730 promotions: hero campaign cadence, featured stock top-ups, deep discounts up to 65% and clearance limits; R14 promo buyback guard still applies.".to_owned()),
                 ("booms".to_owned(), "Deterministic category/collection boom scheduler: cadence, duration window, active cap, cooldown and correction/bust chance; booms drive meta, reference/FVM, bots and promo campaigns.".to_owned()),
-                ("simulation".to_owned(), "Full-simulation contract (T28a): population bands (market_maker desks, analyst), bounded scheduler/liquidity/volatility, agent models, fundamentals, news/rivalry, gated NPC game demand, game-epoch calendar, order profiles, disabled RFQ/stream/telemetry/scenario and opt-in agent_business (disabled). Default population.enabled=false keeps the legacy 28-bot roster; player EV/RTP unchanged.".to_owned()),
+                ("simulation".to_owned(), "Full-simulation contract: population bands (market_maker desks, analyst), scheduler/liquidity/volatility, agent models, fundamentals, news/rivalry, gated NPC game demand, calendar, order profiles, disabled RFQ/stream/telemetry/scenario, opt-in agent_business. Release config enables population (1,000 agents); serde fallback false; player EV/RTP unchanged.".to_owned()),
             ]),
         },
     }

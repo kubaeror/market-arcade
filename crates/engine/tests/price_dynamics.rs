@@ -636,6 +636,8 @@ fn multi_tick_delta_uses_sqrt_diffusion_and_stays_bounded() {
 #[test]
 fn derived_read_paths_move_untouched_skus_without_materializing_catalog() {
     let (catalog, content) = common::load_catalog_and_content(&common::repository_data_dir());
+    let mut content = content.clone();
+    content.config.simulation.population.enabled = false;
     let mut world =
         initialize_new_world(&catalog, &content, &content.config, 730, T0).expect("world");
     assert!(catalog.skus.len() >= 38_000);

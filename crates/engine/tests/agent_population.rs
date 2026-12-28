@@ -605,14 +605,15 @@ fn stress_2000_population_builds_deterministically_within_timeout() {
 }
 
 #[test]
-fn legacy_default_stays_disabled_and_preserves_small_static_bot_counts() {
+fn release_default_enables_1000_population_and_legacy_disabled_path_preserves_small_static_counts()
+{
     let (repository_catalog, repository_content) =
         common::load_catalog_and_content(&common::repository_data_dir());
     let _ = repository_catalog;
     let population = &repository_content.config.simulation.population;
     assert!(
-        !population.enabled,
-        "T48/T61 must explicitly enable and verify the 1,000 default population at release switch"
+        population.enabled,
+        "committed release config enables the generated 1,000-agent population by default"
     );
     assert_eq!(
         population.bands,

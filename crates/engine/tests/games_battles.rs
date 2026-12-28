@@ -43,13 +43,16 @@ fn full_data() -> &'static FullData {
     })
 }
 
-fn full_world_at(now_ms: i64) -> (World, String) {
+fn full_world_at_with_population(now_ms: i64, population_enabled: bool) -> (World, String) {
     let (catalog, content, book, artifact) = full_data();
     let sha = "a".repeat(64);
+    let mut content = content.clone();
+    content.config.simulation.population.enabled = population_enabled;
+    let config = content.config.clone();
     let (mut world, _) = engine::world::initialize_new_world_with_pricebook(
         catalog,
-        content,
-        &content.config,
+        &content,
+        &config,
         730,
         now_ms,
         Some((book, &sha)),
@@ -68,6 +71,10 @@ fn full_world_at(now_ms: i64) -> (World, String) {
         .balances
         .vault_cents = 100_000_000;
     (world, profile)
+}
+
+fn full_world_at(now_ms: i64) -> (World, String) {
+    full_world_at_with_population(now_ms, false)
 }
 
 fn clear_events(world: &mut World) {

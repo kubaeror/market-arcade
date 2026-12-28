@@ -35,6 +35,15 @@ fn load(data_dir: &std::path::Path) -> (World, Catalog, ContentBundle) {
     (world, catalog, content)
 }
 
+fn load_without_population(data_dir: &std::path::Path) -> (World, Catalog, ContentBundle) {
+    let (catalog, mut content) = common::load_catalog_and_content(data_dir);
+    content.config.simulation.population.enabled = false;
+    let config = content.config.clone();
+    let world =
+        engine::world::initialize_new_world(&catalog, &content, &config, 730, T0).expect("world");
+    (world, catalog, content)
+}
+
 fn clean_world() -> World {
     let (mut world, _catalog, _content) = load(&common::curated_data_dir());
     world.rules.booms.enabled = false;
@@ -902,10 +911,12 @@ fn full_production_catalog_bot_ticks_bounded_deterministic_and_restart_safe() {
         "restart/hydration plus identical bot ticks must be deterministic"
     );
 
-    // Full-production specialist category sample: pick the next unboxer
-    // decision tick, place an underpriced sticker ask on the deterministic
-    // category sample SKU, and verify the sampled specialist is actually
-    // considered and bought even with production focus/hot lists populated.
+    // Full-catalog specialist category sample: use an isolated legacy-roster
+    // world (concrete curated economy without enabled liquidity desks) so the
+    // sampled specialist is the only counterparty for the underpriced ask.
+    let (mut original, _catalog, _content) =
+        load_without_population(&common::repository_data_dir());
+    original.ensure_bots_initialized(T0);
     let tick_ms = original.rules.tick_ms.max(1);
     let next_tick = u64::try_from(original.world_time_ms / tick_ms).unwrap_or(0) + 1;
     let unboxers: Vec<engine::sim::bots::BotFirm> = original
