@@ -16,6 +16,7 @@ pub mod clock;
 pub mod config;
 pub mod dto;
 pub mod error;
+pub mod event_trace;
 pub mod extract;
 pub mod float_view;
 pub mod games;

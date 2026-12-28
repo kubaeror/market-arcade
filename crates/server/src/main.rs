@@ -11,7 +11,9 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use tracing::{info, warn};
 
-use server::admin::{ResetOptions, ensure_data_dir, migrate_database, reset_database};
+use server::admin::{
+    ResetOptions, TraceOptions, ensure_data_dir, migrate_database, reset_database, run_trace_cli,
+};
 use server::app::build_router;
 use server::bootstrap::{ServerConfig, bootstrap};
 use server::clock::spawn_background_tasks;
@@ -32,6 +34,27 @@ enum Command {
     Migrate(MigrateArgs),
     /// Clear the stored world snapshot and initialize a fresh world.
     Reset(ResetArgs),
+    /// Replay an offline event/command log file and print a debug trace.
+    Trace(TraceArgs),
+}
+
+#[derive(Debug, Parser)]
+struct TraceArgs {
+    /// Serialized ReplayLog JSON file.
+    #[arg(long)]
+    log: PathBuf,
+    /// Data directory containing catalog.json (resolves catalog display names).
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
+    /// Exact revision to reconstruct.
+    #[arg(long)]
+    revision: Option<u64>,
+    /// Tick to reconstruct (last retained entry at or before the tick).
+    #[arg(long)]
+    tick: Option<u64>,
+    /// Emit JSON instead of human-readable text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, Parser)]
@@ -212,5 +235,19 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Migrate(args) => run_migrate(args).await,
         Command::Reset(args) => run_reset(args).await,
+        Command::Trace(args) => {
+            let output = run_trace_cli(&TraceOptions {
+                log_path: args.log,
+                data_dir: args.data_dir,
+                revision: args.revision,
+                tick: args.tick,
+                json: args.json,
+            })?;
+            print!("{output}");
+            if !output.ends_with('\n') {
+                println!();
+            }
+            Ok(())
+        }
     }
 }

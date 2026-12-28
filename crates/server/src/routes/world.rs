@@ -151,7 +151,7 @@ pub async fn set_speed(
     let claims = require_claims(&state, &headers)?;
     let now = now_ms();
     let (session, revision, world_time_ms) = state
-        .commit_mutation(|world| {
+        .commit_mutation_command("session.speed", |world| {
             if world.restart_catchup_pending() {
                 return Err(crate::routes::market::catching_up_error());
             }

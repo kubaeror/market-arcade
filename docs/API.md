@@ -706,8 +706,11 @@ variable (otherwise `404 not_found`).
 | `GET` | `/api/operator/economy/metrics` | Bearer operator | `routes::economy::metrics` |
 | `POST` | `/api/operator/economy/pause` | Bearer operator | `routes::economy::pause` |
 | `POST` | `/api/operator/economy/population` | Bearer operator | `routes::economy::population` |
+| `POST` | `/api/operator/economy/scenarios/run` | Bearer operator | `routes::scenario::run` |
 | `POST` | `/api/operator/economy/step` | Bearer operator | `routes::economy::step` |
 | `GET` | `/api/operator/economy/summary` | Bearer operator | `routes::economy::summary` |
+| `POST` | `/api/operator/economy/telemetry/export` | Bearer operator | `routes::scenario::export_telemetry` |
+| `GET` | `/api/operator/economy/trace` | Bearer operator | `routes::economy::event_trace` |
 | `POST` | `/api/operator/lots/{id}/cancel` | Bearer operator | `crate::routes::lots::operator_cancel_lot` |
 | `GET` | `/api/operator/profiles` | Bearer operator | `list_profiles` |
 | `POST` | `/api/operator/profiles/purge` | Bearer operator | `purge_retired_profiles` |
@@ -825,17 +828,17 @@ server-side.
 
 | HTTP | `error.code` values |
 | --- | --- |
-| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_insurance_request`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_profile_preferences`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
+| 400 Bad Request | `confirmation_required`, `game_result_action_failed`, `insufficient_funds`, `insufficient_items`, `insufficient_shares`, `invalid`, `invalid_amount`, `invalid_auto_buy_rule`, `invalid_auto_file_rule`, `invalid_avatar`, `invalid_basket`, `invalid_business_request`, `invalid_channel`, `invalid_choice`, `invalid_code_definition`, `invalid_collateral`, `invalid_credit_amount`, `invalid_credits`, `invalid_difficulty`, `invalid_distribution`, `invalid_event_kinds`, `invalid_game_preferences`, `invalid_game_request`, `invalid_group_by`, `invalid_iceberg`, `invalid_insurance_request`, `invalid_interbank_request`, `invalid_interval`, `invalid_issue`, `invalid_ladder`, `invalid_locker`, `invalid_lot`, `invalid_name`, `invalid_offer`, `invalid_office_layout`, `invalid_offset`, `invalid_order_kind`, `invalid_path`, `invalid_prediction`, `invalid_price`, `invalid_profile_preferences`, `invalid_qty`, `invalid_quiet_deal`, `invalid_request`, `invalid_scenario`, `invalid_side`, `invalid_sort`, `invalid_sort_dir`, `invalid_speed`, `invalid_sticker_craft`, `invalid_sticker_scrape`, `invalid_ticks`, `invalid_trade_journal`, `invalid_trade_up`, `invalid_trust_level`, `invalid_upgrade_plan`, `invalid_venue`, `invalid_wallet`, `invalid_wanted_ad`, `invalid_event_log`, `item_locked`, `lot_bid_too_low`, `lot_self_bid`, `missing_keys`, `no_liquidity`, `office_item_not_owned`, `otc_min_ticket`, `otc_price_out_of_range`, `profile_confirmation_mismatch`, `provenance_ineligible`, `scenario_limit_exceeded`, `self_match`, `upgrade_chance_too_low`, `upgrade_item_unavailable`, `upgrade_target_invalid`, `upgrade_target_too_cheap`, `upgrade_too_many_items`, `wanted_criteria_mismatch`, `wanted_no_match` |
 | 401 Unauthorized | `unauthorized` |
 | 403 Forbidden | `contact_locked`, `forbidden`, `path_locked`, `prerequisites_not_met`, `trust_too_low` |
-| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `insurance_policy_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `wanted_ad_not_found` |
-| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
+| 404 Not Found | `agent_not_found`, `armory_offer_not_found`, `auto_buy_rule_not_found`, `challenge_not_found`, `code_not_found`, `collection_not_found`, `contact_not_found`, `container_not_openable`, `event_not_found`, `game_case_not_found`, `gazette_not_found`, `image_not_found`, `instance_not_found`, `insurance_policy_not_found`, `interbank_loan_not_found`, `interbank_offer_not_found`, `ladder_not_found`, `locker_not_found`, `lot_not_found`, `news_not_found`, `not_found`, `offer_not_found`, `order_not_found`, `otc_desk_not_found`, `partner_not_found`, `prediction_market_not_found`, `profile_not_found`, `quest_not_found`, `quiet_deal_not_found`, `rival_not_found`, `rule_not_found`, `sku_not_found`, `trace_revision_unavailable`, `trace_tick_unavailable`, `wanted_ad_not_found` |
+| 409 Conflict | `already_certified`, `already_in_league`, `already_redeemed`, `armory_insufficient_credits`, `armory_pass_limit`, `armory_redeem_limit`, `business_disabled`, `catching_up`, `certification_limit`, `challenge_limit`, `challenge_not_available`, `choice_required`, `code_exists`, `collateral_locked`, `credit_loan_exists`, `credit_no_loan`, `daily_contract_limit`, `game_case_unavailable_event`, `game_case_unavailable_season`, `house_credit_budget_exceeded`, `idempotency_key_reused`, `insufficient_battle_bots`, `insufficient_shop_value`, `insurance_disabled`, `insurance_insolvent`, `interbank_disabled`, `item_not_tradable`, `job_limit`, `limit_reached`, `locker_limit`, `lot_has_bids`, `lot_limit`, `lot_not_open`, `ltv_exceeded`, `margin_grace_active`, `market_closed`, `market_quote_stale`, `no_active_session`, `not_in_league`, `offer_not_pending`, `office_item_locked`, `order_limit`, `order_not_open`, `otc_limit`, `paused_required`, `population_already_initialized`, `population_disabled`, `population_not_initialized`, `prediction_cap_exceeded`, `pricebook_busy`, `profile_already_retired`, `profile_delete_blocked`, `profile_limit`, `profile_name_taken`, `profile_retired`, `quest_not_available`, `quest_not_completed`, `quiet_cooling_off`, `quiet_deal_not_pending`, `quiet_limit`, `scenario_disabled`, `session_active`, `session_mismatch`, `shop_trade_conflict`, `stale_season_claim`, `telemetry_disabled`, `tracker_full`, `vault_buyback_suspended`, `vault_checkout_conflict`, `vault_intake_full`, `vault_offer_stale`, `vault_out_of_stock`, `vault_quota_exceeded`, `vault_reserve_low`, `wanted_ad_closed` |
 | 410 Gone | `armory_offer_expired`, `code_revoked`, `expired` |
 | 413 Payload Too Large | `payload_too_large` |
 | 415 Unsupported Media Type | `unsupported_media_type` |
 | 422 Unprocessable Entity | `invalid_request` (JSON decoded but required field/type invalid) |
 | 429 Too Many Requests | `rate_limited` (read/mutation rate limit, client-error reporting or operator-auth throttling; includes `Retry-After`) |
-| 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error` |
+| 500 Internal Server Error | `cookie_error`, `image_unavailable`, `internal_error`, `telemetry_export_too_large` |
 | 503 Service Unavailable | `games_unavailable`, `sse_unavailable` (concurrent `/api/events` subscriber cap reached), `writer_lock_lost` (mutating API calls after this process lost the PostgreSQL writer lock; `/api/ready` also uses HTTP 503 with its readiness JSON shape) |
 | 504 Gateway Timeout | `request_timeout` (safe non-SSE `GET`/`HEAD` request exceeded `REQUEST_TIMEOUT_SECS`; mutations are not cancelled) |
 
@@ -2406,6 +2409,153 @@ writer_lock_lost`. Response: `{ revision, world_time_ms, mode, stress,
 active_agents_before, active_agents_after, active_delta, by_archetype, warning
 }`. Broadcasts a `revision` SSE event with `reason:
 "operator_economy_population"` and logs an audit line.
+
+### `GET /api/operator/economy/trace`
+
+Operator-auth bounded event/command trace and time-travel replay debugger
+(T51). The engine records every committed mutation/operator command into a
+bounded structured log (`crates/engine/src/event_log.rs`): monotonic `seq`,
+`revision`, `tick`, `world_time_ms`, sanitized `command`, optional
+`agent_id`/`account_id`/`venue`/`amount_cents`, sanitized `refs` (sensitive
+keys such as tokens, cookies, sessions, secrets, passwords and keys are stored
+as `<redacted>`), per-command `account_deltas` from the new ledger rows,
+deterministic entry `fingerprint` and the deterministic top-level world patch
+used for replay. Entries are capped by count (default 512, max 4096) and
+serialized bytes (default 24 MiB, max 64 MiB, checkpoint excluded); when caps
+are exceeded the oldest entries are pruned deterministically, their patches
+advance the embedded checkpoint, and an entry whose patch alone exceeds the
+cap deterministically rebases the checkpoint instead of retaining an oversized
+patch. T47 journal/snapshot durability remains unchanged.
+
+Query parameters (`BTreeMap` query parsing through the shared pagination
+helpers): `limit` (default 50, cap 200), offset `cursor` (`p:<offset>`),
+`command` exact case-insensitive filter, `venue`, `profile_id`, and exactly
+one of `revision` or `tick` for reconstruction (`revision=<n>` reconstructs the
+exact retained/checkpoint revision; `tick=<n>` replays to the last retained
+entry with `tick <= n`). Both `revision` and `tick` together or malformed
+numbers return `400 invalid_request`; unavailable reconstruction targets return
+`404 trace_revision_unavailable` or `404 trace_tick_unavailable`; corrupt or
+invalid logs return `400 invalid_event_log`. The response is read-only and
+operator-auth (`auth_class: "operator_bearer"`,
+`redaction: "aggregate_trace_no_secrets"`) with:
+
+- `revision`, `world_time_ms`, `server_time_ms`, `total`, `limit`,
+  `next_cursor`, `has_more` and the incremental aggregate `projection`
+  (`entry_count`, `by_command`, `by_venue`, `total_amount_cents`,
+  `account_delta_count`, `account_delta_total_cents`, `last_seq`,
+  `last_revision`, `first_revision`).
+- `reconstruction`: `{ requested_revision, requested_tick, revision, tick,
+  world_time_ms, state_fingerprint, matches_live_world, entries_replayed }`;
+  `state_fingerprint` is the deterministic 16-hex FNV-1a snapshot fingerprint
+  of the reconstructed world and `matches_live_world` is true only when both
+  the fingerprint and revision equal the live world.
+- `items` newest-first: sanitized metadata, `account_name`/`agent_name`
+  resolved from profiles/firms, `refs` plus `resolved_refs` (SKU/base/container
+  catalog display names and profile/firm names), `amount_cents`/`amount_usd`
+  (`$` formatted USD) and `account_deltas` with `profile_id`, `profile_name`,
+  `wallet`, `kind`, `amount_cents`, `amount_usd`, `balance_after_cents`,
+  `balance_after_usd`. Raw world patches/deltas, cookies, session ids,
+  operator/session secrets and log checkpoint snapshots are never returned.
+
+Offline CLI debugging reads the same bounded log format:
+`vault730-server trace --log <replay-log.json> [--data-dir data] [--revision N]
+[--tick T] [--json]` replays the log deterministically, resolves names/USD and
+refuses invalid/non-monotonic/corrupt logs with a nonzero exit and structured
+error text. `cargo test -p engine --test replay_debugger` covers
+checkpoint+log identical fingerprints, invalid/non-monotonic/corrupt
+rejection, retention caps, redaction, incremental projections and 64-bit
+integer money.
+
+**Errors:** `400 invalid_request`, `400 invalid_event_log`,
+`404 trace_revision_unavailable`, `404 trace_tick_unavailable`,
+`401 unauthorized`, `403 forbidden`, `429 rate_limited`.
+
+### `POST /api/operator/economy/scenarios/run`
+
+Config-gated multi-world offline scenario runner (T52) mounted only when
+`simulation.scenario.enabled` is true in the loaded content config; without
+the flag the route is absent (404) and default API/state/metrics are
+unchanged. Each scenario builds an isolated deterministic in-memory world from
+the loaded catalog/content/config at a fixed scenario epoch and advances the
+requested days; the live production world and persistence store are never
+locked, mutated or saved (`live_world_untouched: true`), and production remains
+single-writer. Request body is a strict `ScenarioBatch` JSON object
+`{ "scenarios": [ScenarioSpec, ...] }` with `deny_unknown_fields` at every
+level: `ScenarioSpec { id, seed, days, speed?, population?, volatility?,
+rules? }`. `id` is 1..=64 safe ASCII chars and unique per batch; `days` is
+1..=`simulation.scenario.max_days` (hard cap 365); `speed` must be an allowed
+`clock.speed_presets` entry; `population` overrides `enabled`,
+`include_founders`, `bands` (canonical archetype keys, positive counts merged
+over defaults), `stress_multiplier_bps`, `max_active`, `max_archived`;
+`volatility` overrides `daily_drift_max_bps`, `daily_mean_reversion_bps`,
+`tick_mean_reversion_bps`, `max_tick_move_bps`, `event_shock_max_bps`,
+`momentum_weight_bps`, `speed_amplification_max_bps`; `rules` overrides
+`tick_ms`, `max_profiles`, `max_order_units`, `max_pending_orders`,
+`trade_lock_multiplier_default_bps`. The effective cloned config must pass the
+full config validator (otherwise `400 invalid_scenario`). Batch limit is
+`simulation.scenario.max_scenarios` (exceeding returns `400
+scenario_limit_exceeded`); empty/duplicate ids/unknown fields/bad ranges/unknown
+archetypes return `400 invalid_scenario`. The runner is sequential/deterministic
+(offline `max_concurrent_runs` is a future concurrency cap; no shared worlds or
+threads are used).
+
+Response: `{ count, redaction: "aggregate_only_no_pii",
+live_world_untouched: true, results: [{ scenario_id, seed, days, speed,
+metrics }] }` in request order. `metrics` contains deterministic integer
+`ticks_processed`, `world_time_ms`, `active_agents`, `population_bands`,
+`total_money_cents`, `external_net_inflow_cents`,
+`conservation_residual_cents`, `conservation_ok`, `house_fees_cents`,
+`tape_fills`, `tape_volume_cents`, `predictions_resolved`, `volatility_bps`,
+`index_value_micros`, `index_change_24h_bps` and
+`metrics.state_fingerprint`. Telemetry is omitted from this response.
+
+**Errors:** `400 invalid_scenario`, `400 scenario_limit_exceeded`,
+`409 scenario_disabled` (defensive check if flag changes), `401 unauthorized`,
+`403 forbidden`, `429 rate_limited`, `500 internal_error`.
+
+### `POST /api/operator/economy/telemetry/export`
+
+Config-gated telemetry export (T52) mounted only when both
+`simulation.scenario.enabled` and `simulation.telemetry.enabled` are true;
+otherwise the route is absent (404). Request body has the same strict
+`ScenarioBatch` schema and validation as `scenarios/run`. Each scenario runs in
+an isolated world and returns a bounded, redacted telemetry document. Sampling
+uses `simulation.telemetry.{sample_interval_ticks, retention_ticks,
+max_events_per_tick, max_series}` and at most 512 samples; older samples are
+dropped deterministically when retention is exceeded (`samples_total`,
+`samples_retained`, `truncated`). Each export has fixed field ordering and
+only aggregate integer fields: `format_version: 1`, `redaction:
+"aggregate_only_no_pii"`, `scenario_id`, `seed`, `days`, `speed`,
+`sample_interval_ticks`, `samples_total`, `samples_retained`, `truncated`,
+`state_fingerprint` and ascending-`tick` `samples` with `tick`,
+`world_time_ms`, `total_money_cents`, `external_net_inflow_cents`,
+`conservation_residual_cents`, `active_agents`, `tape_fills`,
+`tape_volume_cents`, `volatility_bps`, `index_value_micros`,
+`index_change_24h_bps`. No profile names/ids, accounts, labels, cookies,
+sessions, tokens, operator keys, raw actor ids or secrets are included.
+`TelemetryExport::to_json_string_bounded` deterministically drops the oldest
+samples until the JSON fits the 256 KiB per-export byte cap (or returns `500
+telemetry_export_too_large` if even metadata cannot fit). Response:
+`{ count, format_version: 1, redaction: "aggregate_only_no_pii", exports:
+[...] }` (maximum `max_scenarios` × per-export cap). Offline equivalent:
+`vault730-importer scenario --data-dir data --input scenarios.json
+[--telemetry] [--pretty]` prints the same metrics/telemetry JSON and fails
+with `scenario_disabled`/`telemetry_disabled`/`invalid_scenario` structured
+errors when the config gate is off or validation fails.
+
+**Scenario editor scope decision:** T52's optional web `ScenarioEditor.tsx`
+operator UI is intentionally not shipped (engine + CLI + operator routes only).
+Rationale: the feature is an offline/operator test tool disabled by default,
+must not change the default web bundle/routes, and the existing operator
+workflow already has authenticated HTTP/CLI access; adding a new frontend
+route and dependency surface for a config-gated P2 tool is outside the minimal
+risk scope. The strict schema/validation, deterministic runner, caps and
+redaction contracts above are the complete supported surface.
+
+**Errors:** `400 invalid_scenario`, `400 scenario_limit_exceeded`,
+`409 scenario_disabled`, `409 telemetry_disabled`,
+`500 telemetry_export_too_large`, `401 unauthorized`, `403 forbidden`,
+`429 rate_limited`, `500 internal_error`.
 
 ### `GET /api/operator/world`
 

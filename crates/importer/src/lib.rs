@@ -29,6 +29,7 @@ pub mod import;
 pub mod model;
 pub mod pricebook;
 pub mod pricing;
+pub mod scenario;
 pub mod selection;
 pub mod source;
 pub mod text;
