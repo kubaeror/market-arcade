@@ -521,7 +521,7 @@ impl World {
             && self.market_maker.actor_id == owner_id
         {
             OrderSource::BackedMarketMaker
-        } else if self.bots.bots.values().any(|bot| bot.actor_id == owner_id) {
+        } else if self.is_registered_bot_actor(owner_id) {
             OrderSource::Bot
         } else if self.profile(owner_id).is_some() {
             OrderSource::Trader

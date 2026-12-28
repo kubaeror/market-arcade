@@ -226,6 +226,19 @@ impl BotFirm {
     }
 }
 
+/// Known non-agent actor ids that can never be a bot firm's canonical actor.
+fn is_known_non_agent_actor(actor_id: &str) -> bool {
+    actor_id.starts_with("p_")
+        || actor_id.starts_with("contact_")
+        || actor_id.starts_with("vault_")
+        || actor_id.starts_with("house_")
+        || actor_id.starts_with("quiet_")
+        || matches!(
+            actor_id,
+            "trade_desk" | "external_sector" | "seed" | "market_maker" | "liquidation"
+        )
+}
+
 /// Canonical registered actor id for a firm (analyst desks use the analyst
 /// prefix; all other firms use `bot_<firm_id>`).
 pub(crate) fn canonical_actor_id(firm_id: &str, is_analyst: bool) -> String {
@@ -588,6 +601,24 @@ impl World {
         formers
     }
 
+    /// Whether `actor_id` is the canonical actor id of one bot firm currently
+    /// present in `bots.bots`. Uses the transient actor index with a bounded
+    /// fallback scan only for unindexed manually mutated registries.
+    #[must_use]
+    pub(crate) fn is_registered_bot_actor(&self, actor_id: &str) -> bool {
+        if let Some(firm_id) = self.agent_actor_index.get(actor_id) {
+            return self
+                .bots
+                .bots
+                .get(firm_id)
+                .is_some_and(|bot| bot.actor_id == actor_id);
+        }
+        if is_known_non_agent_actor(actor_id) {
+            return false;
+        }
+        self.bots.bots.values().any(|bot| bot.actor_id == actor_id)
+    }
+
     /// Reverse lookup from an actor id or safe firm alias to its owning firm
     /// using the transient alias/actor index (with bounded fallback only for
     /// manually mutated registries).
@@ -606,17 +637,7 @@ impl World {
         // Fast negative path for non-firm actors (profiles, contacts, house
         // desks, quiet counterparties, external sector) so public label/tape
         // aggregation never scans the full registry for them.
-        if actor_id.starts_with("p_")
-            || actor_id.starts_with("contact_")
-            || actor_id.starts_with("vault_")
-            || actor_id.starts_with("house_")
-            || actor_id.starts_with("quiet_")
-            || actor_id.starts_with("bot:")
-            || matches!(
-                actor_id,
-                "trade_desk" | "external_sector" | "seed" | "market_maker" | "liquidation"
-            )
-        {
+        if is_known_non_agent_actor(actor_id) || actor_id.starts_with("bot:") {
             return None;
         }
         // Fallback for direct registry mutation in tests/legacy tools.
