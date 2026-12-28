@@ -86,9 +86,13 @@ async fn request_raw(
 }
 
 async fn full_app_with_store(seed: u64, store: Arc<MemoryWorldStore>) -> (Router, AppState) {
+    let fresh = store.peek().await.is_none();
     let state = bootstrap_with_store(test_config_full(seed), store)
         .await
         .expect("bootstrap full app");
+    if fresh {
+        common::align_fresh_world_clock(&state).await;
+    }
     let router = build_router(state.clone());
     (router, state)
 }
