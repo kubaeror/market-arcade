@@ -10,9 +10,11 @@
 //! sizes/timings at ~100 and ~900 ticks.
 
 use std::collections::BTreeMap;
+use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use domain::enums::Difficulty;
+use engine::sim::{DeadlineStage, SimContext, TickStagePhase, advance_ticks_with_context_observed};
 use engine::world::{World, initialize_new_world};
 use server::bootstrap::{default_data_dir, load_catalog_data, load_content_data};
 
@@ -203,4 +205,153 @@ fn perf_stage_a_seed_730_tick_breakdown_and_snapshot_profile() {
         "stage A benchmark exceeded sanity timeout of {SANITY_TIMEOUT_SECS}s: {total_elapsed:?}"
     );
     println!("perf_stage_a: total_elapsed_ms={:.3}", to_ms(total_elapsed));
+}
+
+fn measure_clone_mean_ms(world: &World) -> f64 {
+    let mut total = Duration::ZERO;
+    for _ in 0..10 {
+        let start = Instant::now();
+        let copy = black_box(world.clone());
+        total = total.saturating_add(start.elapsed());
+        black_box(copy);
+    }
+    to_ms(total) / 10.0
+}
+
+#[test]
+#[ignore = "release performance benchmark; run with --ignored --nocapture"]
+#[allow(clippy::too_many_lines)]
+fn perf_stage_a_stage_timing_200_ticks() {
+    const STAGE_TICKS: usize = 200;
+    const TREND_WINDOW: usize = 50;
+
+    let mut world = load_world();
+    let active_agents = world.active_agent_count();
+    assert!(
+        active_agents >= 1_000,
+        "seed 730 full config should seed at least 1000 active agents, got {active_agents}"
+    );
+    let profile = world
+        .create_profile("Stage A Trader", Difficulty::Standard, None, T0)
+        .expect("profile");
+    world.last_clock_real_ms = T0;
+    world
+        .select_session(&profile.id, false, T0)
+        .expect("active session");
+    println!("perf_stage_a_stage: seed=730 active_agents={active_agents} ticks={STAGE_TICKS}");
+
+    let clone_start_ms = measure_clone_mean_ms(&world);
+    let ticks_before = world.ticks_processed;
+    let tick_ms = world.rules.tick_ms.max(1);
+    let mut samples: BTreeMap<DeadlineStage, Vec<Duration>> = BTreeMap::new();
+    let mut first_sums: BTreeMap<DeadlineStage, f64> = BTreeMap::new();
+    let mut last_sums: BTreeMap<DeadlineStage, f64> = BTreeMap::new();
+    let overall_start = Instant::now();
+
+    for tick in 0..STAGE_TICKS {
+        world.world_time_ms = world.world_time_ms.saturating_add(tick_ms);
+        let mut tick_durations: BTreeMap<DeadlineStage, Duration> = BTreeMap::new();
+        let mut pending: Option<(DeadlineStage, Instant)> = None;
+        let summary = advance_ticks_with_context_observed(
+            &mut world,
+            1,
+            &SimContext::default(),
+            |stage, phase| match phase {
+                TickStagePhase::Start => {
+                    assert!(pending.is_none(), "nested Start for {stage:?}");
+                    pending = Some((stage, Instant::now()));
+                }
+                TickStagePhase::End => {
+                    let (started_stage, started) = pending.take().expect("End without Start");
+                    assert_eq!(started_stage, stage, "mismatched stage End");
+                    tick_durations.insert(stage, started.elapsed());
+                }
+            },
+        );
+        assert!(pending.is_none(), "missing End after tick {tick}");
+        assert_eq!(summary.ticks, 1, "tick {tick}");
+        world.revision = world.revision.saturating_add(1);
+        for stage in DeadlineStage::ALL {
+            let duration = tick_durations
+                .remove(&stage)
+                .unwrap_or_else(|| panic!("stage {stage:?} missing in tick {tick}"));
+            samples.entry(stage).or_default().push(duration);
+            if tick < TREND_WINDOW {
+                *first_sums.entry(stage).or_insert(0.0) += to_ms(duration);
+            }
+            if tick >= STAGE_TICKS - TREND_WINDOW {
+                *last_sums.entry(stage).or_insert(0.0) += to_ms(duration);
+            }
+        }
+        assert!(tick_durations.is_empty(), "unexpected extra stage events");
+    }
+    let elapsed = overall_start.elapsed();
+    let clone_end_ms = measure_clone_mean_ms(&world);
+
+    assert_eq!(
+        world.ticks_processed,
+        ticks_before.saturating_add(u64::try_from(STAGE_TICKS).unwrap_or(u64::MAX)),
+        "all {STAGE_TICKS} ticks must be processed"
+    );
+    assert_eq!(samples.len(), DeadlineStage::ALL.len());
+    let window_count = f64::from(u32::try_from(TREND_WINDOW).unwrap_or(u32::MAX).max(1));
+    let mut rows: Vec<(
+        DeadlineStage,
+        usize,
+        f64,
+        Duration,
+        Duration,
+        Duration,
+        Duration,
+        f64,
+        f64,
+    )> = Vec::with_capacity(DeadlineStage::ALL.len());
+    for stage in DeadlineStage::ALL {
+        let durations = samples.remove(&stage).expect("stage samples");
+        assert!(!durations.is_empty(), "stage {stage:?} has no samples");
+        let mut sorted = durations.clone();
+        sorted.sort_unstable();
+        let mean = mean_ms(&durations);
+        assert!(mean.is_finite() && mean >= 0.0);
+        let p50 = percentile(&sorted, 50);
+        let p95 = percentile(&sorted, 95);
+        let p99 = percentile(&sorted, 99);
+        let max = sorted.last().copied().unwrap_or_default();
+        assert!(p50 <= p95 && p95 <= p99 && p99 <= max);
+        let first50 = first_sums.remove(&stage).unwrap_or(0.0) / window_count;
+        let last50 = last_sums.remove(&stage).unwrap_or(0.0) / window_count;
+        assert!(first50.is_finite() && last50.is_finite());
+        rows.push((
+            stage,
+            durations.len(),
+            mean,
+            p50,
+            p95,
+            p99,
+            max,
+            first50,
+            last50,
+        ));
+    }
+    rows.sort_by(|left, right| right.2.total_cmp(&left.2));
+    for (stage, count, mean, p50, p95, p99, max, first50, last50) in rows {
+        assert!(count > 0);
+        println!(
+            "perf_stage_a_stage: stage={} ticks={} mean_ms={:.3} p50_ms={:.3} p95_ms={:.3} p99_ms={:.3} max_ms={:.3} first50_mean_ms={:.3} last50_mean_ms={:.3}",
+            stage.as_str(),
+            count,
+            mean,
+            to_ms(p50),
+            to_ms(p95),
+            to_ms(p99),
+            to_ms(max),
+            first50,
+            last50
+        );
+    }
+    let clone_ms = (clone_start_ms + clone_end_ms) / 2.0;
+    println!(
+        "perf_stage_a_stage: clone_calls=10 clone_ms={clone_ms:.3} clone_start_mean_ms={clone_start_ms:.3} clone_end_mean_ms={clone_end_ms:.3}"
+    );
+    println!("perf_stage_a_stage: total_elapsed_ms={:.3}", to_ms(elapsed));
 }
