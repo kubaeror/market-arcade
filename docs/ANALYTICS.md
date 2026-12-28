@@ -58,7 +58,9 @@ snapshot revisions and hashes a recursively key-sorted canonical JSON
 serialization with portable 64-bit FNV-1a (`16` lowercase hex chars). It
 asserts repeat equality, chunked (`3+4+5`) equality, different-seed and
 different-tick mismatch sensitivity, tampered-snapshot detection and a 180 s
-runtime bound. When `REPLAY_FINGERPRINT_OUT` is set it writes:
+runtime bound. When `REPLAY_FINGERPRINT_OUT` is set it writes the artifact
+(relative paths resolve from the repository root even though Cargo runs the
+test binary from the crate directory):
 
 ```text
 scenario=economy-depth-replay-v1

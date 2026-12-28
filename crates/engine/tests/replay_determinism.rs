@@ -145,6 +145,15 @@ fn write_artifact(fingerprint_hex: &str) {
         return;
     }
     let path = std::path::PathBuf::from(path);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        // Cargo runs integration tests with cwd at the crate root; resolve
+        // workspace-relative artifact paths from the repository root.
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(path)
+    };
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).expect("create fingerprint artifact dir");
     }
